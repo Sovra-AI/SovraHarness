@@ -71,7 +71,7 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 Name computers in **Settings**. [Switch computers](docs/remote-control.md) or [send messages from your phone](docs/remote-control.md#sending-a-message-from-your-phone).
 
-[Sessions and replies](docs/coding-agents.md#the-sessions-page) · [Merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
+[Sessions by provider](docs/coding-agents.md#the-sessions-page) · [Git](docs/coding-agents.md#how-projects-and-git-fit-together) · [Terminal](docs/code-tab.md#project-terminal) · [Live preview](docs/code-tab.md#see-your-project-running) · [SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">

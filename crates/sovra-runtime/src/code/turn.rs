@@ -875,8 +875,8 @@ fn kind(request: &CodeToolRequest) -> CallKind {
         | CodeToolRequest::Knowledge { .. }
         | CodeToolRequest::ListAgents
         | CodeToolRequest::MessageAgent { .. }
-        | CodeToolRequest::Question { .. }
-        | CodeToolRequest::Subagent(_) => CallKind::Look,
+        | CodeToolRequest::Question { .. } => CallKind::Look,
+        CodeToolRequest::Subagent(_) => CallKind::Subagent,
         CodeToolRequest::Edit { .. }
         | CodeToolRequest::Write { .. }
         | CodeToolRequest::Patch { .. } => CallKind::Change,
@@ -2239,6 +2239,9 @@ impl ProjectAccess for Access {
                 };
                 if call.kind == CallKind::Look {
                     call.output = output_tail(&report);
+                } else if call.kind == CallKind::Subagent {
+                    // The surrounding task marker is for the parent model.
+                    call.output = output_tail(subagent::report_body(&report));
                 }
                 match &self.output {
                     Some(output) => CodeToolOutcome::Done(output.bound(report).await),

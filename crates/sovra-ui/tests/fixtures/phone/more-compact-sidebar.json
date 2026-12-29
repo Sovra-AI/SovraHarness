@@ -380,7 +380,7 @@
       }
     },
     {
-      "target": "725acce0f7c76187",
+      "target": "6bd2a2f2e42284d6",
       "label": "Conversation",
       "role": "Log",
       "visible": false,
@@ -775,6 +775,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "e6c1b9c05724fad1",
-  "view": "4eb4ded56bbce005"
+  "revision": "d170228ca3f104a1",
+  "view": "31d5b300f509d94f"
 }

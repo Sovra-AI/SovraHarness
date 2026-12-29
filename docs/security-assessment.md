@@ -798,6 +798,70 @@ version under the group write lock. Borrowed AI turns (`AdkHarness::through_grou
 disable tools and exclude `about_you`, personal memories, indexed files, and
 other groups' notes from requests sent to lending peers.
 
+### Interactive project terminal
+
+[Terminal](code-tab.md#project-terminal) uses the existing local
+[pseudo-terminal](../crates/sovra-runtime/src/code/console.rs). A project-only
+request is checked against the current known project. A session selects its
+own checkout. Both open a real shell with the host account's environment and
+permissions. The working directory is a starting point, never a sandbox.
+The full tab guards against remote input and marks the page private for
+paired phone inspection. Development MCP retains its existing local input
+permissions. It gains no command execution endpoint.
+
+### A project's page in Code
+
+[Run](code-tab.md#see-your-project-running) crosses two boundaries. It starts a
+project's command, and it renders a page that project controls.
+
+**Starting.** [`run_plan`](../crates/sovra-core/src/code/live_output.rs) derives the command
+from the lock file and a script name of `package.json`. The person's press carries the plan
+they read, and the [runtime](../crates/sovra-runtime/src/code/live_output.rs) works it
+out again and refuses a different one. No helper approval card is involved, and no
+catastrophe list applies: the command is a script the project wrote, running unsandboxed
+with the host account's environment. Install scripts of packages run too. A paired phone's
+press is sent to the helper instead. The program runs in a
+[pseudo-terminal](../crates/sovra-runtime/src/code/console.rs) of the session. Stop,
+archive, removal of the copy and quitting end its whole process group; a program that
+deliberately leaves its group is not followed.
+
+**Finding the address.** Terminal output and helper replies are untrusted text. Only `http`
+and `https` with a loopback host and an explicit port are read. Requests use no proxy and
+follow no redirect. Words alone cannot choose a request:
+
+- For an address nobody pressed Run for, the check asks `GET /` of that server and never
+  sends the path or query from the text. A server that gives nothing is asked again after
+  0.4, 0.8, 1.6 and 3.2 seconds, then every 5, for two minutes after it was last named. One
+  that answers but is not shown is left alone for two minutes.
+- Such a page opens by itself only at `/`, with no query and no fragment. Anything more waits
+  for a press on a button that names the whole address (cut after 160 characters), also
+  when the pane is open already. One press opens it once: after the server went away, it is
+  asked for again.
+- What a start prints after the person pressed Run is asked and opened whole, with waits of
+  at most 2 seconds between checks. The person approved that command.
+
+A hostile text can still make Sovra ask the first page of another service listening on this
+computer, and show it: in the pane, with its address in the heading, without cookies or a
+sign-in. A service that acts on `GET /` is not protected by this.
+
+**Showing.** The [host](../crates/sovra-ui/src/code_view/live_output/page.rs) sets no message
+handler, so the web engine gets no bridge object, and it injects no script. It is
+incognito, denies permissions, downloads and new windows, and has developer tools off in
+every build. Navigation is checked against loopback. An outside link becomes a question in
+native controls, since the web engines do not say reliably whether a person clicked. The
+check covers frames too with WebKit (macOS, Linux); WebView2 on Windows reports only the
+page itself, so frames from other sites load there. Limits that remain: the page's own
+requests can reach the internet and other local services as in any browser, subject to
+their own cross-origin rules. The plugin and screen
+[policy](../crates/sovra-ui/src/plugin_workspace.rs) is not shared; only the code that places
+a native view is.
+
+**Serving files.** A plain `index.html` is served by a
+[loopback server](../crates/sovra-runtime/src/code/live_output/files.rs) on a random port. It
+answers `GET` and `HEAD`, checks the `Host` header against DNS rebinding, resolves links and
+refuses anything outside the folder or hidden, and forbids other sites from embedding
+the files. Any local program can read the folder through it while it runs.
+
 ### External terminal sessions
 
 [Discovery](../crates/sovra-runtime/src/code/terminal_agents/discovery.rs)
@@ -963,8 +1027,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

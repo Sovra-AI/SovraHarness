@@ -68,6 +68,8 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::EnginesFound { .. }
             | CodeEvent::EngineInstall { .. }
+            // What Run would start; `live_output/tests.rs` reads it.
+            | CodeEvent::LiveOutput { .. }
     )
 }
 
@@ -136,7 +138,7 @@ async fn stop(client: crate::Client) {
         .unwrap();
 }
 
-async fn open(client: &crate::Client, project: &Path) -> CodeSessionSummary {
+pub(super) async fn open(client: &crate::Client, project: &Path) -> CodeSessionSummary {
     send(
         client,
         CodeCommand::Open {
@@ -2072,6 +2074,117 @@ async fn a_picture_for_another_helper_is_refused_and_kept_with_the_message() {
     stop(client).await;
 }
 
+#[tokio::test]
+async fn a_project_terminal_rejects_unknown_and_missing_folders_instead_of_opening_home() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let folder = temp.path().join("moving");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.display().to_string();
+    let open_terminal = || CodeCommand::ConsoleOpen {
+        session_id: sovra_core::code::console::project_key(&path),
+        console: 1,
+        cols: 80,
+        rows: 24,
+    };
+    let answer = |e: &CodeEvent| matches!(e, CodeEvent::Console { .. });
+    send(&client, open_terminal());
+    assert!(matches!(
+        next_for(&client, answer).await,
+        CodeEvent::Error(message) if message.contains("Choose a project")
+    ));
+    send(
+        &client,
+        CodeCommand::ChooseProject {
+            folder: path.clone(),
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Projects(_))).await,
+        CodeEvent::Projects(choice) if choice.chosen.as_ref() == Some(&path)
+    ));
+    std::fs::remove_dir(&folder).unwrap();
+    send(&client, open_terminal());
+    assert!(matches!(
+        next_for(&client, answer).await,
+        CodeEvent::Error(message) if message.contains("folder")
+    ));
+    stop(client).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_project_terminal_runs_in_the_chosen_folder_without_creating_a_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let client = client(&temp.path().join("code"));
+    let folder = temp.path().join("My project & notes");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("marker.txt"), "here").unwrap();
+    let path = folder.display().to_string();
+    let key = sovra_core::code::console::project_key(&path);
+    send(&client, CodeCommand::ChooseProject { folder: path });
+    send(
+        &client,
+        CodeCommand::ConsoleOpen {
+            session_id: key.clone(),
+            console: 1,
+            cols: 80,
+            rows: 24,
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Console { .. })).await,
+        CodeEvent::Console { session_id, screen: Some(screen), .. }
+            if session_id == key && !screen.shell.is_empty() && !screen.shell.contains('/')
+    ));
+    send(
+        &client,
+        CodeCommand::ConsoleInput {
+            session_id: key.clone(),
+            console: 1,
+            data: "ls\r".into(),
+        },
+    );
+    let marker = |e: &CodeEvent| {
+        matches!(e, CodeEvent::Console { screen: Some(screen), .. }
+            if screen.rows.iter().any(|row| row.contains("marker.txt")))
+    };
+    assert!(marker(&next_for(&client, marker).await));
+    send(&client, CodeCommand::Load);
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Loaded { .. })).await,
+        CodeEvent::Loaded { sessions, .. } if sessions.is_empty()
+    ));
+    // Closing the terminal streams does not imply the shell exited
+    // successfully. The last picture must carry its actual result.
+    send(
+        &client,
+        CodeCommand::ConsoleInput {
+            session_id: key.clone(),
+            console: 1,
+            data: "exec sh -c 'exec </dev/null >/dev/null 2>&1; sleep 0.2; exit 3'\r".into(),
+        },
+    );
+    let ended = |e: &CodeEvent| matches!(e, CodeEvent::Console { screen: Some(screen), .. } if screen.ended.is_some());
+    assert!(matches!(
+        next_for(&client, ended).await,
+        CodeEvent::Console { session_id, screen: Some(screen), .. }
+            if session_id == key && screen.ended.as_deref() == Some("The shell ended with code 3.")
+    ));
+    send(
+        &client,
+        CodeCommand::ConsoleClose {
+            session_id: key.clone(),
+            console: 1,
+        },
+    );
+    assert!(matches!(
+        next_for(&client, |e| matches!(e, CodeEvent::Console { screen: None, .. })).await,
+        CodeEvent::Console { session_id, .. } if session_id == key
+    ));
+    stop(client).await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
@@ -2124,6 +2237,16 @@ async fn the_terminal_runs_a_shell_in_the_project_folder_and_ends_with_it() {
             cols: 100,
             rows: 30,
         },
+    );
+    let resized = next_for(&client, |e| {
+        matches!(e,
+            CodeEvent::Console { screen: Some(s), .. } if s.cols == 100 && s.rows.len() == 30
+        )
+    })
+    .await;
+    assert!(
+        shows(&resized),
+        "an idle shell keeps its output after resize"
     );
     send(
         &client,
@@ -2371,6 +2494,35 @@ async fn next_projects(client: &crate::Client) -> sovra_core::code::projects::Pr
         CodeEvent::Projects(choice) => choice,
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn saved_subagent_counts_survive_a_restart_and_an_unrelated_save() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("code");
+    let garden = temp.path().join("garden");
+    let recipes = temp.path().join("recipes");
+    std::fs::create_dir_all(&garden).unwrap();
+    std::fs::create_dir_all(&recipes).unwrap();
+    let first = client(&root);
+    load(&first).await;
+    let id = open(&first, &garden).await.id;
+    stop(first).await;
+
+    let (store, mut book) = super::store::Store::open(root.clone()).unwrap();
+    book.subagents.insert(id.clone(), 3);
+    store.save(&book).await.unwrap();
+    drop(store);
+
+    let second = client(&root);
+    load(&second).await;
+    assert!(
+        matches!(next(&second).await, CodeEvent::SubagentCounts(counts) if counts == book.subagents)
+    );
+    open(&second, &recipes).await;
+    stop(second).await;
+    let (_, saved) = super::store::Store::open(root).unwrap();
+    assert_eq!(saved.subagents.get(&id), Some(&3));
 }
 
 #[tokio::test]
@@ -2637,3 +2789,6 @@ async fn git_integration_only_applies_the_reviewed_work_and_reports_progress() {
     .await;
     stop(client).await;
 }
+
+#[path = "names_tests.rs"]
+mod names;

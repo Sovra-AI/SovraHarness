@@ -495,6 +495,48 @@ trusting the agent with the person's account. See
 [Auto](docs/code-tab.md#four-steps) and
 [`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
 
+### Project terminal
+
+[Code → Terminal](docs/code-tab.md#project-terminal) starts an interactive
+shell under your computer account. It inherits the host environment and can
+access files outside the starting folder. A coding session's approval mode
+does not limit commands you type or paste. Only open projects you trust.
+The full terminal tab blocks paired-phone window control while visible.
+Development mode still allows local UI testing, including keyboard input.
+
+### Running a project and showing its page
+
+**Run** in [Code](docs/code-tab.md#see-your-project-running) starts an app or website
+project's own command, such as `npm run dev`, without a helper and **without the helper's
+approval cards**. Pressing Run (or **Start**) is the approval. The button's name, its
+tooltip, the pane and the terminal show the exact command, and Sovra refuses to start when
+the project's command changed after it was shown. The command, the scripts of the packages it installs and
+everything they start run unsandboxed under your computer account, whatever the session's
+approval mode is. Only run projects you trust. A phone cannot start one this way: its Run
+goes to the helper, with the helper's usual questions.
+
+The project's page is **code Sovra does not control, shown in a web view inside Sovra's
+window**. That web view has no channel to Sovra, no developer tools, no saved cookies or
+storage, no downloads and no camera, microphone or clipboard permission. The page itself
+stays on this computer's own addresses (`localhost`, `127.0.0.1`, `[::1]`). A link
+elsewhere opens only in your own browser, and only from a Sovra button that names the
+site. On a Mac and Linux that includes frames from other sites inside the page. Like in
+any browser, a page can still load pictures, scripts and data from the internet and send
+what you type into it; the web view is not a network barrier. It is separate from the sealed browser for plugins and screens, whose stricter
+limits are unchanged.
+
+Sovra also shows a page that a helper, or a program in a session's terminal, says is
+running. That is text anyone can write, so it may not choose what is requested. Until you
+press a button, Sovra asks only the first page (`GET /`) of the named server on this
+computer, less and less often while nothing answers, and only a server's first page opens
+by itself. For an address with a path, a query or a `#` part, **See it running** names the
+whole address, and your press opens it. What your own Run prints is asked and opened as
+printed.
+
+For a plain `index.html`, Sovra serves the project folder itself, on this computer only
+and while it runs. Other programs on the computer can read those files meanwhile. Hidden
+files and anything outside the folder are never served.
+
 ### Helpers in other terminals
 
 On Linux and macOS, Code checks local processes under your account, including
@@ -624,8 +666,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

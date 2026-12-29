@@ -736,7 +736,7 @@
       "visible": true,
       "bounds": {
         "x": 409.0,
-        "y": 505.0,
+        "y": 506.0,
         "width": 718.0,
         "height": 32.0
       }
@@ -748,7 +748,7 @@
       "visible": true,
       "bounds": {
         "x": 429.0,
-        "y": 505.0,
+        "y": 506.0,
         "width": 698.0,
         "height": 32.0
       }
@@ -832,18 +832,6 @@
       }
     },
     {
-      "target": "86869781a994e69c",
-      "label": "AI decides",
-      "role": "ListBoxOption",
-      "visible": true,
-      "bounds": {
-        "x": 412.0,
-        "y": 546.0,
-        "width": 85.0,
-        "height": 21.0
-      }
-    },
-    {
       "target": "adf1cd736db1e2f7",
       "visible": true,
       "bounds": {
@@ -851,6 +839,18 @@
         "y": 547.0,
         "width": 14.0,
         "height": 14.0
+      }
+    },
+    {
+      "target": "86869781a994e69c",
+      "label": "AI decides",
+      "role": "ListBoxOption",
+      "visible": true,
+      "bounds": {
+        "x": 412.0,
+        "y": 547.0,
+        "width": 85.0,
+        "height": 21.0
       }
     },
     {
@@ -915,7 +915,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 575.0,
+        "y": 576.0,
         "width": 93.0,
         "height": 21.0
       }
@@ -944,18 +944,6 @@
       }
     },
     {
-      "target": "c1fc162bbb98f5af",
-      "label": "Think a little",
-      "role": "ListBoxOption",
-      "visible": true,
-      "bounds": {
-        "x": 412.0,
-        "y": 604.0,
-        "width": 118.0,
-        "height": 21.0
-      }
-    },
-    {
       "target": "ba6c87bee3dea93a",
       "label": "Chats",
       "role": "Button",
@@ -980,13 +968,25 @@
       }
     },
     {
+      "target": "c1fc162bbb98f5af",
+      "label": "Think a little",
+      "role": "ListBoxOption",
+      "visible": true,
+      "bounds": {
+        "x": 412.0,
+        "y": 605.0,
+        "width": 118.0,
+        "height": 21.0
+      }
+    },
+    {
       "target": "0cacfe7cb9aacda1",
       "label": "Think",
       "role": "ListBoxOption",
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 633.0,
+        "y": 634.0,
         "width": 42.0,
         "height": 21.0
       }
@@ -1058,7 +1058,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 662.0,
+        "y": 663.0,
         "width": 85.0,
         "height": 21.0
       }
@@ -1106,7 +1106,7 @@
       "visible": true,
       "bounds": {
         "x": 412.0,
-        "y": 691.0,
+        "y": 692.0,
         "width": 101.0,
         "height": 21.0
       }
@@ -1525,5 +1525,5 @@
   ],
   "code_session": null,
   "revision": "112c2ec872220791",
-  "view": "6e2df764b3a07d3b"
+  "view": "9914dfae6a70c247"
 }

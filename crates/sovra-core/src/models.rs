@@ -722,6 +722,9 @@ pub struct ModelPreferences {
     /// Lines the Code message box was dragged to; `None` lets it follow its text.
     #[serde(default)]
     pub code_box_lines: Option<u8>,
+    /// What the panes of the Code page were dragged to.
+    #[serde(default)]
+    pub code_panes: crate::code::panes::PaneSizes,
     /// Standing context, tone, memory, tool, and safety preferences for the agent.
     #[serde(default)]
     pub agent_settings: AgentSettings,
@@ -1587,6 +1590,9 @@ pub enum ModelCommand {
     },
     SetCodeBoxLines {
         lines: Option<u8>,
+    },
+    SetCodePanes {
+        sizes: crate::code::panes::PaneSizes,
     },
     SetAgentSettings {
         settings: AgentSettings,

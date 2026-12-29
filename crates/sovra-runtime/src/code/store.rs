@@ -44,6 +44,9 @@ pub(super) struct Book {
     /// after a restart, before it runs again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) ran_on: BTreeMap<String, sovra_core::code::RanOn>,
+    /// Counts only. Loading Sessions shouldn't read all the conversation files.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) subagents: BTreeMap<String, usize>,
 }
 
 impl Default for Book {
@@ -54,6 +57,7 @@ impl Default for Book {
             goals: BTreeMap::new(),
             goal_serial: 0,
             ran_on: BTreeMap::new(),
+            subagents: BTreeMap::new(),
         }
     }
 }

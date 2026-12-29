@@ -500,7 +500,7 @@ pub(crate) fn execute(
     }) {
         return Err(failure(
             ErrorCode::InvalidRequest,
-            "Close the session list or approval details on the computer before using this window from your phone.",
+            "Leave the private session, terminal or approval view on the computer before using this window from your phone.",
         ));
     }
     let Output::Data(mut snapshot) = native(UiRequest::Inspect {}, prefix, viewport, window, cx)

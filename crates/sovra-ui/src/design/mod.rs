@@ -13,7 +13,7 @@ mod tokens;
 mod workspace;
 #[cfg(target_os = "linux")]
 pub(crate) use workspace::browser_lists;
-pub(crate) use workspace::{browser_background, browser_theme};
+pub(crate) use workspace::{PageWidth, WEB_PAGE_BACKGROUND, browser_background, browser_theme};
 
 use std::rc::Rc;
 
@@ -25,8 +25,9 @@ use sovra_core::models::{ChromeKey, UiLanguage};
 pub use paragraph::paragraph;
 pub(crate) use responsive::sidebar_height_probe;
 pub use responsive::{
-    ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
-    interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
+    ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, from_points,
+    initial_window_bounds, interface_scale, is_short_window, on_screen, room_probe,
+    set_interface_scale, width_probe, window_room,
 };
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{

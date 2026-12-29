@@ -2101,7 +2101,8 @@ impl Shell {
         if let Some(id) = self.take_screen(cx) {
             self.open_again.push(WebPage::Screen(id));
         }
-        self.code_view.update(cx, |view, _| view.window_closing());
+        self.code_view
+            .update(cx, |view, cx| view.window_closing(cx));
         self.notifications_ui.open = false;
         self.history_overlay_open = false;
         // Nobody can see that the microphone is on, or stop a voice, without a window.
@@ -4709,15 +4710,17 @@ impl Render for Shell {
             self.annotate_skill(window, cx);
         }
         let compact = Self::sidebar_rail(window);
-        self.sync_screen(
-            !(self.state.route != ScreenRoute::MainWorkspace
-                || self.media_lightbox.is_some()
-                || self.notifications_ui.open
-                || window.has_active_dialog(cx)
-                || window.has_active_sheet(cx)
-                || (self.history_compact && self.history_overlay_open)),
-            cx,
-        );
+        // A native page covers anything Sovra draws over it.
+        let uncovered = !(self.state.route != ScreenRoute::MainWorkspace
+            || self.media_lightbox.is_some()
+            || self.notifications_ui.open
+            || window.has_active_dialog(cx)
+            || window.has_active_sheet(cx)
+            || (self.history_compact && self.history_overlay_open));
+        self.sync_screen(uncovered, cx);
+        let in_code = uncovered && self.state.active_tab == NavTab::Code;
+        self.code_view
+            .update(cx, |code, cx| code.uncover_live(in_code, cx));
         if let Some((_, workspace)) = &self.plugins.workspace {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
@@ -5361,7 +5364,17 @@ impl Shell {
                             .child(self.models.clone())
                             .into_any_element()
                     }
-                    NavTab::Code => self.code_view.clone().into_any_element(),
+                    // The workspace row centers its children. Without a full height the
+                    // Code page is only as tall as its text and a picture in it is
+                    // clipped off both ends. Chat already takes the full height.
+                    NavTab::Code => div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(self.code_view.clone())
+                        .into_any_element(),
                     NavTab::Projects => self.render_studio(cx),
                     NavTab::Training => self.training_view.clone().into_any_element(),
                     NavTab::Schedules => render_schedules_view(

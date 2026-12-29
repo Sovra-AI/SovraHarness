@@ -99,9 +99,12 @@ fn antigravity(id: &str, folder: &str, home: &Path) -> Vec<Entry> {
         let Ok(paths) = serde_json::from_str::<Vec<String>>(&uris) else {
             continue;
         };
-        if !paths
-            .iter()
-            .any(|uri| super::workspace(uri).as_deref() == Some(folder))
+        if !paths.is_empty()
+            && !paths.iter().any(|uri| {
+                super::workspace(uri).is_some_and(|p| {
+                    p == folder || super::matches_project(&p, &[folder.to_owned()])
+                })
+            })
         {
             continue;
         }
@@ -129,9 +132,7 @@ fn google_entry(record: &Value) -> Option<Entry> {
             let (request, _) = rest.split_once("</USER_REQUEST>")?;
             Entry::checked("You", request)
         }
-        ("PLANNER_RESPONSE", "MODEL") if record.get("tool_calls").is_none() => {
-            Entry::checked(Provider::Antigravity.label(), text?)
-        }
+        ("PLANNER_RESPONSE", "MODEL") => Entry::checked(Provider::Antigravity.label(), text?),
         _ => None,
     }
 }
@@ -269,7 +270,7 @@ mod tests {
         let lines = [
             json!({"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","content":"<USER_REQUEST>Review</USER_REQUEST>private context"}),
             json!({"type":"SYSTEM_MESSAGE","source":"SYSTEM","status":"DONE","content":"private system"}),
-            json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"skipped","tool_calls":[{"name":"write"}]}),
+            json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Working note","tool_calls":[{"name":"write"}]}),
             json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Authorization: hidden"}),
             json!({"type":"PLANNER_RESPONSE","source":"MODEL","status":"DONE","content":"Reviewed","thinking":"hidden thoughts"}),
         ];
@@ -284,9 +285,10 @@ mod tests {
         .unwrap();
         let mut agent = session(Provider::Antigravity, &home);
         let entries = conversation(&agent, &home, &vars());
-        assert_eq!(entries.len(), 2);
+        assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].text, "Review");
-        assert_eq!(entries[1].text, "Reviewed");
+        assert_eq!(entries[1].text, "Working note");
+        assert_eq!(entries[2].text, "Reviewed");
         agent.folder.push_str("-other");
         assert_eq!(conversation(&agent, &home, &vars()), Vec::<Entry>::new());
         agent.session_id = Some("../session-id".into());

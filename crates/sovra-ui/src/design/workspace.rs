@@ -2,7 +2,7 @@
 //! second theme; each render compares this projection with what the browser saw.
 
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::{App, Hsla, Window};
+use gpui_kit::{App, Hsla, Pixels, Window, px};
 
 /// The colour behind a packaged page until it paints its own.
 pub(crate) fn browser_background(cx: &App) -> (u8, u8, u8, u8) {
@@ -14,6 +14,31 @@ pub(crate) fn browser_background(cx: &App) -> (u8, u8, u8, u8) {
     let byte = |channel: f32| (channel.clamp(0., 1.) * 255.).round() as u8;
     let color = cx.theme().background.to_rgb();
     (byte(color.r), byte(color.g), byte(color.b), u8::MAX)
+}
+
+/// What an ordinary web page is drawn on when it names no colour of its own: its text
+/// is black then, so Sovra's dark canvas would hide it.
+pub(crate) const WEB_PAGE_BACKGROUND: (u8, u8, u8, u8) = (u8::MAX, u8::MAX, u8::MAX, u8::MAX);
+
+/// How wide a person sees their page: as wide as there is room, or as on a smaller
+/// device. In the page's own pixels, so Sovra's text size does not change it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PageWidth {
+    #[default]
+    Full,
+    Tablet,
+    Phone,
+}
+
+impl PageWidth {
+    /// `None` for all the room there is.
+    pub(crate) fn pixels(self) -> Option<Pixels> {
+        match self {
+            Self::Full => None,
+            Self::Tablet => Some(px(768.)),
+            Self::Phone => Some(px(390.)),
+        }
+    }
 }
 
 /// GTK draws a page's drop-down lists itself, in the desktop's colours and at a
