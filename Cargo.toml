@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/sovra-app"]
 
 [workspace.package]
-version = "0.75.2"
+version = "0.75.4"
 edition = "2024"
 rust-version = "1.99.1"
 license = "LicenseRef-SustainableUse-1.0"
@@ -185,7 +185,7 @@ serde-saphyr = { version = "=3.0.0", default-features = false, features = ["seri
 surrealdb = { version = "3.3.4", features = ["kv-mem", "kv-surrealkv"] }
 # Processor name and memory for the Training page's "This computer" card (MIT). The same
 # version the database already compiles; `system` alone, so nothing else is pulled in.
-sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
