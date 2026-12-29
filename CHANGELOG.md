@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.75.2] — 2026-12-29
+
+- **Updated Rust patch dependencies.** Bumped `zeroize` to `1.9.2`, `tar` to `0.4.47`, `tracing` to `0.1.45`, `tracing-appender` to `0.2.6`, `tracing-subscriber` to `0.3.24`, and `field-offset` from yanked `0.3.6` to `0.3.8`.
+
 ## [0.75.1] — 2026-12-29
 
 - **Updated GitHub Actions dependencies.** Bumped `taiki-e/install-action` from `v2.91.1` to `v2.91.5` and `azure/login` from `v3.1.0` to `v3.1.1` (both pinned by commit SHA).
@@ -6149,7 +6153,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.2...HEAD
+[0.75.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.1...v0.75.2
 [0.75.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.74.0...v0.75.0
 [0.74.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...v0.74.0
