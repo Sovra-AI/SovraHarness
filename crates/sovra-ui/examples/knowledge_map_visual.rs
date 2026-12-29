@@ -270,6 +270,7 @@ fn main() -> gpui_kit::Result<()> {
             }))?;
             settle(&cx);
             cx.update_window(window, |_, window, cx| {
+                window.click("knowledge-more-toggle", cx);
                 window.click("knowledge-memories", cx);
             })?;
             events.send_blocking(Event::Memory(MemoryEvent::Status(MemoryStatus::Ready)))?;

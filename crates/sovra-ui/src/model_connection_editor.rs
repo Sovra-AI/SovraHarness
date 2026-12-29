@@ -1026,36 +1026,87 @@ impl ModelsView {
 
     pub(crate) fn render_download(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let download_label = self
-            .download_connection
-            .read(cx)
-            .selected_value()
+        let selected_id = self.download_connection.read(cx).selected_value().cloned();
+        let download_label = selected_id
+            .as_deref()
             .and_then(|id| {
                 self.state
                     .connections
                     .iter()
-                    .find(|c| c.id == *id)
+                    .find(|c| c.id == id)
                     .map(|c| c.name.as_str())
             })
             .unwrap_or("Choose where to download");
-        let mut panel = v_flex().p(t.space.small).gap(t.space.compact).sovra_surface(Surface::Subtle,cx)
-            .child(caption("Download a model to run on your own computer",cx))
-            .child(h_flex().flex_wrap().gap(t.space.compact)
-                .child(named_select_control(&self.download_connection,"Download to",setting_label("Download to", download_label).into(),"Choose where to download",cx).w(t.layout.filter_width))
-                .child(Input::new(&self.download_name).id("ollama-model-tag").aria_label("Name of the model to download").flex_1())
-                .child(design::button("ollama-pull", "Download", cx).disabled(self.state.pull_progress.is_some())
-                    .on_click(cx.listener(|view,_,_,cx| {
-                        if let Some(connection_id) = view.download_connection.read(cx).selected_value().cloned() {
-                            let model = view.download_name.read(cx).value().to_string();
-                            view.send(ModelCommand::PullOllama { connection_id,model },cx);
-                        } else { view.state.error = Some("Set up the AI on this computer from Connections first.".into()); cx.notify(); }
-                    }))))
-            .child(caption("Find model names at ollama.com/library. Downloads can be several gigabytes, so this may take a while. Finished models appear below.",cx));
+        let installed_ids: std::collections::BTreeSet<String> = selected_id
+            .as_deref()
+            .and_then(|id| self.state.catalogs.get(id))
+            .map(|catalog| {
+                catalog
+                    .snapshot
+                    .models
+                    .iter()
+                    .map(|model| model.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let has_ollama = selected_id.is_some();
+        let query = self.library_search.read(cx).value().to_string();
+        let entries = self.state.ollama_library.matching(
+            &query,
+            self.library_only_fits,
+            self.library_chat_only,
+            self.state.hardware.as_ref(),
+            &installed_ids,
+        );
+        let mut panel = v_flex()
+            .id("ollama-download-panel")
+            .test_support()
+            .p(t.space.small)
+            .gap(t.space.compact)
+            .sovra_surface(Surface::Subtle, cx)
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(t.space.compact)
+                    .child(caption("Download a model to run on this computer", cx))
+                    .child(
+                        design::button(
+                            "ollama-library-refresh",
+                            if self.state.ollama_library.loading {
+                                "Refreshing…"
+                            } else {
+                                "Refresh library"
+                            },
+                            cx,
+                        )
+                        .ghost()
+                        .small()
+                        .disabled(self.state.ollama_library.loading)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.send(ModelCommand::RefreshOllamaLibrary, cx);
+                        })),
+                    ),
+            );
+        if let Some(hw) = &self.state.hardware {
+            let summary = hw.local_model_summary();
+            panel = panel.child(
+                caption(summary.clone(), cx)
+                    .id("ollama-hardware-summary")
+                    .test_support()
+                    .aria_label(summary),
+            );
+        }
         if let Some(progress) = &self.state.pull_progress {
             panel = panel.child(
                 h_flex()
+                    .w_full()
+                    .flex_wrap()
                     .justify_between()
                     .items_center()
+                    .gap(t.space.compact)
                     .child(caption(progress.clone(), cx))
                     .child(
                         design::button("ollama-cancel-pull", "Cancel download", cx)
@@ -1067,6 +1118,243 @@ impl ModelsView {
                     ),
             );
         }
+        panel = panel.child(
+            h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    Input::new(&self.library_search)
+                        .id("ollama-library-search")
+                        .aria_label("Search Ollama models to download")
+                        .flex_1()
+                        .min_w(t.layout.filter_width),
+                )
+                .child(
+                    Checkbox::new("ollama-library-only-fits")
+                        .cursor_pointer()
+                        .label("Only models that fit this PC")
+                        .checked(self.library_only_fits)
+                        .on_click(cx.listener(|view, checked, _, cx| {
+                            view.library_only_fits = *checked;
+                            view.library_shown = 12;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Checkbox::new("ollama-library-chat-only")
+                        .cursor_pointer()
+                        .label("Chat models only")
+                        .checked(self.library_chat_only)
+                        .on_click(cx.listener(|view, checked, _, cx| {
+                            view.library_chat_only = *checked;
+                            view.library_shown = 12;
+                            cx.notify();
+                        })),
+                ),
+        );
+        if self.state.ollama_library.loading && self.state.ollama_library.models.is_empty() {
+            panel = panel.child(caption("Loading Ollama's live model library…", cx));
+        } else if let Some(error) = &self.state.ollama_library.error
+            && self.state.ollama_library.models.is_empty()
+        {
+            panel = panel.child(
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(caption(error.clone(), cx).text_color(cx.theme().warning))
+                    .child(
+                        design::button("ollama-library-retry", "Retry", cx)
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send(ModelCommand::RefreshOllamaLibrary, cx);
+                            })),
+                    ),
+            );
+        } else if !self.state.ollama_library.models.is_empty() {
+            let total = entries.len();
+            let shown = total.min(self.library_shown);
+            let scope_note = if self.library_only_fits && self.state.hardware.is_some() {
+                "that fit this PC"
+            } else {
+                "from ollama.com/library"
+            };
+            let count_text = if total == 0 {
+                "No Ollama library models match your search and filters.".to_owned()
+            } else {
+                format!("Showing {shown} of {total} models {scope_note}")
+            };
+            panel = panel.child(
+                caption(count_text.clone(), cx)
+                    .id("ollama-library-count")
+                    .test_support()
+                    .aria_label(count_text),
+            );
+            let mut list = v_flex()
+                .id("ollama-library-list")
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Downloadable Ollama models")
+                .test_support()
+                .w_full()
+                .max_h(t.layout.notification_panel_max_height)
+                .overflow_y_scroll()
+                .gap(t.space.compact);
+            let pulling = self.state.pull_progress.is_some();
+            let mut button_index = 0_usize;
+            for (index, entry) in entries.iter().take(shown).enumerate() {
+                let mut caps = h_flex().flex_wrap().items_center().gap(t.space.compact);
+                caps = caps.child(
+                    div()
+                        .id(("ollama-library-name", index))
+                        .test_support()
+                        .aria_label(entry.name.clone())
+                        .sovra_text(TextRole::Body, cx)
+                        .child(entry.name.clone()),
+                );
+                for cap in &entry.capabilities {
+                    let label = match cap.as_str() {
+                        "tools" => "Tools",
+                        "thinking" => "Thinks",
+                        "vision" => "Vision",
+                        "audio" => "Audio",
+                        "embedding" => "Embeddings",
+                        "decision" => "Decision",
+                        other => other,
+                    };
+                    caps = caps.child(crate::models_view::pill(label, cx));
+                }
+                let mut variants_row = h_flex().flex_wrap().gap(t.space.compact);
+                for variant in &entry.variants {
+                    let size_note =
+                        variant
+                            .estimated_disk_bytes
+                            .map_or_else(String::new, |bytes| {
+                                if bytes < 1_000_000_000 {
+                                    format!("~{} MB", (bytes / 1_000_000).max(1))
+                                } else {
+                                    format!(
+                                        "~{} GB",
+                                        bytes.saturating_add(500_000_000) / 1_000_000_000
+                                    )
+                                }
+                            });
+                    let label = if variant.installed {
+                        format!("✓ {} Installed", variant.size_label)
+                    } else if !size_note.is_empty() {
+                        format!(
+                            "{} ({size_note} · {})",
+                            variant.size_label,
+                            variant.fit.short_label()
+                        )
+                    } else {
+                        format!("Download {}", variant.size_label)
+                    };
+                    let target_connection = selected_id.clone();
+                    let target_tag = variant.tag.clone();
+                    let idx = button_index;
+                    button_index += 1;
+                    let btn = design::button(("ollama-library-pull", idx), label.clone(), cx)
+                        .small()
+                        .accessibility_label(if variant.installed {
+                            format!("{} is already installed", variant.tag)
+                        } else {
+                            format!("Download {}", variant.tag)
+                        })
+                        .disabled(variant.installed || pulling || !has_ollama)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(connection_id) = target_connection.clone() {
+                                view.send(
+                                    ModelCommand::PullOllama {
+                                        connection_id,
+                                        model: target_tag.clone(),
+                                    },
+                                    cx,
+                                );
+                            }
+                        }));
+                    variants_row = variants_row.child(btn);
+                }
+                let mut card = v_flex()
+                    .id(("ollama-library-card", index))
+                    .test_support()
+                    .w_full()
+                    .p(t.space.compact)
+                    .gap(t.space.compact)
+                    .sovra_surface(Surface::Matte, cx)
+                    .child(caps);
+                if !entry.description.is_empty() {
+                    card = card.child(caption(entry.description.clone(), cx));
+                }
+                card = card.child(variants_row);
+                list = list.child(card);
+            }
+            if total > shown {
+                list = list.child(
+                    design::button("ollama-library-show-more", "Show more models", cx)
+                        .ghost()
+                        .small()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.library_shown = view.library_shown.saturating_add(12);
+                            cx.notify();
+                        })),
+                );
+            }
+            panel = panel.child(list);
+        }
+        panel = panel
+            .child(caption("Or type any Ollama model name:", cx))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .child(
+                        named_select_control(
+                            &self.download_connection,
+                            "Download to",
+                            setting_label("Download to", download_label).into(),
+                            "Choose where to download",
+                            cx,
+                        )
+                        .w(t.layout.filter_width),
+                    )
+                    .child(
+                        Input::new(&self.download_name)
+                            .id("ollama-model-tag")
+                            .aria_label("Name of the model to download")
+                            .flex_1(),
+                    )
+                    .child(
+                        design::button("ollama-pull", "Download", cx)
+                            .disabled(self.state.pull_progress.is_some())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                if let Some(connection_id) =
+                                    view.download_connection.read(cx).selected_value().cloned()
+                                {
+                                    let model = view.download_name.read(cx).value().to_string();
+                                    view.send(
+                                        ModelCommand::PullOllama {
+                                            connection_id,
+                                            model,
+                                        },
+                                        cx,
+                                    );
+                                } else {
+                                    view.state.error = Some(
+                                        "Set up the AI on this computer from Connections first."
+                                            .into(),
+                                    );
+                                    cx.notify();
+                                }
+                            })),
+                    ),
+            )
+            .child(caption(
+                "Model list updates live from ollama.com/library. Downloads can be several gigabytes and finished models appear below.",
+                cx,
+            ));
         panel
     }
 }

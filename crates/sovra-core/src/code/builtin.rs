@@ -23,6 +23,8 @@ pub enum Builtin {
     Redo,
     Compact,
     New,
+    /// Opens the list of coding sessions in this project.
+    Sessions,
     /// A new name, or `None` to open the name field.
     Rename(Option<String>),
     Models,
@@ -61,6 +63,10 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("redo", "Bring back what the last Go back took away"),
     ("compact", "Summarise the conversation to make room"),
     ("new", "Start a new project"),
+    (
+        "sessions",
+        "Open the list of coding sessions in this project",
+    ),
     ("rename", "Rename this session"),
     ("models", "Choose the model"),
     ("agents", "Choose the agent the helper works as"),
@@ -95,6 +101,7 @@ pub fn parse(prompt: &str) -> Option<Builtin> {
         "redo" => Builtin::Redo,
         "compact" | "summarize" => Builtin::Compact,
         "new" | "clear" => Builtin::New,
+        "sessions" | "resume" | "continue" => Builtin::Sessions,
         "rename" => Builtin::Rename((!arguments.is_empty()).then_some(arguments)),
         "models" => Builtin::Models,
         "agents" => Builtin::Agents,
@@ -240,6 +247,9 @@ mod tests {
             Some(Builtin::Rename(Some("Garden site".into())))
         );
         assert_eq!(parse("/clear"), Some(Builtin::New));
+        assert_eq!(parse("/sessions"), Some(Builtin::Sessions));
+        assert_eq!(parse("/resume"), Some(Builtin::Sessions));
+        assert_eq!(parse("/continue"), Some(Builtin::Sessions));
         assert_eq!(parse("/redo"), Some(Builtin::Redo));
         assert_eq!(parse("/fork"), Some(Builtin::Fork));
         assert_eq!(parse("/export"), Some(Builtin::Export { json: false }));

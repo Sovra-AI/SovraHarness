@@ -1475,6 +1475,7 @@ impl ArtifactsView {
         let opened = artifact.clone();
         let exported = artifact.clone();
         let edited = artifact.clone();
+        let present = artifact.clone();
         let id = artifact.id.clone();
         let group = self.group_summary(cx).filter(|glance| glance.can_share);
         let sharing = group.as_ref().and_then(|_| self.sharing(artifact, cx));
@@ -1495,12 +1496,29 @@ impl ArtifactsView {
                 design::button("artifact-save-copy", "Save to my computer", cx)
                     .icon(Icon::new(IconName::Download))
                     .on_click(cx.listener(move |view, _, _, cx| view.save_copy(&exported, cx))),
+            )
+            .child(
+                design::button("artifact-show-in-chat", "Show in chat", cx)
+                    .icon(Icon::new(IconName::MessageSquare))
+                    .accessibility_label(format!("Show {} in chat", present.title))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let item = crate::widgets::media_card::item_from_artifact(&present);
+                        if let Some(shell) = view.shell.upgrade() {
+                            shell.update(cx, |shell, cx| shell.present_media_in_chat(item, cx));
+                        }
+                    })),
             );
         if info.opens_in_browser && artifact.kind != ArtifactKind::Project {
             actions = actions.child(
                 design::primary_button("artifact-open-browser", "Open in browser", cx)
                     .icon(Icon::new(IconName::ExternalLink))
                     .on_click(cx.listener(move |_, _, _, cx| {
+                        if crate::remote_control_view::decline_phone_action(
+                            "Open webpages directly on your computer.",
+                            cx,
+                        ) {
+                            return;
+                        }
                         Self::send(
                             ArtifactCommand::Open {
                                 id: opened.id.clone(),
@@ -2333,6 +2351,7 @@ fn artifact_card(
     let t = design::tokens(cx);
     let id = artifact.id.clone();
     let details = artifact.id.clone();
+    let present_item = crate::widgets::media_card::item_from_artifact(artifact);
     let is_screen = artifact.kind == ArtifactKind::Screen;
     let unkept =
         is_screen && artifact.source.message_id == sovra_core::screens::UNKEPT_SCREEN_MESSAGE;
@@ -2440,6 +2459,19 @@ fn artifact_card(
                                     shell.update(cx, |shell, cx| shell.open_screen(&id, cx));
                                 }
                                 None => view.show(&id, cx),
+                            }
+                        })),
+                )
+                .child(
+                    design::button(("artifact-show-in-chat-card", index), "Show in chat", cx)
+                        .ghost()
+                        .small()
+                        .accessibility_label(format!("Show {} in chat", artifact.title))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(shell) = view.shell.upgrade() {
+                                shell.update(cx, |shell, cx| {
+                                    shell.present_media_in_chat(present_item.clone(), cx);
+                                });
                             }
                         })),
                 )

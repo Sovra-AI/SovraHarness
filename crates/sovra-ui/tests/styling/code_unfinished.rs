@@ -405,15 +405,9 @@ fn a_program_left_going_is_stopped_only_on_a_click_and_elsewhere_it_may_still_ru
     }
 }
 
-/// The Agents page, from the bar or, in a narrow window, from the list.
+/// The Sessions page, from the bar.
 fn show_all(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
-    if window.try_find("code-agents-open").is_none() {
-        super::code_workspace::open_list(window, cx);
-        reveal(window, "code-session-list", "code-all-agents", cx);
-        window.click("code-all-agents", cx);
-    } else {
-        window.click("code-agents-open", cx);
-    }
+    window.click("code-agents-open", cx);
     for _ in 0..3 {
         window.render_frame(cx);
     }

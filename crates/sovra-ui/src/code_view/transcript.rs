@@ -34,6 +34,7 @@ fn call_icon(call: &CodeCall) -> IconName {
         CallState::Failed => IconName::TriangleAlert,
         CallState::Done => match call.kind {
             CallKind::Look => IconName::Search,
+            CallKind::Subagent => IconName::Bot,
             CallKind::Change => IconName::Pencil,
             CallKind::Command => IconName::SquareTerminal,
             CallKind::Todos => IconName::ListChecks,

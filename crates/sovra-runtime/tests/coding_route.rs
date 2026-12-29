@@ -468,6 +468,7 @@ async fn plain_build_request_saves_the_page_and_an_explanation_does_not() {
                 readiness: None,
                 providers: vec![Arc::new(CompatibleProvider)],
                 laya: None,
+                hardware: None,
             }),
             ..RuntimeServices::default()
         },

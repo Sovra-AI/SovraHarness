@@ -223,6 +223,7 @@ fn main() -> gpui_kit::Result<()> {
                 &output.join(format!("{name}-{theme}-files.png")),
             )?;
             cx.update_window(window, |_, window, cx| {
+                window.click("knowledge-more-toggle", cx);
                 window.click("knowledge-memories", cx);
             })?;
             respond(&commands, &events)?;

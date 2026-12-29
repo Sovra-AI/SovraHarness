@@ -1127,6 +1127,59 @@ fn a_chosen_model_is_named_before_it_has_run() {
 }
 
 #[test]
+fn refreshing_git_updates_matching_session_labels_and_ignores_older_results() {
+    use crate::code::{
+        CodeState, GitStatus,
+        git_map::{Report, Repository},
+    };
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::Loaded {
+        sessions: vec![
+            session("a", "/p"),
+            session("b", "/p/"),
+            session("c", "/other"),
+        ],
+        sandboxed: false,
+    });
+    let report = |request, changes: &str| {
+        let id = "a".repeat(40);
+        let mut repo = Repository::parse(
+            "/p",
+            &format!("worktree /p\0HEAD {id}\0branch refs/heads/main\0\0"),
+            &format!("main\0{id}\0\0\0\0\0Start\n"),
+        )
+        .unwrap();
+        repo.rows[0].set_status(GitStatus::parse(&format!(
+            "# branch.head main\0# branch.oid {id}\0{changes}"
+        )));
+        CodeEvent::GitMap(std::sync::Arc::new(Report {
+            project: "/p".to_owned(),
+            request,
+            result: Ok(Some(repo)),
+        }))
+    };
+    state.apply(&report(1, "? notes.md\0"));
+    assert_eq!(
+        state.board.get("a").unwrap().workspace_label(),
+        "Project · main · 1 unsaved file"
+    );
+    state.apply(&report(3, ""));
+    state.apply(&report(2, "? older.md\0"));
+    assert_eq!(
+        state.board.get("b").unwrap().workspace_label(),
+        "Project · main"
+    );
+    assert_eq!(
+        state.board.get("c").unwrap().workspace_label(),
+        "Project folder"
+    );
+    assert!(
+        state.board.get("a").unwrap().files.is_empty(),
+        "a project preview cannot attribute changes"
+    );
+}
+
+#[test]
 fn a_branch_change_follows_the_folder_including_the_other_agents_using_it() {
     let mut desk = Desk::with(&[
         session("a", "/p"),

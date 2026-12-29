@@ -222,10 +222,15 @@ and plugin-deadline checks:
 - The Chrome plugin drives a separate Chrome profile once the person asks for a
   web task; it does not ask again for each page. What it reads can go to the
   selected model provider. Words on a page can try to mislead the model. The
-  helper refuses password and payment fields. While that window is open, Chrome
-  listens on a random local debugging port, so another program running as the
-  same person can control that window and any site signed in there. The everyday
-  Chrome profile is not used. [Chrome](docs/plugins.md#chrome).
+  helper refuses password and payment fields. After each step, the helper sends
+  a bounded viewport screenshot to Sovra so it can be displayed inline in chat
+  (and on paired phones via `DataQuery::Media`); screenshots are skipped when a
+  payment field or filled password field is visible on screen, and screenshot
+  bytes are stored locally and never sent to the model provider. While that
+  window is open, Chrome listens on a random local debugging port, so another
+  program running as the same person can control that window and any site
+  signed in there. The everyday Chrome profile is not used.
+  [Chrome](docs/plugins.md#chrome).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the
@@ -348,7 +353,7 @@ path, including project, skill and navigation checks. A text-only message
 cannot send staged files. To send chat attachments, the phone must request
 them explicitly and identify the open chat.
 
-A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+A paired phone can fetch a sent attachment by its chat and attachment IDs, or stream authorized recordings, saved artifacts, project documents, and chat attachments via `DataQuery::Media`. Each bounded 512 KiB chunk travels over the authenticated, end-to-end encrypted Iroh QUIC link (never an unauthenticated LAN HTTP server; relays observe traffic size and timing only), requires a live authenticated session, excludes soft-deleted chats and artifacts, and never accepts a filesystem path. iPhone previews a temporary private copy; Android grants read access to the selected viewer for that file.
 
 A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.
 
@@ -385,17 +390,37 @@ the recorder. Local programs with file access can still read them.
 
 A paired phone with control access can open project chats and read the
 personal library, including active project notes, indexed text, folder listings
-and meeting notes. Recording metadata includes the project, type, time and size.
-Media stays on the computer. The library accepts project-scoped source IDs
-instead of filesystem paths. It rechecks access before returning text.
+and meeting notes. Recording metadata includes the project, type, time and size
+(`recording_name`, `recorded_at_ms`, `mime`, `media_kind`, `size_bytes`).
+`DataQuery::LibraryItem` still refuses `"recording"` as a text-reader query.
+To play a recording or view a file on the phone, the phone requests bounded
+512 KiB chunks via `DataQuery::Media` over the authenticated, end-to-end
+encrypted Iroh QUIC connection (never an unauthenticated LAN HTTP server;
+relays observe traffic size and timing only) and plays or displays it locally
+on the phone. Remote phone input never triggers the computer's speakers, media
+players, or desktop browser windows. The library and media queries accept
+opaque, scoped IDs instead of filesystem paths. For every read, Sovra checks
+active-project membership before and after reading, validates generated
+recording names with `SavedRecording::parse_name`, opens files with
+`O_NOFOLLOW`, requires regular non-executable files with `nlink == 1`, validates
+container magic bytes (`RIFF..WAVE..data` or EBML), checks any supplied
+`version_ms`, enforces `offset <= len`, bounds each response to 512 KiB, and
+excludes soft-deleted artifacts and chats.
 A paired phone can also change document links. The apps ask before confirming
 the change, and the computer checks the project revision and item timestamp.
 This grants access to future edits until the link is removed.
 
-The desktop Artifacts library lists recordings by project without indexing
-their media or sending it to a model or group. **Play** hands the local file
-to the computer's media player. Sovra checks the project, generated file
-name and media header and rejects symbolic links before opening a recording.
+The desktop Artifacts library and inline chat cards list recordings by project
+without adding them to search indexes, AI audio uploads or context, or group
+shares. On desktop, WAV audio plays inline through the app's streaming
+`AudioPlaybackDevice` after the same project, `SavedRecording::parse_name`,
+`O_NOFOLLOW`, regular non-executable `nlink == 1`, and container magic-byte
+checks; **Show in chat** presents an authorized item as an inline card.
+Agent tools `list_viewable_items` and `show_in_chat` expose recording metadata
+only (never raw audio bytes). `render_image` rejects arbitrary local filesystem
+paths. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser.
 
 Confirming **Add to project** lets that project's chats read the current saved
 document and future edits. This grants no access to the source conversation,
@@ -469,6 +494,48 @@ runs) runs, so the list stops an agent's mistake, not an attacker. Choosing Auto
 trusting the agent with the person's account. See
 [Auto](docs/code-tab.md#four-steps) and
 [`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
+
+### Project terminal
+
+[Code → Terminal](docs/code-tab.md#project-terminal) starts an interactive
+shell under your computer account. It inherits the host environment and can
+access files outside the starting folder. A coding session's approval mode
+does not limit commands you type or paste. Only open projects you trust.
+The full terminal tab blocks paired-phone window control while visible.
+Development mode still allows local UI testing, including keyboard input.
+
+### Running a project and showing its page
+
+**Run** in [Code](docs/code-tab.md#see-your-project-running) starts an app or website
+project's own command, such as `npm run dev`, without a helper and **without the helper's
+approval cards**. Pressing Run (or **Start**) is the approval. The button's name, its
+tooltip, the pane and the terminal show the exact command, and Sovra refuses to start when
+the project's command changed after it was shown. The command, the scripts of the packages it installs and
+everything they start run unsandboxed under your computer account, whatever the session's
+approval mode is. Only run projects you trust. A phone cannot start one this way: its Run
+goes to the helper, with the helper's usual questions.
+
+The project's page is **code Sovra does not control, shown in a web view inside Sovra's
+window**. That web view has no channel to Sovra, no developer tools, no saved cookies or
+storage, no downloads and no camera, microphone or clipboard permission. The page itself
+stays on this computer's own addresses (`localhost`, `127.0.0.1`, `[::1]`). A link
+elsewhere opens only in your own browser, and only from a Sovra button that names the
+site. On a Mac and Linux that includes frames from other sites inside the page. Like in
+any browser, a page can still load pictures, scripts and data from the internet and send
+what you type into it; the web view is not a network barrier. It is separate from the sealed browser for plugins and screens, whose stricter
+limits are unchanged.
+
+Sovra also shows a page that a helper, or a program in a session's terminal, says is
+running. That is text anyone can write, so it may not choose what is requested. Until you
+press a button, Sovra asks only the first page (`GET /`) of the named server on this
+computer, less and less often while nothing answers, and only a server's first page opens
+by itself. For an address with a path, a query or a `#` part, **See it running** names the
+whole address, and your press opens it. What your own Run prints is asked and opened as
+printed.
+
+For a plain `index.html`, Sovra serves the project folder itself, on this computer only
+and while it runs. Other programs on the computer can read those files meanwhile. Hidden
+files and anything outside the folder are never served.
 
 ### Helpers in other terminals
 
@@ -599,8 +666,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

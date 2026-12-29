@@ -69,6 +69,10 @@ a page opens, Sovra tries again.
   Sovra cannot use the window until you choose **Continue** there.
 - Sovra will not type a password or a card number.
 - Only one open Sovra can use Chrome at a time.
+- As Sovra browses, it posts a screenshot of each step into the chat so you can
+  follow along on your computer or a paired phone. Select a screenshot (or
+  **Expand**) to view it full-screen. Screenshots are skipped on pages with
+  visible payment fields or filled password fields.
 
 Chrome forgets a helper added this way when it quits, so Sovra adds it at every
 launch through Chrome's local debugging connection

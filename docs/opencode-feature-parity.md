@@ -29,7 +29,7 @@ detection; those are therefore not parity requirements.
 
 | OpenCode tool | Behaviour upstream | Sovra | Status |
 | --- | --- | --- | --- |
-| `read` | path, offset, limit; text, folders, images, PDFs, `skill://` | `read_file`: text and folders, 2,000 lines/50 KiB pages, did-you-mean; pictures go to the model as images (described instead to a model whose catalogue says it can't see them); PDFs as their text plus up to 4 page pictures | Partial: no `skill://` |
+| `read` | path, offset, limit; text, folders, images, PDFs, `skill://` | `read_file`: text, folders, `skill://<id>` and `skill://<id>/<file>`, 2,000 lines/50 KiB pages, did-you-mean; pictures go to the model as images (described instead to a model whose catalogue says it can't see them); PDFs as their text plus up to 4 page pictures | Done |
 | `write` | create/overwrite, parent folders | `write_file`, expected-content check, formatter | Done |
 | `edit` | exact replace, `replaceAll`, CRLF aware | `edit_file` with fuzzy fallbacks, BOM/line-ending kept | Done |
 | `patch` | multi-file `*** Begin Patch` add/delete/update/move | yes: OpenCode's grammar and matching, one card for every file, all or nothing, undoable | Done (T05) |
@@ -94,7 +94,7 @@ detection; those are therefore not parity requirements.
 | --- | --- | --- |
 | `/goal` | yes | Done |
 | `/new`, `/clear` | yes | Done |
-| `/sessions` (`/resume`, `/continue`) | Projects rail | Missing as command |
+| `/sessions` (`/resume`, `/continue`) | opens the **Sessions** view for the project | Done |
 | `/models`, `/variants` | `/models` opens the More pickers | Done (native) |
 | `/agents` | opens the Agent picker | Done |
 | `/compact` | yes | Done |
@@ -127,7 +127,7 @@ detection; those are therefore not parity requirements.
 
 | Feature | Sovra | Status |
 | --- | --- | --- |
-| File tree, find a file (⌘P) | yes (substring match) | Partial: no fuzzy ranking |
+| File tree, find a file (⌘P) | yes (fuzzy ranking across path tokens, exact/prefix/substring/boundary weighted) | Done |
 | Editor | syntax colours, tabs, edit and Save (⌘S) with conflict check | Done |
 | Diff of each change, turn summary | yes | Done |
 | Review: split/unified, branch/turn sources, mark reviewed | **Review**: every file against the last commit or a branch, its changes, Mark reviewed | Done (U04): unified only; a turn's own changes are on its cards |
@@ -137,7 +137,7 @@ detection; those are therefore not parity requirements.
 | Token speed, per-turn tokens, retry countdown | retry countdown only | Partial |
 | Todos, working status, thinking | yes | Done |
 | Themes | Sovra's two themes | Upstream-only (Sovra design system) |
-| Notifications when a turn ends or needs you | none | Missing |
+| Notifications when a turn ends or needs you | bell, OS notification and paired phones announce when an agent needs you, finishes or gets stuck | Done |
 | Configurable keybinds | fixed shortcuts | Upstream-only |
 
 ## 7. Permissions

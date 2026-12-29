@@ -69,7 +69,7 @@ pub struct GitStatus {
     pub ahead: u32,
     pub behind: u32,
     pub files: Vec<GitFile>,
-    /// More than [`MAX_STATUS_FILES`] files changed; only the first are listed.
+    /// Only a preview of the changed files is listed.
     pub truncated: bool,
 }
 
@@ -106,6 +106,14 @@ impl GitStatus {
                     status.files.push(file);
                 } else {
                     status.truncated = true;
+                    // An unresolved file may come after thousands of normal
+                    // entries. Never let the display cap hide the conflict.
+                    if file.staged == FileState::Conflicted
+                        && let Some(last) = status.files.last_mut()
+                        && last.staged != FileState::Conflicted
+                    {
+                        *last = file;
+                    }
                 }
             }
         }
@@ -557,7 +565,7 @@ mod tests {
 
     #[test]
     fn huge_statuses_are_bounded_but_flagged() {
-        let output = (0..MAX_STATUS_FILES + 5).fold(String::new(), |mut output, i| {
+        let mut output = (0..MAX_STATUS_FILES + 5).fold(String::new(), |mut output, i| {
             output.push_str("? file");
             output.push_str(&i.to_string());
             output.push('\0');
@@ -566,6 +574,10 @@ mod tests {
         let status = GitStatus::parse(&output);
         assert_eq!(status.files.len(), MAX_STATUS_FILES);
         assert!(status.truncated);
+        output.push_str("u UU N... 100644 100644 100644 100644 aaa bbb ccc needs resolution\0");
+        let status = GitStatus::parse(&output);
+        assert_eq!(status.files.len(), MAX_STATUS_FILES);
+        assert!(status.truncated && status.conflicted());
     }
 
     #[test]

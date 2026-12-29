@@ -7,6 +7,7 @@
 mod admission;
 mod artifacts;
 mod capabilities;
+mod chat_media;
 mod chrome;
 mod code_activity;
 mod code_retry;
@@ -30,6 +31,7 @@ mod memory;
 mod native_components;
 mod native_ui;
 mod opencode;
+mod openrouter;
 mod orchestrator;
 mod pool_cards;
 mod project;
@@ -276,6 +278,10 @@ pub struct AdkHarness {
     earlier_requests: Arc<[String]>,
     /// Set by [`AdkHarness::with_artifact_saver`]; team members inherit it.
     artifact_saver: Option<ArtifactSaver>,
+    /// Set by [`AdkHarness::with_chat_media_provider`]; cleared for untrusted senders.
+    chat_media_provider: Option<Arc<dyn sovra_core::chat_media::ChatMediaProvider>>,
+    /// Per-session queue of `show_in_chat` cards drained into `AgUiSurface` events.
+    chat_media_widgets: chat_media::CollectedMedia,
     /// Skills the model may apply unasked; appended only while `load_skill` is offered.
     skill_guide: Option<String>,
     /// Connected tool name → its own title, so the work log shows the title.
@@ -323,6 +329,8 @@ impl AdkHarness {
         scoped.file_reader = None;
         scoped.page_viewer = None;
         scoped.artifact_saver = None;
+        scoped.chat_media_provider = None;
+        scoped.chat_media_widgets = chat_media::CollectedMedia::default();
         scoped.rebuild(scoped.base_instruction.clone(), Vec::new())
     }
 
@@ -604,6 +612,7 @@ impl AdkHarness {
             None,
             false,
             model.supports("tools"),
+            model.context_length,
         )?;
         harness.response_model = ResponseModel {
             route: None,
@@ -639,7 +648,7 @@ impl AdkHarness {
         timeouts: adk_model::HttpTimeouts,
     ) -> Result<Arc<dyn Llm>, Error> {
         let llm: Arc<dyn Llm> = match connection.kind {
-            ProviderKind::OpenRouter => Arc::new(
+            ProviderKind::OpenRouter => openrouter::ReasoningOpenRouterClient::wrap(
                 adk_model::OpenRouterClient::new(
                     adk_model::OpenRouterConfig::new(&secret.0, &model.id)
                         .with_base_url(&connection.base_url)
@@ -711,25 +720,26 @@ impl AdkHarness {
                 if connection.base_url.starts_with("http://") {
                     anthropic = anthropic.allow_insecure_http();
                 }
-                let plain = thinking::anthropic_budget(model, thinking)
-                    .map(|budget| {
-                        adk_model::AnthropicClient::new(anthropic.clone())
+                let budget = thinking::anthropic_budget(model, thinking);
+                let configured = thinking::anthropic_config(anthropic.clone(), model, thinking);
+                let plain = configured
+                    .thinking
+                    .is_some()
+                    .then(|| {
+                        adk_model::AnthropicClient::new(anthropic)
                             .and_then(|client| client.with_timeouts(timeouts))
-                            .map(|client| (budget, client.with_retry_config(retry.clone())))
+                            .map(|client| client.with_retry_config(retry.clone()))
                     })
                     .transpose()
                     .map_err(Error::ModelInit)?;
-                let anthropic = thinking::anthropic_config(anthropic, model, thinking);
                 let client: Arc<dyn Llm> = Arc::new(
-                    adk_model::AnthropicClient::new(anthropic)
+                    adk_model::AnthropicClient::new(configured)
                         .and_then(|client| client.with_timeouts(timeouts))
                         .map_err(Error::ModelInit)?
                         .with_retry_config(retry),
                 );
                 match plain {
-                    Some((budget, plain)) => {
-                        thinking::BudgetRoute::wrap(client, Arc::new(plain), budget)
-                    }
+                    Some(plain) => thinking::BudgetRoute::wrap(client, Arc::new(plain), budget),
                     None => client,
                 }
             }
@@ -818,6 +828,7 @@ impl AdkHarness {
             None,
             false,
             false,
+            None,
         )?;
         harness.is_borrowed_group_llm = true;
         Ok(harness)
@@ -847,6 +858,7 @@ impl AdkHarness {
             None,
             false,
             true,
+            None,
         )
     }
 
@@ -988,10 +1000,17 @@ impl AdkHarness {
             search,
             web_search_enabled,
             self.tools_enabled,
+            self.context_window,
         )?;
         built.response_model.clone_from(&self.response_model);
         built.secrets.clone_from(&self.secrets);
         built.artifact_saver.clone_from(&self.artifact_saver);
+        built
+            .chat_media_provider
+            .clone_from(&self.chat_media_provider);
+        built
+            .chat_media_widgets
+            .clone_from(&self.chat_media_widgets);
         built.skill_guide.clone_from(&self.skill_guide);
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
@@ -1006,6 +1025,7 @@ impl AdkHarness {
         Ok(built)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
         config: &AgentConfig,
         llm: Arc<dyn Llm>,
@@ -1014,6 +1034,7 @@ impl AdkHarness {
         search: Option<SearchClient>,
         web_search_enabled: bool,
         tools_enabled: bool,
+        context_window: Option<u64>,
     ) -> Result<Self, Error> {
         let is_borrowed_group_llm = parent.is_some_and(|parent| parent.is_borrowed_group_llm);
         let tools_enabled = tools_enabled && !is_borrowed_group_llm;
@@ -1030,17 +1051,29 @@ impl AdkHarness {
             |parent| parent.standing_instruction.clone(),
         );
         let documents_only = parent.is_some_and(|p| p.documents_only);
-        let mut instruction = if tools.is_empty() || documents_only {
+        let compact = context_window.is_some_and(|window| window <= 8_192);
+        let include_ui_instruction = context_window.is_none_or(|window| window > 8_192);
+        let include_skill_guide = context_window.is_none_or(|window| window > 16_384);
+        let mut instruction = if tools.is_empty() || documents_only || !include_ui_instruction {
             base_instruction.clone()
         } else {
             format!("{base_instruction}\n\n{}", native_ui::INSTRUCTION)
         };
         // After any explicit `/skill` block, so that block stays the first selection marker.
-        if let Some(guide) = parent.and_then(|parent| parent.skill_guide.as_ref())
+        if include_skill_guide
+            && let Some(guide) = parent.and_then(|parent| parent.skill_guide.as_ref())
             && tools_enabled
             && tools.iter().any(|tool| tool.name() == "load_skill")
         {
             instruction = format!("{instruction}\n\n{guide}");
+        }
+        if tools_enabled
+            && !documents_only
+            && tools
+                .iter()
+                .any(|tool| tool.name() == chat_media::SHOW_IN_CHAT_TOOL)
+        {
+            instruction = format!("{instruction}\n\n{}", chat_media::INSTRUCTION);
         }
         let stored_tools = tools
             .into_iter()
@@ -1067,6 +1100,7 @@ impl AdkHarness {
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
+            compact,
         })?;
         let sessions = parent.map_or_else(
             || Arc::new(InMemorySessionService::new()),
@@ -1106,6 +1140,8 @@ impl AdkHarness {
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
             artifact_saver: None,
+            chat_media_provider: None,
+            chat_media_widgets: chat_media::CollectedMedia::default(),
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
@@ -1244,6 +1280,7 @@ impl AdkHarness {
                         && !forward_adk_event(
                             session_id,
                             &delta,
+                            &self.chat_media_widgets,
                             &mut response_model,
                             started,
                             events,
@@ -1266,10 +1303,18 @@ impl AdkHarness {
                         work.finish(false);
                         work.send(session_id, events).await;
                     }
-                    let message = if err.is_model() && err.is_unauthorized() {
+                    let message = if err.code == admission::ERROR_CODE {
+                        err.message.clone()
+                    } else if err.is_model() && err.is_unauthorized() {
                         rejected_key_message(&self.response_model.provider)
                     } else if let Some(credits) = credits_block_reply(&err) {
                         credits
+                    } else if let Some(local) = local_model_reply(
+                        &err,
+                        &self.response_model.provider,
+                        &self.response_model.model_id,
+                    ) {
+                        local
                     } else if err.code == "model.openrouter.request_failed" {
                         "Sovra couldn’t reconnect to OpenRouter. Check your internet connection, then ask Sovra to continue.".to_owned()
                     } else if sovra_core::work::is_step_limit_error(&err.to_string()) {
@@ -1395,7 +1440,15 @@ impl AdkHarness {
                 answer.append(&text);
             }
             if !self.documents_only
-                && !forward_adk_event(session_id, &delta, response_model, started, events).await
+                && !forward_adk_event(
+                    session_id,
+                    &delta,
+                    &self.chat_media_widgets,
+                    response_model,
+                    started,
+                    events,
+                )
+                .await
             {
                 return false;
             }
@@ -1469,12 +1522,14 @@ impl AdkHarness {
 async fn forward_adk_event(
     session_id: &str,
     adk_event: &adk_core::Event,
+    chat_media_widgets: &chat_media::CollectedMedia,
     response_model: &mut Option<ResponseModel>,
     started: std::time::Instant,
     events: &Sender<Event>,
 ) -> bool {
     let mut widgets = native_ui::extract_surfaces(adk_event);
     widgets.extend(artifacts::saved_artifact_widgets(adk_event));
+    widgets.extend(chat_media_widgets.drain(session_id));
     widgets.extend(pool_cards::widgets(adk_event));
     widgets.extend(code_offer::widgets(adk_event));
     widgets.extend(screens::widgets(adk_event));
@@ -1553,6 +1608,51 @@ fn credits_block_reply(err: &adk_core::AdkError) -> Option<String> {
     } else {
         None
     }
+}
+
+/// Plain wording for common local/server model failures (out of memory,
+/// missing model, upstream context-length exceeded). `None` for other errors.
+fn local_model_reply(err: &adk_core::AdkError, provider: &str, model_id: &str) -> Option<String> {
+    if !err.is_model() {
+        return None;
+    }
+    let lower = err.message.to_ascii_lowercase();
+    let model = if model_id.is_empty() {
+        "This model"
+    } else {
+        model_id
+    };
+    let provider = if provider.is_empty() {
+        "your AI service"
+    } else {
+        provider
+    };
+    if lower.contains("requires more system memory")
+        || lower.contains("cuda out of memory")
+        || lower.contains("not enough memory")
+    {
+        return Some(format!(
+            "{model} needs more memory than this computer has free right now. Close other heavy apps or pick a smaller model in Models."
+        ));
+    }
+    if (err.details.upstream_status_code == Some(404)
+        || err.category == adk_core::ErrorCategory::NotFound)
+        && lower.contains("not found")
+    {
+        return Some(format!(
+            "{model} isn't available on {provider} right now. Open Models, press Refresh, or pick another model."
+        ));
+    }
+    if (err.details.upstream_status_code == Some(400)
+        || err.category == adk_core::ErrorCategory::InvalidInput)
+        && (lower.contains("context length")
+            || lower.contains("maximum context")
+            || lower.contains("too many tokens")
+            || lower.contains("prompt is too long"))
+    {
+        return Some(sovra_core::ContextLimitError.to_string());
+    }
+    None
 }
 
 /// Says what to do instead of showing the raw `model.unauthorized` code: the reply
@@ -1982,6 +2082,7 @@ mod tests {
             assert!(futures::executor::block_on(forward_adk_event(
                 "test",
                 &event,
+                &chat_media::CollectedMedia::default(),
                 &mut model,
                 std::time::Instant::now(),
                 &tx
@@ -2100,6 +2201,46 @@ mod tests {
                 .get("connected_mail_send")
                 .map(String::as_str),
             Some("Send mail")
+        );
+    }
+
+    #[test]
+    fn local_model_errors_read_in_plain_language() {
+        let oom = adk_core::AdkError::model(
+            "ollama API error (HTTP 500): model requires more system memory (18.4 GiB) than is available",
+        );
+        assert!(
+            local_model_reply(&oom, "Ollama", "qwen3-coder:30b")
+                .unwrap()
+                .contains("needs more memory")
+        );
+        let missing = adk_core::AdkError::new(
+            adk_core::ErrorComponent::Model,
+            adk_core::ErrorCategory::NotFound,
+            "model.not_found",
+            "model 'qwen2.5-coder:7b' not found",
+        )
+        .with_upstream_status(404);
+        assert!(
+            local_model_reply(&missing, "Ollama", "qwen2.5-coder:7b")
+                .unwrap()
+                .contains("isn't available on Ollama")
+        );
+        let too_long = adk_core::AdkError::new(
+            adk_core::ErrorComponent::Model,
+            adk_core::ErrorCategory::InvalidInput,
+            "model.invalid_input",
+            "maximum context length exceeded",
+        )
+        .with_upstream_status(400);
+        assert_eq!(
+            local_model_reply(&too_long, "LM Studio", "local"),
+            Some(sovra_core::ContextLimitError.to_string())
+        );
+        let other = adk_core::AdkError::model("temporary glitch");
+        assert_eq!(
+            local_model_reply(&other, "Ollama", "qwen2.5-coder:7b"),
+            None
         );
     }
 }

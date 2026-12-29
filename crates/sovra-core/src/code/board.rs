@@ -712,6 +712,29 @@ impl AgentBoard {
         self.cards.get(id)
     }
 
+    /// A refresh can observe edits made outside Sovra. Refresh only display
+    /// labels. The bounded preview cannot establish authorship, a worktree
+    /// boundary or the full set of files to commit.
+    pub(super) fn refresh_checkout_labels(
+        &mut self,
+        project: &str,
+        repo: &super::git_map::Repository,
+    ) {
+        for (index, row) in repo.rows.iter().take(repo.worktrees).enumerate() {
+            let (Some(status), Some(tree)) = (&row.status, &row.worktree) else {
+                continue;
+            };
+            let checkout = status.checkout_label();
+            for card in self.cards.values_mut().filter(|card| {
+                same_folder(&card.folder, &tree.path)
+                    || (index == 0 && same_folder(&card.folder, project))
+            }) {
+                card.branch.clone_from(&status.branch);
+                card.checkout = Some(checkout.clone());
+            }
+        }
+    }
+
     /// The same board with only the agents of `project`; all of them for `None`.
     /// The Code page shows one project at a time ([`super::projects`]).
     #[must_use]
@@ -1410,6 +1433,7 @@ impl AgentBoard {
                 None
             }
             CodeEvent::GoalAccepted { .. }
+            | CodeEvent::SubagentCounts(_)
             | CodeEvent::GitMap(_)
             | CodeEvent::Projects(_)
             | CodeEvent::FolderMissing { .. }
@@ -1425,6 +1449,8 @@ impl AgentBoard {
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::AgentChanged { .. }
             | CodeEvent::Console { .. }
+            | CodeEvent::LiveOutput { .. }
+            | CodeEvent::AskedByPhone
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Reviewed { .. }
             | CodeEvent::Attached { .. }

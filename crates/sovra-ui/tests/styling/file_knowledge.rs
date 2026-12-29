@@ -104,6 +104,8 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             });
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 reveal(window, "knowledge-relationships", cx);
                 window.click("knowledge-relationships", cx);
             })
