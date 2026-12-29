@@ -1,17 +1,20 @@
 - **One button: Run.** It runs exactly what you see, and is **Stop** while it runs. You do not
   have to test a workflow first. The first time, Sovra asks once, in short sentences, about
   what is new: the files it reads or changes, the apps it uses, and what it gives to your AI.
-  After that Run does not ask again, until the workflow can do something new. See
+  After that Run asks again only about what is new. Other words that leave Sovra are, and so is
+  a step that is done in more cases than before. See
   [Press Run](docs/workflows.md#press-run).
 - **You see each step as it goes.** The card at work is marked, and a finished card shows what
   it gave as a sentence or a table, never as raw data.
 - **A question can go two ways, or be answered in words.** Say yes and the workflow goes one
   way, no and it goes another. Or write your answer. The question stands in the chat and
   behind the bell. Before something that cannot be undone, it says exactly what a yes lets
-  Sovra do. See [Answer a question](docs/workflows.md#answer-a-question).
+  Sovra do. When your answer is given to an app, it says which one. A yes can be pressed once
+  all of the question was on the screen. No can always be pressed. See
+  [Answer a question](docs/workflows.md#answer-a-question).
 - **A test run changes nothing.** It shows what each step would do. It does read the files, ask
-  your AI and look things up in the apps where you allow that, and it asks before it reads a
-  folder Sovra's helper chose. See [Test run](docs/workflows.md#test-run).
+  your AI and look things up in the apps where you allow that, so it first asks you about what
+  of that is new. See [Test run](docs/workflows.md#test-run).
 - **Past runs lists every run**, with who started it, how long it took and how it ended. Press
   one to see it on the picture. Times when it did not run are listed with the reason.
 - **Stop everything** on the Workflows page stops every run at once, and nothing starts until

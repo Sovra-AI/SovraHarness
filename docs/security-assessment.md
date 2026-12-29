@@ -1032,6 +1032,28 @@ and those in an app were written and tested on 27 December 2026.
   question anything but a yes or a no is no result, and the person is asked. Tests:
   `the_ai_is_given_the_question_and_the_text_and_its_answer_is_the_result`,
   `a_question_the_ai_does_not_answer_did_not_happen_and_nothing_is_guessed`.
+- **What was read is never what that AI is told to do.** The question of the step may be made of
+  the workflow's own words and of what a person answered, and of nothing else. Refused in it, whole
+  or inside a longer text, is what any step gives back that uses a file, a folder or an app, names
+  of files included, and what the AI answered about any of it, through however many steps. The
+  check follows where a value comes from and reads no words
+  ([`instruction.rs`](../crates/sovra-core/src/workflows/instruction.rs)), so no wording gets
+  past it and it does not rest on a model obeying. An edit that would bring it in is refused, the
+  checker keeps such a workflow from being run, tried or switched on, and the run looks once more
+  before it asks, which also covers a workflow and a run from an earlier Sovra. Tests:
+  `what_was_read_is_never_what_the_ai_is_told_to_do`,
+  `everything_a_file_step_gives_counts_as_read`,
+  `a_note_counts_as_what_was_put_into_it`,
+  `an_if_does_not_make_what_was_read_an_instruction`,
+  `the_workflows_words_and_a_persons_answers_may_tell_the_ai_what_to_do`,
+  `every_step_that_asks_the_ai_is_known_here`,
+  `an_edit_that_makes_what_was_read_an_order_is_refused_and_says_what_to_do`,
+  `nothing_that_was_read_is_offered_for_a_question`,
+  `a_run_an_earlier_sovra_started_ends_before_the_ai_is_told_what_was_read`,
+  `it_cannot_be_turned_on_or_go_live_before_it_is_put_right`,
+  `a_workflow_in_use_that_lets_a_file_tell_the_ai_what_to_do_runs_only_once_put_right`,
+  `one_that_is_on_does_not_start_at_its_time_and_the_list_of_runs_says_so`. What this leaves open
+  is under [what remains](#workflows-what-remains).
 - **An answer is text.** Nothing an app answers is read as a step, an action or a yes. Test:
   `orders_in_an_answer_are_text_and_change_no_later_step`. A question the app asks back is
   declined.
@@ -1187,20 +1209,22 @@ and those in an app were written and tested on 27 December 2026.
   and refuses the press, from the window and from a phone alike. Tests:
   `a_plan_waits_for_notion_and_is_then_built_with_it`,
   `a_plan_that_needs_an_app_is_not_approved_from_a_phone_before_the_app_is_there`.
-- **A try reads no folder the helper chose without a yes.** A try really lists and reads
-  what the workflow names, and in a workflow that is off or run by hand the helper can enter
-  any folder that a workflow may name. The desk keeps which folders the person
-  chose or said yes to, and every try is refused while another one is named
-  ([`first_try.rs`](../crates/sovra-core/src/workflow_desk/first_try.rs)). The yes is a
-  command that only a screen sends, for the version that was on screen. It covers the
-  folder and not what is found in it. A folder of the version the person last put to use
-  needs none. What a try reads stays in its record and on the screen, and is not told to the
-  helper or written in a chat. **Limit:** a step that asks the AI is carried out in a try, so
-  that AI is given what the step before it read, and no question comes first about that.
-  Tests:
+- **A test run asks first about everything it really does.** It reads files and folders, looks
+  things up in apps and gives the AI what was read. What of that the person has not agreed to
+  is listed first, whoever chose it, and every test run is refused until they said yes
+  ([`first_try.rs`](../crates/sovra-core/src/workflow_desk/first_try.rs),
+  [`may_try_now`](../crates/sovra-core/src/workflow_runs.rs)). The list is made by the same code
+  as the one before a run, against the version last agreed to. The yes is a command that only a
+  screen sends. It holds for exactly the workflow that was on screen, by its hash, and any
+  change asks again. It puts nothing to use, so it is no yes to a run. A phone has no form for
+  it. What a test run reads stays in its record and on the screen, and is not told to the
+  helper or written in a chat. Tests:
+  `a_test_run_asks_before_the_words_of_a_look_up_go_out`,
+  `a_yes_is_for_the_workflow_as_it_was_read_and_for_no_other`,
+  `only_what_a_test_run_really_does_is_asked_about`,
+  `a_yes_to_a_test_run_lets_no_run_send_the_words`, `the_yes_is_the_persons_alone`,
   `a_try_waits_for_the_yes_and_what_it_reads_reaches_neither_a_chat_nor_the_ai` (a workflow
-  without such a step), `a_folder_the_helper_chose_is_asked_about_once_and_another_one_again`,
-  `a_folder_the_person_chose_is_never_asked_about_and_one_they_left_alone_is`.
+  without a step that asks the AI).
 - **What is new is asked about before it can happen.** **Run**, the switch and **Make it
   live** are each refused by the desk, with the list of what is new, until the person has said
   yes to it. No screen can leave that out
@@ -1210,18 +1234,118 @@ and those in an app were written and tested on 27 December 2026.
   cannot be read everything counts as new. Counted as new are: an action, an app or a folder;
   a person or place something goes to; a step that now changes things or cannot be undone; a
   step that runs in other cases or sooner; a question that is gone, moved, weaker or longer
-  open; a **Stop** that is gone; another test in an **If**; a raised limit; a set time; and
-  something a step read that the AI is now given. That sentence does not say whether the AI is
+  open; a **Stop** that is gone; another test in an **If**, or another answer that decides in it;
+  a raised limit; a set time;
+  something a step read that the AI is now given; and other words or values that a step hands to
+  an app, a file step or the AI. That sentence does not say whether the AI is
   on this computer, because the choice of AI can change after the yes. What only talks inside
   Sovra is not asked about, and neither is an AI that is given only the workflow's own words
-  and answers to its questions. Tests:
+  and answers to its questions, as long as its answer goes on to nothing outside Sovra. Tests:
   `a_run_asks_once_about_what_it_does_outside_sovra`,
   `a_workflow_is_turned_on_once_the_person_said_yes_to_what_it_does`,
   `a_change_with_something_new_in_it_waits_to_be_made_live`,
   `small_changes_do_not_add_up_to_something_nobody_was_asked_about`,
   `everything_new_is_said`, `whatever_the_edits_everything_new_is_said`,
   `a_question_that_is_removed_moved_or_weakened_is_a_widening`.
-  **Limit: other words are not new.** See the list of what is not protected below.
+- **Other words that leave Sovra are new.** A helper that was misled could otherwise write what
+  it read into a look-up the person agreed to before. Every input of a step that reaches outside
+  is compared with the version last agreed to, whichever way the change came: an edit, a step
+  written again under another name, an undo, a version brought back or a suggestion that was
+  kept. A step that hands on what a new step gives is new too, through however many steps. The
+  helper's change to a workflow that is on lists them beside **Keep**. Only words the person
+  typed into that very input themselves need no question
+  ([`own_words.rs`](../crates/sovra-core/src/workflow_desk/own_words.rs)): not when they changed
+  a text the helper wrote, not for a place, and not for a result of an earlier step. Tests:
+  `every_way_to_hand_over_other_words_is_asked_about`,
+  `a_look_up_whose_words_the_helper_swapped_is_asked_about_before_it_goes_out`,
+  `words_that_reach_an_app_by_way_of_the_ai_are_asked_about`,
+  `only_words_the_person_typed_themselves_need_no_question`,
+  `a_workflow_that_starts_by_itself_never_puts_other_words_to_use_by_itself`,
+  `other_words_never_go_live_by_themselves`,
+  `a_suggestion_says_other_words_that_would_leave_sovra`.
+- **Another question is new when something outside Sovra can still be reached from it.** Any
+  answer but a no
+  lets the run go on, so what a person is told there counts whether or not the answer is used. A
+  choice also hands over words the workflow wrote, and a step looks an answer up by the name of
+  the question and of the box, which nobody is shown. So the same look-up could be handed the
+  answer to something else than was agreed to. Compared with the version last agreed to are what
+  a question asks, its choices, and the words and kind of each box
+  ([`questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). What a step is
+  handed, what an **If** goes by or compares with, and what a later question shows are compared by
+  the box the person sees and never by its saved name. The same holds when a question takes the
+  place of an AI step whose yes or no decided. One rule holds for
+  every kind of question. A step on the other way of an **If** cannot be reached from a
+  question, and neither can one behind a **Stop**
+  ([`reach.rs`](../crates/sovra-core/src/workflows/edit/reach.rs)). For a question or a **Stop**
+  that is gone, moved or weaker, every step that stands after it in the list counts instead,
+  because it can be what kept that step from being reached. What the AI is told to write counts
+  in the same way when a question shows
+  it. This holds wherever other words are asked about: before a run by the button or by its
+  name, for the switch, **Make it live**, a suggestion, a test run and a phone. Only a question
+  the person wrote on its card themselves needs none, and its words are judged apart from its
+  choices or boxes. When those words show an answer, another answer there is asked about all the
+  same. Tests:
+  `every_kind_of_question_is_asked_about_when_something_outside_comes_after_it`,
+  `the_order_behind_any_question_is_asked_about_when_something_outside_comes_after`,
+  `another_box_beside_the_one_a_step_is_handed_is_said_too`,
+  `a_test_run_says_another_question_its_own_steps_do_not_say`,
+  `a_choice_the_helper_wrote_is_asked_about_before_it_can_be_pressed`,
+  `a_choice_is_asked_about_however_far_it_goes`,
+  `a_box_that_becomes_a_choice_is_asked_about`,
+  `two_boxes_that_trade_names_are_asked_about`,
+  `a_question_counts_by_what_can_still_be_reached_from_it`,
+  `what_leads_to_a_question_or_an_if_counts_by_what_can_be_reached_from_there`,
+  `a_stop_that_is_taken_out_is_said_all_the_same`,
+  `a_question_whose_answer_goes_out_is_asked_about_when_it_asks_something_else`,
+  `choices_that_decide_what_is_done_are_asked_about`,
+  `a_yes_to_something_else_is_asked_about`,
+  `what_a_question_shows_is_asked_about_when_the_ai_is_told_to_show_something_else`,
+  `a_question_the_person_wrote_themselves_is_not_asked_about`,
+  `a_workflow_that_starts_by_itself_waits_with_another_question`; and for the answer that decides
+  ([`decides.rs`](../crates/sovra-core/src/workflow_desk/attack_tests/questions/decides.rs)):
+  `two_boxes_that_trade_names_under_an_if_are_asked_about`,
+  `a_workflow_that_is_on_waits_when_another_box_decides`,
+  `a_box_that_decides_by_way_of_the_ai_is_asked_about`,
+  `an_answer_an_if_compares_with_is_asked_about`,
+  `a_question_that_shows_the_answer_in_another_box_says_so`,
+  `a_text_with_the_answer_in_another_box_is_asked_about`,
+  `a_question_in_the_place_of_the_ai_that_decided_is_asked_about`,
+  `a_box_in_the_place_of_a_choice_says_which_one_decides`,
+  `two_questions_that_trade_names_say_which_one_decides`,
+  `two_boxes_that_look_alike_say_which_one_decides`,
+  `boxes_that_differ_far_into_their_words_are_told_apart_or_cut`,
+  `an_answer_shown_in_words_of_the_person_is_asked_about_when_it_is_another_one`,
+  `questions_that_show_each_other_are_compared_as_well`.
+- **A step that is done in more cases than before is new.** What a person agreed to for one answer
+  they did not agree to for every answer. For each step that changes something or leaves this
+  computer, the ways of the **If** steps around it are compared with those it was in. A step that is
+  new under its name is compared with the ones that made the very same call
+  ([`edit.rs`](../crates/sovra-core/src/workflows/edit.rs)), so taking a step out and writing it
+  again beside its **If** is asked about. A step that only reads on this computer is not compared
+  this way, and neither is the same call once more on the way it was on. Test:
+  `the_same_step_under_a_new_name_is_asked_about_when_other_answers_lead_to_it`.
+- **A question says which app gets the answer.** The sentence is Sovra's and is worked out from
+  the version the run keeps to, also when the answer reaches the app in what the AI or a file
+  step made of it. Of several boxes it says which one goes. An app that Sovra has not checked is
+  named with its address ([`answered.rs`](../crates/sovra-core/src/workflows/answered.rs)).
+  Tests: `a_question_says_which_app_gets_the_answer`,
+  `of_more_boxes_it_says_which_one_goes`,
+  `a_choice_that_goes_to_an_app_says_so_and_another_one_is_asked_about_first`,
+  `who_may_answer_on_a_phone_is_told_there_where_the_answer_goes`.
+- **Nobody is asked for a yes to words they were not shown.** Of a long text that changed, the
+  question has the part that is new. When something new is still left out, it says how many
+  letters or things are missing, and the card has all of it. In the sentence of a step, "as
+  before" is said only of words that the step or the question handed on in the version agreed to,
+  because those are the ones a person was shown. Words that stayed in Sovra until now, such as a
+  choice, the words beside a box or an order to the AI, are new as a whole. When something new was
+  left out, a paired phone is given no question, and a run or the switch is refused from there,
+  also with a yes. The same holds for a question longer than 2,000 letters. Tests:
+  `a_change_cannot_hide_behind_what_was_there_before`,
+  `nothing_that_has_to_be_judged_is_cut_without_saying_so`,
+  `words_of_a_question_nobody_was_shown_are_never_called_as_before`,
+  `an_order_to_the_ai_nobody_was_shown_is_never_called_as_before`,
+  `a_phone_is_never_asked_for_a_yes_to_words_it_was_not_shown`,
+  `a_yes_from_a_phone_to_more_than_it_can_show_is_refused`.
 - **The helper's change to what starts by itself waits.** While a workflow is on, every change
   the helper makes to what it does becomes a suggestion that only the person keeps, when the
   workflow sends or changes anything outside Sovra before or after the change. A look-up in an
@@ -1271,7 +1395,7 @@ and those in an app were written and tested on 27 December 2026.
   `a_version_in_use_that_was_changed_behind_the_desk_is_not_run`,
   `a_run_finishes_on_the_version_it_started_with_when_a_new_one_is_turned_on`.
 - **A yes counts for what was read.** Every yes, to **Run**, to the switch, to **Make it
-  live**, to **Keep** and to a folder a try reads, carries the hash of the workflow it was
+  live**, to **Keep** and to a test run, carries the hash of the workflow it was
   shown with. The desk compares it with what is there, does nothing when it is another one,
   and says to look again. Tests:
   `a_workflow_is_put_to_use_as_it_was_seen_and_remembers_the_chat`,
@@ -1471,7 +1595,7 @@ and those in an app were written and tested on 27 December 2026.
   `what_is_refused_is_named_in_quotes_and_a_steps_own_name_not_at_all`,
   `no_name_gets_out_of_its_quotes_in_what_a_file_action_says`,
   `no_word_of_a_workflow_starts_a_line_on_its_card_or_in_its_sentences`,
-  `no_word_of_a_workflow_starts_a_line_in_its_picture_or_its_undo_lane`,
+  `no_word_of_a_workflow_starts_a_line_on_its_board`,
   `what_a_yes_covers_is_one_line_whatever_a_step_read`,
   `the_checker_refuses_what_does_not_show_wherever_it_is`,
   `an_edit_that_brings_such_text_in_is_refused_and_not_repeated`. The marks that emoji,
@@ -1550,21 +1674,23 @@ online or shared folder is treated as an ordinary folder.
   card that asks shows the lines of a question as lines, inside a box with an edge beside
   every one of them, and counts empty lines, so that nothing Sovra says is pushed away. What
   stands under a notice's title and a line in the chat are drawn as they are.
-- **Other words are not counted as new, and are not asked about.** What counts is what a step
-  does, where, and what the AI is given to read. Not counted are the words of a question, a
-  message, a notice or a note, the question an AI is asked, which file is used in the same
-  folder, and the words a step looks for in an app. In a workflow that is off or run by hand
-  the helper can change these at once, and the next **Run** says nothing about them. So a
-  helper that was misled can write other words into a look-up the person agreed to before,
-  and the app is sent those words. A look-up is refused without a question directly before it
-  when it hands over what an earlier step read somewhere else, and so is every step that
-  changes something in an app. In a workflow that starts by itself such a change by the helper
-  waits for **Keep**, and the bar for it lists only what is new. The cards of the picture show
-  the words.
-- **The question before a run is shortened.** It says places in full. A text of more than 400
-  letters and a list of more than 11 things are cut, with how much is left out. A paired phone
-  is sent the first 2,000 letters and how many more things there are, beside the whole list of
-  what the workflow is allowed to do. The card of the step has all of it.
+- **What stays in Sovra may say anything.** The words of a line in the chat, a notice or a note
+  can be changed without a question. A line in the chat reaches the AI of that chat later, in
+  the quote described above. The cards of the picture show the words (test:
+  `what_stays_in_sovra_may_say_anything`). The same holds for a question with
+  nothing outside Sovra after it (tests: `questions_that_only_lead_to_the_chat_never_ask_anything_new`,
+  `a_chat_with_questions_and_the_ai_is_never_asked_about`), for the name of the workflow, and for
+  a line written in the chat just before a question. A question that is added is asked about only
+  when its answer goes on to something outside Sovra.
+- **What a question shows from a file, an app or the AI is different in each run.** Nobody is
+  asked about that. When something outside Sovra can still be reached from the question, only
+  another place it is taken from, or another task for the AI that writes it, is new.
+- **The sentence about where an answer goes names apps only.** It says nothing when only the AI
+  or a file step is given the answer, when an **If** looks at it, or of a yes or a no. A phone
+  gets it at the start of `then.words`. The computer cannot see whether the phone app shows it.
+- **A long text in the question before a run can be cut on the computer.** It then says how much
+  is missing, and the person can say yes without opening the card. Sovra cannot see whether a
+  phone app showed the question it was sent.
 - **An answer's line in the chat can be missing.** An answer counts once it is in the run's
   history. The line about it is written after that. When Sovra closes in between, or the chat
   cannot be written, the line is never made up for. The history of the run has the answer.
@@ -1628,20 +1754,25 @@ online or shared folder is treated as an ordinary folder.
 - **An app says itself which of its tools only look.** Sovra takes every other tool as one that
   changes things, and never makes a tool looser than it says. An app that marks a tool falsely
   has it called without a question, once the person allowed look-ups there. The words of a
-  look-up that stand in the workflow go to the app without a question too, also in a try.
+  look-up that stand in the workflow are asked about once, before the first run or test run that
+  sends them, and go to the app without a question after that.
 - **A yes is to what is sent, and not to what the app does with it.** Sovra cannot see that.
-- **A text that is given to the AI in a step can lead it to a wrong answer**, and a yes or no
-  can choose a branch. It cannot add a step or change what one does. A step that changes
-  something in an app still asks the person. A file step after such an **If** does not, but
-  for one that replaces a file.
+- <a id="workflows-what-remains"></a>**A text that is given to the AI in a step can lead it to a
+  wrong answer**, and a yes or no
+  can choose a branch. It cannot say what the AI is to do, add a step or change what one does. A
+  step that changes something in an app still asks the person. A file step after such an **If**
+  does not, but for one that replaces a file.
+- **Who writes the question of an AI step is not judged by what they had read.** Sovra's helper
+  may have read a letter in the chat before it wrote the words of the question, and a person can
+  paste a letter as their answer. Both count as the workflow's and the person's own. The card
+  shows the words, and other words are asked about where the AI's answer goes on to something
+  outside Sovra or the step reads something.
+- **The rule is for Sovra's own two steps for the AI.** An app can hand what it gets to an AI of
+  its own. What a step read goes to an app only with the person's yes to exactly that, each time.
 - **An AI step is not asked about each time.** That something that was read goes to the AI is
   asked about once, before the first run in which it does. After that no question comes, also
   not at a set time, when what was read is another text or when the person has chosen another
   AI since.
-- **A trial looks before the question about what is new.** **Test run** asks only about folders
-  the helper chose ([`may_try_now`](../crates/sovra-core/src/workflow_runs.rs)). It then sends
-  the words of a look-up to an app the person allowed workflows to look in, and gives the AI
-  what a step read, without saying so first. It changes nothing in either.
 
 **Accepted and written down.** Putting the whole database back to an older copy, a power
 cut in the middle of a write, and a folder shared from another computer are listed in

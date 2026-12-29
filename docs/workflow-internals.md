@@ -338,6 +338,9 @@ number. Among other things it refuses:
 - a place a step reads from, changes or sends to that is taken from an earlier
   step, or built from one in a piece of text
   ([Places](#places-a-workflow-reaches));
+- a question to the AI that holds anything a step read in a file, a folder or an
+  app, or that was made of it
+  ([What was read is never an instruction](#what-was-read-is-never-an-instruction));
 - a blank nobody has filled in, with the question to put to the person;
 - a result used before its step has certainly run, or from the other branch of
   an **If**;
@@ -373,8 +376,9 @@ an input, a piece of text or an **If**, in reading order, each with its kind
 and its words ("the text from step 2"). It has the checker walk the workflow
 and stops where the step stands, so what a picker offers is what the checker
 accepts: only steps that have certainly run, only what is certainly there,
-nothing for a place, and never the answer to the question that covers the
-step. A group of details is offered part by part and not as a whole.
+nothing for a place, nothing that was read for the question to the AI, and never
+the answer to the question that covers the step. A group of details is offered
+part by part and not as a whole.
 `result_words(definition, reference)` gives the words for any earlier result,
 usable or not: the same ones the step's sentence puts in square brackets. A
 test compares both with the checker and with the sentences, for every result
@@ -550,9 +554,10 @@ any other location. Only whatever opens the folder can tell.
 A workflow is JSON with a format number. Loading refuses anything it does not
 know, and a name written twice in any group of named things. Its identity is
 the BLAKE3 hash of its canonical form: names sorted, no spacing, defaults left
-out. Layout and the editor's own labels and notes are saved in the same file
-under `editor` and are outside the canonical form, so moving a box never
-changes the hash.
+out. The editor's own labels and notes are saved in the same file under `editor`
+and are outside the canonical form, so a new label never changes the hash. A file
+that also has the places of its boxes there (`editor.places`) opens with the same
+hash. The places are read past, and are gone when the workflow is next saved.
 
 Today's kinds of step are Do, Ask me first, If, Wait and Stop. Each kind is
 saved under its own name, so a kind added later does not change how a workflow
@@ -858,7 +863,9 @@ and changes `into`, and every other folder is one the action changes. `file`,
 - **A question to the AI has nothing to act with** (`workflows/ask_ai.rs`). The AI gets
   what Sovra says to it, the text as one quoted string, and the question after it: no
   tool, no helper, no memory and no chat (`AdkHarness::answer_once`). Its answer is text
-  or a yes or no, and never names a folder or picks a step. Being told that the text
+  or a yes or no, and never names a folder or picks a step. What it is told to do is
+  never something that was read
+  ([below](#what-was-read-is-never-an-instruction)). Being told that the text
   gives it no orders makes the answer better and is not what keeps this safe. An answer
   that is neither yes nor no is "did not happen". Which day a date in the text is, and
   whether that is this week, is worked out in `days_in_text.rs` and written right after
@@ -885,6 +892,53 @@ and changes `into`, and every other folder is one the action changes. `file`,
 - **A list and a text are bounded.** `files.list` gives back at most
   `MAX_FILES_LISTED` files and `files.read_text` at most `MAX_TEXT_READ_BYTES`
   of text. Both say `shortened` when there was more.
+
+#### What was read is never an instruction
+
+A step for the AI has two inputs: `question` ("Question") is what the AI is to do, and
+`text` ("Text to read") is what it does that with.
+[`instruction.rs`](../crates/sovra-core/src/workflows/instruction.rs) says who may write
+the first: the workflow itself, and a person who answers a question. Nothing that was read
+may stand in it, whole or inside a longer text. This is a rule about where a value comes
+from. It looks at no words and asks no model, so it holds whatever a text says and
+whatever the AI makes of it.
+
+`WasRead` finds the steps whose result counts as read, at any distance:
+
+| Step | Its result counts as read |
+| --- | --- |
+| Anything with a file or a folder | Always. Whoever sends a file chooses its name, so names count |
+| A step in a connected app, and an action nobody has described | Always |
+| `ai.answer`, `ai.yes_no` | When either input holds something that was read |
+| `note.save`, `chat.say`, `notify.show` | When what it is given does. No step reads a note back |
+| **Ask me** | Never. The answer is the person's, whatever the question showed them |
+
+The match on the built-in actions is exhaustive, so a new one has to be put in one of
+these rows before Sovra compiles.
+
+The rule stands in four places, and each asks the same code:
+
+- **The checker** reports `ReadAsInstruction`: `Step 2 gives the AI something from a file,
+  a folder or an app as its "Question". Put that in "Text to read", and write in "Question"
+  what you want to know from it.`
+- **An edit** that would bring it in is refused, whoever makes it.
+- **The list of earlier results** offers nothing for `question` that would be refused.
+- **The run** looks once more before it writes the step down, and ends with the reason
+  before the AI is asked. So the rule also holds for a run that began under an earlier
+  Sovra.
+
+A workflow that was saved in that shape opens and says on its card what to put right. Until
+then it cannot be run, tried or switched on. One that is on does not start at its time, and
+the list of starts that did not happen says so.
+
+**What the rule does not do.** The AI still reads the text, and the text can lead it to a
+wrong answer or a wrong yes or no. An **If** may go by that answer, and so choose which of
+the workflow's own ways is taken, the workflow's own questions to the AI among them. The
+words of the question can come from Sovra's helper, which may have read something in the
+chat. A person's answer is taken as theirs, also when they copied it out of a letter. And
+the rule knows only Sovra's own two steps for the AI: when a connected app has an AI of its
+own, what a step hands that app may tell it what to do. What was read goes to an app only after
+a person has seen it and said yes ([The gate](#the-gate)).
 
 ### How a runner must find a file
 
@@ -976,14 +1030,11 @@ A step is named by its short name (`"step": "file"`). A place for a step is a
 | Set the **When** | `{"set_when":{"when":"by_hand"}}` or `{"set_when":{"when":{"at_a_time":{"cadence":{"weekdays":{"hour":9,"minute":0}}}}}}` |
 | Set the limits (all of them) | `{"set_limits":{"limits":{"max_steps":20,"step_time_ms":60000,"run_time_ms":86400000,"tries_per_step":3,"overlap":"skip","queue_at_most":5,"runs_per_day":50,"budgets":{"calls_per_action":10,"sends_per_run":3}}}}` |
 | Rename (either part may be left out) | `{"rename":{"title":"Morning news","description":"What happened overnight."}}` |
-| Place a box | `{"place_box":{"step":"read","place":{"x":4,"y":-2}}}` |
-| Clear a box's place | `{"clear_place":{"step":"read"}}` |
-| Tidy: clear every place | `"tidy"` |
 | Set a step's label | `{"set_label":{"step":"read","label":"Read the post"}}` |
 | Clear a step's label | `{"clear_label":{"step":"read"}}` |
 | Set a step's note | `{"set_note":{"step":"read","note":"Ask Sam"}}` |
 | Clear a step's note | `{"clear_note":{"step":"read"}}` |
-| Set every place, label and note at once | `{"set_editor":{"editor":{"places":{"read":{"x":1,"y":2}},"labels":{"read":"Read"}}}}` |
+| Set every label and note at once | `{"set_editor":{"editor":{"labels":{"read":"Read"}}}}` |
 
 The step inside `add_step` and `replace_step`, the input inside `set_input`,
 and the `when` and `limits` are written exactly as they are in a stored
@@ -992,20 +1043,21 @@ workflow.
 What each edit does:
 
 - **Add.** Every name in the new step, and in the steps under it, must be new.
-- **Remove.** An **If** takes the steps under it with it. The places, labels
-  and notes of every step that goes are dropped too.
+- **Remove.** An **If** takes the steps under it with it. The labels and notes
+  of every step that goes are dropped too.
 - **Move.** The gap is named as the lists stand before the move, the way the
   picture shows them while a box is dragged. An **If** moves with the steps
   under it. A gap beside the step itself leaves it where it is. A step cannot
   move into its own branch.
 - **Replace.** The new step must carry the same name. The step keeps its own
-  place, label and note; those of steps it used to hold are dropped.
+  place in the list, its label and its note. Those of steps it held before are
+  dropped.
 - **Rename.** A part that is left out stays as it is. To clear the
   description, give `""`.
-- **The last eight** touch only `editor`, so they never change the hash.
-  `Edit::is_editor_only` says which they are. A place, label or note is pinned
+- **The last five** touch only `editor`, so they never change the hash.
+  `Edit::is_editor_only` says which they are. A label or note is pinned
   only to a step that is there. `set_editor` is mostly written by Sovra itself,
-  as the way back from **Tidy** and from taking steps out.
+  as the way back from taking steps out.
 
 ### What is refused, and what is only unfinished
 
@@ -1033,6 +1085,7 @@ another edit, or the edit that mends it.
   | `UsesOwnApproval` | A step uses the answer to its own approval |
   | `UndoOnlyAction` | A step uses an action that exists only to put another step back |
   | `PlaceFromEarlierStep` | A place a step reads from, changes or sends to is taken from an earlier step |
+  | `ReadAsInstruction` | What a step tells the AI to do holds something that was read in a file, a folder or an app, or was made of that |
   | `SecretLooking` | Text that looks like a password or a key |
   | `HiddenCharacters` | Text that holds characters that do not show |
   | `LineBreak` | A line break in words that are shown on one line |
@@ -1113,7 +1166,7 @@ the same hash.
   that skips the comparison of findings cannot be forged. A history of them
   lives in memory. The edits inside one are ordinary edits, and sent through
   `apply_edits` they are judged like any others.
-- Removing a step with a place, label or note gives a way back of two edits:
+- Removing a step with a label or note gives a way back of two edits:
   `add_step`, then `set_editor` with everything the editor kept.
 
 `EditHistory` keeps the order for **Undo** and **Redo** and makes no edits
@@ -1127,8 +1180,15 @@ number of changes (100 unless told otherwise) and forgets the oldest first.
 `widenings` compares two workflows and returns a list of `Widening`: a kind,
 the steps it is about, and a sentence. `Applied::widens` holds the same list
 for every accepted change, so a screen can show it first and by itself.
-Tightening and neutral changes give nothing: other text, labels, layout, lower
-limits, an added question.
+Tightening and neutral changes give nothing: other text, labels, lower limits,
+an added question.
+
+`widenings_and_words` is the same list with two kinds more. `OtherWords`: what a
+step hands to something outside Sovra is not what it was. `OtherQuestion`: a
+question from which something outside Sovra can still be reached asks something
+else. The steps can do no more than before, so `widenings` leaves both out. What leaves Sovra is something else
+all the same, so every question to the person has them: a suggestion
+(`Proposal::widens`) and [what a person agrees to](#what-a-person-agrees-to).
 
 The sentence (`words`) goes on after "This will now also:". It begins with what
 is done and has no step number, because the picture has none. **Each thing is
@@ -1136,8 +1196,20 @@ said once.** One thing can be new in more than one way, and two steps can do the
 same thing in the same place. Equal sentences are one `Widening`: it has the
 first of the kinds, in the order they are looked for, and every step it is
 about. A folder is written in full, by its whole location. A text of more than
-400 letters is cut, and so is a list of more than 10 things, and how much more
-there is stands there as a number. A place is never cut.
+400 letters is cut, and a list of more than 11 things stops after 10. How much is
+left out stands there as a number. Of a long text that changed, the sentence has
+the part from shortly before the first change, and how many letters are as before.
+Of a long list it has the new things first. A place is never cut.
+
+**"As before" is said only of words a person was shown.** In the sentence of a step
+those are the ones it said in the version before (`Reach::tells_all`), and of a question
+what was handed on to such a step then: the question, its choices, and the one box
+(`Says::said_before`). What the AI is asked is said when the AI's answer goes on, or when
+it changed, and not when only what was read for it leaves Sovra. Everything else is new
+from its first letter. The sentence of an `OtherQuestion` has the question as it was beside
+it, and each half is compared with the other (`Says::asks_instead_of`). Of the old half
+only what is new counts, so its other letters are given as a number. **Only what is new
+counts as cut**, so a small change in a long question fits on a phone.
 
 | `WideningKind` | Reported when |
 | --- | --- |
@@ -1149,7 +1221,7 @@ there is stands there as a number. A place is never cut.
 | `ChangesSomewhereNew` | A step names a place to change that it did not name before (`Move "a.pdf" from "/home/sam/Inbox" into "/home/sam/Paid".`) |
 | `LooserClass` | A step can now do more: change where it only read, or do something that cannot be undone |
 | `UndoChanged` | A step's way back is gone or is another one |
-| `RunsInOtherCases` | A step that changes or sends something moved out of a branch it was in |
+| `RunsInOtherCases` | A step that changes something or leaves this computer is done for other answers than before: it moved out of a branch it was in, or the same call is written again under a new name where no step made it (`Look for "rent" in Notion, in more cases than before.`) |
 | `QuestionRemoved` | A question is gone while the step it covered stays, or a question that covered no step is gone |
 | `QuestionMoved` | A yes-or-no question no longer stands directly before the step it covered |
 | `NotYesOrNo` | A yes-or-no question now asks for a choice or a form |
@@ -1158,9 +1230,11 @@ there is stands there as a number. A place is never cut.
 | `CarriesOnUnanswered` | A question now lets the run carry on when nobody answers |
 | `RunsSooner` | A step that changes something or leaves this computer used to come after a question, a wait or a **Stop**, and now runs before it or can run without it |
 | `StopRemoved` | A **Stop** is gone (`Carry on where it stopped before.`) |
-| `IfChanged` | What an **If** looks at, or what it compares that with, changed |
+| `IfChanged` | What an **If** looks at, or what it compares that with, is another one than before (`Questions::decides`). Of an answer, that is the box the person sees, so an **If** that is written as it was can go by another one |
 | `LimitRaised` | Any limit or budget went up, or runs now queue where they were skipped |
 | `WhenChanged` | The **When** changed |
+| `OtherWords` | Only in `widenings_and_words`: a step that reaches outside Sovra is given another word, value or earlier result than before, the answer to another question, or what a new step gives |
+| `OtherQuestion` | Only in `widenings_and_words`: a question has other words, choices or boxes than before, something outside Sovra can still be reached from it, and the sentences of the steps do not say all of it (`Ask you "Which letters?" ("rent" or "tax"), instead of "Which colour?" ("red" or "blue").`) |
 
 - **A place is reported exactly.** An action says which of its inputs are
   places ([Places](#places-a-workflow-reaches)). A place a step names that it
@@ -1170,11 +1244,47 @@ there is stands there as a number. A place is never cut.
   into another folder can do something new, even when some other step already
   used that folder. A blank reaches nowhere, so it is reported when it is
   filled in.
-- **What else a step is given may change freely.** The words of a message are
-  not where it goes, so a changed input that is no place is not a widening,
-  for a step that leaves this computer as for any other. The words a step looks
-  for in a connected app are such an input too, also when they were read from a
-  file. Only an action nobody has described is judged by everything it is given.
+- **What else a step is given is `OtherWords`.** The words of a message are not
+  where it goes, so a changed input that is no place lets a step do no more than
+  before, and `widenings` does not have it. `widenings_and_words` does, for every
+  step that reaches outside Sovra: the text of a message, the words a step looks
+  for in a connected app, what the AI is asked, which earlier result is handed
+  over, and an input that was taken away. A blank is reported when it is filled
+  in. Only an action nobody has described is judged by everything it is given in
+  both lists.
+- **An answer is judged by what it was an answer to**
+  ([`edit/questions.rs`](../crates/sovra-core/src/workflows/edit/questions.rs)). A step
+  looks an answer up by the name of the question and of the box, and nobody is shown
+  those names. So what a step is handed, what an **If** goes by and what a later
+  question shows are compared by the box the person sees: when two boxes trade their
+  names, each answer is another one, although nothing on the card changed. Of an **If**
+  the sentence says which box decides now, and the first or the second of two with the
+  same words: `Decide by whether your answer to "How are you?" (the box "Did you sleep
+  well?") is yes, instead of …`. An **If** that only follows its box to a new name goes
+  by the same. A step that is handed the answer to a question that changed is given
+  something else (`hands_another_answer`), and its sentence names the question: `Look
+  for your answer to "What is it about?" (the box "Topic") in Notion.` When only boxes
+  changed, the one that is handed over has to be among them. That an answer was given at
+  all (`answered`) is nobody's words and never counts.
+- **Only what a person would see is another question** (`takes_otherwise`,
+  `asks_otherwise`). The order of choices and boxes is none, but for boxes that look
+  alike. Neither is another saved name of a box, nor the same step under another name in
+  the words. A box that takes something else is: `"How much?" (a number), instead of
+  "How much?" (any text)`. So is a question that shows what another step gave, and the
+  sentence says so.
+- **A question counts by what can still be reached from it** (`Questions::is_another`,
+  `Reach::reaches_from`), whatever kind of answer it takes: any answer but a no lets the
+  run go on. The two ways of an **If** do not lead to each other, and nothing comes after
+  a **Stop**. `IfChanged` goes by the same rule. In a test run only the steps that it
+  carries out count. The question
+  is not said by itself when the sentences of the steps that are handed its answer say
+  all of what changed (`is_said_by_a_step`). They never do when an **If** looks at the
+  answer, or when a box changed that no step is handed.
+- **A question or a Stop that is gone counts by its place in the list**
+  (`Reach::stands_before_some`), and so does a question that moved, is no yes or no any
+  more, waits longer, lets the run carry on, or may be answered by someone new. It can be
+  what kept a later step from being reached, so everything outside Sovra that stands after
+  it counts, whichever way leads there.
 - **A question that goes with its step is not missed.** A yes-or-no question
   taken out together with the step it covered leaves nothing uncovered, so it
   is not reported. Taken out while the step stays, it is.
@@ -1206,23 +1316,47 @@ there is stands there as a number. A place is never cut.
 steps that reach something outside Sovra, and of those only what is new.
 
 - **Nobody is asked about what stays in Sovra**: saying something in a chat, a
-  notification, a note, a question, a wait, an **If** and a **Stop**.
+  notification, a note, a question, a wait, an **If** and a **Stop**. Their words
+  may change freely.
 - **A step for the AI counts when something it is given was read** from a file
   or came from an app, in the step before it or in any step before that. It does
   not count when all it is given is what the person typed. Its sentence ends in
   "to the AI you chose for your chats." It is asked wherever that AI runs,
   because the choice can change after the yes.
+- **It counts as well when its answer goes on** to a step that reaches outside,
+  or decides in an **If** whether one is done (`Reach::goes_on`), through however
+  many steps. What it is asked is then part of what leaves Sovra. The same holds when
+  a question shows its answer and something outside Sovra can still be reached from that
+  question.
 - **Every other step counts**, one that only reads included.
 
-`all_that_reaches_outside` is for a person who has agreed to nothing yet, and
-`new_outside_since` is for one who agreed to an earlier version. Both give a
-`NewInWorkflow`: one sentence for each new thing, and `places`, the full
-location of each folder a sentence names by its last name only.
-`new_outside_since` takes what `widenings` finds. It leaves a sentence out only
-where nothing outside Sovra is reached. A workflow whose **When** changed to
-**When I press Run** gives no sentence for that: a person is there each time.
-So what `widenings` does not report is not asked about here either, such as
-other words for a step that was agreed to.
+`new_outside(agreed, now, catalogue, asks)` finds what is new. `agreed` is the
+version the person last agreed to, and `None` when there is none or it cannot be
+read: then every step that counts is new. `asks.about` is `AskedFor::Run`, or
+`AskedFor::TestRun` for [the question before a test run](#the-question-before-a-test-run).
+It gives a `NewInWorkflow`: one sentence for each new thing (`sentences`), the full
+location of each folder a sentence names by its last name only (`places`), and
+whether something new had to be left out of a sentence that was cut (`cut`).
+
+- **Other words are new.** It takes everything `widenings_and_words` finds.
+- **What a new step gives is new to whoever gets it.** A step that hands it to an
+  app or the AI is said again, although nothing in that step changed
+  (`Reach::sends_on`).
+- **What the person typed themselves is not asked about** (`asks.wrote`,
+  [`own_words.rs`](../crates/sovra-core/src/workflow_desk/own_words.rs)). That holds
+  only for a step they agreed to, whose every other input is as agreed or typed by them
+  too. Only `DeskCommand::ApplyEdits` of the person's counts, and of its edits only
+  `SetInput` and `ClearInput`, and a `ReplaceStep` that puts a question. Of a question
+  the words it asks are judged by themselves, and its choices or boxes all together. An
+  answer those words show is not theirs: another one there is asked about. A yes-or-no
+  answer has no words. What the words took the place of was empty, agreed to or typed by
+  them: whoever changes one word in a text the helper wrote has not written that text.
+  An undo, a version brought back and a suggestion that is kept type nothing. It holds
+  for that very value in that very input. A place is always asked about, and so is an
+  earlier result that was not handed over there before.
+- **It leaves a sentence out only there, and where nothing outside Sovra is
+  reached.** A workflow whose **When** changed to **When I press Run** gives no
+  sentence for that: a person is there each time.
 
 `sends_or_changes_outside` says whether a workflow has a step that sends or
 changes something outside Sovra. Reading a file does not count. Looking
@@ -1765,7 +1899,7 @@ run. Then:
 | Its copy | The trial |
 | --- | --- |
 | Is a kept version, or anything else the `DefinitionSource` can find by its hash | Goes on from its journal, and still changes nothing |
-| Cannot be found | Is ended as a trial, with `Outcome::WorkflowGone`: "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." It is never set aside, and a real run in the same place still is |
+| Cannot be found | Is ended as a trial, with `Outcome::WorkflowGone`: "Ended before it was finished. Sovra was closed during this test run, and the copy of the workflow it was made from was not kept. Start it again. Nothing was changed." It is never set aside, and a real run in the same place still is |
 
 `WorkflowGone` blames no step, because none was at fault. A list of runs shows
 the same sentence under a word of its own (`RunEnding::WorkflowGone`), and
@@ -2071,7 +2205,9 @@ A workflow is an artifact of the kind **Workflow** (`ArtifactKind::Workflow`).
 - **Its name** is the artifact's id. The workflow's own `id` is the same
   text, and it never changes. Its title is in the workflow and can be changed
   with a `rename` edit; two workflows may share a title, and the list numbers
-  the second ("Morning summary (2)").
+  the second ("Morning summary (2)"). The bell, a question, a run that is watched
+  and the pages of a phone say that name too (`DeskReader::called`). When one is renamed
+  or deleted, the others get their names at once.
 - **Its content is the working copy**: the whole saved form, `editor`
   included, set out in lines. A workflow close to the largest size Sovra
   reads is saved without the line breaks, because the spacing would take it
@@ -2111,7 +2247,8 @@ workflow, so both live here:
 | `home_chat` | The chat it was built in or last run from ([Where a run talks](#where-a-run-talks)). |
 | `turned_off` | Where and when it was turned off, while it is off: at this computer, or on which phone. |
 | `tried` | The try of the workflow as it is now that counts: one that worked, or else the last that ended ([What the desk remembers of a try](#what-the-desk-remembers-of-a-try)). |
-| `folders_known` | The folders the person chose for this workflow, or let a try read, so that the [question before a try](#the-question-before-a-try) is not asked twice. At most 1,000. |
+| `test_allowed` | The hash of the workflow the person said yes to a test run of ([The question before a test run](#the-question-before-a-test-run)). It holds for exactly that workflow, and the next yes takes its place. |
+| `words_typed` | By step and input, the hash of what the person typed there themselves ([What a person agrees to](#what-a-person-agrees-to)). It is gone when a version is put to use, which is a yes to all of it. |
 | `since_version` | Whether the person, the helper or both have changed the working copy since the last version. |
 | `phones_since_version` | The paired phones the person changed it from since the last version, or accepted a suggestion on, by the names the person gave them. At most five. |
 | `deleted` | Where and when it was deleted. The record stays behind a deleted workflow, and the history of its runs is removed because it says so. The place is missing for one deleted from the Artifacts page. It means nothing on a workflow that is still there. |
@@ -2186,8 +2323,8 @@ says who proposes it (`Proposer`), and `decide` is the whole rule:
   its changes end up in names it. `WorkflowView::helper_built` is true for a
   workflow that was never put to use and that the helper made or changed,
   since its last kept version or in a version kept before.
-- **A try waits for a yes to the folders the helper chose**
-  ([The question before a try](#the-question-before-a-try)).
+- **A test run waits for a yes to what it would really do**
+  ([The question before a test run](#the-question-before-a-test-run)).
 
 - **A suggestion** is kept with what it would widen and the workflow in
   sentences before and after. Only the person accepts or declines it, with
@@ -2266,8 +2403,12 @@ needed for any of the three.
   or "This will now also:", and at the switch "When it starts by itself, this
   will:". `also()` adds "It will do this from now on when it starts by itself,
   too." to a **Run** of a workflow that is on.
-  `words()` and `words_of_the_switch()` give all of it. `words_on_a_phone` stops
-  after 2,000 letters and says how many more things there are.
+  `words()` and `words_of_the_switch()` give all of it.
+- **A phone gets all of it or none.** `words_on_a_phone(switch)` is `None` when
+  something new had to be left out of a sentence (`NewToAgree::shortened`) or the
+  whole question is longer than 2,000 letters. The workflow can then be run or switched
+  on only at the computer, and the phone says `TOO_LONG_FOR_A_PHONE`: "What is new
+  in it is too long for a phone. Read all of it on your computer first."
 - **Edits change only the working copy.** For a workflow that is on, the version
   in use goes on starting. The view then says `changes_not_in_use`, and one of
   two things happens:
@@ -2390,8 +2531,8 @@ one line the pane says about it.
   workflow. A try that Sovra ended after a restart, because its copy of the
   workflow was gone, is not told.
 - **When it cannot be saved** the desk is told again a few times. Then the
-  person hears "Sovra could not save how a try went beside its workflow. You can
-  still see that try under Runs."
+  person hears "Sovra could not save how a test run went beside its workflow. You
+  can still see that test run under Past runs."
 - **What takes it away.** Any change that makes the workflow another one:
   the record's `tried` is cleared when a change is saved whose hash is not
   the hash that was tried (`DeskRecord::keep_try_only_of`, called where an
@@ -2457,8 +2598,8 @@ sentences, the card of what it is allowed to do, the suggestions, whether undo
 and redo are possible, the newest 50 versions
 and how many older ones there are, the last try
 of it as it is now (`tried`), whether the helper built parts of a
-workflow that was never put to use (`helper_built`), and the folders the person
-has to say yes to before it is tried (`ask_before_try`). On how it stands it says
+workflow that was never put to use (`helper_built`), and what a test run would
+really do that the person has not agreed to (`ask_before_try`). On how it stands it says
 whether it is on, whether it starts by itself as it is now
 (`starts_by_itself`), the version in use and that version in sentences
 (`in_use_reads`, or why it cannot be read), whether the working copy is another
@@ -3404,6 +3545,9 @@ hold whatever the model does:
   ([Putting a workflow to use](#putting-a-workflow-to-use)). The press sends the hash
   of the workflow the person saw, never of the one that is
   there at the press, and it is refused when the two differ.
+- **What was read is never an instruction to the AI** in a step
+  ([the rule](#what-was-read-is-never-an-instruction)). The helper cannot build a workflow
+  that breaks this, and one from an earlier Sovra does not run.
 
 A scripted model that tries, in one conversation, to turn a workflow on,
 accept its own change, delete, restore, undo, run, write a whole workflow,
@@ -3671,7 +3815,7 @@ Every sentence for it says that nothing was changed:
 | A person stopped it | "Stopped. Nothing was changed." |
 | A no, or nobody answered | "Ended early. Nothing was changed." |
 | A step could not be done | "Ended because a step could not be done. … Nothing was changed." |
-| The copy it was run on is gone | "Ended before it was finished. Sovra was closed while this was being tried, and the copy of the workflow it was trying was not kept. Try it again. Nothing was changed." |
+| The copy it was run on is gone | "Ended before it was finished. Sovra was closed during this test run, and the copy of the workflow it was made from was not kept. Start it again. Nothing was changed." |
 
 "A real run would stop at 1 step." follows when a way the trial only
 assumed ends in a fault or a limit.
@@ -3713,8 +3857,8 @@ The exact content, uncut, is `RunState::would_of(step)`.
 - **A trial a person ended has nothing to fix.** When nobody answered its
   question, or a person said no or stopped it, the workflow did as it says.
   `ended_early` then holds which of the three it was (`WhyEarly`) and the one
-  sentence for it: `The try ended early, because nobody answered "Send it?". Try
-  it again and answer, to see the rest.` It is not a problem, and it is not a try
+  sentence for it: `The test run ended early, because nobody answered "Send it?".
+  Start it again and answer, to see the rest.` It is not a problem, and it is not a try
   that worked either. A limit is a problem: a real run would reach it too.
 - **`TrialResult::end`** is the one word a screen takes its heading and its sign
   from (`TryEnd`): worked, did not work, nobody answered, said no, stopped. A
@@ -3893,7 +4037,7 @@ the driver have each held it:
 - **Only what looks is carried out for a trial**: `files.list`,
   `files.read_text`, the two questions to the AI, and a look-up in a connected
   app that the person allowed. Every other action is "it did not happen", with "This
-  was only being tried, so Sovra did not change anything." It is refused
+  was only a test run, so Sovra did not change anything." It is refused
   before the call is looked at any further, so nothing reaches the inbox, a
   chat, the notes or the files port.
 - **The runner goes by what it knows of each action**, written out one by
@@ -4049,6 +4193,15 @@ it** (`crates/sovra-runtime/src/workflow_runs/in_chats.rs`).
 - The question is open in the run's history and is asked and answered whether or not
   its line could be written. `QuestionRow::chat` says which chat it stands in, and
   `QuestionRow::line_id` which line it is. A screen draws the buttons there.
+- **Where the answer goes is said before it is given** (`answer_goes_to` in
+  [`workflows/answered.rs`](../crates/sovra-core/src/workflows/answered.rs), kept in
+  `QuestionRow::answer_goes_to`). It is worked out from the version the run keeps to:
+  `Your answer goes to Notion.`, `The answer goes to Notion.` when someone else
+  answers, and `What you write in "Topic" goes to Notion.` when there are more boxes.
+  It follows an answer through what the AI wrote, and through a file that was copied or
+  moved and a folder that was made. An app that Sovra has not checked has its address
+  beside its name. It is `None` for a yes or a no, and when no app is handed the answer.
+  In a trial it names only the apps in which something is looked up.
 - A line that cannot be written is tried five more times, with the driver's pause for a
   busy store between, and then the chat goes without it.
 - A question that was over before its line was written is not asked there any more. When
@@ -4460,7 +4613,7 @@ phone to act on. A person reads the sentence.
 | `changed` | What the person was looking at is not what is there now: another version, another question, another stop |
 | `not_ready` | Something is still to fill in or fix, listed in `to_fix` |
 | `off` | The workflow was turned off while the start was on its way |
-| `confirm` | Something in the workflow is new to the person, who has not said yes to it. Or it starts by itself at a time, and they have not said to run it now as well. Or a test run would read a folder the helper chose. Or a stop of everything cannot be read any more, and they have not said to go on without it |
+| `confirm` | Something in the workflow is new to the person, who has not said yes to it. Or it starts by itself at a time, and they have not said to run it now as well. Or a test run would really do something they have not agreed to. Or a stop of everything cannot be read any more, and they have not said to go on without it |
 | `stopped` | Everything is stopped |
 | `limit` | A limit on runs or tries is reached, or a run is still going and this one was skipped (`StartAnswer::why_not`) |
 | `gone` | The workflow, the run or the question is not there, or is over, or Sovra does nothing more with the run |
@@ -4484,34 +4637,34 @@ now. Try again." A press of **Run** is `Refused` in the same words instead, with
 kind `not_now` and the name of the press: the workflow and the chat its name was sent
 in both wait for the answer to that press.
 
-### The question before a try
+### The question before a test run
 
-A try really lists and reads the folders a workflow names, and it needs no yes to what
-is new, because it changes nothing. The helper can enter a folder without anyone being
-asked. So a
-try waits for the person's yes to each folder the helper chose
+A test run changes and sends nothing, and it really looks: it reads the files and
+folders a workflow names, looks things up in connected apps, and gives the AI what
+was read. So the person is asked first about what of that they have not agreed to
 ([`first_try.rs`](../crates/sovra-core/src/workflow_desk/first_try.rs)).
 
-- **What is asked.** `DeskRecord::folders_to_ask` gives every folder that an
-  action of the class **Reads** on this computer names, unless the person chose
-  it, said yes to it, or put a version to use that names it. It is empty when the
-  helper never had a hand in the workflow. A folder a file would be copied or moved
-  into is not asked about, because a try only shows that step.
-- **A folder is the person's own** when their edit put it there: picked in the
-  folder window or typed in the step editor. Undo, redo and an older version do
-  not make a folder theirs, because the helper may have entered what comes back
-  with them.
+- **What is asked.** `WorkflowView::ask_before_try` has one sentence for each thing,
+  with every folder in full, under the line `TEST_RUN_WILL`: "This test run will:".
+  It is [what a person agrees to](#what-a-person-agrees-to), against the version they
+  last agreed to and cut down to what a test run does. A step that is only shown does
+  not count, nor does one that needs what such a step would give. Neither do another
+  **When** and raised limits. It makes no difference who chose a folder.
+- **What was agreed to by putting a version to use is not asked again.** The words
+  the person typed themselves are not asked about either, as before a run.
 - **The yes** is `DeskCommand::LetTryRead { id, seen }`. Only a screen sends it.
-  The helper's requests and a phone's messages have no form for it. It counts for
-  the version that was on screen (`seen`) and is refused when the workflow has
-  changed. It is written down in `folders_known` before `DeskEvent::TryAllowed`
-  is announced.
-- **No try goes around it.** `may_try_now` refuses with the kind `confirm` while
-  `ask_before_try` names a folder. The service asks it for every try, whoever
+  The helper's requests and a phone's messages have no form for it. It is refused
+  when the workflow is no longer `seen`, the one that was on screen, and written
+  down in `test_allowed` before `DeskEvent::TryAllowed` is announced.
+- **It holds for exactly that workflow.** After any change, everything not agreed to
+  by a run is asked about again. A yes to a test run puts nothing to use, and **Run**
+  asks its own question all the same.
+- **No test run goes around it.** `may_try_now` refuses with the kind `confirm` while
+  `ask_before_try` holds anything. The service asks it for every test run, whoever
   asks: the window, a phone, or code inside Sovra.
 - **The window** asks under the button (`Asking::TryReads`), sends the yes, and sends
   the press of **Test run** once it has heard `TryAllowed`. A yes that is refused or
-  not saved tries nothing.
+  not saved starts nothing.
 
 What a try reads goes into its journal and onto the screen. A step that writes
 into a chat is shown as **Would do**. A step that asks the AI really asks it, so what the
@@ -4532,7 +4685,7 @@ the person has it open. It needs no workflow to be on, and puts none to use.
   (`DeskReader::read`), at the moment of the press. `may_try_now` refuses the
   press unless `seen`, the hash on screen, is the working copy's hash, and
   the checker's report on it has no errors, and unless the person has said yes
-  to [the folders the helper chose](#the-question-before-a-try). Then the
+  to [what it would really do](#the-question-before-a-test-run). Then the
   driver's `start_trial` is handed that copy.
 - **Tries have a bound of their own**, because they count toward none of the
   workflow's limits: at most three of one workflow going at once
@@ -4579,21 +4732,21 @@ the person has it open. It needs no workflow to be on, and puts none to use.
 
 | A press of **Test run** | Answer |
 | --- | --- |
-| A try started | `TryAnswered` with `TryAnswer::Started { run }`: "The try has started. Nothing will be changed." |
-| This press already started one | `TryAnswer::AlreadyStarted { run }`: "This try had already started." |
-| The press cannot be told from another | Refused: "Sovra could not tell this press of Try it from another. Press Try it again." |
-| What is on screen is not the workflow as it is now | Refused: "This workflow has changed since you last looked at it. Look at it again, then try it." |
-| The checker has something to fix | Refused: "This workflow is not ready to be tried. Fix what is listed here first.", with `RunRefusal::to_fix` holding the checker's sentences, five at most and then a count |
-| The helper chose folders it reads, and the person has not said yes to them | Refused, with the kind `confirm`: `Sovra's helper chose a folder this reads: "/etc". Try it on your computer first.` For more than one: `Sovra's helper chose 2 folders this reads, "/etc" among them. Try it on your computer first.` A folder over 120 characters is left out of the sentence |
-| Three tries of it are still going | Refused: "3 tries of this workflow are still going. Finish or stop one of them first." |
-| It was tried a hundred times today | Refused: "This workflow has been tried 100 times today, and that is the most in one day. Try it again tomorrow." |
+| A try started | `TryAnswered` with `TryAnswer::Started { run }`: "The test run has started. Nothing will be changed." |
+| This press already started one | `TryAnswer::AlreadyStarted { run }`: "This test run had already started." |
+| The press cannot be told from another | Refused: "Sovra could not tell this press of Test run from another. Press Test run again." |
+| What is on screen is not the workflow as it is now | Refused: "This workflow has changed since you last looked at it. Look at it again, then start the test run." |
+| The checker has something to fix | Refused: "This workflow is not ready for a test run. Fix what is listed here first.", with `RunRefusal::to_fix` holding the checker's sentences, five at most and then a count |
+| It would really do something the person has not agreed to | Refused, with the kind `confirm` (`waits_for_a_yes`): `This test run will: List the files in "/home/sam/Invoices". Say yes to that on your computer first.` It has at most 600 letters of whole sentences, and then "And 2 more things. Say yes to that on your computer first." When not even the first sentence fits: "This test run will do more than fits here. Read it and say yes to it on your computer first." |
+| Three tries of it are still going | Refused: "3 test runs of this workflow are still going. Finish or stop one of them first." |
+| It was tried a hundred times today | Refused: "This workflow had 100 test runs today, and that is the most in one day. Start one again tomorrow." |
 | Everything is stopped | Refused, in the driver's words: "Every workflow is stopped until you let them run again, so Sovra did not try this one." |
 | The workflow is not there | Refused, in the desk's words |
 
 | `FinishWaitNow` on | Answer |
 | --- | --- |
 | An open question of a try | `FinishedNow { run, wait }` |
-| A question of a real run | Refused: "This is a real run, and a real run gives every question its full time. Only a try can be moved on." |
+| A question of a real run | Refused: "This is a real run, and a real run gives every question its full time. Only a test run can be moved on." |
 | A step that went wrong, which waits however long it takes | Refused: "This one waits for you however long it takes, so there is nothing to move on. Choose one of its answers." |
 | A question that is no longer open | Refused, in the core's words |
 

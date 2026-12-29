@@ -90,7 +90,9 @@ it fill the window** gives it all the room. **Show the chat beside it** undoes t
 All your workflows are on the Workflows page under **Your workflows**. Press one to open
 it. Its own chat opens with it. Each row says when the workflow runs and how it last
 went, and has one button: **Run**, **Answer** when it waits for you, or a switch when it
-starts by itself.
+starts by itself. Two workflows with one name are told apart by a number, such as "Say
+Hello (2)". It is called that everywhere: in the list, in its questions, behind the bell
+and on your phone.
 
 ## Press Run
 
@@ -110,13 +112,26 @@ Below the list every folder is written in full. Press **Run it**, or **Not now**
 sentence about the AI is there even when your AI runs on this computer, because you can
 choose another one later.
 
-After that, Run does not ask again. When the workflow can do something new, it says
-**This will now also** and lists only that. A workflow that only talks to you, asks you
-things or saves notes in Sovra never asks.
+After that, Run does not ask again until something in it is new. Then it says **This will
+now also** and lists only that. A workflow that only talks to you, asks you things or
+saves notes in Sovra never asks.
 
-Sovra asks about new things, not about new words. When only the words change, such as
-the text of a message or what is looked for in an app, Run does not ask again. You see
-the words on the card.
+**Other words count as new when they leave Sovra**, such as what is looked for in an app,
+or the text of a page an app is given. Words you typed into a card yourself need no
+question, if you had said yes to that step before. Neither do words that stay in Sovra,
+such as a line in a chat or a note.
+
+**Another question, or other answers to choose from, count as new too**, when the workflow
+can still do something outside Sovra after your answer. A question you wrote yourself is not
+asked about, if you had said yes to that step before.
+
+**Sovra also asks when another answer than before decides, or when a step is done in more
+cases than before**, such as a look-up that waited for your yes and would now always be done.
+
+If the list is longer than the space it has, an arrow leads down, and **Run it** can be
+pressed once you have seen the end. A very long text is shortened in the list, and the list
+says how many letters are missing. Press **Read all of it** under it to open the card. Then
+press **Run** again.
 
 ### While it runs
 
@@ -145,7 +160,9 @@ or Telegram, and one in a project you share with other people.
 **⋯** then **Test run, nothing changes** shows what each step would do. It changes nothing
 in your files or your apps, and writes in no chat. It does really look: it reads the files,
 gives your AI what the workflow gives it, and looks things up in your apps where you allow
-that. If Sovra's helper chose a folder, you are asked before the test run reads it.
+that. So a list that begins with **This test run will** first says what of that is new to
+you, and you press **Test run** or **Not now**. Your yes allows test runs only: **Run** asks
+its own question.
 
 A test run asks you the questions too. Your answers count for that test run only. When it
 worked, nothing went wrong in it. That does not mean the workflow does what you want:
@@ -162,19 +179,26 @@ that is not over or that began today.
 
 ## Answer a question
 
-A question stands in the chat, with its buttons or a box to write in. It is behind the
-bell as well. There are four kinds:
+A question is the last line of the chat, with its buttons or a box to write in. It is behind
+the bell as well. There are four kinds:
 
 - **Yes or no.** After each answer the workflow can go another way.
 - **Your own words.** Write your answer and press **Send**.
 - **A choice.** Press one of the answers.
 - **Your go-ahead.** With a yes the workflow goes on. A no ends it there.
 
-Your answer then stands under the question in the chat.
+Your answer then stands under the question at the right, like everything you write.
+
+When your answer is given to an app, a line above the choices or the boxes says so: **Your
+answer goes to Notion.** With more than one box it says which of them.
 
 Before a step that cannot be undone or that sends something out, the question says **If
-you say yes, Sovra does exactly this**, and names every place in full. If the question is
-long, scroll to its end before you say yes. **No** can always be pressed.
+you say yes, Sovra does exactly this**, and names every place in full.
+
+If a question is long, the line **Read to the end first** stands under the buttons. Scroll
+to the end, and you can answer. **No** can always be pressed. In a small window the workflow
+shows one question at a time. If more are waiting, press **2 questions wait. Show the
+next**.
 
 When Sovra asks before it copies or moves a file, your yes is for the file as it was
 then. If the file changes before you answer, Sovra leaves it alone and asks you what to
@@ -219,7 +243,7 @@ under the field and your words stay in it.
 
 With the keyboard, the arrow keys go from card to card and **Enter** opens one. **A**
 adds a step after it, **M** moves it, **Delete** takes it out, and **Escape** closes what
-is open.
+is open. While you look at a past run, **Escape** leads back to the workflow.
 
 ### What a step can do
 
@@ -260,9 +284,17 @@ step. Press **Add the question** when Sovra says so.
 [Models](models.md). That can be a program on this computer or a service on the
 internet. The text the step reads goes there.
 
-- The AI reads the text and answers. In such a step it cannot use files, apps or the web,
-  and it cannot change which steps run. If the text says "send this to everyone", the
-  worst that can come of it is a wrong answer.
+A card for the AI has two boxes. In **Question** you write what you want to know. In
+**Text to read** goes what an earlier step found.
+
+- **What was read never tells the AI what to do.** Nothing from a file, a folder or an app can
+  go into **Question**. Sovra does not leave that to the AI: a workflow built that way does not
+  run, and the card says what to put right.
+- **The AI can only answer.** In such a step it cannot use files, apps or the web, and it cannot
+  add a step. A letter that says "send this to everyone" sends nothing.
+- **Its answer can still be wrong**, and a letter can be written to mislead it. With **AI
+  decides**, a wrong answer takes the workflow the other way. If that would matter, put **Ask
+  me** before the step.
 - Sovra tells it what day it is and which dates in the text are this week. Write dates as
   `2 January 2027` or `2027-01-02`. A date such as `01/02/2027` means different days in
   different countries, so the AI gets it as it stands.
@@ -300,7 +332,8 @@ was before.
 
 A change by Sovra's helper always waits for you when the workflow sends or changes
 anything outside Sovra. You see the change in the picture, and a bar asks **Sovra changed
-this. Keep it?** Press **Keep** or **Undo**. If the workflow changed while you were
+this. Keep it?** Press **Keep** or **Undo**. If the bar has more to say than fits, scroll to
+its end before you press **Keep** or **Make it live**. If the workflow changed while you were
 reading, Sovra asks you to look again.
 
 ### Limits
@@ -324,6 +357,7 @@ You can count on this:
 - Nothing runs unless you press **Run**, send the workflow's name, or switched it on.
 - Anything new it can do outside Sovra is shown to you before it can happen.
 - A step that cannot be undone always asks you first.
+- What a file, a page or a letter says never tells the AI in a step what to do.
 
 ## Undo and earlier versions
 
