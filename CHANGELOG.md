@@ -13,6 +13,16 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.75.0] — 2026-12-29
+
+- **Better folder meaning search and a simpler Knowledge page.** Built-in
+  folder meaning search now returns the best match per document so one long file
+  cannot crowd out others, and Knowledge search avoids double-weighting English
+  word matches. The **Knowledge** page now leads with **Search your knowledge**
+  and **Files**, tucking **What has happened**, **Relationships & categories**,
+  **About you**, **People**, and **Guide** under **More in Knowledge** (closed
+  by default; **Overview** folds everything back up).
+
 ## [0.74.0] — 2026-12-29
 
 - **Code tab OpenCode parity: `skill://` reads, fuzzy file finder, and `/sessions`.**
@@ -6135,7 +6145,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.74.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.0...HEAD
+[0.75.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.74.0...v0.75.0
 [0.74.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...v0.74.0
 [0.73.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...v0.73.0
 [0.72.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...v0.72.1
