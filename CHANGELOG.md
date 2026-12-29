@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.75.5] — 2026-12-29
+
+- **Updated `qrcode` to `0.15.0`.**
+
 ## [0.75.4] — 2026-12-29
 
 - **Updated `sysinfo` to `0.39.6`.**
@@ -6161,7 +6165,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.4...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.5...HEAD
+[0.75.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.4...v0.75.5
 [0.75.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.3...v0.75.4
 [0.75.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.2...v0.75.3
 [0.75.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.1...v0.75.2

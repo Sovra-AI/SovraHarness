@@ -16097,7 +16097,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-adk"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "adk-agent",
  "adk-core",
@@ -16125,7 +16125,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-app"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -16164,7 +16164,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-audio"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "cpal",
  "hound",
@@ -16177,7 +16177,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-core"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "blake3",
@@ -16199,7 +16199,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-embed"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "serde",
@@ -16210,7 +16210,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-files"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "blake3",
  "bzip2-rs",
@@ -16253,7 +16253,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-github"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -16268,7 +16268,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-google"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -16286,7 +16286,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-laya"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "laya-candle",
  "serde_json",
@@ -16296,7 +16296,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-mesh"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "aes-gcm 0.10.3",
  "async-trait",
@@ -16322,7 +16322,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-microsoft"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -16339,7 +16339,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-oauth"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -16350,7 +16350,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-providers"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2 0.6.0",
@@ -16374,7 +16374,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-runtime"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -16416,7 +16416,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-skills"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "serde",
  "serde-saphyr 3.0.0",
@@ -16427,7 +16427,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-store-surreal"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "futures",
@@ -16442,7 +16442,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-telegram"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -16455,7 +16455,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-train"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "burn",
  "rayon",
@@ -16469,7 +16469,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-tune"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -16485,7 +16485,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-ui"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-channel",
  "base64 0.23.1",
@@ -16508,7 +16508,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-wasm"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "serde_json",
  "sovra-core",
@@ -16519,7 +16519,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-whatsapp"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -22085,7 +22085,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.75.4"
+version = "0.75.5"
 dependencies = [
  "anyhow",
  "ctrlc",
