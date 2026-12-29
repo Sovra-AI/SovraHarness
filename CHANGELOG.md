@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.75.1] — 2026-12-29
+
+- **Updated GitHub Actions dependencies.** Bumped `taiki-e/install-action` from `v2.91.1` to `v2.91.5` and `azure/login` from `v3.1.0` to `v3.1.1` (both pinned by commit SHA).
+
 ## [0.75.0] — 2026-12-29
 
 - **Better folder meaning search and a simpler Knowledge page.** Built-in
@@ -6145,7 +6149,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.1...HEAD
+[0.75.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.0...v0.75.1
 [0.75.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.74.0...v0.75.0
 [0.74.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.73.0...v0.74.0
 [0.73.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...v0.73.0
