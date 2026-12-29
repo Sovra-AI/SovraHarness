@@ -169,6 +169,7 @@ async fn model_client_on(
                 readiness: None,
                 providers: vec![Arc::new(CompatibleProvider)],
                 laya: None,
+                hardware: None,
             }),
             ..crate::RuntimeServices::default()
         },

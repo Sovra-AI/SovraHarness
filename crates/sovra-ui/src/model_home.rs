@@ -1147,11 +1147,35 @@ impl ModelsView {
                     cx,
                 ))
                 .child(
-                    h_flex().w_full().min_w_0().flex_wrap().child(
-                        design::button("models-open-catalog", "Open the full list", cx)
-                            .accessibility_label("Open the full list of models")
-                            .on_click(cx.listener(|view, _, _, cx| view.open_model_catalog(cx))),
-                    ),
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .child(
+                            design::button("models-open-catalog", "Open the full list", cx)
+                                .accessibility_label("Open the full list of models")
+                                .on_click(cx.listener(|view, _, _, cx| view.open_model_catalog(cx))),
+                        )
+                        .children(
+                            self.state
+                                .connections
+                                .iter()
+                                .any(|c| c.kind == sovra_core::models::ProviderKind::Ollama)
+                                .then(|| {
+                                    design::button(
+                                        "models-home-download-local",
+                                        "Download a local model",
+                                        cx,
+                                    )
+                                    .accessibility_label(
+                                        "Browse and download Ollama models that fit this computer",
+                                    )
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.open_ollama_setup(window, cx);
+                                    }))
+                                }),
+                        ),
                 ),
         );
 
