@@ -152,6 +152,7 @@ fn indexed_knowledge_reaches_delegates_and_teams_and_revoked_grants_stop_reads()
         None,
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: None,
             repository: fixture.repository.clone(),
             providers: vec![Arc::new(CompatibleProvider)],

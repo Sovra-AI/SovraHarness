@@ -858,3 +858,33 @@ fn destinations_match_the_connection_name_or_the_model_id_in_any_case() {
         []
     );
 }
+
+#[test]
+fn micro_context_models_are_excluded_from_chat_and_classified_as_other() {
+    for context in [0, 128, 1_024, MIN_CHAT_CONTEXT_TOKENS - 1] {
+        let model = ModelInfo {
+            id: format!("tiny-{context}"),
+            context_length: Some(context),
+            output_modalities: vec!["text".into()],
+            ..ModelInfo::default()
+        };
+        assert!(!model.can_chat(), "context {context} must not chat");
+        assert!(model.chat_unavailable_reason().is_some());
+        assert_eq!(model.kind(), ModelKind::Other);
+    }
+    for context in [
+        Some(MIN_CHAT_CONTEXT_TOKENS),
+        Some(4_096),
+        Some(8_192),
+        None,
+    ] {
+        let model = ModelInfo {
+            id: "chat-ok".into(),
+            context_length: context,
+            output_modalities: vec!["text".into()],
+            ..ModelInfo::default()
+        };
+        assert!(model.can_chat(), "context {context:?} should chat");
+        assert_eq!(model.kind(), ModelKind::Chat);
+    }
+}

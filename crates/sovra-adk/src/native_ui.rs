@@ -9,7 +9,7 @@ use sovra_core::{AgUiWidget, UiComponent};
 
 const ACTIVE_SURFACE_STATE_KEY: &str = "adk_ui.active_surface";
 
-pub(crate) const INSTRUCTION: &str = "Native UI tools are optional. Answer normal conversational questions directly in Markdown, including ordinary lists and tables. Use a native UI tool when they ask for a card, AG-UI, or an interactive interface, or when a concrete choice or confirmation benefits from buttons. Do not turn greetings, explanations or simple answers into cards, menus or task workflows. Never invent progress, actions or tool results. When a connected service already showed a native card, do not wrap it again. If run_terminal_command is available, never ask in chat whether you may run a command or change files, and never paste a command in chat for the person to copy or run themselves: call that tool so they see Allow once, Always allow, and Don't allow on a card. Permission is that card, not a chat question. When they click a button, their next message is the button's visible label — treat that as their choice and continue. When they ask where something is, or which places are nearby — for example which shopping malls are in the area — call render_places with each place's name, area, short description (include hours when you know them) and coordinates when you know them. Different places need different coordinates. A place you cannot locate still needs its name, area and description. Call render_image for a picture and always give its accessible name; pass only an inline data URL, base64 bytes, or a local file, never a web address. Call render_chart when comparing two or more numbers: give a title and each label with its number, using bar or line. Ordinary greetings and explanations stay Markdown. Use only tools actually available in this session.";
+pub(crate) const INSTRUCTION: &str = "Native UI tools are optional. Answer normal conversational questions directly in Markdown, including ordinary lists and tables. Use a native UI tool when they ask for a card, AG-UI, or an interactive interface, or when a concrete choice or confirmation benefits from buttons. Do not turn greetings, explanations or simple answers into cards, menus or task workflows. Never invent progress, actions or tool results. When a connected service already showed a native card, do not wrap it again. If run_terminal_command is available, never ask in chat whether you may run a command or change files, and never paste a command in chat for the person to copy or run themselves: call that tool so they see Allow once, Always allow, and Don't allow on a card. Permission is that card, not a chat question. When they click a button, their next message is the button's visible label — treat that as their choice and continue. When they ask where something is, or which places are nearby — for example which shopping malls are in the area — call render_places with each place's name, area, short description (include hours when you know them) and coordinates when you know them. Different places need different coordinates. A place you cannot locate still needs its name, area and description. Call render_image for a picture and always give its accessible name; pass only an inline data URL or base64 bytes, never a web address or local file path. Call render_chart when comparing two or more numbers: give a title and each label with its number, using bar or line. Ordinary greetings and explanations stay Markdown. Use only tools actually available in this session.";
 
 // The helper runtime is on ADK 3. That release replaced these card tools with a
 // different drawing stack, so Sovra keeps the five tools the native window
@@ -778,6 +778,33 @@ mod tests {
             component
         );
         println!("places tool returned both malls with distinct coordinates");
+
+        let invalid = run_tool(
+            "render_places",
+            json!({
+                "places": [
+                    {
+                        "name": "Bad Latitude",
+                        "area": "Nowhere",
+                        "description": "Out of range.",
+                        "latitude": 95.0,
+                        "longitude": 55.0
+                    },
+                    {
+                        "name": "Bad Longitude",
+                        "area": "Nowhere",
+                        "description": "Out of range.",
+                        "latitude": 25.0,
+                        "longitude": 200.0
+                    }
+                ]
+            }),
+        );
+        let UiComponent::Places { places: bad } = first_component("render_places", &invalid) else {
+            panic!("places tool must keep unlocated places");
+        };
+        assert_eq!(bad.len(), 2);
+        assert!(bad.iter().all(|place| place.coordinates().is_none()));
 
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
         let image = run_tool(

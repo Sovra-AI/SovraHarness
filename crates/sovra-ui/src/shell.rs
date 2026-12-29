@@ -172,6 +172,14 @@ pub struct Shell {
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) screen: crate::screen_pane::ScreenPane,
     pub(crate) share_sheet: crate::group_share_sheet::GroupShareSheet,
+    pub(crate) media_lightbox: Option<crate::media_lightbox::MediaLightbox>,
+    pub(crate) media_playback: sovra_core::media_playback::MediaPlaybackState,
+    pub(crate) media_preview_cache:
+        std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) media_inline_requests: std::collections::HashMap<String, String>,
+    pub(crate) media_inline_images:
+        std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>,
+    pub(crate) media_preview_seq: u64,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -810,11 +818,21 @@ impl Shell {
                         only_streamed_words && !shell.state.messages.is_empty();
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
+                    let mut prefetch_media = false;
                     for event in batch {
                         if let sovra_core::Event::Voice(event) = &event {
                             shell.observe_voice(event, cx);
                         }
                         shell.observe_knowledge_map(&event, cx);
+                        if let sovra_core::Event::MapTileLoaded { coord, png } = &event
+                            && shell
+                                .chat
+                                .maps
+                                .borrow_mut()
+                                .on_tile_loaded(*coord, png.clone())
+                        {
+                            cx.notify();
+                        }
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell
@@ -1227,8 +1245,32 @@ impl Shell {
                         if let sovra_core::Event::Artifacts(
                             sovra_core::artifacts::ArtifactEvent::Deployed { url, .. },
                         ) = &event
+                            && !crate::remote_control_view::is_remote_input(cx)
                         {
                             cx.open_url(url);
+                        }
+                        if let sovra_core::Event::MediaPlayback(
+                            sovra_core::media_playback::MediaPlaybackEvent::State(playback_state),
+                        ) = &event
+                        {
+                            shell.media_playback = playback_state.clone();
+                        }
+                        if let sovra_core::Event::MediaPreviewLoaded { request_id, result } =
+                            &event
+                        {
+                            shell.handle_media_preview_loaded(request_id, result.clone(), cx);
+                        }
+                        if matches!(&event, sovra_core::Event::ChatHistoryLoaded { .. })
+                            || matches!(
+                                &event,
+                                sovra_core::Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(item),
+                                } if *session_id == shell.state.session_id
+                                    && item.media_kind == sovra_core::chat_media::ChatMediaKind::Image
+                            )
+                        {
+                            prefetch_media = true;
                         }
                         // The chat helper read the message and understood the person
                         // wants to make software: take them to Code's Start page, as
@@ -1610,6 +1652,9 @@ impl Shell {
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
                     }
+                    if prefetch_media {
+                        shell.prefetch_inline_media_images(cx);
+                    }
                     if only_streamed_words && !persisted {
                         // About a hundred of these arrive a second while a reply
                         // is written: the conversation is redrawn, the cached
@@ -1919,6 +1964,12 @@ impl Shell {
             plugins,
             screen: crate::screen_pane::ScreenPane::default(),
             share_sheet: crate::group_share_sheet::GroupShareSheet::new(window, cx),
+            media_lightbox: None,
+            media_playback: sovra_core::media_playback::MediaPlaybackState::Idle,
+            media_preview_cache: std::collections::HashMap::new(),
+            media_inline_requests: std::collections::HashMap::new(),
+            media_inline_images: std::collections::HashMap::new(),
+            media_preview_seq: 0,
             voice: crate::voice_view::VoiceUi::default(),
             notifications_ui: crate::notifications_view::NotificationsUi::default(),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
@@ -4043,6 +4094,7 @@ impl Shell {
             }
             self.history_overlay_open = false;
             self.chat.follow_latest();
+            self.prefetch_inline_media_images(cx);
         }
         self.refresh(cx);
     }
@@ -4659,6 +4711,7 @@ impl Render for Shell {
         let compact = Self::sidebar_rail(window);
         self.sync_screen(
             !(self.state.route != ScreenRoute::MainWorkspace
+                || self.media_lightbox.is_some()
                 || self.notifications_ui.open
                 || window.has_active_dialog(cx)
                 || window.has_active_sheet(cx)
@@ -4669,6 +4722,7 @@ impl Render for Shell {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                || self.media_lightbox.is_some()
                 // A native page covers anything Sovra draws over it.
                 || self.notifications_ui.open
                 || window.has_active_dialog(cx)
@@ -5437,7 +5491,10 @@ impl Shell {
                     .w_full()
                     .overflow_hidden();
                 if self.state.active_tab == NavTab::Knowledge && self.knowledge_map.open {
-                    return body.child(center).into_any_element();
+                    return body
+                        .child(center)
+                        .children(crate::media_lightbox::render(self, cx))
+                        .into_any_element();
                 }
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
@@ -5561,6 +5618,7 @@ impl Shell {
                         )
                 });
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -5573,6 +5631,7 @@ impl Shell {
                     .children(share_toast)
                     .child(body)
                     .children(share_overlay)
+                    .children(crate::media_lightbox::render(self, cx))
                     .into_any_element()
             }
         }

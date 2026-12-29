@@ -652,10 +652,10 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, and answering waiting terminal and messaging cards, only with a choice that card offers |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), and answering waiting terminal and messaging cards, only with a choice that card offers |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
-| Browse a website in Chrome | Request → separate Chrome profile → page text to the model | No per-page confirmation; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
+| Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
 
 **Review coverage and evidence limits.**
@@ -720,17 +720,37 @@ the recorder. Local programs with file access can still read them.
 
 A paired phone with control access can open project chats and read the
 personal library, including active project notes, indexed text, folder listings
-and meeting notes. Recording metadata includes the project, type, time and size.
-Media stays on the computer. The library accepts project-scoped source IDs
-instead of filesystem paths. It rechecks access before returning text.
+and meeting notes. Recording metadata includes the project, type, time and size
+(`recording_name`, `recorded_at_ms`, `mime`, `media_kind`, `size_bytes`).
+`DataQuery::LibraryItem` still refuses `"recording"` as a text-reader query.
+To play a recording or view a file on the phone, the phone requests bounded
+512 KiB chunks via `DataQuery::Media` over the authenticated, end-to-end
+encrypted Iroh QUIC connection (never an unauthenticated LAN HTTP server;
+relays observe traffic size and timing only) and plays or displays it locally
+on the phone. Remote phone input never triggers the computer's speakers, media
+players, or desktop browser windows. The library and media queries accept
+opaque, scoped IDs instead of filesystem paths. For every read, Sovra checks
+active-project membership before and after reading, validates generated
+recording names with `SavedRecording::parse_name`, opens files with
+`O_NOFOLLOW`, requires regular non-executable files with `nlink == 1`, validates
+container magic bytes (`RIFF..WAVE..data` or EBML), checks any supplied
+`version_ms`, enforces `offset <= len`, bounds each response to 512 KiB, and
+excludes soft-deleted artifacts and chats.
 A paired phone can also change document links. The apps ask before confirming
 the change, and the computer checks the project revision and item timestamp.
 This grants access to future edits until the link is removed.
 
-The desktop Artifacts library lists recordings by project without indexing
-their media or sending it to a model or group. **Play** hands the local file
-to the computer's media player. Sovra checks the project, generated file
-name and media header and rejects symbolic links before opening a recording.
+The desktop Artifacts library and inline chat cards list recordings by project
+without adding them to search indexes, AI audio uploads or context, or group
+shares. On desktop, WAV audio plays inline through the app's streaming
+`AudioPlaybackDevice` after the same project, `SavedRecording::parse_name`,
+`O_NOFOLLOW`, regular non-executable `nlink == 1`, and container magic-byte
+checks; **Show in chat** presents an authorized item as an inline card.
+Agent tools `list_viewable_items` and `show_in_chat` expose recording metadata
+only (never raw audio bytes). `render_image` rejects arbitrary local filesystem
+paths. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser.
 
 Confirming **Add to project** lets that project's chats read the current saved
 document and future edits. This grants no access to the source conversation,
@@ -1002,7 +1022,7 @@ help does not consult messaging accounts or submit a prompt.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
-A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+A paired phone can fetch a sent attachment by its chat and attachment IDs, or stream authorized recordings, saved artifacts, project documents, and chat attachments via `DataQuery::Media`. Each bounded 512 KiB chunk travels over the authenticated, end-to-end encrypted Iroh QUIC link (never an unauthenticated LAN HTTP server; relays observe traffic size and timing only), requires a live authenticated session, excludes soft-deleted chats and artifacts, and never accepts a filesystem path. iPhone previews a temporary private copy; Android grants read access to the selected viewer for that file.
 
 A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.
 

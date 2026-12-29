@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 mod permission;
+mod playback;
 mod recording;
 #[cfg(target_os = "windows")]
 mod windows_permission;

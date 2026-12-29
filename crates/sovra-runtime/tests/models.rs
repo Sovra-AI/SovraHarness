@@ -103,6 +103,7 @@ impl Fixture {
             None,
             Some(ModelsConfig {
                 laya: None,
+                hardware: None,
                 readiness: None,
                 repository: self.repo.clone(),
                 providers: vec![
@@ -1097,6 +1098,7 @@ async fn project_lookups_ignore_previous_attachments_even_with_a_team_prefix() {
         None,
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(CompatibleProvider)],
@@ -1205,6 +1207,7 @@ async fn purpose_assignment_keeps_chat_model_and_sends_real_images_and_document_
         None,
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(CompatibleProvider)],
@@ -1425,6 +1428,7 @@ async fn local_startup_is_explicit_and_inference_reports_readiness_failures() {
         None,
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: Some(readiness.clone()),
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(OllamaProvider)],

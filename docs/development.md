@@ -426,10 +426,13 @@ Install all six skills from trusted Harness main on each computer with
 on Windows. Reopen the coding client. The installer links the managed copies
 when supported and uses independent copies otherwise. It preserves an existing
 custom do-pr skill. Rerun after updating main to refresh installed copies.
+Append `--release-only` to refresh just sovra-release across the same clients.
 No service starts during installation. The watchers use Python 3.9+, Git and
 authenticated GitHub CLI. Run each from its matching clean main checkout.
-iOS builds need a Mac with Xcode. Android PR builds need macOS or Linux
-with the Android SDK, JDK and Rust transport.
+iOS builds need a Mac with Xcode. Android PR builds need the Android SDK
+and NDK, JDK 17+, the pinned Rust transport and Bash. Use Git for Windows
+on Windows. In the reviewed Android checkout run `python3 scripts/pr-ci --preflight`
+or `py -3 scripts/pr-ci --preflight` before queueing the single emulator build.
 
 The watcher syncs main and checks GitHub immediately. While idle it uses
 conditional requests every 30 seconds or slower when GitHub asks. It exits
@@ -456,8 +459,13 @@ slot until the app closes.
 
 For an owner-tested PR, follow the [desktop handoff](../AGENTS.md#desktop-pr-handoff)
 before requesting a build slot. A matching merge tree needs no repeat build,
-CI or live run. For a generated version-only follow-up queue
-`scripts/pr-ci version-checks` once for both release and docs checks.
+CI or live run. When a version is due, review `scripts/pr-ci release LEVEL --dry-run`
+and queue `scripts/pr-ci prepare-version LEVEL` in a clean, linked task worktree.
+Choose patch, minor or major. Generation, check-release and check-docs share one
+queue slot. The first failure stops the command. If the version is already
+generated and checks are outstanding, use `scripts/pr-ci version-checks`.
+Neither command commits or pushes. Follow [the source version guide](releasing.md)
+for CI on new work and for site updates.
 
 For new work or a changed integration in a reviewed, trusted checkout, queue `scripts/pr-ci` through
 `~/.agents/bin/heavy run --who codex:desktop-ci -- scripts/pr-ci`.
