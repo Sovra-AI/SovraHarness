@@ -137,7 +137,7 @@ rusqlite = { version = "0.39.0", default-features = false, features = ["bundled"
 # logs into ours; no `signal` (we own shutdown) and no `simd` (keeps the stable toolchain).
 whatsapp-rust = { version = "0.7.0", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tracing"] }
 # Renders the pairing payload WhatsApp issues as a QR module grid the UI paints.
-qrcode = { version = "0.14.1", default-features = false }
+qrcode = { version = "0.15.0", default-features = false }
 tar = "0.4.46"
 zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
 http = "1.4.0"
