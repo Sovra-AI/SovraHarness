@@ -2,17 +2,20 @@
 
 Open **Knowledge** and use **Search your knowledge** to find information across
 files, projects, saved personal details and saved work. Folder search combines matching
-words with meaning search. By default that uses the helper built into Sovra, on
-this computer, so no service setup is needed. Word matches still work while
-meaning search is preparing, and if you turn it off on a folder under **Files**.
-**Add folders** is beside search, with a short folder-status summary.
-Results show the source and a short excerpt. **Show connections and analysis**
-opens the optional evidence map and measurements. Below search, **Files** shows
-folder activity, **Relationships & categories** shows how things in your files
-connect and what kind each file is, **About you** opens saved personal details, and **People** lists
-contacts. **Guide** explains how Sovra remembers. Expand the sections you need
-together. **Overview** folds them and returns to search. You can reopen the
-last search results there.
+words with meaning search. Meaning search returns the best matching passage per
+document so one long file does not crowd out other matches. By default that uses
+the helper built into Sovra, on this computer, so no service setup is needed. Word
+matches still work while meaning search is preparing, and if you turn it off on a
+folder under **Files**. **Add folders** is beside search, with a short
+folder-status summary. Results show the source and a short excerpt. **Show
+connections and analysis** opens the optional evidence map and measurements. Below
+search, **Files** shows folder activity. Secondary tools sit behind **More in
+Knowledge** (closed by default): **What has happened**, **Relationships &
+categories** (how things in your files connect and what kind each file is, plus
+the optional knowledge map), **About you** (saved personal details), **People**
+(contacts), and **Guide** (how Sovra remembers). Expand the sections you need
+together. **Overview** folds **More in Knowledge** and every open section back up
+and returns to search. You can reopen the last search results there.
 
 To find a decision in a [project](projects.md), try a phrase from the meeting
 notes or a task on the board. Search includes up to six matching project
@@ -28,8 +31,8 @@ to see the latest wording.
 
 ## What has happened
 
-**What has happened** is on this page, under search and apart from **Files**
-and **About you**. It looks at steps you and your plugins have already taken
+**What has happened** is under **More in Knowledge** on this page, apart from
+**Files** and **About you**. It looks at steps you and your plugins have already taken
 during this run of Sovra. The note on the section reads: **These are
 suggestions, not saved facts and not new skills. Nothing is taught to a model,
 and nothing leaves this computer.** Quitting Sovra clears this history. The next

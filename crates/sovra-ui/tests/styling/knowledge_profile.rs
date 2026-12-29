@@ -131,6 +131,8 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
             respond(&events, load.request_id, MemoryReviewResult::Page(page(1)));
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);

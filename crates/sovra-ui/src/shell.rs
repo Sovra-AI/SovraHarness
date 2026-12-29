@@ -225,6 +225,7 @@ pub struct Shell {
     /// Enter and live change subscriptions for the login and setup fields.
     _login_input_events: Vec<Subscription>,
     pub(crate) knowledge_times_open: bool,
+    pub(crate) knowledge_more_open: bool,
     pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
     pub(crate) pattern_place: crate::knowledge_view::PatternPlace,
     pub(crate) pattern_offer: Option<String>,
@@ -982,6 +983,7 @@ impl Shell {
                             {
                                 shell.skill_library.notice.clone_from(message);
                                 shell.skill_menu.notice = Some(message.clone());
+                                shell.knowledge_more_open = true;
                                 shell.pattern_offer.clone_from(offer);
                                 shell.pattern_place =
                                     if message == sovra_core::mining::NOTHING_FOUND {
@@ -2008,6 +2010,7 @@ impl Shell {
             pending_focus_login: false,
             _login_input_events: login_input_events,
             knowledge_times_open: false,
+            knowledge_more_open: false,
             knowledge_open: std::collections::BTreeSet::new(),
             pattern_place: crate::knowledge_view::PatternPlace::Empty,
             pattern_offer: None,
