@@ -1,1 +1,0 @@
-- **Fixed extended-thinking errors on OpenRouter, Amazon Bedrock, and Anthropic tool calls.** Replayed assistant tool-call turns now preserve `reasoning_details` instead of turning thinking traces into plain message text, and follow-ups omit extended thinking when an assistant tool-call turn has no signed thinking block.

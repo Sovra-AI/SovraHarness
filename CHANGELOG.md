@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.72.1] — 2026-12-29
+
+- **Fixed extended-thinking errors on OpenRouter, Amazon Bedrock, and Anthropic tool calls.** Replayed assistant tool-call turns now preserve `reasoning_details` instead of turning thinking traces into plain message text, and follow-ups omit extended thinking when an assistant tool-call turn has no signed thinking block.
+
 ## [0.72.0] — 2026-12-29
 
 - **Local models and Anthropic work cleanly out of the box.** Automatic folder passages and secondary/connected tools now trim cleanly to fit 32K, 8K, and 4K local models, and small-context models skip oversized optional prompt sections. Tiny models under 2,048 tokens (such as text-continuation models added from **Training**) are kept out of chat pickers under **Other specialist tools**, Ollama discovery reads `/api/tags` capabilities and Modelfile `num_ctx` limits, OpenAI-compatible discovery reads LM Studio and llama.cpp context/output limits, direct Anthropic models keep tool calling enabled, and input-budget, out-of-memory, missing-model, and upstream context errors appear in plain language without raw error prefixes.
@@ -6106,7 +6110,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.1...HEAD
+[0.72.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...v0.72.1
 [0.72.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...v0.72.0
 [0.71.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...v0.71.0
 [0.70.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...v0.70.0
