@@ -1,0 +1,1 @@
+- **Updated `tokio` to `1.55.0`.**
