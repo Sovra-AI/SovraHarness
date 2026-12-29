@@ -369,7 +369,7 @@ fn the_same_step_under_a_new_name_is_asked_about_when_other_answers_lead_to_it()
     let asked = asked_after(vec![about("topic", "remark"), looks("find")], &trade);
     assert_eq!(asked.len(), 1, "{asked:?}");
     assert!(asked[0].contains("Private remark"), "{asked:?}");
-    // In the If it was in, whoever let the one through let the other through.
+    // In the If it was in it is done for the same answers, and still once more.
     let inside = Edit::AddStep {
         at: Slot::new(
             SequenceRef::Then {
@@ -379,7 +379,10 @@ fn the_same_step_under_a_new_name_is_asked_about_when_other_answers_lead_to_it()
         ),
         step: again(),
     };
-    assert_eq!(asked_after(agreed(), &[inside]), [""; 0]);
+    assert_eq!(
+        asked_after(agreed(), &[inside]),
+        ["Look for \"rent\" in Notion, once more than before."]
+    );
 }
 
 #[test]

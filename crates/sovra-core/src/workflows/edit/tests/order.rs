@@ -279,19 +279,20 @@ fn an_order_that_only_got_stricter_or_changes_nothing_is_not_said() {
     }
 }
 
-/// What a run does on one way through: `answers` says how each **If** goes.
-/// For every step it runs, the questions and waits it passed before.
-fn way_through(
-    steps: &[Step],
+/// Something a run did, and the questions and waits it passed before.
+type Ran<'a> = (&'a DoStep, BTreeSet<StepId>);
+
+/// What a run does on one way through: `answers` says how each **If** goes. Whether it is
+/// still going after that.
+fn way_through<'a>(
+    steps: &'a [Step],
     answers: &BTreeMap<StepId, bool>,
     passed: &mut BTreeSet<StepId>,
-    ran: &mut BTreeMap<StepId, BTreeSet<StepId>>,
+    ran: &mut Vec<Ran<'a>>,
 ) -> bool {
     for step in steps {
         match step {
-            Step::Do(step) => {
-                ran.insert(step.id.clone(), passed.clone());
-            }
+            Step::Do(step) => ran.push((step, passed.clone())),
             Step::AskMeFirst(_) | Step::Wait(_) => {
                 passed.insert(step.id().clone());
             }
@@ -311,8 +312,9 @@ fn way_through(
     true
 }
 
-/// A step that changes something, is in both workflows, and on some way
-/// through runs where it did not or without a question or a wait it passed.
+/// A step that changes something, and on some way through runs where nothing did the same
+/// before, or without a question or a wait that passed first. What does the same is the
+/// same call, or for a call that is new what stood under the name of its step.
 /// Worked out by going every way through, and not as `widenings` does.
 fn gets_ahead(before: &Definition, after: &Definition) -> Option<StepId> {
     let ifs: Vec<StepId> = before
@@ -328,36 +330,53 @@ fn gets_ahead(before: &Definition, after: &Definition) -> Option<StepId> {
         return None;
     }
     let actions = catalogue();
-    let changes = |step: &StepId| {
-        let (Some(Step::Do(old)), Some(Step::Do(new))) = (before.find(step), after.find(step))
-        else {
-            return false;
-        };
-        let facts = actions.facts(&new.action);
-        old.action == new.action
-            && (facts.leaves_computer || facts.strictest_class(&new.inputs).changes())
+    let changes = |step: &DoStep| {
+        let facts = actions.facts(&step.action);
+        facts.leaves_computer || facts.strictest_class(&step.inputs).changes()
     };
+    let before_it = before.outline();
+    let is_the_same =
+        |one: &DoStep, other: &DoStep| one.action == other.action && one.inputs == other.inputs;
+    let was_there = |step: &DoStep| {
+        let mut rows = before_it.iter();
+        rows.any(|row| matches!(row.step, Step::Do(old) if is_the_same(old, step)))
+    };
+    let had_its_name = |step: &DoStep| matches!(before.find(&step.id), Some(Step::Do(old)) if old.action == step.action);
     for way in 0..1_u32 << ifs.len() {
         let answers: BTreeMap<StepId, bool> = ifs
             .iter()
             .enumerate()
             .map(|(bit, id)| (id.clone(), way & (1 << bit) != 0))
             .collect();
-        let runs = |definition: &Definition| {
-            let mut ran = BTreeMap::new();
-            way_through(&definition.steps, &answers, &mut BTreeSet::new(), &mut ran);
-            ran
-        };
-        let (was, now) = (runs(before), runs(after));
-        for (step, passes) in now {
-            if !changes(&step) {
+        let (mut was, mut now) = (Vec::new(), Vec::new());
+        way_through(&before.steps, &answers, &mut BTreeSet::new(), &mut was);
+        way_through(&after.steps, &answers, &mut BTreeSet::new(), &mut now);
+        for (step, _) in now.iter().filter(|(step, _)| changes(step)) {
+            let by_call = was_there(step);
+            if !by_call && !had_its_name(step) {
                 continue;
             }
-            let ahead = was
-                .get(&step)
-                .is_none_or(|passed| !passed.is_subset(&passes));
-            if ahead {
-                return Some(step);
+            let is_it = |one: &DoStep| {
+                if by_call {
+                    is_the_same(one, step)
+                } else {
+                    one.id == step.id
+                }
+            };
+            // More is passed the further a run is, so the last belongs to the last. One
+            // more that stays in Sovra is not said, and here some do.
+            let mut new: Vec<_> = now.iter().filter(|(one, _)| is_it(one)).collect();
+            let old: Vec<_> = was.iter().filter(|(one, _)| is_it(one)).collect();
+            let at_most = new.len().min(old.len());
+            let mut covered = 0;
+            for (_, passed) in old.iter().rev() {
+                if new.last().is_some_and(|(_, now)| passed.is_subset(now)) {
+                    new.pop();
+                    covered += 1;
+                }
+            }
+            if old.is_empty() || covered < at_most {
+                return Some(step.id.clone());
             }
         }
     }

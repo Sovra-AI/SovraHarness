@@ -170,13 +170,16 @@ pub(crate) fn new_outside(
         .flat_map(|one| &one.steps)
         .collect();
     let before = Reach::of(agreed);
-    let only_now =
-        |step: &StepId| agreed.find(step).is_some() && reach.tells_more(step, &before, step);
+    // Under its name, or it is a new one and said for that.
+    let only_now = |step: &DoStep| {
+        matches!(agreed.find(&step.id), Some(Step::Do(old)) if old.action == step.action)
+            && reach.tells_more(&step.id, &before, &step.id)
+    };
     let mut said = Said::new(says.since(agreed), catalogue, asks.about);
     let mut told: BTreeSet<&StepId> = BTreeSet::new();
     for step in does(now).filter(|step| reach.outside(&step.id)) {
         if about_reach.contains(&step.id)
-            || only_now(&step.id)
+            || only_now(step)
             || reach.is_given_more(&step.id, &was)
             || questions.hands_another_answer(step)
             || reach.sends_on(step, &told, catalogue)
@@ -259,6 +262,7 @@ pub(super) const fn is_about_reach(kind: WideningKind) -> bool {
         | WideningKind::OtherWords => true,
         WideningKind::UndoChanged
         | WideningKind::RunsInOtherCases
+        | WideningKind::RunsMoreOften
         | WideningKind::QuestionRemoved
         | WideningKind::QuestionMoved
         | WideningKind::NotYesOrNo
@@ -505,16 +509,19 @@ impl Reach {
                 .any(|step| was.reaches_from(step) || self.reaches_from(step)),
             // What stood in the way of the steps after it. It can be what kept one of
             // them from being reached, so here its place in the list counts.
-            WideningKind::QuestionRemoved
-            | WideningKind::QuestionMoved
+            WideningKind::QuestionMoved
             | WideningKind::NotYesOrNo
             | WideningKind::MorePeopleMayAnswer
             | WideningKind::LongerToAnswer
-            | WideningKind::CarriesOnUnanswered
-            | WideningKind::StopRemoved => one
+            | WideningKind::CarriesOnUnanswered => one
                 .steps
                 .iter()
                 .any(|step| was.stands_before_some(step) || self.stands_before_some(step)),
+            // It is gone, and what has its name now is something else.
+            WideningKind::QuestionRemoved | WideningKind::StopRemoved => {
+                let mut gone = one.steps.iter();
+                gone.any(|step| was.stands_before_some(step))
+            }
             WideningKind::NewAction
             | WideningKind::NewConnection
             | WideningKind::LeavesThisComputer
@@ -525,6 +532,7 @@ impl Reach {
             | WideningKind::OtherWords
             | WideningKind::UndoChanged
             | WideningKind::RunsInOtherCases
+            | WideningKind::RunsMoreOften
             | WideningKind::RunsSooner => one.steps.iter().any(|step| self.outside(step)),
         }
     }

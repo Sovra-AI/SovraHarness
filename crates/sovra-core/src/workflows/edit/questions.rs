@@ -16,10 +16,10 @@
 use std::collections::BTreeMap;
 
 use super::reach::Reach;
-use super::same_call;
+use super::{longest_wait, may_answer, same_call};
 use crate::workflows::definition::{
     ANSWERED, AskKind, AskStep, Comparison, Definition, DoStep, FieldKind, FormField, IfStep,
-    Input, Part, Reference, Step, StepId, Template, input_references,
+    Input, OnExpiry, Part, Reference, Step, StepId, Template, input_references, references_of,
 };
 
 /// Whether the person wrote with their own hand what now stands in the step of this
@@ -41,24 +41,102 @@ pub(super) enum Decides {
     ByAnotherTest,
 }
 
+/// Whether a question can be the one that an old one is now.
+type Fits<'a> = fn(&Questions<'a>, &AskStep, &AskStep) -> bool;
+
 /// The questions of a workflow, beside the same ones as they were.
 pub(super) struct Questions<'a> {
     before: &'a Definition,
     after: &'a Definition,
     was: BTreeMap<&'a StepId, &'a AskStep>,
     now: BTreeMap<&'a StepId, &'a AskStep>,
+    /// By the name of a question as it was: the name of the one it is now. That is another
+    /// name where a person sees no difference.
+    again: BTreeMap<&'a StepId, &'a StepId>,
     wrote: Wrote<'a>,
 }
 
 impl<'a> Questions<'a> {
     pub(super) fn new(was: &'a Definition, now: &'a Definition, wrote: Wrote<'a>) -> Self {
-        Self {
+        let mut questions = Self {
             before: was,
             after: now,
             was: asked_in(was),
             now: asked_in(now),
+            again: BTreeMap::new(),
             wrote,
+        };
+        questions.find_again();
+        questions
+    }
+
+    /// Finds each question again: the one that looks the same, by the same name if it can
+    /// be, and otherwise what stands under its name now. Each new one is one old one.
+    fn find_again(&mut self) {
+        let in_order = |definition: &'a Definition, all: &BTreeMap<&'a StepId, &'a AskStep>| {
+            let rows = definition.outline().into_iter();
+            let asked = rows.filter_map(|row| match row.step {
+                Step::AskMeFirst(ask) => Some(ask),
+                Step::Do(_) | Step::If(_) | Step::Wait(_) | Step::Stop(_) => None,
+            });
+            let is_known =
+                |ask: &&'a AskStep| all.get(&ask.id).is_some_and(|one| std::ptr::eq(*one, *ask));
+            asked.filter(is_known).collect::<Vec<_>>()
+        };
+        let mut left = in_order(self.before, &self.was);
+        let mut free = in_order(self.after, &self.now);
+        let looks_the_same_there: Fits<'a> =
+            |all, old, new| old.id == new.id && all.look_the_same(old, new);
+        let looks_the_same: Fits<'a> = |all, old, new| all.look_the_same(old, new);
+        let is_there: Fits<'a> = |_, old, new| old.id == new.id;
+        for fits in [looks_the_same_there, looks_the_same, is_there] {
+            left.retain(|old| {
+                let Some(at) = free.iter().position(|new| fits(self, old, new)) else {
+                    return true;
+                };
+                self.again.insert(&old.id, &free.remove(at).id);
+                false
+            });
         }
+    }
+
+    /// The name of the question that `id` is now, when it is still asked.
+    pub(super) fn again(&self, id: &StepId) -> Option<&'a StepId> {
+        self.again.get(id).copied()
+    }
+
+    /// Whether the question called `was` is there under the other name `now`, and nobody
+    /// who is asked can tell the difference.
+    fn has_the_new_name(&self, was: &StepId, now: &StepId) -> bool {
+        was != now && self.again(was) == Some(now)
+    }
+
+    /// Whether the question called `now` is one that had another name.
+    fn is_an_old_one(&self, now: &StepId) -> bool {
+        let mut again = self.again.iter();
+        again.any(|(was, name)| *name == now && *was != now)
+    }
+
+    /// Whether the question called `now` is one that had another name, and nothing is handed
+    /// on under the name it has now.
+    fn only_has_another_name(&self, now: &StepId) -> bool {
+        let is_used = || {
+            let rows = self.after.outline().into_iter();
+            let mut used = rows.flat_map(|row| references_of(row.step));
+            used.any(|from| from.step == *now)
+        };
+        self.is_an_old_one(now) && !is_used()
+    }
+
+    /// Whether `now` asks the same people the same as `old`, for no longer, and goes on
+    /// without an answer only where that did.
+    pub(super) fn look_the_same(&self, old: &AskStep, now: &AskStep) -> bool {
+        let goes_on = |ask: &AskStep| matches!(ask.on_expiry, OnExpiry::Skip);
+        self.are_the_same_words(old, now)
+            && are_shown_alike(&old.answer, &now.answer)
+            && may_answer(now).is_subset(&may_answer(old))
+            && longest_wait(now) <= longest_wait(old)
+            && (goes_on(old) || !goes_on(now))
     }
 
     /// The question called `id` as it was, when there was one.
@@ -92,6 +170,21 @@ impl<'a> Questions<'a> {
         hold_the_same(was, now, &|was, now| self.is_the_same_answer(was, now))
     }
 
+    /// Whether `now` is the very same call as `old`, with the same handed over.
+    pub(super) fn is_the_same_call(&self, old: &DoStep, now: &DoStep) -> bool {
+        let is_handed_the_same = || {
+            let mut each = now.inputs.iter();
+            each.all(|(name, now)| {
+                let was = old.inputs.get(name);
+                was.is_some_and(|was| was == now || self.hands_the_same(was, now))
+            })
+        };
+        old.action == now.action
+            && old.connection == now.connection
+            && old.inputs.len() == now.inputs.len()
+            && is_handed_the_same()
+    }
+
     /// What the **If** `id` goes by, beside the same one as it was. One that follows a
     /// box to its new name goes by the same.
     pub(super) fn decides(&self, id: &StepId) -> Decides {
@@ -100,8 +193,18 @@ impl<'a> Questions<'a> {
         else {
             return Decides::AsBefore;
         };
+        self.goes_by(old, now)
+    }
+
+    /// Whether two **If** steps go by the same: the same answer or result, and the same test.
+    pub(super) fn go_by_the_same(&self, old: &IfStep, now: &IfStep) -> bool {
+        self.goes_by(old, now) == Decides::AsBefore
+    }
+
+    fn goes_by(&self, old: &IfStep, now: &IfStep) -> Decides {
         let alike = |was: &Reference, now: &Reference| {
-            self.is_the_same_to_them(was, now) && !self.is_one_of_several_that_changed(&now.step)
+            self.is_the_same_to_them(was, now)
+                && (was.step != now.step || !self.is_one_of_several_that_changed(&now.step))
         };
         let held_against = |one: &IfStep| {
             let mut used = Vec::new();
@@ -134,7 +237,7 @@ impl<'a> Questions<'a> {
         match (self.was.get(&was.step), self.now.get(&now.step)) {
             (None, None) => was == now,
             (Some(old), Some(new)) => {
-                was.step == now.step
+                (was.step == now.step || self.has_the_new_name(&was.step, &now.step))
                     && ((was == now && (self.wrote)(&now.step, ITS_ANSWERS))
                         || is_written_in_the_same_box((old, &was.field), (new, &now.field)))
             }
@@ -167,6 +270,9 @@ impl<'a> Questions<'a> {
         let (Some(old), Some(new)) = (self.was.get(&was.step), self.now.get(&now.step)) else {
             return false;
         };
+        if self.has_the_new_name(&was.step, &now.step) {
+            return is_written_in_the_same_box((old, &was.field), (new, &now.field));
+        }
         let (AskKind::Form { fields: old_boxes }, AskKind::Form { fields: boxes }) =
             (&old.answer, &new.answer)
         else {
@@ -191,7 +297,10 @@ impl<'a> Questions<'a> {
             return false;
         }
         let Some(old) = self.was.get(&reference.step) else {
-            return true;
+            // One that looks the same as an old one is that one, but not for whoever used
+            // what something else gave under this name.
+            let is_a_new_name = self.before.find(&reference.step).is_none();
+            return !(is_a_new_name && self.is_an_old_one(&reference.step));
         };
         if self.asks_otherwise(old, now) {
             return true;
@@ -224,7 +333,8 @@ impl<'a> Questions<'a> {
         let (Some(old), Some(now)) = (self.was.get(ask), self.now.get(ask)) else {
             return false;
         };
-        (self.asks_otherwise(old, now) || self.takes_otherwise(old, now))
+        !self.only_has_another_name(ask)
+            && (self.asks_otherwise(old, now) || self.takes_otherwise(old, now))
             && reach.reaches_from(ask)
             && !self.is_said_by_a_step(old, now, reach)
     }

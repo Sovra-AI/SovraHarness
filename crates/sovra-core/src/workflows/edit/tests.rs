@@ -51,10 +51,11 @@ fn stop(name: &str) -> Step {
     })
 }
 
+/// An **If** that goes by something no other one goes by.
 fn branch(name: &str, then: Vec<Step>, otherwise: Vec<Step>) -> Step {
     Step::If(IfStep {
         id: id(name),
-        left: Reference::new("nowhere", []),
+        left: Reference::new("nowhere", [name]),
         test: Comparison::IsEmpty,
         then,
         otherwise,
@@ -3016,7 +3017,8 @@ const fn kind_after(kind: Option<WideningKind>) -> Option<WideningKind> {
         Some(Kind::ChangesSomewhereNew) => Kind::LooserClass,
         Some(Kind::LooserClass) => Kind::UndoChanged,
         Some(Kind::UndoChanged) => Kind::RunsInOtherCases,
-        Some(Kind::RunsInOtherCases) => Kind::QuestionRemoved,
+        Some(Kind::RunsInOtherCases) => Kind::RunsMoreOften,
+        Some(Kind::RunsMoreOften) => Kind::QuestionRemoved,
         Some(Kind::QuestionRemoved) => Kind::QuestionMoved,
         Some(Kind::QuestionMoved) => Kind::NotYesOrNo,
         Some(Kind::NotYesOrNo) => Kind::MorePeopleMayAnswer,
@@ -3157,6 +3159,14 @@ fn every_kind_of_widening_is_said_to_a_person() {
         (
             invoices(),
             after(&invoices(), &[move_to("tell", top(0))]),
+            &test,
+        ),
+        (
+            one_step("weather.today"),
+            after(
+                &one_step("weather.today"),
+                &[add(top(1), act("again", "weather.today"))],
+            ),
             &test,
         ),
         (filing.clone(), after(&filing, &[remove("ask")]), &test),
@@ -3509,5 +3519,64 @@ fn the_largest_workflow_takes_an_edit_quickly() {
     assert_eq!(refusal.kind, RefusalKind::TooManySteps);
 }
 
+/// The most there is to compare: the same call in every step, all of them past the question
+/// they came after, or put into other ways, under names nobody knows.
+#[test]
+fn the_same_call_in_every_step_is_compared_quickly() {
+    let most = usize::try_from(MAX_STEPS).unwrap() - 2;
+    let calls = |name: &str, count: usize| -> Vec<Step> {
+        let each = (0..count).map(|index| act(&format!("{name}{index}"), "weather.today"));
+        each.collect()
+    };
+    let behind = |gates: Vec<Step>, name: &str| {
+        let count = most - gates.len();
+        workflow(gates.into_iter().chain(calls(name, count)).collect())
+    };
+    let ahead = |name: &str| {
+        let mut steps = calls(name, most - 1);
+        steps.push(approval("ask"));
+        workflow(steps)
+    };
+    let in_ways = |name: &str| {
+        let half = |side: &str| calls(&format!("{name}-{side}-"), most / 2);
+        workflow(vec![
+            approval("ask"),
+            branch("check", half("yes"), half("no")),
+        ])
+    };
+    let halfway = |ahead: usize, name: &str| {
+        let mut steps = calls(name, most - 1);
+        steps.insert(ahead, approval("ask"));
+        workflow(steps)
+    };
+    let agreed = behind(vec![approval("ask")], "old");
+    let cases = [
+        ("the question moved behind them", ahead("old")),
+        ("and they have new names", ahead("new")),
+        ("only new names", behind(vec![approval("ask")], "new")),
+        ("in both ways of an If", in_ways("new")),
+        (
+            "half of them ahead of the question",
+            halfway(most / 2, "new"),
+        ),
+    ];
+    for (case, now) in &cases {
+        // One more ahead of it makes all of them look for another one.
+        let one_more = halfway(most / 2 + 1, "new");
+        for (before, after) in [(&agreed, now), (now, &agreed), (now, &one_more)] {
+            let best = (0..3)
+                .map(|_| {
+                    let started = Instant::now();
+                    widenings_and_words(before, after, &catalogue());
+                    started.elapsed()
+                })
+                .min()
+                .unwrap();
+            assert!(best < Duration::from_secs(1), "{case} took {best:?}");
+        }
+    }
+}
+
 // What a step can come to run ahead of.
 mod order;
+mod walks;
