@@ -127,8 +127,12 @@ impl Request {
                 && self.target == r.target
                 && self.head == r.head
                 && self.request != r.request
+                // A merge preview also reports the destination's upstream.
+                // Only a pull review leaves the source and its tip empty.
+                && self.source == r.source
+                && self.tip == r.tip
                 && match self.action {
-                    Action::Merge => self.source == r.source && self.tip == r.tip && r.commits > 0,
+                    Action::Merge => r.commits > 0,
                     Action::Pull => self.upstream == r.upstream,
                     Action::List | Action::Preview => false,
                 }
@@ -170,6 +174,9 @@ pub struct Report {
     pub source: String,
     pub tip: String,
     pub commits: u64,
+    /// For local review only. Paired devices keep their existing report format.
+    #[serde(skip)]
+    pub commit_preview: Vec<super::git_map::Commit>,
     pub files: Vec<String>,
 }
 
@@ -269,5 +276,28 @@ mod tests {
         assert!(req.reviewed(Some(&report)));
         report.upstream = "elsewhere/main".into();
         assert!(!req.reviewed(Some(&report)));
+    }
+
+    #[test]
+    fn a_merge_preview_cannot_replace_the_review_for_a_pull_on_the_same_branch() {
+        let mut list = Report::start(&Request::read("/work", "list".into(), None));
+        list.target = "main".into();
+        list.head = "a".repeat(40);
+        list.upstream = "origin/main".into();
+        list.finish(Phase::Ready, "Ready");
+        let pull = list.confirmed("pull".into(), String::new());
+        let mut preview = Report::start(&Request::read("/work", "review".into(), Some("feature")));
+        preview.target.clone_from(&list.target);
+        preview.head.clone_from(&list.head);
+        preview.upstream.clone_from(&list.upstream);
+        preview.tip = "b".repeat(40);
+        preview.commits = 1;
+        preview.finish(Phase::Ready, "Ready");
+        let merge = preview.confirmed("merge".into(), String::new());
+
+        assert!(pull.reviewed(Some(&list)));
+        assert!(merge.reviewed(Some(&preview)));
+        assert!(!merge.reviewed(Some(&list)));
+        assert!(!pull.reviewed(Some(&preview)));
     }
 }

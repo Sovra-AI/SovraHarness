@@ -800,6 +800,7 @@ impl Fold {
                     CallKind::Change => "Change a file",
                     CallKind::Command => "Run a command",
                     CallKind::Look => "Look something up",
+                    CallKind::Subagent => "Ask a subagent",
                     CallKind::Todos | CallKind::Service => "Use a tool",
                 }
                 .to_owned()
@@ -815,7 +816,9 @@ impl Fold {
             state,
             note,
             output: match kind {
-                CallKind::Command | CallKind::Look | CallKind::Service => partial.output.clone(),
+                CallKind::Command | CallKind::Look | CallKind::Subagent | CallKind::Service => {
+                    partial.output.clone()
+                }
                 CallKind::Change | CallKind::Todos => String::new(),
             },
             change: partial.changes.first().cloned(),

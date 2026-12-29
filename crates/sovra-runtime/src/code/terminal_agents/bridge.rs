@@ -300,6 +300,7 @@ impl Drop for Hooks {
 pub(in crate::code) struct Call {
     provider: Provider,
     owner: Option<String>,
+    session_id: Option<String>,
     folder: PathBuf,
     approval: Approval,
     answer: oneshot::Sender<bool>,
@@ -315,6 +316,25 @@ impl Call {
         {
             return None;
         }
+        if let Some(session_id) = self.session_id.as_deref() {
+            let mut by_session = view.agents.iter().filter(|a| {
+                a.can_receive_request()
+                    && a.provider == self.provider
+                    && projects.contains(&a.project)
+                    && a.session_id.as_deref() == Some(session_id)
+            });
+            if let Some(agent) = by_session.next()
+                && by_session.next().is_none()
+            {
+                return Some(Pending {
+                    agent: agent.id.clone(),
+                    folder: agent.folder.clone(),
+                    provider: agent.provider,
+                    approval: self.approval,
+                    answer: self.answer,
+                });
+            }
+        }
         let mut matches = view.agents.iter().filter(|a| {
             a.can_receive_request()
                 && a.provider == self.provider
@@ -323,7 +343,7 @@ impl Call {
                 && Path::new(&a.folder) == self.folder
         });
         let agent = matches.next()?;
-        // A shared Codex server may own several terminals. Never guess.
+        // A shared Codex/Antigravity server may own several terminals. Never guess.
         if matches.next().is_some() {
             return None;
         }
@@ -366,12 +386,19 @@ async fn read_call(stream: &mut UnixStream, answer: oneshot::Sender<bool>) -> Op
         let owner = match discovery::terminal_ancestor(pid) {
             Some(agent) if agent.provider == provider => Some(agent.id),
             None if provider == Provider::Codex && discovery::codex_daemon_ancestor(pid) => None,
+            None if provider == Provider::Antigravity
+                && discovery::antigravity_daemon_ancestor(pid) =>
+            {
+                None
+            }
             _ => return None,
         };
         let folder = fs::canonicalize(review.cwd).ok()?;
+        let session_id = (!review.session_id.is_empty()).then_some(review.session_id);
         Some(Call {
             provider,
             owner,
+            session_id,
             folder,
             approval: Approval {
                 id,
@@ -488,6 +515,7 @@ mod tests {
             Call {
                 provider: Provider::Codex,
                 owner: owner.map(str::to_owned),
+                session_id: None,
                 folder: "/project/app".into(),
                 approval: Approval {
                     id: "once".into(),

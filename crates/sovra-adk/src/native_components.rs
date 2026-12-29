@@ -5,7 +5,6 @@
 //! [`crate::native_ui::extract_surfaces`] already reads. An upstream component
 //! this client cannot draw stays an unsupported alert.
 
-use std::path::Path;
 use std::sync::Arc;
 
 use adk_core::{Tool, ToolContext};
@@ -13,8 +12,8 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sovra_core::{
-    AgUiWidget, ChartKind, ChartValue, MapPlace, UiComponent, microdegrees, picture_kind,
-    thousandths,
+    AgUiWidget, ChartKind, ChartValue, MapPlace, UiComponent, latitude_micro, longitude_micro,
+    picture_kind, thousandths,
 };
 
 pub(crate) const PLACES_TOOL: &str = "render_places";
@@ -113,7 +112,7 @@ impl Tool for ImageTool {
     }
 
     fn description(&self) -> &'static str {
-        "Show a picture on this reply. Always give an accessible name. source may be an inline data URL, base64 image bytes, or a local file that is already on this computer. Never pass a web address; those are not fetched, and the name is still shown."
+        "Show a picture on this reply. Always give an accessible name. source may be an inline data URL or base64 image bytes. Never pass a web address or a local file path; those are not read or fetched, and the name is still shown."
     }
 
     fn parameters_schema(&self) -> Option<Value> {
@@ -122,7 +121,7 @@ impl Tool for ImageTool {
             "required": ["name"],
             "properties": {
                 "name": {"type": "string", "description": "What the picture shows, in words."},
-                "source": {"type": "string", "description": "Inline data URL, base64 bytes, or a local file. Not a web address."}
+                "source": {"type": "string", "description": "Inline data URL or base64 image bytes. Not a web address or local file path."}
             }
         }))
     }
@@ -201,10 +200,10 @@ fn places_result(args: Value) -> Value {
         if name.is_empty() {
             return rejected("Every place needs a name a person can read.");
         }
-        // One coordinate, or a number that is not a location, is not a position.
+        // One coordinate, or a number outside Earth bounds, is not a position.
         let located = match (place.latitude, place.longitude) {
             (Some(latitude), Some(longitude)) => {
-                microdegrees(latitude).zip(microdegrees(longitude))
+                latitude_micro(latitude).zip(longitude_micro(longitude))
             }
             _ => None,
         };
@@ -296,21 +295,15 @@ fn chart_result(args: Value) -> Value {
     )
 }
 
-/// Inline bytes, or a local picture already on disk. Web addresses are ignored.
+/// Inline picture bytes only (`data:` URL or bare base64). Remote URLs,
+/// `file://` URLs, and arbitrary local filesystem paths are rejected.
 fn image_bytes(source: &str) -> Option<Vec<u8>> {
     let source = source.trim();
-    if source.is_empty() || is_remote(source) {
+    if source.is_empty() || is_remote(source) || is_file_url(source) {
         return None;
     }
     if let Some(rest) = source.strip_prefix("data:") {
         return data_url_bytes(rest);
-    }
-    if let Some(path) = file_url(source) {
-        return read_local_image(&path);
-    }
-    let path = Path::new(source);
-    if path.is_file() {
-        return read_local_image(path);
     }
     bare_base64(source)
 }
@@ -323,40 +316,28 @@ fn is_remote(source: &str) -> bool {
         || lower.starts_with("//")
 }
 
+fn is_file_url(source: &str) -> bool {
+    source
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+}
+
 fn data_url_bytes(rest: &str) -> Option<Vec<u8>> {
     let (meta, data) = rest.split_once(',')?;
     let bytes = if meta.to_ascii_lowercase().contains(";base64") {
-        decode_base64(data.trim())?
+        let data = data.trim();
+        decode_base64(data)?
     } else {
         // An inline SVG may be plain text after the comma.
+        if data.len() as u64 > MAX_IMAGE_BYTES {
+            return None;
+        }
         data.as_bytes().to_vec()
     };
-    picture_kind(&bytes).map(|_| bytes)
-}
-
-fn file_url(source: &str) -> Option<std::path::PathBuf> {
-    let rest = source.strip_prefix("file://")?;
-    let path = percent_decode(rest);
-    Some(std::path::PathBuf::from(path))
-}
-
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            let hex = &text[index + 1..index + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                out.push(byte);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    picture_kind(&bytes).map(|_| bytes)
 }
 
 fn bare_base64(source: &str) -> Option<Vec<u8>> {
@@ -364,10 +345,17 @@ fn bare_base64(source: &str) -> Option<Vec<u8>> {
         return None;
     }
     let bytes = decode_base64(source)?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return None;
+    }
     picture_kind(&bytes).map(|_| bytes)
 }
 
 fn decode_base64(data: &str) -> Option<Vec<u8>> {
+    // Reject absurdly large inputs before allocating a decoded buffer.
+    if (data.len() as u64) > (MAX_IMAGE_BYTES / 3 + 2) * 4 {
+        return None;
+    }
     let engine = base64::engine::general_purpose::STANDARD;
     engine
         .decode(data)
@@ -375,11 +363,110 @@ fn decode_base64(data: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn read_local_image(path: &Path) -> Option<Vec<u8>> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_IMAGE_BYTES {
-        return None;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TINY_PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+    #[test]
+    fn image_bytes_accepts_inline_data_url_and_base64() {
+        let data_url = format!("data:image/png;base64,{TINY_PNG_B64}");
+        let decoded = image_bytes(&data_url).expect("valid data url");
+        assert!(decoded.starts_with(b"\x89PNG"));
+
+        let decoded_bare = image_bytes(TINY_PNG_B64).expect("valid bare base64");
+        assert_eq!(decoded, decoded_bare);
     }
-    let bytes = std::fs::read(path).ok()?;
-    picture_kind(&bytes).map(|_| bytes)
+
+    struct TempPng {
+        path: std::path::PathBuf,
+    }
+
+    impl TempPng {
+        fn new(label: &str) -> Self {
+            let unique = format!(
+                "sovra-adk-image-test-{}-{}-{label}.png",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos()
+            );
+            let path = std::env::temp_dir().join(unique);
+            std::fs::write(&path, decode_base64(TINY_PNG_B64).unwrap()).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempPng {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+
+    #[test]
+    fn image_bytes_rejects_file_urls_local_paths_and_remote_urls() {
+        let temp = TempPng::new("secret");
+        let bare_path = temp.path.to_string_lossy().into_owned();
+        let file_url = format!("file://{bare_path}");
+
+        assert!(
+            image_bytes(&bare_path).is_none(),
+            "bare local path must be rejected"
+        );
+        assert!(
+            image_bytes(&file_url).is_none(),
+            "file:// URL must be rejected"
+        );
+        assert!(
+            image_bytes("FILE:///etc/passwd").is_none(),
+            "uppercase FILE:// must be rejected"
+        );
+        assert!(image_bytes("https://example.com/a.png").is_none());
+        assert!(image_bytes("http://example.com/a.png").is_none());
+    }
+
+    #[test]
+    fn render_image_drops_bytes_for_local_paths_and_keeps_accessible_name() {
+        let temp = TempPng::new("local");
+
+        for source in [
+            temp.path.to_string_lossy().into_owned(),
+            format!("file://{}", temp.path.to_string_lossy()),
+        ] {
+            let result = image_result(json!({ "name": "Local picture", "source": source }));
+            let widget = widget_from_tool(&result).expect("image widget");
+            let AgUiWidget::Components { components, .. } = widget else {
+                panic!("expected components, got {widget:?}");
+            };
+            assert!(matches!(
+                components.as_slice(),
+                [UiComponent::Image { name, bytes: None }] if name == "Local picture"
+            ));
+        }
+
+        let ok = image_result(json!({
+            "name": "Inline picture",
+            "source": format!("data:image/png;base64,{TINY_PNG_B64}")
+        }));
+        let widget = widget_from_tool(&ok).expect("image widget");
+        let AgUiWidget::Components { components, .. } = widget else {
+            panic!("expected components, got {widget:?}");
+        };
+        assert!(matches!(
+            components.as_slice(),
+            [UiComponent::Image { name, bytes: Some(bytes) }]
+                if name == "Inline picture" && bytes.starts_with(b"\x89PNG")
+        ));
+    }
+
+    #[test]
+    fn image_bytes_rejects_oversized_inline_payload() {
+        let big = format!(
+            "data:image/svg+xml,<svg>{}</svg>",
+            "a".repeat(usize::try_from(MAX_IMAGE_BYTES).expect("MAX_IMAGE_BYTES fits in usize"))
+        );
+        assert!(image_bytes(&big).is_none());
+    }
 }

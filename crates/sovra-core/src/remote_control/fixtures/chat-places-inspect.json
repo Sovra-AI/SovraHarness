@@ -1,0 +1,40 @@
+{
+  "revision": "chat-places-observed",
+  "chat_session": "places-chat",
+  "elements": [
+    {
+      "target": "places-reply",
+      "label": "",
+      "role": "Article",
+      "visible": true,
+      "bounds": {
+        "x": 10,
+        "y": 10,
+        "width": 240,
+        "height": 140
+      },
+      "message_id": "places-msg-1",
+      "places": [
+        {
+          "name": "The Warehouse Gym – Jumeirah Park",
+          "area": "Jumeirah Park",
+          "description": "Pavilion branch, about 10–15 minutes from JBR.",
+          "latitude": 25.0422,
+          "longitude": 55.1494
+        },
+        {
+          "name": "The Warehouse Gym – Springs Souk",
+          "area": "The Springs",
+          "description": "Nearby branch south-east of JBR.",
+          "latitude": 25.0595,
+          "longitude": 55.1972
+        },
+        {
+          "name": "Boat Avenue",
+          "area": "Cherngtalay",
+          "description": "Local shops and cafés."
+        }
+      ]
+    }
+  ]
+}

@@ -169,6 +169,7 @@ async fn model_client_on(
                 readiness: None,
                 providers: vec![Arc::new(CompatibleProvider)],
                 laya: None,
+                hardware: None,
             }),
             ..crate::RuntimeServices::default()
         },
@@ -706,6 +707,7 @@ async fn a_goal_start_that_cannot_be_sent_keeps_the_paused_goal_and_not_the_word
     send(
         &client,
         CodeCommand::StartAgent(sovra_core::code::AgentStart {
+            name: None,
             create_folder: false,
             folder: project.to_string_lossy().into_owned(),
             prompt: "/goal Fix the login".into(),

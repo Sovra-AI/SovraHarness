@@ -20,6 +20,20 @@ pub const FIRST: u32 = 1;
 pub const MAX_PER_AGENT: usize = 4;
 pub const MAX_OPEN: usize = 16;
 
+const PROJECT: &str = "project-terminal:";
+
+/// A project's own terminals stay together even when the session in front
+/// changes. Like a sign-in terminal, this key never creates a session.
+pub fn project_key(folder: &str) -> String {
+    format!("{PROJECT}{folder}")
+}
+
+/// The requested project, if this key belongs to a project terminal. The
+/// runtime resolves it against the projects the person has opened.
+pub fn project_folder(key: &str) -> Option<&str> {
+    key.strip_prefix(PROJECT)
+}
+
 /// The number for an agent's next terminal: the lowest one not in `open`.
 pub fn next_number(open: impl IntoIterator<Item = u32>) -> u32 {
     let open: std::collections::BTreeSet<u32> = open.into_iter().collect();
@@ -32,7 +46,7 @@ pub fn next_number(open: impl IntoIterator<Item = u32>) -> u32 {
 /// `in_all` open ones, and what to tell the person when it may not.
 pub fn may_open(for_agent: usize, in_all: usize) -> Result<(), &'static str> {
     if for_agent >= MAX_PER_AGENT {
-        Err("This session already has four terminals open. End one to open another.")
+        Err("Four terminals are already open here. End one to open another.")
     } else if in_all >= MAX_OPEN {
         Err("Sixteen terminals are open, which is the most Sovra keeps. End one to open another.")
     } else {
@@ -317,6 +331,10 @@ pub struct ConsoleScreen {
     /// `(row, column)` of the cursor, when it is shown.
     pub cursor: Option<(u16, u16)>,
     pub cols: u16,
+    /// Name of the interactive shell the host started. Empty for a sign-in
+    /// program. This stays separate from titles printed by running commands.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shell: String,
     /// The title the shell gave the terminal, if any.
     pub title: String,
     /// The program asked for arrow keys in their application form (editors and
@@ -728,6 +746,38 @@ mod tests {
         assert_eq!(screen.rows, ["$ ls"]);
         assert_eq!(screen.styles, Vec::<Vec<ConsoleRun>>::new());
         assert_eq!((screen.history, screen.scrolled), (0, 0));
+        assert_eq!(screen.shell, "");
+    }
+
+    #[test]
+    fn project_terminal_keys_keep_folders_distinct_from_sessions_and_sign_ins() {
+        let a = project_key("/work/my project");
+        let b = project_key("/other/my project");
+        assert_ne!(a, b);
+        assert_eq!(project_folder(&a), Some("/work/my project"));
+        assert_eq!(project_folder(&b), Some("/other/my project"));
+        let windows = r"C:\Sovra\My project";
+        assert_eq!(project_folder(&project_key(windows)), Some(windows));
+        assert_eq!(project_folder("code-1"), None);
+        assert_eq!(project_folder("sign-in:codex"), None);
+        assert_eq!(project_folder("/work/my project"), None);
+    }
+
+    #[test]
+    fn opening_a_terminal_clears_a_stale_error_but_background_output_does_not() {
+        use crate::code::{CodeEvent, CodeState};
+        let mut state = CodeState::default();
+        let frame = CodeEvent::Console {
+            session_id: project_key("/work"),
+            console: FIRST,
+            screen: Some(ConsoleScreen::default()),
+        };
+        state.apply(&CodeEvent::Error("The folder is unavailable.".into()));
+        state.apply(&frame);
+        assert!(state.error.is_none());
+        state.apply(&CodeEvent::Error("Another task failed.".into()));
+        state.apply(&frame);
+        assert_eq!(state.error.as_deref(), Some("Another task failed."));
     }
 
     #[test]

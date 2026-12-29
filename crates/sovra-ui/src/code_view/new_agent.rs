@@ -8,7 +8,7 @@ use sovra_core::code::feature::Feature;
 use sovra_core::code::start_check::{
     NotReady, StartAnswer, StartForm, StartQuestion, copy_by_default, not_ready,
 };
-use sovra_core::code::starting_point::StartingPoint;
+use sovra_core::code::{starting_point::StartingPoint, terminal_agents::Name};
 
 impl CodeView {
     pub(crate) fn has_agent_draft(&self, cx: &App) -> bool {
@@ -18,6 +18,7 @@ impl CodeView {
             || self.new_agent.give_back.is_some()
             || !self.new_agent.prompt.read(cx).value().trim().is_empty()
             || !self.new_agent.goal.read(cx).value().trim().is_empty()
+            || !self.new_agent.name.read(cx).value().trim().is_empty()
     }
 
     /// Keep the whole brief editable and use the same Start control and
@@ -335,32 +336,48 @@ impl CodeView {
             .engine
             .clone()
             .filter(|engine| engine != BUILT_IN_HELPER);
+        let name = match Name(self.new_agent.name.read(cx).value().to_string()).checked() {
+            Ok(name) => name,
+            Err(reason) => {
+                self.new_agent.problem = Some(reason.into());
+                self.new_agent
+                    .name
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
         self.new_agent.problem = None;
         self.new_agent.nudged = false;
         self.new_agent.saved = None;
-        self.new_agent.started = Some(StartedAgent {
-            title: board::title_for(&prompt),
-            prompt: prompt.clone(),
-            follow: !another,
-        });
         // Kept in its box: the next agent started here joins the same goal.
         let feature = Feature::new(self.new_agent.goal.read(cx).value().as_ref());
-        self.dispatch(
-            CodeCommand::StartAgent(AgentStart {
-                create_folder: false,
-                feature,
-                folder,
-                prompt,
-                engine,
-                mode: self.new_agent.mode.unwrap_or_default(),
-                own_copy,
-                // The person is asked before a starting point is saved.
-                starting_point: StartingPoint::Ask,
-            }),
-            cx,
-        );
+        let start = AgentStart {
+            name,
+            create_folder: false,
+            feature,
+            folder,
+            prompt,
+            engine,
+            mode: self.new_agent.mode.unwrap_or_default(),
+            own_copy,
+            // The person is asked before a starting point is saved.
+            starting_point: StartingPoint::Ask,
+        };
+        self.new_agent.started = Some(StartedAgent {
+            title: start.title(),
+            words: Words::of(&start),
+            follow: !another,
+        });
+        self.dispatch(CodeCommand::StartAgent(start), cx);
+        // A request and a name are for one session.
         self.new_agent
             .prompt
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.new_agent
+            .name
             .update(cx, |input, cx| input.set_value("", window, cx));
         if another {
             // Two agents in one folder is the case a copy is for; decide it afresh.
@@ -403,12 +420,7 @@ impl CodeView {
     /// Questions about the agent called `title` are settled: it started, or it
     /// said itself why it could not.
     fn settle_questions_about(&mut self, title: &str) {
-        let about = |asked: &Asked| {
-            asked
-                .start
-                .as_ref()
-                .map(|start| board::title_for(&start.prompt))
-        };
+        let about = |asked: &Asked| asked.start.as_ref().map(AgentStart::title);
         self.new_agent
             .waiting
             .retain(|asked| about(asked).as_deref() != Some(title));
@@ -520,11 +532,11 @@ impl CodeView {
             }
             (StartAnswer::Wait, Some(start)) => {
                 // Another start may be on its way: only this one is given up.
-                let title = board::title_for(&start.prompt);
+                let title = start.title();
                 self.new_agent
                     .started
                     .take_if(|started| started.title == title);
-                self.new_agent.give_back = Some(start.prompt);
+                self.new_agent.give_back = Some(Words::of(&start));
             }
             (StartAnswer::WithoutCopy, None) => {
                 self.launch(asked.another, false, window, cx);
@@ -598,7 +610,7 @@ impl CodeView {
             .take_if(|started| started.title == title)
         {
             self.new_agent.problem = Some(message.to_owned());
-            self.new_agent.give_back = Some(started.prompt);
+            self.new_agent.give_back = Some(started.words);
         }
     }
 
@@ -609,12 +621,17 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        if let Some(prompt) = self.new_agent.give_back.take()
+        if let Some(words) = self.new_agent.give_back.take()
             && self.new_agent.prompt.read(cx).value().trim().is_empty()
         {
             self.new_agent
                 .prompt
-                .update(cx, |input, cx| input.set_value(prompt, window, cx));
+                .update(cx, |input, cx| input.set_value(words.prompt, window, cx));
+            if self.new_agent.name.read(cx).value().trim().is_empty() {
+                self.new_agent
+                    .name
+                    .update(cx, |input, cx| input.set_value(words.name, window, cx));
+            }
         }
         if let Some(goal) = self.new_agent.goal_next.take() {
             self.new_agent
@@ -756,6 +773,15 @@ impl CodeView {
                         )
                         .into_any_element()
                     })
+                    .child(labelled(
+                        "code-new-agent-name-field",
+                        "Name (optional)",
+                        Input::new(&self.new_agent.name)
+                            .id("code-new-agent-name")
+                            .aria_label("Name of the session, optional")
+                            .size_full(),
+                        cx,
+                    ))
                     .child(labelled(
                         "code-new-agent-mode-field",
                         "How much it asks first",
@@ -1027,7 +1053,7 @@ impl CodeView {
         let about = asked
             .start
             .as_ref()
-            .map(|start| format!("For “{}”.", board::title_for(&start.prompt)));
+            .map(|start| format!("For “{}”.", start.title()));
         let mut answers = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
         for (index, (answer, label)) in asked.question.answers().into_iter().enumerate() {
             let id = format!("code-new-agent-answer-{}", answer.slug());
@@ -1143,11 +1169,26 @@ fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyEle
 const MAX_GOALS: usize = 3;
 const GOAL_HINT: &str = "Helpers in sessions with the same goal know about each other. Press Start and add another to keep the goal for the next session. Later, choose it again under Join a goal in this project.";
 
+/// What the person typed for a session, given back when it does not start.
+pub(super) struct Words {
+    prompt: String,
+    name: String,
+}
+
+impl Words {
+    fn of(start: &AgentStart) -> Self {
+        Self {
+            prompt: start.prompt.clone(),
+            name: start.name.clone().unwrap_or_default(),
+        }
+    }
+}
+
 /// The agent asked for last, until it opens or fails to.
 pub(super) struct StartedAgent {
     title: String,
-    /// Given back to the box if it cannot start.
-    prompt: String,
+    /// Given back to the page if it cannot start.
+    words: Words,
     /// Go to it once it is there.
     follow: bool,
 }
@@ -1176,6 +1217,8 @@ enum ProjectBrief {
 pub(super) struct NewAgent {
     brief: ProjectBrief,
     pub(super) prompt: Entity<TextareaState>,
+    /// What the session is called; empty to have it named after its request.
+    name: Entity<InputState>,
     /// The overall goal the next agents share; empty for none.
     goal: Entity<InputState>,
     /// What the goal's box holds from the next frame on: nothing, once the last
@@ -1194,7 +1237,7 @@ pub(super) struct NewAgent {
     pub(super) refresh: bool,
     started: Option<StartedAgent>,
     pub(super) problem: Option<String>,
-    give_back: Option<String>,
+    give_back: Option<Words>,
     question: Option<Asked>,
     /// Questions that arrived while another was open, in the order they came.
     waiting: std::collections::VecDeque<Asked>,
@@ -1227,6 +1270,7 @@ impl NewAgent {
                     .submit_on_enter(true)
                     .auto_grow(3, 12)
             }),
+            name: cx.new(|cx| InputState::new(window, cx).placeholder("Named after your request")),
             goal: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("Let people sign up from their phone")
             }),
@@ -1265,6 +1309,14 @@ impl NewAgent {
                     InputEvent::PressEnter { shift: false, .. } => {
                         view.start_agent(false, window, cx);
                     }
+                    _ => cx.notify(),
+                },
+            ),
+            cx.subscribe_in(
+                &self.name,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => view.start_agent(false, window, cx),
                     _ => cx.notify(),
                 },
             ),

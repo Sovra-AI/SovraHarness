@@ -135,12 +135,28 @@ async fn a_paired_phone_lists_agents_and_reaches_one_by_name() {
         ),
         "the same request never runs twice"
     );
+    // The window hears that the phone asked for something.
+    let stop_garden = AgentOperation::Stop {
+        agent: garden.clone(),
+    };
+    assert!(matches!(
+        phone.call(ask(4, generation, session, stop_garden)).await,
+        RemoteResponse::Result { .. }
+    ));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !matches!(
+            client.events().recv().await.unwrap(),
+            Event::Code(CodeEvent::AskedByPhone)
+        ) {}
+    })
+    .await
+    .expect("the window is told");
     // Any folder of the computer, or a new one made in it, starts a project.
     let RemoteResponse::Result { value } = phone
         .call(RemoteOperation::Data {
             generation,
             session,
-            sequence: 4,
+            sequence: 5,
             query: DataQuery::Folders {
                 path: Some(work.path().display().to_string()),
             },
@@ -156,14 +172,14 @@ async fn a_paired_phone_lists_agents_and_reaches_one_by_name() {
     };
     assert!(matches!(
         phone
-            .call(ask(5, generation, session, new_project("My shop")))
+            .call(ask(6, generation, session, new_project("My shop")))
             .await,
         RemoteResponse::Result { .. }
     ));
     opened(&client).await;
     assert!(work.path().join("My shop").is_dir());
     let RemoteResponse::Error { code, message, .. } = phone
-        .call(ask(6, generation, session, new_project("garden")))
+        .call(ask(7, generation, session, new_project("garden")))
         .await
     else {
         panic!("a folder that is there is not taken")
