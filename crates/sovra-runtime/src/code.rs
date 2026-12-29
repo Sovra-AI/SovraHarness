@@ -161,16 +161,21 @@ fn browse_blocking(
             })
         }
         Browse::Find(query) => {
-            let needle = query.trim().to_lowercase();
-            let found = if needle.is_empty() {
+            let trimmed = query.trim();
+            let mut found = if trimmed.is_empty() {
                 sovra_core::code::Found::default()
             } else {
                 files
                     .glob(root, "", &[], &|path: &str| {
-                        path.to_lowercase().contains(&needle)
+                        sovra_core::code::fuzzy_file_score(path, trimmed).is_some()
                     })
                     .map_err(|error| error.to_string())?
             };
+            found.items.sort_by(|a, b| {
+                let sa = sovra_core::code::fuzzy_file_score(a, trimmed).unwrap_or(i64::MIN);
+                let sb = sovra_core::code::fuzzy_file_score(b, trimmed).unwrap_or(i64::MIN);
+                sb.cmp(&sa).then_with(|| a.cmp(b))
+            });
             Ok(CodeEvent::FilesFound {
                 session_id,
                 query,

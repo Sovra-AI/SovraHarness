@@ -2347,6 +2347,10 @@ impl CodeView {
                 }
                 self.panels.strip = Strip::None;
             }
+            Builtin::Sessions => {
+                self.panels.strip = Strip::None;
+                self.show_agents(cx);
+            }
             Builtin::Rename(Some(title)) => self.dispatch(
                 CodeCommand::Rename {
                     session_id: id,
