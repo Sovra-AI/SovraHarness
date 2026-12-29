@@ -575,6 +575,7 @@ fn main() -> anyhow::Result<ExitCode> {
             },
             projects: Some(data_dir.as_path().join("projects")),
             screen_packages: Some(data_dir.as_path().join("screen-packages")),
+            map_tiles_dir: Some(data_dir.as_path().join("map-tiles")),
             updates: Some(sovra_runtime::UpdatesConfig {
                 updater: Arc::new(updater::VelopackUpdater::new(read_update_feed())),
                 directory: data_dir.as_path().join("updates"),

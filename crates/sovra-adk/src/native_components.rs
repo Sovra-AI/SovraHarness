@@ -12,8 +12,8 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sovra_core::{
-    AgUiWidget, ChartKind, ChartValue, MapPlace, UiComponent, microdegrees, picture_kind,
-    thousandths,
+    AgUiWidget, ChartKind, ChartValue, MapPlace, UiComponent, latitude_micro, longitude_micro,
+    picture_kind, thousandths,
 };
 
 pub(crate) const PLACES_TOOL: &str = "render_places";
@@ -200,10 +200,10 @@ fn places_result(args: Value) -> Value {
         if name.is_empty() {
             return rejected("Every place needs a name a person can read.");
         }
-        // One coordinate, or a number that is not a location, is not a position.
+        // One coordinate, or a number outside Earth bounds, is not a position.
         let located = match (place.latitude, place.longitude) {
             (Some(latitude), Some(longitude)) => {
-                microdegrees(latitude).zip(microdegrees(longitude))
+                latitude_micro(latitude).zip(longitude_micro(longitude))
             }
             _ => None,
         };

@@ -33,6 +33,7 @@ mod knowledge_review;
 mod knowledge_view;
 mod leaving;
 mod login;
+mod map_view;
 mod markdown_segments;
 mod media_lightbox;
 mod memory_view;

@@ -824,6 +824,15 @@ impl Shell {
                             shell.observe_voice(event, cx);
                         }
                         shell.observe_knowledge_map(&event, cx);
+                        if let sovra_core::Event::MapTileLoaded { coord, png } = &event
+                            && shell
+                                .chat
+                                .maps
+                                .borrow_mut()
+                                .on_tile_loaded(*coord, png.clone())
+                        {
+                            cx.notify();
+                        }
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell

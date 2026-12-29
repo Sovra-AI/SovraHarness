@@ -621,6 +621,10 @@ pub(crate) fn execute(
                             if !cards.is_empty() {
                                 element["activity_cards"] = cards.into();
                             }
+                            let places = activity.places(message);
+                            if !places.is_empty() {
+                                element["places"] = places.into();
+                            }
                             if let Some(speaker) = &message.speaker {
                                 element["speaker"] = serde_json::json!({
                                     "name": speaker.name,

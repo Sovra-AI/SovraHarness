@@ -864,8 +864,8 @@ helper’s name and role. Each card fits the phone’s chat width with a row for
 each visible step or helper.
 
 Chat observations (`Inspect`) and saved message records (`DataQuery::Messages`)
-can include `message_id`, `speaker`, `activity_cards`, and `media_items` on
-message elements. `media_items` describes inline type-aware cards (`audio`,
+can include `message_id`, `speaker`, `activity_cards`, `media_items`, and
+`places` on message elements. `media_items` describes inline type-aware cards (`audio`,
 `video`, `image`, `pdf`, `document`, `code`, `table`, `webpage`, `diagram`,
 `screen`, `file`) for recordings, saved artifacts (including `ArtifactSaved`
 widgets), project documents, and chat attachments. Each item carries an opaque
@@ -879,8 +879,14 @@ LAN HTTP server). Playback and viewing happen locally on the phone and never
 trigger the computer's speakers, media players, or desktop browser.
 `live_team` carries the running team card when its message scrolls out of the
 desktop window. Cards contain a title, status and bounded rows of visible
-labels. The phone treats them as read-only content. Computers running an
-older version omit these fields and the phone still displays the conversation.
+labels. Each entry in `places` carries `name`, optional `area` and
+`description`, and optional valid `latitude`/`longitude` degree pairs
+(capped at 24 places and sharing the 64 KiB allowance). Paired Android apps
+render these places with OpenStreetMap tiles (cached for 7 days) and `geo:`
+intents; paired iOS apps render them with native MapKit maps and **Open in
+Maps**. The phone treats cards and places as read-only content with no URLs
+or actions from the wire. Computers running an older version omit these
+fields and the phone still displays the conversation.
 
 A long reply is drawn on the computer in parts, split at its code blocks, and
 only the first part is the message element. When that part has scrolled out of
