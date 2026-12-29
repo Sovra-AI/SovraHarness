@@ -184,6 +184,7 @@ impl Fixture {
                 })),
                 models: Some(ModelsConfig {
                     laya: None,
+                    hardware: None,
                     readiness: None,
                     repository: self.repository.clone(),
                     providers: vec![Arc::new(CompatibleProvider)],

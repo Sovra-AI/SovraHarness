@@ -404,6 +404,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Reviewed { session_id, .. }
         | CodeEvent::SuggestedServices { session_id, .. }
         | CodeEvent::Console { session_id, .. }
+        | CodeEvent::LiveOutput { session_id, .. }
         | CodeEvent::RedoAvailable { session_id, .. }
         | CodeEvent::AgentsListed { session_id, .. }
         | CodeEvent::EngineOptions { session_id, .. }
@@ -443,6 +444,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Integration(_)
         | CodeEvent::TerminalAgents(_)
         | CodeEvent::GitMap(_)
+        | CodeEvent::SubagentCounts(_)
         | CodeEvent::Projects(_)
         | CodeEvent::FolderMissing { .. }
         | CodeEvent::FolderSuggested { .. }
@@ -457,13 +459,15 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::StartingPointSaved { .. }
         | CodeEvent::AgentNotStarted { .. }
         | CodeEvent::AgentsTold { .. }
+        | CodeEvent::AskedByPhone
         | CodeEvent::Error(_) => None,
     }
 }
 
 fn kind_name(kind: CallKind) -> &'static str {
     match kind {
-        CallKind::Look => "look",
+        // Keep the existing command-line event contract for delegated tools.
+        CallKind::Look | CallKind::Subagent => "look",
         CallKind::Change => "change",
         CallKind::Command => "command",
         CallKind::Todos => "todos",

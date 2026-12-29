@@ -3,14 +3,16 @@
 
 use serde_json::{Value, json};
 
-use crate::agui::{AgUiWidget, BuildStepState, ChatMessage};
+use crate::agui::{AgUiWidget, BuildStepState, ChatMessage, MapPlace, UiComponent};
 use crate::research::ResearchGoalState;
 use crate::teams::SpeakerState;
 use crate::work::StepState;
 
 const MAX_CARDS: usize = 4;
 const MAX_ROWS: usize = 24;
+const MAX_PLACES: usize = 24;
 const MAX_FIELD_CHARS: usize = 180;
+const MAX_DESCRIPTION_CHARS: usize = 360;
 
 /// One shared allowance for the optional cards in a phone response.
 #[derive(Debug)]
@@ -35,14 +37,85 @@ impl ActivityBudget {
         }
         cards
     }
+
+    /// Read-only place entries for paired phones, bounded by [`MAX_PLACES`] and
+    /// sharing this response's byte allowance.
+    pub fn places(&mut self, message: &ChatMessage) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut collected = Vec::new();
+        for widget in &message.widgets {
+            if let AgUiWidget::Components { components, .. } = widget {
+                collect_places(components, &mut collected);
+            }
+        }
+        for place in collected.into_iter().take(MAX_PLACES) {
+            let Some(item) = place_json(place) else {
+                continue;
+            };
+            let bytes = item.to_string().len();
+            if bytes > self.0 {
+                break;
+            }
+            self.0 -= bytes;
+            out.push(item);
+        }
+        out
+    }
 }
 
-fn label(text: &str) -> String {
+fn collect_places<'a>(components: &'a [UiComponent], out: &mut Vec<&'a MapPlace>) {
+    for component in components {
+        if out.len() >= MAX_PLACES {
+            return;
+        }
+        match component {
+            UiComponent::Places { places } => {
+                for place in places {
+                    if out.len() >= MAX_PLACES {
+                        return;
+                    }
+                    out.push(place);
+                }
+            }
+            UiComponent::Card { children, .. }
+            | UiComponent::Row(children)
+            | UiComponent::Column(children) => collect_places(children, out),
+            _ => {}
+        }
+    }
+}
+
+fn bound_text(text: &str, max_chars: usize) -> String {
     let visible = crate::hide_memory_citation_tokens(text);
-    match visible.char_indices().nth(MAX_FIELD_CHARS) {
+    match visible.char_indices().nth(max_chars) {
         Some((end, _)) => format!("{}…", &visible[..end]),
         None => visible.into_owned(),
     }
+}
+
+fn round_6(degrees: f64) -> f64 {
+    (degrees * 1_000_000.0).round() / 1_000_000.0
+}
+
+fn place_json(place: &MapPlace) -> Option<Value> {
+    let name = bound_text(place.name.trim(), MAX_FIELD_CHARS);
+    if name.is_empty() {
+        return None;
+    }
+    let mut item = json!({
+        "name": name,
+        "area": bound_text(place.area.trim(), MAX_FIELD_CHARS),
+        "description": bound_text(place.description.trim(), MAX_DESCRIPTION_CHARS),
+    });
+    if let Some((lat, lon)) = place.coordinates() {
+        item["latitude"] = json!(round_6(lat));
+        item["longitude"] = json!(round_6(lon));
+    }
+    Some(item)
+}
+
+fn label(text: &str) -> String {
+    bound_text(text, MAX_FIELD_CHARS)
 }
 
 fn row(title: &str, state: &str, detail: &str) -> Value {
@@ -207,6 +280,50 @@ mod tests {
         assert_eq!(
             Value::Array(ActivityBudget::default().cards(&message)),
             fixture["elements"][0]["activity_cards"],
+        );
+    }
+
+    #[test]
+    fn phone_places_fixture_matches_contract_and_drops_invalid_coordinates() {
+        let message = ChatMessage::assistant(
+            "places-msg-1",
+            "",
+            "Just now",
+            vec![AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![UiComponent::Places {
+                    places: vec![
+                        MapPlace {
+                            name: "The Warehouse Gym – Jumeirah Park".into(),
+                            area: "Jumeirah Park".into(),
+                            description: "Pavilion branch, about 10–15 minutes from JBR.".into(),
+                            latitude_micro: crate::latitude_micro(25.0422),
+                            longitude_micro: crate::longitude_micro(55.1494),
+                        },
+                        MapPlace {
+                            name: "The Warehouse Gym – Springs Souk".into(),
+                            area: "The Springs".into(),
+                            description: "Nearby branch south-east of JBR.".into(),
+                            latitude_micro: crate::latitude_micro(25.0595),
+                            longitude_micro: crate::longitude_micro(55.1972),
+                        },
+                        MapPlace {
+                            name: "Boat Avenue".into(),
+                            area: "Cherngtalay".into(),
+                            description: "Local shops and cafés.".into(),
+                            latitude_micro: Some(95_000_000),
+                            longitude_micro: Some(55_000_000),
+                        },
+                    ],
+                }],
+            }],
+        );
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/chat-places-inspect.json")).unwrap();
+        assert_eq!(
+            Value::Array(ActivityBudget::default().places(&message)),
+            fixture["elements"][0]["places"],
         );
     }
 }

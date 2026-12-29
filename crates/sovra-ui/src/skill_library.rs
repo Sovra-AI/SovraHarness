@@ -1710,6 +1710,7 @@ fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
         "project-git" => Some(SkillAction::CodeGit),
         "coding-sessions" => Some(SkillAction::CodeAgents),
         "code-terminal" => Some(SkillAction::CodeTerminal),
+        "see-it-running" => Some(SkillAction::CodeLive),
         "new-session" => Some(SkillAction::CodeNewAgent),
         "tell-sessions" => Some(SkillAction::CodeTellAgents),
         "code-fork" => Some(SkillAction::CodeFork),

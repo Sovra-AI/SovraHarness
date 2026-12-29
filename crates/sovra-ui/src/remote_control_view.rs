@@ -500,7 +500,7 @@ pub(crate) fn execute(
     }) {
         return Err(failure(
             ErrorCode::InvalidRequest,
-            "Close the session list or approval details on the computer before using this window from your phone.",
+            "Leave the private session, terminal or approval view on the computer before using this window from your phone.",
         ));
     }
     let Output::Data(mut snapshot) = native(UiRequest::Inspect {}, prefix, viewport, window, cx)
@@ -620,6 +620,10 @@ pub(crate) fn execute(
                             let cards = activity.cards(message);
                             if !cards.is_empty() {
                                 element["activity_cards"] = cards.into();
+                            }
+                            let places = activity.places(message);
+                            if !places.is_empty() {
+                                element["places"] = places.into();
                             }
                             if let Some(speaker) = &message.speaker {
                                 element["speaker"] = serde_json::json!({

@@ -1904,6 +1904,7 @@ async fn a_subagent_runs_by_its_own_agents_rules_and_cannot_delegate() {
     let task = CodeToolRequest::Subagent(
         SubagentRequest::new("general", "Nested task", "Do more.").expect("valid"),
     );
+    assert_eq!(super::kind(&task), sovra_core::code::CallKind::Subagent);
     let nested = child.call("c3", task.clone()).await;
     assert!(
         matches!(

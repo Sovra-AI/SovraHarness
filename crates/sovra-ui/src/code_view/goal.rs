@@ -38,7 +38,7 @@ impl CodeView {
         let mut line = h_flex()
             .w_full()
             .min_w_0()
-            .flex_wrap()
+            .flex_nowrap()
             .items_center()
             .gap(t.space.compact)
             .child(

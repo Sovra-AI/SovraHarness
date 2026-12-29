@@ -84,32 +84,26 @@ fn agents_that_share_a_goal_stand_under_it_at_every_size(cx: &mut TestAppContext
                     goal.top() < other.top(),
                     "the goal comes before the sessions without one at {at:?}"
                 );
-                // The list at the left groups them the same way.
-                open_list(window, cx);
-                reveal(window, "code-session-list", "code-list-goal-f1", cx);
+                // The Sessions page groups them the same way.
+                show_sessions(window, cx);
+                reveal(window, "code-agents", "code-list-goal-f1", cx);
                 assert_eq!(label(window, "code-list-goal-f1"), format!("Goal: {GOAL}"));
-                reveal(window, "code-session-list", "code-session-three", cx);
-                reveal(window, "code-session-list", "code-list-goal-none", cx);
+                reveal(window, "code-agents", "code-overview-row-three", cx);
+                reveal(window, "code-agents", "code-list-goal-none", cx);
                 assert_eq!(label(window, "code-list-goal-none"), "Other sessions");
-                reveal(window, "code-session-list", "code-session-two", cx);
-                // Where the whole list shows at once, its order is checked too.
-                let tops: Vec<_> = [
-                    "code-list-goal-f1",
-                    "code-session-one",
-                    "code-session-three",
-                    "code-list-goal-none",
-                    "code-session-two",
-                ]
-                .into_iter()
-                .filter_map(|id| Some(window.try_find(id)?.bounds().top()))
-                .collect();
-                assert!(
-                    tops.len() < 5 || tops.is_sorted(),
-                    "the goal's sessions come under it, the others after, at {at:?}: {tops:?}"
-                );
-                if at.0 >= 1280. {
-                    assert_eq!(tops.len(), 5, "the whole list shows at {at:?}");
+                reveal(window, "code-agents", "code-overview-row-two", cx);
+                let top = |id: &'static str| window.find(id).bounds().top();
+                let (goal, other) = (top("code-list-goal-f1"), top("code-list-goal-none"));
+                for id in ["code-overview-row-one", "code-overview-row-three"] {
+                    assert!(
+                        goal < top(id) && top(id) < other,
+                        "the goal's sessions come under it at {at:?}"
+                    );
                 }
+                assert!(
+                    other < top("code-overview-row-two"),
+                    "the others come after at {at:?}"
+                );
             });
             cx.update_window(desk.window, |_, window, _| window.remove_window())
                 .expect("the window is open");
@@ -124,9 +118,10 @@ fn agents_without_a_goal_get_no_heading(cx: &mut TestAppContext) {
     desk.draw(cx, |window, cx| {
         show_panes(window, cx);
         assert!(window.try_find("code-agents-goal-none").is_none());
-        open_list(window, cx);
-        assert!(window.try_find("code-list-goal-none").is_none());
         assert!(window.try_find(pane("one")).is_some());
+        show_sessions(window, cx);
+        assert!(window.try_find("code-list-goal-none").is_none());
+        assert!(window.try_find("code-overview-row-one").is_some());
     });
 }
 
@@ -875,18 +870,9 @@ fn an_agent_that_needs_you_stays_on_top_of_the_list_above_every_goal(cx: &mut Te
     desk.starts("two", cx);
     desk.drain();
     desk.draw(cx, |window, cx| {
-        show_panes(window, cx);
-        open_list(window, cx);
-        reveal(
-            window,
-            "code-session-list",
-            "code-agents-group-needs-you",
-            cx,
-        );
-        assert_eq!(
-            label(window, "code-agents-group-needs-you"),
-            "Needs you · 1"
-        );
+        show_sessions(window, cx);
+        reveal(window, "code-agents", "code-overview-row-three", cx);
+        assert!(label(window, "code-overview-row-three").contains("Needs you"));
         let top = |window: &gpui_kit::Window, id: &'static str| {
             window
                 .try_find(id)
@@ -895,20 +881,17 @@ fn an_agent_that_needs_you_stays_on_top_of_the_list_above_every_goal(cx: &mut Te
                 .top()
         };
         let tops = [
-            "code-agents-group-needs-you",
-            "code-session-three",
+            "code-overview-row-three",
             "code-list-goal-f1",
-            "code-session-one",
+            "code-overview-row-one",
             "code-list-goal-none",
-            "code-agents-group-working",
-            "code-session-two",
+            "code-overview-row-two",
         ]
         .map(|id| top(window, id));
         assert!(
             tops.is_sorted(),
-            "who needs you first, then the goals, then the others under their headings: {tops:?}"
+            "who needs you first, then the goals, then the others: {tops:?}"
         );
-        assert_eq!(label(window, "code-agents-group-working"), "Working · 1");
     });
 }
 

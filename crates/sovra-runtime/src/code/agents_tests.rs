@@ -88,6 +88,7 @@ async fn event(client: &crate::Client, want: impl Fn(&CodeEvent) -> bool) -> Cod
 
 fn start(project: &Path, prompt: &str, mode: PermissionMode) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        name: None,
         create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
@@ -262,6 +263,7 @@ fn plain_project(root: &Path) -> std::path::PathBuf {
 
 fn start_with(project: &Path, starting_point: StartingPoint) -> CodeCommand {
     CodeCommand::StartAgent(AgentStart {
+        name: None,
         create_folder: false,
         feature: None,
         folder: project.to_string_lossy().into_owned(),
@@ -566,5 +568,53 @@ async fn starting_an_agent_never_creates_a_missing_project_without_consent() {
     })
     .await;
     assert!(folder.is_dir());
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn git_refresh_clears_stale_bring_in_after_copy_changes_are_merged() {
+    let root = tempfile::tempdir().unwrap();
+    let project = super::super::super::git::tests::repository();
+    let folder = project.path().canonicalize().unwrap();
+    let server = office();
+    let client = model_client(root.path(), &server).await;
+    send(&client, start(&folder, "TaskBoard", PermissionMode::Manual));
+    let worker = started(&client).await;
+    ended(&client, &worker.id).await;
+    std::fs::write(
+        Path::new(&worker.folder).join("TaskBoard.jsx"),
+        "export default () => null;\n",
+    )
+    .unwrap();
+
+    send(
+        &client,
+        CodeCommand::BringIn {
+            session_id: worker.id.clone(),
+        },
+    );
+    event(&client, |event| {
+        matches!(event, CodeEvent::BroughtIn { session_id, .. } if *session_id == worker.id)
+    })
+    .await;
+
+    // Simulate a follow-up turn that changes no files; GitRefresh reconciles the copy.
+    send(
+        &client,
+        CodeCommand::GitRefresh {
+            session_id: worker.id.clone(),
+        },
+    );
+    let refreshed = event(&client, |event| {
+        matches!(event, CodeEvent::CopyChanges { session_id, .. } if *session_id == worker.id)
+    })
+    .await;
+    assert_eq!(
+        refreshed,
+        CodeEvent::CopyChanges {
+            session_id: worker.id.clone(),
+            files: Vec::new(),
+        }
+    );
     stop(client).await;
 }

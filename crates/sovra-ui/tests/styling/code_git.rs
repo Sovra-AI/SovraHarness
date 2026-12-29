@@ -280,11 +280,13 @@ fn removing_a_worktree_asks_first(cx: &mut TestAppContext) {
     );
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("code-toggle-sessions", cx);
-        reveal(window, "code-session-list", "code-session-g", cx);
-        assert_eq!(
-            window.find("code-session-g").label(),
-            Some("Resume Fix the calendar, working")
+        window.click("code-agents-open", cx);
+        reveal(window, "code-agents", "code-overview-row-g", cx);
+        assert!(
+            window
+                .find("code-overview-row-g")
+                .label()
+                .is_some_and(|label| label.starts_with("Open Fix the calendar. Working."))
         );
     })
     .unwrap();

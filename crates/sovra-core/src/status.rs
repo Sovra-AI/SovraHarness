@@ -41,6 +41,7 @@ impl RuntimeStatus {
             | Event::Models(_)
             | Event::Skills(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)

@@ -103,19 +103,32 @@ where
                 .arg("--resume")
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(Stdio::piped())
                 .kill_on_drop(true);
             crate::terminal::own_process_group(&mut cmd);
             let mut child = cmd
                 .spawn()
                 .map_err(|_| "Codex couldn’t start. Check Connections.")?;
             let _group = crate::terminal::GroupGuard::new(child.id());
+            let mut stderr = child.stderr.take();
             let status = tokio::time::timeout(Duration::from_secs(30), child.wait())
                 .await
                 .map_err(|_| UNCERTAIN)?
                 .map_err(|_| UNCERTAIN)?;
+            let mut err_buf = Vec::new();
+            if let Some(s) = stderr.take() {
+                use tokio::io::AsyncReadExt as _;
+                let _ = s.take(4096).read_to_end(&mut err_buf).await;
+            }
             if !status.success() {
                 return Err("Codex couldn’t confirm the queue. Check the session and that your version supports codex queue.".into());
+            }
+            let warn = String::from_utf8_lossy(&err_buf).to_ascii_lowercase();
+            if warn.contains("warning")
+                || warn.contains("could not resume")
+                || warn.contains("failed to resume")
+            {
+                return Ok("Queued in Codex, but automatic resume failed. Open this session in Codex to continue.".into());
             }
             return Ok(
                 "Queued in Codex. If it stays idle, open this session in Codex to continue.".into(),

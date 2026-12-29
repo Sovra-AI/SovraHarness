@@ -16,6 +16,7 @@ fn computer(threads: u16, memory_gib: u64) -> HardwareInfo {
         logical_cores: threads,
         memory_total_bytes: memory_gib * GIB,
         memory_available_bytes: memory_gib * GIB / 2,
+        gpu_memory_bytes: 0,
         engine: TrainingEngineKind::Cpu,
         engine_name: "Built-in processor engine".into(),
         gpus: Vec::new(),

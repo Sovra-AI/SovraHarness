@@ -26,7 +26,7 @@ use sovra_runtime::Client;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 
 mod development;
-mod embed;
+pub(crate) mod embed;
 
 const SCHEME: &str = "sovra-workspace";
 use sovra_core::plugins::{WORKSPACE_BRIDGE as BRIDGE, WORKSPACE_POLICY as POLICY};
@@ -76,7 +76,7 @@ fn finish_ipc(gate: &Cell<IpcState>) {
 /// real scale (1.42 on a large monitor, say), while GTK only knows whole numbers.
 /// Converting here once keeps the page exactly over its pane on every display.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Placement {
+pub(crate) struct Placement {
     x: i32,
     y: i32,
     width: u32,
@@ -85,7 +85,7 @@ struct Placement {
 
 impl Placement {
     /// `None` when no whole pixel of the pane is on screen.
-    fn new(pane: Bounds<Pixels>, scale: f32) -> Option<Self> {
+    pub(crate) fn new(pane: Bounds<Pixels>, scale: f32) -> Option<Self> {
         // Round the edges, not the size, so neighbours never overlap or gap.
         #[expect(
             clippy::cast_possible_truncation,
@@ -289,14 +289,7 @@ impl WorkspaceView {
                 if view
                     .update(cx, |view: &mut Self, _| {
                         if view.browser.is_some() {
-                            // Bound each pump so an untrusted page cannot monopolize
-                            // GPUI's event loop by scheduling more GTK callbacks.
-                            for _ in 0..8 {
-                                if !gtk::events_pending() {
-                                    break;
-                                }
-                                gtk::main_iteration_do(false);
-                            }
+                            embed::pump();
                         }
                     })
                     .is_err()
