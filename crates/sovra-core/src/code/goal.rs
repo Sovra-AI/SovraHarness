@@ -146,6 +146,7 @@ pub fn separate_start(session: &super::CodeSessionSummary, objective: &str) -> s
             session.folder.clone()
         },
         prompt: format!("/goal {}", objective.trim()),
+        name: None,
         engine: session.engine.clone(),
         mode: session.mode,
         own_copy,

@@ -4,19 +4,37 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
+
+LEVELS = ("patch", "minor", "major")
 
 
 def commands(args):
+    checks = [["check-release"], ["check-docs"]]
     if args == ["version-checks"]:
-        return [["check-release"], ["check-docs"]]
+        return checks
+    if len(args) == 2 and args[0] == "prepare-version" and args[1] in LEVELS:
+        return [["release", args[1]], *checks]
     if args in (["ci"], ["dev"], ["dev", "--second"], ["release-status"],
                 ["check-docs"], ["check-release"]):
         return [args]
-    if (len(args) in (2, 3) and args[0] == "release" and args[1] in ("patch", "minor", "major")
+    if (len(args) in (2, 3) and args[0] == "release" and args[1] in LEVELS
             and args[2:] in ([], ["--dry-run"])):
         return [args]
     sys.exit("usage: scripts/pr-ci [ci|dev [--second]|release-status|check-docs|check-release|"
-             "version-checks|release patch|minor|major [--dry-run]]")
+             "version-checks|prepare-version LEVEL|release LEVEL [--dry-run]] "
+             "where LEVEL is patch, minor or major")
+
+
+def check_worktree():
+    """Only generate a version in a linked task checkout. xtask checks cleanliness."""
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True, timeout=15).strip()
+
+    paths = git("rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").splitlines()
+    if (len(paths) != 2 or Path(paths[0]).samefile(paths[1])
+            or git("branch", "--show-current") in ("main", "master")):
+        sys.exit("Prepare a version in a linked task worktree off main or master.")
 
 
 def cache_dir(action):
@@ -51,6 +69,8 @@ def main():
     args = sys.argv[1:] or ["ci"]
     steps = commands(args)
     os.chdir(Path(__file__).resolve().parents[1])
+    if steps[0][0] == "release" and "--dry-run" not in steps[0]:
+        check_worktree()
     cache = cache_dir(args[0])
     if not cache.is_absolute():
         sys.exit("CARGO_TARGET_DIR must be absolute")
@@ -67,8 +87,14 @@ def main():
             if os.name != "nt" and len(steps) == 1:
                 os.set_inheritable(lock.fileno(), True)
                 os.execvp("cargo", cmd)
-            result = subprocess.run(cmd)
+            started = time.monotonic()
+            result = subprocess.run(cmd, pass_fds=() if os.name == "nt" else (lock.fileno(),))
+            if len(steps) > 1:
+                print(f"xtask {step[0]} took {time.monotonic() - started:.1f}s", flush=True)
             if result.returncode:
+                if args[0] == "prepare-version" and step[0] != "release":
+                    print("Version generated. Inspect the failure and rerun version-checks "
+                          "on the corrected candidate before committing.", file=sys.stderr)
                 sys.exit(result.returncode)
 
 

@@ -1,0 +1,44 @@
+{
+  "revision": "chat-media-observed",
+  "chat_session": "chat-42",
+  "elements": [
+    {
+      "target": "m1",
+      "role": "Article",
+      "label": "Here is your recording and quarterly report.",
+      "visible": true,
+      "bounds": { "x": 100, "y": 100, "width": 800, "height": 180 },
+      "message_id": "msg-1",
+      "media_items": [
+        {
+          "id": "rec-1",
+          "title": "Computer audio · 2026-12-25 · 17:59:58",
+          "file_name": "2026-12-25T17-59-58.000 UTC - Computer audio.wav",
+          "mime": "audio/wav",
+          "media_kind": "audio",
+          "size_bytes": 125952,
+          "duration_ms": 42000,
+          "source": {
+            "type": "recording",
+            "project_id": "kitchen",
+            "name": "2026-12-25T17-59-58.000 UTC - Computer audio.wav",
+            "recorded_at_ms": 1798219998000
+          }
+        },
+        {
+          "id": "art-1",
+          "title": "Quarterly Report",
+          "file_name": "Quarterly-Report.md",
+          "mime": "text/markdown",
+          "media_kind": "document",
+          "preview_text": "# Summary\nRevenue grew 12%.",
+          "source": {
+            "type": "artifact",
+            "artifact_id": "art-1",
+            "artifact_kind": "document"
+          }
+        }
+      ]
+    }
+  ]
+}

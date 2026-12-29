@@ -13,6 +13,9 @@ const TRY_AGAIN = [2000, 4000];
 const TRY_WITHIN = 12000;
 const STOPPED = "The person pressed Stop in Chrome. Do not continue. They can press Continue in the Sovra panel in Chrome.";
 const NO_PAGE = "No web page is open in the Sovra Chrome window yet. Use the open action with the site's full address.";
+const MAX_SCREENSHOT_WIDTH = 1280;
+const MAX_SCREENSHOT_BASE64 = 1400000;
+const SCREENSHOT_QUALITY = 72;
 const token = crypto.randomUUID();
 
 let port;
@@ -183,19 +186,28 @@ async function open(request) {
   await pause(400);
   // The page is open even when Chrome will not let it be read.
   const page = await look(tab.id).catch(error => ({note: error.message}));
-  return {opened: true, ...page};
+  const reply = {opened: true, ...page};
+  const screenshot = await captureScreenshot(tab.id, page);
+  if (screenshot) reply.screenshot = screenshot;
+  return reply;
 }
 
 async function act(request) {
   const tab = await taskTab();
   if (!tab || !isWeb(tab.url)) throw new Error(NO_PAGE);
   await remember(tab);
-  if (request.action === "snapshot") return look(tab.id);
+  if (request.action === "snapshot") {
+    const page = await look(tab.id);
+    const screenshot = await captureScreenshot(tab.id, page);
+    return screenshot ? {...page, screenshot} : page;
+  }
   if (request.action === "scroll") {
     await share(tab.id);
     const moved = await runOnPage(tab.id, request);
     await pause(400);
-    return {...moved, ...await look(tab.id)};
+    const page = await look(tab.id);
+    const screenshot = await captureScreenshot(tab.id, page);
+    return screenshot ? {...moved, ...page, screenshot} : {...moved, ...page};
   }
   const watch = watchNavigation(tab.id);
   try {
@@ -205,10 +217,65 @@ async function act(request) {
     if (watch.changed) await pause(500);
     // The action happened even when the page after it cannot be read.
     const page = await look(tab.id).catch(error => ({note: error.message}));
-    return {...result, navigated: watch.began || watch.changed, ...page};
+    const reply = {...result, navigated: watch.began || watch.changed, ...page};
+    const screenshot = await captureScreenshot(tab.id, page);
+    if (screenshot) reply.screenshot = screenshot;
+    return reply;
   } finally {
     watch.finish();
   }
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function captureScreenshot(tabId, page) {
+  if (stopped || page?.sensitive === true) return null;
+  const tab = await chrome.tabs.get(tabId).catch(() => undefined);
+  if (!tab || !tab.active || !isWeb(tab.url)) return null;
+  let dataUrl;
+  try {
+    dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, {
+      format: "jpeg",
+      quality: SCREENSHOT_QUALITY,
+    });
+  } catch {
+    return null;
+  }
+  const prefix = "data:image/jpeg;base64,";
+  if (typeof dataUrl !== "string" || !dataUrl.startsWith(prefix)) return null;
+  let base64 = dataUrl.slice(prefix.length);
+  if (typeof OffscreenCanvas === "function" && typeof createImageBitmap === "function") {
+    let bitmap;
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      bitmap = await createImageBitmap(blob);
+      if (bitmap.width > MAX_SCREENSHOT_WIDTH || base64.length > 350000) {
+        const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / bitmap.width);
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = new OffscreenCanvas(width, height);
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(bitmap, 0, 0, width, height);
+          const scaled = await canvas.convertToBlob({type: "image/jpeg", quality: 0.72});
+          base64 = bytesToBase64(new Uint8Array(await scaled.arrayBuffer()));
+        }
+      }
+    } catch {
+      // Fall back cleanly to the original captured JPEG.
+    } finally {
+      bitmap?.close?.();
+    }
+  }
+  if (!base64 || base64.length > MAX_SCREENSHOT_BASE64) return null;
+  return {mime: "image/jpeg", data: base64};
 }
 
 async function share(tabId) {

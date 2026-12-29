@@ -176,6 +176,7 @@ async fn disabled_web_search_fails_before_sending_a_query() {
             providers: vec![],
             readiness: None,
             laya: None,
+            hardware: None,
         }),
     );
     timeout(LIMIT, async {

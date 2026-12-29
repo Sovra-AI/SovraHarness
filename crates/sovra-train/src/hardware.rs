@@ -15,6 +15,35 @@ fn count(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
 
+fn read_sysfs_vram_bytes() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+            return 0;
+        };
+        entries
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let name = name.to_str()?;
+                if !name.starts_with("card") || name.contains('-') {
+                    return None;
+                }
+                let text = std::fs::read_to_string(
+                    entry.path().join("device").join("mem_info_vram_total"),
+                )
+                .ok()?;
+                text.trim().parse::<u64>().ok().filter(|bytes| *bytes > 0)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        0
+    }
+}
+
 /// `card` is the graphics card training runs on, when it runs on one.
 pub(crate) fn probe(card: Option<String>) -> HardwareInfo {
     let system = System::new_with_specifics(
@@ -44,6 +73,7 @@ pub(crate) fn probe(card: Option<String>) -> HardwareInfo {
         logical_cores: count(logical),
         memory_total_bytes: system.total_memory(),
         memory_available_bytes: system.available_memory(),
+        gpu_memory_bytes: read_sysfs_vram_bytes(),
         engine: if card.is_some() {
             TrainingEngineKind::Gpu
         } else {

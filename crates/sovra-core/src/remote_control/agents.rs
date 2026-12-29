@@ -396,6 +396,7 @@ impl AgentOperation {
                     create_folder: new_folder.is_some(),
                     folder,
                     prompt: text.clone(),
+                    name: None,
                     engine: helper.clone(),
                     mode: PermissionMode::Manual,
                     own_copy: *own_copy,

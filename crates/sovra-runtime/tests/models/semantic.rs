@@ -229,6 +229,7 @@ fn start(fixture: &Fixture, index: Arc<Index>) -> Client {
         None,
         Some(ModelsConfig {
             laya: None,
+            hardware: None,
             readiness: None,
             repository: fixture.repo.clone(),
             providers: vec![Arc::new(OllamaProvider), Arc::new(CompatibleProvider)],

@@ -1,7 +1,8 @@
-//! A conversation stays inside Agents. Switching helpers changes the recipient,
+//! A conversation stays inside Sessions. Switching helpers changes the recipient,
 //! never the draft. The runtime advertises which deliveries are available.
 use super::*;
 use sovra_core::code::terminal_agents::{Conversation, Provider};
+use std::fmt::Write as _;
 
 // Match the runtime’s session identity, including the folder. A provider
 // restarting with a reused process id must not inherit someone else’s draft.
@@ -16,13 +17,14 @@ fn recipient(agent: &Agent) -> Recipient {
     )
 }
 
-const TEAM_PAGE: usize = 12;
+const TEAM_PAGE: usize = 6;
 const RECENT: usize = 3;
 
 #[derive(Default)]
 pub(super) struct View {
     drafts: BTreeMap<Recipient, Draft>,
     team: bool,
+    main: Option<Recipient>,
     limit: usize,
     details: bool,
     history: bool,
@@ -90,9 +92,13 @@ impl CodeView {
                 .drafts
                 .retain(|_, draft| !draft.input.read(cx).value().is_empty());
             detail.scroll = gpui_kit::ScrollHandle::new();
-            detail.limit = TEAM_PAGE;
+            let main = recipient(group.root);
+            if detail.main.as_ref() != Some(&main) {
+                detail.main = Some(main);
+                detail.limit = TEAM_PAGE;
+                detail.team = true;
+            }
             detail.details = false;
-            detail.team = false;
             detail.history = false;
         }
         let t = design::tokens(cx);
@@ -119,14 +125,18 @@ impl CodeView {
                 .iter()
                 .filter(|a| a.needs_input() && a.id != agent.id)
                 .count();
-            let count = group.members.len();
-            let label = if waiting > 0 {
-                format!("Agents ({count}) · {waiting} waiting")
-            } else {
-                format!("Agents ({count})")
-            };
+            let count = group.members.len() - usize::from(!group.unlinked);
+            let mut label = format!("Subagents ({count})");
+            if waiting > 0 {
+                let _ = write!(label, " · {waiting} waiting");
+            }
             nav = nav.child(
                 design::button("code-session-team", label, cx)
+                    .icon(if self.overview.detail.team {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
                     .small()
                     .selected(self.overview.detail.team)
                     .toggled(self.overview.detail.team)
@@ -173,25 +183,13 @@ impl CodeView {
                     })),
             );
         }
-        let mut body = v_flex()
-            .id(gpui_kit::SharedString::from(format!(
-                "code-private-session-{}",
-                agent.id
-            )))
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Session details")
-            .w_full()
-            .min_w_0()
-            .max_w(t.layout.reading_width)
-            .mx_auto()
-            .flex_shrink_0()
-            .p(t.space.medium)
-            .gap(t.space.small)
-            .child(nav);
-        if self.overview.detail.team && group.members.len() > 1 {
-            body = body.child(self.session_team(group, agent, cx));
-        }
+        let team = self.overview.detail.team && group.members.len() > 1;
+        let split = team && self.overview.detail_width.fits_detail_pane();
+        let mut body = v_flex().min_w_0().gap(t.space.small).when_else(
+            split,
+            gpui_kit::Styled::flex_1,
+            |body| body.w_full().flex_shrink_0(),
+        );
         if !group.unlinked && group.root.id != agent.id {
             let id = group.root.id.clone();
             body = body.child(
@@ -201,19 +199,35 @@ impl CodeView {
                     .on_click(cx.listener(move |view, _, _, cx| view.open_terminal_agent(&id, cx))),
             );
         }
+        let who = names::Named::Elsewhere(agent.id.clone());
+        let naming = self.name_box(&who, names::Spot::Heading, cx);
         body = body
-            .child(
-                div()
-                    .id("code-private-session-title")
-                    .test_support()
-                    .role(Role::Note)
-                    .aria_label(row.title.clone())
+            .child(naming.unwrap_or_else(|| {
+                h_flex()
                     .w_full()
                     .min_w_0()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .whitespace_normal()
-                    .child(row.title.clone()),
-            )
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .id("code-private-session-title")
+                            .test_support()
+                            .role(Role::Note)
+                            .aria_label(row.title.clone())
+                            .min_w_0()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .whitespace_normal()
+                            .child(row.title.clone()),
+                    )
+                    .children(self.name_elsewhere(
+                        "code-private-session-rename",
+                        agent,
+                        names::Spot::Heading,
+                        &row.title,
+                        cx,
+                    ))
+                    .into_any_element()
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -228,29 +242,108 @@ impl CodeView {
         if !row.description.is_empty() && row.description != row.title {
             body = body.child(div().w_full().whitespace_normal().child(row.description));
         }
+        if team && !split {
+            body = body.child(self.session_team(group, agent, cx));
+        }
         if self.overview.detail.details || !agent.approvals.is_empty() {
             body = body
                 .child(caption(format!("Folder · {}", visible(&agent.folder)), cx))
                 .child(self.external_details(agent, snapshot, cx));
         }
-        if let Some(conversation) = agent.conversation.as_deref() {
-            body = body
-                .child(self.session_messages(conversation, cx))
-                .child(self.session_composer(agent, conversation, window, cx));
+        let footer = if let Some(conversation) = agent.conversation.as_deref() {
+            body = body.child(self.session_messages(conversation, cx));
+            Some(self.session_composer(agent, conversation, window, cx))
         } else {
             body = body.child(caption("Loading conversation…", cx));
+            None
+        };
+        let max_width = if split {
+            t.layout.page_width
+        } else {
+            t.layout.reading_width
+        };
+        let mut page = v_flex()
+            .w_full()
+            .min_w_0()
+            .max_w(max_width)
+            .mx_auto()
+            .flex_shrink_0()
+            .p(t.space.medium)
+            .gap(t.space.medium)
+            .child(nav);
+        page = if split {
+            page.child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_start()
+                    .gap(t.space.medium)
+                    .child(
+                        div()
+                            .w(t.layout.detail_width)
+                            .flex_shrink_0()
+                            .child(self.session_team(group, agent, cx)),
+                    )
+                    .child(body),
+            )
+        } else {
+            page.child(body)
+        };
+        let mut shell = v_flex()
+            .id(gpui_kit::SharedString::from(format!(
+                "code-private-session-{}",
+                agent.id
+            )))
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Session details")
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                v_flex()
+                    .id("code-agents-scroll")
+                    .flex_1()
+                    .w_full()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.overview.detail.scroll)
+                    .child(page),
+            );
+        if let Some(footer) = footer {
+            shell = shell.child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .min_w_0()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .max_w(max_width)
+                            .mx_auto()
+                            .px(t.space.medium)
+                            .py(t.space.small)
+                            .child(footer),
+                    ),
+            );
         }
         v_flex()
             .id("code-agents")
+            .relative()
+            .child(design::width_probe(cx, |view| {
+                &mut view.overview.detail_width
+            }))
             .test_support()
             .role(Role::Group)
             .aria_label("Session")
             .size_full()
             .min_w_0()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.overview.detail.scroll)
-            .child(body)
+            .child(shell)
             .into_any_element()
     }
 
@@ -261,15 +354,9 @@ impl CodeView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut members = group.members.clone();
-        members.sort_by_key(|a| {
-            (
-                a.approvals.is_empty(),
-                !a.needs_input(),
-                a.id != group.root.id,
-                a.saved,
-            )
-        });
+        // Keep the provider's parent-child order. A waiting helper can bring
+        // its branch forward, but must never appear above its own parent.
+        let members = &group.members;
         let mut list = v_flex()
             .w_full()
             .min_w_0()
@@ -284,46 +371,82 @@ impl CodeView {
             ));
         }
         let limit = self.overview.detail.limit;
-        for member in members.iter().take(limit) {
+        // A search or notification can land directly on a later helper.
+        // Keep it visible without drawing hundreds of earlier conversations.
+        let hidden_selection =
+            members.len() > limit && members[..limit].iter().all(|member| member.id != agent.id);
+        for member in members
+            .iter()
+            .copied()
+            .take(limit)
+            .chain(hidden_selection.then_some(agent))
+        {
             let row = Session::external(member);
             let selected = agent.id == member.id;
             let id = member.id.clone();
-            let title = if !group.unlinked && member.id == group.root.id {
-                format!("Main · {}", row.title)
+            let depth = group.depth(member);
+            let role = if !group.unlinked && depth == 0 {
+                "Main session"
             } else {
-                row.title
+                "Subagent"
             };
+            let indent = match depth {
+                0 | 1 => t.space.small,
+                2 => t.space.medium,
+                _ => t.space.large,
+            };
+            let title = row.title;
+            let button = design::button(format!("code-private-session-member-{id}"), "", cx)
+                .ghost()
+                .w_full()
+                .min_w_0()
+                .h_auto()
+                .p(t.space.small)
+                .selected(selected)
+                .toggled(selected)
+                .accessibility_label(format!("{role}. {title}. {}", row.status))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(t.space.small)
+                        .child(state_icon(row.state, cx))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_start()
+                                .child(div().w_full().truncate().child(title))
+                                .child(caption(format!("{role} · {}", row.status), cx)),
+                        ),
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !selected {
+                        view.open_terminal_agent(&id, cx);
+                    }
+                }));
             list = list.child(
-                design::button(format!("code-private-session-member-{id}"), "", cx)
-                    .ghost()
+                div()
                     .w_full()
                     .min_w_0()
-                    .h_auto()
-                    .p(t.space.small)
-                    .selected(selected)
-                    .toggled(selected)
-                    .accessibility_label(format!("{title}. {}", row.status))
+                    .when(depth > 0, |d| d.pl(indent))
                     .child(
-                        h_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(t.space.small)
-                            .child(state_icon(row.state, cx))
-                            .child(div().flex_1().min_w_0().truncate().child(title))
-                            .child(div().sovra_text(TextRole::Caption, cx).child(row.status)),
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if !selected {
-                            view.open_terminal_agent(&id, cx);
-                        }
-                    })),
+                        div()
+                            .when(depth > 0, |d| {
+                                d.border_l_1()
+                                    .border_color(cx.theme().border)
+                                    .pl(t.space.compact)
+                            })
+                            .child(button),
+                    ),
             );
         }
-        if members.len() > limit {
+        let shown = limit + usize::from(hidden_selection);
+        if members.len() > shown {
             list = list.child(
                 design::button(
                     "code-session-more-agents",
-                    format!("Show more · {} remaining", members.len() - limit),
+                    format!("Show more · {} remaining", members.len() - shown),
                     cx,
                 )
                 .on_click(cx.listener(|view, _, _, cx| {
@@ -395,9 +518,15 @@ impl CodeView {
                         div()
                             .w_full()
                             .min_w_0()
-                            .sovra_text(TextRole::Body, cx)
-                            .whitespace_normal()
-                            .child(text),
+                            .sovra_text(TextRole::Reading, cx)
+                            .child(
+                                gpui_kit::component::text::TextView::markdown(
+                                    ("code-private-session-md", index),
+                                    text,
+                                )
+                                .selectable(true)
+                                .scrollable(false),
+                            ),
                     ),
             );
         }

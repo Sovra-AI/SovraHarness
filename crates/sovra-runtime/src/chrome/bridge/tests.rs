@@ -1,4 +1,5 @@
 use super::*;
+use base64::Engine as _;
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 
@@ -93,6 +94,63 @@ async fn a_second_sovra_takes_over_when_the_first_one_closes() {
     reaches(&chrome, Link::Waiting).await;
     let _helper = join(&dir).await;
     reaches(&chrome, Link::Connected).await;
+}
+
+#[tokio::test]
+async fn incoming_reply_over_64k_with_screenshot_is_accepted_and_stripped() {
+    let root = tempfile::tempdir().expect("temp");
+    let dir = root.path().join("run");
+    super::super::stage(&platform_paths(root.path()).stage_dir).expect("helper");
+    let chrome = start_at(
+        &tokio::runtime::Handle::current(),
+        dir.clone(),
+        root.path().into(),
+    );
+    listening(&dir).await;
+    let mut helper = join(&dir).await;
+    reaches(&chrome, Link::Connected).await;
+    chrome.checked.store(true, Ordering::Relaxed);
+
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe0];
+    jpeg.resize(120 * 1024, 0x42);
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg);
+    assert!(b64.len() > MAX_OUTGOING_FRAME);
+
+    let b64_reply = b64.clone();
+    let responder = tokio::runtime::Handle::current().spawn(async move {
+        let request = read_frame(&mut helper).await.expect("request");
+        let reply = serde_json::json!({
+            "id": request["id"],
+            "result": {
+                "opened": true,
+                "title": "Big Page",
+                "url": "https://example.com/big",
+                "screenshot": { "mime": "image/jpeg", "data": b64_reply }
+            }
+        });
+        write_reply_frame_for_test(&mut helper, &reply).await;
+    });
+
+    let out = chrome
+        .run_with_screenshot(ChromeAction::Open("https://example.com/big".to_owned()))
+        .await
+        .expect("large screenshot reply accepted");
+    responder.await.expect("responder");
+    assert!(!out.page_json.contains("screenshot"));
+    assert!(!out.page_json.contains(&b64));
+    let shot = out.screenshot.expect("screenshot decoded");
+    assert_eq!(shot.mime_type, "image/jpeg");
+    assert_eq!(shot.bytes, jpeg);
+    assert_eq!(shot.title, "Big Page");
+}
+
+async fn write_reply_frame_for_test(stream: &mut UnixStream, message: &serde_json::Value) {
+    let payload = serde_json::to_vec(message).expect("json");
+    assert!(payload.len() > MAX_OUTGOING_FRAME && payload.len() <= MAX_INCOMING_FRAME);
+    let size = u32::try_from(payload.len()).expect("len");
+    stream.write_all(&size.to_ne_bytes()).await.expect("header");
+    stream.write_all(&payload).await.expect("payload");
+    stream.flush().await.expect("flush");
 }
 
 const PAGE: &str = "<title>Library</title><h1>Town library</h1>\

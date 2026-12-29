@@ -1795,6 +1795,7 @@ impl WorkspaceState {
             | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
@@ -1809,7 +1810,9 @@ impl WorkspaceState {
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
             | Event::PhoneInstall(_)
-            | Event::FilePrepared(_) => None,
+            | Event::FilePrepared(_)
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. } => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
                 None

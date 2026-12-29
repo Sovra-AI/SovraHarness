@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Install the PR skills into local coding clients."""
+import argparse
 from pathlib import Path
 import shutil
 
@@ -49,8 +50,8 @@ def retire_old_writer(home):
             folder.rmdir()
 
 
-def install(home):
-    for name in SKILLS:
+def install(home, *, release_only=False):
+    for name in (("sovra-release",) if release_only else SKILLS):
         source = ROOT / ".agents/skills" / name
         canonical = home / ".agents/skills" / name
         marker = RELEASE_MARKER if name == "sovra-release" else MARKER
@@ -89,8 +90,12 @@ def install(home):
             if name != "create-pr":
                 shutil.copyfile(ROOT / "scripts/pr_watch.py", folder / "pr_watch.py")
         print("Installed", name)
-    retire_old_writer(home)
+    if not release_only:
+        retire_old_writer(home)
 
 
 if __name__ == "__main__":
-    install(Path.home())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release-only", action="store_true",
+                        help="Install just sovra-release in each client.")
+    install(Path.home(), release_only=parser.parse_args().release_only)

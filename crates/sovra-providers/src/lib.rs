@@ -7,6 +7,7 @@ mod catalog;
 mod connection;
 mod destination;
 mod embeddings;
+mod ollama_library;
 mod online_storage;
 mod outlets;
 pub mod server;
@@ -18,6 +19,9 @@ pub use destination::ResolvedModel;
 mod owner_dacl;
 mod storage;
 pub use embeddings::HttpEmbedder;
+pub use ollama_library::{
+    fetch_ollama_library, fetch_ollama_library_from, parse_ollama_library_html,
+};
 pub use online_storage::HttpStorage;
 pub use outlets::HttpModelOutlets;
 pub use summaries::HttpSummarizer;
