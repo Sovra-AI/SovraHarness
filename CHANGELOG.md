@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.75.4] — 2026-12-29
+
+- **Updated `sysinfo` to `0.39.6`.**
+
 ## [0.75.3] — 2026-12-29
 
 - **Updated `tokio` to `1.55.0`.**
@@ -6157,7 +6161,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.3...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.4...HEAD
+[0.75.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.3...v0.75.4
 [0.75.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.2...v0.75.3
 [0.75.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.1...v0.75.2
 [0.75.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.0...v0.75.1
