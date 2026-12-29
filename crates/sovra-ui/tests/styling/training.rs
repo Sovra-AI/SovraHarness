@@ -147,6 +147,7 @@ fn hardware() -> HardwareInfo {
         logical_cores: 4,
         memory_total_bytes: 8 * GIB,
         memory_available_bytes: 3 * GIB,
+        gpu_memory_bytes: 0,
         engine: TrainingEngineKind::Cpu,
         engine_name: "Built-in processor engine".into(),
         gpus: Vec::new(),
