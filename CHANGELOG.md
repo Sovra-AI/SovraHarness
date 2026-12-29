@@ -13,6 +13,19 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.71.0] — 2026-12-29
+
+- **Interactive place maps on desktop and phones.** Replies that include
+  locations now render an interactive OpenStreetMap map with drag-to-pan,
+  scroll-wheel/pinch/double-click zoom anchored to the pointer, `+` / `−` and
+  **Fit** controls (appearing whenever zoomed or panned), numbered pins that
+  stay inside the frame, dark-mode styling, **Open in Maps** links, visible
+  `© OpenStreetMap contributors` attribution, and a 7-day local tile cache.
+  Places without valid coordinates remain listed without drawing an empty map
+  box. Paired Android and iOS apps now receive those places over the phone wire
+  and show native interactive maps (OpenStreetMap with drag pan and pinch zoom
+  on Android; inline MapKit pan and zoom on iOS).
+
 ## [0.70.0] — 2026-12-28
 
 - **Inline media cards and full-screen viewer in chat.** Recordings, saved
@@ -6088,7 +6101,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...HEAD
+[0.71.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...v0.71.0
 [0.70.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...v0.70.0
 [0.69.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...v0.69.1
 [0.69.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...v0.69.0
