@@ -13,6 +13,11 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.72.0] — 2026-12-29
+
+- **Local models and Anthropic work cleanly out of the box.** Automatic folder passages and secondary/connected tools now trim cleanly to fit 32K, 8K, and 4K local models, and small-context models skip oversized optional prompt sections. Tiny models under 2,048 tokens (such as text-continuation models added from **Training**) are kept out of chat pickers under **Other specialist tools**, Ollama discovery reads `/api/tags` capabilities and Modelfile `num_ctx` limits, OpenAI-compatible discovery reads LM Studio and llama.cpp context/output limits, direct Anthropic models keep tool calling enabled, and input-budget, out-of-memory, missing-model, and upstream context errors appear in plain language without raw error prefixes.
+- **Dynamic PC-aware Ollama model browser.** **Models → On my computer → Download a model** (also linked from **Download a local model** on Models home) now fetches the live catalog from `ollama.com/library` with local caching, detects this computer's RAM and graphics memory (sysfs VRAM / `nvidia-smi` / Apple Silicon unified memory), filters by default to chat models that fit this PC, marks already-installed sizes, lets you download any size in one click or enter a custom tag manually, and shows PC fit labels on installed Ollama models.
+
 ## [0.71.0] — 2026-12-29
 
 - **Interactive place maps on desktop and phones.** Replies that include
@@ -6101,7 +6106,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.72.0...HEAD
+[0.72.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.71.0...v0.72.0
 [0.71.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.70.0...v0.71.0
 [0.70.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...v0.70.0
 [0.69.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...v0.69.1
