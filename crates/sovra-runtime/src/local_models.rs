@@ -359,3 +359,70 @@ impl ModelReadiness for LocalModelServers {
 
 #[cfg(test)]
 mod tests;
+
+/// Parses `nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits`,
+/// returning the GPU with the most VRAM as `(name, bytes)`.
+pub(crate) fn parse_nvidia_smi_csv(stdout: &str) -> Option<(String, u64)> {
+    stdout
+        .lines()
+        .filter_map(|line| {
+            let (name, mem_mib) = line.rsplit_once(',')?;
+            let name = name.trim();
+            let mib = mem_mib.trim().parse::<u64>().ok().filter(|n| *n > 0)?;
+            (!name.is_empty()).then(|| (name.to_owned(), mib.saturating_mul(1024 * 1024)))
+        })
+        .max_by_key(|(_, bytes)| *bytes)
+}
+
+/// Fills missing discrete GPU name and VRAM via `nvidia-smi` with a short timeout.
+/// Silently leaves `info` unchanged when `nvidia-smi` is absent or fails.
+pub(crate) async fn enrich_hardware_with_gpu(
+    mut info: sovra_core::training::HardwareInfo,
+) -> sovra_core::training::HardwareInfo {
+    if info.gpu_memory_bytes > 0 {
+        return info;
+    }
+    let output = tokio::time::timeout(
+        Duration::from_secs(2),
+        Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=name,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output(),
+    )
+    .await;
+    if let Ok(Ok(output)) = output
+        && output.status.success()
+        && let Ok(stdout) = std::str::from_utf8(&output.stdout)
+        && let Some((name, bytes)) = parse_nvidia_smi_csv(stdout)
+    {
+        info.gpu_memory_bytes = bytes;
+        if info.gpus.is_empty() {
+            info.gpus.push(name);
+        }
+        return info.bounded();
+    }
+    info
+}
+
+#[cfg(test)]
+mod gpu_tests {
+    use super::parse_nvidia_smi_csv;
+
+    #[test]
+    fn parses_nvidia_smi_csv_and_picks_largest_gpu() {
+        let out = "NVIDIA GeForce GTX 1060, 6144\nNVIDIA GeForce RTX 2080 Ti, 11264\n";
+        assert_eq!(
+            parse_nvidia_smi_csv(out),
+            Some((
+                "NVIDIA GeForce RTX 2080 Ti".to_owned(),
+                11_264 * 1024 * 1024
+            ))
+        );
+        assert_eq!(parse_nvidia_smi_csv(""), None);
+        assert_eq!(parse_nvidia_smi_csv("bad line"), None);
+    }
+}

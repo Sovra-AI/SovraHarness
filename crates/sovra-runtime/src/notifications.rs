@@ -7,8 +7,10 @@ use std::path::PathBuf;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::code::{CodeEvent, board::AgentBoard};
+use sovra_core::group::{GroupEvent, PairingStep};
 use sovra_core::notifications::{
-    Derived, Deriver, Inbox, Notification, NotificationCommand, NotificationEvent, Posted, alerts,
+    Derived, Deriver, Inbox, Notification, NotificationCommand, NotificationEvent,
+    NotificationKind, Posted, Priority, alerts,
 };
 use sovra_core::{Event, Timestamp};
 use tokio::sync::{oneshot, watch};
@@ -70,11 +72,28 @@ impl NotificationPoster {
 impl NotificationsRuntime {
     /// Starts the inbox in front of `downstream`. Returns the sender everything
     /// else emits into. `directory` `None` keeps the inbox for this run only.
+    #[cfg(test)]
     pub(crate) fn start(
         directory: Option<PathBuf>,
         downstream: Sender<Event>,
         handle: &tokio::runtime::Handle,
         projects: crate::projects::ProjectGate,
+    ) -> (Self, Sender<Event>) {
+        Self::start_with_vault(
+            directory,
+            downstream,
+            handle,
+            projects,
+            sovra_core::SharedVaultCipher::plaintext(),
+        )
+    }
+
+    pub(crate) fn start_with_vault(
+        directory: Option<PathBuf>,
+        downstream: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+        projects: crate::projects::ProjectGate,
+        vault: sovra_core::SharedVaultCipher,
     ) -> (Self, Sender<Event>) {
         let (tap, tapped) = async_channel::unbounded::<Event>();
         let (commands, inbox_commands) = async_channel::bounded(64);
@@ -85,6 +104,7 @@ impl NotificationsRuntime {
             handle.spawn(
                 Worker {
                     directory,
+                    vault,
                     downstream,
                     published,
                     agents: board,
@@ -131,6 +151,7 @@ impl NotificationsRuntime {
 
 struct Worker {
     directory: Option<PathBuf>,
+    vault: sovra_core::SharedVaultCipher,
     downstream: Sender<Event>,
     published: watch::Sender<Inbox>,
     agents: watch::Sender<AgentBoard>,
@@ -188,7 +209,8 @@ impl Worker {
                     // Every sender is gone: the runtime is stopping.
                     let Ok(event) = event else { break };
                     let now = crate::now();
-                    let derived = self.deriver.observe(&event, now);
+                    let mut derived = self.deriver.observe(&event, now);
+                    derived.extend(derive_group_notifications(&event, now));
                     // Streamed words change no card a phone lists; everything else may.
                     if matches!(&event, Event::Code(code) if !matches!(code, CodeEvent::Delta { .. })) {
                         // Most events (a line of console output, a token count) change
@@ -277,7 +299,15 @@ impl Worker {
         if !directory.join(FILE).exists() {
             return Inbox::default();
         }
-        match private_storage::read_private_bounded(directory, FILE, MAX_FILE_BYTES).await {
+        match private_storage::read_private_vault(
+            directory,
+            FILE,
+            crate::vault::DOMAIN_NOTIFICATIONS,
+            &self.vault,
+            MAX_FILE_BYTES,
+        )
+        .await
+        {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 // A damaged list is not worth stopping for: start empty, keep going.
                 tracing::warn!(%error, "saved notifications unreadable; starting empty");
@@ -298,9 +328,84 @@ impl Worker {
             tracing::warn!(%error, "notifications folder unavailable");
             return;
         }
-        if let Err(error) = private_storage::write_private(directory, FILE, &self.inbox).await {
+        let Ok(bytes) = serde_json::to_vec(&self.inbox) else {
+            tracing::warn!("could not encode notifications");
+            return;
+        };
+        if let Err(error) = private_storage::write_private_vault(
+            directory,
+            FILE,
+            crate::vault::DOMAIN_NOTIFICATIONS,
+            &self.vault,
+            bytes,
+        )
+        .await
+        {
             tracing::warn!(%error, "could not save notifications");
         }
+    }
+}
+
+fn derive_group_notifications(event: &Event, now: Timestamp) -> Vec<Derived> {
+    let Event::Group(group_event) = event else {
+        return Vec::new();
+    };
+    match group_event.as_ref() {
+        GroupEvent::Shared {
+            group, group_name, ..
+        } => vec![Derived::Post(Notification::new(
+            format!("group-shared:{}", group.to_hex()),
+            NotificationKind::General,
+            Priority::Low,
+            format!("Shared with {group_name}"),
+            "Saved and on its way to the other computers in this group.",
+            now,
+        ))],
+        GroupEvent::ShareFailed {
+            request_id,
+            problem,
+            ..
+        } => vec![Derived::Post(Notification::new(
+            format!("group-share-failed:{}", request_id.0),
+            NotificationKind::General,
+            Priority::High,
+            "Couldn't share with group",
+            problem.message(),
+            now,
+        ))],
+        GroupEvent::Pairing(PairingStep::Admitted { group }) => {
+            vec![Derived::Post(Notification::new(
+                format!("group-admitted:{}", group.to_hex()),
+                NotificationKind::General,
+                Priority::Normal,
+                "Computer joined your group",
+                "A computer was added and is catching up now.",
+                now,
+            ))]
+        }
+        GroupEvent::Answers { question, answers } if !answers.is_empty() => {
+            vec![Derived::Post(Notification::new(
+                format!(
+                    "group-answers:{}",
+                    sovra_core::group::ContentHash::of(question.as_bytes()).to_hex()
+                ),
+                NotificationKind::General,
+                Priority::Normal,
+                "Answers from your group",
+                format!(
+                    "{} {} answered “{}”.",
+                    answers.len(),
+                    if answers.len() == 1 {
+                        "computer"
+                    } else {
+                        "computers"
+                    },
+                    question.chars().take(80).collect::<String>()
+                ),
+                now,
+            ))]
+        }
+        _ => Vec::new(),
     }
 }
 

@@ -391,3 +391,48 @@ fn a_failing_listener_is_reported_once() {
     assert!(!note_listener_failure(&mut state));
     assert!(state.error.is_some());
 }
+
+#[tokio::test]
+async fn ui_request_deadline_allows_long_typing_within_request_timeout() {
+    assert!(UI_REQUEST_DEADLINE >= Duration::from_secs(10));
+    assert!(UI_REQUEST_DEADLINE < REQUEST_TIMEOUT);
+    let fixture = Fixture::new();
+    let client = fixture.start_with_policy(Some(true));
+    let events = client.events();
+    let enabled = state(&events, true).await;
+    assert!(enabled.enabled);
+    let call = endpoint::call(
+        &fixture.0,
+        UiRequest::Type {
+            text: "a".repeat(300),
+        },
+    );
+    let reply = async {
+        loop {
+            if let DevelopmentEvent::UiRequest {
+                generation,
+                request_id,
+                deadline,
+                ..
+            } = next_development(&events).await
+            {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                assert!(
+                    remaining >= Duration::from_secs(8),
+                    "expected >=8s remaining deadline, got {remaining:?}"
+                );
+                client
+                    .send(Command::Development(DevelopmentCommand::UiReply {
+                        generation,
+                        request_id,
+                        result: Ok(serde_json::json!({"input_delivered": true})),
+                    }))
+                    .unwrap();
+                return;
+            }
+        }
+    };
+    let (result, ()) = tokio::join!(call, reply);
+    assert!(result.is_ok(), "unexpected error: {result:?}");
+    stop(&client, &events).await;
+}

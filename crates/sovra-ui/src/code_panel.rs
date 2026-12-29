@@ -100,6 +100,12 @@ pub(crate) fn render(
             actions = actions.child(
                 design::primary_button("code-open-browser", "Open in browser", cx).on_click(
                     move |_, _, cx| {
+                        if crate::remote_control_view::decline_phone_action(
+                            "Open webpages directly on your computer.",
+                            cx,
+                        ) {
+                            return;
+                        }
                         let _ = cx
                             .global::<RuntimeClient>()
                             .0
@@ -112,6 +118,12 @@ pub(crate) fn render(
             let id = artifact.id.clone();
             actions = actions.child(
                 design::button("code-run-website", "Run website", cx).on_click(move |_, _, cx| {
+                    if crate::remote_control_view::decline_phone_action(
+                        "Run websites directly on your computer.",
+                        cx,
+                    ) {
+                        return;
+                    }
                     let _ = cx.global::<RuntimeClient>().0.send(Command::Artifacts(
                         ArtifactCommand::Deploy { id: id.clone() },
                     ));
@@ -122,12 +134,27 @@ pub(crate) fn render(
                 let id = artifact.id.clone();
                 actions = actions
                     .child(
-                        design::button("code-view-website", "View website", cx)
-                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                        design::button("code-view-website", "View website", cx).on_click(
+                            move |_, _, cx| {
+                                if crate::remote_control_view::decline_phone_action(
+                                    "Open webpages directly on your computer.",
+                                    cx,
+                                ) {
+                                    return;
+                                }
+                                cx.open_url(&url);
+                            },
+                        ),
                     )
                     .child(
                         design::button("code-stop-website", "Stop website", cx).on_click(
                             move |_, _, cx| {
+                                if crate::remote_control_view::decline_phone_action(
+                                    "Stop websites directly on your computer.",
+                                    cx,
+                                ) {
+                                    return;
+                                }
                                 let _ = cx.global::<RuntimeClient>().0.send(Command::Artifacts(
                                     ArtifactCommand::StopDeployment { id: id.clone() },
                                 ));

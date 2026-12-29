@@ -353,6 +353,11 @@ impl PhoneWorkflows {
             | DataQuery::InstallConnector { .. }
             | DataQuery::Agents { .. }
             | DataQuery::Folders { .. }
+            | DataQuery::GroupsOverview {}
+            | DataQuery::GroupDetail { .. }
+            | DataQuery::GroupMutate { .. }
+            | DataQuery::GroupFileChunk { .. }
+            | DataQuery::Media { .. }
             | DataQuery::Notifications { .. } => return None,
         };
         Some(match page {

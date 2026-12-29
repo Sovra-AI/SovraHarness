@@ -1,0 +1,108 @@
+{
+  "request": {
+    "version": 1,
+    "operation": {
+      "op": "data",
+      "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+      "session": "0303030303030303030303030303030303030303030303030303030303030303",
+      "sequence": 9,
+      "query": {
+        "kind": "group_detail",
+        "group": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "filter": "all",
+        "limit": 20
+      }
+    }
+  },
+  "response": {
+    "group": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "name": "Family",
+    "my_role": "admin",
+    "can_manage": true,
+    "can_share": true,
+    "filter": "all",
+    "items": [
+      {
+        "id": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "op": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "kind": "file",
+        "title": "boiler-receipt.pdf",
+        "preview": "Paid invoice",
+        "shared_by": "Mum",
+        "shared_at_ms": 1765399980000,
+        "space": {
+          "kind": "group"
+        },
+        "disputed": false,
+        "agreed_count": 0,
+        "from_former_member": false,
+        "file_progress": 100
+      },
+      {
+        "id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "op": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "kind": "note",
+        "title": "",
+        "preview": "The boiler service is on 12 March.",
+        "shared_by": "Dad",
+        "shared_at_ms": 1765399950000,
+        "space": {
+          "kind": "group"
+        },
+        "disputed": false,
+        "agreed_count": 1,
+        "from_former_member": false,
+        "file_progress": null
+      }
+    ],
+    "total": 2,
+    "before": null,
+    "people": [
+      {
+        "person": "1111111111111111111111111111111111111111111111111111111111111111",
+        "name": "Mum",
+        "role": "admin",
+        "computers": [
+          {
+            "device": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+            "name": "Mum's laptop",
+            "fingerprint": "d1d1 · d1d1",
+            "is_this_computer": true,
+            "online": false,
+            "last_seen_ms": null
+          }
+        ]
+      },
+      {
+        "person": "2222222222222222222222222222222222222222222222222222222222222222",
+        "name": "Dad",
+        "role": "member",
+        "computers": [
+          {
+            "device": "d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2",
+            "name": "Dad's PC",
+            "fingerprint": "d2d2 · d2d2",
+            "is_this_computer": false,
+            "online": true,
+            "last_seen_ms": 1765399990000
+          }
+        ]
+      }
+    ],
+    "circles": [],
+    "pending_invites": [],
+    "ai": {
+      "answer_questions": true,
+      "ask_group": false,
+      "lend_ai": false,
+      "borrow_ai": false,
+      "help_train": false
+    },
+    "audit": {
+      "records": 2,
+      "checked": true,
+      "fingerprint": "abcd1234",
+      "headline": "2 records, all checked · fingerprint abcd1234"
+    }
+  }
+}

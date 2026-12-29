@@ -301,6 +301,7 @@ impl Chat {
                 models: Some(ModelsConfig {
                     laya: None,
                     readiness: None,
+                    hardware: None,
                     repository,
                     providers: vec![provider],
                 }),

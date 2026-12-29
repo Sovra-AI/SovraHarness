@@ -77,7 +77,15 @@ or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
 to narrow the list. Categories appear when they contain items. Search by name,
 text or project. To look inside the files of a folder, use **Ask files** in its project.
 Use **Sort & filter** for more choices. Favorites, folders and document types
-apply to saved work. Open a recording with **Play** in your computer's player.
+apply to saved work. Play audio inline right on the computer (streaming WAV
+playback), press **Expand** to open a full-screen viewer (**Escape** or
+**Close** returns), or choose **Show in chat** on a recording, saved artifact,
+or project document to display it as a type-aware card in chat. On a paired
+phone, playing a recording or viewing a file fetches encrypted chunks over the
+paired connection and plays or displays it locally on the phone. With tools
+enabled, agents can use `list_viewable_items` (recording metadata only, never
+raw audio bytes) and `show_in_chat` to present authorized items inline in chat
+on both desktop and paired phones.
 
 A reply saved in a project chat appears in that project automatically.
 To use a saved document in another project, open it here, choose **Add to project**
@@ -95,17 +103,35 @@ through the project.
 
 ## Places, pictures and charts in replies
 
-A reply can show named places on a map, a picture, or a bar or line chart.
-Ask in ordinary words, such as “Show these places on a map” or “Compare these
-three monthly totals.” A place without known coordinates stays in the list;
-choosing a place sends its name as your next message. A chart displays the
-numbers supplied to it, so check their source before relying on the comparison.
+A reply can show named places on an interactive OpenStreetMap map, a picture, or
+a bar or line chart. Ask in ordinary words, such as “Show these places on a map”
+or “Compare these three monthly totals.”
 
-Pictures use inline image data or an existing local file. This display tool
-does not fetch web image addresses or generate new images. If a picture cannot
-be shown, its accessible name remains visible. These native reply components
-are separate from executable [plugin workspaces](plugin-workspaces.md) and
-saved HTML previews. Ordinary explanations can remain plain text.
+Located places appear as numbered pins inside a Web Mercator map. Drag to pan
+around, scroll or pinch (or double-click) to zoom anchored to the pointer, or
+use the `+` / `−` buttons. A **Fit** reset button appears whenever the map is
+zoomed or panned and snaps back to framing all located places. Maps also include
+**Open in Maps** links, automatic dark-mode styling, and visible
+`© OpenStreetMap contributors` attribution. Clicking a pin selects it and opens
+its detail bar. A place without valid coordinates stays in the list with its
+name, area, and description (and when no place has coordinates, no empty map box
+is drawn). Choosing a place name sends only that visible name as your next
+message. Map tiles are cached locally for 7 days inside Sovra’s data directory.
+Paired Android and iOS apps show the same places with native interactive maps
+(drag to pan and pinch to zoom); see
+[Remote control](remote-control.md#activity-in-phone-chat).
+
+A chart displays the numbers supplied to it, so check their source before
+relying on the comparison.
+
+Pictures use inline image data; `render_image` rejects arbitrary local
+filesystem paths. This display tool does not fetch web image addresses or
+generate new images. If a picture cannot be shown, its accessible name remains
+visible. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser. These native reply components are separate from executable
+[plugin workspaces](plugin-workspaces.md). Ordinary explanations can remain
+plain text.
 
 The tool definitions are in [native_components.rs](../crates/sovra-adk/src/native_components.rs)
 and rendering is in [native_surface.rs](../crates/sovra-ui/src/native_surface.rs).

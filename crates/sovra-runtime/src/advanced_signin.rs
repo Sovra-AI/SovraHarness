@@ -173,17 +173,31 @@ pub(crate) async fn without_input(
     path: &Path,
     setup: Option<&SignInSetup>,
     operation: Operation,
+    companion_lock: &tokio::sync::Mutex<()>,
 ) -> Result<Outcome, String> {
     let (progress, _updates) = async_channel::bounded(MAX_FRAMES);
     let (_keep_open, cancelled) = tokio::sync::oneshot::channel();
     tokio::time::timeout(
         Duration::from_secs(45),
-        execute(path, setup, operation, None, None, progress, cancelled),
+        execute(
+            path,
+            setup,
+            operation,
+            None,
+            None,
+            progress,
+            cancelled,
+            companion_lock,
+        ),
     )
     .await
     .map_err(|_| "The saved sign-in could not be accessed in time. Unlock the credential store and try again.".to_owned())?
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "companion execution takes setup, operation, optional credentials, channels and serialization lock"
+)]
 pub(crate) async fn execute(
     executable: &Path,
     setup: Option<&SignInSetup>,
@@ -191,7 +205,8 @@ pub(crate) async fn execute(
     credentials: Option<&SignInCredentials>,
     verification: Option<async_channel::Receiver<String>>,
     progress: Sender<SignInProgress>,
-    cancel: tokio::sync::oneshot::Receiver<()>,
+    mut cancel: tokio::sync::oneshot::Receiver<()>,
+    companion_lock: &tokio::sync::Mutex<()>,
 ) -> Result<Outcome, String> {
     if let Some(setup) = setup {
         setup.validate().map_err(str::to_owned)?;
@@ -211,6 +226,12 @@ pub(crate) async fn execute(
     if !executable.is_absolute() {
         return Err("The bundled sign-in plugin could not be located. Reinstall Sovra.".into());
     }
+    // Serialize companion subprocess teardown/start so cancelling and immediately
+    // retrying cannot run two `sovra-auth` instances concurrently on the same profile.
+    let _companion_guard = tokio::select! {
+        guard = companion_lock.lock() => guard,
+        _ = &mut cancel => return Err("Sign-in was cancelled.".into()),
+    };
     let mut child = tokio::process::Command::new(executable)
         .arg("host")
         .stdin(Stdio::piped())
@@ -371,6 +392,7 @@ mod tests {
                 fixture(&format!("printf '%s\\n' '{VALID_IDENTITY}'\nexit {status}"));
             let (progress, _events) = async_channel::bounded(8);
             let (_cancel, cancelled) = tokio::sync::oneshot::channel();
+            let lock = tokio::sync::Mutex::new(());
             let result = execute(
                 &executable,
                 Some(&fixture_setup()),
@@ -379,6 +401,7 @@ mod tests {
                 None,
                 progress,
                 cancelled,
+                &lock,
             )
             .await;
             if status == 0 {
@@ -396,6 +419,7 @@ mod tests {
         let (progress, _events) = async_channel::bounded(8);
         let (cancel, cancelled) = tokio::sync::oneshot::channel();
         cancel.send(()).unwrap();
+        let lock = tokio::sync::Mutex::new(());
         let result = execute(
             &executable,
             Some(&fixture_setup()),
@@ -404,6 +428,7 @@ mod tests {
             None,
             progress,
             cancelled,
+            &lock,
         )
         .await;
         assert!(result.unwrap_err().contains("cancelled"));
@@ -427,6 +452,7 @@ printf '%s\n' '{VALID_IDENTITY}'
         let (codes, verification) = async_channel::bounded(1);
         let (_cancel, cancelled) = tokio::sync::oneshot::channel();
         let setup = fixture_setup();
+        let lock = tokio::sync::Mutex::new(());
         let operation = execute(
             &executable,
             Some(&setup),
@@ -435,6 +461,7 @@ printf '%s\n' '{VALID_IDENTITY}'
             Some(verification),
             progress,
             cancelled,
+            &lock,
         );
         let input = async {
             assert!(matches!(

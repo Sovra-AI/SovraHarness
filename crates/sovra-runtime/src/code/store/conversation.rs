@@ -1,10 +1,11 @@
 //! Atomic, bounded conversation snapshots under the metadata book's writer lock.
 
 use super::Store;
-use crate::private_storage::{private_file, write_private_now};
+use crate::private_storage::{private_file, read_private_vault_now, write_private_vault_now};
+use crate::vault::DOMAIN_CODE;
 use serde::{Deserialize, Serialize};
 use sovra_core::code::{CheckpointLog, CodeSessionSummary, CodeTranscript};
-use std::{collections::BTreeSet, fs::File, io::Read as _};
+use std::collections::BTreeSet;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -141,9 +142,12 @@ impl Store {
         &self,
         session: &CodeSessionSummary,
     ) -> Result<Option<Conversation>, String> {
-        let path = self.directory.join(name(&session.id)?);
+        let filename = name(&session.id)?;
+        let directory = self.directory.clone();
+        let path = directory.join(&filename);
         let session = session.clone();
         let owner = self.lock.clone();
+        let vault = self.vault.clone();
         tokio::task::spawn_blocking(move || {
             let _owner = owner;
             match std::fs::symlink_metadata(&path) {
@@ -151,16 +155,23 @@ impl Store {
                 Err(_) => return Err("Could not inspect the saved Code conversation.".into()),
                 Ok(_) => private_file(&path)?,
             }
-            let file = File::open(path).map_err(|_| "Could not open the saved Code conversation.")?;
-            let mut bytes = Vec::new();
-            file.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|_| "Could not read the saved Code conversation.")?;
-            if bytes.len() as u64 > MAX_BYTES {
-                return Err("The saved Code conversation exceeds its size limit. Its file has been preserved.".into());
-            }
-            let saved: Conversation = serde_json::from_slice(&bytes).map_err(|_| "The saved Code conversation could not be decoded. Its file has been preserved.")?;
+            let bytes =
+                read_private_vault_now(&directory, &filename, DOMAIN_CODE, &vault, MAX_BYTES)
+                    .map_err(|error| {
+                        if error.contains("exceeds its limit") {
+                            "The saved Code conversation exceeds its size limit. Its file has been preserved.".into()
+                        } else {
+                            error
+                        }
+                    })?;
+            let saved: Conversation = serde_json::from_slice(&bytes).map_err(|_| {
+                "The saved Code conversation could not be decoded. Its file has been preserved."
+            })?;
             saved.validate(&session)?;
             Ok(Some(saved))
-        }).await.map_err(|_| "Reading the saved Code conversation stopped unexpectedly.")?
+        })
+        .await
+        .map_err(|_| "Reading the saved Code conversation stopped unexpectedly.")?
     }
 
     pub(in crate::code) async fn save_conversation(
@@ -192,7 +203,7 @@ impl Store {
         }
         #[cfg(test)]
         held::wait(&self.directory);
-        write_private_now(&self.directory, &name, &bytes)
+        write_private_vault_now(&self.directory, &name, DOMAIN_CODE, &self.vault, &bytes)
             .map_err(|error| format!("Could not save the Code conversation. {error}"))
     }
 }

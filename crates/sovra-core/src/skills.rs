@@ -74,6 +74,9 @@ pub enum SkillAction {
     CodeGit,
     /// Opens Code's Terminal for the open agent: a shell in its project folder.
     CodeTerminal,
+    /// Opens the pane beside the conversation where the project's own page shows. It
+    /// says what Start would run; it starts nothing.
+    CodeLive,
     /// Opens New agent with the words in its box: `/new-agent fix the login page`.
     CodeNewAgent,
     /// Opens Code's "Message several agents" with the words in its box:
@@ -100,6 +103,7 @@ pub enum SkillAction {
     /// `/workflows` opens Workflows; words after it go to Sovra's helper, who
     /// answers with a plan for a workflow.
     Workflows,
+    Skills,
     /// Opens Models at **Your chat AI**: the chat AI, how long it thinks, and an AI
     /// per question difficulty.
     Agents,
@@ -144,6 +148,10 @@ pub enum SkillAction {
     /// Marks saved material as ready to teach, needing care, or out of date.
     /// It does not start teaching.
     LabelTeaching,
+    /// Immediately locks Sovra when local data encryption is enabled (or opens Security settings).
+    LockSovra,
+    /// Opens Settings directly to Account & Security / Local data encryption.
+    SecuritySettings,
 }
 
 impl SkillAction {
@@ -476,14 +484,21 @@ impl SkillCatalog {
         }
         let mut skill = skill.clone();
         let mut arguments = arguments;
-        if skill.name == "groups"
-            && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
-            && let Some(page) = crate::group::GroupPage::ALL
+        if skill.name == "groups" && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
+        {
+            if let Some(page) = crate::group::GroupPage::ALL
                 .into_iter()
                 .find(|page| page.id().eq_ignore_ascii_case(arguments))
-        {
-            skill.kind = SkillKind::Action(SkillAction::Groups(page));
-            arguments = "";
+            {
+                skill.kind = SkillKind::Action(SkillAction::Groups(page));
+                arguments = "";
+            } else if let Some(tab) = crate::group::GroupTab::ALL
+                .into_iter()
+                .find(|tab| tab.id().eq_ignore_ascii_case(arguments))
+            {
+                skill.kind = SkillKind::Action(SkillAction::Groups(tab.default_page()));
+                arguments = "";
+            }
         }
         Ok(Some(SkillInvocation { skill, arguments }))
     }

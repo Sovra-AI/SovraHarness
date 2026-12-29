@@ -26,6 +26,7 @@ impl RuntimeStatus {
             | Event::Records(_)
             | Event::Projects(_)
             | Event::Auth(_)
+            | Event::Vault(_)
             | Event::Memory(_)
             | Event::Connections(_)
             | Event::Mcp(_)
@@ -40,11 +41,14 @@ impl RuntimeStatus {
             | Event::Models(_)
             | Event::Skills(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
             | Event::Teams(_)
             | Event::Artifacts(_)
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. }
             | Event::Screens(_)
             | Event::Google(_)
             | Event::GitHub(_)

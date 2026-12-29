@@ -300,6 +300,7 @@ async fn configured_code_workspace_edits_after_approval_and_undo_restores_the_fi
                     providers: vec![Arc::new(CompatibleProvider)],
                     readiness: None,
                     laya: None,
+                    hardware: None,
                 }),
                 ..RuntimeServices::default()
             },

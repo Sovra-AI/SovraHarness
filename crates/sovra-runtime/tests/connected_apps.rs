@@ -81,6 +81,7 @@ impl Kept {
                     BTreeMap::new(),
                 ),
                 readiness: None,
+                hardware: None,
                 providers: Vec::new(),
                 laya: None,
             }),

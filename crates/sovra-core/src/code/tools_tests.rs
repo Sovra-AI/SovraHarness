@@ -921,3 +921,26 @@ fn what_sovra_says_about_a_command_comes_before_the_command() {
         "In the folder /etc\\nfake\nIt keeps running in the background.\n\nBuild: make\n\nIn the folder docs"
     );
 }
+
+#[test]
+fn skill_uri_reads_check_the_skill_permission_instead_of_project_paths() {
+    for uri in ["skill://deploy", "skill://deploy/scripts/check.sh"] {
+        assert_eq!(
+            read(uri).action(ROOT),
+            Some(ToolAction::Tool {
+                action: "skill".to_owned(),
+                resource: "deploy".to_owned(),
+                read_only: true,
+            }),
+            "{uri}"
+        );
+    }
+    // Traversal stays out of the skill permission rule.
+    assert_eq!(
+        read("skill://deploy/../secret").action(ROOT),
+        Some(ToolAction::Read(super::resolve(
+            ROOT,
+            "skill://deploy/../secret"
+        )))
+    );
+}

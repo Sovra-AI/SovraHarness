@@ -689,8 +689,9 @@ impl SemanticIndex for LocalFileIndex {
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
         let prefix = query.path_prefix.as_deref().unwrap_or("");
-        let mut best = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
+        // Keep only the strongest passage per unique file digest so one long
+        // document cannot crowd out every other match within `query.limit`.
+        let mut by_file = BTreeMap::<String, Scored>::new();
         let started = Instant::now();
         {
             let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
@@ -712,9 +713,6 @@ impl SemanticIndex for LocalFileIndex {
                     ));
                 }
                 let (file, version, ordinal, bytes, digest) = row.map_err(|e| db_error(&e))?;
-                if !seen.insert((digest, ordinal)) {
-                    continue;
-                }
                 if bytes.len() % 4 != 0 {
                     return Err(IndexError(
                         "An embedding is corrupt. Re-enable semantic search to rebuild it.".into(),
@@ -727,15 +725,20 @@ impl SemanticIndex for LocalFileIndex {
                     .map(|b| f32::from_le_bytes(*b))
                     .collect();
                 let score = vector.cosine(&EmbeddingVector::new(values)?)?;
-                best.push((score, file, version, ordinal));
-                // Rows arrive in no particular order and the ranking below is total,
-                // so pruning now and then gives the same answer as sorting per row.
-                if best.len() >= query.limit.saturating_mul(2).max(64) {
-                    best.sort_by(ranked);
-                    best.truncate(query.limit);
+                let candidate = (score, file, version, ordinal);
+                match by_file.entry(digest) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(candidate);
+                    }
+                    std::collections::btree_map::Entry::Occupied(mut entry) => {
+                        if ranked(&candidate, entry.get()) == std::cmp::Ordering::Less {
+                            entry.insert(candidate);
+                        }
+                    }
                 }
             }
         }
+        let mut best: Vec<Scored> = by_file.into_values().collect();
         best.sort_by(ranked);
         if let Some(top) = best.first().map(|hit| hit.0) {
             best.retain(|hit| setting.target.admits(hit.0, top));

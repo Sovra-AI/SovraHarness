@@ -55,9 +55,12 @@ result on main and sync the clean local branch. Skip repeated builds and
 device tests. If conflict resolution or fixes change the code, flag it for
 testing on the development machine. Keep the source version and site steps
 below. For an outstanding version-only commit run check-release and check-docs
-without repeating the full CI gate. Queue `scripts/pr-ci version-checks`
-to run both in one slot, separate from any active desktop build cache.
-Report where testing happened.
+without repeating the full CI gate. After reviewing the release preview,
+queue `scripts/pr-ci prepare-version LEVEL` to generate the version and run
+both checks in one slot. Use patch, minor or major for LEVEL. The tools
+cache is separate from any active desktop build cache. If generation already
+succeeded and checks remain, use `scripts/pr-ci version-checks`. Report
+where testing happened.
 
 ## Push a tested source version
 
@@ -68,13 +71,17 @@ Report where testing happened.
 3. Run `cargo xtask ci` locally on the exact source candidate.
 4. Commit the tested source changes with Gitmoji commit messages. Include a
    changelog entry with every functionality change.
-5. Run `cargo xtask release --dry-run` to review the proposed version, then
-   `cargo xtask release patch`, `minor`, or `major` using the level that matches
-   the change. This updates `Cargo.toml`, `Cargo.lock`, the README source
+5. Review `scripts/pr-ci release LEVEL --dry-run`, then run
+   `scripts/pr-ci prepare-version LEVEL` in the clean task worktree.
+   On Windows use `py -3 scripts/pr-ci`. The wrapper calls
+   `cargo xtask release` at the selected level. This updates
+   `Cargo.toml`, `Cargo.lock`, the README source
    version and `CHANGELOG.md` together. It also folds any `changelog.d/` entries
    into the new version section. The version change is a separate commit.
-6. Run `cargo xtask check-release`, `cargo xtask check-docs` and the full
-   `cargo xtask ci` on the exact version candidate. Commit the version files
+6. Verify that the wrapper passed `cargo xtask check-release` and
+   `cargo xtask check-docs`. Stop at any failure and inspect the changes.
+   Run the full `cargo xtask ci` on the exact version candidate for new work
+   or changed code. Commit the version files
    with `🔖 release: SovraHarness X.Y.Z`.
 7. When the user asked to land the work, push the tested source and version
    commits to `main` as a fast-forward. Never force push. This push updates the

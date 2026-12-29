@@ -29,14 +29,54 @@ const OPTIONAL_TOOLS: &[&str] = &[
     "render_places",
     "render_image",
     "render_chart",
+    "research_screen",
+    "ask_about_screen",
+    "build_screen",
+    "change_screen",
+    "read_screen",
     "deploy_artifact",
     "propose_file_knowledge",
     "analyze_source_wording",
     "read_file_history",
     "inspect_file_history",
+    "read_file_knowledge_evidence",
+    "query_file_knowledge",
+    "overview_file_knowledge",
+    "list_file_findings",
+    "query_indexed_files",
+    "search_saved_artifacts",
+    "save_artifact",
 ];
+/// Last-resort known tools dropped only after optional tools, history, saved
+/// details and automatic folder passages have all been trimmed. Unknown tool
+/// names (such as test fixtures asserting hard rejection) are never dropped.
+const FALLBACK_TOOLS: &[&str] = &[
+    sovra_core::chrome_helper::CHROME_HELPER_ID,
+    "load_skill",
+    "change_project_board",
+    "read_project_artifact",
+    "list_project_items",
+    "list_indexed_folders",
+    "read_indexed_file",
+    "search_indexed_files",
+    "search_saved_details",
+    "run_terminal_command",
+    "StockMarketAgent",
+    "ScholarAgent",
+    "CodingAgent",
+    "DocumentReaderAgent",
+    "CommunicationsAgent",
+    "GoogleWorkspace",
+    "MicrosoftWorkspace",
+    "GitHubAgent",
+    "StorageAgent",
+    "SchedulerAgent",
+    "WebSearchAgent",
+];
+const CONNECTED_TOOL_PREFIX: &str = "connected_";
 const OMITTED_HISTORY: &str = "Earlier conversation was shortened to fit this request. Ask for missing details rather than inventing them; no earlier actions were replayed.";
 const OMITTED_MEMORY: &str = "Saved evidence was omitted to fit this request. Do not invent remembered facts or treat missing evidence as proof of absence.";
+const OMITTED_FILE_EVIDENCE: &str = "Automatic folder passages were omitted to fit this request. Search the connected folders if needed; do not invent file contents.";
 const NOTICE: &str =
     "Some saved evidence was omitted to fit this request; do not infer a complete history.";
 
@@ -112,6 +152,8 @@ struct Marks {
     changing: Vec<(usize, usize)>,
     /// Whether the conversation before the message is left out of this one request.
     alone: bool,
+    #[serde(default)]
+    file_evidence: Option<usize>,
 }
 impl Marks {
     fn positions(&mut self) -> impl Iterator<Item = &mut usize> {
@@ -121,6 +163,7 @@ impl Marks {
             .chain(self.memory.iter_mut())
             .chain(self.message.iter_mut())
             .chain(self.changing.iter_mut().map(|(index, _)| index))
+            .chain(self.file_evidence.iter_mut())
     }
     fn inserted(&mut self, at: usize, count: usize) {
         for index in self.positions() {
@@ -142,6 +185,7 @@ impl Marks {
             .chain(self.history_guide.iter())
             .chain(self.memory.iter())
             .chain(self.changing.iter().map(|(index, _)| index))
+            .chain(self.file_evidence.iter())
             .all(|index| *index < len)
             && self.message.is_none_or(|index| index <= len)
             && self.history.windows(2).all(|pair| pair[0] < pair[1])
@@ -150,6 +194,11 @@ impl Marks {
                 .is_none_or(|index| !self.history.contains(&index))
             && self.memory.is_none_or(|index| {
                 !self.history.contains(&index) && self.history_guide != Some(index)
+            })
+            && self.file_evidence.is_none_or(|index| {
+                !self.history.contains(&index)
+                    && self.history_guide != Some(index)
+                    && self.memory != Some(index)
             })
     }
 }
@@ -306,6 +355,35 @@ fn mark_memory(request: &mut LlmRequest, at: usize) -> adk_core::Result<()> {
     put_marks(request, &marks)
 }
 
+/// Puts automatic folder evidence ahead of the request, marking it so it can
+/// be trimmed before saved details when the request would not otherwise fit.
+pub(crate) fn lead_file_evidence(
+    request: &mut LlmRequest,
+    standing: impl IntoIterator<Item = String>,
+    now: impl IntoIterator<Item = String>,
+) -> adk_core::Result<()> {
+    lead(request, standing, now)?;
+    let mut marks = take_marks(request)?;
+    marks.file_evidence = Some(0);
+    put_marks(request, &marks)
+}
+
+#[cfg(test)]
+pub(crate) fn mark_file_evidence(request: &mut LlmRequest, at: usize) -> adk_core::Result<()> {
+    let mut marks = take_marks(request)?;
+    marks.inserted(at, 1);
+    marks.file_evidence = Some(at);
+    put_marks(request, &marks)
+}
+
+/// A required line (not optional context) was inserted at `at`; marked
+/// contents after it move along so trimming still finds them.
+#[cfg(test)]
+pub(crate) fn mark_required(request: &mut LlmRequest, at: usize) -> adk_core::Result<()> {
+    let mut marks = take_marks(request)?;
+    marks.inserted(at, 1);
+    put_marks(request, &marks)
+}
 fn put_marks(request: &mut LlmRequest, marks: &Marks) -> adk_core::Result<()> {
     request.config.get_or_insert_default().extensions.insert(
         MARKS.into(),
@@ -545,6 +623,15 @@ fn prepare(
             _ => Err(error()),
         })
         .transpose()?;
+    let mut folder_evidence = marks
+        .file_evidence
+        .map(|index| match request.contents[index].parts.get(2) {
+            Some(Part::Text { text }) => {
+                serde_json::from_str::<serde_json::Value>(text).map_err(|_| error())
+            }
+            _ => Err(error()),
+        })
+        .transpose()?;
     // Counted once. Each trim below then adjusts the totals by what it removed
     // or rewrote, instead of counting the whole request again: a long chat on a
     // small model trims many messages on every model call of a turn.
@@ -568,17 +655,50 @@ fn prepare(
         // Optional abilities go before the conversation or saved details do.
         if let Some(name) = OPTIONAL_TOOLS
             .iter()
+            .copied()
             .find(|name| request.tools.contains_key(name))
+            && remove_tool(request, name, &mut fixed)?
         {
-            request.tools.remove(name);
             tracing::debug!(tool = name, "left out an optional tool to fit the model");
-            fixed = fixed_units(request)?;
             continue;
         }
         let memories = evidence.as_ref().map_or(0, |value| {
             value["memories"].as_array().map_or(0, Vec::len)
                 + value["sources"].as_array().map_or(0, Vec::len)
         });
+        let folder_items = folder_evidence.as_ref().map_or(0, |value| {
+            value["passages"].as_array().map_or(0, Vec::len)
+                + value["findings"].as_array().map_or(0, Vec::len)
+        });
+        if marks.history.len() > 2 {
+            let index = marks.history.remove(0);
+            let removed = request.contents.remove(index);
+            spoken = spoken.saturating_sub(content_units(&removed)?);
+            marks.removed(index);
+            if let Some(guide) = marks.history_guide {
+                put(
+                    request,
+                    guide,
+                    Content::new("system").with_text(OMITTED_HISTORY),
+                    &mut spoken,
+                )?;
+            }
+            continue;
+        }
+        if memories > 2 {
+            let data = evidence.as_mut().ok_or_else(error)?;
+            trim_memory_item(data)?;
+            let index = marks.memory.ok_or_else(error)?;
+            replace_part_json(request, index, 1, data, &mut spoken)?;
+            continue;
+        }
+        if folder_items > 0 {
+            let data = folder_evidence.as_mut().ok_or_else(error)?;
+            trim_folder_item(data)?;
+            let index = marks.file_evidence.ok_or_else(error)?;
+            replace_part_json(request, index, 2, data, &mut spoken)?;
+            continue;
+        }
         match ContextBudget::next_trim(marks.history.len(), memories) {
             Some(ContextTrim::OldestHistory) => {
                 let index = marks.history.remove(0);
@@ -596,33 +716,26 @@ fn prepare(
             }
             Some(ContextTrim::LowestMemory) => {
                 let data = evidence.as_mut().ok_or_else(error)?;
-                if let Some(sources) = data["sources"]
-                    .as_array_mut()
-                    .filter(|sources| !sources.is_empty())
-                {
-                    sources.pop();
-                } else {
-                    data["memories"].as_array_mut().ok_or_else(error)?.pop();
-                }
-                if !data["notice"]
-                    .as_str()
-                    .is_some_and(|notice| notice.contains(NOTICE))
-                {
-                    data["notice"] = data["notice"]
-                        .as_str()
-                        .map_or_else(|| NOTICE.to_owned(), |old| format!("{old} {NOTICE}"))
-                        .into();
-                }
+                trim_memory_item(data)?;
                 let index = marks.memory.ok_or_else(error)?;
-                let before = content_units(&request.contents[index])?;
-                *request.contents[index].parts.last_mut().ok_or_else(error)? = Part::Text {
-                    text: serde_json::to_string(data).map_err(|_| error())?,
-                };
-                let after = content_units(&request.contents[index])?;
-                spoken = spoken.saturating_sub(before).saturating_add(after);
+                let part = request.contents[index]
+                    .parts
+                    .len()
+                    .checked_sub(1)
+                    .ok_or_else(error)?;
+                replace_part_json(request, index, part, data, &mut spoken)?;
             }
             None => {
-                if let Some(index) = marks.memory.take() {
+                if let Some(index) = marks.file_evidence.take() {
+                    marks.changing.retain(|(changing, _)| *changing != index);
+                    put(
+                        request,
+                        index,
+                        Content::new("system").with_text(OMITTED_FILE_EVIDENCE),
+                        &mut spoken,
+                    )?;
+                    folder_evidence = None;
+                } else if let Some(index) = marks.memory.take() {
                     marks.changing.retain(|(changing, _)| *changing != index);
                     put(
                         request,
@@ -632,20 +745,28 @@ fn prepare(
                     )?;
                     evidence = None;
                 } else if let Some(index) = marks.history_guide.take() {
-                    // The short notice survives even when all earlier messages were omitted.
                     if request.contents[index].parts
-                        == vec![Part::Text {
+                        != vec![Part::Text {
                             text: OMITTED_HISTORY.into(),
                         }]
                     {
-                        return Err(error());
+                        put(
+                            request,
+                            index,
+                            Content::new("system").with_text(OMITTED_HISTORY),
+                            &mut spoken,
+                        )?;
                     }
-                    put(
-                        request,
-                        index,
-                        Content::new("system").with_text(OMITTED_HISTORY),
-                        &mut spoken,
-                    )?;
+                } else if let Some(name) = largest_connected_tool(&request.tools)? {
+                    remove_tool(request, &name, &mut fixed)?;
+                    tracing::debug!(tool = %name, "left out a connected tool to fit the model");
+                } else if let Some(name) = FALLBACK_TOOLS
+                    .iter()
+                    .copied()
+                    .find(|name| request.tools.contains_key(name))
+                {
+                    remove_tool(request, name, &mut fixed)?;
+                    tracing::debug!(tool = name, "left out a fallback tool to fit the model");
                 } else {
                     tracing::warn!(
                         units = units(request)?,
@@ -658,6 +779,96 @@ fn prepare(
             }
         }
     }
+}
+
+fn trim_memory_item(data: &mut serde_json::Value) -> adk_core::Result<()> {
+    if let Some(sources) = data["sources"]
+        .as_array_mut()
+        .filter(|sources| !sources.is_empty())
+    {
+        sources.pop();
+    } else {
+        data["memories"].as_array_mut().ok_or_else(error)?.pop();
+    }
+    if !data["notice"]
+        .as_str()
+        .is_some_and(|notice| notice.contains(NOTICE))
+    {
+        data["notice"] = data["notice"]
+            .as_str()
+            .map_or_else(|| NOTICE.to_owned(), |old| format!("{old} {NOTICE}"))
+            .into();
+    }
+    Ok(())
+}
+
+fn trim_folder_item(data: &mut serde_json::Value) -> adk_core::Result<()> {
+    if let Some(findings) = data["findings"]
+        .as_array_mut()
+        .filter(|items| !items.is_empty())
+    {
+        findings.pop();
+    } else {
+        data["passages"].as_array_mut().ok_or_else(error)?.pop();
+    }
+    let notices = data
+        .as_object_mut()
+        .ok_or_else(error)?
+        .entry("notices")
+        .or_insert_with(|| serde_json::json!([]));
+    if let Some(list) = notices.as_array_mut()
+        && !list
+            .iter()
+            .any(|item| item.as_str().is_some_and(|s| s.contains(NOTICE)))
+    {
+        list.push(NOTICE.into());
+    }
+    Ok(())
+}
+
+fn replace_part_json(
+    request: &mut LlmRequest,
+    index: usize,
+    part_index: usize,
+    data: &serde_json::Value,
+    spoken: &mut u64,
+) -> adk_core::Result<()> {
+    let before = content_units(&request.contents[index])?;
+    request.contents[index].parts[part_index] = Part::Text {
+        text: serde_json::to_string(data).map_err(|_| error())?,
+    };
+    let after = content_units(&request.contents[index])?;
+    *spoken = spoken.saturating_sub(before).saturating_add(after);
+    Ok(())
+}
+
+fn remove_tool(request: &mut LlmRequest, name: &str, fixed: &mut u64) -> adk_core::Result<bool> {
+    let Some(declaration) = request.tools.remove(name) else {
+        return Ok(false);
+    };
+    let cost = one_tool_units(name, &declaration)?;
+    *fixed = fixed.saturating_sub(cost);
+    Ok(true)
+}
+
+fn largest_connected_tool(tools: &adk_core::ToolDeclarations) -> adk_core::Result<Option<String>> {
+    let mut best: Option<(u64, &str)> = None;
+    for (name, declaration) in tools {
+        if !name.starts_with(CONNECTED_TOOL_PREFIX) {
+            continue;
+        }
+        let cost = one_tool_units(name, declaration)?;
+        let replace = match best {
+            None => true,
+            Some((best_cost, best_name)) => {
+                cost > best_cost || (cost == best_cost && name.as_str() < best_name)
+            }
+        };
+        if replace {
+            best = Some((cost, name.as_str()));
+        }
+    }
+    Ok(best.map(|(_, name)| name.to_owned()))
 }
 
 /// Text uses [`sovra_core::text_input_units`], including tool schemas and live tool results.
@@ -749,12 +960,17 @@ fn fixed_units(request: &LlmRequest) -> adk_core::Result<u64> {
 }
 
 /// Tool names and schemas. `ToolDeclarations` is not serde-serializable in adk-core 3.
+fn one_tool_units(name: &str, declaration: &serde_json::Value) -> adk_core::Result<u64> {
+    Ok(
+        sovra_core::text_input_units(name.as_bytes())
+            .saturating_add(serialized_units(declaration)?),
+    )
+}
+
 fn tool_units(tools: &adk_core::ToolDeclarations) -> adk_core::Result<u64> {
     let mut total = 0u64;
     for (name, declaration) in tools {
-        total = total
-            .saturating_add(sovra_core::text_input_units(name.as_bytes()))
-            .saturating_add(serialized_units(declaration)?);
+        total = total.saturating_add(one_tool_units(name, declaration)?);
     }
     Ok(total)
 }
@@ -1573,5 +1789,205 @@ mod tests {
         let failure = harness.extract_memories(&source, &[]).await.unwrap_err();
         assert!(failure.to_string().contains("input budget"));
         assert_eq!(model.0.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn full_32k_request_with_folder_evidence_and_connected_tools_fits() {
+        let mut request = LlmRequest::new(
+            "qwen2.5-coder:7b",
+            vec![
+                Content::new("system").with_text("Follow instructions. ".repeat(200)),
+                Content::new("user").with_text(
+                    "I want to use my raspberry pi to connect to my tv and watch movies.",
+                ),
+            ],
+        );
+        // Add full optional, secondary, file-index, specialist, and connected MCP tools.
+        let desc = |n: usize| json!({"description": "Tool help text. ".repeat(n)});
+        for name in OPTIONAL_TOOLS {
+            request.tools.insert((*name).into(), desc(45));
+        }
+        for name in FALLBACK_TOOLS {
+            request.tools.insert((*name).into(), desc(35));
+        }
+        for i in 0..10 {
+            request
+                .tools
+                .insert(format!("connected_svc_tool_{i}"), desc(80));
+        }
+        // Stack history + memory + local_time + project + file_evidence like live chat.
+        mark_file_evidence(&mut request, 1).unwrap();
+        request.contents.insert(
+            1,
+            Content::new("system")
+                .with_text("Folder guidance. ".repeat(30))
+                .with_text("Tool guidance. ".repeat(25))
+                .with_text(
+                    json!({
+                        "passages": [
+                            "passage A ".repeat(300),
+                            "passage B ".repeat(300),
+                            "passage C ".repeat(300),
+                            "passage D ".repeat(300),
+                        ],
+                        "findings": ["finding 1 ".repeat(80), "finding 2 ".repeat(80)],
+                        "notices": [],
+                    })
+                    .to_string(),
+                ),
+        );
+        mark_memory(&mut request, 0).unwrap();
+        request.contents.insert(
+            0,
+            Content::new("system")
+                .with_text("Memory guidance. ".repeat(40))
+                .with_text(
+                    json!({
+                        "memories": ["mem ".repeat(150), "mem2 ".repeat(150), "mem3 ".repeat(150)],
+                        "sources": ["src ".repeat(150)],
+                        "notice": null,
+                    })
+                    .to_string(),
+                ),
+        );
+        mark_required(&mut request, 0).unwrap();
+        request
+            .contents
+            .insert(0, Content::new("system").with_text("Project guidance."));
+        mark_required(&mut request, 0).unwrap();
+        request
+            .contents
+            .insert(0, Content::new("system").with_text("Local time."));
+        mark_history(&mut request, 4, 2).unwrap();
+        request.contents.splice(
+            4..4,
+            [
+                Content::new("system").with_text("History guide"),
+                Content::new("user").with_text("Earlier question ".repeat(60)),
+                Content::new("model").with_text("Earlier answer ".repeat(60)),
+            ],
+        );
+        let budget = ContextBudget {
+            context_tokens: Some(32_768),
+            max_output_tokens: None,
+        };
+        assert!(units(&request).unwrap() > budget.allowance(None).unwrap().input_units);
+        prepare(&mut request, budget, None, NotePlace::BeforeMessage).expect("32K local model must fit after trimming");
+        assert!(units(&request).unwrap() <= budget.allowance(None).unwrap().input_units);
+        assert!(request.tools.contains_key("WebSearchAgent"));
+        assert!(request.tools.contains_key("search_indexed_files"));
+        let text = serde_json::to_string(&request).unwrap();
+        assert!(text.contains("raspberry pi"));
+    }
+
+    #[test]
+    fn small_8k_and_4k_local_models_fit_after_fallback_trimming() {
+        for window in [8_192_u64, 4_096_u64] {
+            let mut request = LlmRequest::new(
+                "small-local",
+                vec![
+                    Content::new("system")
+                        .with_text("You are Sovra, a helpful assistant. ".repeat(30)),
+                    Content::new("user")
+                        .with_text("What is a good media center app for Raspberry Pi?"),
+                ],
+            );
+            for name in OPTIONAL_TOOLS.iter().take(12) {
+                request.tools.insert(
+                    (*name).into(),
+                    json!({"description": "Optional helper. ".repeat(30)}),
+                );
+            }
+            for name in FALLBACK_TOOLS {
+                request.tools.insert(
+                    (*name).into(),
+                    json!({"description": "Core helper. ".repeat(25)}),
+                );
+            }
+            request.tools.insert(
+                "connected_huge_tool".into(),
+                json!({"description": "Remote MCP tool. ".repeat(120)}),
+            );
+            mark_file_evidence(&mut request, 1).unwrap();
+            request.contents.insert(
+                1,
+                Content::new("system")
+                    .with_text("Folder guidance. ".repeat(25))
+                    .with_text("Tool guidance. ".repeat(20))
+                    .with_text(
+                        json!({
+                            "passages": ["file chunk ".repeat(250), "file chunk 2 ".repeat(250)],
+                            "findings": ["finding ".repeat(60)],
+                            "notices": [],
+                        })
+                        .to_string(),
+                    ),
+            );
+            mark_memory(&mut request, 0).unwrap();
+            request.contents.insert(
+                0,
+                Content::new("system")
+                    .with_text("Memory guidance. ".repeat(25))
+                    .with_text(
+                        json!({"memories": ["fact ".repeat(120)], "sources": [], "notice": null})
+                            .to_string(),
+                    ),
+            );
+            let budget = ContextBudget {
+                context_tokens: Some(window),
+                max_output_tokens: None,
+            };
+            prepare(&mut request, budget, None, NotePlace::BeforeMessage)
+                .unwrap_or_else(|e| panic!("{window}-token model failed to fit: {e}"));
+            assert!(units(&request).unwrap() <= budget.allowance(None).unwrap().input_units);
+            let text = serde_json::to_string(&request).unwrap();
+            assert!(text.contains("Raspberry Pi"));
+        }
+    }
+
+    #[test]
+    fn connected_tools_drop_largest_first_before_core_fallback_tools() {
+        let mut request = LlmRequest::new("test", vec![Content::new("user").with_text("Hello")]);
+        request.tools.insert(
+            "connected_small".into(),
+            json!({"description": "s".repeat(200)}),
+        );
+        request.tools.insert(
+            "connected_big".into(),
+            json!({"description": "b".repeat(4000)}),
+        );
+        request.tools.insert(
+            "WebSearchAgent".into(),
+            json!({"description": "w".repeat(1000)}),
+        );
+        prepare(&mut request, budget(4096), None, NotePlace::BeforeMessage).unwrap();
+        assert!(!request.tools.contains_key("connected_big"));
+        assert!(request.tools.contains_key("connected_small"));
+        assert!(request.tools.contains_key("WebSearchAgent"));
+    }
+
+    #[test]
+    fn folder_evidence_trims_findings_then_passages_then_omits_guidance() {
+        let mut request = LlmRequest::new("test", vec![Content::new("user").with_text("Question")]);
+        mark_file_evidence(&mut request, 0).unwrap();
+        request.contents.insert(
+            0,
+            Content::new("system")
+                .with_text("Folder guidance ".repeat(80))
+                .with_text("Tool guidance")
+                .with_text(
+                    json!({
+                        "passages": ["PASSAGE_ONE ".repeat(400), "PASSAGE_TWO ".repeat(400)],
+                        "findings": ["FINDING_ONE ".repeat(200)],
+                        "notices": [],
+                    })
+                    .to_string(),
+                ),
+        );
+        prepare(&mut request, budget(4096), None, NotePlace::BeforeMessage).unwrap();
+        assert!(units(&request).unwrap() <= budget(4096).allowance(None).unwrap().input_units);
+        let text = serde_json::to_string(&request).unwrap();
+        assert!(text.contains("Question"));
+        assert!(!text.contains("FINDING_ONE"));
     }
 }

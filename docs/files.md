@@ -333,8 +333,17 @@ use a staging directory and atomic rename. Unix directories/files are owner-only
 (0700/0600). Original file paths are not persisted in chat messages. Prepared
 content can be loaded again even after the original is moved or removed.
 
-Removing a composer attachment deletes its managed copy. Sent attachments are
-retained for saved chat history; soft-deleting a chat does not delete evidence.
+Removing a composer attachment deletes its managed copy. Sent attachments
+appear inline in chat messages as type-aware cards (audio, video, image, PDF,
+document, code, table, webpage, diagram, screen, or file) with an **Expand**
+full-screen viewer (**Escape** or **Close** returns). Paired phones fetch
+bounded 512 KiB chunks over the authenticated, end-to-end encrypted Iroh
+connection (`DataQuery::Media`) to view or play them locally on the phone;
+remote input never opens desktop speakers, media players, or browser windows.
+Sent attachments are retained for saved chat history; soft-deleting a chat
+does not delete evidence, though `DataQuery::Media` excludes soft-deleted
+chats. Project recordings stay separate from chat attachments and remain
+excluded from search indexes, AI audio uploads or context, and group sharing.
 Abandoned drafts are not restored across process restarts and may leave managed
 copies. No attachment content is copied into application logs or used to generate
 conversation titles. Text-only follow-ups use the latest file-bearing turn.

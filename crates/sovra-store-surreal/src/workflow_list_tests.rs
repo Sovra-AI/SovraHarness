@@ -1283,6 +1283,7 @@ async fn bare(directory: &Path) -> SurrealStore {
         db,
         config,
         last_fact_ms: Arc::new(AtomicI64::new(0)),
+        encrypted: None,
     }
 }
 

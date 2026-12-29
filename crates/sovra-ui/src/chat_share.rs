@@ -44,7 +44,9 @@ impl ChatShare {
     /// Follows how a share ended.
     pub(crate) fn apply(&mut self, event: &GroupEvent) {
         match event {
-            GroupEvent::Shared { group, group_name } => {
+            GroupEvent::Shared {
+                group, group_name, ..
+            } => {
                 // The events name the group but not what was shared, so the
                 // oldest message waiting on that group is the one answered.
                 // A share from another page to another group changes nothing.
@@ -117,6 +119,7 @@ impl ChatShare {
                 shell.share_message_with_group(group, &message, cx);
             })
         };
+        let sheet_message = message.to_owned();
         let mut row = match self.groups.as_slice() {
             [only] => row.child(
                 design::button(
@@ -169,6 +172,28 @@ impl ChatShare {
                 }
             }
         };
+        row = row.child(
+            design::button(("share-message-sheet", index), "Share…", cx)
+                .ghost()
+                .xsmall()
+                .px(t.space.compact)
+                .accessibility_label("Choose group, circle, or person to share this message with")
+                .on_click(cx.listener(move |shell: &mut Shell, _, window, cx| {
+                    if let Some(text) =
+                        crate::chat_view::message_words(&shell.state, &sheet_message)
+                    {
+                        shell.open_share_sheet(
+                            crate::group_share_sheet::ShareItem::ChatMessage {
+                                message_id: sheet_message.clone(),
+                                text,
+                                as_document: false,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                })),
+        );
         if let Some((failed, _, why)) = &self.failed
             && failed == message
         {
@@ -257,6 +282,7 @@ mod tests {
         GroupEvent::Shared {
             group,
             group_name: name.to_owned(),
+            request_id: None,
         }
     }
 

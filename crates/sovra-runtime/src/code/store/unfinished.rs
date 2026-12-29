@@ -3,13 +3,10 @@
 //! Kept apart so a saved conversation stays readable by an older Sovra. Blocking.
 
 use super::Store;
-use crate::private_storage::{private_directory, private_file, write_private_now};
+use crate::private_storage::{private_directory, read_private_vault_now, write_private_vault_now};
+use crate::vault::DOMAIN_CODE;
 use sovra_core::code::unfinished::Unfinished;
-use std::{
-    fs::File,
-    io::Read as _,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// Far above what a bounded record takes, even when every character is escaped.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
@@ -36,7 +33,13 @@ impl Store {
     }
 
     pub(in crate::code) fn write_unfinished(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
-        write_private_now(&self.unfinished_directory(), &name(id)?, bytes)
+        write_private_vault_now(
+            &self.unfinished_directory(),
+            &name(id)?,
+            DOMAIN_CODE,
+            &self.vault,
+            bytes,
+        )
     }
 
     pub(in crate::code) fn remove_unfinished(&self, id: &str) -> Result<(), String> {
@@ -84,15 +87,21 @@ impl Store {
     }
 
     fn read_unfinished(&self, id: &str) -> Result<Unfinished, String> {
-        let path = self.unfinished_directory().join(name(id)?);
-        private_file(&path)?;
-        let mut bytes = Vec::new();
-        File::open(path)
-            .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
-            .map_err(|error| format!("Reading it failed: {}.", error.kind()))?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err("It is too large.".into());
-        }
+        let filename = name(id)?;
+        let bytes = read_private_vault_now(
+            &self.unfinished_directory(),
+            &filename,
+            DOMAIN_CODE,
+            &self.vault,
+            MAX_BYTES,
+        )
+        .map_err(|error| {
+            if error.contains("exceeds its limit") {
+                "It is too large.".into()
+            } else {
+                error
+            }
+        })?;
         let record: Unfinished =
             serde_json::from_slice(&bytes).map_err(|_| "It is damaged.".to_owned())?;
         record.validate(id)?;

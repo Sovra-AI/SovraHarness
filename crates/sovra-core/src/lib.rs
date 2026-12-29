@@ -12,6 +12,7 @@ pub mod auth;
 pub mod bug_reports;
 mod capabilities;
 pub mod chat_history;
+pub mod chat_media;
 pub mod chrome_helper;
 mod citations;
 pub mod code;
@@ -35,7 +36,9 @@ pub mod group;
 mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
+pub mod map;
 pub mod mcp;
+pub mod media_playback;
 mod memory;
 pub mod microsoft;
 pub mod mining;
@@ -75,6 +78,7 @@ mod time_zone;
 mod tool_calls;
 pub mod training;
 pub mod updates;
+pub mod vault;
 pub mod voice;
 mod web_search;
 pub mod work;
@@ -91,8 +95,8 @@ pub use agui::{
     AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChartKind, ChartValue, ChatMessage,
     ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageRole, PictureKind,
     PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent, default_llm_setup_widget,
-    default_personal_ai_build_widget, layout_places, llm_setup_widget_for_stage, microdegrees,
-    picture_kind, thousandths,
+    default_personal_ai_build_widget, latitude_micro, layout_places, llm_setup_widget_for_stage,
+    longitude_micro, microdegrees, picture_kind, thousandths,
 };
 pub use auth::{AuthCommand, AuthEvent, AuthPhase, AuthSession, AuthState};
 pub use capabilities::{
@@ -212,6 +216,10 @@ pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
     TextToolCall, before_an_empty_call, empty_call_start, may_be_text_tool_call,
     parse_text_tool_call, split_loose_tool_call, split_text_tool_call, text_tool_call_start,
+};
+pub use vault::{
+    AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCipher, VaultCommand, VaultError,
+    VaultEvent, VaultStatus,
 };
 pub use web_search::{
     EngineOutcome, MAX_FUSED_HITS, QueryOutcome, RankedSearch, SearchHit, WEB_SEARCH_AGENT_ID,

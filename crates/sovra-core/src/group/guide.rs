@@ -51,6 +51,43 @@ pub const HOW_IT_WORKS: [&str; 3] = [
     "Each person chooses what to share. Nothing is shared until you press Share.",
 ];
 
+/// The three top-level tabs inside a group view; legacy [`GroupPage`] values map
+/// cleanly into these three tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GroupTab {
+    Shared,
+    People,
+    AiSettings,
+}
+
+impl GroupTab {
+    pub const ALL: [Self; 3] = [Self::Shared, Self::People, Self::AiSettings];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::People => "people",
+            Self::AiSettings => "ai-settings",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Shared => "Shared",
+            Self::People => "People",
+            Self::AiSettings => "AI & Settings",
+        }
+    }
+
+    pub const fn default_page(self) -> GroupPage {
+        match self {
+            Self::Shared => GroupPage::Notes,
+            Self::People => GroupPage::People,
+            Self::AiSettings => GroupPage::BorrowAi,
+        }
+    }
+}
+
 /// The pages inside a group, in the order the page lists them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GroupPage {
@@ -65,6 +102,13 @@ pub enum GroupPage {
 }
 
 impl GroupPage {
+    pub const fn tab(self) -> GroupTab {
+        match self {
+            Self::Notes | Self::Helpers => GroupTab::Shared,
+            Self::People | Self::Invite | Self::Departments => GroupTab::People,
+            Self::Ask | Self::BorrowAi | Self::History => GroupTab::AiSettings,
+        }
+    }
     pub const ALL: [Self; 8] = [
         Self::Invite,
         Self::Notes,

@@ -29,9 +29,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
 
 use super::keys::{DeviceId, GroupId, OpHash, PersonId, SignatureVerifier};
 use super::membership::{MembershipBody, MembershipOp, Role, UnsignedOp};
+use super::pairing::InviteId;
 use crate::Timestamp;
 
 /// Longest group, person or device name, in characters.
@@ -58,6 +60,8 @@ pub enum Rejection {
     AuthorRemoved,
     /// A removal of the same person or device happened concurrently.
     RemovedConcurrently,
+    /// The invite carried by this operation was already spent for someone else.
+    InviteAlreadyUsed,
 }
 
 /// One computer in the roster.
@@ -476,6 +480,8 @@ struct Applied {
     removals: Vec<Removal>,
     /// Every device ever added, to its person (removed ones included).
     device_owner: BTreeMap<DeviceId, PersonId>,
+    /// Invites spent by applied operations, bound to the person (and device, if added).
+    used_invites: BTreeMap<InviteId, (PersonId, Option<DeviceId>)>,
 }
 
 /// Decides whether a removal voids `op` (strong removal, then remove-wins).
@@ -535,6 +541,7 @@ fn apply_in_order(
         rejected: BTreeMap::new(),
         removals: Vec::new(),
         device_owner: BTreeMap::new(),
+        used_invites: BTreeMap::new(),
     };
     let mut genesis: Option<OpHash> = None;
 
@@ -615,15 +622,31 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
 
     match op.body() {
         MembershipBody::Genesis { .. } => Err(Rejection::InvalidGenesis),
-        MembershipBody::AddPerson { person, name, role } => {
+        MembershipBody::AddPerson {
+            person,
+            name,
+            role,
+            invite,
+        } => {
             if !manages {
                 return Err(Rejection::NotAllowed);
+            }
+            if let Some(invite_id) = invite
+                && let Some((existing_person, _)) = out.used_invites.get(invite_id)
+                && existing_person != person
+            {
+                return Err(Rejection::InviteAlreadyUsed);
             }
             if state.people.contains_key(person) {
                 return Err(Rejection::AlreadyPresent);
             }
             if !valid_name(name) {
                 return Err(Rejection::InvalidName);
+            }
+            if let Some(invite_id) = invite {
+                out.used_invites
+                    .entry(*invite_id)
+                    .or_insert((*person, None));
             }
             state.removed_people.remove(person);
             state.people.insert(
@@ -641,9 +664,31 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
             person,
             device,
             name,
+            invite,
         } => {
             if !manages && author_person != *person {
                 return Err(Rejection::NotAllowed);
+            }
+            if let Some(invite_id) = invite
+                && let Some((existing_person, existing_device)) = out.used_invites.get(invite_id)
+                && (existing_person != person
+                    || existing_device.is_some_and(|existing| existing != *device))
+            {
+                return Err(Rejection::InviteAlreadyUsed);
+            }
+            // Prevent reassigning a removed/historical device to a different person,
+            // which would rewrite authorship of that device's past operations.
+            if let Some((former_owner, _)) = state.former_devices.get(device)
+                && former_owner != person
+            {
+                return Err(Rejection::AlreadyPresent);
+            }
+            if out
+                .device_owner
+                .get(device)
+                .is_some_and(|owner| owner != person)
+            {
+                return Err(Rejection::AlreadyPresent);
             }
             if state.owner_of(device).is_some() {
                 return Err(Rejection::AlreadyPresent);
@@ -655,6 +700,15 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
                 .people
                 .get_mut(person)
                 .ok_or(Rejection::UnknownTarget)?;
+            if let Some(invite_id) = invite {
+                let entry = out
+                    .used_invites
+                    .entry(*invite_id)
+                    .or_insert((*person, Some(*device)));
+                if entry.1.is_none() {
+                    entry.1 = Some(*device);
+                }
+            }
             member.devices.insert(
                 *device,
                 DeviceEntry {
@@ -782,5 +836,103 @@ fn apply_change(op: &MembershipOp, hash: OpHash, out: &mut Applied) -> Result<()
             department.ever.extend(members.iter().copied());
             Ok(())
         }
+    }
+}
+
+/// Derives a deterministic `PersonId` for a joiner redeeming an invite, so join
+/// retries always produce the same person instead of minting ghost 0-device members.
+pub fn joiner_person_id(group: &GroupId, invite_secret: &[u8; 16], device: &DeviceId) -> PersonId {
+    let mut hasher = Sha256::new();
+    hasher.update(b"sovra-joiner-person-v1");
+    hasher.update(group.as_bytes());
+    hasher.update(invite_secret);
+    hasher.update(device.as_bytes());
+    PersonId(hasher.finalize().into())
+}
+
+/// Collects the causal ancestor subset of `ops` reaching `heads` and folds it into
+/// the roster that existed at those membership heads.
+pub fn fold_at_heads(
+    group: GroupId,
+    ops: &[MembershipOp],
+    heads: &[OpHash],
+    verifier: &dyn SignatureVerifier,
+) -> GroupState {
+    let by_hash: BTreeMap<OpHash, &MembershipOp> = ops.iter().map(|op| (op.hash(), op)).collect();
+    let subset = ancestor_subset(&by_hash, heads);
+    fold(group, subset, verifier)
+}
+
+fn ancestor_subset<'a>(
+    by_hash: &BTreeMap<OpHash, &'a MembershipOp>,
+    heads: &[OpHash],
+) -> Vec<&'a MembershipOp> {
+    let mut visited = BTreeSet::new();
+    let mut stack: Vec<OpHash> = heads.to_vec();
+    let mut subset = Vec::new();
+    while let Some(hash) = stack.pop() {
+        if visited.insert(hash)
+            && let Some(&op) = by_hash.get(&hash)
+        {
+            subset.push(op);
+            stack.extend(op.parents());
+        }
+    }
+    subset
+}
+
+/// Cached causal roster snapshots keyed by sorted, deduplicated membership heads.
+pub struct RosterSnapshots<'a> {
+    group: GroupId,
+    by_hash: BTreeMap<OpHash, &'a MembershipOp>,
+    verifier: &'a dyn SignatureVerifier,
+    cache: BTreeMap<Vec<OpHash>, GroupState>,
+}
+
+impl std::fmt::Debug for RosterSnapshots<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RosterSnapshots")
+            .field("group", &self.group)
+            .field("ops", &self.by_hash.len())
+            .field("cached", &self.cache.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> RosterSnapshots<'a> {
+    pub fn new(
+        group: GroupId,
+        ops: &'a [MembershipOp],
+        verifier: &'a dyn SignatureVerifier,
+    ) -> Self {
+        let by_hash = ops.iter().map(|op| (op.hash(), op)).collect();
+        Self {
+            group,
+            by_hash,
+            verifier,
+            cache: BTreeMap::new(),
+        }
+    }
+
+    /// True when every hash in `heads` is present in the supplied membership log.
+    pub fn has_all(&self, heads: &[OpHash]) -> bool {
+        heads.iter().all(|head| self.by_hash.contains_key(head))
+    }
+
+    /// Folds (or returns the cached snapshot for) the causal ancestors of `heads`.
+    /// Returns `None` if any referenced head is missing from the membership log.
+    pub fn at(&mut self, heads: &[OpHash]) -> Option<&GroupState> {
+        if !self.has_all(heads) {
+            return None;
+        }
+        let mut key: Vec<OpHash> = heads.to_vec();
+        key.sort();
+        key.dedup();
+        if !self.cache.contains_key(&key) {
+            let subset = ancestor_subset(&self.by_hash, &key);
+            let state = fold(self.group, subset, self.verifier);
+            self.cache.insert(key.clone(), state);
+        }
+        self.cache.get(&key)
     }
 }

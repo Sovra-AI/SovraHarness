@@ -188,6 +188,8 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
             );
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);

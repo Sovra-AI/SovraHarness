@@ -187,8 +187,10 @@ pub(crate) fn tap(
                     | Event::Code(_)
                     | Event::Training(_)
                     | Event::Group(_)
+                    | Event::Vault(_)
                     | Event::FilePrepared(_)
                     | Event::KnowledgeMapped { .. }
+                    | Event::MapTileLoaded { .. }
                     | Event::ProjectPrepared(_)
                     | Event::Explored { .. }
                     | Event::FileIndex(_)
@@ -203,6 +205,8 @@ pub(crate) fn tap(
                     | Event::AgUiSurface { .. }
                     | Event::AgentError { .. }
                     | Event::ChatTitleGenerated { .. }
+                    | Event::MediaPlayback(_)
+                    | Event::MediaPreviewLoaded { .. }
                     | Event::Stopped
                     | Event::AgentCompleted { .. } => Ok(None),
                 }

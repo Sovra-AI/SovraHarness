@@ -17,7 +17,7 @@ mod workflow;
 mod workspace;
 #[cfg(target_os = "linux")]
 pub(crate) use workspace::browser_lists;
-pub(crate) use workspace::{browser_background, browser_theme};
+pub(crate) use workspace::{PageWidth, WEB_PAGE_BACKGROUND, browser_background, browser_theme};
 
 use std::rc::Rc;
 
@@ -29,8 +29,9 @@ use sovra_core::models::{ChromeKey, UiLanguage};
 pub use paragraph::paragraph;
 pub use popup::{PopupSide, Spot, popup};
 pub use responsive::{
-    ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, initial_window_bounds,
-    interface_scale, is_short_window, on_screen, set_interface_scale, width_probe, window_room,
+    ColumnFit, WidthClass, columns_probe, columns_that_fit, fit_within, from_points,
+    initial_window_bounds, interface_scale, is_short_window, on_screen, room_points_probe,
+    set_interface_scale, width_probe, window_room,
 };
 pub(crate) use responsive::{
     drawn_probe, has_room_beside_a_whole_chat, height_probe, low_pane_probe, narrow_pane_probe,
@@ -45,8 +46,8 @@ pub(crate) use spinner::redraw_with_spinners;
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, action_button, bar_button, button, calm_button,
-    markdown_style, page_header, primary_button, quiet_icon_button, round_icon_button, text_button,
-    title_button,
+    markdown_style, modal_scrim, page_header, primary_button, quiet_icon_button, round_icon_button,
+    text_button, title_button,
 };
 pub(crate) use styles::{
     announced, filling_button, quiet_button, resting, says, sign, slash_pill,

@@ -472,6 +472,8 @@ mod tests {
         async fn search(&self, _query: MemorySearch) -> Result<MemoryContext, MemoryError> {
             let mut context = MemoryContext::default();
             assert!(context.push_group(GroupEvidence {
+                group_id: None,
+                group_name: None,
                 citation: "group:abc".into(),
                 statement: "The boiler service is on 12 March".into(),
                 shared_by: "Mum".into(),

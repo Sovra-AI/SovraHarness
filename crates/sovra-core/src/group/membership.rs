@@ -54,11 +54,15 @@ pub enum MembershipBody {
         person: PersonId,
         name: String,
         role: Role,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invite: Option<super::pairing::InviteId>,
     },
     AddDevice {
         person: PersonId,
         device: DeviceId,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invite: Option<super::pairing::InviteId>,
     },
     RemoveDevice {
         device: DeviceId,

@@ -127,10 +127,17 @@ function sovraPageCommand(token, command) {
     const mark = Array.from(crypto.getRandomValues(new Uint8Array(3)), n => (n % 36).toString(36)).join("");
     // A long menu must not push out what the page is about.
     const found = [];
+    let sensitive = false;
     for (const element of document.querySelectorAll("a[href],button,input,textarea")) {
       if (found.length === 1000) break;
       const info = describe(element);
       if (!info) continue;
+      if (info.kind === "blocked" && onScreen(element.getBoundingClientRect())) {
+        if (info.reason === "payment" ||
+            (info.reason === "password" && typeof element.value === "string" && element.value.length > 0)) {
+          sensitive = true;
+        }
+      }
       const rank = info.kind === "field" || info.kind === "blocked" ? 0
         : element.closest("main,article,[role=main]") ? 1
           : element.closest("nav,aside,header,footer") ? 3 : 2;
@@ -150,7 +157,7 @@ function sovraPageCommand(token, command) {
     const text = readableText();
     return {
       title: document.title.slice(0, 160), url: location.href.slice(0, 2000), text, controls,
-      more: text.length >= TEXT_LIMIT,
+      more: text.length >= TEXT_LIMIT, sensitive,
     };
   }
   if (command.action === "scroll") {

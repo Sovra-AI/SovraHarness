@@ -663,3 +663,91 @@ pub fn code_transcript(inviter: &DeviceId, joiner: &DeviceId) -> Vec<u8> {
 pub fn code_hint(digits: &str) -> u8 {
     Sha256::digest([b"sovra-code-hint-v1".as_slice(), digits.as_bytes()].concat())[0] & 0x0f
 }
+
+/// Pure HMAC-SHA256 helper for PAKE confirmation messages without new dependencies.
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    const BLOCK: usize = 64;
+    let mut padded = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        let hashed = Sha256::digest(key);
+        padded[..32].copy_from_slice(&hashed);
+    } else {
+        padded[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    let ipad: Vec<u8> = padded.iter().map(|b| b ^ 0x36).collect();
+    inner.update(&ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    let opad: Vec<u8> = padded.iter().map(|b| b ^ 0x5c).collect();
+    outer.update(&opad);
+    outer.update(inner_hash);
+    outer.finalize().into()
+}
+
+/// Transcript binding a `CPace` exchange to the group (when known), code hint, both
+/// device keys, and both ephemeral shares.
+pub fn cpace_transcript(
+    group: Option<&GroupId>,
+    hint: u8,
+    inviter: &DeviceId,
+    joiner: &DeviceId,
+    server_share: &[u8],
+    client_share: &[u8],
+) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"sovra-cpace-transcript-v1");
+    match group {
+        Some(id) => {
+            hasher.update([1]);
+            hasher.update(id.as_bytes());
+        }
+        None => hasher.update([0]),
+    }
+    hasher.update([hint]);
+    hasher.update(inviter.as_bytes());
+    hasher.update(joiner.as_bytes());
+    hasher.update(
+        u32::try_from(server_share.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    hasher.update(server_share);
+    hasher.update(
+        u32::try_from(client_share.len())
+            .unwrap_or(u32::MAX)
+            .to_le_bytes(),
+    );
+    hasher.update(client_share);
+    hasher.finalize().to_vec()
+}
+
+/// Key-confirmation MAC for one side (`"server"` or `"client"`) of a `CPace` exchange.
+pub fn cpace_confirm_mac(shared_secret: &[u8; 32], role: &str, transcript: &[u8]) -> [u8; 32] {
+    let mut msg = b"sovra-cpace-confirm-v1\0".to_vec();
+    msg.extend_from_slice(role.as_bytes());
+    msg.push(0);
+    msg.extend_from_slice(transcript);
+    hmac_sha256(shared_secret, &msg)
+}
+
+/// Constant-time verification of a `CPace` confirmation MAC.
+pub fn verify_cpace_confirm(
+    shared_secret: &[u8; 32],
+    role: &str,
+    transcript: &[u8],
+    mac: &[u8; 32],
+) -> bool {
+    let expected = cpace_confirm_mac(shared_secret, role, transcript);
+    constant_time_eq(&expected, mac)
+}
+
+/// Domain-separated 32-byte key used to derive the human-checkable emoji SAS after
+/// a `CPace` key exchange.
+pub fn cpace_sas_bytes(shared_secret: &[u8; 32], transcript: &[u8]) -> [u8; 32] {
+    let mut msg = b"sovra-cpace-sas-v1\0".to_vec();
+    msg.extend_from_slice(transcript);
+    hmac_sha256(shared_secret, &msg)
+}

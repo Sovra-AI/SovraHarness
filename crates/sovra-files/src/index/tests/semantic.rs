@@ -423,7 +423,6 @@ fn duplicate_files_collapse_but_shared_wording_in_different_documents_does_not()
     store.remove(&root.id).unwrap();
     assert_eq!(store.read_distinct(&references).unwrap(), vec![]);
 }
-
 fn vectors(count: usize) -> Vec<EmbeddingVector> {
     vec![EmbeddingVector::new(vec![1., 0.]).unwrap(); count]
 }
@@ -610,4 +609,70 @@ fn a_version_17_index_keeps_its_vectors_and_offers_only_what_is_missing() {
     assert_eq!(inputs[0].text, "Ivy b.txt");
     store.commit(&setting, &inputs, &vectors(1)).unwrap();
     assert_eq!(numbers(&store, &setting), (3, 3));
+}
+
+#[test]
+fn meaning_search_returns_one_best_passage_per_document() {
+    let fixture = Fixture::new();
+    let long_audit = (0..10)
+        .map(|i| {
+            format!(
+                "Audit section {i}: {}",
+                "analytical compliance wording ".repeat(80)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    fixture.write("audit.txt", &long_audit);
+    fixture.write(
+        "Resume.txt",
+        "Senior software engineer with ten years building distributed systems.",
+    );
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.initialize_built_in("local@1").unwrap();
+    let setting = store.settings().unwrap().remove(0);
+    let mut after = None;
+    loop {
+        let (inputs, next) = store.pending_after(&setting, after.as_ref()).unwrap();
+        if inputs.is_empty() {
+            break;
+        }
+        let vectors: Vec<_> = inputs
+            .iter()
+            .map(|input| {
+                EmbeddingVector::new(if input.text.contains("Audit section") {
+                    vec![1.0, 0.0]
+                } else {
+                    vec![0.98, 0.19]
+                })
+                .unwrap()
+            })
+            .collect();
+        store.commit(&setting, &inputs, &vectors).unwrap();
+        after = next;
+        if after.is_none() {
+            break;
+        }
+    }
+    let query = IndexQuery {
+        text: "my CV".into(),
+        roots: vec![],
+        path_prefix: None,
+        limit: 2,
+    };
+    let hits = store
+        .nearest(
+            &setting,
+            &query,
+            &EmbeddingVector::new(vec![1.0, 0.0]).unwrap(),
+        )
+        .unwrap();
+    let paths: std::collections::BTreeSet<_> = hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(
+        paths,
+        std::collections::BTreeSet::from(["audit.txt", "Resume.txt"])
+    );
 }

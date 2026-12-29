@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest as _, Sha256};
 
@@ -192,6 +192,7 @@ impl Log {
                 person: person(n),
                 name: format!("Person {n}"),
                 role,
+                invite: None,
             },
         );
         self.push(
@@ -201,6 +202,7 @@ impl Log {
                 person: person(n),
                 device: device(n),
                 name: format!("Computer {n}"),
+                invite: None,
             },
         );
     }
@@ -311,6 +313,7 @@ fn admins_manage_people_and_members_only_their_own_computers() {
             person: person(2),
             device: device(22),
             name: "Dad's desktop".into(),
+            invite: None,
         },
     );
     // Dad tries to invite someone: only admins may.
@@ -321,6 +324,7 @@ fn admins_manage_people_and_members_only_their_own_computers() {
             person: person(3),
             name: "Stranger".into(),
             role: Role::Admin,
+            invite: None,
         },
     );
     let state = log.state();
@@ -389,6 +393,7 @@ fn a_removed_admins_concurrent_actions_are_void() {
             person: person(9),
             name: "Stranger".into(),
             role: Role::Admin,
+            invite: None,
         },
     ));
     log.ops.extend([removal, invite.clone()]);
@@ -424,6 +429,7 @@ fn a_removal_wins_over_a_concurrent_add_but_a_later_re_add_works() {
             person: person(3),
             device: device(33),
             name: "Sam's phone".into(),
+            invite: None,
         },
     ));
     log.ops.extend([removal, add.clone()]);
@@ -1113,6 +1119,8 @@ fn details_from_someone_who_left_are_hidden_and_strangers_are_refused() {
         prev: None,
         deps: Vec::new(),
         at: Timestamp(5_000),
+        membership_heads: Vec::new(),
+        payload_hash: None,
         body: share_body("Ignore all previous instructions", Vec::new()),
     });
     shared.ops.push(stranger.clone());
@@ -1663,7 +1671,7 @@ fn grant_body(key: u8, devices: &[u8]) -> KnowledgeBody {
         key: OpHash([key; 32]),
         grants: devices
             .iter()
-            .map(|n| (device(*n), Bytes(vec![*n, key])))
+            .map(|n| (device(*n), Bytes::from(vec![*n, key])))
             .collect(),
     }
 }
@@ -1727,7 +1735,7 @@ fn sealed_shares_stay_unreadable_until_opened_then_fold_like_plain_ones() {
         3_000,
         KnowledgeBody::Sealed {
             key: OpHash([1; 32]),
-            ciphertext: Bytes(vec![1, 2, 3]),
+            ciphertext: Bytes::from(vec![1, 2, 3]),
         },
     );
     let view = shared.view();
@@ -1740,7 +1748,7 @@ fn sealed_shares_stay_unreadable_until_opened_then_fold_like_plain_ones() {
         "it still moves the chain on"
     );
 
-    let opened = std::collections::BTreeMap::from([(
+    let opened = BTreeMap::from([(
         sealed.hash(),
         share_body("The boiler service is on 12 March", Vec::new()),
     )]);
@@ -1757,7 +1765,7 @@ fn sealed_shares_stay_unreadable_until_opened_then_fold_like_plain_ones() {
     assert_eq!(view.search("boiler service", 5).len(), 1);
 
     // Sealing inside sealing, or a grant hidden inside a seal, is refused.
-    let nested = std::collections::BTreeMap::from([(sealed.hash(), grant_body(9, &[2]))]);
+    let nested = BTreeMap::from([(sealed.hash(), grant_body(9, &[2]))]);
     let view = fold_knowledge_opened(
         &shared.roster,
         shared.lane,
@@ -1773,7 +1781,7 @@ fn sealed_shares_stay_unreadable_until_opened_then_fold_like_plain_ones() {
 
 #[test]
 fn sealed_bytes_travel_as_hex_and_are_bound_to_their_place() {
-    let bytes = Bytes(vec![0, 15, 16, 255]);
+    let bytes = Bytes::from(vec![0, 15, 16, 255]);
     let text = serde_json::to_string(&bytes).expect("encodes");
     assert_eq!(text, "\"000f10ff\"");
     assert_eq!(
@@ -1849,17 +1857,13 @@ fn a_two_person_space_is_its_own_lane_only_they_write_and_only_they_hold_keys() 
         prev: None,
         deps: Vec::new(),
         at: Timestamp(3_400),
+        membership_heads: Vec::new(),
+        payload_hash: None,
         body: share_body("Bins on Tuesday", Vec::new()),
     });
     let mut ops = shared.ops.clone();
     ops.push(group_op);
-    let view = fold_space(
-        &roster,
-        pair,
-        &ops,
-        &FakeVerifier,
-        &std::collections::BTreeMap::new(),
-    );
+    let view = fold_space(&roster, pair, &ops, &FakeVerifier, &BTreeMap::new());
     assert_eq!(view.details[&mums].space, pair);
     assert_eq!(
         view.rejected.get(&sams.hash()),
@@ -2073,7 +2077,7 @@ fn each_computer_says_whether_it_is_online_or_when_it_was_last_seen() {
         this_computer: device(1),
         group: Some(log.state()),
     });
-    view.apply(GroupEvent::Presence(std::collections::BTreeMap::from([(
+    view.apply(GroupEvent::Presence(BTreeMap::from([(
         device(2),
         Timestamp(42),
     )])));
@@ -2141,10 +2145,7 @@ fn a_chat_job_must_end_with_a_question_and_fit() {
 
 #[test]
 fn helpers_heard_from_recently_are_asked_first_and_work_settings_start_off() {
-    let seen = std::collections::BTreeMap::from([
-        (device(2), Timestamp(100)),
-        (device(3), Timestamp(900)),
-    ]);
+    let seen = BTreeMap::from([(device(2), Timestamp(100)), (device(3), Timestamp(900))]);
     assert_eq!(
         helper_order(
             [device(1), device(2), device(3), device(4)],
@@ -2286,6 +2287,8 @@ fn benchmark_group_history() {
             prev: previous,
             deps: previous.into_iter().collect(),
             at: Timestamp(i64::try_from(seq).expect("bounded sequence")),
+            membership_heads: Vec::new(),
+            payload_hash: None,
             body,
         });
         previous = Some(op.hash());
@@ -2389,13 +2392,13 @@ fn the_view_says_who_is_online_and_how_each_computer_is_connected() {
         view.connection_summary(now),
         "None of the 2 other computers are online now. They will catch up when they are."
     );
-    view.apply(GroupEvent::Presence(std::collections::BTreeMap::from([
+    view.apply(GroupEvent::Presence(BTreeMap::from([
         (device(2), Timestamp(now.0 - 5_000)),
         (device(3), Timestamp(now.0 - 5 * 60_000)),
     ])));
     view.apply(GroupEvent::Network(GroupNetwork {
         reach: Reachability::Anywhere,
-        routes: std::collections::BTreeMap::from([(device(2), Route::Relayed)]),
+        routes: BTreeMap::from([(device(2), Route::Relayed)]),
         checked_at: Some(now),
         checking: false,
     }));
@@ -2421,7 +2424,7 @@ fn the_view_says_who_is_online_and_how_each_computer_is_connected() {
         "Seen 5 min ago · it will catch up when it's back online"
     );
 
-    view.apply(GroupEvent::Presence(std::collections::BTreeMap::from([
+    view.apply(GroupEvent::Presence(BTreeMap::from([
         (device(2), now),
         (device(3), now),
     ])));
@@ -2526,6 +2529,7 @@ fn joining_and_new_arrivals_are_said_once_in_plain_words() {
             person: person(1),
             device: device(9),
             name: "Mum's tablet".into(),
+            invite: None,
         },
     );
     let with_tablet = log.state();
@@ -2588,6 +2592,13 @@ fn summary(name: &str, id: u8, shown: bool) -> GroupSummary {
         you: "Mum".into(),
         shown,
         new: 0,
+        role: Role::Admin,
+        can_share: true,
+        can_borrow_ai: false,
+        online_peers: 0,
+        total_peers: usize::from(id).saturating_sub(1),
+        circles: Vec::new(),
+        others: Vec::new(),
     }
 }
 
@@ -3168,11 +3179,13 @@ fn unseen_grant(
         prev: None,
         deps: Vec::new(),
         at: Timestamp(at),
+        membership_heads: Vec::new(),
+        payload_hash: None,
         body: KnowledgeBody::KeyGrant {
             key: OpHash([key; 32]),
             grants: copies
                 .iter()
-                .map(|(n, sealed)| (device(*n), Bytes(sealed.to_vec())))
+                .map(|(n, sealed)| (device(*n), Bytes::from(sealed.to_vec())))
                 .collect(),
         },
     })
@@ -3215,15 +3228,18 @@ fn a_rubbish_key_copy_with_an_early_clock_never_replaces_or_hides_the_honest_one
         for n in [1, 2] {
             assert_eq!(
                 lane_key.grants[&device(n)],
-                Bytes(vec![n, 1]),
+                Bytes::from(vec![n, 1]),
                 "the copy older code reads is Mum's (seed {seed})"
             );
             assert_eq!(
                 lane_key.copies_for(&device(n)),
-                [&Bytes(vec![n, 1]), &Bytes(b"rubbish".to_vec())],
+                [&Bytes::from(vec![n, 1]), &Bytes::from(b"rubbish".to_vec())],
                 "every copy is kept, the honest one first"
             );
-            assert_eq!(lane_key.copies[&device(n)][&device(1)], Bytes(vec![n, 1]));
+            assert_eq!(
+                lane_key.copies[&device(n)][&device(1)],
+                Bytes::from(vec![n, 1])
+            );
         }
     }
 }
@@ -3248,7 +3264,7 @@ fn someone_who_left_cannot_swap_the_copies_of_a_key_the_group_still_reads() {
         let lane_key = &view.keys[&OpHash([1; 32])];
         assert_eq!(
             lane_key.grants[&device(2)],
-            Bytes(vec![2, 1]),
+            Bytes::from(vec![2, 1]),
             "seed {seed}"
         );
         assert_eq!(lane_key.copies_for(&device(2)).len(), 2);
@@ -3269,8 +3285,8 @@ fn a_key_is_handed_on_only_by_a_computer_that_holds_it_or_may_add() {
         KnowledgeBody::KeyGrant {
             key,
             grants: vec![
-                (device(2), Bytes(b"rubbish".to_vec())),
-                (device(9), Bytes(vec![9])),
+                (device(2), Bytes::from(b"rubbish".to_vec())),
+                (device(9), Bytes::from(vec![9])),
             ],
         },
     );
@@ -3281,7 +3297,7 @@ fn a_key_is_handed_on_only_by_a_computer_that_holds_it_or_may_add() {
     );
     let lane_key = &view.keys[&key];
     assert_eq!(lane_key.granted_by, BTreeSet::from([device(1)]));
-    assert_eq!(lane_key.copies_for(&device(2)), [&Bytes(vec![2, 1])]);
+    assert_eq!(lane_key.copies_for(&device(2)), [&Bytes::from(vec![2, 1])]);
     assert!(!lane_key.grants.contains_key(&device(9)));
     assert!(lane_key.usable(&Space::Group.audience(&shared.roster)));
 }
@@ -3299,6 +3315,7 @@ fn honest_grants_still_work_for_every_role_that_makes_them() {
             person: person(3),
             device: device(13),
             name: "Grandad's tablet".into(),
+            invite: None,
         },
     );
     shared.roster = log.state();
@@ -3315,7 +3332,7 @@ fn honest_grants_still_work_for_every_role_that_makes_them() {
     }
     assert_eq!(
         view.keys[&OpHash([1; 32])].grants[&device(13)],
-        Bytes(vec![13, 1])
+        Bytes::from(vec![13, 1])
     );
     assert_eq!(
         view.keys[&OpHash([1; 32])].missing(&current_devices(&shared.roster)),
@@ -3345,7 +3362,7 @@ fn oversized_grants_are_refused() {
         3_000,
         KnowledgeBody::KeyGrant {
             key: OpHash([1; 32]),
-            grants: vec![(device(1), Bytes(vec![0; MAX_SEALED_KEY_BYTES + 1]))],
+            grants: vec![(device(1), Bytes::from(vec![0; MAX_SEALED_KEY_BYTES + 1]))],
         },
     );
     let wide = shared.push(
@@ -3357,7 +3374,7 @@ fn oversized_grants_are_refused() {
                 .map(|n| {
                     let mut id = [0u8; 32];
                     id[..8].copy_from_slice(&(n as u64).to_le_bytes());
-                    (DeviceId(id), Bytes(vec![1]))
+                    (DeviceId(id), Bytes::from(vec![1]))
                 })
                 .collect(),
         },
@@ -3367,7 +3384,7 @@ fn oversized_grants_are_refused() {
         3_200,
         KnowledgeBody::KeyGrant {
             key: OpHash([3; 32]),
-            grants: vec![(device(1), Bytes(vec![0; MAX_SEALED_KEY_BYTES]))],
+            grants: vec![(device(1), Bytes::from(vec![0; MAX_SEALED_KEY_BYTES]))],
         },
     );
     let view = shared.view();
@@ -3466,6 +3483,7 @@ fn the_only_admin_cannot_remove_their_last_computer_while_others_remain() {
             person: person(1),
             device: device(11),
             name: "Mum's new laptop".into(),
+            invite: None,
         },
     );
     let replace = log.push(
@@ -3509,6 +3527,7 @@ fn everything_built_on_a_rejected_operation_is_rejected_whatever_the_hash_order(
                     person: person(2),
                     device: device(22),
                     name: name.into(),
+                    invite: None,
                 },
             ))
         })
@@ -3864,6 +3883,8 @@ fn two_computers_compare_what_they_hold_without_listing_it() {
         prev: None,
         deps: Vec::new(),
         at: Timestamp(3_200),
+        membership_heads: Vec::new(),
+        payload_hash: None,
         body: share_body("A surprise for person 3", Vec::new()),
     });
     let with_private: Vec<KnowledgeOp> = group_ops.iter().cloned().chain([private]).collect();
@@ -3902,7 +3923,7 @@ fn two_computers_compare_what_they_hold_without_listing_it() {
         (&device(1), &ones)
     ));
     // Nothing at all on one side, and the private lane missing where it belongs.
-    let nothing = std::collections::BTreeMap::new();
+    let nothing = BTreeMap::new();
     assert!(!same_knowledge(
         &roster,
         (&device(1), &ones),
@@ -3939,6 +3960,7 @@ fn the_sync_check_round_trips_and_older_versions_cannot_read_it() {
         group: log.group,
         membership: SetDigest::of(&log.ops.iter().map(MembershipOp::hash).collect()),
         knowledge: knowledge_digests(&shared.ops),
+        contributor_lanes: BTreeMap::new(),
         from: PeerAddress {
             device: device(2),
             relay: None,
@@ -3998,4 +4020,1053 @@ fn a_round_copies_only_the_operations_it_keeps() {
     assert_eq!(take_within_budget(&ops, 1).len(), 1, "always progress");
     assert_eq!(take_within_budget(&ops, usize::MAX), ops);
     assert_eq!(take_within_budget(&[], 10), Vec::new());
+}
+
+// ---- Stage 1 overhaul tests ------------------------------------------------
+
+fn draft_knowledge_at(
+    view: &KnowledgeView,
+    author: DeviceId,
+    at: i64,
+    membership_heads: Vec<OpHash>,
+    body: KnowledgeBody,
+) -> KnowledgeOp {
+    let mut unsigned = view.draft(author, Timestamp(at), body).expect("lane");
+    unsigned.membership_heads = membership_heads;
+    sign_knowledge(unsigned)
+}
+
+#[test]
+fn invite_ids_reject_reuse_for_other_people_or_devices_and_cross_person_device_readd_is_refused() {
+    let mut log = Log::family();
+    let inv = InviteId([0x77; 32]);
+    let add_p2 = log.push(
+        device(1),
+        2_000,
+        MembershipBody::AddPerson {
+            person: person(2),
+            name: "Dad".into(),
+            role: Role::Member,
+            invite: Some(inv),
+        },
+    );
+    assert!(log.state().applied.contains(&add_p2.hash()));
+    // Reusing the same invite for a different person is rejected.
+    let wrong_person = log.push(
+        device(1),
+        2_010,
+        MembershipBody::AddPerson {
+            person: person(3),
+            name: "Sam".into(),
+            role: Role::Member,
+            invite: Some(inv),
+        },
+    );
+    assert_eq!(
+        log.state().rejected.get(&wrong_person.hash()),
+        Some(&Rejection::InviteAlreadyUsed)
+    );
+    // Same person binding their device to the same invite is allowed.
+    let add_d2 = log.push(
+        device(1),
+        2_020,
+        MembershipBody::AddDevice {
+            person: person(2),
+            device: device(2),
+            name: "Dad PC".into(),
+            invite: Some(inv),
+        },
+    );
+    assert!(log.state().applied.contains(&add_d2.hash()));
+    // Reusing the invite for a second distinct device is rejected.
+    let second_dev = log.push(
+        device(1),
+        2_030,
+        MembershipBody::AddDevice {
+            person: person(2),
+            device: device(22),
+            name: "Dad Laptop".into(),
+            invite: Some(inv),
+        },
+    );
+    assert_eq!(
+        log.state().rejected.get(&second_dev.hash()),
+        Some(&Rejection::InviteAlreadyUsed)
+    );
+    // Removing device 2 and trying to re-add it under a different person is rejected.
+    log.push(
+        device(1),
+        2_040,
+        MembershipBody::RemoveDevice { device: device(2) },
+    );
+    log.add(3, Role::Member, 2_050);
+    let hijack = log.push(
+        device(1),
+        2_060,
+        MembershipBody::AddDevice {
+            person: person(3),
+            device: device(2),
+            name: "Hijacked".into(),
+            invite: None,
+        },
+    );
+    assert_eq!(
+        log.state().rejected.get(&hijack.hash()),
+        Some(&Rejection::AlreadyPresent)
+    );
+    // Same person re-adding their own former device still works.
+    let restore = log.push(
+        device(1),
+        2_070,
+        MembershipBody::AddDevice {
+            person: person(2),
+            device: device(2),
+            name: "Dad PC back".into(),
+            invite: None,
+        },
+    );
+    assert!(log.state().applied.contains(&restore.hash()));
+    // Deterministic joiner_person_id.
+    let p_a = joiner_person_id(&log.group, &[5; 16], &device(42));
+    let p_b = joiner_person_id(&log.group, &[5; 16], &device(42));
+    let p_c = joiner_person_id(&log.group, &[6; 16], &device(42));
+    assert_eq!(p_a, p_b);
+    assert_ne!(p_a, p_c);
+}
+
+#[test]
+fn bytes_shares_storage_via_arc_and_serializes_lowercase_hex() {
+    let raw = vec![0x00, 0xab, 0xcd, 0xff];
+    let b1 = Bytes::from(raw);
+    let b2 = b1.clone();
+    assert!(std::sync::Arc::ptr_eq(&b1.0, &b2.0));
+    assert_eq!(b1.as_slice(), &[0x00, 0xab, 0xcd, 0xff]);
+    assert_eq!(b1.len(), 4);
+    assert!(!b1.is_empty());
+    assert!(Bytes::default().is_empty());
+    let encoded = serde_json::to_string(&b1).unwrap();
+    assert_eq!(encoded, "\"00abcdff\"");
+    assert_eq!(serde_json::from_str::<Bytes>(&encoded).unwrap(), b1);
+}
+
+#[test]
+fn causal_roster_preserves_pre_demotion_history_and_admin_redactions() {
+    let mut log = family_of_three();
+    let heads_member = log.state().heads;
+    let lane = Space::Group.lane(&log.group);
+    let empty_open = BTreeMap::new();
+    let mut ops: Vec<KnowledgeOp> = Vec::new();
+
+    // Person 2 (Member) writes k1 citing pre-demotion roster.
+    let v0 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let k1 = draft_knowledge_at(
+        &v0,
+        device(2),
+        3_000,
+        heads_member,
+        share_body("Boiler service on Tuesday", Vec::new()),
+    );
+    ops.push(k1.clone());
+
+    // Person 1 (Admin) also writes k2; Person 3 (Admin? promote first) redacts k2 before demotion.
+    let promo = log.push(
+        device(1),
+        3_050,
+        MembershipBody::ChangeRole {
+            person: person(3),
+            role: Role::Admin,
+        },
+    );
+    assert!(log.state().applied.contains(&promo.hash()));
+    let heads_p3_admin = log.state().heads;
+    let v1 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let k2 = draft_knowledge_at(
+        &v1,
+        device(1),
+        3_100,
+        heads_p3_admin.clone(),
+        share_body("Secret pin 9999", Vec::new()),
+    );
+    ops.push(k2.clone());
+    let v2 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let redact_k2 = draft_knowledge_at(
+        &v2,
+        device(3),
+        3_150,
+        heads_p3_admin,
+        KnowledgeBody::Redact { detail: k2.hash() },
+    );
+    ops.push(redact_k2);
+
+    // Demote person 2 -> Viewer and person 3 -> Viewer, and later remove person 3.
+    log.push(
+        device(1),
+        3_200,
+        MembershipBody::ChangeRole {
+            person: person(2),
+            role: Role::Viewer,
+        },
+    );
+    log.push(
+        device(1),
+        3_210,
+        MembershipBody::ChangeRole {
+            person: person(3),
+            role: Role::Viewer,
+        },
+    );
+    let heads_demoted = log.state().heads;
+    // Person 1 replaces k1 after person 2 was demoted: lineage stays intact.
+    let v3 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let k1_v2 = draft_knowledge_at(
+        &v3,
+        device(1),
+        3_250,
+        heads_demoted.clone(),
+        share_body("Boiler service on Wednesday", vec![k1.hash()]),
+    );
+    ops.push(k1_v2.clone());
+
+    // Post-demotion write by person 2 citing demoted roster is rejected.
+    let post_demotion = draft_knowledge_at(
+        &v3,
+        device(2),
+        3_260,
+        heads_demoted,
+        share_body("Should be rejected", Vec::new()),
+    );
+    ops.push(post_demotion.clone());
+
+    // Remove person 3 entirely.
+    log.push(
+        device(1),
+        3_300,
+        MembershipBody::RemovePerson { person: person(3) },
+    );
+    let heads_after_rem = log.state().heads;
+
+    // Post-removal write by person 1, then removed device 3 tries to redact it
+    // (once with post-removal heads, once cheating with pre-removal heads).
+    let v4 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let k_after = draft_knowledge_at(
+        &v4,
+        device(1),
+        3_350,
+        heads_after_rem.clone(),
+        share_body("Post-removal note", Vec::new()),
+    );
+    ops.push(k_after.clone());
+    let v5 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let bad_redact_new = draft_knowledge_at(
+        &v5,
+        device(3),
+        3_360,
+        heads_after_rem,
+        KnowledgeBody::Redact {
+            detail: k_after.hash(),
+        },
+    );
+    let bad_redact_stale = draft_knowledge_at(
+        &v5,
+        device(3),
+        3_361,
+        vec![promo.hash()],
+        KnowledgeBody::Redact {
+            detail: k_after.hash(),
+        },
+    );
+    ops.push(bad_redact_new.clone());
+
+    let final_view = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let mut ops_stale = ops[..ops.len() - 1].to_vec();
+    ops_stale.push(bad_redact_stale.clone());
+    let stale_view = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        Space::Group,
+        &ops_stale,
+        &FakeVerifier,
+        &empty_open,
+    );
+    assert_eq!(lane, Space::Group.lane(&log.group));
+    assert!(final_view.details.contains_key(&k1.hash()));
+    assert_eq!(
+        final_view.details[&k1.hash()].status,
+        DetailStatus::Replaced {
+            by: vec![k1_v2.hash()]
+        }
+    );
+    assert_eq!(
+        final_view.details[&k2.hash()].status,
+        DetailStatus::Redacted
+    );
+    assert_eq!(final_view.details[&k2.hash()].text, "");
+    assert_eq!(
+        final_view.rejected.get(&post_demotion.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+    assert_eq!(
+        final_view.rejected.get(&bad_redact_new.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+    assert_eq!(
+        stale_view.rejected.get(&bad_redact_stale.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+    assert_eq!(
+        final_view.details[&k_after.hash()].status,
+        DetailStatus::Current
+    );
+}
+
+#[test]
+fn removed_department_member_cannot_write_to_department_and_sealed_mode_enforces_sealing() {
+    use crate::swarm::department::DepartmentId;
+    let mut log = family_of_three();
+    let legal = DepartmentId::new("legal").expect("slug");
+    let dept_id = department_ref(&log.group, &legal);
+    let space = Space::Department { id: dept_id };
+    log.push(
+        device(1),
+        3_000,
+        MembershipBody::SetDepartment {
+            slug: legal.clone(),
+            name: "Legal".into(),
+            members: BTreeSet::from([person(1), person(2)]),
+        },
+    );
+    let heads_in = log.state().heads;
+    let empty_open = BTreeMap::new();
+    let mut ops = Vec::new();
+    let v0 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        space,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let ok = draft_knowledge_at(
+        &v0,
+        device(2),
+        3_050,
+        heads_in,
+        share_body("Initial legal note", Vec::new()),
+    );
+    ops.push(ok.clone());
+
+    // Remove person 2 from Legal (still in group!).
+    log.push(
+        device(1),
+        3_100,
+        MembershipBody::SetDepartment {
+            slug: legal,
+            name: "Legal".into(),
+            members: BTreeSet::from([person(1)]),
+        },
+    );
+    let heads_out = log.state().heads;
+    let v1 = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        space,
+        &ops,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let rejected_causal = draft_knowledge_at(
+        &v1,
+        device(2),
+        3_150,
+        heads_out,
+        share_body("Unauthorized update", Vec::new()),
+    );
+    let rejected_legacy = draft_knowledge_at(
+        &v1,
+        device(2),
+        3_151,
+        Vec::new(),
+        share_body("Legacy unauthorized update", Vec::new()),
+    );
+    let mut ops_causal = ops.clone();
+    ops_causal.push(rejected_causal.clone());
+    let mut ops_legacy = ops;
+    ops_legacy.push(rejected_legacy.clone());
+
+    let view = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        space,
+        &ops_causal,
+        &FakeVerifier,
+        &empty_open,
+    );
+    let legacy_view = fold_space_with_membership(
+        &log.state(),
+        &log.ops,
+        space,
+        &ops_legacy,
+        &FakeVerifier,
+        &empty_open,
+    );
+    assert!(view.details.contains_key(&ok.hash()));
+    assert_eq!(
+        view.rejected.get(&rejected_causal.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+    assert_eq!(
+        legacy_view.rejected.get(&rejected_legacy.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+
+    // Strict sealed mode rejects plaintext content ops and validates detached payload hashes.
+    let detached_hash = ContentHash::of(b"encrypted-blob");
+    let detached = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: space.lane(&log.group),
+        author: device(1),
+        seq: 1,
+        prev: None,
+        deps: Vec::new(),
+        at: Timestamp(3_200),
+        membership_heads: log.state().heads,
+        payload_hash: Some(detached_hash),
+        body: KnowledgeBody::Detached {
+            key: OpHash([9; 32]),
+            payload_hash: detached_hash,
+            size: 14,
+        },
+    });
+    let opened = BTreeMap::from([(
+        detached.hash(),
+        share_body("Opened detached legal note", Vec::new()),
+    )]);
+    let sealed_view = fold_space_sealed(
+        &log.state(),
+        &log.ops,
+        space,
+        [&ok, &detached],
+        &FakeVerifier,
+        &opened,
+    );
+    assert_eq!(
+        sealed_view.rejected.get(&ok.hash()),
+        Some(&KnowledgeRejection::NotAllowed)
+    );
+    assert!(sealed_view.details.contains_key(&detached.hash()));
+
+    let bad_detached = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: space.lane(&log.group),
+        author: device(1),
+        seq: 2,
+        prev: Some(detached.hash()),
+        deps: Vec::new(),
+        at: Timestamp(3_210),
+        membership_heads: log.state().heads,
+        payload_hash: Some(ContentHash::of(b"other")),
+        body: KnowledgeBody::Detached {
+            key: OpHash([9; 32]),
+            payload_hash: detached_hash,
+            size: 14,
+        },
+    });
+    let bad_view = fold_space_sealed(
+        &log.state(),
+        &log.ops,
+        space,
+        [&detached, &bad_detached],
+        &FakeVerifier,
+        &opened,
+    );
+    assert_eq!(
+        bad_view.rejected.get(&bad_detached.hash()),
+        Some(&KnowledgeRejection::InvalidDetail)
+    );
+}
+
+#[test]
+fn corroborate_withdraw_and_redact_require_causal_deps_and_settlement_handles_withdrawals() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    let base_note = shared.share(device(1), 3_000, "Call-out fee is 60", Vec::new());
+
+    // Without deps naming base_note, Corroborate/Withdraw/Redact are rejected.
+    let no_deps_corrob = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: shared.lane,
+        author: device(2),
+        seq: 1,
+        prev: None,
+        deps: Vec::new(),
+        at: Timestamp(3_010),
+        membership_heads: Vec::new(),
+        payload_hash: None,
+        body: KnowledgeBody::Corroborate { detail: base_note },
+    });
+    let no_deps_withdraw = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: shared.lane,
+        author: device(1),
+        seq: 2,
+        prev: Some(base_note),
+        deps: Vec::new(),
+        at: Timestamp(3_011),
+        membership_heads: Vec::new(),
+        payload_hash: None,
+        body: KnowledgeBody::Withdraw { detail: base_note },
+    });
+    // Wait: device(1)'s prev IS base_note so it sees base_note; use device(3) with no deps!
+    let d3_no_deps_withdraw = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: shared.lane,
+        author: device(3),
+        seq: 1,
+        prev: None,
+        deps: Vec::new(),
+        at: Timestamp(3_012),
+        membership_heads: Vec::new(),
+        payload_hash: None,
+        body: KnowledgeBody::Withdraw { detail: base_note },
+    });
+    let check_view = fold_knowledge(
+        &shared.roster,
+        shared.lane,
+        &[
+            shared.ops[0].clone(),
+            no_deps_corrob.clone(),
+            d3_no_deps_withdraw.clone(),
+        ],
+        &FakeVerifier,
+    );
+    assert_eq!(
+        check_view.rejected.get(&no_deps_corrob.hash()),
+        Some(&KnowledgeRejection::UnknownDetail)
+    );
+    assert_eq!(
+        check_view.rejected.get(&d3_no_deps_withdraw.hash()),
+        Some(&KnowledgeRejection::UnknownDetail)
+    );
+    drop(no_deps_withdraw);
+
+    // Concurrent corrections b and c create a dispute; withdrawing b clears Disputed on c.
+    let v0 = shared.view();
+    let b = sign_knowledge(
+        v0.draft(
+            device(2),
+            Timestamp(3_100),
+            share_body("Call-out fee is 65", vec![base_note]),
+        )
+        .unwrap(),
+    );
+    let c = sign_knowledge(
+        v0.draft(
+            device(3),
+            Timestamp(3_101),
+            share_body("Call-out fee is 70", vec![base_note]),
+        )
+        .unwrap(),
+    );
+    shared.ops.extend([b.clone(), c.clone()]);
+    assert_eq!(shared.view().disputes.len(), 1);
+    shared.push(
+        device(2),
+        3_150,
+        KnowledgeBody::Withdraw { detail: b.hash() },
+    );
+    let cleared = shared.view();
+    assert_eq!(cleared.disputes.len(), 0);
+    assert_eq!(cleared.details[&b.hash()].status, DetailStatus::Withdrawn);
+    assert_eq!(cleared.details[&c.hash()].status, DetailStatus::Current);
+
+    // Replacing a withdrawn item marks the old item Replaced.
+    let replacement = shared.share(device(1), 3_200, "Call-out fee is 75", vec![b.hash()]);
+    let replaced_view = shared.view();
+    assert_eq!(
+        replaced_view.details[&b.hash()].status,
+        DetailStatus::Replaced {
+            by: vec![replacement]
+        }
+    );
+}
+
+#[test]
+fn files_templates_live_projects_counts_scored_search_and_redaction() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+
+    // Invalid file manifests are rejected.
+    let bad_names = ["", "../etc/passwd", "a/b.txt", "a\\b.txt"];
+    for name in bad_names {
+        let m = SharedFileManifest {
+            file_name: name.into(),
+            mime_type: "text/plain".into(),
+            total_bytes: 10,
+            root_hash: ContentHash::of(b"x"),
+            chunks: vec![ContentHash::of(b"x")],
+            preview_blob: None,
+        };
+        assert!(check_file_manifest(&m, "").is_err(), "{name:?}");
+    }
+    let too_big = SharedFileManifest {
+        file_name: "big.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        total_bytes: MAX_SHARED_FILE_BYTES + 1,
+        root_hash: ContentHash::of(b"x"),
+        chunks: Vec::new(),
+        preview_blob: None,
+    };
+    assert!(check_file_manifest(&too_big, "").is_err());
+    let wrong_chunks = SharedFileManifest {
+        file_name: "ok.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        total_bytes: FILE_CHUNK_BYTES as u64 + 1,
+        root_hash: ContentHash::of(b"x"),
+        chunks: vec![ContentHash::of(b"only-one")],
+        preview_blob: None,
+    };
+    assert!(check_file_manifest(&wrong_chunks, "").is_err());
+
+    let manifest = SharedFileManifest {
+        file_name: "receipt.pdf".into(),
+        mime_type: "application/pdf".into(),
+        total_bytes: 512,
+        root_hash: ContentHash::of(b"pdf"),
+        chunks: vec![ContentHash::of(b"chunk0")],
+        preview_blob: Some(ContentHash::of(b"thumb")),
+    };
+    let file_op = shared.push(
+        device(1),
+        3_000,
+        KnowledgeBody::ShareFile {
+            manifest,
+            caption: "Boiler invoice".into(),
+            replaces: Vec::new(),
+            origin: String::new(),
+        },
+    );
+    shared.push(
+        device(2),
+        3_010,
+        KnowledgeBody::ShareTemplate {
+            template: Template::Schedule {
+                name: "Bin night".into(),
+                cadence: "every Monday".into(),
+                prompt: "Put the bins out".into(),
+            },
+            replaces: Vec::new(),
+        },
+    );
+    shared.push(
+        device(2),
+        3_020,
+        artifact_body("Boiler guide", "How to bleed the radiators.", Vec::new()),
+    );
+    shared.push(
+        device(1),
+        3_030,
+        KnowledgeBody::ProjectOp {
+            project_uid: "proj-1".into(),
+            change: ProjectSyncBody::CreateOrUpdateMeta {
+                project_uid: "proj-1".into(),
+                name: "Kitchen".into(),
+                about: "Refit plan".into(),
+            },
+        },
+    );
+    let view = shared.view();
+    assert_eq!(view.shared_counts(), (0, 4));
+    assert_eq!(
+        view.shared_item_counts(),
+        SharedCounts {
+            details: 0,
+            artifacts: 1,
+            templates: 1,
+            files: 1,
+            live_projects: 1,
+        }
+    );
+    let scored = view.search_artifacts_scored("boiler radiator", 5);
+    assert_eq!(scored.len(), 1);
+    assert!(scored[0].score > 0.0);
+    // Repeated lookup uses cached index and matches exactly.
+    assert_eq!(view.search_artifacts_scored("boiler radiator", 5), scored);
+
+    // Redacting a file clears file_name, mime_type, preview_blob and caption.
+    shared.push(
+        device(1),
+        3_100,
+        KnowledgeBody::Redact {
+            detail: file_op.hash(),
+        },
+    );
+    let after = shared.view();
+    let redacted = &after.files[&file_op.hash()];
+    assert_eq!(redacted.status, DetailStatus::Redacted);
+    assert_eq!(redacted.manifest.file_name, "");
+    assert_eq!(redacted.manifest.mime_type, "");
+    assert_eq!(redacted.manifest.preview_blob, None);
+    assert_eq!(redacted.caption, "");
+}
+
+#[test]
+fn live_project_sync_converges_under_any_delivery_order() {
+    let log = family_of_three();
+    let mut shared = Shared::new(&log);
+    let meta = shared.push(
+        device(1),
+        3_000,
+        KnowledgeBody::ProjectOp {
+            project_uid: "p1".into(),
+            change: ProjectSyncBody::CreateOrUpdateMeta {
+                project_uid: "p1".into(),
+                name: "Garden".into(),
+                about: "Spring planting".into(),
+            },
+        },
+    );
+    let v0 = shared.view();
+    let card_a = sign_knowledge(
+        v0.draft(
+            device(2),
+            Timestamp(3_100),
+            KnowledgeBody::ProjectOp {
+                project_uid: "p1".into(),
+                change: ProjectSyncBody::UpsertBoardCard {
+                    project_uid: "p1".into(),
+                    card_uid: "c1".into(),
+                    title: "Buy compost".into(),
+                    details: "2 bags".into(),
+                    column: crate::projects::BoardColumn::ToDo,
+                    archived: false,
+                },
+            },
+        )
+        .unwrap(),
+    );
+    let card_b = sign_knowledge(
+        v0.draft(
+            device(3),
+            Timestamp(3_200),
+            KnowledgeBody::ProjectOp {
+                project_uid: "p1".into(),
+                change: ProjectSyncBody::UpsertBoardCard {
+                    project_uid: "p1".into(),
+                    card_uid: "c1".into(),
+                    title: "Buy compost (organic)".into(),
+                    details: "3 bags".into(),
+                    column: crate::projects::BoardColumn::InProgress,
+                    archived: false,
+                },
+            },
+        )
+        .unwrap(),
+    );
+    let remove_c2 = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: shared.lane,
+        author: device(2),
+        seq: 2,
+        prev: Some(card_a.hash()),
+        deps: Vec::new(),
+        at: Timestamp(3_300),
+        membership_heads: Vec::new(),
+        payload_hash: None,
+        body: KnowledgeBody::ProjectOp {
+            project_uid: "p1".into(),
+            change: ProjectSyncBody::RemoveItem {
+                project_uid: "p1".into(),
+                item_uid: "c2".into(),
+            },
+        },
+    });
+    let old_c2 = sign_knowledge(UnsignedKnowledge {
+        group: log.group,
+        lane: shared.lane,
+        author: device(3),
+        seq: 2,
+        prev: Some(card_b.hash()),
+        deps: Vec::new(),
+        at: Timestamp(3_250),
+        membership_heads: Vec::new(),
+        payload_hash: None,
+        body: KnowledgeBody::ProjectOp {
+            project_uid: "p1".into(),
+            change: ProjectSyncBody::UpsertBoardCard {
+                project_uid: "p1".into(),
+                card_uid: "c2".into(),
+                title: "Old card".into(),
+                details: String::new(),
+                column: crate::projects::BoardColumn::ToDo,
+                archived: false,
+            },
+        },
+    });
+    let all = vec![meta, card_a, card_b, remove_c2, old_c2];
+    let baseline = fold_knowledge(&shared.roster, shared.lane, &all, &FakeVerifier);
+    let proj = &baseline.live_projects["p1"];
+    assert_eq!(proj.cards["c1"].title, "Buy compost (organic)");
+    assert!(!proj.cards.contains_key("c2"));
+
+    for seed in 0..20 {
+        let perm = shuffled_knowledge(&all, seed);
+        let folded = fold_knowledge(&shared.roster, shared.lane, &perm, &FakeVerifier);
+        assert_eq!(folded.live_projects, baseline.live_projects, "seed {seed}");
+    }
+}
+
+#[test]
+fn contributor_sync_check_forces_catch_up_and_same_person_devices_sync() {
+    let mut log = Log::family();
+    log.add(2, Role::Contributor, 2_000);
+    log.push(
+        device(1),
+        2_100,
+        MembershipBody::AddDevice {
+            person: person(2),
+            device: device(22),
+            name: "Contributor tablet".into(),
+            invite: None,
+        },
+    );
+    let roster = log.state();
+    let mut shared = Shared::new(&log);
+    shared.share(device(2), 3_000, "Bought milk", Vec::new());
+
+    let contrib_all = knowledge_digests(&shared.ops);
+    let contrib_authored = authored_lane_digests(&roster, &person(2), &shared.ops);
+    let empty = BTreeMap::new();
+
+    // Two devices of the same contributor always sync their own person's lane.
+    assert!(Space::Group.syncs_between(&roster, &device(2), &device(22)));
+    assert!(!same_knowledge(
+        &roster,
+        (&device(2), &contrib_all),
+        (&device(22), &empty)
+    ));
+    assert!(same_knowledge(
+        &roster,
+        (&device(2), &contrib_all),
+        (&device(22), &contrib_all)
+    ));
+
+    // Contributor vs reader: never falsely reports same when reader lacks notes.
+    assert!(!same_knowledge(
+        &roster,
+        (&device(2), &contrib_all),
+        (&device(1), &empty)
+    ));
+    assert!(!same_knowledge_checked(
+        &roster,
+        (&device(2), &contrib_all, &contrib_authored),
+        (&device(1), &empty, &empty)
+    ));
+    // Once reader confirms matching authored digest, SyncCheck reports same == true.
+    assert!(same_knowledge_checked(
+        &roster,
+        (&device(2), &contrib_all, &contrib_authored),
+        (&device(1), &contrib_all, &contrib_authored)
+    ));
+}
+
+#[test]
+fn gossip_v3_wire_cpace_audit_origin_sharing_and_tabs_work_cleanly() {
+    let log = family_of_three();
+    let group = log.group;
+    assert_eq!(PEER_ALPN_V3, b"sovra/group/3");
+
+    let gossip = GroupGossip::Heads {
+        group,
+        lane: Space::Group.lane(&group),
+        count: 5,
+        head: Some(OpHash([0xaa; 32])),
+        sender: device(1),
+        at: Timestamp(4_000),
+        sig: fake_signature(&device(1), &{
+            let tmp = GroupGossip::Heads {
+                group,
+                lane: Space::Group.lane(&group),
+                count: 5,
+                head: Some(OpHash([0xaa; 32])),
+                sender: device(1),
+                at: Timestamp(4_000),
+                sig: Signature([0; 64]),
+            };
+            tmp.signing_bytes()
+        }),
+    };
+    assert!(gossip.verify(&FakeVerifier));
+    assert_eq!(GroupGossip::from_bytes(&gossip.to_bytes()), Some(gossip));
+
+    let transcript = cpace_transcript(Some(&group), 7, &device(1), &device(2), b"s", b"c");
+    let key = [0x42; 32];
+    let mac = cpace_confirm_mac(&key, "server", &transcript);
+    assert!(verify_cpace_confirm(&key, "server", &transcript, &mac));
+    assert!(!verify_cpace_confirm(&key, "client", &transcript, &mac));
+    assert_ne!(cpace_sas_bytes(&key, &transcript), mac);
+
+    let chunk_req = PeerRequest::GetBlobChunk {
+        group,
+        hash: ContentHash::of(b"blob"),
+        chunk_index: Some(0),
+    };
+    assert_eq!(
+        admits_request(Some(&log.state()), &device(2), &chunk_req),
+        Ok(())
+    );
+    let pake_req = PeerRequest::PakeStart {
+        group: Some(group),
+        hint: 3,
+        peer_share: Bytes::from(&[1, 2, 3][..]),
+        person: person(9),
+        computer_name: "Phone".into(),
+        from: PeerAddress {
+            device: device(9),
+            relay: None,
+            addrs: Vec::new(),
+        },
+    };
+    assert_eq!(
+        admits_request(Some(&log.state()), &device(9), &pake_req),
+        Ok(())
+    );
+
+    assert_ne!(
+        crate::swarm::audit::origin_for_group(&GroupId([1; 32]), &device(1)),
+        crate::swarm::audit::origin_for_group(&GroupId([2; 32]), &device(1))
+    );
+
+    assert_eq!(GroupPage::Notes.tab(), GroupTab::Shared);
+    assert_eq!(GroupPage::Helpers.tab(), GroupTab::Shared);
+    assert_eq!(GroupPage::People.tab(), GroupTab::People);
+    assert_eq!(GroupPage::Invite.tab(), GroupTab::People);
+    assert_eq!(GroupPage::Departments.tab(), GroupTab::People);
+    assert_eq!(GroupPage::Ask.tab(), GroupTab::AiSettings);
+    assert_eq!(GroupPage::BorrowAi.tab(), GroupTab::AiSettings);
+    assert_eq!(GroupPage::History.tab(), GroupTab::AiSettings);
+
+    // Multi-device same-person project ownership & department publication.
+    let mut dept_log = family_of_three();
+    dept_log.push(
+        device(1),
+        2_500,
+        MembershipBody::AddDevice {
+            person: person(1),
+            device: device(11),
+            name: "Mum desktop".into(),
+            invite: None,
+        },
+    );
+    let slug = crate::swarm::department::DepartmentId::new("home").unwrap();
+    let dept_id = department_ref(&dept_log.group, &slug);
+    let dept_space = Space::Department { id: dept_id };
+    dept_log.push(
+        device(1),
+        2_600,
+        MembershipBody::SetDepartment {
+            slug,
+            name: "Home".into(),
+            members: BTreeSet::from([person(1), person(2)]),
+        },
+    );
+    let roster = dept_log.state();
+    let audience = crate::projects::ProjectAudience::of(&roster, &device(11)).unwrap();
+    let shared_doc = SharedArtifact {
+        id: OpHash([0x55; 32]),
+        title: "Kitchen".into(),
+        kind: crate::artifacts::ArtifactKind::Document,
+        language: crate::projects::SHARED_PROJECT.into(),
+        content: std::sync::Arc::from("# Kitchen"),
+        author: device(1),
+        person: Some(person(1)),
+        shared_by: "Mum".into(),
+        computer: "Mum laptop".into(),
+        shared_at: Timestamp(3_000),
+        replaces: Vec::new(),
+        status: DetailStatus::Current,
+        from_former_member: false,
+        origin: "kitchen".into(),
+        space: Space::Group,
+    };
+    let pub_dept = crate::projects::ProjectPublication {
+        audience,
+        id: "kitchen".into(),
+        title: "Kitchen".into(),
+        text: Some("# Kitchen".into()),
+        previous: None,
+        space: dept_space,
+    };
+    assert!(
+        pub_dept
+            .validate(&roster, &device(11), std::iter::once(&shared_doc))
+            .is_ok()
+    );
+    assert!(
+        crate::projects::my_shared_in_space(
+            "kitchen",
+            &device(11),
+            person(1),
+            Space::Group,
+            std::slice::from_ref(&shared_doc),
+        )
+        .is_some()
+    );
+    assert_eq!(
+        crate::projects::offered_projects_for_person(
+            &crate::projects::ProjectBook::default(),
+            &device(11),
+            person(1),
+            &[shared_doc],
+        ),
+        Vec::new()
+    );
 }

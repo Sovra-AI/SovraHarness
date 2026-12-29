@@ -34,6 +34,7 @@ pub use presence::{
 mod private_storage;
 mod project_prep;
 mod projects;
+mod projects_sync;
 mod records;
 mod remote_control;
 mod remote_reference;
@@ -41,8 +42,10 @@ pub use development::{DevelopmentConfig, run_development_mcp};
 pub use remote_control::{RemoteConfig, RemoteEndpointFactory, RemoteEndpointFuture};
 pub use remote_reference::{RemoteReferenceClient, run_remote_reference};
 mod bug_reports;
+mod chat_media;
 mod file_index;
 mod files;
+mod media_playback;
 pub use bug_reports::BugReportStorage;
 mod github;
 mod google;
@@ -52,6 +55,7 @@ mod knowledge_analysis;
 mod local_endpoint;
 mod local_host;
 mod local_models;
+mod map_tiles;
 mod mcp;
 mod memory_capture;
 mod memory_review;
@@ -91,12 +95,16 @@ pub use workflow_runs::{
     workflow_store_handoff,
 };
 pub mod workflows;
+mod vault;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;
 pub use schedules::{JsonScheduleStore, MemoryScheduleStore};
 pub use storage::StorageConfig;
 pub use training::TrainingConfig;
+pub use vault::{
+    SwitchableMemoryStore, VaultConfig, VaultFlushOp, VaultMemoryOp, VaultMigrateAdaptersOp,
+};
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -465,6 +473,7 @@ pub fn start_with_auth(
         agent_config,
         RuntimeServices {
             voice: None,
+            playback: None,
             code: None,
             training: None,
             memory_extraction_slots: 0,
@@ -496,11 +505,13 @@ pub fn start_with_auth(
             schedule_search: None,
             notifications: None,
             screen_packages: None,
+            map_tiles_dir: None,
             recording_selector: None,
             projects: None,
             updates: None,
             presence: None,
             workflows: None,
+            vault: None,
         },
     )
 }
@@ -511,6 +522,8 @@ pub struct RuntimeServices {
     /// Fixed bundled executable selected by the composition root, never a workspace.
     pub auth_plugin: Option<std::path::PathBuf>,
     pub voice: Option<VoiceConfig>,
+    /// Local streaming WAV playback device for inline chat audio cards.
+    pub playback: Option<Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
     pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
     /// Background extraction slots, 1–16; zero selects the default of four.
@@ -564,6 +577,8 @@ pub struct RuntimeServices {
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
     pub screen_packages: Option<std::path::PathBuf>,
+    /// Disk cache for OpenStreetMap tiles shown in chat place maps.
+    pub map_tiles_dir: Option<std::path::PathBuf>,
     /// Local X11 display or explicitly selected macOS output monitor.
     pub recording_selector: Option<String>,
     /// Private folder for the files and notes people put in their projects.
@@ -577,6 +592,9 @@ pub struct RuntimeServices {
     /// Where workflow runs are kept and what carries their actions out. `None`
     /// leaves workflows to be built and kept, and never run.
     pub workflows: Option<WorkflowServices>,
+    /// Opt-in local data encryption (`vault.json`, cipher, memory/adapter migration hooks).
+    /// `None` keeps local encryption off for tests and minimal runtimes.
+    pub vault: Option<VaultConfig>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -671,6 +689,7 @@ async fn serve(
     let RuntimeServices {
         auth_plugin,
         voice,
+        playback,
         code,
         training,
         memory: memory_factory,
@@ -701,12 +720,44 @@ async fn serve(
         schedule_search: schedule_search_override,
         notifications: notifications_directory,
         screen_packages,
+        map_tiles_dir,
         recording_selector,
         projects: projects_directory,
         updates: updates_config,
         presence,
         workflows: workflow_services,
+        vault: vault_config,
     } = services;
+    let vault_cipher = vault_config
+        .as_ref()
+        .map_or_else(sovra_core::SharedVaultCipher::plaintext, |cfg| {
+            cfg.cipher.clone()
+        });
+    let access_gate = vault::WorkspaceAccessGate::new();
+    let runtime_file_targets = vault_config
+        .as_ref()
+        .map(|cfg| {
+            vault::RuntimeFileTargets::collect(
+                &cfg.data_dir,
+                code.as_ref().map(|c| c.directory.as_path()),
+                notifications_directory.as_deref(),
+                mcp_catalogue.as_deref(),
+                storage.as_ref().map(|s| s.directory.as_path()),
+                terminal.as_ref().map(|t| t.settings_path.as_path()),
+                remote_control.as_ref().map(|r| r.directory.as_path()),
+            )
+        })
+        .unwrap_or_default();
+    let mut vault_startup = vault::VaultRuntime::initialize(
+        vault_config,
+        memory_factory,
+        runtime_file_targets,
+        &access_gate,
+    )
+    .await;
+    let memory = vault_startup.memory.clone();
+    let started_locked = vault_startup.started_locked;
+    let initial_vault_status = vault_startup.initial_status.take();
     // First, so another copy is answered while the saved work is still opening, and
     // last in front of the window, so it counts what every service reports.
     let (presence, ui_events) = match (presence, completion) {
@@ -752,15 +803,17 @@ async fn serve(
     let events = connections.route_events(ui_events, &handle);
     let connector_hub = remote_control::connectors::ConnectorHub::new();
     let events = connector_hub.observe_events(events, &handle);
-    let mut auth = auth::AuthRuntime::start(
+    let mut auth = auth::AuthRuntime::start_with_gate(
         signin,
         google.clone(),
         models.as_ref().map(|config| config.repository.clone()),
         events.clone(),
         &handle,
+        Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
-    let google = google::GoogleRuntime::start(google, events.clone(), &handle);
+    let google =
+        google::GoogleRuntime::start(google, events.clone(), Some(auth.reloader()), &handle);
     // The plugin reader uses the same connection for private plugin repositories.
     let mut phone_install = phone_install::PhoneInstaller::new(
         github.clone(),
@@ -771,11 +824,23 @@ async fn serve(
     let github = github::GitHubRuntime::start(github, bug_reports, events.clone(), &handle);
     let microsoft =
         microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
-    let storage = storage::StorageRuntime::start(storage, files.clone(), events.clone(), &handle);
+    let storage = storage::StorageRuntime::start_with_vault(
+        storage,
+        files.clone(),
+        events.clone(),
+        &handle,
+        vault_cipher.clone(),
+    );
     let groups = groups::GroupRuntime::start(group_services, events.clone(), &handle);
     let training =
         training::TrainingRuntime::start(training, events.clone(), groups.training(), &handle);
-    let terminal = terminal::TerminalRuntime::start(terminal, events.clone(), &handle).await;
+    let terminal = terminal::TerminalRuntime::start_with_vault(
+        terminal,
+        events.clone(),
+        &handle,
+        vault_cipher.clone(),
+    )
+    .await;
     let chrome_bridge = chrome::start(&handle);
     let mut file_index = file_index::IndexRuntime::start(
         index.clone(),
@@ -827,16 +892,16 @@ async fn serve(
             memory_control.clone(),
         )
     });
-    let mut mcp = mcp::McpRuntime::start(
+    let mut mcp = mcp::McpRuntime::start_with_vault(
         mcp_repository,
         mcp_catalogue,
         mcp_sample_program,
         terminal.environment(),
         events.clone(),
         &handle,
+        vault_cipher.clone(),
     );
     mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
-    let memory = open_memory(memory_factory).await;
     // First after the store opens: it closes the gate until projects are read.
     let mut projects = projects::ProjectsRuntime::start(
         memory_control.projects().clone(),
@@ -901,11 +966,12 @@ async fn serve(
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
-    let (notifications, events) = notifications::NotificationsRuntime::start(
+    let (notifications, events) = notifications::NotificationsRuntime::start_with_vault(
         notifications_directory,
         events,
         &handle,
         memory_control.projects().clone(),
+        vault_cipher.clone(),
     );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
@@ -929,6 +995,7 @@ async fn serve(
         screen_packages,
     );
     screens.tidy(&handle);
+    let map_tiles = map_tiles::MapTileService::new(map_tiles_dir, events.clone());
     let home_folder = code.as_ref().and_then(|config| config.home.clone());
     let mut project_prep = project_prep::Worker::new(
         home_folder.clone(),
@@ -958,6 +1025,7 @@ async fn serve(
                 )
             }),
             show_unfinished: presence.is_some(),
+            vault: vault_cipher.clone(),
         },
         events.clone(),
         &handle,
@@ -1029,8 +1097,17 @@ async fn serve(
         %version,
         adk_configured = harness.is_some(),
         memory_configured = memory.is_some(),
+        vault_locked = started_locked,
         "runtime started"
     );
+    if let Some(status) = initial_vault_status
+        && events
+            .send(Event::Vault(sovra_core::VaultEvent::Status(status)))
+            .await
+            .is_err()
+    {
+        return;
+    }
     if events
         .send(Event::Ready {
             version: version.clone(),
@@ -1045,6 +1122,18 @@ async fn serve(
     mcp.begin();
     let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
+    let mut media_playback =
+        media_playback::MediaPlaybackRuntime::new(playback.clone(), events.clone());
+    let live_attachments = chat_media::LiveChatAttachments::default();
+    let chat_media_provider: Arc<dyn sovra_core::chat_media::ChatMediaProvider> =
+        Arc::new(chat_media::RuntimeChatMediaProvider {
+            meetings: Some(projects.meetings()),
+            artifacts: Some(artifact_library.clone()),
+            memory: memory.clone(),
+            files: files.clone(),
+            live_attachments: live_attachments.clone(),
+            playback: playback.clone(),
+        });
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),
@@ -1115,7 +1204,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
-    if memory.is_some() {
+    if memory.is_some() && !started_locked {
         chat_history.load();
     }
     let development = development
@@ -1204,6 +1293,7 @@ async fn serve(
         remote_control::RemoteData {
             meetings: Some(projects.meetings()),
             groups: Some(groups.summary.clone()),
+            groups_runtime: Some(groups.clone()),
             artifacts: Some(artifact_library.clone()),
             files: files.clone(),
             memory: memory.clone(),
@@ -1219,10 +1309,45 @@ async fn serve(
             messaging: Some(connections.clone()),
             connectors: Some(connector_hub.clone()),
             workflows: Some(phone_workflows.clone()),
+            vault: vault_cipher,
+            workspace_locked_or_signed_out: access_gate.flag(),
+            live_attachments: live_attachments.clone(),
+            playback: playback.clone(),
         },
     );
+    let mut vault_runtime = {
+        let auth_reload = auth.reloader();
+        let chat_reload = chat_history.loader();
+        let control_unlock = memory_control.clone();
+        let remote_lock = remote_control.clone_lock_notifier();
+        let control_lock = memory_control.clone();
+        vault::VaultRuntime::start(
+            vault_startup,
+            vault::VaultHooks {
+                on_unlock: Arc::new(move || {
+                    control_unlock.invalidate_recall();
+                    auth_reload();
+                    chat_reload();
+                }),
+                on_lock: Arc::new(move || {
+                    control_lock.invalidate_recall();
+                    remote_lock();
+                }),
+                gate: access_gate,
+            },
+            events.clone(),
+            &handle,
+        )
+    };
     while let Ok(command) = commands.recv().await {
         tracing::debug!("command received");
+        if !matches!(
+            &command,
+            Command::Ping
+                | Command::Vault(sovra_core::VaultCommand::Load | sovra_core::VaultCommand::Lock)
+        ) {
+            vault_runtime.note_activity();
+        }
         // Protect setup and capture too: immediately dispatched extraction must
         // not race ahead of the foreground guard owned by the spawned turn.
         let _interactive_dispatch = matches!(
@@ -1348,6 +1473,7 @@ async fn serve(
             Command::Code(command) => code.send(command),
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
+            Command::Vault(command) => vault_runtime.send(command),
             Command::Decisions(command) => auth.decisions(command),
             Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
@@ -1368,7 +1494,89 @@ async fn serve(
                 }
                 skills.send_plugin(command);
             }
-            Command::Voice(command) => voice.send(command),
+            Command::Voice(command) => {
+                if matches!(command, sovra_core::voice::VoiceCommand::Speak { .. }) {
+                    media_playback.stop().await;
+                }
+                voice.send(command);
+            }
+            Command::MediaPlayback(command) => {
+                let meetings = projects.meetings();
+                let started = media_playback
+                    .handle(
+                        command,
+                        &handle,
+                        Some(&meetings),
+                        memory.as_ref(),
+                        files.as_ref(),
+                    )
+                    .await;
+                if started {
+                    voice.stop_speaking();
+                }
+            }
+            Command::LoadMediaPreview { request_id, source } => {
+                let meetings = projects.meetings();
+                let artifacts = artifact_library.clone();
+                let memory_opt = memory.clone();
+                let files_opt = files.clone();
+                let live_opt = live_attachments.clone();
+                let playback_opt = media_playback.device();
+                let events_out = events.clone();
+                handle.spawn(async move {
+                    let result = media_playback::load_media_preview(
+                        source,
+                        Some(&meetings),
+                        Some(&artifacts),
+                        memory_opt.as_ref(),
+                        files_opt.as_ref(),
+                        Some(&live_opt),
+                        playback_opt.as_ref(),
+                    )
+                    .await;
+                    let _ = events_out
+                        .send(Event::MediaPreviewLoaded { request_id, result })
+                        .await;
+                });
+            }
+            Command::PresentInChat { session_id, item } => {
+                let meetings = projects.meetings();
+                let artifacts = artifact_library.clone();
+                let memory_opt = memory.clone();
+                let live_opt = live_attachments.clone();
+                let playback_opt = media_playback.device();
+                let events_out = events.clone();
+                handle.spawn(async move {
+                    match chat_media::validate_present_in_chat(
+                        &session_id,
+                        &item,
+                        Some(&meetings),
+                        Some(&artifacts),
+                        memory_opt.as_ref(),
+                        Some(&live_opt),
+                        playback_opt.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(validated) => {
+                            let _ = events_out
+                                .send(Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(validated),
+                                })
+                                .await;
+                        }
+                        Err(message) => {
+                            let _ = events_out
+                                .send(Event::AgentError {
+                                    session_id,
+                                    message,
+                                })
+                                .await;
+                        }
+                    }
+                });
+            }
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
             Command::PhoneInstall(command) => phone_install.handle(command).await,
@@ -1382,12 +1590,165 @@ async fn serve(
             }
             Command::Workflow(command) => workflow_runs.send(command),
             Command::FollowWorkflowRuns { runs } => workflow_runs.follow(runs),
-            Command::Group(command) => {
-                if let Err(reply) = groups.send(command) {
-                    let _ = events.send(Event::Group(reply)).await;
+            Command::Group(command) => match command {
+                sovra_core::group::GroupCommand::ShareProjectLive {
+                    project_id,
+                    name,
+                    about,
+                    space,
+                    request_id,
+                } => {
+                    let project = projects.project(&project_id).await;
+                    let ops = match project {
+                        Some(mut project) => {
+                            if !name.trim().is_empty() {
+                                project.name = name;
+                            }
+                            if !about.is_empty() {
+                                project.about = about;
+                            }
+                            projects_sync::project_sync_ops_from_local(
+                                &project,
+                                &project_id,
+                                &[],
+                                &[],
+                            )
+                        }
+                        None => vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                            project_uid: project_id,
+                            name,
+                            about,
+                        }],
+                    };
+                    if let Err(problem) = groups
+                        .publish_live_project(None, space, ops, request_id)
+                        .await
+                        && let Some(request_id) = request_id
+                    {
+                        let _ = events
+                            .send(Event::Group(Box::new(
+                                sovra_core::group::GroupEvent::ShareFailed {
+                                    request_id,
+                                    group: None,
+                                    problem,
+                                },
+                            )))
+                            .await;
+                    }
+                }
+                sovra_core::group::GroupCommand::JoinLiveProject { group, project_uid } => {
+                    match groups.live_project(group, &project_uid).await {
+                        Some((live, _)) => {
+                            if let Err(message) = projects.join_live(group, &live).await {
+                                let _ = events
+                                    .send(Event::Group(Box::new(
+                                        sovra_core::group::GroupEvent::Problem(
+                                            sovra_core::group::GroupProblem::Other(message),
+                                        ),
+                                    )))
+                                    .await;
+                            }
+                        }
+                        None => {
+                            let _ = events
+                                .send(Event::Group(Box::new(
+                                    sovra_core::group::GroupEvent::Problem(
+                                        sovra_core::group::GroupProblem::Other(
+                                            "That live project isn't synced yet.".into(),
+                                        ),
+                                    ),
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                sovra_core::group::GroupCommand::In { group, command }
+                    if matches!(
+                        *command,
+                        sovra_core::group::GroupCommand::ShareProjectLive { .. }
+                    ) =>
+                {
+                    if let sovra_core::group::GroupCommand::ShareProjectLive {
+                        project_id,
+                        name,
+                        about,
+                        space,
+                        request_id,
+                    } = *command
+                    {
+                        let project = projects.project(&project_id).await;
+                        let ops = match project {
+                            Some(mut project) => {
+                                if !name.trim().is_empty() {
+                                    project.name = name;
+                                }
+                                if !about.is_empty() {
+                                    project.about = about;
+                                }
+                                projects_sync::project_sync_ops_from_local(
+                                    &project,
+                                    &project_id,
+                                    &[],
+                                    &[],
+                                )
+                            }
+                            None => {
+                                vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                                    project_uid: project_id,
+                                    name,
+                                    about,
+                                }]
+                            }
+                        };
+                        if let Err(problem) = groups
+                            .publish_live_project(Some(group), space, ops, request_id)
+                            .await
+                            && let Some(request_id) = request_id
+                        {
+                            let _ = events
+                                .send(Event::Group(Box::new(
+                                    sovra_core::group::GroupEvent::ShareFailed {
+                                        request_id,
+                                        group: Some(group),
+                                        problem,
+                                    },
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                other => {
+                    if let Err(reply) = groups.send(other) {
+                        let _ = events.send(Event::Group(reply)).await;
+                    }
+                }
+            },
+            Command::Projects(command) => {
+                let live_before = match &command {
+                    sovra_core::projects::ProjectCommand::Board { id, .. }
+                    | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
+                    | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
+                        projects.project(id).await.and_then(|p| {
+                            let shared = p.joined.as_ref()?.shared.strip_prefix("live:")?;
+                            let uid = shared.split(':').next()?.to_owned();
+                            Some((p, uid))
+                        })
+                    }
+                    _ => None,
+                };
+                projects.handle(command, &artifact_library).await;
+                if let Some((before, uid)) = live_before
+                    && let Some(after) = projects.project(&before.id).await
+                    && let Some((group_id, space)) = groups.find_live_project_space(&uid).await
+                {
+                    let deltas = projects_sync::diff_local_project(&before, &after, &uid);
+                    if !deltas.is_empty() {
+                        let _ = groups
+                            .publish_live_project(Some(group_id), space, deltas, None)
+                            .await;
+                    }
                 }
             }
-            Command::Projects(command) => projects.handle(command, &artifact_library).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {
@@ -1502,6 +1863,7 @@ async fn serve(
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                 let schedule_tools = schedules.tools_for(&session_id);
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                let base = base.with_chat_media_provider(Arc::clone(&chat_media_provider));
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
                     previous.task.abort();
@@ -1540,6 +1902,7 @@ async fn serve(
             }
             Command::Teams(command) => team.handle(&handle, command),
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
+            Command::FetchMapTiles { tiles } => map_tiles.fetch(&handle, tiles),
             Command::PrepareProject(request) => {
                 let enabled = web_search_enabled
                     && skill_catalog
@@ -1735,6 +2098,7 @@ async fn serve(
             }
             Command::DeleteChatThread { session_id } => {
                 session_files.remove(&session_id);
+                live_attachments.remove_chat(&session_id);
                 // The chat's Raspberry Pi choice goes with it.
                 mcp.forget_session(&session_id);
                 workflow_builders.forget(&session_id);
@@ -1961,8 +2325,16 @@ async fn serve(
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
                     let observer = inputs.clone();
-                    let chrome_bridge = Arc::clone(&chrome_bridge);
+                    let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
+                        Arc::new(chrome::SessionChromeControl::new(
+                            Arc::clone(&chrome_bridge),
+                            session_id.clone(),
+                            events.clone(),
+                            files.clone(),
+                            live_attachments.clone(),
+                        ));
                     let screen_search = web_search_enabled.then(|| search.clone());
+                    let media_provider = Arc::clone(&chat_media_provider);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
                         let base = base
@@ -1978,8 +2350,9 @@ async fn serve(
                             Some(access) => base.with_terminal(access).unwrap_or(base),
                             None => base,
                         };
-                        let base = base.with_chrome(chrome_bridge).unwrap_or(base);
+                        let base = base.with_chrome(chrome_control).unwrap_or(base);
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                        let base = base.with_chat_media_provider(media_provider);
                         base.with_reply_input_observer(observer).unwrap_or(base)
                     })
                 } else {
@@ -2107,6 +2480,7 @@ async fn serve(
         run.task.abort();
     }
     drop(project_prep);
+    media_playback.stop().await;
     voice.stop().await;
     code.stop().await;
     training.stop().await;
@@ -2136,6 +2510,7 @@ async fn serve(
     mcp.stop().await;
     auth.stop().await;
     groups.stop().await;
+    vault_runtime.stop().await;
     if let Some(presence) = presence {
         presence.close().await;
     }
@@ -2339,7 +2714,15 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         let recovery = quiet_deadline::recovery(&events, &session_id);
         let waiting = || asking() || recovery.waiting();
         let harness = match harness.map(|base| base.with_turn_retries(&recovery)).transpose() {
-            Ok(harness) => harness.map(equip),
+            Ok(harness) => harness.map(|base| {
+                // Borrowed group AI turns must never receive owner tools (terminal,
+                // files, connectors, schedules, screens) or personal memory.
+                if base.is_borrowed_group_llm() {
+                    base
+                } else {
+                    equip(base)
+                }
+            }),
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
                 return;
@@ -2482,7 +2865,21 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         }
-        let adk = if web_search_enabled {
+        let borrowed_group_llm = base.is_borrowed_group_llm();
+        let adk = if borrowed_group_llm {
+            match base.without_web_search() {
+                Ok(adk) => adk,
+                Err(error) => {
+                    let _ = events
+                        .send(Event::AgentError {
+                            session_id,
+                            message: error.to_string(),
+                        })
+                        .await;
+                    return;
+                }
+            }
+        } else if web_search_enabled {
             match base.with_web_search(search) {
                 Ok(adk) => adk,
                 Err(error) => {
@@ -2509,7 +2906,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
         };
-        let adk = match if documents_only && let Some(scope)=project.clone(){
+        let adk = match if borrowed_group_llm {
+            // Privacy boundary: borrowed group turns send text-only conversation
+            // turns to the peer computer — never personal memories, about_you,
+            // indexed files, messaging channels, skills, or remote tools.
+            adk.with_local_time(&user_zone(), now())
+        } else if documents_only && let Some(scope)=project.clone(){
             adk.with_linked_documents(scope,indexed_files)
         }else{
         adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_chat_project(project,&prompt)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))

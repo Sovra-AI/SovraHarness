@@ -2,6 +2,7 @@
 //! visible active-key preview, guided Ollama & OpenAI-compatible URL setup, and explained
 //! Agentic AI settings (always-on context, reply style, memory, tools, and guardrails).
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Theme, ThemeMode,
     button::ButtonVariants as _, checkbox::Checkbox, h_flex, input::Input, v_flex,
@@ -194,6 +195,26 @@ impl ModelsView {
             return self.render_remote_page(cx).into_any_element();
         }
         let t = design::tokens(cx);
+        if self.security_open {
+            let page = v_flex()
+                .w_full()
+                .max_w(t.layout.reading_width)
+                .min_w_0()
+                .mx_auto()
+                .flex_shrink_0()
+                .gap(t.space.small)
+                .child(
+                    design::button("settings-security-back", "Back to Settings", cx)
+                        .icon(IconName::ArrowLeft)
+                        .small()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.security_open = false;
+                            cx.notify();
+                        })),
+                )
+                .child(self.security_settings.clone());
+            return settings_page(page.into_any_element(), cx).into_any_element();
+        }
         if self.closing_open {
             let page = v_flex()
                 .w_full()
@@ -266,6 +287,14 @@ impl ModelsView {
                         .aria_label(title)
                     })
                     .child(
+                        design::button("settings-open-security", "Account & security", cx)
+                            .small()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.security_open = true;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         design::button("settings-this-computer", "This computer", cx)
                             .small()
                             .on_click(cx.listener(|view, _, _, cx| {
@@ -321,6 +350,7 @@ impl ModelsView {
                     .child(Self::render_open_connections_section(cx))
                     .child(Self::render_open_groups_section(cx))
                     .child(self.render_development_section(cx))
+                    .child(self.render_security_summary_section(cx))
                     .child(self.render_updates_section(cx))
                     .child(Self::render_closing_section(cx))
                     .child(self.render_always_context_section(cx))
@@ -486,6 +516,60 @@ impl ModelsView {
                 ),
             ),
         )
+    }
+
+    fn render_security_summary_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
+        let encrypted = self.security_settings.read(cx).vault_enabled();
+        let status = if encrypted { "Encryption on" } else { "Off" };
+        let mut actions = h_flex().flex_wrap().gap(t.space.small).child(
+            design::primary_button(
+                "settings-open-security-card",
+                "Manage account & encryption",
+                cx,
+            )
+            .small()
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.security_open = true;
+                cx.notify();
+            })),
+        );
+        if encrypted {
+            actions = actions.child(
+                design::button("settings-summary-lock-btn", "Lock Sovra", cx)
+                    .small()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        crate::security_settings::SecuritySettings::trigger_lock(
+                            &view.security_settings,
+                            cx,
+                        );
+                    })),
+            );
+        }
+        actions = actions.child(
+            design::button("settings-sign-out-btn", "Sign out", cx)
+                .small()
+                .on_click(cx.listener(|view, _, _, cx| {
+                    crate::security_settings::SecuritySettings::trigger_sign_out(
+                        &view.security_settings,
+                        cx,
+                    );
+                })),
+        );
+        settings_section(
+            "settings-account-security-summary",
+            "Account & security",
+            "Manage your account, sign out, or lock your local data on this computer.",
+            cx,
+        )
+        .child(
+            caption(format!("Local data encryption: {status}"), cx)
+                .id("settings-security-summary-status")
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(status),
+        )
+        .child(actions)
     }
 
     fn render_open_connections_section(cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1042,6 +1126,7 @@ impl ModelsView {
         self.filter.scope = sovra_core::models::CatalogScope::Ollama;
         self.download_open = true;
         self.controls_dirty = true;
+        self.ensure_ollama_library(cx);
         self.rebuild_rows();
         cx.notify();
     }

@@ -165,6 +165,8 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         let (window, commands, events) = open_knowledge(cx, width, height, scale);
         cx.update_window(window.into(), |_, window, cx| {
+            knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+            window.click("knowledge-more-toggle", cx);
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
                 knowledge_support::reveal(window, "knowledge-patterns-empty", cx);
@@ -245,6 +247,8 @@ fn knowledge_place_shows_what_happened_apart_from_files_and_facts(cx: &mut TestA
         drop(commands);
         cx.update_window(missed.into(), |_, window, cx| {
             Theme::change(ThemeMode::Light, Some(window), cx);
+            knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+            window.click("knowledge-more-toggle", cx);
             knowledge_support::reveal(window, "knowledge-look-patterns", cx);
             window.click("knowledge-look-patterns", cx);
             knowledge_support::reveal(window, "knowledge-patterns-unavailable", cx);

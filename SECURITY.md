@@ -68,18 +68,84 @@ backport policy.
 
 ## Data and execution boundaries
 
-The OS keychain protects credentials, not the whole workspace. Memory, attached
-files, schedules and group records live in app data; WhatsApp pairing keys live
-in its local session database. Development and installed launches share the
+The OS keychain protects credentials, not the whole workspace. By default,
+memory, attached files, schedules, coding sessions, plugin data and group
+records live in owner-only files under app data; WhatsApp pairing keys live in
+its local session database. Development and installed launches share the
 app-data root, apart from their separate credential stores. See
 [Configuration and local data](docs/configuration.md).
 
-Local account sign-in does not establish per-account data isolation. Terminal
-commands and approved local MCP programs run with the person's OS rights; they
-are not sandboxes. Remote model and tool connections can receive content needed
-for the request. Group Internet reach uses discovery and encrypted relays by
-default. Review the [network inventory](docs/network.md)
-when assessing an offline deployment.
+People can turn on **opt-in local data encryption (`SVE1`)** during first-time
+account setup (by checking **Encrypt Sovra's local data on this computer**) or
+anytime under **Settings → Account & security** (also reachable via
+`/encryption`, `/security`, `/local-encryption`, or clicking the account
+profile in the sidebar). See
+[Login and local encryption](docs/login-and-server-alpha.md#opt-in-local-data-encryption).
+
+- **Cryptography and keys:** Sovra uses envelope encryption with a random
+  256-bit Data Encryption Key (DEK) held in zeroized memory (`zeroize`) and
+  wiped immediately on Lock or quit. Each covered store derives its own
+  domain-separated subkey via BLAKE3 KDF (`sovra-local-v1:<domain>`) and
+  encrypts with AES-256-GCM using 96-bit random nonces (`SVE1` envelopes:
+  single-shot up to 64 KiB and 64 KiB chunked streaming with chunk-index and
+  final-chunk AAD binding). The passphrase Key Encryption Key (KEK) uses
+  Argon2id (`m = 64 MiB`, `t = 3`, `p = 1`, 16-byte random salt) recorded in
+  owner-only `vault.json` (`0600` on Unix / owner-only DACL on Windows). A
+  one-time 160-bit Crockford Base32 recovery key (`XXXX-XXXX-…`, 8 groups of 4
+  characters) wraps an independent copy of the DEK and can be regenerated in
+  Settings, invalidating the previous key.
+- **Unlock modes and locking:** The default unlock mode (**Ask for my
+  passphrase when Sovra opens**) keeps the key absent from disk and only in
+  RAM while unlocked. Optional **Unlock automatically on this computer (OS
+  keychain)** wraps the DEK with a profile-scoped random key in the OS
+  keychain and is unavailable in `SOVRA_DEV=1` debug launches so plaintext
+  `dev-credentials/` is never used for vault keys. Locking (**Lock Sovra now**,
+  sidebar lock button, `/lock`, or optional idle auto-lock at 15 min / 30 min /
+  1 hour) flushes encrypted memory, unmounts the in-memory store, wipes the
+  DEK, clears visible UI workspace state, pauses paired-phone remote control
+  (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+  Startup does not load workspace data or allow paired-phone remote control
+  while locked or signed out.
+- **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
+  via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
+  leaving zero plaintext SurrealKV files on disk while encrypted),
+  `attachments/`, `code/snapshots/`, `code/` (`sessions.json`, conversation
+  files and `unfinished/`), `schedules.json`, `notifications/`,
+  `models/connections.json`, `connected-services/services.json`,
+  `storage/places.json`, `terminal/settings.json`, `remote-control/phones.json`,
+  `plugins/` (`plugins.json` and plugin workspace data), and `groups/`
+  (`groups.db` records, sealed while encryption is on, or `group*.json` if the
+  database cannot be opened). Turning encryption on or off migrates these stores
+  atomically without a restart; on SSDs and copy-on-write filesystems,
+  deleting prior plaintext files when turning encryption on later does not
+  guarantee physical erasure of old blocks (enabling it during first-time
+  setup avoids writing plaintext first).
+- **Outside Sovra's local encryption boundary:** Public downloaded AI model
+  weights (`laya/`, `training/tune/models/`, `voice/installed/`,
+  `screen-packages/`), external-process data (`chrome-profile`,
+  `local-databases/mysql`, `local-databases/sqlite`, `whatsapp/session.sqlite`,
+  `file-index/`), training runs and project recordings, ephemeral IPC files
+  (`running/`, `development-control/`, `bug-reports/`), application logs
+  (`logs/`, directory tightened to `0700` on Unix; no universal
+  secret-redaction filter), external project folders (`~/Sovra Projects`), and
+  data sent to cloud AI models, connected services or Groups.
+  `sovra --code-headless` refuses to run against an encrypted profile; unlock
+  Sovra in the desktop app instead.
+
+Local account sign-in still shares one workspace profile per OS user and does
+not establish per-account data isolation: use separate OS accounts to separate
+people on one computer. Native Google App Sign-In refuses to silently merge
+into an existing local password account with the same email, and its loopback
+OAuth callback reads full headers, rejects duplicate `code`/`state`/`error`
+parameters, sets `Content-Length`, `Cache-Control: no-store`,
+`Content-Security-Policy` and `Referrer-Policy: no-referrer`, and closes the
+socket cleanly. Local password sign-in, password changes, account deletion and
+vault unlock enforce exponential backoff after 3 consecutive failed attempts
+(`1s → 2s → 4s → 8s → 15s`, reset on success). Terminal commands and approved
+local MCP programs run with the person's OS rights; they are not sandboxes.
+Remote model and tool connections can receive content needed for the request.
+Group Internet reach uses discovery and encrypted relays by default. Review the
+[network inventory](docs/network.md) when assessing an offline deployment.
 
 A screen made from a description runs code a model wrote. It runs in the same sealed
 browser as plugin pages: no network and no browser storage. It can include libraries and
@@ -159,10 +225,15 @@ and plugin-deadline checks:
 - The Chrome plugin drives a separate Chrome profile once the person asks for a
   web task; it does not ask again for each page. What it reads can go to the
   selected model provider. Words on a page can try to mislead the model. The
-  helper refuses password and payment fields. While that window is open, Chrome
-  listens on a random local debugging port, so another program running as the
-  same person can control that window and any site signed in there. The everyday
-  Chrome profile is not used. [Chrome](docs/plugins.md#chrome).
+  helper refuses password and payment fields. After each step, the helper sends
+  a bounded viewport screenshot to Sovra so it can be displayed inline in chat
+  (and on paired phones via `DataQuery::Media`); screenshots are skipped when a
+  payment field or filled password field is visible on screen, and screenshot
+  bytes are stored locally and never sent to the model provider. While that
+  window is open, Chrome listens on a random local debugging port, so another
+  program running as the same person can control that window and any site
+  signed in there. The everyday Chrome profile is not used.
+  [Chrome](docs/plugins.md#chrome).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the
@@ -172,11 +243,18 @@ and plugin-deadline checks:
   come from different saves, even if the length still matches. Private files
   and development credential files stay owner-only. On Windows they receive an
   owner-only access list with inheritance turned off.
-- The memory database is not encrypted by the app, remote database sign-in is
-  not wired, and logs are not passed through a secret redaction filter. Cached
+- Opt-in local data encryption (`SVE1`) is off by default and covers Sovra's
+  own local stores listed above when turned on; turning it on for an existing
+  unencrypted profile deletes prior plaintext files, which does not guarantee
+  physical erasure of old blocks on SSDs or copy-on-write filesystems.
+  External-process stores, downloaded model weights, training runs, project
+  recordings, and logs stay outside the `SVE1` boundary. Remote database
+  sign-in is not wired. The `logs/` directory is tightened to `0700` on Unix,
+  but logs are not passed through a universal secret-redaction filter. Cached
   training files are checked by size and revision, not rehashed. Rewind
-  snapshots keep old file contents. Owner-only permissions do not stop another
-  program running as the same person.
+  snapshots keep old file contents (encrypted when local encryption is on).
+  Owner-only permissions and local encryption do not stop same-user malware
+  from reading unlocked memory or running as the same OS user.
 - A plugin cannot read the disk or start a program, and it cannot contact a
   host its manifest did not list. It can still send data to a host that was
   listed. A plugin can ask for patterns in activity it was allowed to record.
@@ -233,10 +311,13 @@ for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
 A paired phone can read the active page, the sidebar names and badges, the
-active plugin workspace ID and labelled page content. This can include account
-names and project details even when a control is scrolled out of view.
-Use the computer to sign out of Sovra, change Development mode or copy its
-connection command.
+active plugin workspace ID and labelled page content while Sovra is unlocked
+and signed in. This can include account names and project details even when a
+control is scrolled out of view. While Sovra is locked or signed out,
+paired-phone remote control is paused (`"Sovra is locked on this computer."`)
+and startup does not allow phone control until Sovra is unlocked and signed in
+locally. Use the computer to sign out of Sovra, unlock or manage encryption,
+change Development mode or copy its connection command.
 
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
@@ -275,7 +356,7 @@ path, including project, skill and navigation checks. A text-only message
 cannot send staged files. To send chat attachments, the phone must request
 them explicitly and identify the open chat.
 
-A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+A paired phone can fetch a sent attachment by its chat and attachment IDs, or stream authorized recordings, saved artifacts, project documents, and chat attachments via `DataQuery::Media`. Each bounded 512 KiB chunk travels over the authenticated, end-to-end encrypted Iroh QUIC link (never an unauthenticated LAN HTTP server; relays observe traffic size and timing only), requires a live authenticated session, excludes soft-deleted chats and artifacts, and never accepts a filesystem path. iPhone previews a temporary private copy; Android grants read access to the selected viewer for that file.
 
 A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.
 
@@ -312,17 +393,37 @@ the recorder. Local programs with file access can still read them.
 
 A paired phone with control access can open project chats and read the
 personal library, including active project notes, indexed text, folder listings
-and meeting notes. Recording metadata includes the project, type, time and size.
-Media stays on the computer. The library accepts project-scoped source IDs
-instead of filesystem paths. It rechecks access before returning text.
+and meeting notes. Recording metadata includes the project, type, time and size
+(`recording_name`, `recorded_at_ms`, `mime`, `media_kind`, `size_bytes`).
+`DataQuery::LibraryItem` still refuses `"recording"` as a text-reader query.
+To play a recording or view a file on the phone, the phone requests bounded
+512 KiB chunks via `DataQuery::Media` over the authenticated, end-to-end
+encrypted Iroh QUIC connection (never an unauthenticated LAN HTTP server;
+relays observe traffic size and timing only) and plays or displays it locally
+on the phone. Remote phone input never triggers the computer's speakers, media
+players, or desktop browser windows. The library and media queries accept
+opaque, scoped IDs instead of filesystem paths. For every read, Sovra checks
+active-project membership before and after reading, validates generated
+recording names with `SavedRecording::parse_name`, opens files with
+`O_NOFOLLOW`, requires regular non-executable files with `nlink == 1`, validates
+container magic bytes (`RIFF..WAVE..data` or EBML), checks any supplied
+`version_ms`, enforces `offset <= len`, bounds each response to 512 KiB, and
+excludes soft-deleted artifacts and chats.
 A paired phone can also change document links. The apps ask before confirming
 the change, and the computer checks the project revision and item timestamp.
 This grants access to future edits until the link is removed.
 
-The desktop Artifacts library lists recordings by project without indexing
-their media or sending it to a model or group. **Play** hands the local file
-to the computer's media player. Sovra checks the project, generated file
-name and media header and rejects symbolic links before opening a recording.
+The desktop Artifacts library and inline chat cards list recordings by project
+without adding them to search indexes, AI audio uploads or context, or group
+shares. On desktop, WAV audio plays inline through the app's streaming
+`AudioPlaybackDevice` after the same project, `SavedRecording::parse_name`,
+`O_NOFOLLOW`, regular non-executable `nlink == 1`, and container magic-byte
+checks; **Show in chat** presents an authorized item as an inline card.
+Agent tools `list_viewable_items` and `show_in_chat` expose recording metadata
+only (never raw audio bytes). `render_image` rejects arbitrary local filesystem
+paths. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser.
 
 Confirming **Add to project** lets that project's chats read the current saved
 document and future edits. This grants no access to the source conversation,
@@ -360,14 +461,15 @@ may show project names, to-do titles and times on paired or locked devices.
 Meeting records stay out of Group copies. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy to the selected group or person. Each preview
-page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,
-active notes other than an incoming group copy, and enabled file and folder names.
-Sharing omits file contents, local paths, coding links and remembered details.
-Active board cards, saved work and chats require explicit selection on each version.
-These selections can contain quoted file text or sensitive information. Review every
-page. Sovra rechecks membership, permission, recipient and the previous version
-under the group write lock. Group document rules apply after sending.
+Sharing sends one reviewed text copy (or, in **Live Sync** mode, causal
+`ProjectSyncBody` deltas for board cards, notes, meetings, and attached shared
+files) to the selected group, circle, or person. Static snapshot preview pages
+hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
+local paths, coding links, and remembered details. Sovra rechecks membership,
+causal authority (`membership_heads`), permission, recipient, and previous
+version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
+disable tools and exclude `about_you`, personal memories, indexed files, and
+other groups' notes from requests sent to lending peers.
 
 ### Workflows
 
@@ -701,6 +803,48 @@ trusting the agent with the person's account. See
 [Auto](docs/code-tab.md#four-steps) and
 [`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
 
+### Project terminal
+
+[Code → Terminal](docs/code-tab.md#project-terminal) starts an interactive
+shell under your computer account. It inherits the host environment and can
+access files outside the starting folder. A coding session's approval mode
+does not limit commands you type or paste. Only open projects you trust.
+The full terminal tab blocks paired-phone window control while visible.
+Development mode still allows local UI testing, including keyboard input.
+
+### Running a project and showing its page
+
+**Run** in [Code](docs/code-tab.md#see-your-project-running) starts an app or website
+project's own command, such as `npm run dev`, without a helper and **without the helper's
+approval cards**. Pressing Run (or **Start**) is the approval. The button's name, its
+tooltip, the pane and the terminal show the exact command, and Sovra refuses to start when
+the project's command changed after it was shown. The command, the scripts of the packages it installs and
+everything they start run unsandboxed under your computer account, whatever the session's
+approval mode is. Only run projects you trust. A phone cannot start one this way: its Run
+goes to the helper, with the helper's usual questions.
+
+The project's page is **code Sovra does not control, shown in a web view inside Sovra's
+window**. That web view has no channel to Sovra, no developer tools, no saved cookies or
+storage, no downloads and no camera, microphone or clipboard permission. The page itself
+stays on this computer's own addresses (`localhost`, `127.0.0.1`, `[::1]`). A link
+elsewhere opens only in your own browser, and only from a Sovra button that names the
+site. On a Mac and Linux that includes frames from other sites inside the page. Like in
+any browser, a page can still load pictures, scripts and data from the internet and send
+what you type into it; the web view is not a network barrier. It is separate from the sealed browser for plugins and screens, whose stricter
+limits are unchanged.
+
+Sovra also shows a page that a helper, or a program in a session's terminal, says is
+running. That is text anyone can write, so it may not choose what is requested. Until you
+press a button, Sovra asks only the first page (`GET /`) of the named server on this
+computer, less and less often while nothing answers, and only a server's first page opens
+by itself. For an address with a path, a query or a `#` part, **See it running** names the
+whole address, and your press opens it. What your own Run prints is asked and opened as
+printed.
+
+For a plain `index.html`, Sovra serves the project folder itself, on this computer only
+and while it runs. Other programs on the computer can read those files meanwhile. Hidden
+files and anything outside the folder are never served.
+
 ### Helpers in other terminals
 
 On Linux and macOS, Code checks local processes under your account, including
@@ -830,8 +974,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

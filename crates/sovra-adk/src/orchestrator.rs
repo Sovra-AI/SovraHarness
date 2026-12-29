@@ -165,6 +165,8 @@ pub(crate) struct OrchestratorParts {
     pub own_records: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     /// What the person asked earlier in this chat, newest first.
     pub earlier_requests: Arc<[String]>,
+    /// Shorten optional parent prompt guidance for small-context models (<= 8K).
+    pub compact: bool,
 }
 
 pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Error> {
@@ -257,6 +259,7 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
             &selected,
             &routing_rules,
             available.contains(&Capability::WebSearch),
+            parts.compact,
         )
     } else {
         // No specialist, no web and nothing to save, so no word about them.
@@ -410,6 +413,7 @@ fn parent_instruction(
     delegates: &[&SpecialistAgentSpec],
     routing_rules: &[String],
     web_search_available: bool,
+    compact: bool,
 ) -> String {
     let mut catalog = String::new();
     for spec in delegates {
@@ -449,6 +453,14 @@ fn parent_instruction(
          not available yet instead of guessing."
             .to_owned(),
     );
+    let artifacts = if compact {
+        ""
+    } else {
+        "When producing substantial code or a website, call save_artifact with the complete source before claiming completion. \
+         Simple websites use kind webpage and language html. Framework websites use kind project, language website-project, with content JSON containing files (path-to-source strings) and output_dir (dist by default); include package.json and a static build script. Preserve all source together in the library. \
+         After saving, offer to run the website on this computer; call deploy_artifact only when asked. \
+         Never claim storage, deployment, or tests succeeded without the corresponding result."
+    };
     format!(
         "{base}\n\nYou are {ORCHESTRATOR_ID}. You speak to the user. These are the specialists \
          you can call as tools:\n{catalog}{rules}\n\
@@ -456,12 +468,9 @@ fn parent_instruction(
          They receive your delegated request, standing instructions, the earlier conversation supplied for this turn, \
          and the same granted knowledge readers, but not sibling work or your live tool-call history. \
          Include the relevant task details and exact attachment IDs in each delegation. \
-         Do not forward unrelated private material or transfer the conversation away from yourself. \
-         When producing substantial code or a website, call save_artifact with the complete source before claiming completion. \
-         Simple websites use kind webpage and language html. Framework websites use kind project, language website-project, with content JSON containing files (path-to-source strings) and output_dir (dist by default); include package.json and a static build script. Preserve all source together in the library. \
-         After saving, offer to run the website on this computer; call deploy_artifact only when asked. \
-         Never claim storage, deployment, or tests succeeded without the corresponding result.",
-        rules = rules.join("\n")
+         Do not forward unrelated private material or transfer the conversation away from yourself.{sep}{artifacts}",
+        rules = rules.join("\n"),
+        sep = if artifacts.is_empty() { "" } else { " " },
     )
 }
 
@@ -688,7 +697,7 @@ mod tests {
         let selected = available_specialists(&roster, &BTreeSet::from([Capability::WebSearch]));
         let provider = crate::capabilities::WebSearchProvider::new(SearchClient::failing("x"));
         let rules = vec![provider.routing_rule().expect("web rule")];
-        let with_web = parent_instruction("base", &selected, &rules, true);
+        let with_web = parent_instruction("base", &selected, &rules, true, false);
         assert!(with_web.contains("- WebSearchAgent: Looks things up on the internet"));
         assert!(with_web.contains("opening hours"));
         assert!(!with_web.contains("Web search is off"));
@@ -697,9 +706,13 @@ mod tests {
         assert!(with_web.contains("not available yet"));
 
         let offline = available_specialists(&roster, &BTreeSet::new());
-        let without = parent_instruction("base", &offline, &[], false);
+        let without = parent_instruction("base", &offline, &[], false, false);
         assert!(without.contains("Web search is off"));
         assert!(!without.contains("- WebSearchAgent"));
+
+        let compact = parent_instruction("base", &offline, &[], false, true);
+        assert!(!compact.contains("save_artifact"));
+        assert!(compact.len() < without.len());
     }
 
     /// "I want to start a new coding project…" went to `CodingAgent` and the project
@@ -712,7 +725,7 @@ mod tests {
         let rule = open_code_rule(&["render_card", "open_code"], &selected);
         assert_eq!(rule, Some(OPEN_CODE_ROUTING_RULE));
         let rules = vec![OPEN_CODE_ROUTING_RULE.to_owned()];
-        let instruction = parent_instruction("base", &selected, &rules, false);
+        let instruction = parent_instruction("base", &selected, &rules, false, false);
         assert!(instruction.contains("call open_code instead of CodingAgent"));
         // No Code to offer, or no coding specialist to steer away from: no rule.
         assert_eq!(open_code_rule(&["render_card"], &selected), None);

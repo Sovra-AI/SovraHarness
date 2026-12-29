@@ -10,20 +10,20 @@ Use this skill when the user asks to land a tested Sovra change on `main`. Sovra
 For owner-tested desktop PRs first compare trees per Desktop PR handoff in
 AGENTS.md. For an identical result skip repeat CI,
 development launches and mobile tests on the merge machine. Apply the version
-step only if still needed and run the release and docs checks for a generated
-version-only follow-up. Use `scripts/pr-ci version-checks` to run both checks
-together. Code edits require testing on the development machine.
+step only if still needed. For a generated version-only follow-up run
+`scripts/pr-ci version-checks` if the two checks are outstanding. Code
+edits require testing on the development machine.
 
 ## Check the candidate
 
 1. Read `AGENTS.md` and `docs/releasing.md`. Continue in the task worktree, based on current `origin/main`, preserving other worktrees and user changes.
 2. For new work or changed code, run `cargo xtask ci` on the exact source candidate. For changed user-facing behavior, also launch `cargo xtask dev` and verify the actual journey through Development MCP.
 3. Choose the version level from the change: PATCH (1) for backward-compatible fixes, MINOR (4) for new compatible features, MAJOR (2) for breaking changes. A major version requires the owner's decision.
-4. Run `cargo xtask release --dry-run`, then `cargo xtask release [patch|minor|major]`. This updates `Cargo.toml`, `Cargo.lock`, the README source version and `CHANGELOG.md` together. Never edit version fields or headings by hand.
+4. Review `scripts/pr-ci release LEVEL --dry-run` with LEVEL set to patch, minor or major. In the clean linked task worktree queue `scripts/pr-ci prepare-version LEVEL` once. It runs `cargo xtask release` at that level, then `cargo xtask check-release` and `cargo xtask check-docs` in one slot. On Windows prefix the wrapper with `py -3`. Never edit version fields or headings by hand.
 
 ## Verify and land
 
-1. Run `cargo xtask check-release` and `cargo xtask check-docs` after preparing the version. Rerun local CI if any source code changed after the passing run.
+1. Verify both checks succeeded. On failure inspect the worktree and correct the cause. If the version was generated, rerun `scripts/pr-ci version-checks` without generating another version. For new work or changed code run CI on the exact version candidate per AGENTS.md.
 2. Commit the version metadata separately with `🔖 release: SovraHarness X.Y.Z`, including `Cargo.toml`, `Cargo.lock`, `README.md`, `CHANGELOG.md` and `changelog.d/`.
 3. Update and verify the source version on SovraSite as directed in AGENTS.md. When the user asked to land the work, push the tested source and version commits to `main` as a fast-forward. Never force push.
 4. Keep binary publishing paused. Users build from the repository's source instructions. Do not create GitHub releases, tags, installers, update feeds or site deployments.

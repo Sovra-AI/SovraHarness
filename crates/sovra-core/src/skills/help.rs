@@ -317,6 +317,11 @@ impl Skill {
                 "Stops untouched if overlapping edits or unsaved project files are found.",
                 "Lists exact conflicting files on the helper's card with clear next steps.",
             ],
+            "see-it-running" => &[
+                "Shows your running app or website beside the conversation in Code.",
+                "Says which command it will start before you press Start.",
+                "Keeps the page on this computer. Links elsewhere open only when you say so.",
+            ],
             "code-terminal" | "code-init" | "code-review" | "code-agent" | "code-fork"
             | "carry-on" | "code-save" => &[
                 "Works directly inside your open Code project workspace.",

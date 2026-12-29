@@ -8,20 +8,30 @@ mod conversation;
 mod discovery;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod google_open;
+mod names;
 #[cfg(target_os = "linux")]
 pub use bridge::run_terminal_hook;
+pub(super) use names::SessionNames;
 
 use super::{Actor, CodeConfig, CodeEvent};
 use async_channel::{Receiver, Sender};
 use sovra_core::code::{
     ConfigVariables, projects,
-    terminal_agents::{Agent, Approval, Provider, Setup, Snapshot},
+    terminal_agents::{Agent, Approval, Name, Provider, Search, Setup, Snapshot},
 };
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 const GONE: &str =
     "That terminal request has ended. Check the agent’s terminal for its latest status.";
+const SESSION_GONE: &str = "That session is no longer on this computer.";
+/// How long the page keeps saying what the person's own search found.
+const SEARCH_SAID: Duration = Duration::from_secs(30);
 pub(super) const NO_HOOKS: &str = "Use the helper’s own terminal for permissions on this computer.";
 
 pub(super) enum News {
@@ -61,6 +71,12 @@ pub(super) struct Monitor {
     again: bool,
     news: Sender<News>,
     current: Snapshot,
+    /// The person's own names for these sessions.
+    pub(super) names: SessionNames,
+    /// The sessions known when the person asked to look again.
+    known: HashSet<String>,
+    /// When the page was told what that search found.
+    searched: Option<Instant>,
     pending: HashMap<String, Pending>,
     #[cfg(target_os = "linux")]
     hooks: Option<bridge::Hooks>,
@@ -95,6 +111,9 @@ impl Monitor {
                 again: false,
                 news,
                 current: Snapshot::default(),
+                names: SessionNames::default(),
+                known: HashSet::new(),
+                searched: None,
                 pending: HashMap::new(),
             },
             rx,
@@ -122,6 +141,56 @@ impl Monitor {
             .answer
             .send(allow)
             .map_err(|_| GONE.into())
+    }
+
+    /// Keeps the person's name for a session, for as long as that session exists
+    /// and across restarts. Nothing is written into the program it belongs to.
+    pub(super) fn name_session(&mut self, agent: &str, name: &Name) -> Result<(), String> {
+        let name = name.checked()?;
+        let session = self
+            .current
+            .agents
+            .iter()
+            .find(|known| known.id == agent)
+            .ok_or(SESSION_GONE)?;
+        let key = session
+            .name_key()
+            .ok_or("This session can be named once its first message is sent.")?;
+        self.names.set(key, name)
+    }
+
+    /// The main sessions found, each by what stays the same when its program is
+    /// closed and opened again.
+    fn main_sessions(&self) -> HashSet<String> {
+        self.current
+            .agents
+            .iter()
+            .filter(|agent| !agent.is_subagent && agent.parent_session_id.is_none())
+            .map(|agent| agent.name_key().unwrap_or_else(|| agent.id.clone()))
+            .collect()
+    }
+
+    /// A search ended. Only the one the person asked for is reported, and only
+    /// for a while.
+    fn search_ended(&mut self) {
+        match self.current.search {
+            Search::Looking => {
+                let sessions = self.main_sessions();
+                self.current.search = Search::Done {
+                    found: sessions.len(),
+                    new: sessions.difference(&self.known).count(),
+                };
+                self.searched = Some(Instant::now());
+            }
+            Search::Done { .. }
+                if self
+                    .searched
+                    .is_none_or(|since| since.elapsed() >= SEARCH_SAID) =>
+            {
+                self.current.search = Search::Idle;
+            }
+            Search::Done { .. } | Search::Idle => {}
+        }
     }
 
     #[cfg(target_os = "linux")]
@@ -159,6 +228,9 @@ impl Monitor {
                 .filter(|p| p.agent == agent.id)
                 .map(|p| p.approval.clone())
                 .collect();
+            agent.name = agent
+                .name_key()
+                .and_then(|key| self.names.get(&key).map(str::to_owned));
             self.conversations.attach(agent);
             agent.approvals.sort_by(|a, b| a.id.cmp(&b.id));
         }
@@ -176,6 +248,18 @@ impl Drop for Monitor {
 }
 
 impl Actor {
+    /// The person pressed Refresh: the page says that Sovra is looking, and then
+    /// what it found, even when nothing changed.
+    pub(super) async fn look_for_sessions_again(&mut self) {
+        self.terminal.known = self.terminal.main_sessions();
+        self.terminal.current.search = Search::Looking;
+        if self.terminal.home.is_none() || self.projects.is_none() {
+            // Nowhere to look on this computer: say so instead of looking forever.
+            self.terminal.search_ended();
+        }
+        self.publish_terminals().await;
+    }
+
     pub(super) async fn follow_terminal_projects(&mut self, refresh: bool) {
         if self.terminal.home.is_none() {
             return;
@@ -314,6 +398,8 @@ impl Actor {
                 }
                 if std::mem::take(&mut monitor.again) {
                     self.scan_terminals(true);
+                } else {
+                    monitor.search_ended();
                 }
             }
             #[cfg(target_os = "linux")]
