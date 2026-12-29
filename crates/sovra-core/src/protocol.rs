@@ -39,6 +39,10 @@ pub enum Command {
     Models(crate::models::ModelCommand),
     Files(crate::files::FileCommand),
     KnowledgeMap(crate::knowledge_map::MapRequest),
+    /// Fetch OpenStreetMap raster tiles for a places map (cached on disk).
+    FetchMapTiles {
+        tiles: Vec<crate::map::TileCoord>,
+    },
     Explore(crate::knowledge_analysis::ExploreRequest),
     FileIndex(crate::file_index::IndexCommand),
     Skills(crate::skills::SkillCommand),
@@ -161,6 +165,11 @@ pub enum Event {
     KnowledgeMapped {
         request_id: u64,
         result: Result<std::sync::Arc<crate::knowledge_map::MapPage>, String>,
+    },
+    /// One OpenStreetMap tile PNG from disk cache or network (`None` when unavailable).
+    MapTileLoaded {
+        coord: crate::map::TileCoord,
+        png: Option<Vec<u8>>,
     },
     Explored {
         request_id: u64,
@@ -291,6 +300,7 @@ impl Event {
             | Self::Memory(_)
             | Self::Models(_)
             | Self::KnowledgeMapped { .. }
+            | Self::MapTileLoaded { .. }
             | Self::ProjectPrepared(_)
             | Self::Explored { .. }
             | Self::FileIndex(_)

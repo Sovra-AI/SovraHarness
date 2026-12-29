@@ -36,6 +36,7 @@ pub mod group;
 mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
+pub mod map;
 pub mod mcp;
 pub mod media_playback;
 mod memory;
@@ -87,8 +88,8 @@ pub use agui::{
     AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChartKind, ChartValue, ChatMessage,
     ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageRole, PictureKind,
     PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent, default_llm_setup_widget,
-    default_personal_ai_build_widget, layout_places, llm_setup_widget_for_stage, microdegrees,
-    picture_kind, thousandths,
+    default_personal_ai_build_widget, latitude_micro, layout_places, llm_setup_widget_for_stage,
+    longitude_micro, microdegrees, picture_kind, thousandths,
 };
 pub use auth::{AuthCommand, AuthEvent, AuthPhase, AuthSession, AuthState};
 pub use capabilities::{

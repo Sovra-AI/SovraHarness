@@ -1795,6 +1795,7 @@ impl WorkspaceState {
             | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
