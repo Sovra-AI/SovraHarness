@@ -444,7 +444,6 @@ checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
  "const-random",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -3024,7 +3023,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4889,7 +4888,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5601,7 +5600,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5771,9 +5770,9 @@ dependencies = [
 
 [[package]]
 name = "fancy-regex"
-version = "0.20.2"
+version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
+checksum = "f4c0c707940e9d2a4b631e00c38ca68e562893adadfb411ec81e4dad22e052f2"
 dependencies = [
  "bit-set 0.8.0",
  "regex-automata",
@@ -6160,16 +6159,6 @@ checksum = "e076045bb43dac435333ed5f04caf35c7463631d0dae2deb2638d94dd0a5b872"
 dependencies = [
  "lazy_static",
  "num",
-]
-
-[[package]]
-name = "fraction"
-version = "0.17.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e246562084dde8ebbcc943b261c406ce4f68e5032ec28029a251a47d6a295500"
-dependencies = [
- "num",
- "num-bigint 0.4.8",
 ]
 
 [[package]]
@@ -6810,7 +6799,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps 9.0.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9615,7 +9604,7 @@ dependencies = [
  "data-encoding",
  "email_address",
  "fancy-regex 0.18.0",
- "fraction 0.15.4",
+ "fraction",
  "getrandom 0.3.4",
  "idna",
  "itoa",
@@ -9633,30 +9622,42 @@ dependencies = [
 
 [[package]]
 name = "jsonschema"
-version = "0.63.2"
+version = "0.67.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0802aebc749a4ef12e76aee083622b100249be0dc6d2103d84bbb2f7936a1ae"
+checksum = "061b5844292e0a0d04dd380535a212efb4bf30a8fc1bb08bbef2a91f2dd880fd"
 dependencies = [
  "ahash",
  "bytecount",
  "data-encoding",
  "email_address",
- "fancy-regex 0.20.2",
- "fraction 0.17.0",
- "getrandom 0.3.4",
+ "fancy-regex 0.21.0",
  "itoa",
- "jsonschema-regex 0.63.2",
+ "jsonschema-graph",
+ "jsonschema-regex 0.67.0",
  "jsonschema-value",
- "num-cmp",
+ "num-bigint 0.4.8",
+ "num-integer",
  "num-traits",
  "percent-encoding",
- "referencing 0.63.2",
+ "referencing 0.67.0",
  "regex",
  "serde",
  "serde_json",
  "strum 0.28.0",
  "unicode-general-category",
  "uuid-simd",
+]
+
+[[package]]
+name = "jsonschema-graph"
+version = "0.67.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "562c65aecec1eaa9953d8e7bda8d1c45a62f99a25604bd40d7fb25013c9f185d"
+dependencies = [
+ "ahash",
+ "jsonschema-value",
+ "referencing 0.67.0",
+ "serde_json",
 ]
 
 [[package]]
@@ -9670,25 +9671,22 @@ dependencies = [
 
 [[package]]
 name = "jsonschema-regex"
-version = "0.63.2"
+version = "0.67.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba1527289dfcb1400df61b5c591218e8e30031376671f611faecb5b9a1ff4987"
+checksum = "5b5be83ca0dc377cc2faa38cfe82265c72a27fb84f520c86f0c3840624320b45"
 dependencies = [
  "regex-syntax",
 ]
 
 [[package]]
 name = "jsonschema-value"
-version = "0.63.2"
+version = "0.67.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a95285ab129d630f01cf2f1345c28662116340fac1a35eb0795e5dbbf0ef990d"
+checksum = "19679c4dfd7c10a27432b8159b09c5ab068b16e3f4d345553923cf52b5faaec2"
 dependencies = [
  "ahash",
  "bytecount",
- "fraction 0.17.0",
- "getrandom 0.3.4",
  "memchr",
- "num-cmp",
  "num-traits",
  "serde_json",
  "zmij",
@@ -11463,7 +11461,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13025,7 +13023,7 @@ dependencies = [
  "combine",
  "downcast-rs 2.0.2",
  "dyn-clone",
- "hashbrown 0.13.2",
+ "hashbrown 0.17.1",
  "hi_sparse_bitset 0.10.0",
  "indexmap",
  "inventory",
@@ -13705,7 +13703,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14145,13 +14143,12 @@ dependencies = [
 
 [[package]]
 name = "referencing"
-version = "0.63.2"
+version = "0.67.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "858eb92e3a3c1d120695a04d5c6e8861915ee4394b8f77c90adbf686d6ddbf6e"
+checksum = "99d1575e5d3d1e095cf0ef4921d921074813f9599aa22ce3b2b9ed70a07d7c2d"
 dependencies = [
  "ahash",
  "fluent-uri 0.4.1",
- "getrandom 0.3.4",
  "hashbrown 0.17.1",
  "itoa",
  "micromap",
@@ -14958,7 +14955,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -15036,7 +15033,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -15386,7 +15383,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -16098,7 +16095,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-adk"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "adk-agent",
  "adk-core",
@@ -16126,7 +16123,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-app"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -16165,7 +16162,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-audio"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "cpal",
  "hound",
@@ -16178,7 +16175,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-core"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "blake3",
@@ -16187,7 +16184,7 @@ dependencies = [
  "csv",
  "divan",
  "jiff",
- "jsonschema 0.63.2",
+ "jsonschema 0.67.0",
  "rust-stemmers",
  "rust_decimal",
  "serde",
@@ -16200,7 +16197,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-embed"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "serde",
@@ -16211,7 +16208,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-files"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "blake3",
  "bzip2-rs",
@@ -16255,7 +16252,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-github"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -16270,7 +16267,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-google"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -16288,7 +16285,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-laya"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "laya-candle",
  "serde_json",
@@ -16298,7 +16295,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-mesh"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "async-trait",
@@ -16324,7 +16321,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-microsoft"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -16341,7 +16338,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-oauth"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.4",
@@ -16352,7 +16349,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-providers"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2 0.6.0",
@@ -16376,7 +16373,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-runtime"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "ashpd",
  "async-channel",
@@ -16418,7 +16415,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-skills"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "serde",
  "serde-saphyr 3.0.0",
@@ -16429,7 +16426,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-store-surreal"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "futures",
@@ -16444,7 +16441,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-telegram"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -16457,7 +16454,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-train"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "burn",
  "rayon",
@@ -16471,7 +16468,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-tune"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -16487,7 +16484,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-ui"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-channel",
  "base64 0.23.1",
@@ -16510,7 +16507,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-wasm"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "serde_json",
  "sovra-core",
@@ -16521,7 +16518,7 @@ dependencies = [
 
 [[package]]
 name = "sovra-whatsapp"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -17960,10 +17957,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -19015,7 +19012,7 @@ version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 dependencies = [
- "rand 0.9.5",
+ "rand 0.10.3",
 ]
 
 [[package]]
@@ -20734,7 +20731,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -21656,7 +21653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -22087,7 +22084,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.76.0"
+version = "0.76.1"
 dependencies = [
  "anyhow",
  "ctrlc",
