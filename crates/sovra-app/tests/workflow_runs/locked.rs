@@ -677,6 +677,7 @@ fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlock
         Sovra::lock,
         Sovra::unlock,
         WhyWaiting::Locked,
+        "Sovra was locked",
     );
 }
 
@@ -687,15 +688,18 @@ fn a_set_time_that_passes_while_nobody_is_signed_in_is_made_up_for_once_somebody
         Sovra::sign_out,
         Sovra::sign_in,
         WhyWaiting::SignedOut,
+        "Nobody was signed in to Sovra",
     );
 }
 
-/// The time of a workflow comes three times between `shut` and `open`.
+/// The time of a workflow comes three times between `shut` and `open`, and
+/// afterwards the person is told `held` of them.
 fn a_set_time_passes(
     name: &str,
     shut: impl Fn(&mut Sovra),
     open: impl Fn(&mut Sovra),
     why: WhyWaiting,
+    held: &str,
 ) {
     const DAY: i64 = 86_400_000;
     let on_by = Arc::new(AtomicI64::new(0));
@@ -769,11 +773,16 @@ fn a_set_time_passes(
     sovra.send(WorkflowCommand::ListRuns {
         workflow: view.id.clone(),
     });
-    let missed = sovra.until("what was missed to be told", |_, sovra| {
+    let (missed, started_by) = sovra.until("what was missed to be told", |_, sovra| {
         let listed = sovra.runs.listed.as_ref()?;
-        listed.not_run.first().cloned()
+        let run = listed.runs.iter().find(|run| !run.trial)?;
+        Some((listed.not_run.first()?.clone(), run.started_by.clone()?))
     });
     assert_eq!(missed.at.0, first + DAY);
+    let at_every_one = format!("{held}, at this time and at every one since ");
+    assert!(missed.why.starts_with(&at_every_one), "{}", missed.why);
+    let late = started_by.words_at(now(), &LocalZone::utc());
+    assert!(late.ends_with(&format!(" {held} then.")), "{late}");
     clock_runs_on(&mut sovra);
     assert_eq!(computer.world.done("chat.say"), 1);
     sovra.close();

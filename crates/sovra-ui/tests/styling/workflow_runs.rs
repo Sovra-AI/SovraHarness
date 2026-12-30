@@ -40,6 +40,7 @@ fn ended(run: &str, at: i64) -> RunRow {
         status: Outcome::Done.words(),
         started_by: Some(StartedBy::AtATime {
             due_at: Timestamp(at),
+            held: None,
         }),
         ended_at: Some(Timestamp(at + 3_000)),
         in_progress: false,
@@ -718,6 +719,7 @@ fn a_run_that_started_late_says_when_it_was_due(cx: &mut TestAppContext) {
     let late = |run, by_ms| RunRow {
         started_by: Some(StartedBy::AtATime {
             due_at: Timestamp(DAY),
+            held: None,
         }),
         ..ended(run, DAY + by_ms)
     };

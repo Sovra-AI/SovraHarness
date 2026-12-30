@@ -959,7 +959,10 @@ async fn a_time_starts_what_it_was_planned_for_and_once() {
     assert_eq!(only.len(), 1);
     assert_eq!(
         only[0].started_by,
-        Some(StartedBy::AtATime { due_at: first })
+        Some(StartedBy::AtATime {
+            due_at: first,
+            held: None
+        })
     );
 
     let by = PersonAt::ThisComputer;

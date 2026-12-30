@@ -25,8 +25,8 @@ use std::time::Duration;
 use async_channel::Sender;
 use sovra_core::workflow_runs::{NotRunRow, SetTimeRow, WorkflowEvent};
 use sovra_core::workflows::{
-    ClockIs, ClockWatch, NextStart, SetTime, TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted,
-    WorkflowId, look,
+    ClockIs, ClockWatch, HeldTimes, HeldUp, NextStart, SetTime, TIMETABLE_RECORD, Timetable,
+    TurnWent, WhyNotStarted, WorkflowId, look,
 };
 use sovra_core::{Event, LocalZone, MemoryStore, Timestamp};
 use tokio::sync::{oneshot, watch};
@@ -145,6 +145,8 @@ pub(super) struct DueStart {
     pub(super) since: Timestamp,
     /// The time, which names the event the run is claimed under.
     pub(super) due_at: Timestamp,
+    /// What kept Sovra from starting it then.
+    pub(super) held: Option<HeldUp>,
 }
 
 /// What came of asking.
@@ -202,6 +204,8 @@ pub(super) struct SetTimes {
     desk: DeskReader,
     saved: SavedTimes,
     clock: WorkflowClock,
+    /// When this Sovra was open and nothing could start.
+    held: Arc<HeldTimes>,
     settings: DriverSettings,
     events: Sender<Event>,
     /// The service that starts runs.
@@ -219,6 +223,7 @@ impl SetTimes {
         desk: DeskReader,
         saved: SavedTimes,
         clock: WorkflowClock,
+        held: Arc<HeldTimes>,
         settings: DriverSettings,
         events: Sender<Event>,
         service: Sender<Message>,
@@ -228,6 +233,7 @@ impl SetTimes {
             desk,
             saved,
             clock,
+            held,
             settings,
             events,
             service,
@@ -363,7 +369,7 @@ impl SetTimes {
     async fn start_what_is_due(&mut self, zone: &LocalZone) -> Duration {
         let now = self.clock.now();
         for kept in self.kept.values_mut() {
-            kept.unsaved |= kept.table.follow(kept.on, zone, now);
+            kept.unsaved |= kept.table.follow(kept.on, zone, now, &self.held);
         }
         let look = look(self.kept.iter().map(|(id, kept)| (id, &kept.table)), now);
         self.tell(zone, now).await;
@@ -424,6 +430,7 @@ impl SetTimes {
             workflow: id.clone(),
             since: kept.on.since,
             due_at,
+            held: self.held.at_time(due_at),
         };
         // The service has gone, and this loop goes with it.
         if self
@@ -511,7 +518,7 @@ impl SetTimes {
             .iter()
             .filter_map(|(id, kept)| {
                 let mut shown = kept.table.clone();
-                shown.follow(kept.on, zone, now);
+                shown.follow(kept.on, zone, now, &self.held);
                 let row = SetTimeRow {
                     next: shown.next_start(now)?,
                     not_started: shown.not_started_last(),

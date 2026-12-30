@@ -1007,6 +1007,7 @@ pub(crate) fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<Run
         ]),
         StartedBy::AtATime {
             due_at: Timestamp(i64::MIN),
+            held: None,
         },
     )
     .expect("the checker lets this workflow start");

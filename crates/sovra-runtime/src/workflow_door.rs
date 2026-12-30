@@ -170,6 +170,16 @@ impl WorkflowDoor {
         self.try_enter()
     }
 
+    /// Returns once it is shut for another reason than this one, or open, and
+    /// says how it is then.
+    pub(crate) async fn no_longer(&self, why: Option<WhyWaiting>) -> Option<WhyWaiting> {
+        let mut state = self.state.subscribe();
+        match state.wait_for(|state| state.why_shut() != why).await {
+            Ok(state) => state.why_shut(),
+            Err(_) => std::future::pending().await,
+        }
+    }
+
     /// Returns once the door is shut.
     pub(crate) async fn shut(&self) {
         let mut state = self.state.subscribe();
@@ -264,6 +274,39 @@ mod tests {
         // A lock is said before anything else, and shuts it again.
         door.set_locked(true);
         assert_eq!(door.why_shut(), Some(WhyWaiting::Locked));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_reason_it_is_shut_for_is_heard_of_after_the_other() {
+        let door = WorkflowDoor::open();
+        door.set_locked(true);
+        let mut tasks = JoinSet::new();
+        tasks.spawn({
+            let door = door.clone();
+            async move {
+                let mut heard = Vec::new();
+                let mut why = door.why_shut();
+                while why.is_some() {
+                    heard.push(why);
+                    why = door.no_longer(why).await;
+                }
+                heard
+            }
+        });
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        door.set_locked(false);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        door.set_signed_out(true);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        door.set_signed_out(false);
+        assert_eq!(
+            tasks.join_next().await.unwrap().unwrap(),
+            [
+                Some(WhyWaiting::Locked),
+                Some(WhyWaiting::StartingUp),
+                Some(WhyWaiting::SignedOut),
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]

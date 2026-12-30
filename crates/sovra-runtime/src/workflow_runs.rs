@@ -65,10 +65,10 @@ use sovra_core::workflow_runs::{
     room_for_a_try,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionRunner, Definition, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome, RunCursor,
-    RunEvent, RunId, RunIndex, RunListing, StartedBy, Step, StepId, TriggerEventId, TurnWent,
-    WaitAbout, WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore, runner_gaps,
-    shared_builtin_actions, trial_result,
+    ActedFrom, ActionRunner, Definition, HeldTimes, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome,
+    RunCursor, RunEvent, RunId, RunIndex, RunListing, StartedBy, Step, StepId, TriggerEventId,
+    TurnWent, WaitAbout, WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore,
+    runner_gaps, shared_builtin_actions, trial_result,
 };
 use sovra_core::{MemoryStore, Timestamp};
 use tokio::sync::{oneshot, watch};
@@ -327,6 +327,7 @@ struct AtTheDoor {
     untold: BTreeMap<RunId, WorkflowId>,
     /// What was asked after the door had shut. It is not done.
     too_late: Option<Message>,
+    shut_at: Option<Timestamp>,
 }
 
 /// Has the service there while the door is open, and speaks for it while it
@@ -345,8 +346,10 @@ impl Keeper {
     /// Until Sovra closes.
     async fn keep(self, inbox: Receiver<Message>) {
         let mut waiting = AtTheDoor::default();
-        while let Some(inside) = self.go_in(&inbox, &mut waiting).await {
-            let service = self.service(waiting);
+        // When workflows had to wait, for a time that passes meanwhile.
+        let mut held = HeldTimes::default();
+        while let Some(inside) = self.go_in(&inbox, &mut waiting, &mut held).await {
+            let service = self.service(waiting, Arc::new(held.clone()));
             let shut = service.run(&inbox, &self.desk.turned_off, &self.door).await;
             // Everything it had open is let go of by now.
             drop(inside);
@@ -371,7 +374,15 @@ impl Keeper {
 
     /// Waits until the door is open, and answers whoever asks meanwhile.
     /// `None` when Sovra closes.
-    async fn go_in(&self, inbox: &Receiver<Message>, waiting: &mut AtTheDoor) -> Option<Inside> {
+    async fn go_in(
+        &self,
+        inbox: &Receiver<Message>,
+        waiting: &mut AtTheDoor,
+        held: &mut HeldTimes,
+    ) -> Option<Inside> {
+        let clock = self.clock();
+        let mut since = waiting.shut_at.take().unwrap_or_else(|| clock.now());
+        let mut why = self.door.why_shut();
         if let Some(message) = waiting.too_late.take() {
             self.turn_away(message, waiting).await;
         }
@@ -380,7 +391,15 @@ impl Keeper {
             tokio::select! {
                 // In first, so that nobody is turned away from an open door.
                 biased;
-                inside = self.door.enter() => return Some(inside),
+                inside = self.door.enter() => {
+                    note(held, since, clock.now(), why);
+                    return Some(inside);
+                }
+                other = self.door.no_longer(why) => {
+                    let now = clock.now();
+                    note(held, since, now, why);
+                    (since, why) = (now, other);
+                }
                 turned_off = self.desk.turned_off.recv(), if desk_open => match turned_off {
                     Ok((id, how)) => {
                         waiting.turned_off.insert(id, how);
@@ -393,6 +412,13 @@ impl Keeper {
                 },
             }
         }
+    }
+
+    fn clock(&self) -> WorkflowClock {
+        self.services
+            .as_ref()
+            .and_then(|services| services.clock.clone())
+            .unwrap_or_else(|| WorkflowClock::system(crate::local_zone))
     }
 
     /// Why nothing can be done now, in the words a person is told.
@@ -438,7 +464,7 @@ impl Keeper {
 
     /// A service that begins as Sovra does: with nothing read, and its driver
     /// still to come up.
-    fn service(&self, waiting: AtTheDoor) -> Service {
+    fn service(&self, waiting: AtTheDoor, held: Arc<HeldTimes>) -> Service {
         let given = self.services.as_ref();
         let parts = Parts {
             desk: self.desk.reader.clone(),
@@ -447,9 +473,8 @@ impl Keeper {
             definitions: Arc::new(DeskDefinitions::new(self.desk.reader.clone())),
             events: self.events.clone(),
             catalogue: self.actions.clone(),
-            clock: given
-                .and_then(|services| services.clock.clone())
-                .unwrap_or_else(|| WorkflowClock::system(crate::local_zone)),
+            clock: self.clock(),
+            held,
             one_try_at_a_time: Arc::default(),
             times: SavedTimes::new(given.and_then(|services| services.records.clone())),
         };
@@ -489,6 +514,12 @@ impl Keeper {
             messages: self.messages.clone(),
             notices: None,
         }
+    }
+}
+
+fn note(held: &mut HeldTimes, since: Timestamp, until: Timestamp, why: Option<WhyWaiting>) {
+    if let Some(why) = why {
+        held.note(since, until, why);
     }
 }
 
@@ -699,6 +730,8 @@ struct Parts {
     catalogue: LiveActions,
     /// The clock the driver runs by.
     clock: WorkflowClock,
+    /// When this Sovra was open and nothing could start.
+    held: Arc<HeldTimes>,
     /// Held from counting the tries there are to starting one more, so two
     /// presses at once are not both counted as the last there is room for.
     one_try_at_a_time: Arc<tokio::sync::Mutex<()>>,
@@ -1036,8 +1069,10 @@ impl Service {
                 tell_at = Some(tell_at.map_or(due, |at| at.min(due)));
             }
         };
+        let shut_at = Some(self.parts.clock.now());
         self.end(shut).await;
         shut.then(|| AtTheDoor {
+            shut_at,
             watched: std::mem::take(&mut self.watched),
             listed: self.listed.take(),
             followed: self.followed.untold(),
@@ -1165,6 +1200,7 @@ impl Service {
                     self.parts.desk.clone(),
                     self.parts.times.clone(),
                     self.parts.clock.clone(),
+                    Arc::clone(&self.parts.held),
                     self.settings,
                     self.parts.events.clone(),
                     self.messages.clone(),
@@ -2472,6 +2508,7 @@ async fn start_at_its_time(
         workflow,
         since,
         due_at,
+        held,
     } = due;
     // Only a store that is busy is asked for as long as it takes.
     let not_now = |kind: WhyNot, why: WhyNotStarted| DueWent::NotNow {
@@ -2496,7 +2533,10 @@ async fn start_at_its_time(
     let request = StartRequest {
         workflow: workflow.clone(),
         definition,
-        trigger: StartTrigger::AtATime { due_at: *due_at },
+        trigger: StartTrigger::AtATime {
+            due_at: *due_at,
+            held: *held,
+        },
         input: BTreeMap::new(),
     };
     place.after_the_stops_before_it().await;

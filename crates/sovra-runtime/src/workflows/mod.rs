@@ -40,8 +40,8 @@ use async_trait::async_trait;
 use sovra_core::workflow_runs::{EverythingStopped, WAITS_FOR_A_STOPPED_RUN};
 use sovra_core::workflows::{
     ActedFrom, ActionRunner, CLOCK_SETTLES, Definition, DefinitionHash, EVERYTHING_WAS_STOPPED,
-    MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote, TrialResult,
-    TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
+    HeldUp, MAX_RUNS_KEPT, NotRunReason, RunId, RunState, RunView, TRIAL_COPY_GONE, TrialNote,
+    TrialResult, TriggerEventId, Value, Who, WorkflowError, WorkflowId, WorkflowStore,
 };
 use sovra_core::{LocalZone, Timestamp};
 use tokio::sync::Notify;
@@ -320,15 +320,19 @@ pub enum StartTrigger {
         /// The chat they pressed it from, which is where the run talks.
         chat: Option<String>,
     },
-    /// The moment a scheduled run was due.
-    AtATime { due_at: Timestamp },
+    /// The moment a scheduled run was due, and what kept Sovra from starting
+    /// it then.
+    AtATime {
+        due_at: Timestamp,
+        held: Option<HeldUp>,
+    },
 }
 
 impl StartTrigger {
     pub(crate) fn event(&self) -> TriggerEventId {
         match self {
             Self::ByHand { press, .. } => TriggerEventId::by_hand(press),
-            Self::AtATime { due_at } => TriggerEventId::at_a_time(*due_at),
+            Self::AtATime { due_at, .. } => TriggerEventId::at_a_time(*due_at),
         }
     }
 }

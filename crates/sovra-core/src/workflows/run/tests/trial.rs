@@ -1791,6 +1791,7 @@ fn a_trial_is_started_by_hand_under_a_name_of_its_own() {
             if let RunEvent::Started { started_by, .. } = started {
                 *started_by = StartedBy::AtATime {
                     due_at: Timestamp(5),
+                    held: None,
                 };
             }
         }),

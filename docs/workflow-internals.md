@@ -5032,6 +5032,12 @@ flowchart LR
   missed. A time that passes while the one before it is being started, as when
   the computer goes to sleep at that moment, has a run of its own: the first
   one began before it.
+- **It says why it was missed.** A Sovra that was open keeps in memory when workflows had to
+  wait and for what (`HeldTimes`). A time in such a stretch says "Sovra was locked then." or
+  "Nobody was signed in to Sovra then.", on the run that makes up for it and in the list of
+  starts that did not happen (`HeldUp`). Of any other time Sovra knows only that it passed:
+  "Most likely Sovra was closed or the computer was asleep then." The reason is saved with
+  the time. One that an older Sovra saved has none and reads as before.
 - **A change of zone moves the times still to come.** A time that has come and
   is not dealt with keeps the moment it was written down with: its run may have
   started already.

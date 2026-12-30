@@ -45,6 +45,8 @@ struct Living {
     now: Timestamp,
     on: SetTime,
     table: Timetable,
+    /// When it was open and had to wait.
+    held: HeldTimes,
     /// The times that started a run, in the order they did.
     ran: Vec<Timestamp>,
 }
@@ -57,6 +59,7 @@ impl Living {
             now,
             on: SetTime { start, since: now },
             table: Timetable::default(),
+            held: HeldTimes::default(),
             ran: Vec::new(),
         };
         living.follow();
@@ -64,7 +67,7 @@ impl Living {
     }
 
     fn follow(&mut self) -> bool {
-        self.table.follow(self.on, &self.zone, self.now)
+        self.table.follow(self.on, &self.zone, self.now, &self.held)
     }
 
     /// One look: whatever is due starts.
@@ -139,7 +142,7 @@ fn a_time_that_passed_before_the_loop_first_looked_is_not_one_before_it_was_turn
     };
     let mut table = Timetable::default();
     let now = at(&zone, "2026-12-23T07:00");
-    assert!(table.follow(on, &zone, now));
+    assert!(table.follow(on, &zone, now, &HeldTimes::default()));
     assert_eq!(table.due(now), Some(at(&zone, "2026-12-22T08:00")));
     assert_eq!(
         table.not_started(),
@@ -147,6 +150,7 @@ fn a_time_that_passed_before_the_loop_first_looked_is_not_one_before_it_was_turn
             due_at: at(&zone, "2026-12-21T08:00"),
             why: WhyNotStarted::Missed {
                 since: at(&zone, "2026-12-21T08:00"),
+                held: None,
             },
         }]
     );
@@ -298,6 +302,7 @@ fn three_missed_times_start_one_run_and_the_others_are_written_down() {
             due_at: at(&dubai(), "2026-12-22T08:00"),
             why: WhyNotStarted::Missed {
                 since: at(&dubai(), "2026-12-21T08:00"),
+                held: None,
             },
         }]
     );
@@ -373,6 +378,7 @@ fn what_comes_due_while_a_run_is_being_started_is_one_more_run() {
             due_at: at(&dubai(), "2026-12-21T07:03"),
             why: WhyNotStarted::Missed {
                 since: at(&dubai(), "2026-12-21T07:02"),
+                held: None,
             },
         }]
     );
@@ -417,6 +423,7 @@ fn a_repeat_whose_time_was_over_when_sovra_was_opened_is_not_made_up_for() {
             due_at: at(&dubai(), "2026-12-21T08:00"),
             why: WhyNotStarted::MissedAndOver {
                 since: at(&dubai(), "2026-12-21T07:10"),
+                held: None,
             },
         }]
     );
@@ -468,7 +475,7 @@ fn what_is_saved_asks_for_the_same_time_again() {
     assert_eq!(opened, living.table);
     // Opened in another zone, where 8:00 of that day is another moment.
     let now = later(living.now, HOUR);
-    opened.follow(living.on, &new_york(), now);
+    opened.follow(living.on, &new_york(), now, &HeldTimes::default());
     assert_eq!(opened.due(now), due);
 }
 
@@ -521,7 +528,7 @@ fn a_time_that_started_nothing_is_written_down_and_is_not_tried_again() {
     );
     let mut later = living.table.clone();
     let now = at(&dubai(), "2026-12-23T08:00");
-    later.follow(living.on, &dubai(), now);
+    later.follow(living.on, &dubai(), now, &HeldTimes::default());
     let next = later.due(now).expect("due");
     later.dealt_with(next, TurnWent::Started, &dubai());
     assert_eq!(later.not_started_last(), None);
@@ -566,7 +573,7 @@ fn a_record_that_cannot_be_read_starts_nothing_for_the_past() {
         (r#"{"revision":7,"plan":{"start":"when_it_rains"}}"#, 8),
     ] {
         let mut table = Timetable::from_json(saved);
-        assert!(table.follow(on, &zone, now));
+        assert!(table.follow(on, &zone, now, &HeldTimes::default()));
         assert_eq!(table.due(now), None);
         assert_eq!(
             table.next_start(now),
@@ -720,7 +727,7 @@ fn a_workflow_turned_on_while_the_clock_was_wrong_is_counted_from_now() {
             ),
         ] {
             let mut table = Timetable::default();
-            table.follow(SetTime { start, since }, &zone, now);
+            table.follow(SetTime { start, since }, &zone, now, &HeldTimes::default());
             assert_eq!(table.due(now), None);
             assert_eq!(
                 table.next_start(now),
@@ -759,14 +766,14 @@ fn what_was_due_first_comes_first_and_the_next_look_is_at_the_next_time() {
     .into_iter()
     .map(|(id, start)| {
         let mut table = Timetable::default();
-        table.follow(on(start), &zone, since);
+        table.follow(on(start), &zone, since, &HeldTimes::default());
         (WorkflowId::from(id), table)
     })
     .collect();
     let now = at(&zone, "2026-12-22T08:00");
     for (_, table) in &mut tables {
         let on = table.on().expect("it has a plan");
-        table.follow(on, &zone, now);
+        table.follow(on, &zone, now, &HeldTimes::default());
     }
     tables.push((WorkflowId::from("off"), Timetable::default()));
     let look = look(tables.iter().map(|(id, table)| (id, table)), now);
@@ -859,7 +866,8 @@ fn the_next_start_is_said_with_its_day() {
 #[test]
 fn a_run_says_when_it_started_and_when_it_was_due() {
     let zone = dubai();
-    let words = |due, started: Timestamp| started_by_itself_words(at(&zone, due), started, &zone);
+    let words =
+        |due, started: Timestamp| started_by_itself_words(at(&zone, due), None, started, &zone);
     let due = "2026-12-28T08:00";
     // The same minute on the clock needs no second time, a few seconds later too.
     let on_time = at(&zone, due);
@@ -905,7 +913,8 @@ fn a_run_says_when_it_started_and_when_it_was_due() {
 #[test]
 fn a_run_names_the_day_it_was_due_when_that_was_another() {
     let zone = dubai();
-    let words = |due, started| started_by_itself_words(at(&zone, due), at(&zone, started), &zone);
+    let words =
+        |due, started| started_by_itself_words(at(&zone, due), None, at(&zone, started), &zone);
     assert_eq!(
         words("2026-12-28T23:59", "2026-12-29T00:01"),
         "Started by itself at 0:01. It was due on Monday 28 December at 23:59."
@@ -940,18 +949,24 @@ fn every_reason_for_no_start_is_a_plain_sentence() {
          this one was skipped."
     );
     assert_eq!(
-        words(WhyNotStarted::Missed { since: due_at }),
+        words(WhyNotStarted::Missed {
+            since: due_at,
+            held: None
+        }),
         "Did not start on Monday 28 December at 8:00. Most likely Sovra was closed or the \
          computer was asleep then. Missed times are made up for by one run."
     );
     assert_eq!(
-        words(WhyNotStarted::Missed { since }),
+        words(WhyNotStarted::Missed { since, held: None }),
         "Did not start on Monday 28 December at 8:00. Most likely Sovra was closed or the \
          computer was asleep, at this time and at every one since Monday 21 December at 8:00. \
          Missed times are made up for by one run."
     );
     assert_eq!(
-        words(WhyNotStarted::MissedAndOver { since: due_at }),
+        words(WhyNotStarted::MissedAndOver {
+            since: due_at,
+            held: None
+        }),
         "Did not start on Monday 28 December at 8:00. Most likely Sovra was closed or the \
          computer was asleep then. The time it was to repeat for is over, so nothing makes up \
          for it."
@@ -985,4 +1000,102 @@ fn every_reason_for_no_start_is_a_plain_sentence() {
     ] {
         assert_eq!(NotStarted { due_at, why }.why_words(&zone, now), said);
     }
+}
+
+#[test]
+fn a_time_that_came_while_sovra_was_locked_or_nobody_was_signed_in_says_so() {
+    let mut living = Living::turned_on(DAILY_AT_8, dubai(), "2026-12-21T07:00");
+    let zone = dubai();
+    let held = |from: &str, until: &str, why| {
+        let mut held = HeldTimes::default();
+        held.note(at(&zone, from), at(&zone, until), why);
+        held
+    };
+    living.held = held("2026-12-20T20:00", "2026-12-23T19:59", WhyWaiting::Locked);
+    let last = at(&zone, "2026-12-23T08:00");
+    let started = at(&zone, "2026-12-23T20:00");
+    let words =
+        |held: &HeldTimes| started_by_itself_words(last, held.at_time(last), started, &zone);
+    assert_eq!(
+        words(&living.held),
+        "Started by itself at 20:00. It was due at 8:00. Sovra was locked then."
+    );
+    let nobody = held(
+        "2026-12-23T07:00",
+        "2026-12-23T19:59",
+        WhyWaiting::SignedOut,
+    );
+    assert_eq!(
+        words(&nobody),
+        "Started by itself at 20:00. It was due at 8:00. Nobody was signed in to Sovra then."
+    );
+    // It was opened after the time had passed, and was locked from then on.
+    let opened_later = held("2026-12-23T09:00", "2026-12-23T19:59", WhyWaiting::Locked);
+    assert_eq!(
+        words(&opened_later),
+        "Started by itself at 20:00. It was due at 8:00. Most likely Sovra was closed or the \
+         computer was asleep then."
+    );
+    // While it starts and moves its data nothing is kept waiting for long.
+    let moving = held(
+        "2026-12-23T07:00",
+        "2026-12-23T19:59",
+        WhyWaiting::MovingData,
+    );
+    assert_eq!(moving.at_time(last), None);
+
+    living.wake_at("2026-12-23T20:00");
+    let missed = living.table.not_started()[0];
+    assert_eq!(
+        missed.why_words(&zone, started),
+        "Sovra was locked, at this time and at every one since Monday 21 December at 8:00. \
+         Missed times are made up for by one run."
+    );
+    // It is saved with the time, and read again.
+    let row = living.table.row(&WorkflowId::from("w1")).expect("a row");
+    assert_eq!(
+        Timetable::from_json(&row.record_json).not_started(),
+        [missed]
+    );
+}
+
+#[test]
+fn of_several_missed_times_only_what_was_so_at_each_is_said_for_certain() {
+    let zone = dubai();
+    let mut living = Living::turned_on(DAILY_AT_8, dubai(), "2026-12-21T07:00");
+    living.held.note(
+        at(&zone, "2026-12-22T07:00"),
+        at(&zone, "2026-12-23T19:59"),
+        WhyWaiting::Locked,
+    );
+    living.wake_at("2026-12-23T20:00");
+    assert_eq!(
+        living.table.not_started()[0].why_words(&zone, living.now),
+        "Most likely Sovra was closed or locked, nobody was signed in, or the computer was \
+         asleep, at this time and at every one since Monday 21 December at 8:00. Missed times \
+         are made up for by one run."
+    );
+}
+
+#[test]
+fn only_so_many_times_it_had_to_wait_are_remembered() {
+    let mut held = HeldTimes::default();
+    for n in 0..1_000 {
+        held.note(Timestamp(n * 10), Timestamp(n * 10 + 5), WhyWaiting::Locked);
+    }
+    assert_eq!(held.at_time(Timestamp(3)), None);
+    assert_eq!(held.at_time(Timestamp(9_993)), Some(HeldUp::Locked));
+    assert_eq!(held.0.len(), MAX_HELD_TIMES);
+}
+
+#[test]
+fn what_an_older_sovra_saved_of_a_missed_time_is_read() {
+    let old = r#"{"revision":3,"not_started":[{"due_at":5,"why":{"missed":{"since":5}}}]}"#;
+    let table = Timetable::from_json(old);
+    let why = WhyNotStarted::Missed {
+        since: Timestamp(5),
+        held: None,
+    };
+    let due_at = Timestamp(5);
+    assert_eq!(table.not_started(), [NotStarted { due_at, why }]);
 }

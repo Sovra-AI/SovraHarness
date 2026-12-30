@@ -327,6 +327,7 @@ on, Sovra asks whether to run it now as well.
   has a time to come. If you quit Sovra, nothing starts until you open it again.
 - **If Sovra was closed or locked, you were signed out, or the computer was asleep**, the
   workflow runs once when Sovra is back, about a minute later, however many times were missed.
+  The run says that it is late and why.
 
 ### When you change one that is switched on
 

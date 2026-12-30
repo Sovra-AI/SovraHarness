@@ -33,6 +33,7 @@ use crate::memory::Timestamp;
 use crate::records::RecordRow;
 use crate::schedules::{Weekday, clock, next_on_a_new_day, next_run_after, next_step};
 use crate::time_zone::{LocalTime, LocalZone, civil_from_days, month_name};
+use crate::workflow_runs::WhyWaiting;
 
 /// The kind of the saved record that holds one workflow's [`Timetable`].
 pub const TIMETABLE_RECORD: &str = "workflow_times";
@@ -56,6 +57,10 @@ const CLOCK_IS_OFF_BY_MS: i64 = 30_000;
 /// 1 January 2026. No workflow is older, so a clock that says less has not
 /// been set yet.
 const NOTHING_IS_OLDER: Timestamp = Timestamp(1_767_225_600_000);
+
+/// How many times it had to wait are remembered. The oldest are forgotten
+/// first, and what came due in them is then said as if Sovra had been closed.
+const MAX_HELD_TIMES: usize = 200;
 
 /// How late a start may be without a reason being given for it. The clock
 /// settles meanwhile, and many that are due at once start one after another.
@@ -366,6 +371,85 @@ impl Plan {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Open, and still not able to start anything
+// ---------------------------------------------------------------------------
+
+/// What kept a Sovra that was open from starting anything at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldUp {
+    Locked,
+    /// Nobody was signed in.
+    SignedOut,
+    /// Said of several times: at some of them it was locked or nobody was
+    /// signed in, and at others it was not open, or one came after the other.
+    InPart,
+}
+
+/// When Sovra was open and workflows had to wait. It is known for as long as
+/// Sovra is open and is not saved.
+#[derive(Debug, Clone, Default)]
+pub struct HeldTimes(Vec<HeldTime>);
+
+#[derive(Debug, Clone, Copy)]
+struct HeldTime {
+    from: Timestamp,
+    until: Timestamp,
+    why: HeldUp,
+}
+
+impl HeldTimes {
+    /// Notes why workflows had to wait from one moment until another. The
+    /// moments in which Sovra starts or moves its data are not worth a word.
+    pub fn note(&mut self, from: Timestamp, until: Timestamp, why: WhyWaiting) {
+        let why = match why {
+            WhyWaiting::Locked => HeldUp::Locked,
+            WhyWaiting::SignedOut => HeldUp::SignedOut,
+            WhyWaiting::MovingData | WhyWaiting::StartingUp => return,
+        };
+        self.0.push(HeldTime { from, until, why });
+        let over = self.0.len().saturating_sub(MAX_HELD_TIMES);
+        self.0.drain(..over);
+    }
+
+    /// What held up the times from `first` to `last`. `None` when nothing is
+    /// known of it: Sovra was most likely closed.
+    fn at(&self, first: Timestamp, last: Timestamp) -> Option<HeldUp> {
+        let one = self
+            .0
+            .iter()
+            .find(|held| held.from <= first && last <= held.until);
+        if let Some(one) = one {
+            return Some(one.why);
+        }
+        self.0
+            .iter()
+            .any(|held| held.from <= last && first <= held.until)
+            .then_some(HeldUp::InPart)
+    }
+
+    /// What held up this one time.
+    pub fn at_time(&self, due_at: Timestamp) -> Option<HeldUp> {
+        self.at(due_at, due_at)
+    }
+}
+
+/// Why nothing started, as the beginning of a sentence. Of a Sovra that was
+/// not open it sees only that the time has passed: a clock that was set
+/// forward, or others that went first, look the same.
+const fn why_nothing_started(held: Option<HeldUp>) -> &'static str {
+    match held {
+        Some(HeldUp::Locked) => "Sovra was locked",
+        Some(HeldUp::SignedOut) => "Nobody was signed in to Sovra",
+        Some(HeldUp::InPart) => {
+            "Most likely Sovra was closed or locked, nobody was signed in, or the computer was \
+             asleep"
+        }
+        None => "Most likely Sovra was closed or the computer was asleep",
+    }
+}
+
 /// Why a start did not happen at its time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -384,14 +468,19 @@ pub enum WhyNotStarted {
     CouldNot,
     /// Sovra was not there to start it, and a later time makes up for this
     /// one. It was closed or the computer asleep, or the clock was set forward
-    /// past it. `since` is the first time in a row that was missed.
+    /// past it. `since` is the first time in a row that was missed. `held` is
+    /// what kept a Sovra that was open from starting them.
     Missed {
         since: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<HeldUp>,
     },
     /// As [`Self::Missed`], and the time the workflow was to repeat for was
     /// over when Sovra was opened, so nothing makes up for it.
     MissedAndOver {
         since: Timestamp,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<HeldUp>,
     },
 }
 
@@ -414,12 +503,13 @@ pub struct NotStarted {
 impl NotStarted {
     /// Why it did not start, in plain words.
     pub fn why_words(&self, zone: &LocalZone, now: Timestamp) -> String {
-        let missed = |since: Timestamp| {
+        let missed = |since: Timestamp, held: Option<HeldUp>| {
+            let why = why_nothing_started(held);
             if since == self.due_at {
-                format!("{MOST_LIKELY} then.")
+                format!("{why} then.")
             } else {
                 format!(
-                    "{MOST_LIKELY}, at this time and at every one since {}.",
+                    "{why}, at this time and at every one since {}.",
                     day_and_time(since, zone, now)
                 )
             }
@@ -438,12 +528,13 @@ impl NotStarted {
             WhyNotStarted::CouldNot => {
                 "Sovra could not start it. Run it by hand to see why.".to_owned()
             }
-            WhyNotStarted::Missed { since } => {
-                format!("{} Missed times are made up for by one run.", missed(since))
-            }
-            WhyNotStarted::MissedAndOver { since } => format!(
+            WhyNotStarted::Missed { since, held } => format!(
+                "{} Missed times are made up for by one run.",
+                missed(since, held)
+            ),
+            WhyNotStarted::MissedAndOver { since, held } => format!(
                 "{} The time it was to repeat for is over, so nothing makes up for it.",
-                missed(since)
+                missed(since, held)
             ),
         }
     }
@@ -508,15 +599,12 @@ impl NextStart {
     }
 }
 
-/// Why nothing started at a time. Sovra sees only that the time has passed: a
-/// clock that was set forward, or others that went first, look the same.
-const MOST_LIKELY: &str = "Most likely Sovra was closed or the computer was asleep";
-
 /// That a run started by itself, and when it did. When that is not the minute
 /// it was due, it says so, and for one that is much later also the likely
 /// reason, so that nobody wonders why "every morning at 8" ran in the evening.
 pub fn started_by_itself_words(
     due_at: Timestamp,
+    held: Option<HeldUp>,
     started_at: Timestamp,
     zone: &LocalZone,
 ) -> String {
@@ -531,7 +619,8 @@ pub fn started_by_itself_words(
     if started_at.0.saturating_sub(due_at.0) <= LATE_BY_ITSELF_MS {
         return format!("{started} It was due {due}.");
     }
-    format!("{started} It was due {due}. {MOST_LIKELY} then.")
+    let why = why_nothing_started(held);
+    format!("{started} It was due {due}. {why} then.")
 }
 
 /// The minute a moment is in, the same on every clock: zones differ by whole
@@ -611,8 +700,15 @@ impl Timetable {
     /// to be saved before the next time is acted on.
     ///
     /// When several times have passed, the last of them stays due and the
-    /// others are written down as missed.
-    pub fn follow(&mut self, on: SetTime, zone: &LocalZone, now: Timestamp) -> bool {
+    /// others are written down as missed. `held` says when Sovra was open and
+    /// had to wait.
+    pub fn follow(
+        &mut self,
+        on: SetTime,
+        zone: &LocalZone,
+        now: Timestamp,
+        held: &HeldTimes,
+    ) -> bool {
         let before = self.clone();
         let mut plan = match self.plan.take() {
             Some(plan) if plan.is_for(on) => plan,
@@ -625,14 +721,20 @@ impl Timetable {
             if plan.is_over(now) {
                 self.note(NotStarted {
                     due_at: passed.last.at,
-                    why: WhyNotStarted::MissedAndOver { since },
+                    why: WhyNotStarted::MissedAndOver {
+                        since,
+                        held: held.at(since, passed.last.at),
+                    },
                 });
                 plan.next = None;
             } else {
                 if let Some(due_at) = passed.before_last {
                     self.note(NotStarted {
                         due_at,
-                        why: WhyNotStarted::Missed { since },
+                        why: WhyNotStarted::Missed {
+                            since,
+                            held: held.at(since, due_at),
+                        },
                     });
                 }
                 plan.next = Some(passed.last);
