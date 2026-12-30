@@ -5,35 +5,88 @@ use sovra_core::artifacts::{
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
 
+/// What the bar over the page holds, and what opens from it.
+const ON_BAR: [&str; 8] = [
+    "artifact-search",
+    "library-more",
+    "library-scope",
+    "artifact-back",
+    "artifact-copy",
+    "artifact-save-copy",
+    "artifact-edit",
+    "artifact-more",
+];
+const IN_PANEL: [&str; 5] = [
+    "artifact-favorites",
+    "artifact-folder-all",
+    "artifact-kind-all",
+    "artifact-kind",
+    "artifact-sort",
+];
+
 fn reveal(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId> + Clone + std::fmt::Debug,
     cx: &mut gpui_kit::App,
 ) {
     let id = id.into();
+    let is = |name: &&str| match &id {
+        gpui_kit::ElementId::Name(id) => id == *name,
+        gpui_kit::ElementId::NamedInteger(id, _) => id == *name,
+        _ => false,
+    };
+    let (on_bar, in_panel) = (
+        ON_BAR.iter().any(|n| is(&n)),
+        IN_PANEL.iter().any(|n| is(&n)),
+    );
+    let holder = if in_panel {
+        "artifact-folders"
+    } else {
+        "sovra-artifacts-view"
+    };
     for _ in 0..40 {
         window.render_frame(cx);
-        let page = window.find("sovra-artifacts-view").bounds();
+        let page = window.find(holder).bounds();
         let item = window.find(id.clone()).bounds();
         assert!(
             item.left() >= page.left() && item.right() <= page.right(),
             "{id:?} {item:?} exceeds {page:?}"
         );
-        if item.top() >= page.top() && item.bottom() <= page.bottom() {
+        // What scrolls under the bar cannot be pressed there.
+        let bar = window.try_find("artifact-bar").map(|bar| bar.bounds());
+        let top = match bar {
+            Some(bar)
+                if !on_bar
+                    && !in_panel
+                    && item.top() < bar.bottom()
+                    && item.bottom() > bar.top() =>
+            {
+                bar.bottom()
+            }
+            _ => page.top(),
+        };
+        if item.top() >= top && item.bottom() <= page.bottom() {
             return;
         }
-        let delta = if item.top() < page.top() {
-            page.top() - item.top()
+        let delta = if item.top() < top {
+            top - item.top()
         } else {
             page.bottom() - item.bottom()
         };
         window.scroll(
-            "sovra-artifacts-view",
+            holder,
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
             cx,
         );
     }
     panic!("{id:?} must be reachable by scrolling");
+}
+
+/// Leaves the panel over the page, as a person does to see what it covers.
+fn close_filters(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    window.press("escape", cx);
+    window.render_frame(cx);
+    assert!(window.try_find("artifact-folders").is_none());
 }
 
 /// Horizontally inside the artifacts page. Tall blocks may extend below the fold.
@@ -114,6 +167,9 @@ fn organized_library_and_project_fit_both_themes(cx: &mut TestAppContext) {
                 window.render_frame(cx);
                 let page = window.find("sovra-artifacts-view").bounds();
                 assert!(window.try_find("artifact-page-next").is_none());
+                reveal(window, "library-more", cx);
+                window.click("library-more", cx);
+                window.render_frame(cx);
                 for id in ["artifact-folders", "artifact-grid", "artifact-search"] {
                     let bounds = window.find(id).bounds();
                     assert!(
@@ -125,6 +181,7 @@ fn organized_library_and_project_fit_both_themes(cx: &mut TestAppContext) {
                 window.click("artifact-favorites", cx);
                 window.render_frame(cx);
                 within_page(window, "artifacts-no-results");
+                close_filters(window, cx);
                 reveal(window, "artifact-clear-filters", cx);
                 window.click("artifact-clear-filters", cx);
                 window.render_frame(cx);
@@ -233,16 +290,24 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
                 "this library has no group-shared section"
             );
             on_first_view(window, ("artifact-card", 0usize));
+            on_first_view(window, "artifact-search");
+            on_first_view(window, "library-more");
+            assert!(
+                window.try_find("artifact-folders").is_none(),
+                "the saved work comes before the ways to narrow it"
+            );
+            window.click("library-more", cx);
+            window.render_frame(cx);
             for id in [
-                "artifact-search",
                 "artifact-folders",
                 "artifact-folder-all",
                 "artifact-favorites",
             ] {
                 on_first_view(window, id);
             }
-            on_first_view(window, ("artifact-kind", 0usize));
-            on_first_view(window, ("artifact-sort", 0usize));
+            reveal(window, ("artifact-kind", 0usize), cx);
+            reveal(window, ("artifact-sort", 0usize), cx);
+            reveal(window, "artifact-favorites", cx);
             window.click("artifact-favorites", cx);
             window.render_frame(cx);
             assert!(
@@ -251,6 +316,7 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
             );
             assert!(window.try_find("artifact-grid").is_none());
             on_first_view(window, "artifact-search");
+            close_filters(window, cx);
             reveal(window, "artifact-clear-filters", cx);
             window.click("artifact-clear-filters", cx);
             window.render_frame(cx);
@@ -282,10 +348,12 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
                 "artifact-copy",
                 "artifact-save-copy",
                 "artifact-edit",
-                "artifact-delete",
+                "artifact-more",
             ] {
                 reveal(window, id, cx);
             }
+            window.click("artifact-more", cx);
+            window.render_frame(cx);
             assert_eq!(window.find("artifact-delete").label(), Some("Delete"));
             window.click("artifact-delete", cx);
             window.render_frame(cx);
@@ -302,6 +370,15 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
                 Some(writing)
             );
             assert_eq!(window.find("artifact-title").label(), Some("Garden note"));
+            // Leaving the menu takes the first press on Delete back.
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("artifact-more-menu").is_none());
+            window.click("artifact-more", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("artifact-delete").label(), Some("Delete"));
+            window.press("escape", cx);
+            window.render_frame(cx);
             reveal(window, "artifact-favorite", cx);
             window.click("artifact-favorite", cx);
         })
@@ -389,7 +466,7 @@ fn assert_rust_colours(
     assert_eq!(string, theme_role(theme, "string"), "{place} string");
 }
 
-/// Known-language source is coloured on the card and the open piece.
+/// Known-language source is coloured on the open piece, and plain in the gallery.
 /// A letter stays ordinary writing. The short library still leads the window.
 #[gpui_kit::test]
 fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
@@ -429,14 +506,17 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
             window.render_frame(cx);
-            let card = sovra_ui::take_saved_work_highlight()
-                .expect("the library card colours a rust program");
-            assert_rust_colours(&card, theme.as_ref(), "library card");
-            assert!(!card.code.contains("\n\n"));
+            assert!(
+                sovra_ui::take_saved_work_highlight()
+                    .is_none_or(|card| card.language.is_empty()),
+                "every item in the gallery looks alike, a program too"
+            );
             assert!(window.try_find("shared-artifacts").is_none());
             on_first_view(window, ("artifact-card", 0usize));
+            on_first_view(window, "artifact-search");
+            window.click("library-more", cx);
+            window.render_frame(cx);
             for id in [
-                "artifact-search",
                 "artifact-folders",
                 "artifact-folder-all",
                 "artifact-favorites",
@@ -447,8 +527,9 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
                 .iter()
                 .position(|info| info.kind == ArtifactKind::Code)
                 .unwrap();
-            on_first_view(window, ("artifact-kind", code_kind));
-            on_first_view(window, ("artifact-sort", 0usize));
+            reveal(window, ("artifact-kind", code_kind), cx);
+            reveal(window, ("artifact-sort", 0usize), cx);
+            reveal(window, "artifact-favorites", cx);
             window.click("artifact-favorites", cx);
             window.render_frame(cx);
             assert!(
@@ -456,6 +537,7 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
                 "favorites hides the unpinned program"
             );
             on_first_view(window, "artifact-search");
+            close_filters(window, cx);
             reveal(window, "artifact-clear-filters", cx);
             window.click("artifact-clear-filters", cx);
             window.render_frame(cx);
@@ -507,10 +589,12 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
                 "artifact-copy",
                 "artifact-save-copy",
                 "artifact-edit",
-                "artifact-delete",
+                "artifact-more",
             ] {
                 reveal(window, id, cx);
             }
+            window.click("artifact-more", cx);
+            window.render_frame(cx);
             assert_eq!(window.find("artifact-delete").label(), Some("Delete"));
             window.click("artifact-delete", cx);
             window.render_frame(cx);
@@ -678,4 +762,158 @@ fn written_work_can_be_marked_ok_to_train_on_at_every_size(cx: &mut TestAppConte
             );
         }
     }
+}
+
+/// Tiles stand side by side where there is room, never run off the page or into
+/// each other, and the details stand beside an open piece only in a wide pane.
+#[gpui_kit::test]
+fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for (width, height, scale, columns, beside) in [
+            (640., 420., 100, 2, false),
+            (1280., 820., 100, 4, true),
+            (2560., 1440., 100, 4, true),
+            (640., 420., 200, 1, false),
+        ] {
+            let where_ = format!("{width}×{height} at {scale}% {mode:?}");
+            let (client, _commands, events) = Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.unwrap();
+            let pieces = (0..6)
+                .map(|index| {
+                    let mut piece = garden_note();
+                    piece.id = format!("piece-{index}");
+                    piece.title = "A very long name for a plan of the whole garden".into();
+                    piece
+                })
+                .collect();
+            events
+                .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(pieces)))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+                for _ in 0..3 {
+                    window.render_frame(cx);
+                }
+                let page = window.find("sovra-artifacts-view").bounds();
+                let tiles: Vec<_> = (0..6usize)
+                    .map(|index| window.find(("artifact-card", index)).bounds())
+                    .collect();
+                let first_row = tiles
+                    .iter()
+                    .filter(|tile| tile.top() == tiles[0].top())
+                    .count();
+                assert_eq!(first_row, columns, "{where_}: {tiles:?}");
+                for (index, tile) in tiles.iter().enumerate() {
+                    assert!(
+                        tile.left() >= page.left() && tile.right() <= page.right(),
+                        "{where_}: {tile:?} leaves {page:?}"
+                    );
+                    for other in &tiles[index + 1..] {
+                        assert!(!tile.intersects(other), "{where_}: {tile:?} on {other:?}");
+                    }
+                }
+                // The bar stays while the page runs on under it, except where it
+                // would take too much of a low window: there it scrolls away.
+                let scroll = |window: &mut gpui_kit::Window, down, cx: &mut gpui_kit::App| {
+                    window.scroll(
+                        "sovra-artifacts-view",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(down))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                };
+                let bar = window.find("artifact-bar").bounds();
+                assert!(
+                    bar.left() >= page.left() && bar.right() <= page.right(),
+                    "{where_}"
+                );
+                assert!(
+                    tiles[0].top() >= bar.bottom(),
+                    "{where_}: {bar:?} hides a tile"
+                );
+                scroll(window, -60., cx);
+                let moved = window.find(("artifact-card", 0usize)).bounds().top() < tiles[0].top();
+                let stays = window.find("artifact-bar").bounds().top() == bar.top();
+                if moved {
+                    assert_eq!(stays, height > 800., "{where_}: {bar:?}");
+                }
+                if stays {
+                    assert!(
+                        (bar.size.height + (bar.top() - page.top()) * 2.) * 4.
+                            <= page.size.height + px(16.),
+                        "{where_}: {bar:?} takes too much of {page:?}"
+                    );
+                }
+                scroll(window, 4000., cx);
+                assert!(
+                    window.find("page-title").bounds().top()
+                        >= window.find("artifact-bar").bounds().bottom(),
+                    "{where_}: the title starts clear of the bar"
+                );
+                // The panel opens over the page and moves nothing in it.
+                reveal(window, "library-more", cx);
+                let before = window.find("artifact-grid").bounds();
+                window.click("library-more", cx);
+                window.render_frame(cx);
+                let panel = window.find("artifact-folders").bounds();
+                assert!(
+                    panel.left() >= page.left()
+                        && panel.right() <= page.right()
+                        && panel.top() >= page.top()
+                        && panel.bottom() <= page.bottom(),
+                    "{where_}: the panel {panel:?} leaves {page:?}"
+                );
+                assert_eq!(window.find("artifact-grid").bounds(), before, "{where_}");
+                window.click("library-panel-done", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("artifact-folders").is_none(), "{where_}");
+                shell.update(cx, |shell, cx| shell.open_artifact("piece-0", cx));
+                for _ in 0..3 {
+                    window.render_frame(cx);
+                }
+                let writing = window.find("artifact-preview").bounds();
+                let side = window.find("artifact-side").bounds();
+                assert_eq!(side.left() >= writing.right(), beside, "{where_}");
+                assert!(
+                    !side.intersects(&writing),
+                    "{where_}: {side:?} on {writing:?}"
+                );
+                assert!(
+                    side.left() >= page.left() && side.right() <= page.right(),
+                    "{where_}: {side:?} leaves {page:?}"
+                );
+                reveal(window, "artifact-more", cx);
+                window.click("artifact-more", cx);
+                window.render_frame(cx);
+                let menu = window.find("artifact-more-menu").bounds();
+                assert!(
+                    menu.left() >= page.left()
+                        && menu.right() <= page.right()
+                        && menu.top() >= page.top()
+                        && menu.bottom() <= page.bottom(),
+                    "{where_}: the menu {menu:?} leaves {page:?}"
+                );
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+    cx.update(|cx| design::set_interface_scale(sovra_core::models::InterfaceScale::default(), cx));
 }

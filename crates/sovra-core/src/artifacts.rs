@@ -8,8 +8,10 @@
 //! row, and the compiler lists every `match` to update. Content is plain text,
 //! so every artifact can be previewed, copied and saved as a normal file.
 
+mod glance;
 pub mod library;
 mod project;
+pub use glance::{Glance, GlanceLine, glance};
 pub use project::WebsiteProject;
 
 use serde::{Deserialize, Serialize};
