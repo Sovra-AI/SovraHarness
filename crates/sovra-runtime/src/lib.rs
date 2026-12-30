@@ -1328,6 +1328,11 @@ async fn serve(
         let auth_reload = auth.reloader();
         let chat_reload = chat_history.loader();
         let apps_unlocked = mcp.unlocked();
+        let models_unlocked = models.as_ref().map(models::ModelsRuntime::unlocked);
+        let links_unlocked = connections.unlocked();
+        let rules_unlocked = terminal.unlocked();
+        let phones_unlocked = remote_control.unlocked();
+        let projects_unlocked = projects.unlocked();
         let control_unlock = memory_control.clone();
         let remote_lock = remote_control.clone_lock_notifier();
         let control_lock = memory_control.clone();
@@ -1337,6 +1342,13 @@ async fn serve(
                 on_unlock: Arc::new(move || {
                     control_unlock.invalidate_recall();
                     apps_unlocked();
+                    if let Some(models) = &models_unlocked {
+                        models();
+                    }
+                    links_unlocked();
+                    rules_unlocked();
+                    phones_unlocked();
+                    projects_unlocked();
                     auth_reload();
                     chat_reload();
                 }),

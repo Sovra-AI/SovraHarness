@@ -340,8 +340,12 @@ Locking the local encryption vault or signing out updates `WorkspaceAccessGate`
 and immediately pauses paired-phone remote control (`"Sovra is locked on this
 computer."` / requiring local unlock and sign-in), while clearing visible UI
 workspace state from memory and hiding workspace titlebar/statusbar controls on
-the Login and Unlock screens.
+the Login and Unlock screens. A service that could not read its saved data at a
+locked start keeps that in mind, saves nothing over it and reads it after
+unlocking (AI models, chat links, notifications, terminal rules, paired phones,
+projects, connected apps).
 Evidence: [vault runtime and access gate](../crates/sovra-runtime/src/vault.rs),
+[a locked start with everything saved](../crates/sovra-runtime/tests/vault_and_auth_security.rs),
 [remote control gating](../crates/sovra-runtime/src/remote_control.rs),
 [remote UI guard](../crates/sovra-ui/src/remote_control_view.rs).
 

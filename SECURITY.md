@@ -106,7 +106,9 @@ profile in the sidebar). See
   (`"Sovra is locked on this computer."`), makes
   [workflows](#workflows) wait, and shows the Unlock screen.
   Startup does not load workspace data or allow paired-phone remote control
-  while locked or signed out.
+  while locked or signed out. What could not be read then is not taken for
+  empty and nothing is saved over it. AI models, chat links, notifications,
+  terminal rules, paired phones and projects are read after unlocking.
 - **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
   via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
   leaving zero plaintext SurrealKV files on disk while encrypted; workflows and

@@ -22,7 +22,7 @@ use sovra_core::connections::{
     WhatsAppStatus, channel_of_session, normalize_bot_token, normalize_phone_number, should_answer,
     should_record,
 };
-use sovra_core::{Command, Event, MemoryStore};
+use sovra_core::{Command, Event, MemoryError, MemoryStore};
 
 /// Message ids this computer sent recently; a service may mirror them back.
 const SENT_IDS_REMEMBERED: usize = 200;
@@ -30,6 +30,8 @@ const SENT_IDS_REMEMBERED: usize = 200;
 enum Input {
     /// The memory store, once the runtime has opened it.
     Store(Option<Arc<dyn MemoryStore>>),
+    /// Sovra was unlocked, so what is saved can be read.
+    Unlocked,
     Command(ConnectionCommand),
     PhoneReviews {
         chat: String,
@@ -139,6 +141,7 @@ impl ConnectionsRuntime {
         let actor = Actor {
             owner_sessions: owner_sessions.clone(),
             store: None,
+            unread: false,
             events,
             commands,
             handle: handle.clone(),
@@ -188,6 +191,16 @@ impl ConnectionsRuntime {
     /// saved links resume once it arrives.
     pub(crate) fn attach_store(&self, store: Option<Arc<dyn MemoryStore>>) {
         let _ = self.inbox.try_send(Input::Store(store));
+    }
+
+    /// For when Sovra is unlocked: reads the saved links if they could not be read before.
+    pub(crate) fn unlocked(&self) -> impl Fn() + Send + Sync + 'static {
+        let inbox = self.inbox.downgrade();
+        move || {
+            if let Some(inbox) = inbox.upgrade() {
+                let _ = inbox.try_send(Input::Unlocked);
+            }
+        }
     }
 
     pub(crate) fn handle(&self, command: ConnectionCommand) {
@@ -513,6 +526,9 @@ fn random_telegram_code() -> Option<String> {
 
 struct Actor {
     store: Option<Arc<dyn MemoryStore>>,
+    /// What is saved could not be reached, because Sovra is locked. `state` is then no
+    /// more than a start, and is not saved over it.
+    unread: bool,
     events: Sender<Event>,
     commands: Sender<Command>,
     handle: tokio::runtime::Handle,
@@ -620,6 +636,7 @@ impl Actor {
                     self.load().await;
                     self.resume_saved_links().await;
                 }
+                Input::Unlocked => self.read_if_unread().await,
                 Input::Command(command) => self.command(command).await,
                 Input::PhoneReviews { chat, reply } => {
                     let _ = reply.send(self.phone_reviews(&chat));
@@ -905,9 +922,18 @@ impl Actor {
         }
     }
 
+    async fn read_if_unread(&mut self) {
+        if self.unread {
+            self.load().await;
+            self.resume_saved_links().await;
+        }
+    }
+
     async fn load(&mut self) {
         let Some(store) = &self.store else { return };
-        match store.load_connections().await {
+        let found = store.load_connections().await;
+        self.unread = matches!(found, Err(MemoryError::Unavailable(_)));
+        match found {
             Ok(Some(saved)) => {
                 self.state = saved;
                 for message in &mut self.state.outbound_messages {
@@ -967,6 +993,9 @@ impl Actor {
                 self.remember_people().await;
             }
             Ok(None) => {}
+            Err(MemoryError::Unavailable(error)) => {
+                tracing::info!(%error, "saved connections cannot be read yet");
+            }
             Err(error) => {
                 // A record from an older shape (the mock pairing screen) cannot be read;
                 // replace it once so the warning does not repeat on every launch.
@@ -1084,6 +1113,7 @@ impl Actor {
                 trusted,
             } => self.trust_recipient(channel, &recipient, trusted).await,
             ConnectionCommand::Load => {
+                self.read_if_unread().await;
                 self.emit(ConnectionEvent::Loaded(Box::new(self.state.clone())))
                     .await;
             }
@@ -2017,6 +2047,9 @@ impl Actor {
     }
 
     async fn save(&self) {
+        if self.unread {
+            return;
+        }
         if let Some(store) = &self.store
             && let Err(error) = store.save_connections(&self.state).await
         {
