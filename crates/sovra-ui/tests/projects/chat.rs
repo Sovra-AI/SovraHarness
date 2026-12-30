@@ -96,10 +96,7 @@ fn project_note_starter_sends_once_on_enter_and_keeps_the_chat_in_context(cx: &m
     press(&page, cx, "enter");
     assert_eq!(
         prompts(&page),
-        [(
-            "kitchen".to_owned(),
-            "Add new note: Check delivery".to_owned()
-        )]
+        [("kitchen".to_owned(), "Add note: Check delivery".to_owned())]
     );
     assert!(page.shows(cx, "chat-project-strip"));
     assert!(page.shows(cx, "chat-project-help"));

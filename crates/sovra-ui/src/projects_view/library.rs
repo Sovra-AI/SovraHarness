@@ -258,7 +258,9 @@ impl Row {
                         );
                     }
                 }
-                Target::Meeting(meeting) => view.open_library_meeting(&id, meeting, window, cx),
+                Target::Meeting(meeting) => {
+                    view.open_library_meeting(MeetingFrom::Artifacts, &id, meeting, window, cx);
+                }
                 Target::Saved(key, kind) => {
                     if !shell
                         .read(cx)
@@ -301,6 +303,7 @@ impl ProjectsView {
 
     pub(crate) fn open_library_meeting(
         &mut self,
+        from: MeetingFrom,
         id: &str,
         meeting: &str,
         window: &mut Window,
@@ -313,10 +316,8 @@ impl ProjectsView {
             if view.panel != Panel::Meetings || view.open_id(cx).as_ref() != Some(&id) {
                 return;
             }
-            if !view.meeting_in_the_way(&id, Some(&meeting), cx) {
-                view.focus = PageFocus::Kept;
-                view.edit_meeting(&id, Some(&meeting), window, cx);
-            }
+            view.focus = PageFocus::Kept;
+            view.meeting_from(from, &id, Some(&meeting), window, cx);
         });
     }
 

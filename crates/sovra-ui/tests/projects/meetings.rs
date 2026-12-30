@@ -350,3 +350,36 @@ fn a_meeting_with_unsaved_changes_is_listed_once(cx: &mut TestAppContext) {
     page.click(cx, "project-meeting-draft");
     assert!(page.shows(cx, "meeting-editor"));
 }
+
+#[gpui_kit::test]
+fn the_list_of_meetings_opens_while_one_is_not_saved(cx: &mut TestAppContext) {
+    let (page, mut book) = begin(cx);
+    type_here(&page, cx, "The quote is approved");
+    let first = save(&page, cx);
+    saved(&page, cx, &mut book, first, 0);
+    page.click(cx, "meeting-new");
+    type_here(&page, cx, "Site visit");
+    press(&page, cx, "escape");
+    assert!(
+        page.shows(cx, "meeting-draft") && !page.shows(cx, "meeting-editor"),
+        "one step back from a meeting of the list is the list"
+    );
+    assert!(page.shows(cx, ("meeting-open", 0usize)));
+    page.click(cx, "meeting-draft");
+    assert!(page.shows(cx, "meeting-editor"));
+    page.click(cx, "project-overview");
+    assert!(page.shows(cx, "meeting-draft"));
+    press(&page, cx, "escape");
+    assert!(!page.shows(cx, "project-meetings-panel"));
+
+    page.click(cx, "project-meetings");
+    assert!(page.shows(cx, "meeting-draft"), "it asks for the list");
+    page.click(cx, "project-overview");
+    page.click(cx, "project-meeting-draft");
+    assert!(page.shows(cx, "meeting-editor"));
+    press(&page, cx, "escape");
+    assert!(
+        !page.shows(cx, "project-meetings-panel"),
+        "it was opened from the project's page, and leads back there"
+    );
+}

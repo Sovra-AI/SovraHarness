@@ -37,6 +37,8 @@ pub(super) struct BoardState {
     ticked: BTreeMap<u64, BoardColumn>,
     /// The card whose menu is open.
     menu: Option<u64>,
+    /// The card whose menu was opened last.
+    menu_of: Option<u64>,
     /// The card that was ticked or moved last, and when.
     pressed: Option<(u64, std::time::Instant)>,
 }
@@ -871,8 +873,10 @@ impl ProjectsView {
             .on_open_change(cx.listener(move |view, open: &bool, _, cx| {
                 if *open {
                     view.board.menu = Some(id);
+                    view.board.menu_of = Some(id);
                 } else if view.board.menu == Some(id) {
                     view.board.menu = None;
+                    view.menu_closed = Some(view.card_focus.clone());
                 }
                 cx.notify();
             }))
@@ -884,11 +888,16 @@ impl ProjectsView {
                     cx,
                 )
                 .toggled(self.board.menu == Some(id))
+                .when(self.board.menu_of == Some(id), |button| {
+                    button.track_focus(&self.card_focus)
+                })
                 .tooltip("Edit, move or archive"),
             )
             .content(move |_, _, cx| {
-                view.update(cx, |view, cx| view.card_menu_items(&project_id, id, cx))
-                    .unwrap_or_else(|_| div().into_any_element())
+                let items = view
+                    .update(cx, |view, cx| view.card_menu_items(&project_id, id, cx))
+                    .unwrap_or_else(|_| div().into_any_element());
+                parts::floating("board-menu-popup", items)
             })
             .into_any_element()
     }

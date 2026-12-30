@@ -8,6 +8,22 @@
   slip can be undone. On the board, a card has a tick and one **•••** menu instead of a
   row of buttons.
 - **Unfinished work and messages are easier to find again.** A task or meeting you did not
-  save has its own line on the project's page, messages show even while the list is put
-  away, a search no longer follows you into another project, and going back returns to
-  where you were.
+  save has its own line on the project's page, and so have instructions, kept for each
+  project on its own. The list of meetings opens while one of them is not saved. Messages
+  show even while the list is put away, a search no longer follows you into another
+  project, and going back returns to where you were, one step at a time.
+- **Words stay where they belong.** After `/note` and choosing a project, what you type is
+  the note, and no longer sticks to the command and goes to the AI. A chat keeps its name
+  when the box for a new one is empty, and Escape there ends only the renaming.
+- **A phone can press what is in a menu.** **Add**, **•••** and a card's menu count as on
+  screen for remote control and Development mode.
+- **A chat you put in a project opens there.** **Cancel** and **Escape** lead back to the
+  chat instead of to the project you used last.
+- **One unreadable file no longer marks the others.** A file or note says **Scanned ·
+  partial** when something in it could not be read, or when Sovra cannot tell which one it
+  was. Before, removing any file or note marked all the others for good.
+- **Things open where you look.** Beside a chat, a helper's details open under the helper
+  you pressed. A meeting you opened from a project's artifacts leads back to them, and
+  Escape from a menu gives the keyboard back to its button.
+- A project says in one line what is in it, such as "2 chats · 1 task", in the list and on
+  the knowledge map, and leaves out what there is none of.

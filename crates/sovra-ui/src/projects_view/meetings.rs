@@ -23,6 +23,7 @@ use sovra_core::projects::{
 };
 use sovra_core::{Command, LocalZone, Timestamp};
 
+use super::home::draft_line;
 use super::parts::{self, Line, State};
 use super::{PageFocus, Panel, ProjectsView, caption, fill, section_title};
 use crate::RuntimeClient;
@@ -35,6 +36,19 @@ pub(super) struct MeetingsState {
     pub(super) picking: bool,
     drafts: BTreeMap<String, Editor>,
     next: u64,
+    /// The list is asked for, though a meeting is being written.
+    listing: bool,
+    /// Where the meeting being written was opened, and leads back to.
+    from: MeetingFrom,
+}
+
+/// Where a meeting was opened.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MeetingFrom {
+    #[default]
+    Page,
+    List,
+    Artifacts,
 }
 
 impl MeetingsState {
@@ -53,6 +67,21 @@ impl MeetingsState {
         } else {
             title.to_owned()
         })
+    }
+
+    /// Whether one step back from here is the list of meetings.
+    pub(super) fn leads_to_list(&self, project: Option<&str>) -> bool {
+        self.from == MeetingFrom::List && self.writing(project)
+    }
+
+    /// Whether it is the list of artifacts.
+    pub(super) fn leads_to_artifacts(&self, project: Option<&str>) -> bool {
+        self.from == MeetingFrom::Artifacts && self.writing(project)
+    }
+
+    /// Whether a meeting is open here, and not the list.
+    fn writing(&self, project: Option<&str>) -> bool {
+        !self.listing && project.is_some_and(|project| self.drafts.contains_key(project))
     }
 
     /// Whether this meeting is the one being written: it already has its line.
@@ -90,13 +119,6 @@ impl Editor {
     }
 }
 
-pub(super) fn count(n: usize) -> String {
-    match n {
-        1 => "1 meeting".into(),
-        _ => format!("{n} meetings"),
-    }
-}
-
 pub(super) fn date(zone: &LocalZone, at: Timestamp) -> String {
     let stamp = zone.rfc3339(at);
     let clock = stamp
@@ -114,7 +136,39 @@ impl ProjectsView {
 
     pub(crate) fn meetings_now(&mut self, id: &str, cx: &mut Context<Self>) {
         self.arrive(id);
+        self.list_meetings(cx);
+    }
+
+    /// All meetings of the project, also while one of them is being written.
+    pub(super) fn list_meetings(&mut self, cx: &mut Context<Self>) {
+        self.meetings.drop_unchanged(cx);
+        self.meetings.listing = true;
+        self.meetings.from = MeetingFrom::Page;
+        self.scroll.set_offset(gpui_kit::Point::default());
         self.go(Panel::Meetings, cx);
+    }
+
+    /// Goes on with the meeting that is being written.
+    pub(super) fn go_on_with_meeting(&mut self, from: MeetingFrom, cx: &mut Context<Self>) {
+        self.meetings.listing = false;
+        self.meetings.from = from;
+        self.scroll.set_offset(gpui_kit::Point::default());
+        self.go(Panel::Meetings, cx);
+    }
+
+    /// Opens a meeting of a list, or a new one for `None`.
+    pub(super) fn meeting_from(
+        &mut self,
+        from: MeetingFrom,
+        id: &str,
+        meeting: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.meeting_in_the_way(id, meeting, cx) {
+            self.edit_meeting(id, meeting, window, cx);
+        }
+        self.meetings.from = from;
     }
 
     /// Whether another meeting is open here with words that are not saved, or
@@ -129,6 +183,8 @@ impl ProjectsView {
         let Some(editor) = self.meetings.drafts.get(id) else {
             return false;
         };
+        self.meetings.listing = false;
+        self.meetings.from = MeetingFrom::Page;
         let same = wanted.map_or(editor.revision == 0, |key| editor.id == key);
         if !same {
             self.say(
@@ -275,6 +331,8 @@ impl ProjectsView {
                 }
             }),
         ];
+        self.meetings.listing = false;
+        self.meetings.from = MeetingFrom::Page;
         self.meetings.drafts.insert(
             id.into(),
             Editor {
@@ -364,9 +422,20 @@ impl ProjectsView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium);
-        if let Some(editor) = self.meetings.drafts.get(&project.id) {
+        if let Some(editor) = self.meetings.drafts.get(&project.id)
+            && !self.meetings.listing
+        {
+            let step = |words: &'static str, cx: &Context<Self>| {
+                design::quiet_icon_button("project-overview", IconName::ChevronLeft, words, cx)
+                    .on_click(cx.listener(|view, _, _, cx| view.step_back(cx)))
+            };
+            let back = match self.meetings.from {
+                MeetingFrom::Page => Self::back(cx),
+                MeetingFrom::List => step("Back to meetings", cx),
+                MeetingFrom::Artifacts => step("Back to artifacts", cx),
+            };
             return panel
-                .child(Self::meeting_editor(project, editor, &zone, cx))
+                .child(Self::meeting_editor(project, editor, &zone, back, cx))
                 .into_any_element();
         }
         let target = project.id.clone();
@@ -380,7 +449,7 @@ impl ProjectsView {
                     design::calm_button("meeting-new", "New meeting", cx)
                         .icon(IconName::Plus)
                         .on_click(cx.listener(move |view, _, window, cx| {
-                            view.edit_meeting(&target, None, window, cx);
+                            view.meeting_from(MeetingFrom::List, &target, None, window, cx);
                         })),
                     full,
                     cx,
@@ -389,7 +458,7 @@ impl ProjectsView {
             ],
             cx,
         ));
-        if project.meetings.is_empty() {
+        if project.meetings.is_empty() && !self.meetings.drafts.contains_key(&project.id) {
             panel = panel.child(caption(
                 "meetings-empty",
                 "Choose New meeting or type “Create meeting: Weekly” in chat. Start a line with “Action:” to suggest a task. You choose which meetings add cards.",
@@ -399,16 +468,34 @@ impl ProjectsView {
         if full {
             panel = panel.child(caption("meetings-full",format!("This project has reached its limit of {MAX_MEETINGS} meetings. You can still edit them."),cx));
         }
-        let mut meetings: Vec<_> = project.meetings.iter().collect();
+        let draft = self.meetings.draft_name(&project.id, cx).map(|name| {
+            parts::row(cx).child(design::in_sight(
+                draft_line("meeting-draft", name, cx).on_click(
+                    cx.listener(|view, _, _, cx| view.go_on_with_meeting(MeetingFrom::List, cx)),
+                ),
+            ))
+        });
+        let mut meetings: Vec<_> = project
+            .meetings
+            .iter()
+            .filter(|meeting| !self.meetings.drafting(&project.id, &meeting.id))
+            .collect();
         meetings.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
         panel
+            .children(draft)
             .child(v_flex().w_full().min_w_0().gap(t.space.hair).children(
                 meetings.into_iter().enumerate().map(|(index, meeting)| {
                     let (target, key) = (project.id.clone(), meeting.id.clone());
                     parts::row(cx).child(design::in_sight(
                         Self::meeting_line(("meeting-open", index), meeting, &zone, cx).on_click(
                             cx.listener(move |view, _, window, cx| {
-                                view.edit_meeting(&target, Some(&key), window, cx);
+                                view.meeting_from(
+                                    MeetingFrom::List,
+                                    &target,
+                                    Some(&key),
+                                    window,
+                                    cx,
+                                );
                             }),
                         ),
                     ))
@@ -421,6 +508,7 @@ impl ProjectsView {
         project: &Project,
         editor: &Editor,
         zone: &LocalZone,
+        back: Button,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -455,7 +543,7 @@ impl ProjectsView {
             .min_w_0()
             .gap(t.space.medium)
             .child(parts::panel_head(
-                Self::back(cx),
+                back,
                 "meeting-heading",
                 heading,
                 Vec::new(),

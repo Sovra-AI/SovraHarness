@@ -43,6 +43,7 @@ impl ProjectsView {
         let adding = shell.state.projects.adding.as_ref() == Some(&project.id);
         let add = design::calm_button("project-add", if adding { "Adding…" } else { "Add" }, cx)
             .icon(IconName::Plus)
+            .track_focus(&self.add_focus)
             // A screen reader says whether what it opens is showing.
             .toggled(self.menu == Some(Menu::Add))
             .tooltip("Add files, a note, a task, a meeting or a chat");
@@ -65,6 +66,7 @@ impl ProjectsView {
             "More for this project",
             cx,
         )
+        .track_focus(&self.more_focus)
         .toggled(self.menu == Some(Menu::More));
         bar.push(self.opens(Menu::More, more, cx));
         bar
@@ -103,18 +105,28 @@ impl ProjectsView {
                 view.menu = Some(menu);
             } else if view.menu == Some(menu) {
                 view.menu = None;
+                view.menu_closed = Some(view.focus_of(menu));
             }
             cx.notify();
         }))
         .trigger(button)
         .content(move |_, _, cx| {
-            view.update(cx, |view, cx| match menu {
-                Menu::Add => view.add_menu(cx),
-                Menu::More => view.more_menu(cx),
-            })
-            .unwrap_or_else(|_| div().into_any_element())
+            let sheet = view
+                .update(cx, |view, cx| match menu {
+                    Menu::Add => view.add_menu(cx),
+                    Menu::More => view.more_menu(cx),
+                })
+                .unwrap_or_else(|_| div().into_any_element());
+            parts::floating("project-menu-popup", sheet)
         })
         .into_any_element()
+    }
+
+    pub(super) fn focus_of(&self, menu: Menu) -> gpui_kit::FocusHandle {
+        match menu {
+            Menu::Add => self.add_focus.clone(),
+            Menu::More => self.more_focus.clone(),
+        }
     }
 
     /// The menu has done its work, and what it leads to is in the list.

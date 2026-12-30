@@ -155,6 +155,11 @@ fn documents_and_meetings_open_in_the_project(cx: &mut TestAppContext) {
     page.click(cx, ("project-library-meeting", 0usize));
     assert!(page.shows(cx, "meeting-editor"));
     assert!(page.shows(cx, "chat-composer-input"));
+    page.click(cx, "project-overview");
+    assert!(
+        page.shows(cx, ("project-library-meeting", 0usize)),
+        "it leads back to the artifacts it was opened from"
+    );
 }
 
 #[gpui_kit::test]

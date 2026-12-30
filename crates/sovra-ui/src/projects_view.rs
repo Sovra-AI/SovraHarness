@@ -27,7 +27,7 @@ use sovra_core::file_index::IndexStatus;
 use sovra_core::projects::SavedRecording;
 use sovra_core::projects::{
     MAX_PROJECT_ABOUT, MAX_PROJECT_NAME, MAX_PROJECT_NOTE, OfferedProject, Project, ProjectCommand,
-    ProjectSource, RecordingSource, SourceKind, offered_projects,
+    ProjectEvent, ProjectSource, RecordingSource, SourceKind, offered_projects,
 };
 use sovra_core::{Command, Timestamp, format_relative_time};
 
@@ -49,6 +49,8 @@ mod reader;
 mod recording;
 pub(crate) use recording::recording_banner;
 mod sharing;
+
+pub(crate) use meetings::MeetingFrom;
 use menus::Menu;
 use parts::{Line, State, Told, caption, section_title};
 
@@ -109,10 +111,18 @@ pub(crate) struct ProjectsView {
     /// is gone; focus moves here so Tab and Escape still have a place to start.
     pub(crate) page_focus: gpui_kit::FocusHandle,
     focus: PageFocus,
+    add_focus: gpui_kit::FocusHandle,
+    more_focus: gpui_kit::FocusHandle,
+    /// The button of the card whose menu was opened last.
+    card_focus: gpui_kit::FocusHandle,
+    /// The button of a menu that was put away. The keyboard goes on from there.
+    menu_closed: Option<gpui_kit::FocusHandle>,
     /// The panel on the last frame, to notice one closing.
     panel_shown: Panel,
     /// A chat the person is putting into a project.
     filing: Option<String>,
+    /// A project and the chat on its way into it. It opens there once it is in.
+    following: Option<(String, String)>,
     show_deleted: bool,
     share: sharing::Draft,
     sharing: Option<sharing::Pending>,
@@ -125,8 +135,11 @@ pub(crate) struct ProjectsView {
     note_for: Option<String>,
     /// Notes begun in other projects. Their words wait for the person there.
     notes: BTreeMap<String, String>,
-    /// The project whose instructions are being changed.
-    about_for: Option<String>,
+    /// The project whose instructions are being changed, and what they were.
+    about_for: Option<(String, String)>,
+    /// Instructions begun in other projects and not saved: what they were, and
+    /// the words that wait there.
+    abouts: BTreeMap<String, (String, String)>,
     /// A note on its way to this project. Its words stay until it is kept.
     saving_note: Option<(String, u64)>,
     /// Chats moved in while the list is open. They keep their rows.
@@ -137,22 +150,6 @@ pub(crate) struct ProjectsView {
     /// Where what is open in its place is.
     scroll: gpui_kit::ScrollHandle,
     _events: [Subscription; 3],
-}
-
-fn things(count: usize) -> String {
-    match count {
-        0 => "Nothing added yet".into(),
-        1 => "1 thing".into(),
-        count => format!("{count} things"),
-    }
-}
-
-fn chats(count: usize) -> String {
-    match count {
-        0 => "no chats yet".into(),
-        1 => "1 chat".into(),
-        count => format!("{count} chats"),
-    }
 }
 
 /// A chat by name, without its messages.
@@ -342,6 +339,32 @@ struct Reading {
     status: IndexStatus,
     paused: bool,
     partial: bool,
+    /// What could not be read, each beginning with its place in the folder.
+    issues: Vec<String>,
+}
+
+impl Reading {
+    /// Whether something in `source` could not be read. The copies and notes of
+    /// a project are in one folder: what is said about another one of them, or
+    /// about the hidden place of what was removed, is not about this one.
+    fn is_partial(&self, source: &ProjectSource, project: &Project) -> bool {
+        if !self.partial || source.kind == SourceKind::Folder || self.issues.is_empty() {
+            return self.partial;
+        }
+        let is_about = |issue: &str, other: &ProjectSource| {
+            (other.path.file_name())
+                .and_then(|name| issue.strip_prefix(&*name.to_string_lossy()))
+                .is_some_and(|rest| rest.starts_with(": "))
+        };
+        self.issues.iter().any(|issue| {
+            is_about(issue, source)
+                || !(issue.starts_with('.')
+                    || project
+                        .sources
+                        .iter()
+                        .any(|other| other.kind != SourceKind::Folder && is_about(issue, other)))
+        })
+    }
 }
 
 fn source_statuses(shell: &Shell) -> BTreeMap<PathBuf, Reading> {
@@ -359,6 +382,7 @@ fn source_statuses(shell: &Shell) -> BTreeMap<PathBuf, Reading> {
                         && (!root.issues.is_empty()
                             || root.progress.skipped > 0
                             || root.progress.failed > 0),
+                    issues: root.issues.clone(),
                 },
             )
         })
@@ -370,6 +394,7 @@ fn source_statuses(shell: &Shell) -> BTreeMap<PathBuf, Reading> {
                 status: *status,
                 paused: false,
                 partial: false,
+                issues: Vec::new(),
             },
         )
     }));
@@ -410,7 +435,7 @@ impl SourceState {
         let read = root.and_then(|path| reading.get(path));
         let status = read.map(|info| info.status);
         let paused = read.is_some_and(|info| info.paused);
-        let partial = read.is_some_and(|info| info.partial);
+        let partial = read.is_some_and(|info| info.is_partial(source, project));
         let missing = source.on && root.is_none();
         Self {
             words: if missing {
@@ -645,8 +670,13 @@ impl ProjectsView {
             creating: None,
             page_focus: cx.focus_handle(),
             focus: PageFocus::Kept,
+            add_focus: cx.focus_handle(),
+            more_focus: cx.focus_handle(),
+            card_focus: cx.focus_handle(),
+            menu_closed: None,
             panel_shown: Panel::Closed,
             filing: None,
+            following: None,
             show_deleted: false,
             share: sharing::Draft::default(),
             sharing: None,
@@ -656,6 +686,7 @@ impl ProjectsView {
             note_for: None,
             notes: BTreeMap::new(),
             about_for: None,
+            abouts: BTreeMap::new(),
             saving_note: None,
             moved: Vec::new(),
             row_pressed: None,
@@ -751,6 +782,46 @@ impl ProjectsView {
     ) {
         self.filing = Some(session_id.to_owned());
         self.type_name(window, cx);
+    }
+
+    /// The chat stays where it was, and so does the person.
+    fn stop_filing(&mut self, cx: &mut Context<Self>) {
+        let chat = self.filing.take();
+        self.settle(cx);
+        if let Some(chat) = chat {
+            self.show_chat(chat, cx);
+        }
+    }
+
+    /// Opens a chat after what is going on now: the shell may be in the middle of it.
+    fn show_chat(&self, chat: String, cx: &mut Context<Self>) {
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, |shell, cx| shell.select_thread(&chat, cx));
+        });
+    }
+
+    /// The chat that was put in a project is what the person sees there.
+    pub(crate) fn follow_chat(&mut self, event: &ProjectEvent, cx: &mut Context<Self>) {
+        let ProjectEvent::Changed(project) = event else {
+            return;
+        };
+        let Some((id, chat)) = self
+            .following
+            .take_if(|(id, chat)| *id == project.id && project.chats.contains(chat))
+        else {
+            return;
+        };
+        // The shell is telling this, so it is not to be read before it has finished.
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                let there = shell.state.projects.opened().is_some_and(|p| p.id == id);
+                if there && shell.state.active_tab == sovra_core::NavTab::Projects {
+                    shell.select_thread(&chat, cx);
+                }
+            });
+        });
     }
 
     /// Puts the cursor in the new project's name.
@@ -890,22 +961,49 @@ impl ProjectsView {
             .update(cx, |note, cx| note.set_value("", window, cx));
     }
 
-    /// Opens the instructions. What was being typed for this project is kept
-    /// when another panel was opened in between.
+    /// Opens the instructions. What was being typed is kept, for this project
+    /// and for another one.
     fn write_about(&mut self, about: String, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.open_id(cx);
-        let keep = id.is_some() && self.about_for == id;
-        self.about.update(cx, |state, cx| {
-            if !keep {
-                // The cursor goes after the words, as `fill` does for a one-line box.
-                let end = about.len();
-                state.set_value(about, window, cx);
-                state.set_selected_range(end..end, cx);
+        let Some(id) = self.open_id(cx) else { return };
+        let writing = (self.about_for.as_ref()).is_some_and(|(open, _)| *open == id)
+            && self.about_changed(cx);
+        if !writing {
+            let words = self.about.read(cx).value().to_string();
+            if let Some((other, was)) = self.about_for.take()
+                && other != id
+                && words != was
+            {
+                self.abouts.insert(other, (was, words));
             }
-            state.focus(window, cx);
-        });
-        self.about_for = id;
+            let (was, words) = self
+                .abouts
+                .remove(&id)
+                .unwrap_or_else(|| (about.clone(), about));
+            self.about.update(cx, |state, cx| {
+                // The cursor goes after the words, as `fill` does for a one-line box.
+                let end = words.len();
+                state.set_value(words, window, cx);
+                state.set_selected_range(end..end, cx);
+            });
+            self.about_for = Some((id, was));
+        }
+        self.about.update(cx, |state, cx| state.focus(window, cx));
         self.go(Panel::About, cx);
+    }
+
+    /// Whether the instructions in the box are not what they were.
+    fn about_changed(&self, cx: &App) -> bool {
+        (self.about_for.as_ref())
+            .is_some_and(|(_, was)| self.about.read(cx).value().as_ref() != was)
+    }
+
+    /// Whether instructions were begun for `project` and not saved.
+    fn about_unsaved(&self, project: &str, cx: &App) -> bool {
+        if (self.about_for.as_ref()).is_some_and(|(open, _)| open == project) {
+            self.about_changed(cx)
+        } else {
+            self.abouts.contains_key(project)
+        }
     }
 
     fn save_about(&mut self, cx: &mut Context<Self>) {
@@ -933,18 +1031,57 @@ impl ProjectsView {
         shell.state.projects.opened().map(|p| p.id.clone())
     }
 
-    /// Escape and Back: first the menu, then what is open in the list's place.
-    /// What was typed stays for the next time it opens.
+    /// Escape and Back: first the menu, then what is open in the list's place,
+    /// one step at a time as its arrow does. What was typed stays for the next
+    /// time it opens.
     pub(crate) fn close_open_panel(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.menu.take().is_some() {
+        if let Some(menu) = self.menu.take() {
+            self.menu_closed = Some(self.focus_of(menu));
             cx.notify();
+            return true;
+        }
+        if self.filing.is_some() {
+            self.stop_filing(cx);
             return true;
         }
         if self.panel == Panel::Closed {
             return false;
         }
-        self.go(Panel::Closed, cx);
+        self.step_back(cx);
         true
+    }
+
+    fn step_back(&mut self, cx: &mut Context<Self>) {
+        if self.panel == Panel::Meetings && self.meetings.leads_to_list(self.seen.as_deref()) {
+            self.list_meetings(cx);
+            return;
+        }
+        if self.panel == Panel::Meetings && self.meetings.leads_to_artifacts(self.seen.as_deref()) {
+            self.go(Panel::Saved, cx);
+            return;
+        }
+        let to = if self.panel == Panel::Reader {
+            self.reader.back()
+        } else {
+            Panel::Closed
+        };
+        self.go(to, cx);
+    }
+
+    /// Escape in the box for a chat's name ends only that.
+    fn stop_renaming_chat(&self, cx: &mut Context<Self>) -> bool {
+        self.panel == Panel::Conversations
+            && self.menu.is_none()
+            && self
+                .shell
+                .update(cx, |shell, cx| {
+                    let renaming = shell.state.renaming_thread_id.is_some();
+                    if renaming {
+                        shell.cancel_rename_thread(cx);
+                    }
+                    renaming
+                })
+                .unwrap_or_default()
     }
 
     fn add_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -1073,7 +1210,7 @@ impl ProjectsView {
                     ))
                     .child(h_flex().child(design::in_sight(
                         design::calm_button("project-filing-cancel", "Cancel", cx)
-                            .on_click(cx.listener(|view, _, _, cx| view.settle(cx))),
+                            .on_click(cx.listener(|view, _, _, cx| view.stop_filing(cx))),
                     ))),
             ),
             None if self.meetings.picking => page.child(design::page_header(
@@ -1134,17 +1271,8 @@ impl ProjectsView {
                 .children(projects.iter().enumerate().map(|(index, project)| {
                     let id = project.id.clone();
                     let details = format!(
-                        "{} · {} · {}",
-                        if project.meetings.is_empty() {
-                            things(project.sources.len())
-                        } else {
-                            format!(
-                                "{} · {}",
-                                meetings::count(project.meetings.len()),
-                                things(project.sources.len())
-                            )
-                        },
-                        chats(match shown.chats_of(project).len() {
+                        "{} · {}",
+                        project.whats_in(match shown.chats_of(project).len() {
                             // Older chats are loaded when the project opens.
                             0 => project.chats.len(),
                             loaded => loaded,
@@ -1178,6 +1306,7 @@ impl ProjectsView {
                         let moving = view.filing.take();
                         if let Some(shell) = view.shell.upgrade() {
                             if let Some(session_id) = moving {
+                                view.following = Some((id.clone(), session_id.clone()));
                                 send(
                                     ProjectCommand::AddChat {
                                         id: id.clone(),
@@ -1847,6 +1976,7 @@ impl ProjectsView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let id = chat.id.clone();
+        let empty = input.read(cx).value().trim().is_empty();
         h_flex()
             .w_full()
             .min_w_0()
@@ -1861,7 +1991,7 @@ impl ProjectsView {
                         .aria_label("Chat title"),
                 ),
             )
-            .child(design::in_sight(
+            .child(design::in_sight(design::resting(
                 design::calm_button("project-rename-chat-save", "Save", cx).on_click(cx.listener(
                     move |view, _, _, cx| {
                         let _ = view
@@ -1869,7 +1999,9 @@ impl ProjectsView {
                             .update(cx, |shell, cx| shell.commit_rename_thread(&id, cx));
                     },
                 )),
-            ))
+                empty,
+                cx,
+            )))
             .child(design::in_sight(
                 design::button("project-rename-chat-cancel", "Cancel", cx)
                     .ghost()
@@ -2059,8 +2191,16 @@ impl Render for ProjectsView {
             self.scroll.set_offset(gpui_kit::Point::default());
         }
         self.panel_shown = self.panel;
-        if closed || window.focused(cx).is_none() {
+        let lost = window.focused(cx).is_none();
+        if closed || lost {
             self.focus = PageFocus::Wanted;
+        }
+        if let Some(button) = self.menu_closed.take()
+            && lost
+            && !closed
+        {
+            self.focus = PageFocus::Kept;
+            button.focus(window, cx);
         }
         if std::mem::replace(&mut self.focus, PageFocus::Kept) == PageFocus::Wanted {
             // The list's name box keeps focus when the person was sent to it,
@@ -2134,7 +2274,9 @@ impl Render for ProjectsView {
                 t.space.large
             })
             .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && view.close_open_panel(cx) {
+                if event.keystroke.key == "escape"
+                    && (view.stop_renaming_chat(cx) || view.close_open_panel(cx))
+                {
                     cx.stop_propagation();
                 }
             }))

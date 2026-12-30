@@ -10,7 +10,7 @@ use sovra_core::projects::{BoardCard, BoardColumn};
 const SHOWN: usize = 3;
 
 /// Something that was begun and not saved, and the press that goes on with it.
-fn draft_line(id: &'static str, name: String, cx: &App) -> Button {
+pub(super) fn draft_line(id: &'static str, name: String, cx: &App) -> Button {
     parts::line(
         id,
         format!("Go on with {name}. It is not saved yet"),
@@ -52,9 +52,7 @@ impl ProjectsView {
             .min_w_0()
             .gap(t.space.large)
             .children(Self::newer(shown, project, cx))
-            .when(!project.about.is_empty(), |page| {
-                page.child(Self::instructions_line(project, cx))
-            })
+            .children(self.instructions_part(project, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -111,6 +109,25 @@ impl ProjectsView {
                 ))
                 .into_any_element(),
         )
+    }
+
+    /// What every chat here knows, or the way back to changing it.
+    fn instructions_part(&self, project: &Project, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.about_unsaved(&project.id, cx) {
+            let about = project.about.clone();
+            return Some(
+                parts::row(cx)
+                    .child(design::in_sight(
+                        draft_line("project-about-draft", "Instructions".to_owned(), cx).on_click(
+                            cx.listener(move |view, _, window, cx| {
+                                view.write_about(about.clone(), window, cx);
+                            }),
+                        ),
+                    ))
+                    .into_any_element(),
+            );
+        }
+        (!project.about.is_empty()).then(|| Self::instructions_line(project, cx))
     }
 
     fn instructions_line(project: &Project, cx: &mut Context<Self>) -> AnyElement {
@@ -542,14 +559,15 @@ impl ProjectsView {
         let more = (count > 0).then(|| {
             design::in_sight(
                 parts::see_all("project-meetings", Some(count), "meetings", cx)
-                    .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Meetings, cx))),
+                    .on_click(cx.listener(|view, _, _, cx| view.list_meetings(cx))),
             )
             .into_any_element()
         });
         let draft = self.meetings.draft_name(&project.id, cx).map(|name| {
             parts::row(cx).child(design::in_sight(
-                draft_line("project-meeting-draft", name, cx)
-                    .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Meetings, cx))),
+                draft_line("project-meeting-draft", name, cx).on_click(
+                    cx.listener(|view, _, _, cx| view.go_on_with_meeting(MeetingFrom::Page, cx)),
+                ),
             ))
         });
         let none = (count == 0 && draft.is_none()).then(|| {
@@ -582,7 +600,7 @@ impl ProjectsView {
                 parts::row(cx).child(design::in_sight(
                     Self::meeting_line(("project-meeting", index), meeting, &zone, cx).on_click(
                         cx.listener(move |view, _, window, cx| {
-                            view.open_library_meeting(&id, &key, window, cx);
+                            view.open_library_meeting(MeetingFrom::Page, &id, &key, window, cx);
                         }),
                     ),
                 ))

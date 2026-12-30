@@ -165,11 +165,8 @@ impl MapPage {
                 format!("project:{}", project.id),
                 &project.name,
                 format!(
-                    "{} chats · {} sources · {} meetings · {} cards\n{}",
-                    project.chats.len(),
-                    project.in_use(),
-                    project.meetings.len(),
-                    project.board.cards.iter().filter(|c| !c.archived).count(),
+                    "{}\n{}",
+                    project.whats_in(project.chats.len()),
                     project.about
                 ),
             );

@@ -1,5 +1,6 @@
 //! Open the in-project reader from the source list or a chat shortcut.
 use super::Shell;
+use crate::projects_view::MeetingFrom;
 use gpui_kit::Context;
 use std::path::Path;
 
@@ -48,7 +49,7 @@ impl Shell {
         {
             self.open_project(id, cx);
             self.projects_view.update(cx, |view, cx| {
-                view.open_library_meeting(id, meeting, window, cx);
+                view.open_library_meeting(MeetingFrom::Page, id, meeting, window, cx);
             });
         }
     }

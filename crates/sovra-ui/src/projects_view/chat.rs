@@ -14,7 +14,7 @@ pub(crate) fn welcome(project: &Project, cx: &mut Context<Shell>) -> AnyElement 
             "project-chat-note",
             "New note",
             IconName::StickyNote,
-            "Add new note: ",
+            "Add note: ",
         ),
         (
             "project-chat-todo",

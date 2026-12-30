@@ -77,7 +77,8 @@ name filled in; you press **Create project**.
 
 To put a chat you already had in a project, open it, then press **Put in a
 project** under its name in the chat list. Choose a project, or type the name of
-a new one. From inside a project, use **Add → A chat you already had**.
+a new one, and the chat opens there. **Cancel** leads back to it and moves nothing.
+From inside a project, use **Add → A chat you already had**.
 
 ## Add things
 
@@ -109,13 +110,15 @@ still running, wait for it to finish and open the folder again.
 **Waiting to be read** means Sovra has not started on it. **Reading…** means the item is queued or being checked. **Scanned** means
 the scan finished. **Scanned · partial** means some items were skipped or
 couldn't be read. Files and notes in the project's own folder share one
-scan and show its status together. After a failure, press **Try again** beside it.
+scan, and what is said about one of them does not mark the others. If Sovra cannot
+tell which one it was, they all say so. After a failure, press **Try again** beside it.
 Under **Files and notes → See all**, the circular arrow reads a thing again. Refreshing a copy reads the copy in the
 project. Add the original file again to bring in changes made elsewhere.
 
 Press **Open board** beside **Tasks** or type “Bring up my board” to work with the
 project's tasks beside the chat. Use **••• → Instructions** for anything every
 chat in the project should know. They are shown at the top of the project's page.
+Changes you did not save wait there as **Not saved yet**, for each project on its own.
 
 ## Ask about the project
 
@@ -279,7 +282,8 @@ a link keeps the original.
    the notes by default. To make tasks, switch on adding cards and choose
    **Save & add cards**. On a phone check the switch before saving.
    The phone keeps one meeting you did not save. Its project and **More → Meetings**
-   say **Not saved yet**, and lead back to it.
+   say **Not saved yet**, and lead back to it. On desktop it is also the first line
+   under **Meetings → See all**, with the other meetings below it.
    Action detection works locally without a chat model.
 4. Reopen the meeting to edit the notes and see the linked cards and their
    current status. In a project chat, try `Show meetings` or ask for a
@@ -409,7 +413,8 @@ on your computer.
 
 ## With a keyboard or a screen reader
 
-Everything on these pages works with Tab, Enter and Escape. A screen reader says
+Everything on these pages works with Tab, Enter and Escape. Escape goes one step
+back, as the arrow beside the title does, and keeps what you typed. A screen reader says
 each control's name, whether **Add** and **•••** are open, and
 where the keyboard landed after a page changes: "Projects", or "The project" and
 its name. **Delete** says "Delete project?" before the second press.

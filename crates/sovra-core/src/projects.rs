@@ -160,6 +160,29 @@ impl Project {
         self.sources.iter().filter(|source| source.on).count()
     }
 
+    /// What is in the project, in one line, with the names its page uses. What
+    /// there is none of is not mentioned. `chats`: how many of them are known.
+    pub fn whats_in(&self, chats: usize) -> String {
+        let tasks = (self.board.cards.iter())
+            .filter(|card| !card.archived && card.column != BoardColumn::Done)
+            .count();
+        let words: Vec<_> = [
+            (chats, "chat", "chats"),
+            (self.sources.len(), "file or note", "files and notes"),
+            (tasks, "task", "tasks"),
+            (self.meetings.len(), "meeting", "meetings"),
+        ]
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, more)| format!("{count} {}", if count == 1 { one } else { more }))
+        .collect();
+        if words.is_empty() {
+            "Nothing in it yet".into()
+        } else {
+            words.join(" · ")
+        }
+    }
+
     /// Check before writing or moving a note that needs another source.
     pub fn ensure_source_space(&self) -> Result<(), ProjectError> {
         if self.sources.len() >= MAX_PROJECT_SOURCES {
@@ -1114,6 +1137,28 @@ pub fn note_file_name(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_says_only_what_is_in_it() {
+        let mut book = ProjectBook::default();
+        let project = book.create("one", "Test", Timestamp(1)).unwrap();
+        assert_eq!(project.whats_in(0), "Nothing in it yet");
+        let add = |column| BoardAction::Add {
+            title: "Call Malik".into(),
+            details: String::new(),
+            column,
+        };
+        book.change_board("one", 0, add(BoardColumn::ToDo), Timestamp(2))
+            .unwrap();
+        let project = book
+            .change_board("one", 1, add(BoardColumn::Done), Timestamp(3))
+            .unwrap();
+        assert_eq!(
+            project.whats_in(2),
+            "2 chats · 1 task",
+            "what is done is not waiting any more"
+        );
+    }
 
     /// Long-form Windows paths do not treat `/` as a separator, so a file two
     /// folders down has to be placed piece by piece to be found inside a

@@ -61,6 +61,11 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    /// What was open before, for one step back.
+    pub(super) const fn back(&self) -> Panel {
+        self.from.panel()
+    }
+
     pub(super) fn clear(&mut self) {
         // Keep the counter across closes. A late response cannot fill a
         // reopened reader for the same item.
@@ -297,19 +302,22 @@ impl ProjectsView {
                             n.checked_add(1).filter(|i| u64::from(*i) < count),
                         ),
                     ] {
-                        if let Some(ordinal) = ordinal {
+                        // Both keep their place, so that a second press never does the other thing.
+                        if count > 1 {
                             let page = SourcePage::Part {
                                 reference: sovra_core::file_index::PassageRef {
-                                    ordinal,
+                                    ordinal: ordinal.unwrap_or(n),
                                     ..reference.clone()
                                 },
                                 count,
                             };
-                            controls = controls.child(design::in_sight(
+                            controls = controls.child(design::in_sight(design::resting(
                                 design::calm_button(id, label, cx).on_click(cx.listener(
                                     move |view, _, _, cx| view.read_page(page.clone(), cx),
                                 )),
-                            ));
+                                ordinal.is_none(),
+                                cx,
+                            )));
                         }
                     }
                     v_flex()
@@ -479,13 +487,17 @@ impl ProjectsView {
                 );
             }
         }
+        let first = self.reader.folders.is_empty();
         rows.child(
             h_flex()
                 .w_full()
                 .flex_wrap()
                 .gap(t.space.small)
-                .when(!self.reader.folders.is_empty(), |row| {
-                    row.child(design::in_sight(
+                // Both keep their place, so that a second press never does the other thing.
+                .when(!first || list.next_cursor.is_some(), |row| {
+                    let next = list.next_cursor.clone();
+                    let last = next.is_none();
+                    row.child(design::in_sight(design::resting(
                         design::calm_button("project-reader-previous-files", "Previous", cx)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.reader.folders.pop();
@@ -494,18 +506,21 @@ impl ProjectsView {
                                     cx,
                                 );
                             })),
-                    ))
-                })
-                .when_some(list.next_cursor.clone(), |row, cursor| {
-                    row.child(design::in_sight(
+                        first,
+                        cx,
+                    )))
+                    .child(design::in_sight(design::resting(
                         design::calm_button("project-reader-more", "Next files", cx).on_click(
                             cx.listener(move |view, _, _, cx| {
-                                let page = SourcePage::More(cursor.clone());
+                                let Some(cursor) = next.clone() else { return };
+                                let page = SourcePage::More(cursor);
                                 view.reader.folders.push(page.clone());
                                 view.read_page(page, cx);
                             }),
                         ),
-                    ))
+                        last,
+                        cx,
+                    )))
                 }),
         )
         .into_any_element()

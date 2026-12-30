@@ -327,13 +327,6 @@ impl Render for TeamView {
         });
         let t = design::tokens(cx);
         let members = self.members(cx);
-        let opened = self.opened.as_ref().and_then(|id| {
-            members
-                .iter()
-                .enumerate()
-                .find(|(_, member)| member.id == *id)
-                .map(|(index, member)| (index, member.clone()))
-        });
         let project = self.shell.upgrade().is_some_and(|shell| {
             shell.read(cx).workspace().active_tab == sovra_core::NavTab::Projects
         });
@@ -349,44 +342,27 @@ impl Render for TeamView {
         }
         if let Some(member) = &self.editing {
             page = page.child(self.form(member, cx));
-        } else if let Some((index, member)) = &opened {
-            let share_state = if self.sharing.as_deref() == Some(member.id.as_str()) {
-                ShareState::Sharing
-            } else if let Some((_, notice)) = self
-                .share_notice
-                .as_ref()
-                .filter(|(id, _)| *id == member.id)
-            {
-                ShareState::Told(notice.clone())
-            } else {
-                ShareState::Idle
-            };
-            page = page.child(opened_helper(
-                member,
-                *index,
-                can_share,
-                self.picked.iter().any(|id| id == &member.id),
-                self.confirm_remove.as_deref() == Some(member.id.as_str()),
-                share_state,
-                cx,
-            ));
         }
-        page = page.child(
-            h_flex()
-                .id("team-members")
-                .test_support()
-                .w_full()
-                .flex_wrap()
-                .gap(t.space.medium)
-                .children(members.iter().enumerate().map(|(index, member)| {
-                    member_card(
-                        member,
-                        index,
-                        self.opened.as_deref() == Some(member.id.as_str()),
-                        cx,
-                    )
-                })),
-        );
+        let mut details = self.opened_details(&members, can_share, cx);
+        if !project {
+            page = page.children(details.take());
+        }
+        let mut cards = h_flex()
+            .id("team-members")
+            .test_support()
+            .w_full()
+            .flex_wrap()
+            .gap(t.space.medium);
+        for (index, member) in members.iter().enumerate() {
+            let opened = self.opened.as_deref() == Some(member.id.as_str());
+            cards = cards.child(member_card(member, index, opened, cx));
+            // The list beside a chat is one long column. Above it they would
+            // open out of sight of whoever pressed a card further down.
+            if opened {
+                cards = cards.children(details.take());
+            }
+        }
+        page = page.child(cards);
         page = page.children(self.removed_section(cx));
         page = page.child(how_it_works(cx));
         if project {
@@ -409,6 +385,37 @@ impl Render for TeamView {
 }
 
 impl TeamView {
+    /// What there is to know about the helper that is open.
+    fn opened_details(
+        &self,
+        members: &[TeamMember],
+        can_share: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.editing.is_some() {
+            return None;
+        }
+        let id = self.opened.as_deref()?;
+        let (index, member) = (members.iter().enumerate()).find(|(_, member)| member.id == id)?;
+        let share_state = if self.sharing.as_deref() == Some(id) {
+            ShareState::Sharing
+        } else if let Some((_, notice)) = self.share_notice.as_ref().filter(|(of, _)| of == id) {
+            ShareState::Told(notice.clone())
+        } else {
+            ShareState::Idle
+        };
+        let details = opened_helper(
+            member,
+            index,
+            can_share,
+            self.picked.iter().any(|picked| picked == id),
+            self.confirm_remove.as_deref() == Some(id),
+            share_state,
+            cx,
+        );
+        Some(details.into_any_element())
+    }
+
     /// The runtime's last refusal, unless the open form is already showing it.
     fn roster_error(&self, cx: &Context<Self>) -> Option<String> {
         let error = self

@@ -199,6 +199,17 @@ pub(super) fn see_all(id: &'static str, count: Option<usize>, what: &str, cx: &A
     design::text_button(id, shown.clone(), cx).accessibility_label(format!("{shown} {what}"))
 }
 
+/// What a menu shows. It paints outside what its button stands in, and says so:
+/// otherwise a phone or an assistant takes it for cut off, and cannot press it.
+pub(super) fn floating(id: &'static str, what: AnyElement) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .aria_expanded(true)
+        .child(what)
+        .into_any_element()
+}
+
 /// The one quiet line of a part with nothing in it: what goes there, and the
 /// press that puts something there.
 pub(super) fn quiet(

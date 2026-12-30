@@ -1541,6 +1541,26 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
         cx,
     );
     check(1, "partial", false, cx);
+    // What is said about another file, or about what was removed, is not about this one.
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            issues: vec![
+                "Sizes.md: This file could not be read.".into(),
+                ".removed: Hidden folder.".into(),
+            ],
+            ..root.clone()
+        }),
+        cx,
+    );
+    check(1, "Scanned", false, cx);
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            issues: vec!["plan.pdf: This file could not be read.".into()],
+            ..root.clone()
+        }),
+        cx,
+    );
+    check(1, "partial", false, cx);
     page.new_chat(cx);
     page.asked();
     page.click(cx, "chat-project-using");
