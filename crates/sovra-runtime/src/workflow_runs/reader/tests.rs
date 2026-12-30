@@ -23,11 +23,10 @@ use super::*;
 use crate::artifacts::ArtifactRuntime;
 use crate::chat_history::ChatHistoryRuntime;
 use crate::workflow_desk::WorkflowDesk;
+use crate::workflow_door::WorkflowDoor;
 use crate::workflow_runs::set_times::{DueStart, DueWent};
-use crate::workflow_runs::{
-    BringUp, FromTheDesk, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker,
-    workflow_store_handoff,
-};
+use crate::workflow_runs::{BringUp, FromTheDesk, GATHER, WorkflowRuns, WorkflowStoreTaker};
+use crate::workflow_store::{WorkflowStoreGiver, workflow_store_handoff};
 use crate::workflow_talk::WorkflowTalk;
 use crate::workflows::DriverSettings;
 
@@ -469,6 +468,7 @@ impl Sovra {
             },
             WorkflowTalk::in_own_chats(chats.lines()),
             crate::workflows::LiveActions::fixed(builtin_actions()),
+            WorkflowDoor::new(None),
             sender,
             &handle,
         );

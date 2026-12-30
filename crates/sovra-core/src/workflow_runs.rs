@@ -42,6 +42,31 @@ use crate::workflows::{
 /// What a person is told when they ask for something before the part of
 /// Sovra that runs workflows has read back what an earlier Sovra left.
 pub const STARTING_UP: &str = "Sovra is still starting up. Try again in a moment.";
+
+/// Why no workflow runs just now, although nothing is wrong with any.
+///
+/// None starts, goes on or is answered then. What waits goes on from where it
+/// was once the reason is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WhyWaiting {
+    /// The person's data is locked, and the key to it is not in memory.
+    Locked,
+    /// Local encryption is being turned on or off, or was a moment ago.
+    MovingData,
+}
+
+impl WhyWaiting {
+    /// What a person who asks for something is told.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Locked => "Sovra is locked, so workflows wait. Unlock Sovra, then try again.",
+            Self::MovingData => {
+                "Sovra is turning local encryption on or off, so workflows wait. Try again in a \
+                 moment."
+            }
+        }
+    }
+}
 /// What a screen shows for a run that waits behind another of its workflow.
 pub const WAITING_ITS_TURN: &str = "Waiting for its turn.";
 /// Said when a workflow was changed after the person looked at it and before

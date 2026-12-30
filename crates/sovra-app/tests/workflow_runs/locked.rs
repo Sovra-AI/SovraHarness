@@ -1,16 +1,82 @@
-//! Workflows and local encryption, on the app's own wiring of the database
-//! (`src/memory.rs`).
+//! Workflows and local encryption: that it can be turned on and off with them,
+//! what waits while Sovra is locked, and what goes on afterwards.
+//!
+//! Sovra is started with the app's own ways to open its database
+//! (`src/memory.rs`), so that is what is tested here.
 
-use sovra_core::SharedVaultCipher;
+use std::path::Path;
+use std::sync::atomic::AtomicI64;
+
 use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::auth::{AuthCommand, AuthEvent};
 use sovra_core::vault::{AutoLockDuration, UnlockMode, VaultCommand, VaultEvent};
+use sovra_core::workflow_runs::WhyWaiting;
+use sovra_core::workflows::{NextStart, StartTime, When};
+use sovra_core::{LocalZone, SharedVaultCipher};
 use sovra_providers::vault::VaultManager;
 use sovra_runtime::VaultConfig;
+use sovra_runtime::workflows::WorkflowClock;
 
 use super::*;
 
 const PASSPHRASE: &str = "a long enough passphrase";
+
+/// What this Sovra runs workflows with.
+enum Hands {
+    /// It is the Sovra from before there were any.
+    None,
+    /// The test's own runner, which outlives every start.
+    Scripted,
+    /// The same, called through one that looks at the disk first.
+    Watched(Arc<dyn Fn(&ActionCall) + Send + Sync>),
+    /// The same, with a first step that does not end.
+    Stuck,
+}
+
+struct Watching {
+    before: Arc<dyn Fn(&ActionCall) + Send + Sync>,
+    stuck: AtomicBool,
+    runner: Runner,
+}
+
+#[async_trait]
+impl ActionRunner for Watching {
+    fn actions(&self) -> Vec<ActionName> {
+        self.runner.actions()
+    }
+
+    async fn carry_out(&self, call: &ActionCall) -> ActionOutcome {
+        (self.before)(call);
+        if self.stuck.load(Ordering::SeqCst) && !call.trial {
+            self.stuck.store(false, Ordering::SeqCst);
+            std::future::pending::<()>().await;
+        }
+        self.runner.carry_out(call).await
+    }
+
+    async fn already_happened(&self, call: &ActionCall) -> ActionOutcome {
+        self.runner.already_happened(call).await
+    }
+}
+
+fn a_moment_ago() -> Timestamp {
+    let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    Timestamp(i64::try_from(since_1970.as_millis()).unwrap())
+}
+
+/// Copies a folder as it is at this moment.
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let there = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &there);
+        } else {
+            std::fs::copy(entry.path(), there).unwrap();
+        }
+    }
+}
 
 fn turn_on() -> VaultCommand {
     VaultCommand::Enable {
@@ -21,27 +87,49 @@ fn turn_on() -> VaultCommand {
 }
 
 impl Computer {
-    /// Starts Sovra as the app does, encryption and all. Without `workflows`
-    /// it is the Sovra from before there were any.
-    fn open(&self, workflows: bool) -> Sovra {
+    /// Starts Sovra as the app does, encryption and all.
+    fn open(&self, hands: Hands, clock: Option<WorkflowClock>) -> Sovra {
         let data = self.sovras_folder();
         std::fs::create_dir_all(&data).unwrap();
         let cipher = SharedVaultCipher::plaintext();
         let memory = crate::memory::in_folder(data.join("memory"), &cipher);
+        let runner = Runner {
+            world: Arc::clone(&self.world),
+            life: Life::long(),
+        };
+        let runner: Option<Arc<dyn ActionRunner>> = match hands {
+            Hands::None => None,
+            Hands::Scripted => Some(Arc::new(runner)),
+            Hands::Watched(before) => Some(Arc::new(Watching {
+                before,
+                stuck: AtomicBool::new(false),
+                runner,
+            })),
+            Hands::Stuck => Some(Arc::new(Watching {
+                before: Arc::new(|_| {}),
+                stuck: AtomicBool::new(true),
+                runner,
+            })),
+        };
         let runs = memory.runs;
         let client = sovra_runtime::start_with_services(
             "workflow-lock-test",
             AgentConfig::default(),
             RuntimeServices {
                 memory: Some(memory.open_plain),
-                workflows: workflows.then(|| {
-                    WorkflowServices::new(
-                        runs,
-                        WorkflowActions::Runner(Arc::new(Runner {
-                            world: Arc::clone(&self.world),
-                            life: Life::long(),
-                        })),
-                    )
+                workflows: runner.map(|runner| WorkflowServices {
+                    clock,
+                    store: runs,
+                    actions: WorkflowActions::Runner(runner),
+                    settings: DriverSettings {
+                        longest_nap: Duration::from_millis(200),
+                        retry_nap: Duration::from_millis(50),
+                        settle_wait: Duration::from_millis(500),
+                        save_pause: Duration::from_millis(5),
+                        clock_settles: Duration::from_millis(10),
+                        between_starts: Duration::from_millis(1),
+                        ..DriverSettings::default()
+                    },
                 }),
                 vault: Some(VaultConfig {
                     data_dir: data.clone(),
@@ -50,6 +138,7 @@ impl Computer {
                     cipher,
                     open_encrypted_memory: memory.open_encrypted,
                     migrate_memory_to_encrypted: memory.to_encrypted,
+                    reopen_plaintext_memory: memory.reopen_plaintext,
                     migrate_memory_to_plaintext: memory.to_plaintext,
                     flush_encrypted_memory: memory.flush_encrypted,
                     migrate_adapters: Arc::new(|_| Ok(())),
@@ -59,6 +148,10 @@ impl Computer {
         )
         .unwrap();
         Sovra::watching(client)
+    }
+
+    fn scripted(&self) -> Sovra {
+        self.open(Hands::Scripted, None)
     }
 }
 
@@ -121,6 +214,14 @@ impl Sovra {
         );
     }
 
+    fn lock(&mut self) {
+        self.vault(VaultCommand::Lock, "Sovra is locked", |event| {
+            matches!(event, VaultEvent::Locked)
+        });
+        // Whatever is known after this was said after unlocking.
+        self.runs = RunsState::default();
+    }
+
     fn unlock(&mut self) {
         let command = VaultCommand::UnlockWithPassphrase {
             passphrase: PASSPHRASE.into(),
@@ -147,13 +248,67 @@ impl Sovra {
             assert!(listed.iter().any(|row| row.run == **run), "{run} is gone");
         }
     }
+
+    /// Why the next thing that is asked of the runs is refused.
+    fn refusal(&mut self, command: WorkflowCommand) -> String {
+        let before = self.refused.len();
+        self.send(command);
+        self.until("it to be refused", |_, sovra| {
+            sovra.refused.get(before).cloned()
+        })
+    }
+
+    /// Everything a person can ask of a run is refused with `why`, and nothing
+    /// of any run is said.
+    fn refuses_everything(&mut self, why: &str, view: &WorkflowView, asked: Option<&QuestionRow>) {
+        for command in [
+            WorkflowCommand::RunNow {
+                workflow: view.id.clone(),
+                seen: view.hash,
+                press: "while-it-is-shut".into(),
+                by: PersonAt::ThisComputer,
+                scheduled_too: false,
+                agreed: true,
+                chat: None,
+            },
+            WorkflowCommand::TryNow {
+                workflow: view.id.clone(),
+                seen: view.hash,
+                press: "try-while-it-is-shut".into(),
+                by: PersonAt::ThisComputer,
+            },
+            WorkflowCommand::ListRuns {
+                workflow: view.id.clone(),
+            },
+            WorkflowCommand::ListQuestions,
+            WorkflowCommand::ResumeEverything {
+                stop: RunId::new("a-stop"),
+                by: PersonAt::ThisComputer,
+                unreadable_too: true,
+            },
+        ] {
+            assert_eq!(self.refusal(command), why);
+        }
+        if let Some(asked) = asked {
+            let answer = WorkflowCommand::Answer {
+                run: asked.run.clone(),
+                wait: asked.wait.clone(),
+                answer: Answer::Yes,
+                content: asked.content,
+                by: PersonAt::ThisComputer,
+            };
+            assert_eq!(self.refusal(answer), why);
+        }
+        assert_eq!(self.runs.questions.len(), 0);
+        assert!(self.runs.listed.is_none() && self.runs.watched.is_none());
+    }
 }
 
 /// A person who never made a workflow turns encryption on.
 #[test]
 fn encryption_is_turned_on_in_a_sovra_nobody_made_a_workflow_in() {
     let computer = Computer::new("encrypt-empty");
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     sovra.encrypt();
     sovra.close();
 }
@@ -163,7 +318,7 @@ fn encryption_is_turned_on_in_a_sovra_nobody_made_a_workflow_in() {
 #[test]
 fn encryption_is_turned_on_while_the_first_account_is_made() {
     let computer = Computer::new("encrypt-account");
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     let create = AuthCommand::CreateAccount {
         email: "somebody@example.com".into(),
         password: "a password of theirs".into(),
@@ -179,13 +334,20 @@ fn encryption_is_turned_on_while_the_first_account_is_made() {
     sovra.close();
 
     // They are still signed in the next time, once Sovra is unlocked.
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     let command = VaultCommand::UnlockWithPassphrase {
         passphrase: PASSPHRASE.into(),
     };
     sovra.client.send(Command::Vault(command)).unwrap();
     sovra.until("them to be signed in again", |event, _| {
-        matches!(event, Event::Auth(AuthEvent::SignedIn { .. })).then_some(())
+        matches!(
+            event,
+            Event::Auth(AuthEvent::Loaded {
+                session: Some(_),
+                ..
+            })
+        )
+        .then_some(())
     });
     sovra.close();
 }
@@ -195,7 +357,7 @@ fn encryption_is_turned_on_while_the_first_account_is_made() {
 #[test]
 fn what_is_saved_can_still_be_used_after_encryption_could_not_be_turned_on() {
     let computer = Computer::new("encrypt-refused");
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     let on = sovra.build();
     let first = sovra.runs_to_its_end(&on, "press-1");
     sovra.saves("Before");
@@ -225,7 +387,7 @@ fn what_is_saved_can_still_be_used_after_encryption_could_not_be_turned_on() {
 #[test]
 fn encryption_is_turned_on_in_a_sovra_without_workflows() {
     let computer = Computer::new("encrypt-without");
-    let mut sovra = computer.open(false);
+    let mut sovra = computer.open(Hands::None, None);
     sovra.encrypt();
     sovra.close();
 }
@@ -233,7 +395,7 @@ fn encryption_is_turned_on_in_a_sovra_without_workflows() {
 #[test]
 fn a_workflow_runs_after_encryption_was_turned_on_in_the_same_sovra() {
     let computer = Computer::new("encrypt-same");
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     let on = sovra.build();
     let first = sovra.runs_to_its_end(&on, "press-1");
     sovra.encrypt();
@@ -246,11 +408,11 @@ fn a_workflow_runs_after_encryption_was_turned_on_in_the_same_sovra() {
 /// this says something whether or not the test above passes.
 fn encrypted_already(name: &str) -> (Computer, Box<WorkflowView>, RunId) {
     let computer = Computer::new(name);
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     let on = sovra.build();
     let first = sovra.runs_to_its_end(&on, "press-1");
     sovra.close();
-    let mut sovra = computer.open(false);
+    let mut sovra = computer.open(Hands::None, None);
     sovra.encrypt();
     sovra.close();
     (computer, on, first)
@@ -259,7 +421,7 @@ fn encrypted_already(name: &str) -> (Computer, Box<WorkflowView>, RunId) {
 #[test]
 fn a_workflow_runs_in_a_sovra_that_was_opened_with_encryption_on() {
     let (computer, on, first) = encrypted_already("encrypt-opened");
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     sovra.unlock();
     let second = sovra.runs_to_its_end(&on, "press-2");
     sovra.still_has(&on, &[&first, &second]);
@@ -269,7 +431,7 @@ fn a_workflow_runs_in_a_sovra_that_was_opened_with_encryption_on() {
 #[test]
 fn a_workflow_runs_after_encryption_was_turned_off_again() {
     let (computer, on, first) = encrypted_already("encrypt-off");
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     sovra.unlock();
     sovra.decrypt();
     let second = sovra.runs_to_its_end(&on, "press-2");
@@ -277,8 +439,240 @@ fn a_workflow_runs_after_encryption_was_turned_off_again() {
     sovra.close();
 
     // And in the next one, which opens the plain database.
-    let mut sovra = computer.open(true);
+    let mut sovra = computer.scripted();
     let third = sovra.runs_to_its_end(&on, "press-3");
     sovra.still_has(&on, &[&first, &second, &third]);
+    sovra.close();
+}
+
+#[test]
+fn everything_waits_while_sovra_is_locked_and_a_run_goes_on_after_every_unlocking() {
+    let computer = Computer::new("locked");
+    let mut sovra = computer.scripted();
+    let on = sovra.build();
+    sovra.encrypt();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    let mut asked = sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+
+    // Locked and unlocked twice: each time what was there is let go of, and
+    // is there again.
+    for _ in 0..2 {
+        sovra.lock();
+        sovra.refuses_everything(WhyWaiting::Locked.words(), &on, Some(&asked));
+        assert_eq!(computer.world.done("note.save"), 0);
+        sovra.unlock();
+        asked = sovra.until("the run to ask again", |_, sovra| sovra.question(&run));
+    }
+
+    let watched = sovra.see_through(&run);
+    all_done(&watched);
+    assert_eq!(computer.world.calls("note.save"), 1);
+    assert_eq!(computer.world.done("chat.say"), 2);
+    // Nothing that was pressed while it was locked is done afterwards.
+    assert_eq!(sovra.every_run(&on, 2).len(), 2);
+    sovra.close();
+}
+
+#[test]
+fn a_sovra_that_starts_locked_runs_workflows_once_it_is_unlocked() {
+    let computer = Computer::new("starts-locked");
+    let mut sovra = computer.scripted();
+    let on = sovra.build();
+    sovra.encrypt();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    sovra.close();
+
+    let mut sovra = computer.scripted();
+    sovra.refuses_everything(WhyWaiting::Locked.words(), &on, None);
+    // Locking what is locked, and a wrong passphrase, change nothing.
+    let wrong = VaultCommand::UnlockWithPassphrase {
+        passphrase: "not the passphrase".into(),
+    };
+    sovra.client.send(Command::Vault(wrong)).unwrap();
+    sovra.until("the passphrase to be refused", |event, _| {
+        matches!(event, Event::Vault(VaultEvent::Failed { .. })).then_some(())
+    });
+    assert_eq!(
+        sovra.refusal(WorkflowCommand::ListQuestions),
+        WhyWaiting::Locked.words()
+    );
+    sovra.unlock();
+    sovra.until("the run to ask again", |_, sovra| sovra.question(&run));
+    all_done(&sovra.see_through(&run));
+    assert_eq!(computer.world.calls("note.save"), 1);
+    // The same press is still the same press.
+    assert_eq!(
+        sovra.pressed(&on, "press-1"),
+        StartAnswer::AlreadyStarted { run }
+    );
+    sovra.close();
+}
+
+#[test]
+fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlocked() {
+    const DAY: i64 = 86_400_000;
+    let on_by = Arc::new(AtomicI64::new(0));
+    let now = {
+        let on_by = Arc::clone(&on_by);
+        move || Timestamp(a_moment_ago().0 + on_by.load(Ordering::SeqCst))
+    };
+    let clock = WorkflowClock::new(now.clone(), |at| Timestamp(at.0 - at.0.rem_euclid(DAY)))
+        .in_zone(LocalZone::utc);
+    let set = |to: i64| {
+        on_by.fetch_add(to - now().0, Ordering::SeqCst);
+    };
+
+    let computer = Computer::new("time-passes-locked");
+    let mut sovra = computer.open(Hands::Scripted, Some(clock));
+    let made = sovra.make(
+        "Every morning",
+        vec![act("say", "chat.say", &[("text", "Hi")])],
+    );
+    let changed = sovra.desk(DeskCommand::ApplyEdits {
+        id: made.id.clone(),
+        edits: vec![Edit::SetWhen {
+            when: When::AtATime {
+                cadence: StartTime::Daily { hour: 8, minute: 0 },
+            },
+        }],
+        by: Proposer::Person,
+        from: PersonAt::ThisComputer,
+    });
+    let DeskEvent::Changed { view, .. } = changed else {
+        panic!("it starts at a time: {changed:?}");
+    };
+    let tried = sovra.try_it(&view);
+    let turned = sovra.desk(DeskCommand::TurnOn {
+        id: tried.id.clone(),
+        seen: tried.hash,
+        agreed: true,
+        by: PersonAt::ThisComputer,
+    });
+    assert!(matches!(turned, DeskEvent::TurnedOn { .. }), "{turned:?}");
+    let next = |sovra: &mut Sovra, after: i64| {
+        let known = |sovra: &Sovra| match sovra.runs.set_times.get(&view.id)?.next {
+            NextStart::At(at) if at.0 > after => Some(at.0),
+            NextStart::At(_) | NextStart::Due(_) | NextStart::Over | NextStart::Passed => None,
+        };
+        // It may have been told already.
+        known(sovra).unwrap_or_else(|| {
+            sovra.until(&format!("its next time after {after}"), |_, sovra| {
+                known(sovra)
+            })
+        })
+    };
+    let first = next(&mut sovra, 0);
+    sovra.encrypt();
+
+    // Its time comes three times, and nobody unlocks Sovra.
+    sovra.lock();
+    set(first + 2 * DAY + DAY / 4);
+    assert_eq!(
+        sovra.refusal(WorkflowCommand::ListQuestions),
+        WhyWaiting::Locked.words()
+    );
+    clock_runs_on(&mut sovra);
+    assert_eq!(computer.world.done("chat.say"), 0);
+
+    // One run makes up for them, as after a computer that slept.
+    sovra.unlock();
+    assert_eq!(next(&mut sovra, first), first + 3 * DAY);
+    let give_up = Instant::now() + EVENT_WAIT;
+    while computer.world.done("chat.say") == 0 {
+        assert!(Instant::now() < give_up, "what was missed is made up for");
+        sovra.take(Duration::from_millis(50));
+    }
+    sovra.send(WorkflowCommand::ListRuns {
+        workflow: view.id.clone(),
+    });
+    let missed = sovra.until("what was missed to be told", |_, sovra| {
+        let listed = sovra.runs.listed.as_ref()?;
+        listed.not_run.first().cloned()
+    });
+    assert_eq!(missed.at.0, first + DAY);
+    clock_runs_on(&mut sovra);
+    assert_eq!(computer.world.done("chat.say"), 1);
+    sovra.close();
+}
+
+/// Long enough for whatever minds the set times to have looked at the clock
+/// a few times.
+fn clock_runs_on(sovra: &mut Sovra) {
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until {
+        sovra.take(Duration::from_millis(100));
+    }
+}
+
+/// Locking does not wait for a step that does not end, and that step is not
+/// simply carried out again afterwards.
+#[test]
+fn sovra_is_locked_although_a_step_does_not_end() {
+    let computer = Computer::new("lock-stuck");
+    let mut sovra = computer.open(Hands::Stuck, None);
+    let on = sovra.build();
+    sovra.encrypt();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    clock_runs_on(&mut sovra);
+    let from = Instant::now();
+    sovra.lock();
+    let took = from.elapsed();
+    assert!(took < Duration::from_secs(8), "locking took {took:?}");
+    sovra.unlock();
+    all_done(&sovra.see_through(&run));
+    assert_eq!(computer.world.calls("note.save"), 1);
+    sovra.close();
+}
+
+#[test]
+fn a_step_is_carried_out_only_once_its_entry_is_on_the_disk() {
+    // The power goes at the very moment the note is saved: what is on the
+    // disk then is all the next Sovra has.
+    let computer = Computer::new("power");
+    let mut sovra = computer.scripted();
+    let on = sovra.build();
+    sovra.encrypt();
+    sovra.close();
+
+    let kept = computer.root.join("kept");
+    let look = {
+        let (from, to) = (computer.sovras_folder(), kept.clone());
+        Arc::new(move |call: &ActionCall| {
+            if call.action.as_str() == "note.save" && !to.exists() {
+                copy_folder(&from, &to);
+            }
+        })
+    };
+    let mut sovra = computer.open(Hands::Watched(look), None);
+    sovra.unlock();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    all_done(&sovra.see_through(&run));
+    sovra.close();
+    assert_eq!(computer.world.calls("note.save"), 1);
+    std::fs::remove_dir_all(computer.sovras_folder()).unwrap();
+    std::fs::rename(&kept, computer.sovras_folder()).unwrap();
+
+    let mut sovra = computer.scripted();
+    sovra.unlock();
+    let watched = sovra.see_through(&run);
+    all_done(&watched);
+    assert_eq!(
+        computer.world.calls("note.save"),
+        1,
+        "the note was saved again: the disk did not say that it was being saved"
+    );
+    assert_eq!(
+        sovra.pressed(&on, "press-1"),
+        StartAnswer::AlreadyStarted { run }
+    );
     sovra.close();
 }

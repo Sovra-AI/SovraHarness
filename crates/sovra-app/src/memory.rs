@@ -1,7 +1,9 @@
 //! How the one database is opened, in each of the ways it can be.
 //!
 //! One opening serves both memory and workflow runs: a folder has one owner at
-//! a time. The runs' store is handed over once the database is open.
+//! a time. So every way to open it hands the store over twice, as the memory
+//! that is returned and as the store of the runs. With local encryption it is
+//! opened again after each unlocking, and as encryption is turned on or off.
 //!
 //! `tests/workflow_runs/locked.rs` starts Sovra with this very wiring.
 
@@ -10,7 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use sovra_core::{MemoryStore, SharedVaultCipher};
 use sovra_runtime::{
-    MemoryFactory, MemoryStoreFuture, VaultFlushOp, VaultMemoryOp, WorkflowStoreTaker,
+    MemoryFactory, MemoryStoreFuture, VaultFlushOp, VaultMemoryOp, WorkflowStoreGiver,
+    WorkflowStoreTaker,
 };
 use sovra_store_surreal::{StoreConfig, SurrealStore};
 
@@ -20,6 +23,8 @@ pub(crate) struct Memory {
     pub(crate) open_plain: MemoryFactory,
     pub(crate) open_encrypted: VaultMemoryOp,
     pub(crate) to_encrypted: VaultMemoryOp,
+    /// Opens it unencrypted again after encrypting it failed.
+    pub(crate) reopen_plaintext: VaultMemoryOp,
     pub(crate) to_plaintext: VaultMemoryOp,
     /// Writes the encrypted database down and lets go of it.
     pub(crate) flush_encrypted: VaultFlushOp,
@@ -27,17 +32,31 @@ pub(crate) struct Memory {
     pub(crate) runs: WorkflowStoreTaker,
 }
 
-/// The encrypted store that is open, for as long as it is.
-#[derive(Clone, Default)]
-struct Opened(Arc<Mutex<Option<SurrealStore>>>);
+#[derive(Clone)]
+struct Opened {
+    /// The encrypted store that is open, for as long as it is.
+    encrypted: Arc<Mutex<Option<SurrealStore>>>,
+    runs: WorkflowStoreGiver,
+}
 
 impl Opened {
     fn keep(&self, store: Option<SurrealStore>) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = store;
+        *self
+            .encrypted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = store;
     }
 
     fn take(&self) -> Option<SurrealStore> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+        self.encrypted
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    fn hand_over(&self, store: SurrealStore) -> Arc<dyn MemoryStore> {
+        self.runs.give(Arc::new(store.clone()));
+        Arc::new(store)
     }
 }
 
@@ -53,37 +72,53 @@ fn opening(place: &Place, open: fn(Place) -> MemoryStoreFuture) -> VaultMemoryOp
 /// `dir` is the folder the database is in, whichever form it has.
 pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
     let (giver, runs) = sovra_runtime::workflow_store_handoff();
-    let place = (dir, vault.clone(), Opened::default());
+    let opened = Opened {
+        encrypted: Arc::default(),
+        runs: giver,
+    };
+    let place = (dir, vault.clone(), opened);
     Memory {
         open_plain: {
-            let dir = place.0.clone();
+            let (dir, _, opened) = place.clone();
             Box::new(move || {
                 Box::pin(async move {
-                    let store = SurrealStore::open(StoreConfig::on_disk(dir)).await?;
-                    giver.give(Arc::new(store.clone()));
-                    Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                    match SurrealStore::open(StoreConfig::on_disk(dir)).await {
+                        Ok(store) => Ok(opened.hand_over(store)),
+                        Err(error) => {
+                            // Whoever waits to run workflows waits no longer.
+                            opened.runs.there_is_none();
+                            Err(error)
+                        }
+                    }
                 })
             })
         },
         open_encrypted: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
-                let store = SurrealStore::open(StoreConfig::encrypted_on_disk(dir, vault)).await?;
+                let store = SurrealStore::open_encrypted(&dir, &vault).await?;
                 opened.keep(Some(store.clone()));
-                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                Ok(opened.hand_over(store))
             })
         }),
         to_encrypted: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
                 let store = SurrealStore::migrate_plaintext_to_encrypted(&dir, &vault).await?;
                 opened.keep(Some(store.clone()));
-                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                Ok(opened.hand_over(store))
+            })
+        }),
+        reopen_plaintext: opening(&place, |(dir, vault, opened)| {
+            Box::pin(async move {
+                opened.keep(None);
+                let store = SurrealStore::reopen_plaintext(&dir, &vault).await?;
+                Ok(opened.hand_over(store))
             })
         }),
         to_plaintext: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
                 let store = SurrealStore::migrate_encrypted_to_plaintext(&dir, &vault).await?;
                 opened.keep(None);
-                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
+                Ok(opened.hand_over(store))
             })
         }),
         flush_encrypted: {

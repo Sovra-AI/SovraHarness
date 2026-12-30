@@ -344,6 +344,7 @@ fn main() -> anyhow::Result<ExitCode> {
             cipher: vault_cipher.clone(),
             open_encrypted_memory: database.open_encrypted,
             migrate_memory_to_encrypted: database.to_encrypted,
+            reopen_plaintext_memory: database.reopen_plaintext,
             migrate_memory_to_plaintext: database.to_plaintext,
             flush_encrypted_memory: database.flush_encrypted,
             migrate_adapters,

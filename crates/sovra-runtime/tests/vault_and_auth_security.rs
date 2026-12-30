@@ -684,6 +684,13 @@ fn full_vault_lifecycle_enable_lock_throttle_unlock_recovery_and_disable() {
                 Box::pin(async move { Ok(store) })
             }
         }),
+        reopen_plaintext_memory: Arc::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        }),
         migrate_memory_to_plaintext: Arc::new({
             let make_store = make_store.clone();
             move || {
