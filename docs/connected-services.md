@@ -239,9 +239,12 @@ that comes back ends the whole sign-in. Sovra handles all of them the same way.
 
 **The way back.** Sovra tells the service the address on this computer that its page comes
 back to, and uses the same one at every sign-in, because many services accept no other.
-Pressing **Sign in** again ends the wait for the page that was opened before. When another
-program took the address in the meantime, Sovra introduces itself again with a new one.
-While a page waits in the browser, the card says so. **Remove** also deletes how the
+Pressing **Sign in** again ends the wait for the page that was opened before, and Sovra
+introduces itself anew: a service that has forgotten Sovra says so only on its page. It
+does not do that with a sign-in name the person typed, and where the service refuses, the
+introduction it had is used. When another program took the address in the meantime, Sovra
+also introduces itself again with a new one. While a page waits in the browser, the card
+says so. **Remove** also deletes how the
 service knows Sovra, unless another connected service signs in at the same place.
 
 Before Sovra opens a sign-in page it checks what the service says about itself: the

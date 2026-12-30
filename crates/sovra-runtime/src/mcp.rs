@@ -2738,7 +2738,37 @@ impl Actor {
             self.establish(&id, None, false, false);
             return;
         }
+        if let Some((_, page)) = self.listeners.remove(&id) {
+            page.abort();
+            let _ = page.await;
+            if self.introduce_again(&id).await {
+                return;
+            }
+        }
         self.continue_registration(&id).await;
+    }
+
+    /// The person pressed Sign in again while a sign-in page was open, so that page did
+    /// not help. The service may have forgotten Sovra, which only its page says: Sovra
+    /// introduces itself anew where it did so by itself before. A service that refuses
+    /// that still gets the introduction it had.
+    async fn introduce_again(&mut self, id: &str) -> bool {
+        let Some(server) = self.auth_of(id) else {
+            return false;
+        };
+        let Some(endpoint) = server.registration_endpoint else {
+            return false;
+        };
+        let by_itself = self
+            .read_secret(&server.issuer, "", SecretKind::Client)
+            .await
+            .and_then(|raw| serde_json::from_str::<SavedClient>(&raw).ok())
+            .is_some_and(|client| !client.by_person);
+        if by_itself {
+            self.register_dynamically(id, endpoint, server.offers_renewal)
+                .await;
+        }
+        by_itself
     }
 
     async fn remove(&mut self, id: String) {

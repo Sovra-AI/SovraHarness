@@ -262,6 +262,38 @@ fn a_person_who_lost_the_sign_in_page_presses_sign_in_again() {
     person.close();
 }
 
+/// Regression, seen live: the service had forgotten Sovra, so its page only said that the
+/// sign-in cannot be used, and opening it again opened the very same page for ever.
+#[test]
+fn a_service_that_forgot_sovra_is_told_who_it_is_when_the_page_is_opened_again() {
+    let app = StandIn::start(Speaks::Newest);
+    let kept = Kept::new();
+    let mut person = kept.start();
+    let service = person.connects(&app);
+    app.end_sign_ins();
+    app.forget_who_is_who();
+    person.asks(&service, "tea");
+    assert_eq!(person.is_told(), ConnectFailure::SignIn.text());
+
+    person.loses_the_page = true;
+    let opened = |event: &McpEvent| match event {
+        McpEvent::OpenSignIn { url, .. } => Some(url.clone()),
+        _ => None,
+    };
+    person.send(McpCommand::SignIn {
+        id: service.id.clone(),
+    });
+    let page = get(&person.until(opened)).expect("there is a page");
+    assert!(page.contains("cannot be used"), "{page}");
+
+    person.loses_the_page = false;
+    person.send(McpCommand::SignIn { id: service.id });
+    person.sees(McpPhase::Connected);
+    // Sovra looked at the first page as well as the person did. The second one is right.
+    assert!(app.wrong().len() <= 2, "{:?}", app.wrong());
+    person.close();
+}
+
 /// Another program took the port in the meantime: Sovra introduces itself once more, with
 /// the way back that it has now.
 #[test]
