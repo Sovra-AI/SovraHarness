@@ -363,14 +363,16 @@ fn source_icon(kind: SourceKind) -> IconName {
 /// What a note is called: its first line, cut short between words.
 use sovra_core::projects::note_title;
 
-fn section_title(id: &'static str, text: &'static str, cx: &App) -> impl IntoElement + use<> {
+fn section_title(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let text = text.into();
     div()
         .id(id)
         .test_support()
         .role(Role::Heading)
-        .aria_label(text)
+        .aria_label(text.clone())
         .sovra_text(TextRole::SectionTitle, cx)
         .child(text)
+        .into_any_element()
 }
 
 fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElement {
@@ -925,6 +927,13 @@ impl ProjectsView {
     }
 
     pub(crate) fn close_open_panel(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.panel == Panel::Board
+            && let Some(id) = self.open_id(cx)
+            && self.board.close_open_editor(&id)
+        {
+            cx.notify();
+            return true;
+        }
         if self.panel == Panel::Closed && !self.more {
             return false;
         }
@@ -2117,7 +2126,7 @@ impl ProjectsView {
                     cx,
                 ));
             }
-            if nothing && project.board.cards.is_empty() && self.panel == Panel::Closed {
+            if nothing && project.all_cards().next().is_none() && self.panel == Panel::Closed {
                 page = page.child(caption(
                     "project-empty",
                     "Drag files or folders here, or use Add to choose them.",

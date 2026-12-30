@@ -41,8 +41,12 @@ pub trait ChatProject: Send + Sync {
         offset: usize,
     ) -> Result<serde_json::Value, String>;
     async fn artifact(&self, id: &str, offset: usize) -> Result<serde_json::Value, String>;
-    async fn change(&self, revision: u64, action: BoardAction)
-    -> Result<serde_json::Value, String>;
+    async fn change(
+        &self,
+        revision: u64,
+        board_id: Option<&str>,
+        action: BoardAction,
+    ) -> Result<serde_json::Value, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,24 +90,26 @@ pub fn asks_to_change_board(prompt: &str) -> bool {
     {
         return false;
     }
-    words
-        .iter()
-        .any(|w| matches!(*w, "board" | "kanban" | "task" | "tasks" | "card" | "cards"))
-        && words.iter().any(|w| {
-            matches!(
-                *w,
-                "add"
-                    | "create"
-                    | "make"
-                    | "put"
-                    | "move"
-                    | "update"
-                    | "mark"
-                    | "complete"
-                    | "turn"
-                    | "set"
-            )
-        })
+    words.iter().any(|w| {
+        matches!(
+            *w,
+            "board" | "boards" | "kanban" | "task" | "tasks" | "card" | "cards"
+        )
+    }) && words.iter().any(|w| {
+        matches!(
+            *w,
+            "add"
+                | "create"
+                | "make"
+                | "put"
+                | "move"
+                | "update"
+                | "mark"
+                | "complete"
+                | "turn"
+                | "set"
+        )
+    })
 }
 
 /// Whether the person asks for something to be done again and again, or by itself: "every

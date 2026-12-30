@@ -1,0 +1,21 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "action": {
+        "card_id": 1,
+        "column": "in_progress",
+        "from_board": "main",
+        "op": "move_card_to_board",
+        "revision": 1,
+        "to_board": "design"
+      },
+      "kind": "project_board_mutate",
+      "project": "kitchen"
+    },
+    "sequence": 27,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

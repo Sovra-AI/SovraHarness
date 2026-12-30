@@ -358,6 +358,7 @@ impl RemoteData {
                 title,
                 notes,
                 add_actions,
+                board_id,
             } => {
                 let Some(service) = self.meetings else {
                     return failure(
@@ -371,11 +372,42 @@ impl RemoteData {
                     title,
                     notes,
                     add_actions,
+                    board_id,
                 };
                 match service.save(project, draft).await {
                     Ok((p, added)) => data::meeting(&p, &id, added)
                         .ok_or_else(|| "Open the saved meeting again.".to_owned()),
                     Err(message) if message == sovra_core::projects::STALE_MEETING => {
+                        return failure(ErrorCode::StaleObservation, &message);
+                    }
+                    Err(message) => Err(message),
+                }
+            }
+            DataQuery::ProjectBoards { ref project } => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on your computer to get started.",
+                    );
+                };
+                service.book().await.and_then(|book| {
+                    let p = book
+                        .get(project)
+                        .filter(|p| p.is_active())
+                        .ok_or("Open Projects and choose a current project.")?;
+                    Ok(data::project_boards(p))
+                })
+            }
+            DataQuery::ProjectBoardMutate { project, action } => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on your computer to get started.",
+                    );
+                };
+                match service.mutate_board(project, action).await {
+                    Ok(p) => Ok(data::project_boards(&p)),
+                    Err(message) if message.starts_with("The board changed.") => {
                         return failure(ErrorCode::StaleObservation, &message);
                     }
                     Err(message) => Err(message),
