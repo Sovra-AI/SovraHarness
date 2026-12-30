@@ -20,6 +20,13 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+pub(crate) fn cached_thumbnail(file: &Attachment) -> Option<Arc<Image>> {
+    if file.thumbnail.is_empty() {
+        return None;
+    }
+    Some(thumbnail(file))
+}
+
 fn thumbnail(file: &Attachment) -> Arc<Image> {
     THUMBNAILS.with(|kept| {
         let mut kept = kept.borrow_mut();

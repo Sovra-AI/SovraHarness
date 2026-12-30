@@ -33,6 +33,8 @@ pub enum Command {
     /// Set up the visible Chrome helper, or show the one screen still needed.
     Chrome(crate::chrome_helper::ChromeCommand),
     Auth(crate::auth::AuthCommand),
+    /// Opt-in local data encryption, unlock, lock and recovery key management.
+    Vault(crate::vault::VaultCommand),
     Memory(crate::MemoryCommand),
     Models(crate::models::ModelCommand),
     Files(crate::files::FileCommand),
@@ -43,6 +45,18 @@ pub enum Command {
     Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
     Artifacts(crate::artifacts::ArtifactCommand),
+    /// Local desktop inline audio playback (never triggered by remote phones).
+    MediaPlayback(crate::media_playback::MediaPlaybackCommand),
+    /// Load bounded preview bytes/text for the desktop full-screen media lightbox.
+    LoadMediaPreview {
+        request_id: String,
+        source: crate::chat_media::ChatMediaSource,
+    },
+    /// Append a validated rich media card to the active conversation thread.
+    PresentInChat {
+        session_id: String,
+        item: crate::chat_media::ChatMediaItem,
+    },
     /// Screens an AI made for this person: open, allow, answer, keep.
     Screens(crate::screens::ScreenCommand),
     Connections(crate::connections::ConnectionCommand),
@@ -154,6 +168,7 @@ pub enum Event {
     /// The visible Chrome helper: the one sentence and screen for this computer.
     Chrome(crate::chrome_helper::ChromeStatus),
     Auth(crate::auth::AuthEvent),
+    Vault(crate::vault::VaultEvent),
     Memory(crate::MemoryEvent),
     Models(crate::models::ModelEvent),
     FilePrepared(crate::files::FilePrepared),
@@ -170,6 +185,11 @@ pub enum Event {
     Plugins(crate::plugins::PluginEvent),
     Teams(crate::teams::TeamEvent),
     Artifacts(crate::artifacts::ArtifactEvent),
+    MediaPlayback(crate::media_playback::MediaPlaybackEvent),
+    MediaPreviewLoaded {
+        request_id: String,
+        result: Result<crate::media_playback::LoadedMediaPreview, String>,
+    },
     Screens(crate::screens::ScreenEvent),
     Connections(crate::connections::ConnectionEvent),
     Google(crate::google::GoogleEvent),
@@ -292,6 +312,7 @@ impl Event {
             | Self::Presence(_)
             | Self::Chrome(_)
             | Self::Auth(_)
+            | Self::Vault(_)
             | Self::Memory(_)
             | Self::Models(_)
             | Self::KnowledgeMapped { .. }
@@ -303,6 +324,8 @@ impl Event {
             | Self::Voice(_)
             | Self::Teams(_)
             | Self::Artifacts(_)
+            | Self::MediaPlayback(_)
+            | Self::MediaPreviewLoaded { .. }
             | Self::Screens(_)
             | Self::Connections(_)
             | Self::Google(_)

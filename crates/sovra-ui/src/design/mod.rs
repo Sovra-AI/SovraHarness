@@ -45,8 +45,8 @@ pub(crate) use spinner::redraw_with_spinners;
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
     FitsPane, SovraStyled, Surface, TextRole, action_button, bar_button, button, calm_button,
-    markdown_style, page_header, primary_button, quiet_icon_button, round_icon_button, text_button,
-    title_button,
+    markdown_style, modal_scrim, page_header, primary_button, quiet_icon_button, round_icon_button,
+    text_button, title_button,
 };
 pub(crate) use styles::{
     announced, filling_button, quiet_button, resting, says, sign, slash_pill,

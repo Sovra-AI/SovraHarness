@@ -473,6 +473,23 @@ pub(crate) fn execute(
 ) -> Result<crate::development_view::Output, RemoteFailure> {
     use crate::development_view::{Output, execute as native};
     use gpui_kit::test::TestQueryExt as _;
+    // Never expose or drive the window from a phone while Sovra is locked or signed out.
+    if let Some(shell) = &shell {
+        let state = &shell.read(cx).state;
+        let auth_blocked = !matches!(
+            state.auth.phase,
+            sovra_core::auth::AuthPhase::Unknown | sovra_core::auth::AuthPhase::SignedIn(_)
+        );
+        if state.route != sovra_core::ScreenRoute::MainWorkspace
+            || state.vault.locked
+            || auth_blocked
+        {
+            return Err(failure(
+                ErrorCode::Disabled,
+                "Sovra is locked or signed out on your computer. Unlock and sign in locally first.",
+            ));
+        }
+    }
     // Session descriptions from other apps may be private. Keep those and
     // approval details out of general window control.
     if window.elements().iter().any(|element| {
@@ -594,6 +611,11 @@ pub(crate) fn execute(
                                         &message.attachments,
                                     )
                                     .into();
+                            }
+                            let media_items =
+                                sovra_core::remote_control::data::media_items_for_phone(message);
+                            if !media_items.is_empty() {
+                                element["media_items"] = media_items.into();
                             }
                             let cards = activity.cards(message);
                             if !cards.is_empty() {

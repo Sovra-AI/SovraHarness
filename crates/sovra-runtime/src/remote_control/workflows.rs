@@ -349,6 +349,11 @@ impl PhoneWorkflows {
             | DataQuery::Schedules {}
             | DataQuery::Skills {}
             | DataQuery::Groups {}
+            | DataQuery::GroupsOverview {}
+            | DataQuery::GroupDetail { .. }
+            | DataQuery::GroupMutate { .. }
+            | DataQuery::GroupFileChunk { .. }
+            | DataQuery::Media { .. }
             | DataQuery::ConnectorStatus { .. }
             | DataQuery::InstallConnector { .. }
             | DataQuery::Agents { .. }

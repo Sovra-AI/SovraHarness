@@ -426,6 +426,7 @@ pub(crate) struct McpRuntime {
 }
 
 impl McpRuntime {
+    #[cfg(test)]
     pub(crate) fn start(
         repository: Option<ModelRepository>,
         catalogue_path: Option<PathBuf>,
@@ -433,6 +434,26 @@ impl McpRuntime {
         environment: Option<crate::terminal::LoginEnvironment>,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
+    ) -> Self {
+        Self::start_with_vault(
+            repository,
+            catalogue_path,
+            sample_program,
+            environment,
+            events,
+            handle,
+            sovra_core::SharedVaultCipher::plaintext(),
+        )
+    }
+
+    pub(crate) fn start_with_vault(
+        repository: Option<ModelRepository>,
+        catalogue_path: Option<PathBuf>,
+        sample_program: Option<PathBuf>,
+        environment: Option<crate::terminal::LoginEnvironment>,
+        events: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+        file_vault: sovra_core::SharedVaultCipher,
     ) -> Self {
         let (inbox, rx) = async_channel::unbounded();
         let board = Arc::new(ToolBoard::default());
@@ -446,6 +467,7 @@ impl McpRuntime {
             Vault::new(repository),
             Arc::clone(&board),
         );
+        actor.file_vault = file_vault;
         actor.catalogue_path = catalogue_path;
         actor.sample_program = sample_program;
         actor.environment = environment;
@@ -560,6 +582,7 @@ struct Actor {
     events: Sender<Event>,
     http: reqwest::Client,
     vault: Vault,
+    file_vault: sovra_core::SharedVaultCipher,
     /// The saved list; `None` keeps it in the credential store (tests).
     catalogue_path: Option<PathBuf>,
     /// Sovra's own executable, which serves the built-in sample.
@@ -824,6 +847,7 @@ impl Actor {
             events,
             http: http_client(),
             vault,
+            file_vault: sovra_core::SharedVaultCipher::plaintext(),
             catalogue_path: None,
             sample_program: None,
             environment: None,
@@ -1103,11 +1127,32 @@ impl Actor {
     /// The saved list, and what to tell the person when it could not be used.
     async fn read_catalogue(&mut self) -> (Vec<CatalogueEntry>, Option<String>) {
         if let Some(path) = self.catalogue_path.clone() {
+            let aad = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("services.json")
+                .as_bytes()
+                .to_vec();
             let readable = match tokio::fs::read(&path).await {
-                Ok(bytes) => match serde_json::from_slice::<CatalogueFile>(&bytes) {
-                    Ok(file) if file.version == CATALOGUE_VERSION => return (file.services, None),
-                    // A list written by a newer Sovra, or a damaged one.
-                    Ok(_) | Err(_) => false,
+                Ok(raw) => match self
+                    .file_vault
+                    .decrypt_for(crate::vault::DOMAIN_MCP, &aad, &raw)
+                {
+                    Ok(bytes) => match serde_json::from_slice::<CatalogueFile>(&bytes) {
+                        Ok(file) if file.version == CATALOGUE_VERSION => {
+                            return (file.services, None);
+                        }
+                        // A list written by a newer Sovra, or a damaged one.
+                        Ok(_) | Err(_) => false,
+                    },
+                    Err(sovra_core::VaultError::Locked) => {
+                        // Preserve the encrypted list while the vault is locked.
+                        return (Vec::new(), None);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not decrypt connected services list");
+                        false
+                    }
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
                 Err(error) => {
@@ -3248,9 +3293,21 @@ impl Actor {
         let Ok(bytes) = serde_json::to_vec_pretty(&value) else {
             return false;
         };
+        let aad = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("services.json")
+            .as_bytes();
+        let Ok(encoded) = self
+            .file_vault
+            .encrypt_for(crate::vault::DOMAIN_MCP, aad, &bytes)
+        else {
+            tracing::warn!("could not encrypt connected services list");
+            return false;
+        };
         let path = path.clone();
         let written =
-            tokio::task::spawn_blocking(move || crate::terminal::replace_file(&path, &bytes))
+            tokio::task::spawn_blocking(move || crate::terminal::replace_file(&path, &encoded))
                 .await
                 .unwrap_or_else(|error| Err(std::io::Error::other(error)));
         if let Err(error) = &written {

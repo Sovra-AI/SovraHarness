@@ -656,6 +656,7 @@ fn sharing_shows_the_exact_text_before_anything_is_sent(cx: &mut TestAppContext)
         GroupEvent::Shared {
             group: family().group,
             group_name: "Family".into(),
+            request_id: None,
         },
     );
     assert!(page.shows(cx, "project-share-working"));
@@ -795,8 +796,20 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
     };
     in_family(&page, cx, vec![dads_list(), shared.clone()]);
     page.go(cx);
+    // Exclusive Group Inbox: unjoined shared projects stay in Groups -> Shared.
+    assert!(
+        !page.shows(cx, ("project-join", 0usize)),
+        "unjoined projects should not be auto-injected into Projects"
+    );
+    assert!(page.shows(cx, "projects-group-hint"));
     page.asked();
-    page.click(cx, ("project-join", 0usize));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        page.shell
+            .update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    page.click(cx, ("groups-project-join-snap", 0usize));
     let asked = page.asked();
     let [
         ProjectCommand::Join {
@@ -829,6 +842,13 @@ fn a_project_from_the_group_is_added_and_kept_up_to_date(cx: &mut TestAppContext
         )
         .unwrap();
     page.tell(cx, ProjectEvent::Changed(Box::new(joined)));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        page.shell
+            .update(cx, |shell, cx| shell.select_tab(NavTab::Projects, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+    page.click(cx, ("project-card", 0usize));
     assert!(page.shows(cx, "project-title"));
     assert!(!page.shows(cx, "project-newer"));
 

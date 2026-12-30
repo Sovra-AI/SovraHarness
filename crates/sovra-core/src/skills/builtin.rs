@@ -67,6 +67,8 @@ impl Skill {
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
             "report-bug" => "Report a problem with Sovra",
+            "lock" => "Lock Sovra now",
+            "encryption" => "Encrypt Sovra's local data & account security",
             "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
             "build-ui" => "Build a screen of your own",
@@ -91,7 +93,9 @@ impl Skill {
             "correct-note" => "Fix a note your group shared",
             "own-relay" => "Use your own relay for your group",
             "add-computer" => "Add another computer to my group",
-            "share-helper" => "Share a helper, skill or schedule with your group",
+            "share-helper" => "Share a helper with your group",
+            "share-skill" => "Share a skill with your group",
+            "share-schedule" => "Share a schedule with your group",
             "share-ai" => "Let a free computer in your group do the answering",
             "share-history" => "See everything this computer shared",
             "departments" => "Keep each department's knowledge to itself",
@@ -287,6 +291,14 @@ impl Skill {
                 "Sovra closed while I was writing. Help me tell the Sovra team what happened.".to_owned(),
                 "/report-bug".to_owned(),
             ),
+            "lock" => (
+                "Lock Sovra right away so no one at this computer can read my encrypted chats or files without unlocking.".to_owned(),
+                "/lock".to_owned(),
+            ),
+            "encryption" => (
+                "Turn on AES-256 local data encryption, save a recovery key, change my passphrase, or manage my local account.".to_owned(),
+                "/encryption".to_owned(),
+            ),
             "settings" => (
                 "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
                     .to_owned(),
@@ -361,8 +373,16 @@ impl Skill {
                 "/share-history ".to_owned(),
             ),
             "share-helper" => (
-                "Opens your team. On a helper you made, press Share with my group; you can do the same for a skill or a schedule. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
+                "Opens your team. On a helper you made, press Share with my group. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
                 "/share-helper ".to_owned(),
+            ),
+            "share-skill" => (
+                "Opens Skills. On a skill you made, press Share with my group. Others read the instructions first and choose to add their own copy; tool permissions always stay local.".to_owned(),
+                "/share-skill ".to_owned(),
+            ),
+            "share-schedule" => (
+                "Opens Schedules. On a schedule you made, press Share with my group. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.".to_owned(),
+                "/share-schedule ".to_owned(),
             ),
             "add-computer" => (
                 "Opens Groups → Invite someone. On a computer already in the group, press More ways to invite…, then “Show six numbers for my other computer”. On the new one, choose Join a group, then type the six numbers, then check both screens show the same four pictures and press They match.".to_owned(),
@@ -945,6 +965,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["advanced-sign-in"],
         ),
         action(
+            "lock",
+            "Lock Sovra",
+            "Lock Sovra and wipe the local encryption key from memory until you unlock it again.",
+            SkillAction::LockSovra,
+            &["lock-sovra"],
+        ),
+        action(
+            "encryption",
+            "Local data encryption & account security",
+            "Turn local AES-256 encryption on or off, manage your passphrase, recovery key, auto-lock timer, and local account.",
+            SkillAction::SecuritySettings,
+            &["security", "local-encryption"],
+        ),
+        action(
             "report-bug",
             "Report a problem with Sovra",
             "Open Bug reports to describe a problem or choose whether Sovra can share crash details automatically.",
@@ -1073,9 +1107,23 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "share-helper",
             "Share a helper",
-            "Share a helper, skill or schedule you made with your group. Each person reads it and chooses to use their own copy; tools are never shared, and schedules only run on the computer that adds them.",
-            SkillAction::Agents,
-            &["share-skill", "share-schedule"],
+            "Share a helper you made with your group. Each person reads it and chooses to use their own copy; tools are never shared.",
+            SkillAction::TeamChat,
+            &[],
+        ),
+        action(
+            "share-skill",
+            "Share a skill",
+            "Share a skill you made with your group. Each person reads its instructions and chooses whether to add their own copy; tools are never shared.",
+            SkillAction::Skills,
+            &[],
+        ),
+        action(
+            "share-schedule",
+            "Share a schedule",
+            "Share a schedule you made with your group. Each person reads it and chooses to add it to their own schedules; schedules only run on the computer that adds them.",
+            SkillAction::Schedules,
+            &[],
         ),
         action(
             "add-computer",

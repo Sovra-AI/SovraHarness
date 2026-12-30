@@ -12,6 +12,7 @@ pub mod auth;
 pub mod bug_reports;
 mod capabilities;
 pub mod chat_history;
+pub mod chat_media;
 pub mod chrome_helper;
 mod citations;
 pub mod code;
@@ -36,6 +37,7 @@ mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
 pub mod mcp;
+pub mod media_playback;
 mod memory;
 pub mod microsoft;
 pub mod mining;
@@ -75,6 +77,7 @@ mod time_zone;
 mod tool_calls;
 pub mod training;
 pub mod updates;
+pub mod vault;
 pub mod voice;
 mod web_search;
 pub mod work;
@@ -212,6 +215,10 @@ pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
     TextToolCall, before_an_empty_call, empty_call_start, may_be_text_tool_call,
     parse_text_tool_call, split_loose_tool_call, split_text_tool_call, text_tool_call_start,
+};
+pub use vault::{
+    AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCipher, VaultCommand, VaultError,
+    VaultEvent, VaultStatus,
 };
 pub use web_search::{
     EngineOutcome, MAX_FUSED_HITS, QueryOutcome, RankedSearch, SearchHit, WEB_SEARCH_AGENT_ID,

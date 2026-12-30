@@ -77,7 +77,15 @@ or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
 to narrow the list. Categories appear when they contain items. Search by name,
 text or project. To look inside the files of a folder, use **Ask files** in its project.
 Use **Sort & filter** for more choices. Favorites, folders and document types
-apply to saved work. Open a recording with **Play** in your computer's player.
+apply to saved work. Play audio inline right on the computer (streaming WAV
+playback), press **Expand** to open a full-screen viewer (**Escape** or
+**Close** returns), or choose **Show in chat** on a recording, saved artifact,
+or project document to display it as a type-aware card in chat. On a paired
+phone, playing a recording or viewing a file fetches encrypted chunks over the
+paired connection and plays or displays it locally on the phone. With tools
+enabled, agents can use `list_viewable_items` (recording metadata only, never
+raw audio bytes) and `show_in_chat` to present authorized items inline in chat
+on both desktop and paired phones.
 
 A reply saved in a project chat appears in that project automatically.
 To use a saved document in another project, open it here, choose **Add to project**
@@ -101,11 +109,14 @@ three monthly totals.” A place without known coordinates stays in the list;
 choosing a place sends its name as your next message. A chart displays the
 numbers supplied to it, so check their source before relying on the comparison.
 
-Pictures use inline image data or an existing local file. This display tool
-does not fetch web image addresses or generate new images. If a picture cannot
-be shown, its accessible name remains visible. These native reply components
-are separate from executable [plugin workspaces](plugin-workspaces.md) and
-saved HTML previews. Ordinary explanations can remain plain text.
+Pictures use inline image data; `render_image` rejects arbitrary local
+filesystem paths. This display tool does not fetch web image addresses or
+generate new images. If a picture cannot be shown, its accessible name remains
+visible. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser. These native reply components are separate from executable
+[plugin workspaces](plugin-workspaces.md). Ordinary explanations can remain
+plain text.
 
 The tool definitions are in [native_components.rs](../crates/sovra-adk/src/native_components.rs)
 and rendering is in [native_surface.rs](../crates/sovra-ui/src/native_surface.rs).

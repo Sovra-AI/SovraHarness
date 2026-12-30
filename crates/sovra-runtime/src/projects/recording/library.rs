@@ -104,9 +104,23 @@ pub(in crate::projects) fn scan_scoped(
     (items, notice)
 }
 
-/// Re-check the project directory and exact generated basename at the moment
-/// of opening. Only pass a regular, non-executable media file to the OS.
-pub(super) fn media_path(root: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
+/// Open and validate a recording file in place (avoiding check-then-open TOCTOU).
+/// Enforces exact generated basename, `O_NOFOLLOW`, regular file, non-executable,
+/// single hard link, size limit, and container payload magic.
+pub(in crate::projects) fn open_media_file(
+    root: &Path,
+    id: &str,
+    name: &str,
+) -> Result<
+    (
+        fs::File,
+        sovra_core::projects::RecordingSource,
+        u64,
+        PathBuf,
+    ),
+    String,
+> {
+    use std::io::Seek as _;
     let (source, _) = SavedRecording::parse_name(name).ok_or(MISSING)?;
     let path = recording_dir(root, id, false)?.ok_or(MISSING)?.join(name);
     let mut options = fs::OpenOptions::new();
@@ -131,6 +145,15 @@ pub(super) fn media_path(root: &Path, id: &str, name: &str) -> Result<PathBuf, S
     if !external::has_data_file(&mut file, source) {
         return Err(MISSING.into());
     }
+    file.seek(std::io::SeekFrom::Start(0))
+        .map_err(|_| MISSING)?;
+    Ok((file, source, metadata.len(), path))
+}
+
+/// Re-check the project directory and exact generated basename at the moment
+/// of opening. Only pass a regular, non-executable media file to the OS.
+pub(super) fn media_path(root: &Path, id: &str, name: &str) -> Result<PathBuf, String> {
+    let (_, _, _, path) = open_media_file(root, id, name)?;
     Ok(path)
 }
 

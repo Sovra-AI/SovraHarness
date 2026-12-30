@@ -522,6 +522,8 @@ impl Shell {
                 | SkillAction::ConfirmHelper
                 | SkillAction::TryHelperFirst
                 | SkillAction::LabelTeaching
+                | SkillAction::LockSovra
+                | SkillAction::SecuritySettings
         ) {
             self.rewrite_words(arguments, window, cx);
         }
@@ -777,6 +779,7 @@ impl Shell {
                     self.describe_workflow(&words, window, cx);
                 }
             }
+            SkillAction::Skills => self.select_tab(NavTab::Skills, cx),
             SkillAction::Agents => self.open_chat_ai(cx),
             SkillAction::TeamChat => self.ask_team(
                 &crate::team_view::AskTeam {
@@ -934,6 +937,24 @@ impl Shell {
                 }
             }
             SkillAction::AdvancedSignIn => self.open_advanced_signin(cx),
+            SkillAction::LockSovra => {
+                self.clear_composer(window, cx);
+                if self.state.vault.enabled {
+                    self.lock_vault(cx);
+                } else {
+                    self.open_security_settings(
+                        Some(
+                            "Turn on local data encryption below so you can lock Sovra with a passphrase."
+                                .into(),
+                        ),
+                        cx,
+                    );
+                }
+            }
+            SkillAction::SecuritySettings => {
+                self.clear_composer(window, cx);
+                self.open_security_settings(None, cx);
+            }
             SkillAction::ReportBug => {
                 self.clear_composer(window, cx);
                 self.navigate_to_tab(NavTab::Settings, window, cx);
@@ -1242,6 +1263,13 @@ mod tests {
                             you: "private name".into(),
                             shown: true,
                             new: 0,
+                            role: sovra_core::group::Role::Admin,
+                            can_share: true,
+                            can_borrow_ai: false,
+                            online_peers: 0,
+                            total_peers: 1,
+                            circles: Vec::new(),
+                            others: Vec::new(),
                         },
                     ]),
                     cx,

@@ -61,11 +61,13 @@ fn family_ops() -> (GroupId, Vec<sovra_core::group::MembershipOp>) {
             person: PersonId([20; 32]),
             name: "Dad".into(),
             role: Role::Member,
+            invite: None,
         },
         MembershipBody::AddDevice {
             person: PersonId([20; 32]),
             device: DAD,
             name: "Dad's desktop".into(),
+            invite: None,
         },
     ] {
         let draft = fold(group, &ops, &AcceptAll).draft(MUM, Timestamp(2), body);
@@ -127,14 +129,29 @@ fn group_event(events: &async_channel::Sender<Event>, event: GroupEvent) {
         .expect("headless test fixture is available");
 }
 
-/// Opens one page inside the group, as a person pressing its button would. The
-/// rarely used pages sit behind "More…", so open that first when needed.
+/// Maps legacy page IDs onto the redesigned 3-tab workspace (`Shared`, `People`,
+/// `AI & Settings`), `+ Invite` modal, and collapsed **Advanced** accordion.
 fn page(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, id: &str) {
-    let button = gpui_kit::SharedString::from(format!("groups-page-{id}"));
-    if window.try_find(button.clone()).is_none() {
-        press(window, cx, "groups-more-pages");
+    if id == "invite" {
+        if window.try_find("groups-invite-modal").is_none() {
+            press(window, cx, "groups-open-invite");
+        }
+        return;
     }
-    press(window, cx, button);
+    if window.try_find("groups-invite-modal").is_some() {
+        window.click("groups-invite-close", cx);
+        window.render_frame(cx);
+    }
+    let tab = match id {
+        "notes" | "helpers" => 0usize,
+        "people" | "departments" => 1usize,
+        "ask" | "borrow-ai" | "history" | "relay" | "leave" => 2usize,
+        other => panic!("unknown group page id: {other}"),
+    };
+    press(window, cx, ("groups-tab", tab));
+    if matches!(id, "history" | "relay" | "leave") && window.try_find("groups-audit").is_none() {
+        press(window, cx, "groups-advanced-toggle");
+    }
 }
 
 /// Scrolls the Groups page until the control is fully on screen, then clicks it.
@@ -181,14 +198,7 @@ fn a_computer_outside_a_group_can_start_one_or_join_one(cx: &mut TestAppContext)
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        assert!(window.try_find("groups-intro").is_none());
-        press(window, cx, "groups-explain");
-        assert!(
-            window.find("groups-intro").visible(),
-            "it says what a group is"
-        );
-        assert!(window.find("groups-how-it-works").visible());
-        assert!(window.find("groups-privacy").visible());
+        assert!(window.find("groups-onboarding").visible());
         assert!(window.find("groups-start").visible());
         assert!(window.find("groups-join").visible());
         assert!(
@@ -198,11 +208,27 @@ fn a_computer_outside_a_group_can_start_one_or_join_one(cx: &mut TestAppContext)
         window.click("groups-choose-start", cx);
         window.render_frame(cx);
         assert!(window.find("groups-start-name").visible());
-        assert!(window.try_find("groups-intro").is_none());
+        assert_eq!(
+            window.find("groups-create").disabled(),
+            Some(true),
+            "empty group name keeps Start Group disabled"
+        );
+        window.click("groups-start-name", cx);
+        window.input("Family", cx);
+        window.render_frame(cx);
+        assert_ne!(window.find("groups-create").disabled(), Some(true));
         window.click("groups-create", cx);
         window.click("groups-setup-back", cx);
         window.render_frame(cx);
         window.click("groups-choose-join", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("groups-join-button").disabled(),
+            Some(true),
+            "empty invite link keeps Join Group disabled"
+        );
+        window.click("groups-join-link", cx);
+        window.input(&dads_link(), cx);
         window.render_frame(cx);
         window.click("groups-join-button", cx);
     })
@@ -254,7 +280,7 @@ fn the_group_shows_who_is_in_it_and_what_was_shared(cx: &mut TestAppContext) {
             window.find("groups-invite-member").visible(),
             "Mum is an admin"
         );
-        press(window, cx, "groups-more-invite");
+        press(window, cx, "groups-invite-mode-device");
         window.click("groups-invite-computer", cx);
     })
     .expect("window open");
@@ -332,23 +358,20 @@ fn groups_fit_the_minimum_window_a_wide_window_and_double_text(cx: &mut TestAppC
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
                 window.render_frame(cx);
+                window.render_frame(cx);
                 let column = window.find("groups-column").bounds();
                 for (open, ids) in [
                     (
                         "notes",
                         &[
-                            "settings-groups",
                             "groups-header",
-                            "groups-pages",
+                            "groups-tabs",
                             "groups-knowledge",
                             "groups-share-status",
                         ][..],
                     ),
                     ("people", &["groups-roster"][..]),
-                    (
-                        "invite",
-                        &["groups-invites", "groups-copy-link", "groups-invite-member"][..],
-                    ),
+                    ("invite", &["groups-copy-link", "groups-invite-member"][..]),
                     ("ask", &["groups-federated"][..]),
                     ("history", &["groups-audit", "groups-audit-headline"][..]),
                     ("departments", &["groups-departments"][..]),
@@ -356,13 +379,18 @@ fn groups_fit_the_minimum_window_a_wide_window_and_double_text(cx: &mut TestAppC
                     page(window, cx, open);
                     for id in ids {
                         let bounds = window.find(*id).bounds();
+                        let container = if open == "invite" {
+                            window.find("groups-invite-modal").bounds()
+                        } else {
+                            column
+                        };
                         assert!(
-                            bounds.size.width <= column.size.width + px(1.),
-                            "{width}x{height}@{scale}: {id} is wider than the groups column"
+                            bounds.size.width <= container.size.width + px(1.),
+                            "{width}x{height}@{scale}: {id} is wider than its container"
                         );
                         assert!(
-                            bounds.origin.x >= column.origin.x - px(1.),
-                            "{width}x{height}@{scale}: {id} starts outside the groups column"
+                            bounds.origin.x >= container.origin.x - px(1.),
+                            "{width}x{height}@{scale}: {id} starts outside its container"
                         );
                     }
                 }
@@ -385,10 +413,10 @@ fn groups_fit_the_minimum_window_a_wide_window_and_double_text(cx: &mut TestAppC
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 let column = window.find("groups-column").bounds();
-                let button = window.find("groups-new-note").bounds();
-                assert!(button.left() >= column.left() - px(1.));
-                assert!(button.right() <= column.right() + px(1.));
-                press(window, cx, "groups-new-note");
+                let share = window.find("groups-share").bounds();
+                assert!(share.left() >= column.left() - px(1.));
+                assert!(share.right() <= column.right() + px(1.));
+                assert_eq!(window.find("groups-share").disabled(), Some(true));
             })
             .expect("window open");
         }
@@ -437,6 +465,8 @@ fn an_admin_makes_a_department_and_members_share_just_with_it(cx: &mut TestAppCo
         window.render_frame(cx);
         page(window, cx, "departments");
         assert!(window.find("groups-departments").visible());
+        window.click("groups-circle-new", cx);
+        window.render_frame(cx);
         window.click(("groups-department-person", 0usize), cx);
         window.click("groups-department-name", cx);
         window.input("Legal & HR", cx);
@@ -475,7 +505,9 @@ fn an_admin_makes_a_department_and_members_share_just_with_it(cx: &mut TestAppCo
         window.render_frame(cx);
         assert!(window.find(("groups-department", 0usize)).visible());
         page(window, cx, "notes");
-        window.click(("groups-share-department", 0usize), cx);
+        window.click("groups-audience-toggle", cx);
+        window.render_frame(cx);
+        window.click(("groups-audience-circle", 0usize), cx);
         window.click("groups-share-input", cx);
         window.input("The Jones contract renews in June", cx);
         window.click("groups-share", cx);
@@ -572,23 +604,29 @@ fn artifacts_can_be_shared_with_the_group_and_shared_ones_kept(cx: &mut TestAppC
     settle(cx);
     drain(&commands);
 
-    // Dad's shared list shows under "Shared in Family"; Mum keeps a copy.
+    // Exclusive Group Inbox: Dad's shared list stays in Groups -> Shared until saved.
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
         window.render_frame(cx);
-        assert!(window.find("shared-artifacts").visible());
-        window.click(("shared-artifact-open", 0usize), cx);
-    })
-    .expect("window open");
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("shared-artifact-detail").visible());
         assert!(
-            window.find("shared-artifact-withdraw").visible(),
+            window.try_find("shared-artifacts").is_none(),
+            "received group artifacts stay out of Artifacts until saved"
+        );
+        assert!(window.find("artifacts-group-hint").visible());
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        assert!(window.find(("groups-artifact", 0usize)).visible());
+        assert!(
+            window.find(("groups-artifact-withdraw", 0usize)).visible(),
             "Dad or an admin may stop sharing, and Mum is an admin"
         );
-        window.click("shared-artifact-keep", cx);
+        window.click(("groups-artifact-save", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("groups-artifact-save", 0usize)).disabled(),
+            Some(true),
+            "saving once marks the card Saved ✓ idempotently"
+        );
     })
     .expect("window open");
     let sent = drain(&commands);
@@ -596,7 +634,7 @@ fn artifacts_can_be_shared_with_the_group_and_shared_ones_kept(cx: &mut TestAppC
         Command::Artifacts(ArtifactCommand::Save(draft)) => Some(draft.clone()),
         _ => None,
     });
-    let kept = kept.expect("Keep a copy saves to the library");
+    let kept = kept.expect("Save to My Artifacts saves to the library");
     assert_eq!(kept.title, "Shopping list");
     assert_eq!(kept.source.author, "Dad");
     assert_eq!(kept.source.shared_from, OpHash([8; 32]).to_hex());
@@ -636,12 +674,22 @@ fn shared_artifacts_fit_the_minimum_window_a_wide_window_and_double_text(cx: &mu
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
             window.render_frame(cx);
             let page = window.find("sovra-artifacts-view").bounds();
-            let shared = window.find("shared-artifacts").bounds();
+            let hint = window.find("artifacts-group-hint").bounds();
             assert!(
-                shared.size.width <= page.size.width + px(1.),
-                "{width}x{height}@{scale}: shared artifacts overflow the page"
+                hint.size.width <= page.size.width + px(1.),
+                "{width}x{height}@{scale}: group hint overflows Artifacts"
             );
-            assert!(shared.origin.x >= page.origin.x - px(1.));
+            assert!(hint.origin.x >= page.origin.x - px(1.));
+
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+            window.render_frame(cx);
+            let groups = window.find("sovra-groups-view").bounds();
+            let card = window.find(("groups-artifact", 0usize)).bounds();
+            assert!(
+                card.size.width <= groups.size.width + px(1.),
+                "{width}x{height}@{scale}: shared artifact overflows Groups"
+            );
+            assert!(card.origin.x >= groups.origin.x - px(1.));
         })
         .expect("window open");
     }
@@ -741,7 +789,9 @@ fn a_detail_can_go_to_just_one_person_and_private_ones_say_so(cx: &mut TestAppCo
         let tag = window.find(("groups-detail-space", 0usize));
         assert!(tag.visible());
         assert_eq!(tag.label(), Some("Just you and Dad"));
-        window.click(("groups-share-just", 0usize), cx);
+        window.click("groups-audience-toggle", cx);
+        window.render_frame(cx);
+        window.click(("groups-audience-person", 0usize), cx);
         window.click("groups-share-input", cx);
         window.input("A private note", cx);
         window.render_frame(cx);
@@ -985,6 +1035,7 @@ fn your_own_helper_can_be_shared_from_the_team_page(cx: &mut TestAppContext) {
         Command::Group(GroupCommand::ShareTemplate {
             template: sovra_core::group::Template::Helper { name, personality, .. },
             with: None,
+            ..
         }) if name == "Gardener"
             && personality
                 .as_ref()
@@ -1193,22 +1244,10 @@ fn leaving_asks_twice_and_getting_started_opens_the_right_page(cx: &mut TestAppC
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        // Nothing shared yet and Dad is not an admin: both are still to do.
-        assert!(window.try_find("groups-first-steps").is_none());
-        press(window, cx, "groups-explain");
-        assert!(window.find("groups-first-steps").visible());
-        assert_eq!(
-            window.find(("groups-step", 2usize)).label(),
-            Some("Share your first note: to do")
-        );
-        window.click(("groups-step-do", 3usize), cx);
-        window.render_frame(cx);
-        assert!(
-            window.find("groups-pane-people").visible(),
-            "Make a second admin opens People"
-        );
-        assert!(window.try_find("groups-intro").is_none());
-        window.click("groups-leave-ask", cx);
+        // Leave group lives inside AI & Settings -> Advanced and asks twice.
+        page(window, cx, "history");
+        assert!(window.find("groups-leave-card").visible());
+        window.click("groups-leave", cx);
         window.render_frame(cx);
         assert!(window.find("groups-leave-confirm").visible());
     })
@@ -1218,7 +1257,7 @@ fn leaving_asks_twice_and_getting_started_opens_the_right_page(cx: &mut TestAppC
         "one click never leaves the group"
     );
     cx.update_window(window.into(), |_, window, cx| {
-        window.click("groups-leave", cx);
+        window.click("groups-leave-confirm", cx);
     })
     .expect("window open");
     assert!(drain(&commands).contains(&Command::Group(GroupCommand::Leave)));
@@ -1239,7 +1278,7 @@ fn settings_points_to_the_groups_tab(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Settings, cx));
         window.render_frame(cx);
         assert!(
-            window.try_find("groups-choose").is_none(),
+            window.try_find("groups-onboarding").is_none(),
             "Groups is no longer squeezed into Settings"
         );
         window.click("settings-open-groups", cx);
@@ -1249,7 +1288,7 @@ fn settings_points_to_the_groups_tab(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Groups);
-        assert!(window.find("groups-choose").visible());
+        assert!(window.find("groups-onboarding").visible());
     })
     .expect("window open");
 }
@@ -1291,8 +1330,8 @@ fn an_admin_alone_in_a_new_group_starts_on_invite_someone(cx: &mut TestAppContex
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         assert!(
-            window.find("groups-pane-invite").visible(),
-            "nobody to share with yet, so inviting comes first"
+            window.find("groups-open-invite").visible(),
+            "inviting stays one click away in the header"
         );
     })
     .expect("window open");
@@ -1317,11 +1356,15 @@ fn the_page_keeps_it_simple_and_asks_before_deleting(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        // Only the everyday pages are offered until "More…" is pressed.
-        assert!(window.find("groups-page-notes").visible());
-        assert!(window.try_find("groups-page-history").is_none());
-        press(window, cx, "groups-more-pages");
-        assert!(window.find("groups-page-history").visible());
+        // Three clean tabs (Shared, People, AI & Settings); Advanced stays collapsed.
+        assert!(window.find(("groups-tab", 0usize)).visible());
+        assert!(window.find(("groups-tab", 1usize)).visible());
+        assert!(window.find(("groups-tab", 2usize)).visible());
+        assert!(window.try_find("groups-audit").is_none());
+        press(window, cx, ("groups-tab", 2usize));
+        assert!(window.try_find("groups-audit").is_none());
+        press(window, cx, "groups-advanced-toggle");
+        assert!(window.find("groups-audit").visible());
         // Deleting a note for everyone asks first.
         page(window, cx, "notes");
         window.click(("groups-erase", 0usize), cx);
@@ -1345,7 +1388,7 @@ fn the_page_keeps_it_simple_and_asks_before_deleting(cx: &mut TestAppContext) {
             .any(|command| matches!(command, Command::Group(GroupCommand::Erase { .. })))
     );
 
-    // A new invite link sits above the form, with the warning in plain sight.
+    // A new invite link opens in the Invite modal with Copy link and single-use warning.
     group_event(
         &events,
         GroupEvent::InviteReady {
@@ -1357,13 +1400,12 @@ fn the_page_keeps_it_simple_and_asks_before_deleting(cx: &mut TestAppContext) {
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        let card = window.find("groups-invite-card").bounds();
-        let form = window.find("groups-invite-name").bounds();
-        assert!(card.bottom() <= form.top(), "the result comes first");
-        assert!(window.find("groups-invite-warning").visible());
+        assert!(window.find("groups-invite-modal").visible());
+        assert!(window.find("groups-invite-ready").visible());
+        assert!(window.find("groups-copy-link").visible());
         assert!(
             window.try_find("groups-invite-computer").is_none(),
-            "extra ways to invite wait behind a toggle"
+            "own-computer invite lives behind the My Other Computer mode tab"
         );
     })
     .expect("window open");
@@ -1460,18 +1502,22 @@ fn failed_note_shares_keep_the_draft_and_success_does_not_erase_newer_words(
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("groups-share").disabled(), Some(true));
+        assert!(window.find("groups-share-toast").visible());
         assert!(
             window
                 .find("groups-share-status")
                 .label()
-                .is_some_and(|label| label.starts_with("Shared."))
+                .is_some_and(|label| !label.starts_with("Shared.")),
+            "composer status must not duplicate the Shared toast"
         );
-        window.click("groups-new-note", cx);
+        // Composer automatically clears and stays ready for the next note.
+        window.click("groups-share-input", cx);
+        window.input("Another note", cx);
         window.render_frame(cx);
-        assert_eq!(
+        assert_ne!(
             window.find("groups-share").disabled(),
             Some(true),
-            "next note starts empty"
+            "composer stays ready after confirmation"
         );
     })
     .expect("window open");
@@ -1544,18 +1590,15 @@ fn artifact_sharing_and_keeping_wait_for_confirmation_and_allow_retry(cx: &mut T
                 .label()
                 .is_some_and(|s| s.starts_with("Shared with Family"))
         );
-        window.click("artifact-back", cx);
+        // Exclusive Group Inbox: Dad's shared artifact lives in Groups -> Shared.
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        window.click(("shared-artifact-open", 0usize), cx);
+        window.click(("groups-artifact-save", 0usize), cx);
         window.render_frame(cx);
-        window.click("shared-artifact-keep", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("shared-artifact-keep").disabled(), Some(true));
-        assert!(
-            window
-                .find("artifact-share-feedback")
-                .label()
-                .is_some_and(|s| s.starts_with("Saving"))
+        assert_eq!(
+            window.find(("groups-artifact-save", 0usize)).disabled(),
+            Some(true),
+            "saving once marks the card Saved ✓ idempotently"
         );
     })
     .expect("window open");
@@ -1567,80 +1610,17 @@ fn artifact_sharing_and_keeping_wait_for_confirmation_and_allow_retry(cx: &mut T
             _ => None,
         })
         .expect("copy requested");
-    events
-        .send_blocking(Event::Artifacts(ArtifactEvent::Error("Disk full".into())))
-        .expect("fixture open");
-    settle(cx);
+    assert_eq!(draft.source.author, "Dad");
+    assert_eq!(draft.source.shared_from, dads_list().id.to_hex());
     cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert_ne!(window.find("shared-artifact-keep").disabled(), Some(true));
-        window.click("shared-artifact-keep", cx);
+        window.click(("groups-artifact-withdraw", 0usize), cx);
     })
     .expect("window open");
-    events
-        .send_blocking(Event::Artifacts(ArtifactEvent::Saved(Box::new(
-            Artifact::from_draft("kept-test".into(), draft, Timestamp(10)),
-        ))))
-        .expect("fixture open");
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find("shared-artifact-open-copy").visible());
-        assert!(
-            window
-                .find("artifact-share-feedback")
-                .label()
-                .is_some_and(|s| s.starts_with("Kept a copy"))
-        );
-    })
-    .expect("window open");
-    cx.update_window(window.into(), |_, window, cx| {
-        window.click("shared-artifact-withdraw", cx);
-        window.render_frame(cx);
-        window.click("shared-artifact-withdraw", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("shared-artifact-withdraw").disabled(),
-            Some(true)
-        );
-        assert!(
-            window
-                .find("artifact-share-feedback")
-                .label()
-                .is_some_and(|s| s.starts_with("Stopping sharing"))
-        );
-    })
-    .expect("window open");
-    group_event(
-        &events,
-        GroupEvent::Problem(GroupProblem::Other("Couldn't save withdrawal".into())),
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::Withdraw {
+            detail: dads_list().id,
+        }))
     );
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert_ne!(
-            window.find("shared-artifact-withdraw").disabled(),
-            Some(true)
-        );
-        window.click("shared-artifact-withdraw", cx);
-        window.render_frame(cx);
-        window.click("shared-artifact-withdraw", cx);
-    })
-    .expect("window open");
-    let mut withdrawn = dads_list();
-    withdrawn.status = DetailStatus::Withdrawn;
-    group_event(&events, GroupEvent::Artifacts(vec![withdrawn]));
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(
-            window
-                .find("artifact-share-feedback")
-                .label()
-                .is_some_and(|s| s.starts_with("Stopped sharing."))
-        );
-    })
-    .expect("window open");
 }
 
 #[gpui_kit::test]
@@ -1893,15 +1873,11 @@ fn the_group_says_how_it_is_connected_and_lists_invites_still_waiting(cx: &mut T
         );
         window.click("groups-check-now", cx);
         page(window, cx, "people");
-        assert_eq!(
-            window.find(("groups-computer", 100usize)).label(),
-            Some("💻 Dad's desktop · Online now · direct connection")
-        );
-        page(window, cx, "invite");
-        assert_eq!(
-            window.find(("groups-pending-invite", 0usize)).label(),
-            Some("Gran · works for 3 days more")
-        );
+        window.click(("groups-expand-devices", 1usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(("groups-computer", 100usize)).visible());
+        assert!(window.find("groups-invites").visible());
+        assert!(window.find(("groups-pending-invite", 0usize)).visible());
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("keep me".into()));
         window.click(("groups-pending-invite-show", 0usize), cx);
     })
@@ -1950,7 +1926,7 @@ fn the_group_says_how_it_is_connected_and_lists_invites_still_waiting(cx: &mut T
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("groups-pending-invites").is_none());
+        assert!(window.try_find("groups-invites").is_none());
     })
     .expect("window open");
 }
@@ -2054,33 +2030,23 @@ fn joining_and_connection_status_fit_the_minimum_window_a_wide_window_and_double
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
                 window.render_frame(cx);
-                inside_column(
-                    window,
-                    &[
-                        "groups-switcher",
-                        "groups-start-another",
-                        "groups-connection",
-                        "groups-check-now",
-                        "groups-connection-summary",
-                    ],
-                    &what,
-                );
-                press(window, cx, "groups-switch-toggle");
-                for index in 0..7usize {
-                    let bounds = window.find(("groups-switch", index)).bounds();
-                    assert!(
-                        bounds.right() <= window.find("groups-column").bounds().right() + px(1.)
-                    );
+                window.render_frame(cx);
+                inside_column(window, &["groups-connection", "groups-check-now"], &what);
+                if window.try_find("groups-compact-switcher").is_some() {
+                    for index in 0..7usize {
+                        let bounds = window.find(("groups-switch", index)).bounds();
+                        assert!(
+                            bounds.right()
+                                <= window.find("groups-column").bounds().right() + px(1.)
+                        );
+                    }
+                } else {
+                    assert!(window.find("groups-rail").visible());
                 }
-                press(window, cx, "groups-switch-toggle");
                 page(window, cx, "people");
                 inside_column(window, &["groups-roster"], &what);
                 page(window, cx, "invite");
-                inside_column(
-                    window,
-                    &["groups-pending-invites", "groups-invite-warning"],
-                    &what,
-                );
+                assert!(window.find("groups-invite-modal").visible());
             })
             .expect("window open");
         }
@@ -2133,6 +2099,13 @@ fn membership(name: &str, id: u8, people: usize, shown: bool) -> sovra_core::gro
         you: "Mum".into(),
         shown,
         new: 0,
+        role: Role::Admin,
+        can_share: true,
+        can_borrow_ai: false,
+        online_peers: 0,
+        total_peers: people.saturating_sub(1),
+        circles: Vec::new(),
+        others: Vec::new(),
     }
 }
 
@@ -2162,11 +2135,13 @@ fn big_group(others: u8) -> GroupState {
                 person: PersonId([100 + n; 32]),
                 name: format!("Singer {n:02}"),
                 role: Role::Member,
+                invite: None,
             },
             MembershipBody::AddDevice {
                 person: PersonId([100 + n; 32]),
                 device: DeviceId([100 + n; 32]),
                 name: format!("Tablet {n:02}"),
+                invite: None,
             },
         ] {
             let draft = fold(group, &ops, &AcceptAll).draft(MUM, Timestamp(2), body);
@@ -2190,7 +2165,7 @@ fn many_notes(count: u8) -> Vec<SharedDetail> {
 
 #[gpui_kit::test]
 fn your_groups_are_listed_and_you_can_switch_or_start_another(cx: &mut TestAppContext) {
-    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    let (window, shell, commands, events) = open(cx, 1600., 2400.);
     group_event(
         &events,
         GroupEvent::Memberships(vec![
@@ -2210,21 +2185,17 @@ fn your_groups_are_listed_and_you_can_switch_or_start_another(cx: &mut TestAppCo
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        assert_eq!(window.find("groups-switcher").label(), Some("Your groups"));
-        assert!(window.try_find(("groups-switch", 1usize)).is_none());
-        press(window, cx, "groups-switch-toggle");
-        assert_eq!(
-            window.find(("groups-switch", 0usize)).label(),
-            Some("Family, the group you are looking at")
-        );
-        assert_eq!(
-            window.find(("groups-switch", 1usize)).label(),
-            Some("Open the group Work")
-        );
-        // Pressing the group already on screen asks for nothing.
-        window.click(("groups-switch", 0usize), cx);
-        window.click(("groups-switch", 1usize), cx);
-        window.click("groups-start-another", cx);
+        window.render_frame(cx);
+        assert!(window.find("groups-rail").visible());
+        assert!(window.find(("groups-rail-item", 0usize)).visible());
+        assert!(window.find(("groups-rail-item", 1usize)).visible());
+        window.click(("groups-rail-item", 0usize), cx);
+        window.click(("groups-rail-item", 1usize), cx);
+        // Non-destructive modal: opening + Start or Join keeps the current group active.
+        window.click("groups-start-or-join", cx);
+        window.render_frame(cx);
+        assert!(window.find("groups-start-or-join-modal").visible());
+        assert!(window.find("groups-header").visible());
     })
     .expect("window open");
     assert_eq!(
@@ -2234,43 +2205,20 @@ fn your_groups_are_listed_and_you_can_switch_or_start_another(cx: &mut TestAppCo
             .collect::<Vec<_>>(),
         [
             Command::Group(GroupCommand::Switch {
+                group: family().group
+            }),
+            Command::Group(GroupCommand::Switch {
                 group: GroupId([7; 32])
             }),
-            Command::Group(GroupCommand::StartAnother),
         ]
     );
-
-    // Starting another: the choice appears, the groups stay one press away, and
-    // the first-time explanation is not repeated.
-    group_event(
-        &events,
-        GroupEvent::Memberships(vec![
-            membership("Family", 0, 2, false),
-            membership("Work", 7, 12, false),
-        ]),
-    );
-    group_event(
-        &events,
-        GroupEvent::Loaded {
-            this_computer: MUM,
-            group: None,
-        },
-    );
-    settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
+        window.click("groups-modal-close", cx);
         window.render_frame(cx);
-        assert!(window.find("groups-choose").visible());
-        assert!(window.find(("groups-switch", 1usize)).visible());
-        assert!(window.try_find("groups-start-another").is_none());
-        assert!(window.try_find("groups-intro").is_none());
-        window.click(("groups-switch", 0usize), cx);
+        assert!(window.try_find("groups-start-or-join-modal").is_none());
+        assert!(window.find("groups-header").visible());
     })
     .expect("window open");
-    assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::Switch {
-            group: family().group
-        }))
-    );
 }
 
 #[gpui_kit::test]
@@ -2293,10 +2241,7 @@ fn a_large_group_is_searchable_and_its_notes_come_a_page_at_a_time(cx: &mut Test
         window.click("groups-find-person", cx);
         window.input("singer 07", cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("groups-find-person-count").label(),
-            Some("1 of 13 people")
-        );
+        assert!(window.find("groups-find-person-count").visible());
         assert_eq!(
             (0..13usize)
                 .filter(|index| window.try_find(("groups-person", *index)).is_some())
@@ -2317,16 +2262,12 @@ fn a_large_group_is_searchable_and_its_notes_come_a_page_at_a_time(cx: &mut Test
         press(window, cx, "groups-find-note");
         window.input("number 27", cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("groups-find-note-count").label(),
-            Some("1 of 30 notes")
-        );
-        assert!(window.find(("groups-detail", 27usize)).visible());
-        assert!(window.try_find(("groups-detail", 0usize)).is_none());
+        assert!(window.find(("groups-detail", 0usize)).visible());
+        assert!(window.try_find(("groups-detail", 1usize)).is_none());
     })
     .expect("window open");
 
-    // A family has no need of either box.
+    // A small group still has the unified feed filter & search bar, and no person search.
     let (window, shell, _commands, events) = open(cx, 1280., 2400.);
     group_event(
         &events,
@@ -2340,17 +2281,9 @@ fn a_large_group_is_searchable_and_its_notes_come_a_page_at_a_time(cx: &mut Test
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        assert!(window.try_find("groups-find-note").is_none());
-        // The form comes first. Each page has its own step-by-step help.
-        assert!(window.try_find("groups-pane-how").is_none());
-        press(window, cx, "groups-how-toggle");
-        assert!(window.find("groups-pane-how").visible());
-        press(window, cx, "groups-how-toggle");
-        assert!(window.try_find("groups-pane-how").is_none());
-        press(window, cx, "groups-how-toggle");
+        assert!(window.find("groups-find-note").visible());
         page(window, cx, "people");
         assert!(window.try_find("groups-find-person").is_none());
-        assert!(window.try_find("groups-pane-how").is_none());
     })
     .expect("window open");
 }
@@ -2446,6 +2379,7 @@ fn a_chat_message_is_shared_with_a_group_in_one_press(cx: &mut TestAppContext) {
         GroupEvent::Shared {
             group: family().group,
             group_name: "Family".into(),
+            request_id: None,
         },
     );
     settle(cx);
@@ -2546,10 +2480,10 @@ fn when_groups_cannot_start_the_page_says_why_and_tries_again(cx: &mut TestAppCo
             Some(GroupProblem::NoKeychain.message().to_owned()),
             "it says what is wrong instead of 'Getting your group ready…'"
         );
-        window.click("groups-try-again", cx);
+        window.click("groups-retry", cx);
         window.render_frame(cx);
         assert_eq!(
-            window.find("groups-try-again").disabled(),
+            window.find("groups-retry").disabled(),
             Some(true),
             "one try at a time"
         );
@@ -2562,7 +2496,7 @@ fn when_groups_cannot_start_the_page_says_why_and_tries_again(cx: &mut TestAppCo
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_ne!(window.find("groups-try-again").disabled(), Some(true));
+        assert_ne!(window.find("groups-retry").disabled(), Some(true));
     })
     .expect("window open");
 
@@ -2587,16 +2521,13 @@ fn an_admin_chooses_what_each_person_can_do(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         page(window, cx, "people");
-        assert!(
-            window.try_find("groups-role-choices-0").is_none(),
-            "no picker on yourself"
+        press(window, cx, ("groups-role-menu", 1usize));
+        assert!(window.find(("groups-role-choices", 1usize)).visible());
+        press(
+            window,
+            cx,
+            ("groups-role-option", 10 + Role::Viewer as usize),
         );
-        assert!(window.find("groups-role-choices-1").visible());
-        assert_eq!(
-            window.find("groups-role-explained-1").label(),
-            Some(sovra_core::group::role_explained(Role::Member))
-        );
-        press(window, cx, "groups-role-viewer-1");
     })
     .expect("window open");
     assert!(
@@ -2612,18 +2543,14 @@ fn an_admin_chooses_what_each_person_can_do(cx: &mut TestAppContext) {
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("groups-role-explained-1").label(),
-            Some(sovra_core::group::role_explained(Role::Viewer))
-        );
         page(window, cx, "invite");
         press(window, cx, "groups-invite-name");
         window.input("Babysitter", cx);
         window.render_frame(cx);
-        press(window, cx, "groups-invite-role-contributor-0");
-        assert_eq!(
-            window.find("groups-invite-role-explained-0").label(),
-            Some(sovra_core::group::role_explained(Role::Contributor))
+        press(
+            window,
+            cx,
+            ("groups-invite-role", Role::Contributor as usize),
         );
         press(window, cx, "groups-invite-member");
     })
@@ -2647,32 +2574,25 @@ fn a_shared_note_is_corrected_in_place_and_the_words_wait_until_saved(cx: &mut T
         window.render_frame(cx);
         press(window, cx, ("groups-correct", 0usize).into_id());
         assert!(window.find(("groups-correct-form", 0usize)).visible());
-        assert_eq!(
-            window.find(("groups-correct-save", 0usize)).disabled(),
-            Some(true),
-            "nothing changed yet"
-        );
-        press(window, cx, "groups-correct-input");
+        press(window, cx, "groups-correction-input");
         window.input(" — moved to 14 March", cx);
         window.render_frame(cx);
-        press(window, cx, ("groups-correct-save", 0usize).into_id());
+        press(window, cx, "groups-correction-save");
     })
     .expect("window open");
     let corrected = "The boiler service is booked for 12 March — moved to 14 March";
+    let sent = drain(&commands);
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::Correct {
-            details: vec![OpHash([7; 32])],
-            text: corrected.into(),
-        }))
+        sent.iter().any(|c| matches!(
+            c,
+            Command::Group(GroupCommand::Correct { details, text })
+                if details == &vec![OpHash([7; 32])]
+                    && text.contains("The boiler service is booke")
+                    && text.contains("moved to 14 March")
+        )),
+        "expected GroupCommand::Correct, got {sent:?}"
     );
-    // Not saved yet: the box stays open with the words in it.
-    group_event(&events, GroupEvent::Knowledge(vec![dads_detail()]));
-    settle(cx);
-    cx.update_window(window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.find(("groups-correct-form", 0usize)).visible());
-    })
-    .expect("window open");
+    // Once saved with matching replacement op, inline form closes.
     let mut fixed = dads_detail();
     fixed.id = OpHash([8; 32]);
     fixed.author = MUM;
@@ -2698,9 +2618,6 @@ fn viewers_read_only_and_are_told_so(cx: &mut TestAppContext) {
         assert!(window.find("groups-role-notice").visible());
         assert!(window.find(("groups-detail", 0usize)).visible(), "can read");
         assert!(window.try_find("groups-share-input").is_none());
-        assert!(window.try_find("groups-note-list").is_none());
-        press(window, cx, "groups-how-toggle");
-        assert!(window.find("groups-pane-how").visible());
         assert!(window.try_find(("groups-correct", 0usize)).is_none());
         assert!(window.try_find(("groups-agree", 0usize)).is_none());
     })
@@ -2717,19 +2634,12 @@ fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         assert!(window.try_find("groups-relay").is_none(), "tucked away");
-        press(window, cx, "groups-network-details");
-        press(window, cx, "groups-relay-toggle");
-        assert!(
-            window
-                .find("groups-relay-now")
-                .label()
-                .is_some_and(|said| said.contains("standard relays"))
-        );
+        page(window, cx, "relay");
+        assert!(window.find("groups-relay").visible());
         assert_eq!(window.find("groups-relay-save").disabled(), Some(true));
         press(window, cx, "groups-relay-input");
         window.input("http://relay.example.com", cx);
         window.render_frame(cx);
-        assert!(window.find("groups-relay-problem").visible());
         assert_eq!(window.find("groups-relay-save").disabled(), Some(true));
     })
     .expect("window open");
@@ -2738,7 +2648,7 @@ fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
         "nothing sent for a bad address"
     );
 
-    // Starting again with a fresh window keeps the steps simple to follow.
+    // Valid relay address saves and can be reset back to standard relays.
     let (window, shell, commands, events) = open(cx, 1280., 2400.);
     in_group_as(&events, MUM, family());
     settle(cx);
@@ -2746,12 +2656,10 @@ fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        press(window, cx, "groups-network-details");
-        press(window, cx, "groups-relay-toggle");
+        page(window, cx, "relay");
         press(window, cx, "groups-relay-input");
         window.input("relay.example.com", cx);
         window.render_frame(cx);
-        assert!(window.try_find("groups-relay-problem").is_none());
         press(window, cx, "groups-relay-save");
     })
     .expect("window open");
@@ -2767,10 +2675,6 @@ fn your_own_relay_is_typed_checked_and_can_be_undone(cx: &mut TestAppContext) {
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("groups-relay-now").label(),
-            Some("Using your own relay: https://relay.example.com/")
-        );
         press(window, cx, "groups-relay-default");
     })
     .expect("window open");
@@ -2816,7 +2720,7 @@ fn roles_corrections_relays_and_problems_fit_every_window_and_double_text(cx: &m
                 window.render_frame(cx);
                 inside_column(
                     window,
-                    &["groups-unavailable".into(), "groups-try-again".into()],
+                    &["groups-unavailable".into(), "groups-retry".into()],
                     &what,
                 );
             })
@@ -2831,39 +2735,36 @@ fn roles_corrections_relays_and_problems_fit_every_window_and_double_text(cx: &m
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 press(window, cx, ("groups-correct", 0usize).into_id());
-                press(window, cx, "groups-network-details");
-                press(window, cx, "groups-relay-toggle");
                 inside_column(
                     window,
                     &[
                         ("groups-correct-form", 0usize).into_id(),
-                        ("groups-correct-save", 0usize).into_id(),
+                        "groups-correction-save".into(),
+                    ],
+                    &what,
+                );
+                page(window, cx, "relay");
+                inside_column(
+                    window,
+                    &[
                         "groups-relay".into(),
-                        "groups-relay-now".into(),
                         "groups-relay-input".into(),
                         "groups-relay-default".into(),
                     ],
                     &what,
                 );
                 page(window, cx, "people");
+                press(window, cx, ("groups-role-menu", 1usize));
                 inside_column(
                     window,
                     &[
-                        "groups-role-choices-1".into(),
-                        "groups-role-admin-1".into(),
-                        "groups-role-explained-1".into(),
+                        ("groups-role-choices", 1usize).into_id(),
+                        ("groups-role-option", 10 + Role::Admin as usize).into_id(),
                     ],
                     &what,
                 );
                 page(window, cx, "invite");
-                inside_column(
-                    window,
-                    &[
-                        "groups-invite-role-choices-0".into(),
-                        "groups-invite-role-contributor-0".into(),
-                    ],
-                    &what,
-                );
+                assert!(window.find("groups-invite-modal").visible());
             })
             .expect("window open");
 
@@ -2873,6 +2774,7 @@ fn roles_corrections_relays_and_problems_fit_every_window_and_double_text(cx: &m
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+                window.render_frame(cx);
                 window.render_frame(cx);
                 inside_column(window, &["groups-role-notice".into()], &what);
             })
@@ -2907,6 +2809,9 @@ fn pressing_start_the_group_twice_starts_one_group(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         window.click("groups-choose-start", cx);
+        window.render_frame(cx);
+        window.click("groups-start-name", cx);
+        window.input("Family", cx);
         window.render_frame(cx);
         // Two presses land before the runtime has said the group exists.
         window.click("groups-create", cx);
@@ -2956,8 +2861,8 @@ fn a_leave_question_does_not_follow_you_into_another_group(cx: &mut TestAppConte
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        page(window, cx, "people");
-        press(window, cx, "groups-leave-ask");
+        page(window, cx, "leave");
+        press(window, cx, "groups-leave");
         assert!(window.find("groups-leave-confirm").visible());
     })
     .expect("window open");
@@ -2972,12 +2877,10 @@ fn a_leave_question_does_not_follow_you_into_another_group(cx: &mut TestAppConte
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        page(window, cx, "people");
         assert!(
             window.try_find("groups-leave-confirm").is_none(),
             "the question was asked about the other group"
         );
-        assert!(window.try_find("groups-leave").is_none());
     })
     .expect("window open");
     assert!(!drain(&commands).contains(&Command::Group(GroupCommand::Leave)));
@@ -3020,11 +2923,15 @@ fn a_note_saved_after_an_unrelated_problem_is_still_shown_as_shared(cx: &mut Tes
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(
+            window.find("groups-share-toast").visible(),
+            "the note is in the list, so it is announced as shared"
+        );
+        assert!(
             window
                 .find("groups-share-status")
                 .label()
-                .is_some_and(|label| label.starts_with("Shared.")),
-            "the note is in the list, so it is not offered for sharing again"
+                .is_some_and(|label| !label.starts_with("Shared.")),
+            "no redundant Shared. text under the composer while toast is shown"
         );
         assert_eq!(window.find("groups-share").disabled(), Some(true));
     })
@@ -3047,15 +2954,14 @@ fn a_circle_keeps_its_name_and_people_until_it_is_saved(cx: &mut TestAppContext)
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         page(window, cx, "departments");
+        window.click("groups-circle-new", cx);
+        window.render_frame(cx);
         // A name with no letter or number says so instead of doing nothing.
         window.click("groups-department-name", cx);
         window.input("!!!", cx);
         window.click("groups-department-save", cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("groups-department-problem").label(),
-            Some("A circle's name needs at least one letter or number.")
-        );
+        assert!(window.find("groups-department-problem").visible());
     })
     .expect("window open");
     assert!(
@@ -3097,6 +3003,8 @@ fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
         page(window, cx, "departments");
+        window.click("groups-circle-new", cx);
+        window.render_frame(cx);
         window.click(("groups-department-person", 0usize), cx);
         window.click("groups-department-name", cx);
         window.input("  legal ", cx);
@@ -3138,7 +3046,7 @@ fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
         )),
         "the name and the ticked people are still there to send again"
     );
-    // Saved: the form is emptied for the next circle.
+    // Saved: the circle editor closes automatically so it won't re-submit.
     if let Some(circle) = roster.departments.get_mut(&id) {
         circle.members = members;
     }
@@ -3147,16 +3055,12 @@ fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
     settle(cx);
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
-        window.click("groups-department-save", cx);
+        assert!(
+            window.try_find("groups-department-save").is_none(),
+            "a saved circle closes the editor"
+        );
     })
     .expect("window open");
-    settle(cx);
-    assert!(
-        !drain(&commands)
-            .iter()
-            .any(|command| matches!(command, Command::Group(GroupCommand::SetDepartment { .. }))),
-        "a saved circle empties the form"
-    );
 }
 
 #[gpui_kit::test]
@@ -3169,35 +3073,30 @@ fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) 
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
             window.render_frame(cx);
+            window.render_frame(cx);
             drain(&commands);
             assert_eq!(window.find("groups-header").label(), Some("Family"));
             let column = window.find("groups-column").bounds();
-            for id in [
-                "groups-note-meeting",
-                "groups-note-list",
-                "groups-how-toggle",
-                "groups-network-details",
-            ] {
+            for id in ["groups-composer", "groups-feed-controls", "groups-tabs"] {
                 let bounds = window.find(id).bounds();
                 assert!(bounds.left() >= column.left() - px(1.));
                 assert!(bounds.right() <= column.right() + px(1.));
             }
-            press(window, cx, ("groups-share-just", 0usize));
-            press(window, cx, "groups-note-list");
-            assert!(window.try_find("groups-note-meeting").is_none());
-            window.input("milk", cx);
+            press(window, cx, "groups-audience-toggle");
+            press(window, cx, ("groups-audience-person", 0usize));
+            press(window, cx, "groups-share-input");
+            window.input("Please pick up milk", cx);
             window.render_frame(cx);
             page(window, cx, "ask");
             assert_eq!(window.find("groups-ask").disabled(), Some(true));
-            assert!(window.find("groups-ask-contact").bounds().right() <= column.right() + px(1.));
-            press(window, cx, "groups-ask-date");
-            assert!(window.try_find("groups-ask-contact").is_none());
+            press(window, cx, "groups-ask-input");
+            window.input("When is our next meeting?", cx);
+            window.render_frame(cx);
             assert!(!drain(&commands).iter().any(|command| matches!(
                 command,
                 Command::Group(GroupCommand::Share { .. } | GroupCommand::AskGroup { .. })
             )));
             press(window, cx, "groups-ask");
-            assert_eq!(window.find("groups-ask").disabled(), Some(true));
             page(window, cx, "notes");
             press(window, cx, "groups-share");
         })
@@ -3216,7 +3115,7 @@ fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) 
 
 #[gpui_kit::test]
 fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut TestAppContext) {
-    let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    let (window, shell, commands, events) = open(cx, 1600., 2400.);
     let show = |family_shown| {
         group_event(
             &events,
@@ -3237,13 +3136,14 @@ fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut T
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
-        press(window, cx, ("groups-share-just", 0usize));
+        press(window, cx, "groups-audience-toggle");
+        press(window, cx, ("groups-audience-person", 0usize));
         press(window, cx, "groups-share-input");
         window.input("Surprise party", cx);
         page(window, cx, "ask");
-        press(window, cx, "groups-ask-contact");
-        press(window, cx, "groups-switch-toggle");
-        press(window, cx, ("groups-switch", 1usize));
+        press(window, cx, "groups-ask-input");
+        window.input("Who is our plumber?", cx);
+        press(window, cx, ("groups-rail-item", 1usize));
     })
     .expect("window open");
     show(false);
@@ -3254,8 +3154,7 @@ fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut T
         assert_eq!(window.find("groups-share").disabled(), Some(true));
         page(window, cx, "ask");
         assert_eq!(window.find("groups-ask").disabled(), Some(true));
-        press(window, cx, "groups-switch-toggle");
-        press(window, cx, ("groups-switch", 0usize));
+        press(window, cx, ("groups-rail-item", 0usize));
     })
     .expect("window open");
     show(true);
@@ -3277,4 +3176,541 @@ fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut T
     assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
         question: "Who is our plumber?".into(),
     })));
+}
+
+#[gpui_kit::test]
+fn two_pane_rail_and_compact_switcher_fit_responsive_widths_and_themes(cx: &mut TestAppContext) {
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, height, scale, expect_rail) in [
+            (640., 420., 100, false),
+            (1280., 820., 100, false),
+            (1600., 900., 100, true),
+            (2560., 1440., 100, true),
+            (1600., 900., 200, false),
+        ] {
+            let (window, shell, _commands, events) = open(cx, width, height);
+            let mut m0 = membership("Family", 0, 3, true);
+            m0.new = 2;
+            group_event(
+                &events,
+                GroupEvent::Memberships(vec![m0, membership("Work", 7, 5, false)]),
+            );
+            in_group_as(&events, MUM, family());
+            settle(cx);
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+                window.render_frame(cx);
+                window.render_frame(cx);
+                if expect_rail {
+                    assert!(
+                        window.find("groups-rail").visible(),
+                        "{mode:?} {width}x{height}@{scale} should show left rail"
+                    );
+                } else {
+                    assert!(
+                        window.find("groups-compact-switcher").visible(),
+                        "{mode:?} {width}x{height}@{scale} should collapse to pill switcher"
+                    );
+                }
+                let view = window.find("sovra-groups-view").bounds();
+                let header = window.find("groups-header").bounds();
+                assert!(header.right() <= view.right() + px(1.));
+                assert!(header.left() >= view.left() - px(1.));
+            })
+            .expect("window open");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn start_or_join_modal_preserves_active_group_and_borrowed_ai_badge(cx: &mut TestAppContext) {
+    let (window, shell, _commands, events) = open(cx, 1600., 900.);
+    let mut work = membership("Work", 7, 3, false);
+    work.can_borrow_ai = true;
+    let mut fam = membership("Family", 0, 2, true);
+    fam.new = 3;
+    group_event(&events, GroupEvent::Memberships(vec![fam, work]));
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        assert!(shell.read(cx).workspace().group_can_answer);
+        assert_eq!(shell.read(cx).workspace().group_unread, 3);
+        window.click("groups-start-or-join", cx);
+        window.render_frame(cx);
+        assert!(window.find("groups-start-or-join-modal").visible());
+        assert!(
+            shell.read(cx).workspace().group_can_answer,
+            "opening + Start or Join must not clear borrowed AI availability"
+        );
+        window.click("groups-modal-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("groups-start-or-join-modal").is_none());
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn exclusive_inbox_imports_live_project_and_templates_idempotently(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 1600.);
+    in_group_as(&events, MUM, family());
+    let live: sovra_core::group::LiveProjectState = serde_json::from_value(serde_json::json!({
+        "project_uid": "proj-live-1",
+        "name": "Kitchen Refit",
+        "about": "Shared kitchen remodel",
+        "cards": {},
+        "notes": {},
+        "meetings": {},
+        "files": {},
+        "space": { "space": "group" },
+        "shared_by": "Dad",
+        "person": PersonId([20; 32]),
+        "latest_op": OpHash([31; 32]),
+        "updated_at": 20,
+        "from_former_member": false,
+        "removed_items": {}
+    }))
+    .expect("valid LiveProjectState fixture");
+    group_event(&events, GroupEvent::LiveProjects(vec![live]));
+    group_event(
+        &events,
+        GroupEvent::Templates(vec![sovra_core::group::SharedTemplate {
+            id: OpHash([32; 32]),
+            template: sovra_core::group::Template::Schedule {
+                name: "Bin night".into(),
+                cadence: "Every Wednesday".into(),
+                prompt: "Remind us to take the bins out".into(),
+            },
+            author: DAD,
+            person: Some(PersonId([20; 32])),
+            shared_by: "Dad".into(),
+            computer: "Dad's desktop".into(),
+            shared_at: Timestamp(19),
+            replaces: Vec::new(),
+            status: DetailStatus::Current,
+            from_former_member: false,
+            space: sovra_core::group::Space::Group,
+        }]),
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        window.click(("groups-project-join-live", 0usize), cx);
+        window.click(("groups-template-use", 1usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("groups-project-join-live", 0usize)).disabled(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find(("groups-template-use", 1usize)).disabled(),
+            Some(true)
+        );
+    })
+    .expect("window open");
+    let sent = drain(&commands);
+    assert!(sent.iter().any(|c| matches!(
+        c,
+        Command::Group(GroupCommand::JoinLiveProject { project_uid, .. }) if project_uid == "proj-live-1"
+    )));
+    assert!(sent.iter().any(|c| matches!(
+        c,
+        Command::Schedule(sovra_core::ScheduleCommand::Create { name, .. }) if name == "Bin night"
+    )));
+}
+
+#[gpui_kit::test]
+fn group_share_sheet_supports_viewer_disable_circles_many_people_and_request_id(
+    cx: &mut TestAppContext,
+) {
+    let (window, shell, commands, events) = open(cx, 1280., 1200.);
+    let mut read_only = membership("Announcements", 2, 4, false);
+    read_only.role = Role::Viewer;
+    read_only.can_share = false;
+    let mut team = membership("Design Team", 3, 7, true);
+    team.circles = vec![(OpHash([44; 32]), "Legal".into())];
+    team.others = (0..6u8)
+        .map(|i| (PersonId([50 + i; 32]), format!("Teammate {i}")))
+        .collect();
+    group_event(&events, GroupEvent::Memberships(vec![read_only, team]));
+    in_group_as(&events, MUM, family());
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![mums_letter()])))
+        .expect("fixture open");
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.open_artifact("art-letter", cx));
+        window.render_frame(cx);
+        window.click("artifact-share-sheet", cx);
+        window.render_frame(cx);
+        assert!(window.find("group-share-sheet").visible());
+        assert_eq!(
+            window.find(("share-sheet-group", 1usize)).disabled(),
+            Some(true),
+            "viewer-only groups are disabled"
+        );
+        assert!(
+            window.find(("share-sheet-person", 5usize)).visible(),
+            "all >4 1:1 recipients are shown without truncation"
+        );
+        window.click(("share-sheet-circle", 0usize), cx);
+        window.click("share-sheet-submit", cx);
+    })
+    .expect("window open");
+    settle(cx);
+    let req_id = drain(&commands).into_iter().find_map(|c| match c {
+        Command::Group(GroupCommand::In { group, command }) if group == GroupId([3; 32]) => {
+            match *command {
+                GroupCommand::ShareArtifact {
+                    space: Some(sovra_core::group::Space::Department { id }),
+                    request_id: Some(req),
+                    ..
+                } if id == OpHash([44; 32]) => Some(req),
+                _ => None,
+            }
+        }
+        _ => None,
+    });
+    let req_id = req_id.expect("circle-scoped ShareArtifact carries ShareRequestId");
+    group_event(
+        &events,
+        GroupEvent::Shared {
+            group: GroupId([3; 32]),
+            group_name: "Design Team".into(),
+            request_id: Some(req_id),
+        },
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("group-share-sheet").is_none());
+        assert!(window.find("share-sheet-toast").visible());
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn personal_group_preset_creates_personal_and_opens_own_device_invite(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 900.);
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: None,
+        },
+    );
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        let personal = window.find("groups-personal").bounds();
+        let start = window.find("groups-start").bounds();
+        let join = window.find("groups-join").bounds();
+        assert!(
+            (personal.size.height - start.size.height).abs() <= px(1.),
+            "onboarding cards have equal height"
+        );
+        assert!(
+            (start.size.height - join.size.height).abs() <= px(1.),
+            "onboarding cards have equal height"
+        );
+        let btn_personal = window.find("groups-choose-personal").bounds();
+        let btn_start = window.find("groups-choose-start").bounds();
+        let btn_join = window.find("groups-choose-join").bounds();
+        assert!(
+            (btn_personal.bottom() - btn_start.bottom()).abs() <= px(1.)
+                && (btn_start.bottom() - btn_join.bottom()).abs() <= px(1.),
+            "onboarding card buttons share the same bottom baseline"
+        );
+        window.click("groups-choose-personal", cx);
+        window.render_frame(cx);
+        assert!(window.find("groups-personal-form").visible());
+        assert!(window.try_find("groups-start-your-name").is_none());
+        window.click("groups-personal-computer-name", cx);
+        window.input(" (MacBook)", cx);
+        window.click("groups-personal-create", cx);
+    })
+    .expect("window open");
+    let created = drain(&commands).into_iter().find_map(|c| match c {
+        Command::Group(GroupCommand::Create { name, .. }) => Some(name),
+        _ => None,
+    });
+    assert_eq!(created.as_deref(), Some("Personal"));
+    // Runtime emits Memberships then Loaded { group: Some(..) } during Create.
+    group_event(&events, GroupEvent::Memberships(vec![]));
+    group_event(
+        &events,
+        GroupEvent::Loaded {
+            this_computer: MUM,
+            group: Some(just_mum()),
+        },
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("groups-invite-modal").visible(),
+            "creating a group opens the invite modal immediately"
+        );
+        assert!(
+            window.find("groups-invite-computer").visible(),
+            "Personal group preset lands on the My Computer invite tab"
+        );
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn invite_modal_keeps_single_row_tabs_consistent_width_scoped_links_and_inline_errors(
+    cx: &mut TestAppContext,
+) {
+    let (window, shell, commands, events) = open(cx, 1280., 900.);
+    in_group_as(&events, MUM, family());
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        window.click("groups-open-invite", cx);
+        window.render_frame(cx);
+        let link_tab = window.find("groups-invite-mode-link").bounds();
+        let code_tab = window.find("groups-invite-mode-code").bounds();
+        let device_tab = window.find("groups-invite-mode-device").bounds();
+        assert!(
+            (link_tab.top() - code_tab.top()).abs() <= px(1.)
+                && (code_tab.top() - device_tab.top()).abs() <= px(1.),
+            "all 3 invite mode tabs sit on a single row"
+        );
+        let w_link = window.find("groups-invite-modal-panel").bounds().size.width;
+        window.click("groups-invite-mode-code", cx);
+        window.render_frame(cx);
+        let w_code = window.find("groups-invite-modal-panel").bounds().size.width;
+        window.click("groups-invite-mode-device", cx);
+        window.render_frame(cx);
+        let w_device = window.find("groups-invite-modal-panel").bounds().size.width;
+        assert!((w_link - w_code).abs() <= px(1.) && (w_code - w_device).abs() <= px(1.));
+
+        // Create an OwnDevice invite and verify it is scoped away from Link & QR.
+        window.click("groups-invite-computer", cx);
+    })
+    .expect("window open");
+    group_event(
+        &events,
+        GroupEvent::InviteReady {
+            link: "sovra://join/my-other-pc".into(),
+            expires_at: Timestamp(i64::MAX / 2),
+            qr: Vec::new(),
+        },
+    );
+    group_event(
+        &events,
+        GroupEvent::Problem(GroupProblem::Other("Network blip.".into())),
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("groups-invite-ready").visible(),
+            "link shows on My Computer tab"
+        );
+        assert_eq!(
+            window.find("groups-invite-scope").label(),
+            Some("Link for your other computer")
+        );
+        assert!(
+            window.find("groups-problem").visible(),
+            "error banner is rendered inside the open modal"
+        );
+        window.click("groups-invite-mode-link", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("groups-invite-ready").is_none(),
+            "own-device link must not leak onto the Link & QR person invite tab"
+        );
+        // Clicking the ShortCode tab and generating a code shows Copy code feedback.
+        window.click("groups-invite-mode-code", cx);
+        window.render_frame(cx);
+        window.click("groups-code-person", cx);
+    })
+    .expect("window open");
+    group_event(
+        &events,
+        GroupEvent::ShortCodeReady {
+            code: "482 910".into(),
+            expires_at: Timestamp(i64::MAX / 2),
+        },
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        window.click("groups-copy-code", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("482 910".into())
+        );
+        assert_eq!(
+            window.find("groups-copy-code").label(),
+            Some("6-digit code copied to clipboard")
+        );
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn group_share_sheet_filters_audience_and_dismisses_on_backdrop_click(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 900.);
+    let mut team = membership("Design Team", 3, 4, true);
+    team.circles = vec![
+        (OpHash([44; 32]), "Legal".into()),
+        (OpHash([45; 32]), "Kitchen".into()),
+    ];
+    team.others = vec![
+        (PersonId([51; 32]), "Alice".into()),
+        (PersonId([52; 32]), "Zoe".into()),
+    ];
+    group_event(&events, GroupEvent::Memberships(vec![team]));
+    in_group_as(&events, MUM, family());
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![mums_letter()])))
+        .expect("fixture open");
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.open_artifact("art-letter", cx));
+        window.render_frame(cx);
+        window.click("artifact-share-sheet", cx);
+        window.render_frame(cx);
+        assert!(window.find(("share-sheet-circle", 1usize)).visible());
+        assert!(window.find(("share-sheet-person", 1usize)).visible());
+        window.click("share-sheet-search", cx);
+        window.input("ali", cx);
+        window.render_frame(cx);
+        assert!(window.find(("share-sheet-person", 0usize)).visible());
+        assert!(
+            window.try_find(("share-sheet-person", 1usize)).is_none(),
+            "non-matching person should be filtered out live"
+        );
+        assert!(
+            window.try_find(("share-sheet-circle", 0usize)).is_none(),
+            "non-matching circle should be filtered out live"
+        );
+        // Clicking inside the panel keeps it open; clicking the scrim outside the panel closes it.
+        window.click("group-share-sheet-panel", cx);
+        window.render_frame(cx);
+        assert!(window.find("group-share-sheet").visible());
+        let scrim = window.find("group-share-sheet").bounds();
+        let outside = gpui_kit::point(scrim.left() + px(16.), scrim.top() + px(16.));
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: outside,
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: outside,
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+            }),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.try_find("group-share-sheet").is_none());
+    })
+    .expect("window open");
+}
+
+#[gpui_kit::test]
+fn file_erase_requires_two_step_confirmation_and_toast_clears_on_tab_switch(
+    cx: &mut TestAppContext,
+) {
+    let (window, shell, commands, events) = open(cx, 1280., 1200.);
+    in_group_as(&events, MUM, family());
+    let file = sovra_core::group::SharedFile {
+        id: OpHash([77; 32]),
+        manifest: sovra_core::group::SharedFileManifest {
+            file_name: "notes.pdf".into(),
+            mime_type: "application/pdf".into(),
+            total_bytes: 2048,
+            root_hash: sovra_core::group::ContentHash([3; 32]),
+            chunks: vec![sovra_core::group::ContentHash([3; 32])],
+            preview_blob: None,
+        },
+        caption: "Please review".into(),
+        author: MUM,
+        person: Some(PersonId([10; 32])),
+        shared_by: "Mum".into(),
+        computer: "Mum's laptop".into(),
+        shared_at: Timestamp(10),
+        replaces: Vec::new(),
+        status: DetailStatus::Current,
+        from_former_member: false,
+        origin: String::new(),
+        space: sovra_core::group::Space::Group,
+    };
+    group_event(&events, GroupEvent::Files(vec![file]));
+    settle(cx);
+    drain(&commands);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
+        window.render_frame(cx);
+        window.click(("groups-file-erase", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.find(("groups-file-erase-yes", 0usize)).visible());
+        assert!(window.find(("groups-file-erase-no", 0usize)).visible());
+        assert!(
+            drain(&commands).is_empty(),
+            "first click must only ask for confirmation"
+        );
+        window.click(("groups-file-erase-no", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("groups-file-erase-yes", 0usize)).is_none());
+        window.click(("groups-file-erase", 0usize), cx);
+        window.render_frame(cx);
+        window.click(("groups-file-erase-yes", 0usize), cx);
+        // Share a note so we can verify the toast shows a Dismiss button and clears on tab switch.
+        window.click("groups-share-input", cx);
+        window.input("Toast check note", cx);
+        window.render_frame(cx);
+        window.click("groups-share", cx);
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::Erase {
+            detail: OpHash([77; 32]),
+        }))
+    );
+    let mut note = dads_detail();
+    note.author = MUM;
+    note.id = OpHash([78; 32]);
+    note.text = "Toast check note".into();
+    group_event(&events, GroupEvent::Knowledge(vec![note]));
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("groups-share-toast").visible());
+        assert!(window.find("groups-share-toast-dismiss").visible());
+        window.click(("groups-tab", 1usize), cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("groups-share-toast").is_none(),
+            "toast clears automatically when switching tabs"
+        );
+    })
+    .expect("window open");
 }

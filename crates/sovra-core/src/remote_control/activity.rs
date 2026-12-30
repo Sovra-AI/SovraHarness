@@ -176,6 +176,8 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
         | AgUiWidget::Components { .. }
         | AgUiWidget::ClarifyChips { .. }
         | AgUiWidget::ArtifactSaved { .. }
+        // Sent as structured `media_items` (`data::media_items_for_phone`).
+        | AgUiWidget::MediaItem(_)
         | AgUiWidget::Pool(_)
         | AgUiWidget::CodeOffer(_)
         // Sent as text with the message instead (`data::text_for_phone`).

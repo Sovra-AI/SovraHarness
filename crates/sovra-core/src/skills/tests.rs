@@ -112,10 +112,18 @@ fn the_chat_ai_shortcut_keeps_every_name_it_had_and_names_no_page_that_is_gone()
     assert!(copy.example_display.contains("Open Models"));
     let tried = catalog.resolve(&copy.sample_draft).unwrap().unwrap();
     assert_eq!(tried.skill.name, "agents");
-    // Sharing a helper opens the same place it did.
+    // Helper, skill and schedule sharing open their respective pages.
     assert_eq!(
         catalog.find("share-helper").unwrap().kind,
-        SkillKind::Action(SkillAction::Agents)
+        SkillKind::Action(SkillAction::TeamChat)
+    );
+    assert_eq!(
+        catalog.find("share-skill").unwrap().kind,
+        SkillKind::Action(SkillAction::Skills)
+    );
+    assert_eq!(
+        catalog.find("share-schedule").unwrap().kind,
+        SkillKind::Action(SkillAction::Schedules)
     );
 }
 

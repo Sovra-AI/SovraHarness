@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "operation": {
+    "op": "data",
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "session": "0303030303030303030303030303030303030303030303030303030303030303",
+    "sequence": 2,
+    "query": {
+      "kind": "media",
+      "source_kind": "recording",
+      "scope_id": "kitchen",
+      "id": "2026-12-25T17-59-58.000 UTC - Computer audio.wav",
+      "version_ms": 1798219998000,
+      "offset": 0
+    }
+  }
+}

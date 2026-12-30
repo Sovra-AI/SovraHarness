@@ -13,6 +13,38 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.69.1] — 2026-12-28
+
+- **Keep the next Models setup action reachable in a narrow window.**
+  Recommendation cards use compact padding on narrow panes so their actions
+  remain visible beside the model details.
+
+- **Prepare and check a source version in one queue slot.** After previewing
+  the version, run `scripts/pr-ci prepare-version LEVEL` from your linked
+  worktree. The release skill installer now keeps the same client links as
+  the other PR skills.
+
+## [0.69.0] — 2026-12-28
+
+- **Groups stay encrypted in the new group database.** Turning on local encryption seals each group record in `groups.db` and removes the plain copy. Turning it off writes the records back. If the database cannot be opened, Sovra keeps using the group files and encrypts those.
+
+- **Redesigned Groups workspace with two-pane rail, Personal Group preset, and Exclusive Group Inbox.** Groups now opens with three equal-height onboarding cards (**Sync My Computers** for a 1-click **Personal** group that opens **My Computer** pairing right after creation, **Start a Group**, and **Join with Link or Code**). Inside a group, a responsive two-pane master-detail view shows a left Group Rail on wide windows (collapsing to a pill switcher on narrower panes) with unread badges, consistent online counts including this computer, a non-destructive **+ Start or Join** modal, a 3-mode **+ Invite** modal (**Link & QR**, **6-Digit Code**, **My Computer**) with tab-scoped invites, inline modal error banners, `Escape` / backdrop dismiss, and three tabs (**Shared**, **People**, and **AI & Settings**). All received items stay inside **Groups → Shared** with idempotent local save/join buttons and two-step erase confirmations for both notes and files instead of auto-injecting into **Artifacts** or **Projects**. See [docs/groups.md](docs/groups.md).
+- **Unified `GroupShareSheet` across all desktop surfaces.** Chat, Artifacts, Projects, Memory, Team, Skills, Schedules, and attached files now open one shared sheet supporting multi-group picking (disabling read-only Viewer groups), live-filtered searchable Circles and all 1-on-1 members without truncation, plain-English **Live Sync** vs. **Static Snapshot** explanations, Note vs. Document chat sharing, `Escape` / backdrop dismiss, and `ShareRequestId`-tracked confirmation.
+- **SQLite WAL + blob storage, streaming chunked encrypted files, and live collaborative projects.** Migrated group storage from monolithic `group.json` rewrites to a single shared `groups/groups.db` (WAL, tuned PRAGMAs, off-lock serialized saves) + unified content-addressed detached `.bin` blobs (`groups/blobs/`) with automatic `.migrated.bak` migration and PID/counter atomic temp files. Added `sovra/group/3` streamed chunked encrypted binary file sharing (256 KiB BLAKE3-verified chunks, pipelined downloads, batched dir fsync, ranged phone chunk reads without whole-file buffering) and causal LWW live collaborative Project sync (`ProjectSyncBody`) with proper redaction tombstones and `from_former_member` ordering guards.
+- **Multi-group registry, privacy isolation, connection stability, and protocol hardening.** Replaced the single on-screen group singleton with a `BTreeMap<GroupId, Arc<Groups>>` registry, fixed `GroupLlm` so borrowed AI turns never leak personal memories, `about_you`, files, or tools (with turn deadline, empty-poll cap, hardened `<tool_call>` stripping, and per-peer cooldown), enforced causal `membership_heads` authority, purged erased ciphertext blobs (`AuditEvent::Purged`), routed `Mesh::connection()` through `adopt()` with 10s QUIC keep-alives, added offline-peer exponential backoff and stale-address pruning to stop dial storms and `authentication failed` spam, prioritized RFC1918 LAN IPv4 addresses in invite links, deduplicated single-use `InviteId`s across concurrent backup admins, upgraded same-room 6-digit pairing to CPace PAKE, fixed `Contributor` offline sync, granted historical lane keys on circle/role promotions, cached admitted devices for `Router::knows`, fanned out federated `ask_group()` queries concurrently, and scoped audit origins per `(GroupId, DeviceId)`.
+- **Window-independent mobile Groups API.** Added `groups_overview`, `group_detail`, `group_mutate`, and `group_file_chunk` remote-control queries with checked-in JSON fixtures so native iOS and Android Groups screens work even when the desktop window is closed. See [docs/remote-control.md](docs/remote-control.md).
+
+## [0.68.0] — 2026-12-28
+
+- **Opt-in AES-256 local data encryption (`SVE1`) and locking.** Turn on local encryption during first-time account setup or anytime under **Settings → Account & security** (or with `/encryption`, `/security`, or `/local-encryption`). Covered stores — including the memory database (run in memory while unlocked and saved atomically to `memory/memory.sve1`), chat attachments, coding sessions and rewind snapshots, schedules, notifications, connections, plugin data, groups, terminal settings, and paired-phone lists — are encrypted with AES-256-GCM, BLAKE3 domain-separated subkeys, an Argon2id passphrase KEK in owner-only `vault.json`, and a one-time 160-bit Crockford Base32 recovery key. Choose between asking for your passphrase every launch (default) or OS-keychain auto-unlock (disabled in `SOVRA_DEV=1` debug launches), set optional idle **Auto-lock** (15 min / 30 min / 1 hour), and lock anytime with **Lock Sovra**, the sidebar lock button, or `/lock`. Locking wipes the key from memory, clears visible workspace state, and pauses paired-phone remote control until unlocked. See [Login and local encryption](docs/login-and-server-alpha.md#opt-in-local-data-encryption).
+- **Hardened login, account management, and Google sign-in.** Added **Settings → Account & security** for renaming local profiles, adding or changing passwords, and explicit **Sign out** (replacing accidental one-click sidebar logout), plus live password-strength feedback and password confirmation during account creation. Local password auth and vault unlock enforce exponential backoff after 3 failed attempts (`1s → 2s → 4s → 8s → 15s`); native Google sign-in refuses to silently merge into an existing local password account with the same email and hardens its loopback OAuth callback headers and parameter checks; **Connections → Google** now shows **Signed in (identity only)** until Workspace services are connected; the Login screen surfaces saved organization sign-ins after restart; startup withholds workspace data and paired-phone access while locked or signed out; federated users appear in Company Records pickers; failed sign-ins preserve active Alpha stats server sessions; and Unix `logs/` permissions are tightened to `0700`.
+- **Redesigned 16-step, 4-chapter Guided Tour and simplified Account & security UI.** The guided tour now walks newcomers through 16 steps across 4 chapters (*Getting started*, *Everyday work*, *Connect & build*, and *Privacy & yours*), covering local encryption & locking (Stop 15), phone access, Made by Sovra Chrome & Voice plugins, `/build-ui` custom screens, company records, and project meetings & task boards, with clickable progress-bar segments to jump straight to any step. Create Account now leads with your name plus plain-English toggles for **Add an email and password (optional)** and **Encrypt Sovra's local data on this computer**, and **Settings → Account & security** shows a clean **Encryption on** / **Off** status summary, a collapsible **What's protected & what isn't** panel, and streamlined **Turn on encryption**, **Lock Sovra**, **Change passphrase**, **Auto-lock**, **New recovery key**, and **Turn off encryption** controls. See [Getting started](docs/getting-started.md#the-guided-tour).
+- **Local Google and GitHub sign-in packaging in linked worktrees.** Builds from linked Git worktrees automatically read the primary checkout's `google-client.env` and `github-client.env` (without copying ignored files into the worktree) so **Continue with Google** stays available in local dev builds, `cargo xtask dev` passes `SOVRA_DEV_GOOGLE_CLIENT_FILE` as a debug fallback, and saving a Google desktop client in **Connections** immediately refreshes the sign-in screen in the same session. See [Google](docs/google.md) and [Configuration](docs/configuration.md).
+
+- **Project notes open when the folder path is a shortcut.** Reading a saved project note now compares the project folder with its real path. A note stored under a shortcut, including macOS `/var`, opens instead of saying the file could not be read safely.
+
+- **Known D-Bus limit kept on record.** `zbus` 5.19.0 can stop reading a connection when a message header contains a field it does not know. The patched release is 6.9.0, and the portal crate Sovra pins still requires the 5.x line, which is already the version on main. A local program that can talk on that bus can freeze the connection. It does not unlock local encryption.
+
 ## [0.67.0] — 2026-12-27
 
 - **Continue a project from a paired phone.** Open project chats, look up documents and meeting notes, and link saved work with confirmation. Recording details are visible on the phone while playback stays on your computer.
@@ -6019,7 +6051,10 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.1...HEAD
+[0.69.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.69.0...v0.69.1
+[0.69.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.68.0...v0.69.0
+[0.68.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.67.0...v0.68.0
 [0.67.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.66.0...v0.67.0
 [0.66.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.65.0...v0.66.0
 [0.65.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.64.0...v0.65.0

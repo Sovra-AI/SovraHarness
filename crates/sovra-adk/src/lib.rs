@@ -8,6 +8,7 @@ mod admission;
 mod artifacts;
 mod asked_again;
 mod capabilities;
+mod chat_media;
 mod chrome;
 mod code_activity;
 mod code_retry;
@@ -231,6 +232,10 @@ pub enum Error {
 }
 
 /// High-level ADK-Rust harness managing sessions, AG-UI tools, and agent execution.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent runtime capability flags configured at construction"
+)]
 #[derive(Clone)]
 pub struct AdkHarness {
     app_name: String,
@@ -259,6 +264,7 @@ pub struct AdkHarness {
     search: Option<SearchClient>,
     web_search_enabled: bool,
     tools_enabled: bool,
+    is_borrowed_group_llm: bool,
     memory_output: memory::OutputMode,
     model_size: admission::ModelSize,
     claims: asked_again::Claims,
@@ -283,6 +289,10 @@ pub struct AdkHarness {
     earlier_requests: Arc<[String]>,
     /// Set by [`AdkHarness::with_artifact_saver`]; team members inherit it.
     artifact_saver: Option<ArtifactSaver>,
+    /// Set by [`AdkHarness::with_chat_media_provider`]; cleared for untrusted senders.
+    chat_media_provider: Option<Arc<dyn sovra_core::chat_media::ChatMediaProvider>>,
+    /// Per-session queue of `show_in_chat` cards drained into `AgUiSurface` events.
+    chat_media_widgets: chat_media::CollectedMedia,
     /// Skills the model may apply unasked; appended only while `load_skill` is offered.
     skill_guide: Option<String>,
     /// Connected tool name → its own title, so the work log shows the title.
@@ -333,6 +343,8 @@ impl AdkHarness {
         scoped.file_reader = None;
         scoped.page_viewer = None;
         scoped.artifact_saver = None;
+        scoped.chat_media_provider = None;
+        scoped.chat_media_widgets = chat_media::CollectedMedia::default();
         scoped.rebuild(scoped.base_instruction.clone(), Vec::new())
     }
 
@@ -831,12 +843,32 @@ impl AdkHarness {
 
     /// Builds an `AdkHarness` with a custom [`Llm`] and tool list (used for tests and custom models).
     /// A harness whose AI is a free computer in the person's group (work handoff).
-    /// It gets no tools: a handed-off turn answers in words only.
+    /// It gets no tools and marks itself as borrowed so the runtime strips all
+    /// private owner context before calling the remote helper.
     pub fn through_group(
         config: &AgentConfig,
         peer: Arc<dyn sovra_core::group::WorkPeer>,
     ) -> Result<Self, Error> {
-        Self::with_llm_and_tools(config, Arc::new(GroupLlm::new(peer)), Vec::new())
+        let mut harness = Self::assemble(
+            config,
+            admission::wrap(
+                Arc::new(GroupLlm::new(peer)),
+                sovra_core::ContextBudget::default(),
+            ),
+            Vec::new(),
+            None,
+            None,
+            false,
+            false,
+        )?;
+        harness.is_borrowed_group_llm = true;
+        Ok(harness)
+    }
+
+    /// True when this harness sends conversation text to another person's computer
+    /// via a Sovra group instead of running locally or against the owner's API key.
+    pub fn is_borrowed_group_llm(&self) -> bool {
+        self.is_borrowed_group_llm
     }
 
     /// This harness's AI, for answering group members' chat jobs without tools.
@@ -1002,6 +1034,12 @@ impl AdkHarness {
         built.response_model.clone_from(&self.response_model);
         built.secrets.clone_from(&self.secrets);
         built.artifact_saver.clone_from(&self.artifact_saver);
+        built
+            .chat_media_provider
+            .clone_from(&self.chat_media_provider);
+        built
+            .chat_media_widgets
+            .clone_from(&self.chat_media_widgets);
         built.skill_guide.clone_from(&self.skill_guide);
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
@@ -1031,6 +1069,8 @@ impl AdkHarness {
         // more tools after it was made one for workflows alone.
         let given = parent.map_or_else(workflows::Given::default, |parent| parent.given);
         given.keep(&mut tools);
+        let is_borrowed_group_llm = parent.is_some_and(|parent| parent.is_borrowed_group_llm);
+        let tools_enabled = tools_enabled && !is_borrowed_group_llm;
         let web_search_enabled = web_search_enabled && tools_enabled && given.is_everything();
         let response_model = ResponseModel {
             route: None,
@@ -1055,6 +1095,14 @@ impl AdkHarness {
             && tools.iter().any(|tool| tool.name() == "load_skill")
         {
             instruction = format!("{instruction}\n\n{guide}");
+        }
+        if tools_enabled
+            && !documents_only
+            && tools
+                .iter()
+                .any(|tool| tool.name() == chat_media::SHOW_IN_CHAT_TOOL)
+        {
+            instruction = format!("{instruction}\n\n{}", chat_media::INSTRUCTION);
         }
         let stored_tools = tools
             .into_iter()
@@ -1127,6 +1175,8 @@ impl AdkHarness {
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
             artifact_saver: None,
+            chat_media_provider: None,
+            chat_media_widgets: chat_media::CollectedMedia::default(),
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
             room: parent.map_or_else(admission::Room::default, |parent| parent.room.clone()),
@@ -1136,6 +1186,7 @@ impl AdkHarness {
             search,
             web_search_enabled,
             tools_enabled,
+            is_borrowed_group_llm,
             tool_titles: Arc::default(),
         })
     }
@@ -1273,6 +1324,7 @@ impl AdkHarness {
                         && !forward_adk_event(
                             session_id,
                             &delta,
+                            &self.chat_media_widgets,
                             &mut response_model,
                             started,
                             events,
@@ -1434,7 +1486,15 @@ impl AdkHarness {
                 closing.text(&text);
             }
             if !self.documents_only
-                && !forward_adk_event(session_id, &delta, response_model, started, events).await
+                && !forward_adk_event(
+                    session_id,
+                    &delta,
+                    &self.chat_media_widgets,
+                    response_model,
+                    started,
+                    events,
+                )
+                .await
             {
                 return false;
             }
@@ -1486,12 +1546,14 @@ impl AdkHarness {
 async fn forward_adk_event(
     session_id: &str,
     adk_event: &adk_core::Event,
+    chat_media_widgets: &chat_media::CollectedMedia,
     response_model: &mut Option<ResponseModel>,
     started: std::time::Instant,
     events: &Sender<Event>,
 ) -> bool {
     let mut widgets = native_ui::extract_surfaces(adk_event);
     widgets.extend(artifacts::saved_artifact_widgets(adk_event));
+    widgets.extend(chat_media_widgets.drain(session_id));
     widgets.extend(pool_cards::widgets(adk_event));
     widgets.extend(code_offer::widgets(adk_event));
     widgets.extend(screens::widgets(adk_event));
@@ -2118,6 +2180,7 @@ mod tests {
             assert!(futures::executor::block_on(forward_adk_event(
                 "test",
                 &event,
+                &chat_media::CollectedMedia::default(),
                 &mut model,
                 std::time::Instant::now(),
                 &tx

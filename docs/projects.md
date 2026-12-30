@@ -158,6 +158,10 @@ Without a title, the first few words become the name.
 Use the exact name shown in the project. If names match more than one item,
 choose it on the page. Sharing opens a review. To remove a source or delete
 the project, confirm on the page. Repeating the request cannot confirm it.
+With tools enabled, project agents can also use `list_viewable_items` (which
+exposes recording metadata only, never raw audio bytes) and `show_in_chat` to
+present authorized recordings, saved artifacts, project documents, and chat
+attachments inline as rich cards on both desktop and paired phones.
 
 ### From a note to a task
 
@@ -198,15 +202,17 @@ Recording stops at two hours or about 1 GB, whichever comes first.
 After **Stop and save**, choose **View in Artifacts** to open the project's
 **Artifacts** tab filtered to **Recordings**. The recording belongs to the
 project where you started it, even if you switch projects before stopping.
-Press the recording row to play it in your computer's media player (or choose
-**Play** from the main **Artifacts → Recordings** page). Later, type
+Recordings play audio inline on the computer using streaming WAV playback,
+and **Expand** opens the full-screen viewer (**Escape** or **Close** returns).
+Choose **Show in chat** to place the recording as a type-aware card inside the
+conversation, where both desktop and paired phones can play it. Later, type
 **Show recordings** in the project or choose **Record → View recordings**.
 Earlier recordings in Sovra's original format appear there too.
 
 Choose **Record → Open folder** to manage the files. They stay in
 `recordings/project-<id>` in the [data folder](configuration.md), outside
-the project's searchable files and group copies. Recordings are separate
-from written notes. They are not transcribed or removed when you put a
+search indexes, AI audio uploads or context, and group copies. Recordings are
+separate from written notes. They are not transcribed or removed when you put a
 project away. Delete unwanted files in the folder.
 
 ## Projects on a paired phone
@@ -216,9 +222,13 @@ or start a new one. Check the project name above the chat before sending.
 Open Artifacts to search by project or type. You can read saved work,
 project notes, meetings and indexed file text. A saved workflow is written out as its
 steps. A folder lists indexed names.
-The recording card tells you which computer project holds the clip. Play it
-on that computer. To reuse a saved document, choose the destination project
-and confirm. Removing a link keeps the original.
+Recordings, saved artifacts, project documents, and chat attachments appear
+inline in chat messages styled by file type. Tap a recording or file to fetch
+encrypted chunks over your paired connection and play or view it directly **on
+your phone** (the computer's speakers, media players, and browser never open).
+Tap **Expand** for the full-screen viewer, and close it to return to the chat.
+To reuse a saved document, choose the destination project and confirm. Removing
+a link keeps the original.
 
 ## Take meeting notes
 

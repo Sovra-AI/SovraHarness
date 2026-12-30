@@ -108,6 +108,24 @@ impl ArtifactRuntime {
         let _ = self.inner.actions.set(actions);
     }
 
+    /// What a saved item reads as where it is shown to a person: a workflow as
+    /// one line for each step, and `None` for anything that is read as it is.
+    /// The form a workflow is saved in is never shown.
+    pub(crate) fn as_steps(&self, item: &Artifact) -> Option<String> {
+        if item.kind != ArtifactKind::Workflow {
+            return None;
+        }
+        let actions = self.inner.actions.get().map_or_else(
+            sovra_core::workflows::shared_builtin_actions,
+            crate::workflows::LiveActions::now,
+        );
+        Some(sovra_core::remote_control::data::library::workflow_words(
+            &item.content,
+            &actions,
+            &crate::user_zone(),
+        ))
+    }
+
     fn note_saved(&self, run_id: &str, title: &str, outcome: sovra_core::mining::Outcome) {
         let Some(tools) = self
             .inner

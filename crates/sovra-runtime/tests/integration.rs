@@ -41,6 +41,7 @@ mod signup;
 mod skills;
 mod storage;
 mod teams_artifacts;
+mod vault_and_auth_security;
 mod voice;
 mod workflow_apps_in_chat;
 mod workflow_as_typed;

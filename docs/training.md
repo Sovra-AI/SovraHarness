@@ -844,8 +844,13 @@ acknowledged. Closing the window lets a run carry on; quitting Sovra leaves it p
 starts training by itself. Runs saved by Sovra 0.5.0 (`run-<id>.json`) still
 open, as a **Starter** run.
 
-Keep backups private: run files contain your text and are not encrypted by
-Sovra. Quit Sovra before copying the folder. The previous `knowledge-set/` is
+Keep backups private: files under `training/` — including run files (which
+contain your text), downloaded base models (`training/tune/models/`), taught
+models, and `knowledge-set/` — remain outside Sovra's opt-in local data
+encryption (`SVE1`) boundary. (Chats, memory, attachments, coding sessions,
+groups and other covered stores are encrypted when local encryption is turned
+on; see [Login and local encryption](login-and-server-alpha.md#opt-in-local-data-encryption).)
+Quit Sovra before copying the folder. The previous `knowledge-set/` is
 replaced when you make a new one. Finishing or explicitly discarding a teaching
 run removes its working text and
 checkpoint; cancelling or removing a model download deletes that download.

@@ -1785,6 +1785,7 @@ impl Actor {
             | Event::Updates(_)
             | Event::Presence(_)
             | Event::Chrome(_)
+            | Event::Vault(_)
             | Event::Google(_)
             | Event::GitHub(_)
             | Event::Microsoft(_)
@@ -1801,6 +1802,8 @@ impl Actor {
             | Event::Group(_)
             | Event::ChatHistoryLoaded { .. }
             | Event::ChatHistoryNotice { .. }
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. }
             | Event::Ready { .. }
             | Event::Pong
             | Event::RouteEvaluated { .. }

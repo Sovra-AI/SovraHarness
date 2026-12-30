@@ -95,6 +95,13 @@ fn ready_loads_the_team_and_library(cx: &mut TestAppContext) {
             version: "1".into(),
         })
         .unwrap();
+    events
+        .send_blocking(Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: Some(sovra_core::AuthSession::guest(Timestamp(1))),
+            has_accounts: false,
+            google_ready: false,
+        }))
+        .unwrap();
     settle(cx);
     let sent = drain(&commands);
     assert!(sent.contains(&Command::Teams(TeamCommand::Load)));

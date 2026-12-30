@@ -48,6 +48,9 @@ impl gpui_kit::EventEmitter<OpenWorkflow> for ModelsView {}
 pub(crate) struct GoToChat;
 impl gpui_kit::EventEmitter<GoToChat> for ModelsView {}
 
+pub(crate) struct OpenShareSheet(pub(crate) crate::group_share_sheet::ShareItem);
+impl gpui_kit::EventEmitter<OpenShareSheet> for ModelsView {}
+
 pub(crate) struct StartSystemTour;
 impl gpui_kit::EventEmitter<StartSystemTour> for ModelsView {}
 
@@ -76,6 +79,7 @@ impl gpui_kit::EventEmitter<OpenGroups> for ModelsView {}
     reason = "independent view flags; a state enum would be artificial"
 )]
 pub struct ModelsView {
+    pub(crate) security_settings: Entity<crate::security_settings::SecuritySettings>,
     pub(crate) server_settings: Entity<crate::server_settings::ServerSettings>,
     pub(crate) state: ModelsState,
     pub(crate) home_open: bool,
@@ -111,6 +115,8 @@ pub struct ModelsView {
     pub(crate) bug_reports_open: bool,
     /// Settings shows only what closing Sovra does, as `/keep-working` opens it.
     pub(crate) closing_open: bool,
+    /// Settings shows Account & security directly (from sidebar profile or `/encryption`).
+    pub(crate) security_open: bool,
     /// The Connections tab is showing this view.
     pub(crate) connections_page: bool,
     /// The Groups tab is showing this view (it owns the group state and form).
@@ -369,7 +375,10 @@ impl ModelsView {
                 |view, _, _: &SelectEvent<SearchableVec<Choice>>, _, cx| view.read_filters(cx),
             ));
         }
+        let security_settings =
+            cx.new(|cx| crate::security_settings::SecuritySettings::new(window, cx));
         Self {
+            security_settings,
             server_settings: cx.new(|cx| crate::server_settings::ServerSettings::new(window, cx)),
             state: ModelsState::default(),
             home_open: true,
@@ -403,6 +412,7 @@ impl ModelsView {
             settings_open: false,
             bug_reports_open: false,
             closing_open: false,
+            security_open: false,
             connections_page: false,
             groups_page: false,
             open_kind: None,
@@ -1127,6 +1137,21 @@ impl ModelsView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(GoToChat))),
                 );
             }
+        } else {
+            let can_borrow = self.groups.memberships.iter().any(|g| g.can_borrow_ai);
+            actions = actions.child(
+                design::button(
+                    "models-borrow-group-ai",
+                    if can_borrow {
+                        "Borrow an AI from a group"
+                    } else {
+                        "Join a group to borrow an AI"
+                    },
+                    cx,
+                )
+                .small()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenGroups))),
+            );
         }
         actions = actions.child(
             design::button("models-open-settings", "AI Keys & Settings", cx)

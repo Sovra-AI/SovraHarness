@@ -214,7 +214,11 @@ fn tasks_reject_changed_identity_model_recipe_cost_or_batch_before_training() {
         for change in 0..9 {
             let mut altered = original.clone();
             match change {
-                0 => altered.model.0[0] = 1,
+                0 => {
+                    let mut bytes = altered.model.0.to_vec();
+                    bytes[0] = 1;
+                    altered.model = Bytes::from(bytes);
+                }
                 1 => altered.lease.steps = MAX_LOCAL_STEPS + 1,
                 2 => altered.text = "x".repeat(original.recipe.max_text_bytes() + 1),
                 3 => altered.text.clear(),
@@ -222,11 +226,15 @@ fn tasks_reject_changed_identity_model_recipe_cost_or_batch_before_training() {
                 5 => altered.lease.steps = 0,
                 6 => altered.text = "x".into(),
                 7 => {
-                    altered.model.0.extend_from_slice(&[0; 4]);
+                    let mut bytes = altered.model.0.to_vec();
+                    bytes.extend_from_slice(&[0; 4]);
+                    altered.model = Bytes::from(bytes);
                     altered.lease.base_model = ContentHash::of(&altered.model.0);
                 }
                 _ => {
-                    altered.model.0[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+                    let mut bytes = altered.model.0.to_vec();
+                    bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+                    altered.model = Bytes::from(bytes);
                     altered.lease.base_model = ContentHash::of(&altered.model.0);
                 }
             }
@@ -279,10 +287,14 @@ fn returned_updates_have_exact_bounded_finite_parameters_and_owned_identity() {
     result.tokens = result.lease.token_budget + 1;
     assert!(result.contribution(WORKER, MICRO).is_err());
     result.tokens = tokens;
-    result.pseudo_gradient.0.pop();
+    let mut shorter = result.pseudo_gradient.0.to_vec();
+    shorter.pop();
+    result.pseudo_gradient = Bytes::from(shorter);
     assert!(result.contribution(WORKER, MICRO).is_err());
-    result.pseudo_gradient.0.push(0);
-    result.pseudo_gradient.0[..4].copy_from_slice(&f32::INFINITY.to_le_bytes());
+    let mut nan = result.pseudo_gradient.0.to_vec();
+    nan.push(0);
+    nan[..4].copy_from_slice(&f32::INFINITY.to_le_bytes());
+    result.pseudo_gradient = Bytes::from(nan);
     assert!(result.contribution(WORKER, MICRO).is_err());
 
     assert!(encode_parameters(&[0.0], MICRO).is_err());
@@ -316,7 +328,7 @@ fn the_largest_packet_and_update_of_every_group_model_fit_one_message() {
         task.lease.base_round = u64::MAX;
         task.lease.expires_ms = u64::MAX;
         task.lease.token_budget = u32::MAX;
-        task.model = Bytes(vec![0xff; architecture.parameters() * 4]);
+        task.model = Bytes::from(vec![0xff; architecture.parameters() * 4]);
         let update = TrainingResult {
             lease: task.lease.clone(),
             tokens: u32::MAX,
@@ -419,7 +431,7 @@ fn finding_a_run_and_delivering_models_use_bounded_checked_messages() {
         TrainingPeerResponse::Offered(Vec::new()),
         TrainingPeerResponse::ModelPart {
             total: 100,
-            bytes: Bytes(vec![7; 100]),
+            bytes: Bytes::from(vec![7; 100]),
         },
         TrainingPeerResponse::Thanks,
         TrainingPeerResponse::Unavailable,
@@ -442,19 +454,19 @@ fn finding_a_run_and_delivering_models_use_bounded_checked_messages() {
         TrainingPeerResponse::Offered(vec![bad_card]),
         TrainingPeerResponse::ModelPart {
             total: 100,
-            bytes: Bytes(Vec::new()),
+            bytes: Bytes::from(Vec::new()),
         },
         TrainingPeerResponse::ModelPart {
             total: 100,
-            bytes: Bytes(vec![0; 101]),
+            bytes: Bytes::from(vec![0; 101]),
         },
         TrainingPeerResponse::ModelPart {
             total: MAX_MODEL_BYTES as u64 + 1,
-            bytes: Bytes(vec![0; 4]),
+            bytes: Bytes::from(vec![0; 4]),
         },
         TrainingPeerResponse::ModelPart {
             total: MAX_MODEL_BYTES as u64,
-            bytes: Bytes(vec![0; MAX_MODEL_PART_BYTES + 1]),
+            bytes: Bytes::from(vec![0; MAX_MODEL_PART_BYTES + 1]),
         },
         TrainingPeerResponse::Running(RunSummary {
             name: String::new(),

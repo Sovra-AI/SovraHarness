@@ -89,6 +89,8 @@ pub enum AgUiWidget {
         title: String,
         artifact_kind: crate::artifacts::ArtifactKind,
     },
+    /// A rich inline recording, artifact, project document, or attachment card.
+    MediaItem(crate::chat_media::ChatMediaItem),
     /// A computer-pool card: setup steps, the computers, or a job.
     Pool(crate::pool::PoolCard),
     /// The chat helper's offer to start this work in Code. Nothing happens until the

@@ -33,8 +33,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::fold::GroupState;
-use super::keys::{DeviceId, GroupId, OpHash, PersonId, Signature, SignatureVerifier};
+use super::keys::{ContentHash, DeviceId, GroupId, OpHash, PersonId, Signature, SignatureVerifier};
 use super::knowledge::KnowledgeOp;
+use super::lane_keys::Bytes;
 use super::membership::MembershipOp;
 
 /// The application protocol name negotiated in the QUIC handshake. Versioned so
@@ -46,6 +47,8 @@ pub const PEER_ALPN: &[u8] = b"sovra/group/1";
 /// minutes. Computers offer both names and fall back to [`PEER_ALPN`] with a
 /// computer that only knows the first.
 pub const PEER_ALPN_DEFLATE: &[u8] = b"sovra/group/2";
+/// Next-gen framing with chunked blob transfers, `CPace` PAKE, and head gossip.
+pub const PEER_ALPN_V3: &[u8] = b"sovra/group/3";
 /// Largest single message either way; a group's whole history fits comfortably.
 pub const MAX_PEER_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -56,14 +59,15 @@ pub const MAX_PEER_MESSAGE_BYTES: usize = 8 * 1024 * 1024;
 /// whole if the connection drops near its end.
 pub const MAX_REPLY_KNOWLEDGE_BYTES: usize = 1024 * 1024;
 
-/// Keeps operations, in order, until `budget` bytes of JSON are used. The first one
-/// is always kept so every round makes progress. Returns whether any were left out.
+/// Keeps operations, in order, until `budget` estimated wire bytes are used. The
+/// first one is always kept so every round makes progress. Returns whether any were
+/// left out. Uses an O(1) size estimate instead of JSON-encoding every probe.
 pub fn within_budget(ops: Vec<KnowledgeOp>, budget: usize) -> (Vec<KnowledgeOp>, bool) {
     let mut used = 0usize;
     let mut kept = Vec::with_capacity(ops.len());
     let total = ops.len();
     for op in ops {
-        let size = serde_json::to_vec(&op).map_or(usize::MAX, |bytes| bytes.len());
+        let size = op.estimated_wire_bytes();
         if !kept.is_empty() && used.saturating_add(size) > budget {
             break;
         }
@@ -84,7 +88,7 @@ pub fn take_within_budget<'a>(
     let mut used = 0usize;
     let mut kept = Vec::new();
     for op in ops {
-        let size = serde_json::to_vec(op).map_or(usize::MAX, |bytes| bytes.len());
+        let size = op.estimated_wire_bytes();
         if !kept.is_empty() && used.saturating_add(size) > budget {
             break;
         }
@@ -101,7 +105,7 @@ pub fn take_within_budget<'a>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetDigest {
     pub count: u64,
-    pub sum: super::keys::ContentHash,
+    pub sum: ContentHash,
 }
 
 impl SetDigest {
@@ -115,7 +119,7 @@ impl SetDigest {
         }
         Self {
             count: u64::try_from(hashes.len()).unwrap_or(u64::MAX),
-            sum: super::keys::ContentHash(hasher.finalize().into()),
+            sum: ContentHash(hasher.finalize().into()),
         }
     }
 }
@@ -138,22 +142,108 @@ pub fn knowledge_digests<'a>(
 }
 
 /// Whether two computers hold the same knowledge in every lane both may hold.
-/// A lane only one of them is in (a two-person space, a circle) is left out:
-/// nothing in it travels between them. A lane absent on one side counts as empty.
+/// Two devices of the same person always compare their lanes (even for a
+/// `Role::Contributor`), and a contributor holding unconfirmed ops in a group or
+/// department lane forces `Sync` instead of falsely returning `true`.
 pub fn same_knowledge(
     roster: &GroupState,
     (me, mine): (&DeviceId, &BTreeMap<super::knowledge::LaneId, SetDigest>),
     (them, theirs): (&DeviceId, &BTreeMap<super::knowledge::LaneId, SetDigest>),
 ) -> bool {
+    let empty = BTreeMap::new();
+    same_knowledge_checked(roster, (me, mine, &empty), (them, theirs, &empty))
+}
+
+/// [`same_knowledge`] with optional `contributor_lanes` digests so a reader can
+/// confirm it already holds a contributor's authored ops without skipping delivery.
+pub fn same_knowledge_checked(
+    roster: &GroupState,
+    (me, mine, my_contrib): (
+        &DeviceId,
+        &BTreeMap<super::knowledge::LaneId, SetDigest>,
+        &BTreeMap<super::knowledge::LaneId, SetDigest>,
+    ),
+    (them, theirs, their_contrib): (
+        &DeviceId,
+        &BTreeMap<super::knowledge::LaneId, SetDigest>,
+        &BTreeMap<super::knowledge::LaneId, SetDigest>,
+    ),
+) -> bool {
     let lanes = super::space::lane_map(roster);
-    mine.keys()
+    let is_contributor = |device: &DeviceId| {
+        roster
+            .role_of(device)
+            .is_some_and(|role| role.writes() && !role.reads())
+    };
+    let same_person = matches!(
+        (roster.owner_of(me), roster.owner_of(them)),
+        (Some(a), Some(b)) if a.person == b.person
+    );
+    let all_lanes: BTreeSet<&super::knowledge::LaneId> = mine
+        .keys()
         .chain(theirs.keys())
-        .filter(|lane| {
+        .chain(my_contrib.keys())
+        .chain(their_contrib.keys())
+        .collect();
+    for lane in all_lanes {
+        let Some(space) = lanes.get(lane) else {
+            continue;
+        };
+        if space.syncs_between(roster, me, them) {
+            if mine.get(lane) != theirs.get(lane) {
+                return false;
+            }
+            continue;
+        }
+        // Contributor -> reader (or reader -> contributor) on a group/department lane:
+        // never skip catch-up when the contributor holds ops not yet confirmed here.
+        if !same_person && (is_contributor(me) || is_contributor(them)) {
+            let (sender_digests, sender_contrib, receiver_contrib) = if is_contributor(me) {
+                (mine, my_contrib, their_contrib)
+            } else {
+                (theirs, their_contrib, my_contrib)
+            };
+            if let Some(sent) = sender_contrib.get(lane).filter(|d| d.count > 0) {
+                if receiver_contrib.get(lane) != Some(sent) {
+                    return false;
+                }
+            } else if sender_digests.get(lane).is_some_and(|d| d.count > 0) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Computes the per-lane digest of operations authored by `person` (for confirming
+/// delivery from a `Role::Contributor` during `SyncCheck`).
+pub fn authored_lane_digests<'a>(
+    roster: &GroupState,
+    person: &PersonId,
+    ops: impl IntoIterator<Item = &'a KnowledgeOp>,
+) -> BTreeMap<super::knowledge::LaneId, SetDigest> {
+    let mut lanes: BTreeMap<super::knowledge::LaneId, BTreeSet<OpHash>> = BTreeMap::new();
+    for op in ops {
+        let owner = roster
+            .owner_of(&op.unsigned().author)
+            .map(|member| member.person)
+            .or_else(|| {
+                roster
+                    .former_devices
+                    .get(&op.unsigned().author)
+                    .map(|(p, _)| *p)
+            });
+        if owner == Some(*person) {
             lanes
-                .get(lane)
-                .is_some_and(|space| space.reaches(roster, me) && space.reaches(roster, them))
-        })
-        .all(|lane| mine.get(lane) == theirs.get(lane))
+                .entry(op.unsigned().lane)
+                .or_default()
+                .insert(op.hash());
+        }
+    }
+    lanes
+        .iter()
+        .map(|(lane, hashes)| (*lane, SetDigest::of(hashes)))
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,6 +275,10 @@ pub enum PeerRequest {
         membership: SetDigest,
         /// Per lane, so two computers that share only some lanes can still agree.
         knowledge: BTreeMap<super::knowledge::LaneId, SetDigest>,
+        /// Sent by a `Role::Contributor` with digests of ops it authored per lane so
+        /// readers never falsely report `same: true` and skip delivery.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        contributor_lanes: BTreeMap<super::knowledge::LaneId, SetDigest>,
         from: PeerAddress,
     },
     Push {
@@ -245,6 +339,35 @@ pub enum PeerRequest {
         mine: Vec<super::pairing::SavedInvite>,
         used: Vec<super::pairing::InviteId>,
     },
+    /// Fetch a content-addressed encrypted blob or chunk (up to 256 KiB + AEAD tag).
+    GetBlobChunk {
+        group: GroupId,
+        hash: ContentHash,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chunk_index: Option<u32>,
+    },
+    /// `CPace` same-room pairing start with an ephemeral share.
+    PakeStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupId>,
+        hint: u8,
+        peer_share: Bytes,
+        person: PersonId,
+        computer_name: String,
+        from: PeerAddress,
+    },
+    /// `CPace` confirmation MAC plus the human's answer to the matching-emoji check.
+    PakeConfirm {
+        client_confirm: [u8; 32],
+        matches: bool,
+    },
+    /// Lightweight per-lane head digest notification to trigger immediate catch-up.
+    HeadDigest {
+        group: GroupId,
+        lane: super::knowledge::LaneId,
+        count: u64,
+        head: Option<OpHash>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -297,6 +420,107 @@ pub enum PeerResponse {
     Training {
         work: crate::training::TrainingPeerResponse,
     },
+    /// Encrypted blob or file chunk matching the requested [`ContentHash`].
+    BlobChunk {
+        hash: ContentHash,
+        data: Bytes,
+    },
+    /// Server reply to [`PeerRequest::PakeStart`] carrying its ephemeral share and MAC.
+    PakeChallenge {
+        group: GroupId,
+        group_name: String,
+        inviter_name: String,
+        person_name: String,
+        server_share: Bytes,
+        server_confirm: [u8; 32],
+    },
+}
+
+/// Largest serialized group head/presence gossip message in bytes.
+pub const MAX_GROUP_GOSSIP_BYTES: usize = 4096;
+
+/// Signed broadcast announcements for instant catch-up and live presence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "gossip", rename_all = "snake_case")]
+pub enum GroupGossip {
+    Heads {
+        group: GroupId,
+        lane: super::knowledge::LaneId,
+        count: u64,
+        head: Option<OpHash>,
+        sender: DeviceId,
+        at: crate::Timestamp,
+        sig: Signature,
+    },
+    Presence {
+        group: GroupId,
+        sender: DeviceId,
+        at: crate::Timestamp,
+        sig: Signature,
+    },
+}
+
+impl GroupGossip {
+    pub fn signing_bytes(&self) -> Vec<u8> {
+        let mut bytes = b"sovra-group-gossip-v1\n".to_vec();
+        match self {
+            Self::Heads {
+                group,
+                lane,
+                count,
+                head,
+                sender,
+                at,
+                ..
+            } => {
+                bytes.extend_from_slice(b"heads");
+                bytes.extend_from_slice(group.as_bytes());
+                bytes.extend_from_slice(lane.0.as_bytes());
+                bytes.extend_from_slice(&count.to_le_bytes());
+                match head {
+                    Some(h) => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(h.as_bytes());
+                    }
+                    None => bytes.push(0),
+                }
+                bytes.extend_from_slice(sender.as_bytes());
+                bytes.extend_from_slice(&at.0.to_le_bytes());
+            }
+            Self::Presence {
+                group, sender, at, ..
+            } => {
+                bytes.extend_from_slice(b"presence");
+                bytes.extend_from_slice(group.as_bytes());
+                bytes.extend_from_slice(sender.as_bytes());
+                bytes.extend_from_slice(&at.0.to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    pub const fn sender(&self) -> DeviceId {
+        match self {
+            Self::Heads { sender, .. } | Self::Presence { sender, .. } => *sender,
+        }
+    }
+
+    pub fn verify(&self, verifier: &dyn SignatureVerifier) -> bool {
+        let (sender, sig) = match self {
+            Self::Heads { sender, sig, .. } | Self::Presence { sender, sig, .. } => (sender, sig),
+        };
+        verifier.verify(sender, &self.signing_bytes(), sig)
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("group gossip is plain data")
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        (bytes.len() <= MAX_GROUP_GOSSIP_BYTES)
+            .then(|| serde_json::from_slice(bytes).ok())
+            .flatten()
+    }
 }
 
 /// Why a request was turned down.
@@ -338,7 +562,10 @@ pub fn admits_request(
 ) -> Result<(), Refusal> {
     let group = match request {
         // Anyone nearby may try a same-room code; the code and pictures decide.
-        PeerRequest::JoinByCode { .. } | PeerRequest::ConfirmJoin { .. } => {
+        PeerRequest::JoinByCode { .. }
+        | PeerRequest::ConfirmJoin { .. }
+        | PeerRequest::PakeStart { .. }
+        | PeerRequest::PakeConfirm { .. } => {
             return roster.map(|_| ()).ok_or(Refusal::WrongGroup);
         }
         PeerRequest::Join { group, .. } => {
@@ -356,7 +583,9 @@ pub fn admits_request(
         | PeerRequest::WorkCancel { group, .. }
         | PeerRequest::AuditSync { group, .. }
         | PeerRequest::Training { group, .. }
-        | PeerRequest::Invites { group, .. } => group,
+        | PeerRequest::Invites { group, .. }
+        | PeerRequest::GetBlobChunk { group, .. }
+        | PeerRequest::HeadDigest { group, .. } => group,
     };
     match roster {
         Some(state) if state.group != *group => Err(Refusal::WrongGroup),
@@ -596,7 +825,7 @@ pub struct GroupRecord {
     /// sealed to this computer's own device key, by key id. Kept so a restart
     /// does not depend on opening the copies in the history again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub lane_keys: BTreeMap<OpHash, super::Bytes>,
+    pub lane_keys: BTreeMap<OpHash, Bytes>,
 }
 
 /// Why the group record could not be read or written.

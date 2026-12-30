@@ -136,6 +136,7 @@ impl Computer {
                     helper_model: None,
                     more: Some(Arc::new(sovra_mesh::FileGroupStores::new(store_dir))),
                     network: None,
+                    blobs_dir: None,
                 }),
                 ..RuntimeServices::default()
             },
@@ -316,6 +317,8 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
         new_version_of: None,
         local_id: "art-list".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let received = dad
         .artifacts("Mum's list on Dad's desktop", |artifacts| {
@@ -336,6 +339,8 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
         new_version_of: Some(list.id),
         local_id: "art-dads-copy".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let back = mum
         .artifacts("Dad's new version on Mum's laptop", |artifacts| {
@@ -417,7 +422,10 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
         })
         .await;
     assert!(history.checked);
-    assert_eq!(history.recent[0].words, "Gave a memory to Dad's helpers");
+    assert_eq!(
+        history.recent[0].words,
+        "A memory was read by a group member"
+    );
     // Dad's computer copies Mum's history, hears her signed checkpoint over real
     // iroh-gossip, checks it against his copy and signs for it.
     let mut vouched = None;
@@ -557,6 +565,8 @@ async fn two_computers_far_apart_form_a_group_and_share_through_a_relay() {
         new_version_of: None,
         local_id: "art-letter".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let received = dad
         .artifacts("Mum's letter on Dad's desktop", |artifacts| {
@@ -748,6 +758,8 @@ async fn far_network_inviter() {
         new_version_of: None,
         local_id: "art-letter".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let routes = mum.routes_seen(Duration::from_secs(45)).await;
     let arrived = far_file("joiner").await;

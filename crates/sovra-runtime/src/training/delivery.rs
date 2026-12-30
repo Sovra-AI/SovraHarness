@@ -360,28 +360,33 @@ impl Actor {
         }
     }
 
-    /// Keeps "On N of M computers" in line with who is in the group now, for
-    /// every model shared with it from here. Returns whether anything changed.
+    /// Keeps "On N of M computers" in line with who is in each group now, for
+    /// every model shared with any group from here. Returns whether anything changed.
     pub(super) async fn sync_deliveries(&mut self) -> bool {
-        let Some(group) = self.groups.snapshot().await else {
+        let groups = self.groups.snapshots().await;
+        if groups.is_empty() {
             return false;
-        };
-        let devices: Vec<(DeviceId, String)> = group
-            .peers
-            .iter()
-            .map(|peer| (peer.device, peer.name.clone()))
-            .collect();
-        let changed: Vec<LibraryModel> = self
-            .state
-            .models
-            .iter()
-            .filter(|entry| entry.offered_to(group.id))
-            .filter_map(|entry| {
+        }
+        let mut changed = Vec::new();
+        for group in &groups {
+            let devices: Vec<(DeviceId, String)> = group
+                .peers
+                .iter()
+                .map(|peer| (peer.device, peer.name.clone()))
+                .collect();
+            for entry in self
+                .state
+                .models
+                .iter()
+                .filter(|entry| entry.offered_to(group.id))
+            {
                 let mut synced = entry.clone();
                 synced.sync_delivery(&devices);
-                (synced != *entry).then_some(synced)
-            })
-            .collect();
+                if synced != *entry {
+                    changed.push(synced);
+                }
+            }
+        }
         let any = !changed.is_empty();
         for entry in changed {
             self.replace_model(entry).await;
@@ -389,42 +394,42 @@ impl Actor {
         any
     }
 
-    /// Tells every computer of the group that does not have `model` yet that
-    /// it is there to fetch: each on its own small owned task, a few at a
-    /// time, with no group lock held. A computer that is away finds the model
-    /// later, when it asks around.
+    /// Tells every computer of any group `model` is offered to that does not have
+    /// it yet that it is there to fetch.
     pub(super) async fn announce(&mut self, model: ModelId) {
-        let Some(group) = self.groups.snapshot().await else {
-            return;
-        };
-        let Some(entry) = self
-            .state
-            .model(model)
-            .filter(|entry| entry.offered_to(group.id))
-        else {
-            return;
-        };
-        let card = entry.card.offered_to(group.id);
+        let groups = self.groups.snapshots().await;
         let now = self.now_ms();
-        let waiting: Vec<DeviceId> = group
-            .peers
-            .iter()
-            .map(|peer| peer.device)
-            .filter(|device| {
-                !entry
-                    .delivery
-                    .iter()
-                    .any(|delivery| delivery.device == *device && delivery.delivered)
-                    && self.too_old.get(device).is_none_or(|until| *until <= now)
-            })
-            .collect();
-        for device in waiting {
+        let mut to_send = Vec::new();
+        for group in groups {
+            let Some(entry) = self
+                .state
+                .model(model)
+                .filter(|entry| entry.offered_to(group.id))
+            else {
+                continue;
+            };
+            let card = entry.card.offered_to(group.id);
+            let waiting: Vec<DeviceId> = group
+                .peers
+                .iter()
+                .map(|peer| peer.device)
+                .filter(|device| {
+                    !entry
+                        .delivery
+                        .iter()
+                        .any(|delivery| delivery.device == *device && delivery.delivered)
+                        && self.too_old.get(device).is_none_or(|until| *until <= now)
+                })
+                .collect();
+            for device in waiting {
+                to_send.push((group.id, device, card.clone()));
+            }
+        }
+        for (group_id, device, card) in to_send {
             self.chore(
-                group.id,
+                group_id,
                 device,
-                TrainingPeerRequest::Announce {
-                    models: vec![card.clone()],
-                },
+                TrainingPeerRequest::Announce { models: vec![card] },
             );
         }
     }
@@ -475,11 +480,16 @@ impl Actor {
     }
 
     async fn start_poll(&mut self, now: u64) {
-        let Some(group) = self.groups.snapshot().await else {
+        let groups = self.groups.snapshots().await;
+        if groups.is_empty() {
             self.poll_after = now.saturating_add(NO_GROUP_RETRY_MS);
             return;
-        };
-        let everyone = self.poll_round.is_multiple_of(POLL_ALL_EVERY);
+        }
+        let round = self.poll_round;
+        let len = u32::try_from(groups.len()).unwrap_or(1).max(1);
+        let idx = usize::try_from(round % len).unwrap_or(0);
+        let group = &groups[idx];
+        let everyone = (round / len).is_multiple_of(POLL_ALL_EVERY);
         self.poll_round = self.poll_round.wrapping_add(1);
         self.poll_after = now.saturating_add(POLL_EVERY_MS);
         self.too_old.retain(|_, until| *until > now);

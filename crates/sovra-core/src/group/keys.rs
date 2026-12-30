@@ -138,6 +138,24 @@ impl ContentHash {
     }
 }
 
+/// Incremental BLAKE3 hasher producing a [`ContentHash`] for streaming file I/O.
+#[derive(Debug, Default)]
+pub struct ContentHasher(blake3::Hasher);
+
+impl ContentHasher {
+    pub fn new() -> Self {
+        Self(blake3::Hasher::new())
+    }
+
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    pub fn finalize(self) -> ContentHash {
+        ContentHash(*self.0.finalize().as_bytes())
+    }
+}
+
 hex_bytes!(
     /// A detached Ed25519 signature over [`super::MembershipOp::signing_bytes`].
     Signature,
