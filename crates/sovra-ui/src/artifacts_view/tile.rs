@@ -1,5 +1,9 @@
-//! One piece in the gallery: a tinted picture of what is inside, and under it
-//! its name. The whole tile opens it. Nothing here runs or draws a page.
+//! One piece in the gallery: a picture of what is inside, and under it its
+//! name. The whole tile opens it. Nothing here runs or draws a page.
+//!
+//! Every piece has the same ground and the same ink, whatever its kind. Violet
+//! is for the main action and what is chosen. What a piece is, its picture and the
+//! line under its name say.
 
 use std::rc::Rc;
 
@@ -10,47 +14,20 @@ use gpui_kit::{
     ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, assets::IconName, div, prelude::FluentBuilder as _,
 };
-use sovra_core::artifacts::{ArtifactKind, Glance};
+use sovra_core::artifacts::Glance;
 
-use crate::design::{
-    self, SovraStyled as _, TextRole,
-    library::{LIBRARY, Tint},
-};
-
-/// The tint of each kind of saved work.
-pub(crate) const fn tint_of(kind: ArtifactKind) -> Tint {
-    match kind {
-        ArtifactKind::Document | ArtifactKind::Workflow => Tint::Violet,
-        ArtifactKind::Table => Tint::Green,
-        ArtifactKind::Checklist => Tint::Amber,
-        ArtifactKind::Webpage | ArtifactKind::Picture => Tint::Pink,
-        ArtifactKind::Note => Tint::Teal,
-        ArtifactKind::Code
-        | ArtifactKind::Data
-        | ArtifactKind::Diagram
-        | ArtifactKind::Project
-        | ArtifactKind::Screen => Tint::Neutral,
-    }
-}
+use crate::design::{self, SovraStyled as _, TextRole, library::LIBRARY};
 
 /// What a piece looks like at a glance.
 pub(crate) struct Picture<'a> {
     pub(crate) glance: &'a Glance,
-    /// The language code is coloured by.
-    pub(crate) language: &'a str,
     pub(crate) icon: IconName,
-    pub(crate) tint: Tint,
 }
 
 impl Picture<'_> {
     fn draw(&self, id: ElementId, group: SharedString, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
-        let tone = self.tint.tone(cx);
-        // Code keeps the ground its colours were chosen to be read on.
-        let (ground, ink) = match self.glance {
-            Glance::Source(_) => (t.code_background, cx.theme().foreground),
-            _ => (tone.background, tone.foreground),
-        };
+        let (ground, ink, sign) = (cx.theme().popover, cx.theme().foreground, t.text_secondary);
         let lifted = design::library::lifted(ground, ink);
         let line = || div().w_full().min_w_0().truncate();
         let body = match self.glance {
@@ -82,6 +59,7 @@ impl Picture<'_> {
                                     IconName::Square
                                 })
                                 .size(t.board.icon_small)
+                                .text_color(sign)
                                 .flex_shrink_0(),
                             )
                             .child(line().child(text.clone()))
@@ -105,19 +83,20 @@ impl Picture<'_> {
                     .children(rows.iter().map(|cells| row(cells, false)))
             }
             Glance::Source(lines) => {
-                v_flex().children(super::source_rows(self.language, &lines.join("\n"), cx))
+                v_flex().children(super::source_rows("", &lines.join("\n"), cx))
             }
             Glance::Sign(words) => v_flex()
                 .size_full()
                 .items_center()
                 .justify_center()
                 .gap(t.space.small)
-                .child(Icon::new(self.icon).size(LIBRARY.sign))
+                .child(Icon::new(self.icon).size(LIBRARY.sign).text_color(sign))
                 .child(
                     div()
                         .max_w_full()
                         .whitespace_normal()
                         .text_center()
+                        .text_color(t.text_secondary)
                         .child(*words),
                 ),
         };
@@ -248,16 +227,16 @@ pub(crate) fn caption(id: impl Into<ElementId>, text: String, cx: &App) -> AnyEl
         .into_any_element()
 }
 
-/// The sign of a piece on its tint, where there is no room for a picture.
-pub(crate) fn badge(icon: IconName, tint: Tint, cx: &App) -> Div {
-    let b = design::tokens(cx).board;
-    let tone = tint.tone(cx);
+/// The sign of a piece on the gallery's ground, where there is no room for a picture.
+pub(crate) fn badge(icon: IconName, cx: &App) -> Div {
+    let t = design::tokens(cx);
+    let b = t.board;
     h_flex()
         .flex_shrink_0()
         .size(b.tile)
         .items_center()
         .justify_center()
         .rounded(b.tile_radius)
-        .bg(tone.background)
-        .child(Icon::new(icon).size(b.icon).text_color(tone.foreground))
+        .bg(cx.theme().popover)
+        .child(Icon::new(icon).size(b.icon).text_color(t.text_secondary))
 }

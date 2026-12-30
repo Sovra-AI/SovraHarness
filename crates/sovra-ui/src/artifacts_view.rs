@@ -41,7 +41,7 @@ use sovra_core::workflows::{Definition, Sentence, WorkflowId, sentences};
 use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
-use crate::design::library::{LIBRARY, MOST_TILES, Tint};
+use crate::design::library::{LIBRARY, MOST_TILES};
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::workflow_panel::WorkflowApps;
@@ -1948,7 +1948,6 @@ impl ArtifactsView {
                     .min_w_0()
                     .child(tile::badge(
                         kind_icon(artifact.kind),
-                        tile::tint_of(artifact.kind),
                         cx,
                     ))
                     .child(
@@ -2471,11 +2470,7 @@ impl ArtifactsView {
                     .gap(t.space.small)
                     .items_start()
                     .min_w_0()
-                    .child(tile::badge(
-                        kind_icon(artifact.kind),
-                        tile::tint_of(artifact.kind),
-                        cx,
-                    ))
+                    .child(tile::badge(kind_icon(artifact.kind), cx))
                     .child(
                         div()
                             .min_w_0()
@@ -2545,7 +2540,7 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
         .max_w(t.layout.reading_width)
         .gap(t.space.small)
         .py(t.space.large)
-        .child(tile::badge(IconName::LibraryBig, Tint::Violet, cx))
+        .child(tile::badge(IconName::LibraryBig, cx))
         .child(
             div()
                 .w_full()
@@ -2662,9 +2657,7 @@ fn artifact_card(
             },
             picture: tile::Picture {
                 glance: &glance_of(artifact, read_as),
-                language: &artifact.language,
                 icon: kind_icon(artifact.kind),
-                tint: tile::tint_of(artifact.kind),
             },
             opens: format!("Open {}", artifact.title),
             words,

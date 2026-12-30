@@ -1,5 +1,5 @@
-- **Artifacts is a gallery you can recognise things in.** Each saved item is a soft
-  coloured tile that shows a little of what is inside: lines of a letter, rows of a
+- **Artifacts is a gallery you can recognise things in.** Each saved item is a calm
+  tile that shows a little of what is inside: lines of a letter, rows of a
   table, ticks on a list, the steps of a workflow. Press anywhere on it to open it.
   Search stays on top, and the order, favorites, folders and types are together
   behind **Sort and filter**.

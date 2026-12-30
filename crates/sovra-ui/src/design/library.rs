@@ -1,12 +1,12 @@
-//! The look of the Artifacts gallery: how large its pictures are, which tint a
-//! piece has, and the plain words that choose what is listed.
+//! The look of the Artifacts gallery: how large its pictures are, and the
+//! plain words that choose what is listed.
 
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, ElementId, Hsla, Rems, SharedString, Styled as _};
 
-use super::{TextRole, TileTone, button, styles::SovraStyled as _, tokens};
+use super::{TextRole, button, styles::SovraStyled as _, tokens};
 
 /// Sizes only the gallery uses.
 #[derive(Debug, Clone, Copy)]
@@ -34,33 +34,6 @@ pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
 
 /// The most tiles side by side: more would make each too small to read.
 pub(crate) const MOST_TILES: usize = 4;
-
-/// The tint of a piece. The phones use the same one for the same sort of piece.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Tint {
-    Violet,
-    Sky,
-    Green,
-    Amber,
-    Pink,
-    Teal,
-    Neutral,
-}
-
-impl Tint {
-    pub(crate) fn tone(self, cx: &App) -> TileTone {
-        let tiles = tokens(cx).tiles;
-        match self {
-            Self::Violet => tiles.categories[0],
-            Self::Sky => tiles.categories[1],
-            Self::Green => tiles.categories[2],
-            Self::Amber => tiles.categories[3],
-            Self::Pink => tiles.categories[4],
-            Self::Teal => tiles.categories[5],
-            Self::Neutral => tiles.neutral,
-        }
-    }
-}
 
 /// A picture's ground while the pointer is on its tile.
 pub(crate) fn lifted(ground: Hsla, ink: Hsla) -> Hsla {

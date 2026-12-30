@@ -720,7 +720,6 @@ pub(super) fn card(
             };
             Look {
                 icon,
-                tint: Tint::Teal,
                 sign,
                 says: says.to_owned(),
                 opens: format!("Open {title} in {}", project.name),
@@ -748,7 +747,6 @@ pub(super) fn card(
             let meeting = meeting.to_owned();
             Look {
                 icon: IconName::Calendar,
-                tint: Tint::Sky,
                 sign: "Notes from a meeting",
                 says: "Meeting notes".into(),
                 opens: format!("Open {title} in {}", project.name),
@@ -771,7 +769,6 @@ pub(super) fn card(
                     RecordingSource::Microphone => IconName::Mic,
                     RecordingSource::System => IconName::Music,
                 },
-                tint: Tint::Pink,
                 sign: "Plays in your media player",
                 says: format!("{} · On this computer", recording.size_label()),
                 opens: format!("Play {title} from {}", project.name),
@@ -837,9 +834,7 @@ pub(super) fn card(
             },
             picture: tile::Picture {
                 glance: &Glance::Sign(look.sign),
-                language: "",
                 icon: look.icon,
-                tint: look.tint,
             },
             opens: look.opens,
             words,
@@ -860,7 +855,6 @@ type Pressed = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
 /// How something that lives in a project is shown, and what opens it.
 struct Look {
     icon: IconName,
-    tint: Tint,
     /// What its picture says, as there is no text of it to show here.
     sign: &'static str,
     says: String,
