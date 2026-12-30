@@ -13,6 +13,573 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.76.0] — 2026-12-30
+
+- **A step that did not work no longer looks done.** Above a reply, the line said
+  **Worked through 2 steps** with a green check, also when one of them had failed.
+  It now says **Worked through 1 step · 1 didn’t work**, with a warning sign, and
+  that step has its own mark in the list. The green check means that every step
+  worked.
+
+- **The window opens a little sooner.** The built-in search helper reads its word list
+  when something is first searched, not before the window appears.
+
+- **A reply that was cut off no longer says “Working…” for ever.** When Sovra was
+  closed in the middle of a reply, the chat now says so when you open it again,
+  and shows which steps were done and which were not finished. The AI does not see
+  those steps again, so the chat asks you to say what is left to do. Nothing is
+  asked again by itself. **Stop** and a failed reply close their list of steps as well.
+- The chat is saved after each step of a reply, not only at its end.
+
+- **Each run of a workflow says its name first.** When a workflow is run again in the same chat, its name stands over the first thing the new run says, so two runs do not read as one.
+- **Two workflows of one name have the same number everywhere.** The menu under `/` and Skills call the second one "Say Hello (2)", as the list does.
+
+- **"Make a workflow …" stays in the chat.** A request for a workflow that has the word "page", "site" or "app" in it, such as "make a workflow that looks in my notes for pages about tea", opened Code and asked for a project folder. It builds the workflow now. A workflow file for GitHub is still work for Code.
+
+- **An AI that repeats itself is told what to do instead.** After the same call three times,
+  Sovra refused the next one and the reason did not reach the AI. Now it reads that it has
+  the answer already, and to use it or try something else.
+
+- **An AI on your own computer now remembers details, and is asked once.** Small AIs
+  often put the right details in the wrong shape. Sovra then asked the same question
+  three times, kept the computer busy for it after every message, and remembered nothing.
+  It now holds the AI to the right shape where Ollama allows that, and reads an answer
+  that an AI wrapped as a block of code.
+- **Without a connected folder, an AI is no longer handed the tools to search one.** That
+  was about a quarter of what it read with each message, and a small AI could answer an
+  everyday question with "I couldn't find any indexed passage".
+- **Long chats with an AI on your own computer keep all their tools for longer.** Sovra
+  treated a model as full when it was a third full. It now goes by the size the model
+  itself reports.
+- **Saved details no longer include your own question.** When you asked something in the
+  same words before, that message and earlier replies that only asked for more
+  information were sent along as evidence, and a small AI could repeat an old wrong answer.
+- **One detail quoted wrongly no longer loses the others.** Sovra leaves out only the
+  detail whose words are not in your message. If none of them are, it still tells you.
+- **A message with nothing to remember no longer shows an error.** A small AI could
+  answer with details from the messages before it. Sovra asked three times and then
+  showed a fault under **About you**.
+- **A chosen AI follows what its service says about it.** New abilities or a larger
+  memory counted only after Sovra was opened again.
+- **A small AI no longer takes your questions for facts.** "Can I eat peanuts?" could be
+  saved as "user can eat peanuts".
+
+- **Follow-up messages are answered sooner.** What changes with every message (the
+  time, your project, saved details and passages from your files) now goes to the
+  AI in one note beside your message, or beside the chat for a small AI. Before, it
+  stood in front of everything, so the AI read its instructions, its tools and the
+  whole chat again each time. An AI on your own computer now starts on a follow-up almost at once,
+  and online AIs can charge their lower price for the part they have already read.
+- **Long chats keep their place.** Older messages leave what the AI is shown a few
+  at a time instead of with every message, so it does not read the rest again.
+
+- **What Sovra notices in your files takes much less room.** Each relationship it read by itself was saved
+  with two full copies of the passage. It now points to the passage that is saved with the file, and still
+  shows the exact wording it was read from, also after the file changed.
+- **Removing a folder removes the relationships Sovra read from it.** Before, they stayed in the index with
+  the copied text, out of sight. Copies left by folders you removed earlier are deleted while Sovra runs.
+  Relationships you accepted keep their quotation.
+- **Word forms are no longer listed as findings.** They said only that a search also finds other forms of a
+  word, which it still does. They were most of the list and are removed in the background.
+
+- **The list behind the bell follows the Tab key.** In a small window or with
+  large text the list scrolls to the button the keyboard is on.
+
+- **A screen reader is told what the conversation says.** Sovra keeps the picture of a
+  conversation that did not change, and a program that reads the screen out was then not
+  told what is in it. With one connected, the conversation is drawn every time.
+
+- **The chat says in plain words that the AI failed.** The AI stopped before it was
+  finished, or didn’t answer; your message is kept; try again, or choose another
+  model. The technical message comes after that. All of it stands in a paragraph of
+  its own. It used to be glued to the last half-written word.
+- While Sovra asks again and again for a first answer, the chat says **No answer
+  yet. Trying again…**. It said **Sovra is thinking…** for up to a minute and a half.
+
+- **Claude through OpenRouter costs less when it uses tools.** Each step of such a
+  message sends the whole conversation again. Sovra now asks OpenRouter to keep what
+  it was already sent, so the later steps pay a tenth of the price for that part.
+  Coding sessions, with many steps to a message, gain the most.
+
+- **Sovra closes in about a second instead of six.** The network of Groups was
+  never told that Sovra was closing, so every close waited five seconds for it.
+
+- **Apps you connect stay signed in.** Some apps, Notion among them, let Sovra in for
+  about an hour at a time. Sovra now renews that by itself, in chat and in workflows, and
+  asks you to sign in again only when the app has ended the sign-in. An app you connected
+  with an older Sovra asks one last time, when its access ends. See
+  [A sign-in that lasts](docs/connected-services.md#a-sign-in-that-lasts).
+
+- **Deleted files leave the search even when some folders can't be read.** One folder without access was
+  enough to keep every deleted file of the whole listed folder in the search forever. Now only what is
+  inside such a folder is kept as it was last read.
+- **Unplugging a disk doesn't throw away what was read from it.** On Linux, files of a disk inside a listed
+  folder stay in the search while it is not connected, and the scan report says so.
+
+- **Enter pressed twice saves no checkpoint and changes no branch.** In Code,
+  **Save a checkpoint…**, **Try an idea on a new branch…**, **Change branch…** and
+  **New worktree…** keep what you wrote when you put them away. Opening one again
+  with Enter and pressing it a second time sent those old words at once. Now type
+  on or press Tab to go into the box first. An empty box and a click still take
+  you straight in.
+- The button that puts such a form away keeps the keyboard. It went into the box
+  that was no longer there.
+
+- **Enter held a little long no longer starts a coding session you have not
+  checked.** `/new-agent` with a request, sent from the chat, puts the request
+  into the box of **New session**, and the same Enter started it there at once.
+  So did a second Enter on the button that opens **New session** with a request
+  still in its box, on **Cancel** or **Wait** in a question about the folder, and
+  on **Another folder…**. Now type on or press Tab to go into the box, or press
+  **Start**.
+
+- **Enter pressed twice no longer sends a message you are still writing.** Many
+  buttons put you into the message box: cancelling the list of models, **Back to
+  my message** on Models, a project's chat, **Ask** on a helper, **Try in chat**
+  on Skills, closing a skill's help. With words waiting there, a second Enter
+  sent them. Now it does nothing until you type on or press Tab. An empty box, a
+  click and Escape still take you straight in.
+- **A list over the message box is worked from the box.** With the list under
+  `/` or `@` open, Enter on a button beside the box took a line of the list and
+  did not press the button.
+
+- **Enter pressed twice on Back to chat no longer sends what you were writing.**
+  Closing a workflow, a screen or the code panel with the keyboard put you
+  straight into the message box, so a second Enter sent a half-written message.
+  With words or files waiting there, type on or press Tab to go on writing. An
+  empty box, or a click on **Back to chat**, still takes you straight in.
+
+- **Something shared in a group is sent to each computer once.** When a computer
+  caught up with the group at the very moment something new was shared, it could be
+  sent the same note or document twice, side by side, which slowed both down on a
+  slow connection. Nothing was ever kept twice.
+
+- **Sovra rests when you do.** The reminder to try `/help` under an empty message
+  box typed itself without end, and each letter drew the whole window again, so an
+  idle Sovra kept the processor busy. It now types three times and stands still,
+  and begins again when you open a new chat or come back to an empty one.
+
+- **A folder that is ready no longer keeps your computer busy.** Sovra counted every passage of every
+  connected folder again every two seconds to see whether search by meaning was complete. It now keeps the
+  count and rests until files change. With 240,000 passages one such round took 2.6 seconds and now takes
+  3 milliseconds.
+- **Search by meaning keeps preparing while a folder is being read.** It used to wait until the whole scan
+  had finished.
+
+- **Your file index no longer reads the system's own folders.** On Linux, connecting the whole computer
+  made Sovra read `/proc` and `/sys`: live views of running programs that hold no documents and can show
+  passwords. They are left out now, and so are network drives, connected services, temporary storage and
+  read-only images inside a connected folder. The scan report names each one; add a network drive or an
+  image as its own folder to include it.
+- **What was stored from the system's folders is deleted for good.** Sovra removes it in small steps while
+  it runs, together with the search entries and findings made from it. If an online helper searched that
+  folder, change the passwords and keys your programs use.
+- **A file that states a false size is refused after one extra byte.** Before, such a file could use up to
+  256 MB of memory for each reader at every scan.
+
+- **The Tab key goes on after a button that is gone.** When a button went away
+  as you pressed it, such as **Dismiss** behind the bell, the keyboard was lost
+  and Tab did nothing until you clicked. Tab now goes on from the place where
+  the button was, and a second Enter there sets nothing off. Pressing Enter
+  twice on **Dismiss** dismisses one item, not the next one as well.
+
+- **Tab in a conversation always shows where the keyboard is.** It went to **Copy**,
+  **Save**, **Show steps** and other buttons of a long reply without scrolling to
+  them, and **Jump to latest** could lie over the one you were on. The conversation
+  now moves just far enough to show it. With the mouse nothing changes.
+
+- **The Tab key no longer goes under a screen, a workflow or the code panel that
+  covers the chat.** In a small window, or at full size, Tab went on through the
+  hidden chat and sidebar, some fifteen presses with nothing to see. It now goes
+  round what is on screen, and a screen reader reads only that.
+
+- **The mouse wheel reaches both ends of a chat.** In a chat that was just opened the wheel
+  could stop at the first message in sight, with older ones above it.
+
+- **Long chats with an AI on your own computer keep its instructions.** Ollama often
+  makes room for much less text than a model can hold, and dropped the start of a
+  long request without saying so. Sovra now asks how much room there is and leaves
+  out older messages instead. When Sovra starts Ollama itself, it asks for enough
+  room for its tools.
+- **The first answer from an AI on your own computer comes sooner.** Sovra loads it
+  while you write instead of after you press send.
+
+- **Long coding conversations stay quick.** Every request, answer and step was laid
+  out and painted again whenever anything moved, also the ones far out of sight. Now
+  only those near what you are looking at are: redrawing a conversation with 300
+  answers takes about 4 ms instead of 109. A paired phone still reads all of it.
+- **Coming back to a coding session puts you where you were at once.** Sovra remembers
+  how tall each part of the conversation was, so the page no longer moves while its
+  text is laid out again.
+- **Coding conversations of more than 600 entries no longer format every answer again
+  for each new line.**
+
+- A very long answer from a connected service now reaches the AI in parts, with a way
+  to look for a word in all of it or to read on. Before, all of it was sent again with every later step, which was slow
+  and costly, and a smaller AI could not answer at all.
+
+- **Words after `/new-chat` from your phone are not lost any more.** When the open
+  chat was still empty, `/new-chat plan the party` threw away the words after it, and
+  your phone took them for sent. They now stay in the message box on your computer,
+  and your phone says that nothing was sent.
+
+- **Sovra searches your folders once for each message.** It used to search them
+  again after every step a helper took. Before each step it still checks that every
+  passage may be read, so a folder you take away is gone at once.
+
+- **A helper named after its job is signed once** over its messages, and not with the same
+  word twice.
+
+- **Your phone always says what became of a message.** A message that waits
+  because Sovra is still answering says so, and that there is nothing you have to
+  do. One that waits because no AI is set up says so, and that it is sent by
+  itself once you have set one up on your computer. One that was not sent says
+  that it is in the message box on your computer, and only then does the phone put
+  your words back for you to send again. When a message was simply sent, nothing is
+  said. Your phone needs a Sovra app that knows about this. An older one sends your
+  messages as before and does not say that one is waiting. The card that asks you to
+  set up an AI now says that a waiting message is sent by itself, instead of asking
+  you to send it again.
+- **You see that a coding helper is being added.** Send `/coding-helper Claude` from
+  your phone, and the line about adding its plugin now stays beside the message box
+  on your computer. It was gone before anybody could read it.
+
+- **A button pressed on your phone no longer blocks your next message.** **Try in
+  chat** and the other buttons that put an example or a shortcut in the message
+  box used to leave it there as a draft, and Sovra then asked you to clear it on
+  the computer. Now your next message from the phone takes its place, in Chat and
+  in Code. Anything typed on the computer is still kept, from the first letter.
+  See [Sending a message from your phone](docs/remote-control.md#sending-a-message-from-your-phone).
+
+- **A message from your phone that could not be carried out no longer blocks the
+  next one.** After an unknown shortcut, or one such as `/goal pause` that waits in
+  Code, Sovra asked you to clear the message box on the computer before it took
+  anything else. Now your next message takes its place, unless somebody typed in the
+  box in between. Your phone is also told when nothing was sent, so it no longer looks
+  as if `/code-review` or the words after `/knowledge` had gone out. A web task sent
+  with `/browse-the-web` leaves the message box once it is on its way.
+
+- **New chat in a project keeps the message you were writing.** Pressed while the
+  project's empty chat was already open, it brought you back to that chat with an
+  empty message box.
+
+- **Sovra uses far less of the processor while you are not using it.** It no longer
+  opens the graphics card each time it starts, only when you open **Training** or
+  start teaching a model. Training looks for work every two seconds instead of four
+  times a second while nothing is trained.
+- **Looking for coding tools in your terminals costs much less.** Sovra still looks
+  every few seconds, but reads a saved session again only when its file changed, and
+  asks Git for a project's worktrees at most twice a minute unless you do something.
+- **The database writes its sign of life every ten seconds instead of every three.**
+
+- **A change to a workflow that Sovra refused is not shown as done** in the steps above a
+  reply. It says **Didn't work**, even when the AI claims otherwise.
+
+- **No stray `<tool_call>` at the end of an answer.** A model that opened a call and
+  stopped left the tag on screen. Sovra leaves it out. An answer about such a tag keeps it.
+- **What Sovra says before and after a step are two paragraphs.** They ran together, like
+  "build the workflow again.The workflow is now updated."
+
+- **Notes about what could not be read are short now, and saved once.** An archive with thousands of
+  pictures listed every one of them, and the list was saved up to five times. The note now says how many
+  parts were not read and names the first three. Your file index takes much less room for archives, and
+  looking at an unchanged one again writes far less to the disk. Longer notes from earlier versions are
+  shortened while Sovra runs.
+
+- **The keyboard follows the screen or code beside your chat.** Opening a
+  screen from its card, or pressing **Show code**, now puts the keyboard in that
+  pane, so Tab reaches its buttons. **Close** and **Back to chat** put it back in
+  the message box. In a small window, where the pane covers the chat, it takes
+  the keyboard as soon as it appears. Nothing else about the two panes changes:
+  they now share one place beside the chat instead of each keeping its own
+  rules. See [Screens](docs/screens.md#use-and-change-it).
+
+- **Tab shows the page you are on in the menu.** The menu on the left is longer
+  than its room in a small window or at a large text size. Tabbing down it used
+  to move the keyboard onto entries below the edge without showing them. The
+  list now scrolls just enough to show the entry that holds the keyboard, in the
+  full menu, the icon rail and the drawer.
+
+- **Coding sessions no longer keep the processor busy while a helper works.** Every
+  turning "busy" sign redrew the page by itself, up to 120 times a second for one
+  inside a button. All of them now turn together, about twelve times a second, and in
+  a long conversation new words appear with the same step. Nothing is drawn for them
+  once they are gone.
+- **Work on one page no longer redraws the others.** A coding helper writing, a folder
+  being read or a model being trained redrew the whole window several times a second,
+  whichever page was open.
+- **The start page rests.** The typed **/help** hint redrew the window ten times a
+  second. It now does so only when its next letter is due, and stands still while
+  another program is in front.
+- **Scrolling a long chat is lighter.** Answers that did not change are no longer
+  searched again on every step.
+
+- **Looking at an unchanged folder again takes a fraction of the time.** Sovra compares each file with what
+  it saved before opening it, and writes nothing about files that are as they were. Before, it opened every
+  file and wrote a line about each one at every check, also when nothing had changed.
+- **A file over the reading limits isn't tried again at every check.** An archive that unpacks to more than
+  the folder's document budget was unpacked up to that limit each time. If nothing changed, Sovra now tries it
+  again after a day, or at once when you choose a larger budget.
+- **Very large folders are checked less often.** A folder that takes long to look through rests longer
+  between checks, so it no longer keeps the computer busy all day. Small folders are checked as before.
+
+- **A button no longer throws away the message you were writing.** **Try the
+  example** and the other buttons that fill the message box replaced whatever you
+  had typed and not sent, and buttons that only open a page emptied the box. Now a
+  shortcut such as **Try in chat** goes in front of your words, and **Ask** on a
+  helper's card does the same. An example waits while a line over the box asks
+  whether to **Keep my message** or **Replace it**, in Chat and in Code. Enter
+  pressed twice on either answer sends nothing. Where a
+  small window has no room for that line and for a question from a workflow, the
+  workflow's question waits until you have answered the line. In a small window a
+  workflow, a screen or code that covers the chat steps aside when a button puts
+  words into the message box. See
+  [Skills](docs/skills-and-file-knowledge.md).
+
+- **What a step can do.** Say something, ask you, ask the AI, show a notification, save a note,
+  read a file, look in a folder, copy or move a file, make a folder, choose a path, wait, and
+  stop. See [What a step can do](docs/workflows.md#what-a-step-can-do).
+- **Files are safe with it.** A step works only inside the folder you chose and follows no link
+  out of it. It never replaces a file without your yes, and a yes is for the file as it was
+  when you were asked: if it has changed since, Sovra leaves it alone and asks you what to do.
+  Moving a file to another disk never loses what you wrote meanwhile. When Sovra is ended in
+  the middle of a copy, the part it had written is cleared away.
+- **A step that went wrong says why**, with the file and the folder, before you choose **Try
+  again**, and says whether trying again may do it twice.
+
+- **A workflow talks in the chat where you pressed Run.** If you did not press Run in a chat,
+  it talks where it was built or last run from, and otherwise in a chat of its own. Your
+  answers stand there under its questions. It writes in no chat that other people read. See
+  [Where it talks](docs/workflows.md#where-it-talks).
+- **What a workflow writes is not taken for your words or for Sovra's.** When you write in
+  that chat, the AI gets the workflow's lines as text that a workflow wrote. In a project's
+  chat that you share with a group, such a line begins with "A workflow:".
+
+- **Sovra builds what you asked for, and only then.** It makes a workflow when you ask for
+  one in your own message, or press **Build it** on a plan. One message makes one workflow.
+  When you ask in your own words, what you pasted under an empty line, as a quote or as a
+  piece of code does not count as asking. Sovra asks when it has to know something first, and
+  does not guess a folder. See [Say what you want](docs/workflows.md#say-what-you-want).
+- **What was built is said from the steps themselves**, not from what the AI claims about
+  them, together with what is still for you to fill in. If a reply brought nothing, a line
+  under it says so.
+- **An AI can never run a workflow, switch one on, or accept a change for you.** While it
+  builds, it has only the tools for workflows: it cannot run a command, open your files or
+  search the web.
+- **Change it by writing.** With a workflow open beside the chat, **About** and its name
+  stand over the message box, and "start at ten instead of nine" changes that one. New and
+  changed cards are marked. Before Sovra's helper changes something you made, Sovra saves
+  your version, and **Undo** takes a change back.
+- **A task you describe before an AI is chosen waits in the chat** and is sent by itself as
+  soon as one is ready.
+
+- **Workflows can use your other apps.** Ask for "check my Notion for tasks due this
+  week every Monday" and Sovra offers to connect Notion, asks what workflows may do
+  there (look things up, change things), and uses it as a step. A look-up runs by
+  itself. A change, or anything one app would be told about another, waits for your
+  yes with exactly what would go out. Under **Connections**, each app shows which
+  workflows use it and what they may do there, and Sovra tells you before you pause or
+  remove one that a workflow needs. The list of your apps there now moves along when
+  you go through it with the Tab key. See [Use your apps](docs/workflows.md#use-your-apps).
+- **A workflow can ask the AI about a text.** Of its two steps, one answers a question in
+  words, the other with yes or no, so that the workflow can go two ways from it. The AI
+  reads what an app or a file gave and can only answer. What was read never tells it what to
+  do: that comes from the workflow or from you, and Sovra runs no workflow built another way.
+  The answer can still be wrong. Sovra works out the dates for it, so "which tasks are due
+  this week?" also finds the one on Saturday when that is in the next month.
+- **Find the app you want to connect by its name.** Under **Connections**, typing "Notion"
+  finds the card where it is connected, now called **Apps and MCP servers**.
+- **Lost the sign-in page? Press Sign in again.** Before, the second page was refused by
+  apps that only accept the exact address they were given. The card now also says that
+  the page is waiting in your browser.
+- **Removing an app and connecting it again starts afresh**, also when the app no longer
+  knows Sovra from before.
+
+- **Artifacts has a Workflow kind.** A saved workflow is listed under **Workflows** on the
+  Artifacts page and reads as its steps. **Open workflow** takes you to it, to change or run
+  it there.
+
+- **A workflow cannot use the folders that hold your passwords.** Folders of passwords and
+  keys, browser profiles, folders whose programs start by themselves, the computer's settings
+  and Sovra's own data are refused, when you pick one and again each time a step runs. So is
+  your home folder as a whole: pick a folder inside it, such as Documents.
+- **A copy a workflow makes is no wider open than its original**, and a copy in another folder
+  cannot be run as a program.
+- **A workflow's words cannot pass for Sovra's.** They stand in quotes, and hidden characters
+  and line breaks are shown as marks. A notification says which workflow it is from, and one
+  workflow keeps at most five of them.
+- **A password does not belong in a workflow.** Sovra refuses text that looks like one and says
+  which field holds it. It cannot find every password, so never write one in.
+- **The history of runs does not grow without end.** Sovra keeps the last 1,000 runs of each
+  workflow. Deleting a workflow deletes its history. The files and notes it made stay, and so
+  does what it wrote in your chats.
+
+- **Build a workflow in a project's chat.** Ask for it there. The chat stays in the project,
+  and the workflow opens beside it in the place of the project tools. **Tools** brings those
+  back. What you write on the Workflows page goes to an ordinary chat, so a workflow does not
+  end up in a project you had open last. See
+  [Say what you want](docs/workflows.md#say-what-you-want).
+- **An example from Skills is in the message box after a project, too.** With a project's
+  chat open last, **Try in chat** led to an empty message box.
+- **A phone reads a saved workflow as its steps.** In the library on your phone a saved
+  workflow is written out in plain words.
+
+- **Switching a workflow off holds, also on a full disk and after a restart.** Its runs are
+  stopped. When Sovra cannot save that, the run does nothing more all the same, and Sovra
+  tells you that it is still trying to save it. See
+  [Let it start by itself](docs/workflows.md#let-it-start-by-itself).
+
+- **A workflow can start by itself.** Say "every weekday at eight", or set the time at the top
+  of the picture. Only a workflow with a set time has a switch. Sovra asks about what is new
+  when you switch it on. Times that were missed while Sovra was closed or the computer was
+  asleep are made up for by one run. See
+  [Let it start by itself](docs/workflows.md#let-it-start-by-itself).
+- **Sovra stays open for a workflow with a set time.** Close the window, and a workflow that is
+  switched on still starts. The question on closing says how many do. A schedule alone still
+  does not keep Sovra open.
+
+- **Run a workflow by its name.** Once you have run a workflow or switched it on, it stands on
+  Skills under **Your workflows**, and it runs when you send its name in chat, like
+  `/morning-summary`, here or from a paired phone. The menu under `/` finds it by its name in
+  any alphabet and marks it as a workflow. A skill keeps its name whatever a workflow is
+  called. Sovra's helper, schedules and messages from WhatsApp or Telegram cannot start one
+  this way. See [Run it by its name](docs/workflows.md#run-it-by-its-name).
+- **The chat where you send the name says what came of it.** One line says that the workflow
+  started, that it needs you, how it ended, or why it was not started. **Show the run** under
+  it opens that run, also after you close Sovra and open it again.
+- **Holding Enter on a line of the menu under `/` only takes it.** The same press
+  could go on to send the message it had just put into the box. Let go and press Enter again
+  to send it.
+
+- **You decide what a workflow that starts by itself does.** Your own change goes live by
+  itself when there is nothing new in it. When it lets the workflow do something new, Sovra
+  lists what, and the workflow goes on as before until you press **Make it live**. A change by
+  Sovra's helper waits for **Keep** or **Undo** when the workflow sends or changes anything
+  outside Sovra. See
+  [When you change one that is switched on](docs/workflows.md#when-you-change-one-that-is-switched-on).
+- **Your yes counts for what you were shown.** If the workflow changes while you are reading,
+  nothing is accepted and Sovra asks you to look again.
+
+- **Workflows stay quick when you have many, and when they are long.** What was measured, and
+  how, is under [Performance](docs/performance.md#workflow-screens).
+
+- **A workflow is one picture.** Each step is a card, read from top to bottom, and the cards
+  split where it can go two ways, such as **Yes** and **No**. Press a card and it opens where
+  it is, with only what it needs. Press a **+** between two cards to add a step there. Drag a
+  card to move it. See [Change it](docs/workflows.md#change-it).
+- **Everything else is behind ⋯**: undo, a test run, past runs, earlier versions, what the
+  workflow is allowed to do, a copy, and delete. Delete asks twice.
+- **Build one with your own hands**, step by step, from the Workflows page. The list there
+  says how each workflow stands and has one button for each: **Run**, **Answer**, or a switch
+  when it starts by itself.
+- **Nothing is lost.** Every change is saved as you make it, and earlier versions can be
+  brought back.
+- **The pane you just opened beside the chat is the one you see.** A screen, a workflow and
+  the code panel share one place beside the chat. Opening one now brings it in front of the
+  others, which come back when it is closed.
+
+- **A reply that goes round in circles is stopped** when an AI writes the same passage for the
+  third time.
+
+- **Repeating requests build straight into a workflow.** Plain-chat requests that repeat and
+  work by themselves (for example, a daily reminder) are built directly without an extra plan
+  card when no app needs connecting. If a workflow cannot do what you asked, Sovra holds the
+  attempt's text and answers it as an ordinary chat message instead.
+- **Yes to Sovra's offer counts as asking**, and asking for a new workflow directly replaces a
+  waiting plan instead of stopping behind it.
+- **Approved workflow calls are tracked by position.** Moving, duplicating, or removing a gate
+  in front of a step that changes something or leaves this computer is still treated as a new
+  permission, even when the step keeps the same id.
+
+- **Building a workflow works with an AI on your own computer.** A smaller AI writes the steps
+  in a short form that reads like plain words, and Sovra checks every one. Small slips, such as
+  a bracket in the wrong place, are read as what they mean where only one reading is possible.
+  With such an AI, say what you want and do not ask for it: "Start at ten", not "Can it start
+  at ten?" See [By writing](docs/workflows.md#by-writing) and
+  [the easy form](docs/workflow-internals.md#the-easy-form).
+- **A step the helper forgets is not lost.** When it leaves out one of your steps, Sovra changes
+  nothing at first and asks it once whether you want that. It has to ask you before it adds a
+  step your workflow has already.
+- **A change is made, and not only said to be made.** When a reply says that something was
+  changed and nothing was, Sovra asks the AI once more.
+
+- **Filling in a card is plain.** Choose a folder or a file in your computer's own window,
+  type a date as you would say it ("tomorrow 9am"), and put in what an earlier step found as
+  a small label in your text. If something cannot be used, the reason stands under the field
+  and your words stay in it. Closing a card with words that cannot be saved asks first.
+- **What you type is kept when Sovra's helper changes the workflow at the same time.** Your
+  words stay in the box, with what they would replace under it.
+- **A workflow can be built, run and answered with the keyboard alone.** The arrow keys go
+  from card to card, and what the keyboard is on is always in sight. See
+  [In the picture](docs/workflows.md#in-the-picture).
+
+- **A phone can be told about your workflows and act on them.** A paired phone can ask the
+  computer for your workflows, their runs and their open questions, and can do a test run, run
+  and stop one, switch it on or off, answer a question and approve a plan. Before a run, the
+  computer sends what is new, and waits for your yes. What does not fit on a phone needs that yes
+  on the computer. It works while Sovra's window is closed,
+  except building by chat. Each press is done once, and what you did says that it was done
+  from your phone. The phone apps do not show this yet. See
+  [Workflows by message](docs/remote-control.md#workflows-by-message).
+
+- **Workflows: tasks Sovra does the same way every time.** Press **Workflows** in the menu
+  on the left, write what you want as you would say it to a friend, and press **Build it**.
+  For example: "Every Monday at nine, count the files in my Invoices folder and tell me."
+  Sovra builds it at once, says in the chat what it built, and shows it beside the chat as
+  one picture you can change. Press **Run**, or switch it on to start by itself at its time.
+  It can work with your files, your connected apps and your AI, and it asks you when it needs
+  an answer. Before it does something new outside Sovra, you see what, and none of it
+  happens without your yes. Only you can run it or switch it on. What a file, a page or a
+  letter says never tells the AI in a step what to do. See [Workflows](docs/workflows.md).
+- **Ask for one in any ordinary chat, too**, in your own words or with `/workflows`,
+  `/workflow` or `/automate` and what you want. Skills has it as **Automate a task**, the
+  guided tour has a stop for it, and a paired phone lists Workflows under **More**.
+
+- **Sometimes you see a plan first.** When a workflow needs an app that is not connected
+  yet, when another plan still waits, or when Sovra offers a workflow you did not ask for,
+  it shows a plan on a card and builds nothing until you press **Build it**. You can change
+  or take out what it assumed. Typed words, a pasted email and the AI itself cannot approve
+  a plan. See [When you see a plan first](docs/workflows.md#when-you-see-a-plan-first).
+- **You watch a workflow being built.** The steps appear beside the chat one after another.
+  **Stop** keeps what was made, and **Carry on** goes on with it.
+
+- **One button: Run.** It runs exactly what you see, and is **Stop** while it runs. You do not
+  have to test a workflow first. The first time, Sovra asks once, in short sentences, about
+  what is new: the files it reads or changes, the apps it uses, and what it gives to your AI.
+  After that Run asks again only about what is new. Other words that leave Sovra are, and so is
+  a step that is done in more cases than before. See
+  [Press Run](docs/workflows.md#press-run).
+- **You see each step as it goes.** The card at work is marked, and a finished card shows what
+  it gave as a sentence or a table, never as raw data.
+- **A question can go two ways, or be answered in words.** Say yes and the workflow goes one
+  way, no and it goes another. Or write your answer. The question stands in the chat and
+  behind the bell. Before something that cannot be undone, it says exactly what a yes lets
+  Sovra do. When your answer is given to an app, it says which one. A yes can be pressed once
+  all of the question was on the screen. No can always be pressed. See
+  [Answer a question](docs/workflows.md#answer-a-question).
+- **A test run changes nothing.** It shows what each step would do. It does read the files, ask
+  your AI and look things up in the apps where you allow that, so it first asks you about what
+  of that is new. See [Test run](docs/workflows.md#test-run).
+- **Past runs lists every run**, with who started it, how long it took and how it ended. Press
+  one to see it on the picture. Times when it did not run are listed with the reason.
+- **Stop everything** on the Workflows page stops every run at once, and nothing starts until
+  you press **Let workflows run again**.
+- **When Sovra cannot tell whether a step was done, it asks you to look first.** This can
+  happen when Sovra or the computer stops in the middle of a step. Sovra does not repeat a
+  step that may already have happened without asking you.
+- **Closing Sovra says what stops and what goes on later.** The question lists what quitting
+  stops, and apart from it what goes on when Sovra is opened again, such as a workflow that
+  waits for you. The button is **Quit Sovra**. `sovra --stop-agents` says the same.
+
+- **What a workflow can reach is written down.** [Security](SECURITY.md#workflows) says what a
+  workflow can read, change, send and keep, what only a person can do, what Sovra asks before a
+  run, and what is not protected. The [security assessment](docs/security-assessment.md#workflows)
+  names the code and the tests behind each point.
+
+- **Updated Linux desktop-bus dependencies for security.** Upgraded `zbus` and
+  `zvariant` in `Cargo.lock` to patched releases fixing RUSTSEC-2026-0740 and
+  RUSTSEC-2026-0741.
+
 ## [0.75.5] — 2026-12-29
 
 - **Updated `qrcode` to `0.15.0`.**
@@ -6165,7 +6732,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.5...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.0...HEAD
+[0.76.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.5...v0.76.0
 [0.75.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.4...v0.75.5
 [0.75.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.3...v0.75.4
 [0.75.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.2...v0.75.3

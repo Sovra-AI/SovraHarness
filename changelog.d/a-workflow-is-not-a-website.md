@@ -1,1 +1,0 @@
-- **"Make a workflow …" stays in the chat.** A request for a workflow that has the word "page", "site" or "app" in it, such as "make a workflow that looks in my notes for pages about tea", opened Code and asked for a project folder. It builds the workflow now. A workflow file for GitHub is still work for Code.
