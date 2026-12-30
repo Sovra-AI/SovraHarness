@@ -6127,7 +6127,7 @@ pub(crate) fn logo(id: &'static str, size: gpui_kit::Rems) -> impl IntoElement {
         .aria_label("Sovra logo")
         .size(size)
         .flex_shrink_0()
-        .child(img(crate::assets::logo(size)).size_full())
+        .child(img(design::logo(size)).size_full())
 }
 
 /// UI observations and relative history labels share the same wall-clock unit.

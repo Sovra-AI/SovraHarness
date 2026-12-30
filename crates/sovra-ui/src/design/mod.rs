@@ -4,6 +4,7 @@
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
 pub(crate) mod library;
+mod logo;
 mod moments;
 mod palette;
 mod paragraph;
@@ -27,6 +28,7 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, highlighter::HighlightT
 use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
+pub(crate) use logo::logo;
 pub use paragraph::paragraph;
 pub use popup::{PopupSide, Spot, popup};
 pub use responsive::{
