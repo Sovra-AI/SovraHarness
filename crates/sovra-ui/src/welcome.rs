@@ -34,7 +34,13 @@ pub(crate) struct Hello {
     /// What the person will answer later. They hear tips in this chat until something new
     /// waits for them.
     later: PutOff,
+    /// It has waited long enough for what it does not know yet, and says what it can.
+    waited: bool,
 }
+
+/// How long the first words may stay out of sight after the start. What they depend on is
+/// here much sooner, unless something is wrong with it.
+pub(crate) const FIRST_WORDS_WAIT: Duration = Duration::from_secs(1);
 
 /// Starters for people who don't know what to ask an AI yet.
 const STARTERS: [(ChromeKey, ChromeKey, IconName); 4] = [
@@ -82,6 +88,10 @@ impl Hello {
     pub(crate) fn begin(&mut self, conversations: usize) {
         self.place.get_or_insert(conversations);
     }
+
+    pub(crate) fn stop_waiting(&mut self) {
+        self.waited = true;
+    }
 }
 
 impl Shell {
@@ -104,8 +114,18 @@ impl Shell {
     pub(crate) fn greet_anew(&mut self, cx: &App) {
         self.hello = Hello {
             place: Some(self.next_place(cx)),
+            waited: self.hello.waited,
             ..Hello::default()
         };
+    }
+
+    /// Whether Sovra knows what to say: the hour for the greeting, the saved chats for the
+    /// tip, and the AI for whether a tip helps at all. Before that, right after the start,
+    /// other words would stand here for a moment and change while they are read.
+    fn knows_what_to_say(&self) -> bool {
+        let state = &self.state;
+        self.hello.waited
+            || (state.models_loaded && state.local_zone.is_some() && self.hello.place.is_some())
     }
 
     fn tip(&self, cx: &App) -> Option<Tip> {
@@ -238,7 +258,11 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .overflow_y_scroll()
         .test_support()
         .items_center()
-        .child(block.flex_shrink_0())
+        .child(
+            block
+                .flex_shrink_0()
+                .when(!shell.knows_what_to_say(), |block| block.opacity(0.)),
+        )
         .into_any_element()
 }
 
@@ -599,6 +623,33 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::RunPrompt { .. }))
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_first_words_wait_until_nothing_will_change_them(cx: &mut TestAppContext) {
+        let started = home(cx);
+        let ready = |home: &Home, cx: &mut TestAppContext| {
+            home.shell
+                .read_with(cx, |shell, _| shell.knows_what_to_say())
+        };
+        started.change(cx, |shell, _, _| {
+            shell.state.models_loaded = true;
+            shell.hello.begin(2);
+        });
+        assert!(!ready(&started, cx), "the greeting still needs the hour");
+        started.change(cx, |shell, _, _| {
+            shell.state.local_zone = Some(sovra_core::LocalZone::utc());
+        });
+        assert!(ready(&started, cx));
+
+        // Something is wrong and part of it never comes: Sovra says what it can.
+        started.change(cx, |shell, _, _| shell.state.local_zone = None);
+        assert!(!ready(&started, cx));
+        cx.executor().advance_clock(FIRST_WORDS_WAIT);
+        cx.run_until_parked();
+        assert!(ready(&started, cx));
+        started.change(cx, |shell, _, cx| shell.greet_anew(cx));
+        assert!(ready(&started, cx), "it waits at the start only");
     }
 
     #[gpui_kit::test]
