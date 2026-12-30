@@ -1,35 +1,49 @@
 //! The glass bar over the page, and the panels that open from it. What a
 //! person came for runs on underneath and stays on plain ground.
 
-use gpui_kit::component::{h_flex, v_flex};
+use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, MouseDownEvent,
-    ParentElement as _, Rems, Role, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    AnyElement, App, Context, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    MouseDownEvent, ParentElement as _, Rems, Role, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::ArtifactsView;
-use crate::design::{self, SovraStyled as _, Surface, library::LIBRARY};
+use crate::design::{self, SovraStyled as _, Surface, TextRole, library::LIBRARY};
 
-/// A bar floats while it is at most one part in so many of the page's height.
-const PARTS: u16 = 4;
+/// A bar floats while it and the space around it take at most one part in so
+/// many of the page's height.
+const PARTS: f32 = 4.;
 
 /// Where the bar and what opens from it are, and how large.
-#[derive(Default)]
 pub(super) struct Bar {
     /// Across and down, in points: see [`design::room_points_probe`].
     size: Option<(u16, u16)>,
     page: Option<(u16, u16)>,
     pub(super) filters_at: design::Spot,
     pub(super) scope_at: design::Spot,
+    /// The open panel: it takes the keyboard, so Escape leaves it.
+    pub(super) panel: FocusHandle,
 }
 
 impl Bar {
-    /// How high the bar is while it floats over the page. In a low window or
-    /// with large text it would hide too much, and scrolls away with the page.
-    pub(super) fn floats(&self) -> Option<Rems> {
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            size: None,
+            page: None,
+            filters_at: design::Spot::default(),
+            scope_at: design::Spot::default(),
+            panel: cx.focus_handle(),
+        }
+    }
+
+    /// How much of the page the bar takes while it floats, with `margin` above
+    /// and below it. In a low window or with large text it would hide too much,
+    /// and scrolls away with the page.
+    pub(super) fn floats(&self, margin: Rems) -> Option<Rems> {
         let ((_, bar), (_, page)) = (self.size?, self.page?);
-        (bar.saturating_mul(PARTS) <= page).then(|| design::from_points(bar))
+        let high = design::from_points(bar) + margin + margin;
+        (high.0 * PARTS <= design::from_points(page).0).then_some(high)
     }
 }
 
@@ -87,7 +101,8 @@ impl ArtifactsView {
         )
     }
 
-    /// A panel that opens at a button of the bar. A press outside closes it.
+    /// A panel that opens at a button of the bar. **Done**, Escape and a press
+    /// outside close it: with large text it can cover its own button.
     pub(super) fn glass_panel(
         &self,
         id: &'static str,
@@ -107,8 +122,15 @@ impl ArtifactsView {
             .test_support()
             .role(Role::Group)
             .aria_label(label)
+            .track_focus(&self.bar.panel)
             .tab_group()
             .occlude()
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && view.projects.close_panels() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
             .w(LIBRARY.panel)
             .overflow_y_scroll()
             .p(t.space.medium)
@@ -124,6 +146,30 @@ impl ArtifactsView {
                     cx.notify();
                 }
             }))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(label),
+                    )
+                    .child(
+                        design::button("library-panel-done", "Done", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.projects.close_panels();
+                                cx.notify();
+                            }))
+                            .map(design::in_sight),
+                    ),
+            )
             .child(inside);
         if let Some(page) = self.more.page.get() {
             let room = page.size.height - margin * 2.;

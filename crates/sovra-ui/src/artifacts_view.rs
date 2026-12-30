@@ -519,7 +519,7 @@ impl ArtifactsView {
                 page: design::Spot::default(),
                 focus: cx.focus_handle(),
             },
-            bar: bar::Bar::default(),
+            bar: bar::Bar::new(cx),
             _search_events: search_events,
         }
     }
@@ -1147,7 +1147,7 @@ impl Render for ArtifactsView {
                 self.list(data, window, cx)
             }
         };
-        let floats = bar.as_ref().and_then(|_| self.bar.floats());
+        let floats = bar.as_ref().and_then(|_| self.bar.floats(t.space.medium));
         let (afloat, along) = match floats {
             Some(_) => (bar.map(|bar| Self::afloat(bar, cx)), None),
             None => (None, bar),
@@ -1184,9 +1184,7 @@ impl Render for ArtifactsView {
                     .child(body)
                     .relative()
                     .child(design::width_probe(cx, |view: &mut Self| &mut view.room))
-                    .children(floats.map(|high| {
-                        design::library::clear_of_bar(high + t.space.medium + t.space.medium)
-                    })),
+                    .children(floats.map(design::library::clear_of_bar)),
             );
         div()
             .relative()
@@ -1507,10 +1505,11 @@ impl ArtifactsView {
             .min_w_0()
             .gap(t.space.medium)
             .child(
-                div()
-                    .min_w_0()
-                    .sovra_text(TextRole::PageTitle, cx)
-                    .child(design::paragraph("Artifacts").id("page-title")),
+                div().min_w_0().sovra_text(TextRole::PageTitle, cx).child(
+                    design::paragraph("Artifacts")
+                        .id("page-title")
+                        .test_support(),
+                ),
             )
             .children(recording_problem.map(|message| Self::recording_error(message, cx)))
             .children(group_hint)

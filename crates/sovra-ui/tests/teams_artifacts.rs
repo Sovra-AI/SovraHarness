@@ -1269,6 +1269,8 @@ fn saving_a_reply_and_browsing_the_library(cx: &mut TestAppContext) {
         );
         window.click("artifact-kind-all", cx);
         window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
         window.click(("artifact-open", 2usize), cx);
         window.render_frame(cx);
         assert!(window.find("artifact-detail").visible());

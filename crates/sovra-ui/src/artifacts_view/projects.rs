@@ -121,7 +121,8 @@ impl ArtifactsView {
                     .icon(IconName::FolderOpen)
                     .accessibility_label(format!("Filter by project. {label}"))
                     .tooltip(label.to_owned())
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.bar.panel.focus(window, cx);
                         view.projects.choose_scope = !view.projects.choose_scope;
                         view.projects.filters = false;
                         cx.notify();
@@ -141,7 +142,8 @@ impl ArtifactsView {
                     cx,
                 )
                 .icon(IconName::SlidersHorizontal)
-                .on_click(cx.listener(|view, _, _, cx| {
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.bar.panel.focus(window, cx);
                     view.projects.filters = !view.projects.filters;
                     view.projects.choose_scope = false;
                     cx.notify();

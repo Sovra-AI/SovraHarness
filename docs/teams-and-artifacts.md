@@ -62,10 +62,13 @@ their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 **Artifacts** is a gallery. Each tile shows a little of what is inside: the first
 lines of a letter, the first rows of a table, what is ticked on a list, or the
 steps of a workflow. A web page, picture or diagram says that it opens in your
-browser. Press a tile to open it. The small speech bubble beside its name is
-**Show in chat**.
+browser. Every tile looks the same whatever its kind. Press a tile to open it. The
+small speech bubble beside its name is **Show in chat**.
 
-An open item has one row of buttons under its name: what it is mainly for (such
+Search, the tabs and **Sort and filter** stay on one bar while the gallery scrolls
+under it. In a low window or with large text the bar scrolls away with the page.
+
+An open item has one row of buttons on the same bar, over its name: what it is mainly for (such
 as **Edit**, **Open in browser** or **Open workflow**), **Copy**, **Show in chat**
 and **Save to my computer**. **…** holds **Delete**. Favorites, the folder,
 projects, sharing and **OK to train on** are in the details beside the item, or
@@ -88,8 +91,8 @@ Open **Artifacts → Library** in the main navigation. Use **All projects** to p
 or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
 to narrow the list. Categories appear when they contain items. Search by name,
 text or project. To look inside the files of a folder, use **Ask files** in its project.
-Use **Sort and filter** for the order, favorites, folders and document types.
-The last three apply to saved work. Play audio inline right on the computer (streaming WAV
+Use **Sort and filter** for the order, favorites, folders and document types. It opens
+over the page; **Done**, **Escape** or a press outside closes it. The last three apply to saved work. Play audio inline right on the computer (streaming WAV
 playback), press **Expand** to open a full-screen viewer (**Escape** or
 **Close** returns), or choose **Show in chat** on a recording, saved artifact,
 or project document to display it as a type-aware card in chat. On a paired

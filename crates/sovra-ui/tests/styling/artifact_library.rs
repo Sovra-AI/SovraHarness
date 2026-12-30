@@ -82,6 +82,13 @@ fn reveal(
     panic!("{id:?} must be reachable by scrolling");
 }
 
+/// Leaves the panel over the page, as a person does to see what it covers.
+fn close_filters(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    window.press("escape", cx);
+    window.render_frame(cx);
+    assert!(window.try_find("artifact-folders").is_none());
+}
+
 /// Horizontally inside the artifacts page. Tall blocks may extend below the fold.
 fn within_page(window: &gpui_kit::Window, id: &'static str) {
     let page = window.find("sovra-artifacts-view").bounds();
@@ -174,6 +181,7 @@ fn organized_library_and_project_fit_both_themes(cx: &mut TestAppContext) {
                 window.click("artifact-favorites", cx);
                 window.render_frame(cx);
                 within_page(window, "artifacts-no-results");
+                close_filters(window, cx);
                 reveal(window, "artifact-clear-filters", cx);
                 window.click("artifact-clear-filters", cx);
                 window.render_frame(cx);
@@ -308,13 +316,11 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
             );
             assert!(window.try_find("artifact-grid").is_none());
             on_first_view(window, "artifact-search");
+            close_filters(window, cx);
             reveal(window, "artifact-clear-filters", cx);
             window.click("artifact-clear-filters", cx);
             window.render_frame(cx);
             assert!(window.try_find("artifact-clear-filters").is_none());
-            reveal(window, "library-more", cx);
-            window.click("library-more", cx);
-            window.render_frame(cx);
             reveal(window, "artifact-search", cx);
             on_first_view(window, "artifact-grid");
             on_first_view(window, ("artifact-card", 0usize));
@@ -460,7 +466,7 @@ fn assert_rust_colours(
     assert_eq!(string, theme_role(theme, "string"), "{place} string");
 }
 
-/// Known-language source is coloured on the card and the open piece.
+/// Known-language source is coloured on the open piece, and plain in the gallery.
 /// A letter stays ordinary writing. The short library still leads the window.
 #[gpui_kit::test]
 fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
@@ -500,10 +506,11 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
             window.render_frame(cx);
-            let card = sovra_ui::take_saved_work_highlight()
-                .expect("the library card colours a rust program");
-            assert_rust_colours(&card, theme.as_ref(), "library card");
-            assert!(!card.code.contains("\n\n"));
+            assert!(
+                sovra_ui::take_saved_work_highlight()
+                    .is_none_or(|card| card.language.is_empty()),
+                "every item in the gallery looks alike, a program too"
+            );
             assert!(window.try_find("shared-artifacts").is_none());
             on_first_view(window, ("artifact-card", 0usize));
             on_first_view(window, "artifact-search");
@@ -530,11 +537,9 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
                 "favorites hides the unpinned program"
             );
             on_first_view(window, "artifact-search");
+            close_filters(window, cx);
             reveal(window, "artifact-clear-filters", cx);
             window.click("artifact-clear-filters", cx);
-            window.render_frame(cx);
-            reveal(window, "library-more", cx);
-            window.click("library-more", cx);
             window.render_frame(cx);
             on_first_view(window, ("artifact-card", 0usize));
             reveal(window, ("artifact-open", 0usize), cx);
@@ -851,7 +856,8 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                 }
                 if stays {
                     assert!(
-                        bar.size.height * 4. <= page.size.height + px(16.),
+                        (bar.size.height + (bar.top() - page.top()) * 2.) * 4.
+                            <= page.size.height + px(16.),
                         "{where_}: {bar:?} takes too much of {page:?}"
                     );
                 }
@@ -875,7 +881,7 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                     "{where_}: the panel {panel:?} leaves {page:?}"
                 );
                 assert_eq!(window.find("artifact-grid").bounds(), before, "{where_}");
-                window.click("library-more", cx);
+                window.click("library-panel-done", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("artifact-folders").is_none(), "{where_}");
                 shell.update(cx, |shell, cx| shell.open_artifact("piece-0", cx));
