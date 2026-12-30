@@ -210,14 +210,26 @@ pub fn shared_text(
         text.push('\n');
     }
     if with_board {
-        for card in project.board.cards.iter().filter(|card| !card.archived) {
-            let _ = writeln!(
-                text,
-                "\n## Board · {}: {}\n\n{}",
-                card.column.label(),
-                card.title,
-                card.details
-            );
+        let multi = project.board_count() > 1;
+        for (board, card) in project.all_cards().filter(|(_, card)| !card.archived) {
+            if multi {
+                let _ = writeln!(
+                    text,
+                    "\n## Board · {} · {}: {}\n\n{}",
+                    board.name,
+                    card.column.label(),
+                    card.title,
+                    card.details
+                );
+            } else {
+                let _ = writeln!(
+                    text,
+                    "\n## Board · {}: {}\n\n{}",
+                    card.column.label(),
+                    card.title,
+                    card.details
+                );
+            }
         }
     }
     for (heading, pieces) in [("Note", notes), ("Saved work", saved), ("Chat", chats)] {

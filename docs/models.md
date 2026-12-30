@@ -266,12 +266,17 @@ service** are the service’s own message, for whoever helps you. A refused key,
 reply that needs more credit than you have and a lost OpenRouter connection are
 explained instead.
 
-The AI can be working before any words appear. Each attempt allows 30 seconds
+The AI can be working before any words appear. In ordinary chat, each attempt allows 30 seconds
 to connect and normally ten minutes between reads. For streaming OpenRouter
 requests the read limit is the configured timeout or two minutes, whichever is
 longer. Keep-alives count. An attempt has up to 15 minutes to produce its first
 output. After output starts, the chat timeout measures gaps in progress.
 A long file-writing request in chat can also continue while it makes progress.
+
+[Deep research](agent-loop.md#deep-research-in-chat) uses a separate one-hour
+idle limit for each helper and its model reads. The connection setting does
+not cap the whole run. Connecting still has a 30-second limit. Web services
+and model providers can end a request sooner.
 
 **Check connection** verifies discovery and, for OpenRouter, the key endpoint; it
 does not send a paid inference request. Saving is also possible when discovery

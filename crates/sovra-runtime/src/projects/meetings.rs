@@ -32,6 +32,10 @@ enum Edit {
         draft: MeetingDraft,
         reply: oneshot::Sender<Result<(Project, usize), String>>,
     },
+    BoardMutate {
+        action: sovra_core::remote_control::PhoneBoardAction,
+        reply: oneshot::Sender<Result<Project, String>>,
+    },
     Chat {
         chat: String,
         revision: u64,
@@ -145,6 +149,16 @@ impl Meetings {
             .enqueue(project, |reply| Edit::Meeting { draft, reply })
             .await
     }
+
+    pub(crate) async fn mutate_board(
+        &self,
+        project: String,
+        action: sovra_core::remote_control::PhoneBoardAction,
+    ) -> Result<Project, String> {
+        self.0
+            .enqueue(project, |reply| Edit::BoardMutate { action, reply })
+            .await
+    }
 }
 
 impl Shared {
@@ -201,6 +215,10 @@ impl Pending {
                 let result = Self::persist(shared, &self.project, draft).await;
                 let _ = reply.send(result);
             }
+            Edit::BoardMutate { action, reply } => {
+                let result = Self::persist_board(shared, &self.project, action).await;
+                let _ = reply.send(result);
+            }
             Edit::Chat {
                 chat,
                 revision,
@@ -240,6 +258,88 @@ impl Pending {
             }
         })?;
         Ok((saved, added))
+    }
+
+    pub(super) async fn persist_board(
+        shared: &Shared,
+        id: &str,
+        action: sovra_core::remote_control::PhoneBoardAction,
+    ) -> Result<Project, String> {
+        use sovra_core::remote_control::PhoneBoardAction;
+        let current = shared.gate.book().await?;
+        let mut next = (*current).clone();
+        let previous = current.get(id);
+        let now = crate::now();
+        let saved = match action {
+            PhoneBoardAction::CreateBoard {
+                board_id,
+                name,
+                color_index,
+            } => next.create_board(id, &board_id, &name, color_index, now),
+            PhoneBoardAction::RenameBoard {
+                board_id,
+                name,
+                color_index,
+            } => next.rename_board(id, &board_id, &name, color_index, now),
+            PhoneBoardAction::DeleteBoard { board_id } => next.delete_board(id, &board_id, now),
+            PhoneBoardAction::EditCard {
+                board_id,
+                revision,
+                card_id,
+                title,
+                details,
+                reminder,
+            } => {
+                let column = next
+                    .get(id)
+                    .and_then(|p| p.board_by_id(&board_id))
+                    .and_then(|b| b.cards.iter().find(|c| c.id == card_id && !c.archived))
+                    .map(|c| c.column)
+                    .ok_or_else(|| {
+                        "That card is no longer here. Check the board and try again.".to_owned()
+                    })?;
+                next.change_board_in(
+                    id,
+                    Some(&board_id),
+                    revision,
+                    sovra_core::projects::BoardAction::SetTask {
+                        id: Some(card_id),
+                        title,
+                        details,
+                        column,
+                        reminder,
+                    },
+                    now,
+                )
+            }
+            PhoneBoardAction::MoveCardToBoard {
+                from_board,
+                revision,
+                card_id,
+                to_board,
+                column,
+            } => {
+                next.move_card_to_board(id, &from_board, revision, card_id, &to_board, column, now)
+            }
+            other => {
+                let (board_id, revision, core_action) = other
+                    .to_board_action()
+                    .ok_or_else(|| "Unsupported board action.".to_owned())?;
+                next.change_board_in(id, Some(board_id), revision, core_action, now)
+            }
+        }
+        .map_err(|e| e.0)?;
+        if previous == Some(&saved) {
+            return Ok(saved);
+        }
+        Self::publish(shared, next, &saved).await.map_err(|msg| {
+            if msg == CHANGED_ELSEWHERE {
+                "The board changed. Check the latest cards before trying again.".into()
+            } else {
+                msg
+            }
+        })?;
+        Ok(saved)
     }
 
     pub(super) async fn publish(
@@ -297,6 +397,7 @@ async fn a_timed_out_meeting_in_a_stalled_queue_releases_the_project_lock() {
         notes: "Action: Check".into(),
         revision: 0,
         add_actions: true,
+        board_id: None,
     };
     let result = Meetings(shared.clone()).save("test".into(), draft).await;
     assert!(result.unwrap_err().contains("too long"));

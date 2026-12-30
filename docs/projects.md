@@ -145,9 +145,9 @@ Without a title, the first few words become the name.
 
 | To do this | Try these messages in the project |
 | --- | --- |
-| Check progress | `Show project status`, `Show board`, `List reminders` |
+| Check progress | `Show project status`, `Show board`, `Show boards`, `Show board Design`, `List reminders` |
 | Read or update a note | `Show notes`, `Show note Budget`, `Append to note Budget: Include delivery` |
-| Organize work | `Add todo to call Malik tomorrow at 9am`, `Edit card 1`, `Move card 1 to In progress`, `Mark card 1 done` |
+| Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit card 1`, `Move card 1 to In progress`, `Move card #1 to board Design`, `Mark card 1 done` |
 | Adjust a reminder | `Set reminder for card 1 tomorrow at 9am`, `Clear reminder for card 1` |
 | Put away or recover a card | `Archive card 1`, `List archived cards`, `Restore card 1` |
 | Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
@@ -245,9 +245,10 @@ a link keeps the original.
    ```
 
 3. Review the two proposed cards. On desktop, **Save meeting** keeps just
-   the notes by default. To make tasks, switch on adding cards and choose
-   **Save & add cards**. On a phone check the switch before saving.
-   Action detection works locally without a chat model.
+   the notes by default. To make tasks, switch on adding cards, pick the board
+   when the project has more than one, and choose **Save & add cards**. On a
+   phone check the switch (and pick the board when there is more than one)
+   before saving. Action detection works locally without a chat model.
 4. Reopen the meeting to edit the notes and see the linked cards and their
    current status. In a project chat, try `Show meetings` or ask for a
    summary by meeting title.
@@ -268,19 +269,33 @@ adding cards to keep the notes.
 
 ## Track tasks and link code
 
-Open **Board** and **Add card**. Give it a title and optional details.
+Open **Board** (shown as **Boards** once a project has more than one) and use
+**New board** to create up to 20 named, colour-coded boards inside the same
+project. Choose a board tab to switch between them, **Rename** to change a
+board's name or colour, or **Delete** (with a second click to confirm) to remove
+any extra board; a project always keeps at least one board. The header shows
+completion progress across the active board.
+
+Choose **Add card** or press **+** on any column (**To do**, **In progress**,
+**Done**) to add a card right into that lane. Card numbers stay unique across
+every board in the project, so `#1`, `#2`, and chat commands work everywhere.
+Use **Move board** on a card to send it to another board while keeping its
+number, details, column and reminder.
+
 For a reminder, enter `tomorrow at 9am`, `14:30` or `2030-05-14 09:00`.
 A time alone means its next occurrence on the computer's clock. You can
-also type `@test add todo to call Malik tomorrow at 9am` in chat.
-Check **Show board** for the date and time. Edit the card to change or clear
-the reminder. When it comes due, check the [bell](notifications.md) on your
-computer or connected phone. Keep Sovra running on the computer for timely
-reminders. If it was closed, outstanding reminders appear when it reopens.
-Move a card by dragging it or choosing **To do**, **In progress** or **Done**.
-You can also edit cards, archive them and restore them. In a project chat,
-try `Add a card: Compare quotes`, `Show board` and `Move card 1 to Done`.
+also type `@test add todo to call Malik tomorrow at 9am` or
+`Add todo to Design: Review layout` in chat.
+Check **Show board** or **Show boards** for the date and time. Edit the card to
+change or clear the reminder. When it comes due, check the
+[bell](notifications.md) on your computer or connected phone. Keep Sovra running
+on the computer for timely reminders. If it was closed, outstanding reminders
+appear when it reopens. Move a card by dragging it or choosing **To do**,
+**In progress** or **Done**. You can also edit cards, archive them and restore
+them. In a project chat, try `Create board: Design`, `Add a card: Compare quotes`,
+`Show boards`, `Move card 1 to Done`, and `Move card #1 to board Design`.
 These short commands, file lists and project overviews work without a chat AI.
-For edits and archiving, use the board.
+For renaming or deleting a board, use the board header.
 
 Choose **Add → Coding project** to link a folder from [Code](code-tab.md).
 The link opens the coding workspace. To answer questions from its files,

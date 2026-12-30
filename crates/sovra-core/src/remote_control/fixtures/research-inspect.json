@@ -1,0 +1,42 @@
+{
+  "revision": "chat-observed",
+  "chat_session": "research-chat",
+  "elements": [],
+  "live_team": {
+    "message_id": "research-board",
+    "activity_cards": [
+      {
+        "kind": "research",
+        "phase": "researching",
+        "finished": false,
+        "title": "Compare heat pumps",
+        "status": "1 of 2 goals finished",
+        "rows": [
+          {
+            "title": "Check efficiency",
+            "state": "Done",
+            "detail": "Efficiency varies with temperature.",
+            "sources": [
+              {
+                "title": "Lab study",
+                "url": "https://example.test/study",
+                "read": true
+              },
+              {
+                "title": "Field trials",
+                "url": "https://example.test/trials",
+                "read": false
+              }
+            ]
+          },
+          {
+            "title": "Compare costs",
+            "state": "Working",
+            "detail": "Searching the web…",
+            "sources": []
+          }
+        ]
+      }
+    ]
+  }
+}

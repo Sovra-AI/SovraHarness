@@ -1749,6 +1749,10 @@ async fn serve(
             Command::Projects(command) => {
                 let live_before = match &command {
                     sovra_core::projects::ProjectCommand::Board { id, .. }
+                    | sovra_core::projects::ProjectCommand::CreateBoard { id, .. }
+                    | sovra_core::projects::ProjectCommand::RenameBoard { id, .. }
+                    | sovra_core::projects::ProjectCommand::DeleteBoard { id, .. }
+                    | sovra_core::projects::ProjectCommand::MoveCardToBoard { id, .. }
                     | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
                     | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
                         projects.project(id).await.and_then(|p| {
@@ -2736,7 +2740,37 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         };
         let recovery = quiet_deadline::recovery(&events, &session_id);
         let waiting = || asking() || recovery.waiting();
-        let harness = match harness.map(|base| base.with_turn_retries(&recovery)).transpose() {
+        // What the person wrote after the shortcut is the message.
+        let described = workflows
+            .as_ref()
+            .and_then(|turn| turn.words().map(str::to_owned));
+        let (skill, prompt) = match if let Some(words) = described {
+            Ok((None, words))
+        } else if private_access {
+            skills::resolve(&skills, &prompt)
+        } else {
+            Ok((None, prompt.clone()))
+        } {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
+                return;
+            }
+        };
+        let deep_research = skill.as_ref().is_some_and(|skill| {
+            sovra_core::is_deep_research_skill(&skill.name)
+                || sovra_core::skill_requests_deep_research(&skill.tools)
+        });
+        let harness = match harness
+            .map(|base| {
+                if deep_research {
+                    base.for_research(&recovery)
+                } else {
+                    base.with_turn_retries(&recovery)
+                }
+            })
+            .transpose()
+        {
             Ok(harness) => harness.map(|base| {
                 // Borrowed group AI turns must never receive owner tools (terminal,
                 // files, connectors, schedules, screens) or personal memory.
@@ -2755,10 +2789,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         let about_a_workflow = workflows
             .as_ref()
             .is_some_and(workflow_builder::WorkflowTurn::about_a_workflow);
-        // What the person wrote after the shortcut is the message.
-        let described = workflows
-            .as_ref()
-            .and_then(|turn| turn.words().map(str::to_owned));
         // What answers a message a workflow was tried for and could not be made of.
         let mut otherwise = None;
         let harness = match (harness, &workflows) {
@@ -2789,7 +2819,10 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                     // `base` has every other tool, and this turn is to have none of them.
                     Err(error) if facts.only_workflows() => {
                         let _ = events
-                            .send(Event::AgentError { session_id, message: error.to_string() })
+                            .send(Event::AgentError {
+                                session_id,
+                                message: error.to_string(),
+                            })
                             .await;
                         return;
                     }
@@ -2797,13 +2830,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 }
             }
             (harness, _) => harness,
-        };
-        let (skill, prompt) = match if let Some(words) = described { Ok((None, words)) } else if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
-                return;
-            }
         };
         let (events, _helper_turn) = plugins::code::CodeTools::watch_helper_turn(
             &runtime,
@@ -2824,10 +2850,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .code
                 .note_instruction(&session_id, plugin_id, &skill.name);
         }
-        let deep_research = skill.as_ref().is_some_and(|skill| {
-            sovra_core::is_deep_research_skill(&skill.name)
-                || sovra_core::skill_requests_deep_research(&skill.tools)
-        });
         // A coding shortcut, or a private chat that asks to build or change
         // something, writes files. Explanations stay on the chat path.
         let coding_enabled = skills
@@ -2951,23 +2973,9 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 prompt,
                 unattended,
             };
-            if let Some(timeout) = timeout {
-                let (relay, relayed) = quiet_deadline::relay();
-                let run = adk.run_deep_research(&turn, &relay);
-                if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
-                    adk.interrupt(&session_id);
-                    let _ = events
-                        .send(Event::AgUi {
-                            session_id,
-                            event: sovra_core::AgUiEvent::RunError {
-                                message: "Deep research stopped making progress. Increase the connection timeout or try a shorter question.".into(),
-                            },
-                        })
-                        .await;
-                }
-            } else {
-                adk.run_deep_research(&turn, &events).await;
-            }
+            // A quiet helper must never discard another helper's completed work.
+            let sleep: sovra_adk::RetrySleep = Arc::new(|delay| Box::pin(tokio::time::sleep(delay)));
+            adk.run_deep_research(&turn, &events, &sleep).await;
             return;
         }
         if coding {

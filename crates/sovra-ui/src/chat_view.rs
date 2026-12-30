@@ -92,6 +92,14 @@ struct ThinkingView {
     scroll: crate::follow_end::EndScroll,
 }
 
+/// How many saved messages an open conversation builds at once.
+///
+/// Moving up to the first loaded row loads the next earlier page. Messages
+/// outside that page are not turned into rows or Markdown. The list uses
+/// `design::list_state`, which measures past the viewport so those rows have
+/// height and can be scrolled.
+const MESSAGE_WINDOW: usize = 16;
+
 /// One virtualized list row: a user message, one segment of a reply, or the
 /// waiting row shown before the first output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,11 +132,18 @@ pub(crate) struct ChatPresentation {
     /// duplicate message ids from older builds.
     markdown: HashMap<usize, MarkdownMessage>,
     rows: Vec<Row>,
+    /// First `state.messages` index included in rows and markdown.
+    loaded_from: usize,
+    /// Id of `messages[loaded_from]` after the last sync, to detect a replaced transcript.
+    loaded_anchor: Option<String>,
+    seen_len: usize,
     /// Reasoning disclosures the reader opened or closed by hand. The choice is
     /// kept as it was made, so it does not flip when the reply finishes.
     pub(crate) thinking_open: HashMap<usize, bool>,
     /// Work logs whose steps the reader opened or folded by hand.
     pub(crate) work_open: HashMap<usize, bool>,
+    /// Source page of each open disclosure by widget and step. None is all sources.
+    pub(crate) research_pages: HashMap<(usize, Option<usize>), usize>,
     /// Choices pressed on a screen's question form: widget, question, choice.
     pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
     /// What the person changed on the plan for a workflow and has not answered
@@ -372,8 +387,12 @@ impl ChatPresentation {
             covered: design::Covered::default(),
             markdown: HashMap::new(),
             rows: Vec::new(),
+            loaded_from: 0,
+            loaded_anchor: None,
+            seen_len: 0,
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
+            research_pages: HashMap::new(),
             screen_answers: HashSet::new(),
             plan_to_show: None,
             plan_edits: HashMap::new(),
@@ -403,6 +422,25 @@ impl ChatPresentation {
         self.remeasure(message, 0);
     }
 
+    /// Research is below the answer, which can occupy multiple list rows.
+    pub(crate) fn set_research_page(
+        &mut self,
+        message: usize,
+        key: (usize, Option<usize>),
+        page: Option<usize>,
+    ) {
+        if let Some(page) = page {
+            self.research_pages.insert(key, page);
+            // Opening a long source list should leave its first link in view.
+            self.list.pause_following_tail();
+        } else {
+            self.research_pages.remove(&key);
+        }
+        if let Some(markdown) = self.markdown.get(&message) {
+            self.remeasure(message, markdown.answer.segments.len().saturating_sub(1));
+        }
+    }
+
     /// A card on a reply changed height. Cards are drawn in its last row.
     pub(crate) fn remeasure_cards(&self, message: usize) {
         if let Some(row) = self.cards_row(message) {
@@ -415,7 +453,6 @@ impl ChatPresentation {
             .iter()
             .rposition(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
     }
-
     fn remeasure(&self, message: usize, segment: usize) {
         if let Some(row) = self.row_index(message, segment) {
             self.list.remeasure_items(row..row + 1);
@@ -430,13 +467,46 @@ impl ChatPresentation {
             self.rows.clear();
             self.thinking_open.clear();
             self.work_open.clear();
+            self.research_pages.clear();
             self.screen_answers.clear();
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();
             self.list.reset(0);
             self.plan_to_show = None;
             self.follow_latest();
+            self.loaded_from = state.messages.len().saturating_sub(MESSAGE_WINDOW);
+            self.loaded_anchor = None;
+            self.seen_len = state.messages.len();
         }
+        let len = state.messages.len();
+        // A replaced transcript (the anchor id moved or disappeared) opens on a
+        // fresh recent page. So does history arriving into a chat that was empty.
+        let replaced = self.loaded_anchor.as_ref().is_some_and(|id| {
+            state
+                .messages
+                .get(self.loaded_from)
+                .is_none_or(|message| message.id != *id)
+        });
+        if replaced || (self.seen_len == 0 && !state.messages.is_empty()) {
+            self.loaded_from = len.saturating_sub(MESSAGE_WINDOW);
+        } else if !self.list.is_following_tail()
+            && self.list.logical_scroll_top().item_ix == 0
+            && self.loaded_from > 0
+        {
+            // One earlier page per sync. A fresh tail page must not also walk
+            // backward in the same pass, or the first paint would keep loading.
+            self.loaded_from = self.loaded_from.saturating_sub(MESSAGE_WINDOW);
+        }
+        if let Some((message, _, _)) = self.plan_to_show {
+            self.loaded_from = self.loaded_from.min(message);
+        }
+        self.markdown.retain(|index, markdown| {
+            *index >= self.loaded_from
+                && state
+                    .messages
+                    .get(*index)
+                    .is_some_and(|message| message.id == markdown.id)
+        });
         if state.is_generating {
             self.turn_started
                 .entry(state.session_id.clone())
@@ -458,7 +528,7 @@ impl ChatPresentation {
         }
         let mut changed = Vec::new();
         let last_message = state.messages.len().saturating_sub(1);
-        for (index, message) in state.messages.iter().enumerate() {
+        for (index, message) in state.messages.iter().enumerate().skip(self.loaded_from) {
             if message.role != MessageRole::Assistant {
                 continue;
             }
@@ -511,14 +581,28 @@ impl ChatPresentation {
             .filter(|(_, draft)| draft.session_id == state.session_id)
             .peekable();
         for (index, message) in state.messages.iter().enumerate() {
+            let in_window = index >= self.loaded_from;
             if message.role == MessageRole::User
                 && let Some(at) = message.occurred_at
             {
-                while let Some((index, _)) =
-                    outbound.next_if(|(_, draft)| draft.created_at.0 < at.0)
+                while let Some((card, _)) = outbound.next_if(|(_, draft)| draft.created_at.0 < at.0)
                 {
-                    rows.push(Row::Outbound { index });
+                    // A review belongs to the next person-message. One above the
+                    // window stays out of this page instead of falling to the bottom.
+                    if in_window {
+                        rows.push(Row::Outbound { index: card });
+                    }
                 }
+            }
+            if !in_window {
+                if message.role == MessageRole::User {
+                    for (slot, (_, view)) in terminal.iter().enumerate() {
+                        if view.after_message.as_deref() == Some(message.id.as_str()) {
+                            placed[slot] = true;
+                        }
+                    }
+                }
+                continue;
             }
             let segments = match message.role {
                 MessageRole::User => 1,
@@ -563,16 +647,10 @@ impl ChatPresentation {
             rows.push(Row::Questions);
         }
         if rows != self.rows {
-            let kept = self
-                .rows
-                .iter()
-                .zip(&rows)
-                .take_while(|(old, new)| old == new)
-                .count();
-            self.list.splice(kept..self.rows.len(), rows.len() - kept);
-            // The previous last row may lose its live line or actions.
-            self.list
-                .remeasure_items(kept.saturating_sub(1)..rows.len());
+            // Prepending older rows splices at the start so GPUI shifts the
+            // scroll anchor and the reader stays on the same line. Tail growth
+            // still replaces only the suffix. Do not follow the tail here.
+            apply_row_splice(&self.list, &self.rows, &rows);
             self.rows = rows;
         }
         // Approval, receipt and streamed terminal output change a row's height
@@ -591,7 +669,7 @@ impl ChatPresentation {
         }
         // A plan for a workflow says whether the helper is at work on it.
         if status_changed {
-            for (index, message) in state.messages.iter().enumerate() {
+            for (index, message) in state.messages.iter().enumerate().skip(self.loaded_from) {
                 if message
                     .widgets
                     .iter()
@@ -601,6 +679,11 @@ impl ChatPresentation {
                 }
             }
         }
+        self.seen_len = state.messages.len();
+        self.loaded_anchor = state
+            .messages
+            .get(self.loaded_from)
+            .map(|message| message.id.clone());
     }
 
     /// Terminal cards grow as output streams in and when expanded.
@@ -704,6 +787,51 @@ impl ChatPresentation {
     #[cfg(test)]
     fn segment_count(&self, message: usize) -> usize {
         self.markdown[&message].answer.segments.len()
+    }
+}
+
+/// Where a prefix of `old` sits inside `new`: `(start in new, matched length)`.
+fn align_loaded_rows(old: &[Row], new: &[Row]) -> (usize, usize) {
+    if old.is_empty() {
+        return (0, 0);
+    }
+    let mut best_start = 0;
+    let mut best_len = 0;
+    for start in 0..=new.len() {
+        let max = old.len().min(new.len().saturating_sub(start));
+        if max <= best_len {
+            break;
+        }
+        let mut len = 0;
+        while len < max && old[len] == new[start + len] {
+            len += 1;
+        }
+        if len > best_len {
+            best_len = len;
+            best_start = start;
+        }
+    }
+    (best_start, best_len)
+}
+
+/// Splice the list so a shared run of rows keeps its scroll anchor.
+fn apply_row_splice(list: &ListState, old: &[Row], new: &[Row]) {
+    let (start, matched) = align_loaded_rows(old, new);
+    if matched == 0 {
+        list.splice(0..old.len(), new.len());
+        list.remeasure_items(0..new.len());
+        return;
+    }
+    if start > 0 {
+        list.splice(0..0, start);
+    }
+    let old_tail = &old[matched..];
+    let new_tail = &new[start + matched..];
+    if old_tail != new_tail {
+        let at = start + matched;
+        list.splice(at..at + old_tail.len(), new_tail.len());
+        // The previous last stable row may lose its live line or actions.
+        list.remeasure_items(at.saturating_sub(1)..new.len());
     }
 }
 
@@ -1800,11 +1928,11 @@ fn render_assistant_segment(
                 .map(|(widget_index, widget)| {
                     render_agui_widget(
                         widget,
-                        index * 10 + widget_index,
+                        index,
+                        widget_index,
                         &state.artifacts,
                         &media_ctx,
-                        &chat.pi,
-                        &chat.maps,
+                        chat,
                         cx,
                     )
                 }),
@@ -1965,11 +2093,11 @@ fn render_assistant_segment(
                         .flatten();
                     render_agui_widget(
                         stopped.as_ref().unwrap_or(widget),
-                        index * 10 + widget_index,
+                        index,
+                        widget_index,
                         &state.artifacts,
                         &media_ctx,
-                        &chat.pi,
-                        &chat.maps,
+                        chat,
                         cx,
                     )
                     .into_any_element()
@@ -2281,7 +2409,7 @@ fn render_model_pill(
 mod tests {
     use super::*;
     use gpui_kit::component::{Root, Theme, ThemeMode};
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{ScrollDelta, TestAppContext, point, px, size};
     use sovra_core::Event;
     use sovra_core::models::{UiLanguage, chrome};
@@ -3360,6 +3488,154 @@ mod tests {
                 cx.read_from_clipboard().unwrap().text().unwrap(),
                 shell.read(cx).state.messages[1].text
             );
+        })
+        .unwrap();
+    }
+
+    fn message_indexes(rows: &[Row]) -> Vec<usize> {
+        rows.iter()
+            .filter_map(|row| match row {
+                Row::Message { message, .. } => Some(*message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn frame_text(window: &Window) -> String {
+        let mut text = window.debug_a11y_tree_json().unwrap_or_default();
+        for element in window.elements() {
+            for part in [
+                element.label(),
+                element.value(),
+                element.description(),
+                element.placeholder(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                text.push('\n');
+                text.push_str(part);
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn align_loaded_rows_finds_prepended_and_appended_runs() {
+        let msg = |message| Row::Message {
+            message,
+            segment: 0,
+        };
+        assert_eq!(align_loaded_rows(&[], &[msg(0)]), (0, 0));
+        assert_eq!(
+            align_loaded_rows(&[msg(2), msg(3)], &[msg(0), msg(1), msg(2), msg(3)]),
+            (2, 2)
+        );
+        assert_eq!(
+            align_loaded_rows(&[msg(0), msg(1)], &[msg(0), msg(1), msg(2)]),
+            (0, 2)
+        );
+        assert_eq!(
+            align_loaded_rows(
+                &[msg(2), msg(3), Row::Waiting],
+                &[msg(0), msg(1), msg(2), msg(3), msg(4)]
+            ),
+            (2, 2)
+        );
+        assert_eq!(
+            align_loaded_rows(&[msg(10), msg(11)], &[msg(0), msg(1)]),
+            (0, 0)
+        );
+    }
+
+    #[gpui_kit::test]
+    fn restored_conversation_loads_earlier_messages_in_windows(cx: &mut TestAppContext) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(900.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        let mut thread = sovra_core::ChatThread::new(session, sovra_core::Timestamp(1));
+        for i in 0..40 {
+            // A few hundred characters so one page overflows a 700px pane, without
+            // blank lines that would split a reply into several rows.
+            let text = format!("alpha-{i} {}", "word ".repeat(80));
+            thread.messages.push(if i % 2 == 0 {
+                ChatMessage::user(format!("u{i}"), text, "")
+            } else {
+                ChatMessage::assistant(format!("a{i}"), text, "", Vec::new())
+            });
+        }
+        let mut other = sovra_core::ChatThread::new("other-chat", sovra_core::Timestamp(2));
+        other
+            .messages
+            .push(ChatMessage::user("other", "beta-only", ""));
+        events
+            .send_blocking(Event::ChatHistoryLoaded {
+                threads: vec![thread, other],
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let view = shell.read(cx);
+            assert_eq!(view.state.messages.len(), 40);
+            assert_eq!(view.chat.loaded_from, 40 - 16);
+            let indexes = message_indexes(&view.chat.rows);
+            assert!(indexes.contains(&24) && indexes.contains(&39));
+            assert!(!indexes.contains(&0) && !indexes.contains(&23));
+            assert!(view.chat.markdown.contains_key(&39));
+            assert!(view.chat.markdown.contains_key(&25));
+            assert!(!view.chat.markdown.contains_key(&1));
+            assert!(!frame_text(window).contains("beta-only"));
+        })
+        .unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            for _ in 0..30 {
+                if shell.read(cx).chat.loaded_from == 0 {
+                    break;
+                }
+                window.scroll(
+                    "chat-scroll-area",
+                    ScrollDelta::Pixels(point(px(0.), px(4_000.))),
+                    cx,
+                );
+                window.render_frame(cx);
+            }
+            let view = shell.read(cx);
+            let top = view.chat.list.logical_scroll_top();
+            assert_eq!(
+                view.chat.loaded_from,
+                0,
+                "scrolling up reaches the first message (scroll item {} offset {:?}, following {})",
+                top.item_ix,
+                top.offset_in_item,
+                view.chat.list.is_following_tail()
+            );
+            let indexes = message_indexes(&view.chat.rows);
+            assert!(
+                indexes.windows(2).all(|pair| pair[0] <= pair[1]),
+                "message order broke: {indexes:?}"
+            );
+            let mut once = indexes.clone();
+            once.dedup();
+            assert_eq!(once, (0..40).collect::<Vec<_>>(), "{indexes:?}");
+            assert!(indexes.contains(&0) && indexes.contains(&39));
+            assert!(!frame_text(window).contains("beta-only"));
+            shell.update(cx, |shell, cx| {
+                shell.send_prompt_text("alpha-tail", window, cx);
+            });
+            window.render_frame(cx);
+            let view = shell.read(cx);
+            assert_eq!(view.chat.loaded_from, 0);
+            assert!(message_indexes(&view.chat.rows).contains(&0));
         })
         .unwrap();
     }

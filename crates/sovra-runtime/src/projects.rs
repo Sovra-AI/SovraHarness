@@ -1147,12 +1147,84 @@ impl ProjectsRuntime {
             }
             ProjectCommand::Board {
                 id,
+                board_id,
                 revision,
                 action,
             } => {
                 shared
                     .run(Some(&id), |book| {
-                        Ok(vec![book.change_board(&id, revision, action, now)?])
+                        Ok(vec![book.change_board_in(
+                            &id,
+                            board_id.as_deref(),
+                            revision,
+                            action,
+                            now,
+                        )?])
+                    })
+                    .await;
+            }
+            ProjectCommand::CreateBoard {
+                id,
+                board_id,
+                name,
+                color_index,
+            } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.create_board(
+                            &id,
+                            &board_id,
+                            &name,
+                            color_index,
+                            now,
+                        )?])
+                    })
+                    .await;
+            }
+            ProjectCommand::RenameBoard {
+                id,
+                board_id,
+                name,
+                color_index,
+            } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.rename_board(
+                            &id,
+                            &board_id,
+                            &name,
+                            color_index,
+                            now,
+                        )?])
+                    })
+                    .await;
+            }
+            ProjectCommand::DeleteBoard { id, board_id } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.delete_board(&id, &board_id, now)?])
+                    })
+                    .await;
+            }
+            ProjectCommand::MoveCardToBoard {
+                id,
+                from_board,
+                revision,
+                card_id,
+                to_board,
+                column,
+            } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.move_card_to_board(
+                            &id,
+                            &from_board,
+                            revision,
+                            card_id,
+                            &to_board,
+                            column,
+                            now,
+                        )?])
                     })
                     .await;
             }

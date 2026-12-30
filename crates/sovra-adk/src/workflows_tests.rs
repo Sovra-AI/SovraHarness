@@ -1487,7 +1487,12 @@ impl sovra_core::projects::ChatProject for Elsewhere {
     async fn artifact(&self, _: &str, _: usize) -> Result<Value, String> {
         panic!("saved work was read")
     }
-    async fn change(&self, _: u64, _: sovra_core::projects::BoardAction) -> Result<Value, String> {
+    async fn change(
+        &self,
+        _: u64,
+        _: Option<&str>,
+        _: sovra_core::projects::BoardAction,
+    ) -> Result<Value, String> {
         panic!("the board was changed")
     }
 }

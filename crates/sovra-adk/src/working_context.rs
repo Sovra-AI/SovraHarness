@@ -478,6 +478,7 @@ mod tests {
         async fn change(
             &self,
             _: u64,
+            _: Option<&str>,
             _: sovra_core::projects::BoardAction,
         ) -> Result<serde_json::Value, String> {
             Err("unused".into())
