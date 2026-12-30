@@ -128,7 +128,7 @@ owner-only `vault.json`; `sovra-runtime::vault` owns startup unlock,
 `SwitchableMemoryStore`, atomic store migration without restart, idle
 auto-lock, and `WorkspaceAccessGate` (which pauses paired-phone remote control
 while locked or signed out, and
-[workflow runs](workflow-internals.md#while-sovra-is-locked) while locked).
+[workflow runs](workflow-internals.md#while-sovra-is-locked-or-nobody-is-signed-in)).
 
 Conversation evidence, interpreted facts, temporal corrections, and withdrawal
 are described in [Memory capture and recall](memory-capture-and-recall.md).

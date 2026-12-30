@@ -468,7 +468,7 @@ impl Sovra {
             },
             WorkflowTalk::in_own_chats(chats.lines()),
             crate::workflows::LiveActions::fixed(builtin_actions()),
-            WorkflowDoor::new(None),
+            WorkflowDoor::open(),
             sender,
             &handle,
         );

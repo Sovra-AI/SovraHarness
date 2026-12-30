@@ -4554,10 +4554,15 @@ or a workflow's runs that a screen asked to be shown while Sovra was starting
 up are remembered and shown then too. A change is not remembered: the person
 presses again.
 
-### While Sovra is locked
+### While Sovra is locked or nobody is signed in
 
-`workflow_door.rs` is the door to workflow runs. It is shut while Sovra is locked and while
-turning encryption on or off moves the saved data. `WorkspaceAccessGate` moves it.
+`workflow_door.rs` is the door to workflow runs. It is shut while Sovra is locked, while
+turning encryption on or off moves the saved data, and while this computer has accounts and
+nobody is signed in to one. `WorkspaceAccessGate` moves it, by the same rule as for phones.
+
+- **It is shut at first**, until the saved sign-in has been read. So nothing goes on for a
+  moment in a Sovra that was closed after signing out. Unlocking begins there again.
+- **A guest may use workflows.** So may everybody on a computer without an account.
 
 - **The service holds an `Inside` for as long as it has anything open.** Going in and
   looking at the door is one step. Whoever moves the data shuts the door and waits until
@@ -4570,10 +4575,11 @@ turning encryption on or off moves the saved data. `WorkspaceAccessGate` moves i
   back, open questions told, and a set time that has passed is one that was missed. Between
   the two it keeps which run and which list a screen shows, and no more.
 - **Whoever asks meanwhile is told why**: "Sovra is locked, so workflows wait. Unlock Sovra,
-  then try again." or "Sovra is turning local encryption on or off, so workflows wait. Try
-  again in a moment." (`WhyWaiting::words`).
+  then try again.", "Nobody is signed in to Sovra, so workflows wait. Sign in, then try
+  again." or "Sovra is turning local encryption on or off, so workflows wait. Try again in a
+  moment." (`WhyWaiting::words`). It is not done later either.
 - **The desk is not behind the door.** It reads and saves through memory, which refuses
-  everything while Sovra is locked. Signing out does not shut the door.
+  everything while Sovra is locked.
 
 ### The commands
 
@@ -5172,8 +5178,8 @@ off.
 - **Locking and encryption** (`tests/workflow_runs/locked.rs`): Sovra is started with the
   app's own `memory.rs`. A workflow runs after encryption was turned on, after a restart and
   an unlocking, and after it was turned off, and earlier runs are there each time. After a
-  failed attempt what is saved can be used without a restart. While Sovra is locked nothing
-  is carried out or answered. What the disk holds when a step is carried out is shown by
+  failed attempt what is saved can be used without a restart. While Sovra is locked or nobody
+  is signed in nothing is carried out or answered, also from the start. What the disk holds when a step is carried out is shown by
   opening a copy of it.
 - **A question in a chat** (`tests/workflow_runs/in_a_chat.rs`): the question and its
   answer stand in the chat the run was started from, and a try writes in no chat.

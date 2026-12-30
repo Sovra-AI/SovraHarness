@@ -129,6 +129,11 @@ impl WorkflowStoreTaker {
         taker
     }
 
+    /// There is none, and none will come until the database is opened again.
+    pub(crate) fn has_none(&self) -> bool {
+        matches!(*self.0.given.borrow(), Given::None)
+    }
+
     /// The store, or `None` when there is none to wait for.
     pub(crate) async fn take(&self) -> Option<Arc<dyn WorkflowStore>> {
         let mut given = self.0.given.subscribe();

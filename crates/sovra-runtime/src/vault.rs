@@ -145,6 +145,7 @@ impl WorkspaceAccessGate {
             .auth_signed_out
             .store(signed_out, Ordering::SeqCst);
         self.refresh();
+        self.workflows.set_signed_out(signed_out);
     }
 
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {

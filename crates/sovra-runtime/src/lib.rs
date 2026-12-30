@@ -734,7 +734,7 @@ async fn serve(
         .map_or_else(sovra_core::SharedVaultCipher::plaintext, |cfg| {
             cfg.cipher.clone()
         });
-    // Workflows run only while Sovra is unlocked.
+    // Workflows run only while Sovra is unlocked and somebody may use it.
     let workflow_door = workflow_door::WorkflowDoor::new(
         workflow_services
             .as_ref()

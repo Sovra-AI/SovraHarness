@@ -389,9 +389,9 @@ When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
 disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
 their runs are in it, and an entry of a run is in that file before the run acts
-on it. While Sovra is locked no run starts, goes on or is answered: the service
-that runs workflows ends, lets go of the store and starts again after the next
-unlock (`WorkflowDoor`). Signing out alone does not stop workflow runs. In
+on it. While Sovra is locked or nobody is signed in, no run starts, goes on or is answered: the service
+that runs workflows ends, lets go of the store and starts again once somebody
+may use Sovra again (`WorkflowDoor`). In
 0.76.0 the store that runs kept made turning encryption on fail for every
 profile. A failed attempt opens memory unencrypted again. The new key is thrown
 away only once that has worked. Covered too are

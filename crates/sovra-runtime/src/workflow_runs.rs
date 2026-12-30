@@ -6,10 +6,10 @@
 //!   after that. Nothing here holds the app up while that happens, and a
 //!   command that arrives first is told "Sovra is still starting up. Try again
 //!   in a moment."
-//! - **It waits outside while the door is shut.** While Sovra is locked, and
-//!   while the saved data is being moved, there is no service and no driver:
-//!   nothing starts, goes on, comes due, is answered or is read, and whoever
-//!   asks is told why in a sentence. When the door shuts,
+//! - **It waits outside while the door is shut.** While Sovra is locked, while
+//!   nobody is signed in, and while the saved data is being moved, there is no
+//!   service and no driver: nothing starts, goes on, comes due, is answered or
+//!   is read, and whoever asks is told why in a sentence. When the door shuts,
 //!   a step that is going has a moment to end and be written down, and is cut
 //!   off after it, as when Sovra closes. When the door opens, the service
 //!   starts again as Sovra does: runs go on from what they wrote down, and a
@@ -60,8 +60,9 @@ use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     LatestRun, MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, MadeFrom, NotRunRow,
     QuestionRow, RunRefusal, RunRow, RunWatch, RunsStanding, STARTING_UP, SetTimeRow, StartAnswer,
-    StopWhat, TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
-    WorkflowRuns as ListedRuns, may_try_now, next_starts, press_is_sound, room_for_a_try,
+    StopWhat, TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WhyWaiting, WorkflowCommand,
+    WorkflowEvent, WorkflowRuns as ListedRuns, may_try_now, next_starts, press_is_sound,
+    room_for_a_try,
 };
 use sovra_core::workflows::{
     ActedFrom, ActionRunner, Definition, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome, RunCursor,
@@ -324,6 +325,8 @@ struct AtTheDoor {
     turned_off: BTreeMap<WorkflowId, TurnedOff>,
     /// Tries whose end the desk has not been told of.
     untold: BTreeMap<RunId, WorkflowId>,
+    /// What was asked after the door had shut. It is not done.
+    too_late: Option<Message>,
 }
 
 /// Has the service there while the door is open, and speaks for it while it
@@ -356,6 +359,9 @@ impl Keeper {
     /// Waits until the door is open, and answers whoever asks meanwhile.
     /// `None` when Sovra closes.
     async fn go_in(&self, inbox: &Receiver<Message>, waiting: &mut AtTheDoor) -> Option<Inside> {
+        if let Some(message) = waiting.too_late.take() {
+            self.turn_away(message, waiting).await;
+        }
         let mut desk_open = true;
         loop {
             tokio::select! {
@@ -378,12 +384,16 @@ impl Keeper {
 
     /// Why nothing can be done now, in the words a person is told.
     fn why(&self) -> &'static str {
-        match (&self.services, self.door.why_shut()) {
-            (None, _) => NOT_SET_UP,
-            (Some(_), Some(why)) => why.words(),
-            // It has opened since.
-            (Some(_), None) => STARTING_UP,
+        let Some(services) = &self.services else {
+            return NOT_SET_UP;
+        };
+        // None: it has opened since.
+        let why = self.door.why_shut().unwrap_or(WhyWaiting::StartingUp);
+        // Without the database nobody will find out who is signed in.
+        if why == WhyWaiting::StartingUp && services.store.has_none() {
+            return NO_STORE;
         }
+        why.words()
     }
 
     async fn turn_away(&self, message: Message, waiting: &mut AtTheDoor) {
@@ -397,7 +407,11 @@ impl Keeper {
                 }
                 let _ = self.events.send(Event::Workflow(refusal)).await;
             }
-            Message::Read(read) => read.refuse(RunsNotRead::Unavailable(why)),
+            Message::Read(read) => read.refuse(if why == STARTING_UP {
+                RunsNotRead::Starting
+            } else {
+                RunsNotRead::Unavailable(why)
+            }),
             Message::Follow { runs } => {
                 waiting.followed.add(runs);
             }
@@ -911,10 +925,17 @@ impl Service {
         let mut tell_at: Option<tokio::time::Instant> = None;
         let mut look_over: Option<tokio::time::Instant> = None;
         let mut desk_open = true;
+        let mut too_late = None;
         let shut = loop {
             tokio::select! {
                 () = door.shut() => break true,
                 message = inbox.recv() => match message {
+                    // It was asked after the door had shut, and only looked
+                    // at first.
+                    Ok(message) if door.why_shut().is_some() => {
+                        too_late = Some(message);
+                        break true;
+                    }
                     Ok(Message::Command { command, reply }) => {
                         // Turning a workflow off comes in by another way. What
                         // was turned off before this was pressed is taken up
@@ -1007,6 +1028,7 @@ impl Service {
             followed: self.followed.untold(),
             turned_off: std::mem::take(&mut self.turned_off_early),
             untold: std::mem::take(&mut self.untold),
+            too_late,
         })
     }
 

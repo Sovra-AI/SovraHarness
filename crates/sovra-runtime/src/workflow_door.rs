@@ -1,10 +1,11 @@
 //! Whether workflows may run just now, and who is still busy with them.
 //!
-//! Sovra can be locked, and turning local encryption on or off moves the saved
-//! data from one form to another. While either is so, no run starts, goes on
-//! or is answered. The service that runs workflows asks here before it opens
-//! anything, holds an [`Inside`] for as long as it has something open, and lets
-//! go of everything it had when the door shuts.
+//! Sovra can be locked, everybody can be signed out of it, and turning local
+//! encryption on or off moves the saved data from one form to another. While
+//! any of that is so, no run starts, goes on or is answered. The service that
+//! runs workflows asks here before it opens anything, holds an [`Inside`] for
+//! as long as it has something open, and lets go of everything it had when the
+//! door shuts.
 //!
 //! **Going in is one step with the look at the door.** Whoever moves the saved
 //! data first shuts the door and then waits until nobody is inside
@@ -20,10 +21,15 @@ use tokio::sync::watch;
 
 use crate::workflow_store::WorkflowStorePlace;
 
-/// The two things that shut the door, and how many are inside.
+/// What is known of the three things that shut the door, and how many are
+/// inside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct State {
     locked: bool,
+    /// Whether everybody is signed out. `None` until the saved sign-in has
+    /// been read: a run must not go on for a moment before Sovra finds out
+    /// that nobody is signed in.
+    signed_out: Option<bool>,
     /// The saved data is being moved, or is about to be.
     moving: bool,
     inside: usize,
@@ -36,7 +42,11 @@ impl State {
         } else if self.moving {
             Some(WhyWaiting::MovingData)
         } else {
-            None
+            match self.signed_out {
+                Some(true) => Some(WhyWaiting::SignedOut),
+                Some(false) => None,
+                None => Some(WhyWaiting::StartingUp),
+            }
         }
     }
 }
@@ -67,11 +77,12 @@ impl Drop for Inside {
 }
 
 impl WorkflowDoor {
-    /// A door that is open until one of the two shuts it.
+    /// A door that opens once it is known that somebody may use Sovra.
     pub(crate) fn new(place: Option<WorkflowStorePlace>) -> Self {
         Self {
             state: Arc::new(watch::Sender::new(State {
                 locked: false,
+                signed_out: None,
                 moving: false,
                 inside: 0,
             })),
@@ -79,9 +90,29 @@ impl WorkflowDoor {
         }
     }
 
+    /// A door that is open, for a test of a part behind it.
+    #[cfg(test)]
+    pub(crate) fn open() -> Self {
+        let door = Self::new(None);
+        door.set_signed_out(false);
+        door
+    }
+
     pub(crate) fn set_locked(&self, locked: bool) {
+        self.state.send_if_modified(|state| {
+            let was = std::mem::replace(&mut state.locked, locked);
+            // Who is signed in is read again after unlocking, from what was
+            // saved. Until then it is not known.
+            if locked && !was {
+                state.signed_out = None;
+            }
+            was != locked
+        });
+    }
+
+    pub(crate) fn set_signed_out(&self, signed_out: bool) {
         self.state
-            .send_if_modified(|state| std::mem::replace(&mut state.locked, locked) != locked);
+            .send_if_modified(|state| state.signed_out.replace(signed_out) != Some(signed_out));
     }
 
     /// Why no workflow can go on now. `None` while one can.
@@ -177,9 +208,25 @@ mod tests {
 
     const LONG: Duration = Duration::from_secs(30);
 
+    #[test]
+    fn a_lock_is_said_before_a_sign_out_and_who_is_signed_in_is_read_again_after_it() {
+        let door = WorkflowDoor::new(None);
+        assert_eq!(door.why_shut(), Some(WhyWaiting::StartingUp));
+        door.set_signed_out(false);
+        assert_eq!(door.why_shut(), None);
+        door.set_signed_out(true);
+        assert_eq!(door.why_shut(), Some(WhyWaiting::SignedOut));
+        door.set_locked(true);
+        assert_eq!(door.why_shut(), Some(WhyWaiting::Locked));
+        door.set_locked(false);
+        assert_eq!(door.why_shut(), Some(WhyWaiting::StartingUp));
+        door.set_signed_out(false);
+        assert_eq!(door.why_shut(), None);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn nobody_goes_in_while_the_data_is_moved_and_moving_waits_for_whoever_is_inside() {
-        let door = WorkflowDoor::new(None);
+        let door = WorkflowDoor::open();
         let inside = door.try_enter().unwrap();
         let mut tasks = JoinSet::new();
         tasks.spawn({
@@ -203,13 +250,11 @@ mod tests {
         // A lock is said before anything else, and shuts it again.
         door.set_locked(true);
         assert_eq!(door.why_shut(), Some(WhyWaiting::Locked));
-        door.set_locked(false);
-        assert_eq!(door.why_shut(), None);
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_lock_does_not_wait_for_ever_for_somebody_inside() {
-        let door = WorkflowDoor::new(None);
+        let door = WorkflowDoor::open();
         let _inside = door.try_enter().unwrap();
         assert!(!door.clear(LONG).await);
     }

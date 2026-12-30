@@ -1,5 +1,6 @@
-//! Workflows and local encryption: that it can be turned on and off with them,
-//! what waits while Sovra is locked, and what goes on afterwards.
+//! Workflows and who may use Sovra: that local encryption can be turned on and
+//! off with them, what waits while Sovra is locked or nobody is signed in, and
+//! what goes on afterwards.
 //!
 //! Sovra is started with the app's own ways to open its database
 //! (`src/memory.rs`), so that is what is tested here.
@@ -10,7 +11,7 @@ use std::sync::atomic::AtomicI64;
 use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::auth::{AuthCommand, AuthEvent};
 use sovra_core::vault::{AutoLockDuration, UnlockMode, VaultCommand, VaultEvent};
-use sovra_core::workflow_runs::WhyWaiting;
+use sovra_core::workflow_runs::{STARTING_UP, WhyWaiting};
 use sovra_core::workflows::{NextStart, StartTime, When};
 use sovra_core::{LocalZone, SharedVaultCipher};
 use sovra_providers::vault::VaultManager;
@@ -20,6 +21,8 @@ use sovra_runtime::workflows::WorkflowClock;
 use super::*;
 
 const PASSPHRASE: &str = "a long enough passphrase";
+const EMAIL: &str = "somebody@example.com";
+const PASSWORD: &str = "a password of theirs";
 
 /// What this Sovra runs workflows with.
 enum Hands {
@@ -258,6 +261,55 @@ impl Sovra {
         })
     }
 
+    fn auth(&self, command: AuthCommand) {
+        self.client.send(Command::Auth(command)).unwrap();
+    }
+
+    fn until_signed_in(&mut self) {
+        self.until("somebody to be signed in", |event, _| match event {
+            Event::Auth(AuthEvent::SignedIn { .. }) => Some(()),
+            Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+
+    fn makes_an_account(&mut self) {
+        self.auth(AuthCommand::CreateAccount {
+            email: EMAIL.into(),
+            password: PASSWORD.into(),
+            full_name: "Somebody".into(),
+        });
+        self.until_signed_in();
+    }
+
+    fn sign_in(&mut self) {
+        self.auth(AuthCommand::SignIn {
+            email: EMAIL.into(),
+            password: PASSWORD.into(),
+        });
+        self.until_signed_in();
+    }
+
+    fn sign_out(&mut self) {
+        self.auth(AuthCommand::SignOut);
+        self.until("them to be signed out", |event, _| {
+            matches!(event, Event::Auth(AuthEvent::SignedOut)).then_some(())
+        });
+        // As the window does: nothing it knew is kept.
+        self.runs = RunsState::default();
+    }
+
+    /// Who is signed in has been read, and it is nobody.
+    fn is_told_that_nobody_is_signed_in(&mut self) {
+        loop {
+            let why = self.refusal(WorkflowCommand::ListQuestions);
+            if why == WhyWaiting::SignedOut.words() {
+                return;
+            }
+            assert_eq!(why, STARTING_UP);
+        }
+    }
+
     /// Everything a person can ask of a run is refused with `why`, and nothing
     /// of any run is said.
     fn refuses_everything(&mut self, why: &str, view: &WorkflowView, asked: Option<&QuestionRow>) {
@@ -319,17 +371,7 @@ fn encryption_is_turned_on_in_a_sovra_nobody_made_a_workflow_in() {
 fn encryption_is_turned_on_while_the_first_account_is_made() {
     let computer = Computer::new("encrypt-account");
     let mut sovra = computer.scripted();
-    let create = AuthCommand::CreateAccount {
-        email: "somebody@example.com".into(),
-        password: "a password of theirs".into(),
-        full_name: "Somebody".into(),
-    };
-    sovra.client.send(Command::Auth(create)).unwrap();
-    sovra.until("somebody to be signed in", |event, _| match event {
-        Event::Auth(AuthEvent::SignedIn { .. }) => Some(()),
-        Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
-        _ => None,
-    });
+    sovra.makes_an_account();
     sovra.encrypt();
     sovra.close();
 
@@ -523,8 +565,119 @@ fn a_sovra_that_starts_locked_runs_workflows_once_it_is_unlocked() {
     sovra.close();
 }
 
+/// Signing out stops workflows as a lock does, with local encryption and
+/// without.
+#[test]
+fn everything_waits_while_nobody_is_signed_in_and_a_run_goes_on_after_every_sign_in() {
+    for encrypted in [false, true] {
+        let computer = Computer::new(&format!("signed-out-{encrypted}"));
+        let mut sovra = computer.scripted();
+        let on = sovra.build();
+        // Nobody has an account yet, so nobody is signed out.
+        let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+            panic!("the run starts");
+        };
+        let mut asked = sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+        sovra.makes_an_account();
+        assert!(sovra.question(&run).is_some());
+        if encrypted {
+            sovra.encrypt();
+        }
+
+        for _ in 0..2 {
+            sovra.sign_out();
+            sovra.refuses_everything(WhyWaiting::SignedOut.words(), &on, Some(&asked));
+            assert_eq!(computer.world.done("note.save"), 0);
+            sovra.sign_in();
+            asked = sovra.until("the run to ask again", |_, sovra| sovra.question(&run));
+        }
+        if encrypted {
+            // A lock is what is said of the two, and unlocking alone does not
+            // sign anybody in.
+            sovra.sign_out();
+            sovra.lock();
+            sovra.refuses_everything(WhyWaiting::Locked.words(), &on, Some(&asked));
+            sovra.unlock();
+            sovra.is_told_that_nobody_is_signed_in();
+            sovra.sign_in();
+            sovra.until("the run to ask again", |_, sovra| sovra.question(&run));
+        }
+        all_done(&sovra.see_through(&run));
+        assert_eq!(computer.world.calls("note.save"), 1);
+        // Nothing that was pressed meanwhile is done afterwards.
+        assert_eq!(sovra.every_run(&on, 2).len(), 2);
+        sovra.close();
+    }
+}
+
+/// Nothing goes on for even a moment before Sovra has found out that nobody
+/// is signed in.
+#[test]
+fn a_sovra_that_starts_signed_out_runs_nothing_before_somebody_signs_in() {
+    let computer = Computer::new("starts-signed-out");
+    let mut sovra = computer.open(Hands::Stuck, None);
+    let on = sovra.build();
+    sovra.makes_an_account();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    clock_runs_on(&mut sovra);
+    // It is in the middle of a step, which a new start looks into at once.
+    sovra.sign_out();
+    sovra.close();
+    assert_eq!(computer.world.calls("chat.say"), 0);
+
+    let mut sovra = computer.scripted();
+    sovra.is_told_that_nobody_is_signed_in();
+    clock_runs_on(&mut sovra);
+    assert_eq!(computer.world.calls("chat.say"), 0);
+    sovra.sign_in();
+    all_done(&sovra.see_through(&run));
+    assert_eq!(computer.world.calls("note.save"), 1);
+    sovra.close();
+}
+
+/// Somebody who only visits, without an account, may use workflows too.
+#[test]
+fn a_guest_runs_workflows() {
+    let computer = Computer::new("guest");
+    let mut sovra = computer.scripted();
+    let on = sovra.build();
+    sovra.makes_an_account();
+    sovra.sign_out();
+    sovra.auth(AuthCommand::ContinueAsGuest);
+    sovra.until_signed_in();
+    sovra.runs_to_its_end(&on, "press-1");
+    sovra.close();
+}
+
 #[test]
 fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlocked() {
+    a_set_time_passes(
+        "time-passes-locked",
+        Sovra::lock,
+        Sovra::unlock,
+        WhyWaiting::Locked,
+    );
+}
+
+#[test]
+fn a_set_time_that_passes_while_nobody_is_signed_in_is_made_up_for_once_somebody_is() {
+    a_set_time_passes(
+        "time-passes-signed-out",
+        Sovra::sign_out,
+        Sovra::sign_in,
+        WhyWaiting::SignedOut,
+    );
+}
+
+/// The time of a workflow comes three times between `shut` and `open`.
+fn a_set_time_passes(
+    name: &str,
+    shut: impl Fn(&mut Sovra),
+    open: impl Fn(&mut Sovra),
+    why: WhyWaiting,
+) {
     const DAY: i64 = 86_400_000;
     let on_by = Arc::new(AtomicI64::new(0));
     let now = {
@@ -537,7 +690,7 @@ fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlock
         on_by.fetch_add(to - now().0, Ordering::SeqCst);
     };
 
-    let computer = Computer::new("time-passes-locked");
+    let computer = Computer::new(name);
     let mut sovra = computer.open(Hands::Scripted, Some(clock));
     let made = sovra.make(
         "Every morning",
@@ -577,20 +730,17 @@ fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlock
         })
     };
     let first = next(&mut sovra, 0);
+    sovra.makes_an_account();
     sovra.encrypt();
 
-    // Its time comes three times, and nobody unlocks Sovra.
-    sovra.lock();
+    shut(&mut sovra);
     set(first + 2 * DAY + DAY / 4);
-    assert_eq!(
-        sovra.refusal(WorkflowCommand::ListQuestions),
-        WhyWaiting::Locked.words()
-    );
+    assert_eq!(sovra.refusal(WorkflowCommand::ListQuestions), why.words());
     clock_runs_on(&mut sovra);
     assert_eq!(computer.world.done("chat.say"), 0);
 
     // One run makes up for them, as after a computer that slept.
-    sovra.unlock();
+    open(&mut sovra);
     assert_eq!(next(&mut sovra, first), first + 3 * DAY);
     let give_up = Instant::now() + EVENT_WAIT;
     while computer.world.done("chat.say") == 0 {

@@ -325,8 +325,8 @@ on, Sovra asks whether to run it now as well.
   change.
 - **Sovra has to be running.** You can close the window: Sovra goes on while a workflow
   has a time to come. If you quit Sovra, nothing starts until you open it again.
-- **If Sovra was closed or locked, or the computer was asleep**, the workflow runs once when
-  Sovra is back, about a minute later, however many times were missed.
+- **If Sovra was closed or locked, you were signed out, or the computer was asleep**, the
+  workflow runs once when Sovra is back, about a minute later, however many times were missed.
 
 ### When you change one that is switched on
 
@@ -438,15 +438,15 @@ a message from WhatsApp or Telegram, or a page that contains the shortcut.
 that until you press **Let workflows run again**. The page says who stopped them and
 where. Runs that were stopped stay stopped.
 
-## When Sovra is locked
+## When Sovra is locked or you sign out
 
-If you lock Sovra, every run waits. None starts, goes on or takes an answer. A step that is
-going gets about two seconds to finish.
+If you lock Sovra or sign out, every run waits. None starts, goes on or takes an answer. A step
+that is going gets about two seconds to finish.
 
-After you unlock Sovra, each run goes on where it was. If a step was cut off in the middle,
+After you unlock Sovra and sign in, each run goes on where it was. If a step was cut off in the middle,
 Sovra looks at what it had done first. When it cannot tell, it asks you. If you use a workflow
 with a set time, choose an auto-lock time that suits it: Sovra does not count a workflow as you
-being there. Signing out without locking does not make workflows wait.
+being there.
 
 If you [encrypt Sovra's data](login-and-server-alpha.md#opt-in-local-data-encryption), that
 covers your workflows and what their runs keep. A short record of each file step, with the

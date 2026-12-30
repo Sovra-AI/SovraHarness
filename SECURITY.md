@@ -524,14 +524,15 @@ computer then.
 **A workflow with a set time starts by itself while it is switched on**, as long as Sovra is
 open and whether or not you are there. What starts is the version you last said yes to, at
 most once for each time, and never for a time before you switched it on. If times were missed
-while Sovra was closed or locked, or the computer was asleep, it starts once when Sovra is
+while Sovra was closed or locked, while nobody was signed in, or while the computer was asleep,
+it starts once when Sovra is
 back. It does not start while everything is stopped, nor after you switched it off.
 
-**While Sovra is locked, workflow runs wait.** None starts, goes on, comes due or is answered. A
-step that is going gets about two seconds to finish and is then cut off. After you unlock Sovra
-each run goes on from what it had written down. A step that was cut off is looked into first,
-and Sovra asks you when it cannot tell whether it was done. Locking never waits longer than
-about ten seconds for a workflow. Signing out without locking does not stop workflows.
+**While Sovra is locked or nobody is signed in, workflow runs wait.** None starts, goes on,
+comes due or is answered. A step that is going gets about two seconds to finish and is then
+cut off. After you unlock Sovra and sign in, each run goes on from what it had written down. A
+step that was cut off is looked into first, and Sovra asks you when it cannot tell whether it
+was done. Locking never waits longer than about ten seconds for a workflow.
 
 **A step is carried out only after the entry that announces it is on the disk**, with local
 encryption on too.
