@@ -1119,7 +1119,7 @@ impl CodeView {
             .border_color(if focus.is_focused(window) {
                 cx.theme().ring
             } else {
-                gpui_kit::transparent_black()
+                design::unseen()
             })
             .sovra_surface(Surface::Subtle, cx)
             .children(about.map(|about| agents::caption(about, cx)))

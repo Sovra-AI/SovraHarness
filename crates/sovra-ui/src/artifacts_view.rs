@@ -2570,7 +2570,7 @@ fn artifact_card(
         .max_w(t.layout.card_max_width)
         .gap(t.space.small)
         .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
         .child(
             h_flex()
                 .gap(t.space.small)

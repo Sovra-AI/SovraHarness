@@ -776,8 +776,6 @@ impl Render for Transcript {
 
 fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let top = chat.list.logical_scroll_top();
-    let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
     div()
         .id("chat-scroll-area")
         .role(Role::Log)
@@ -793,10 +791,8 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
             )
             .size_full(),
         )
-        .children(scrolled.then(|| design::scroll_edge(ScrollEnd::Top, cx)))
-        .children(
-            (!chat.list.is_following_tail()).then(|| design::scroll_edge(ScrollEnd::Bottom, cx)),
-        )
+        .child(design::scroll_edge(ScrollEnd::Top, &chat.list, cx))
+        .child(design::scroll_edge(ScrollEnd::Bottom, &chat.list, cx))
         .children((!chat.list.is_following_tail()).then(|| {
             h_flex()
                 .absolute()
@@ -3114,6 +3110,52 @@ mod tests {
         }
     }
 
+    /// Opening a chat asks for its end before the list is laid out, and the first line of
+    /// one that fits whole was faded as if there were more above it.
+    #[gpui_kit::test]
+    fn a_chat_that_fits_whole_is_faded_at_neither_end(cx: &mut TestAppContext) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1100.), px(720.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.send_prompt_text("Hello", window, cx));
+        })
+        .unwrap();
+        for event in [
+            Event::AgentChunk {
+                session_id: session.clone(),
+                text: "Hello to you.".into(),
+            },
+            Event::AgentCompleted {
+                session_id: session,
+            },
+        ] {
+            events.send_blocking(event).unwrap();
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.chat.follow_latest();
+                shell.refresh(cx);
+            });
+            window.render_frame(cx);
+            let list = &shell.read(cx).chat.list;
+            assert!(list.item_count() > 0);
+            assert!(!design::goes_on(list, ScrollEnd::Top));
+            assert!(!design::goes_on(list, ScrollEnd::Bottom));
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn streamed_markdown_follows_tail_without_stealing_the_reading_position(
         cx: &mut TestAppContext,
@@ -3203,8 +3245,12 @@ mod tests {
                 cx,
             );
             window.render_frame(cx);
-            assert!(!shell.read(cx).chat.list.is_following_tail());
+            let list = &shell.read(cx).chat.list;
+            assert!(!list.is_following_tail());
             assert!(window.find("chat-jump-latest").visible());
+            // In the middle it goes on at both ends, and fades out there.
+            assert!(design::goes_on(list, ScrollEnd::Top));
+            assert!(design::goes_on(list, ScrollEnd::Bottom));
         })
         .unwrap();
         let position = shell.read_with(cx, |shell, _| shell.chat.list.logical_scroll_top());

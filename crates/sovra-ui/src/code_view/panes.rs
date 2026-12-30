@@ -1211,7 +1211,7 @@ impl CodeView {
             .border_color(if needs_you {
                 cx.theme().warning
             } else {
-                gpui_kit::transparent_black()
+                design::unseen()
             })
             .sovra_surface(Surface::Subtle, cx)
             .child(header)

@@ -4,6 +4,8 @@
 //!
 //! What is said, and in which order, is `sovra_core::tips`.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,7 +15,7 @@ use gpui_kit::{
 };
 use sovra_core::NavTab;
 use sovra_core::models::ChromeKey;
-use sovra_core::tips::{self, Tip, TipButton, Waiting};
+use sovra_core::tips::{self, PutOff, Tip, TipButton, Waiting};
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, TextRole};
 use crate::shell::{Shell, logo, wall_time};
@@ -25,11 +27,13 @@ pub(crate) struct Hello {
     /// does not open on the first tip each time, and is kept here from then on: a chat
     /// that comes in from a phone does not change what is being read.
     place: Option<usize>,
-    /// How often **Something else** was pressed in this chat. The bird moves then, and
-    /// only then.
+    /// How often **Something else** was pressed in this chat, and when last. The bird moves
+    /// then, and only then: not when the person comes back from another page.
     asked: usize,
-    /// The person will answer what waits later, and hears tips in this chat until then.
-    later: bool,
+    asked_at: Option<Instant>,
+    /// What the person will answer later. They hear tips in this chat until something new
+    /// waits for them.
+    later: PutOff,
 }
 
 /// Starters for people who don't know what to ask an AI yet.
@@ -64,6 +68,16 @@ enum Says {
 }
 
 impl Hello {
+    fn ask(&mut self) {
+        self.asked += 1;
+        self.asked_at = Some(Instant::now());
+    }
+
+    /// Whether a movement of this length, which began with the last press, is still going on.
+    fn moves(&self, length: Duration) -> bool {
+        self.asked_at.is_some_and(|at| at.elapsed() < length)
+    }
+
     /// The saved conversations are here. Only the first time counts.
     pub(crate) fn begin(&mut self, conversations: usize) {
         self.place.get_or_insert(conversations);
@@ -126,6 +140,11 @@ impl Shell {
                 let preferences = &models.read(cx).state.preferences;
                 preferences.agent_settings.memory_enabled
             }
+            Tip::Research => {
+                let models = self.models();
+                let preferences = &models.read(cx).state.preferences;
+                preferences.agent_settings.web_search_enabled
+            }
             Tip::Phone => self.state.remote_control.phones.is_empty(),
             Tip::Folder => self.file_index.state.roots.is_empty(),
             _ => true,
@@ -134,10 +153,11 @@ impl Shell {
 
     fn says(&self, cx: &App) -> Option<Says> {
         let language = &self.state.language;
-        if !self.hello.later
-            && let Some(waiting) =
-                tips::waiting(&self.state.code.board, &self.state.workflow_runs.questions)
-            && let Some(words) = waiting.words(language)
+        if let Some(waiting) = tips::waiting(
+            &self.state.code.board,
+            &self.state.workflow_runs.questions,
+            &self.hello.later,
+        ) && let Some(words) = waiting.words(language)
         {
             return Some(Says::Waiting(waiting, words));
         }
@@ -298,7 +318,7 @@ fn bird(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .flex_shrink_0()
         .relative()
         .child(logo("chat-welcome-logo", t.layout.logo_hero));
-    if shell.hello.asked == 0 || t.motion.hop.is_zero() {
+    if !shell.hello.moves(t.motion.hop) {
         return bird.into_any_element();
     }
     let height = t.motion.hop_height;
@@ -331,8 +351,11 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
                 )),
                 design::speech_button("chat-waiting-later", label(TipButton::Later), false, cx)
                     .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.hello.later = true;
-                        shell.hello.asked += 1;
+                        shell.hello.later = PutOff::all(
+                            &shell.state.code.board,
+                            &shell.state.workflow_runs.questions,
+                        );
+                        shell.hello.ask();
                         cx.notify();
                     })),
             )
@@ -350,7 +373,7 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
                 .icon(IconName::RefreshCw)
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.hello.place = Some(shell.next_place(cx));
-                    shell.hello.asked += 1;
+                    shell.hello.ask();
                     cx.notify();
                 })),
         ),
@@ -371,9 +394,7 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
         )
         .when(design::is_rtl(cx), Styled::text_right)
         .child(words);
-    let said = if shell.hello.asked == 0 || t.motion.enter.is_zero() {
-        said.into_any_element()
-    } else {
+    let said = if shell.hello.moves(t.motion.enter) {
         let rise = t.motion.enter_distance;
         said.relative()
             .with_animation(
@@ -382,6 +403,8 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
                 move |said, gone| said.opacity(gone).top(rise * (1. - gone)),
             )
             .into_any_element()
+    } else {
+        said.into_any_element()
     };
     v_flex()
         .id("chat-welcome-bubble")

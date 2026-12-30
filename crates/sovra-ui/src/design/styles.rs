@@ -2,14 +2,14 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
 };
 use gpui_kit::{
     AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, div,
+    IntoElement, ListState, ParentElement as _, Pixels, Rems, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, canvas, div, fill,
     linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rems, svg,
 };
 
@@ -75,7 +75,7 @@ pub trait SovraStyled: Styled + Sized {
         // colour the page gave before this call stays.
         let calm = match surface {
             Surface::Glass => t.glass_edge,
-            _ => gpui_kit::transparent_black(),
+            _ => unseen(),
         };
         let edge = element.style().border_color.unwrap_or(calm);
         let element = match surface {
@@ -192,27 +192,82 @@ pub fn title_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx
         .line_height(relative(1.0))
 }
 
-/// Fades a scrolling page out under a bar, a title or the message box, instead of cutting
-/// its words off. Put it last in a `relative` pane; presses go through it. Leave it out
-/// where the page is scrolled to that end, or its last line would stay faint.
-pub fn scroll_edge(end: ScrollEnd, cx: &App) -> Div {
+/// A row of a menu: its picture and its words, from the start of the line.
+pub(crate) fn menu_row(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let label = label.into();
+    button(id, "", cx)
+        .ghost()
+        .w_full()
+        .accessibility_label(label.clone())
+        .child(
+            row_line(cx)
+                .children(icon.map(|icon| Icon::new(icon).small().flex_shrink_0()))
+                .child(div().min_w_0().truncate().child(label)),
+        )
+}
+
+/// What a button as wide as its menu holds. The toolkit centres it whatever the button asks
+/// for, so this is as wide as the button and starts at the start of the line.
+pub(crate) fn row_line(cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(tokens(cx).space.small)
+        .when(super::is_rtl(cx), Styled::flex_row_reverse)
+}
+
+/// The colour of an edge that keeps its place in the layout and is not seen.
+pub(crate) fn unseen() -> Hsla {
+    gpui_kit::transparent_black()
+}
+
+/// Fades a `list` out under a bar, a title or the message box, instead of cutting its words
+/// off. Put it after the list in a `relative` pane; presses go through it. It is not there
+/// while the list stands at that end, or its first or last line would stay faint. The list
+/// knows where it stands only once it is laid out, so this asks when it is painted.
+pub fn scroll_edge(end: ScrollEnd, list: &ListState, cx: &App) -> impl IntoElement + use<> {
     let t = tokens(cx);
-    let edge = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .h(t.space.large)
-        .bg(linear_gradient(
-            match end {
-                ScrollEnd::Top => 180.,
-                ScrollEnd::Bottom => 0.,
-            },
-            linear_color_stop(t.canvas, 0.),
-            linear_color_stop(t.canvas.alpha(0.), 1.),
-        ));
+    let list = list.clone();
+    let fade = linear_gradient(
+        match end {
+            ScrollEnd::Top => 180.,
+            ScrollEnd::Bottom => 0.,
+        },
+        linear_color_stop(t.canvas, 0.),
+        linear_color_stop(t.canvas.alpha(0.), 1.),
+    );
+    let edge = canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            if goes_on(&list, end) {
+                window.paint_quad(fill(bounds, fade));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .h(t.space.large);
     match end {
         ScrollEnd::Top => edge.top_0(),
         ScrollEnd::Bottom => edge.bottom_0(),
+    }
+}
+
+/// Whether there is more of the `list` past this end of what is in sight.
+pub(crate) fn goes_on(list: &ListState, end: ScrollEnd) -> bool {
+    match end {
+        ScrollEnd::Top => {
+            let top = list.logical_scroll_top();
+            top.item_ix > 0 || top.offset_in_item > px(0.)
+        }
+        ScrollEnd::Bottom => !list.is_following_tail() && list.is_scrolled_to_end() != Some(true),
     }
 }
 
