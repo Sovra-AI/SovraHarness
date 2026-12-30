@@ -2058,9 +2058,9 @@ fn tour_progress_jump_opens_privacy_and_security_and_make_it_yours_offers_phone_
             Some(TourStep::Welcome)
         );
 
-        // Clicking segment 14 jumps straight to Step 15 (PrivacyAndSecurity),
+        // Clicking segment 15 jumps straight to Step 16 (PrivacyAndSecurity),
         // switches to Settings, and opens Account & security automatically.
-        window.click(("tour-progress-step", 14usize), cx);
+        window.click(("tour-progress-step", 15usize), cx);
         window.render_frame(cx);
         assert_eq!(
             shell.read(cx).workspace().tour_step,
@@ -2069,7 +2069,7 @@ fn tour_progress_jump_opens_privacy_and_security_and_make_it_yours_offers_phone_
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
         assert_eq!(
             window.find("tour-step-count").label(),
-            Some("Guided tour · Step 15 of 16 · Privacy & yours")
+            Some("Guided tour · Step 16 of 17 · Privacy & yours")
         );
         assert!(window.find("settings-account-security").visible());
         assert_eq!(
@@ -2555,13 +2555,13 @@ fn reopening_a_saved_chat_sends_bounded_role_preserving_context(cx: &mut TestApp
     };
     assert_eq!(prompt, "What did we choose?");
     assert_eq!(context.messages().len(), 2);
-    assert_eq!(context.messages()[0].role, sovra_core::MessageRole::User);
-    assert_eq!(context.messages()[0].text, "I am making a garden app");
+    assert_eq!(context.messages()[0].speaker, sovra_core::SaidBy::Person);
+    assert_eq!(context.messages()[0].text(), "I am making a garden app");
     assert_eq!(
-        context.messages()[1].role,
-        sovra_core::MessageRole::Assistant
+        context.messages()[1].speaker,
+        sovra_core::SaidBy::Helper(None)
     );
-    assert_eq!(context.messages()[1].text, "We chose Rust");
+    assert_eq!(context.messages()[1].text(), "We chose Rust");
 }
 
 #[gpui_kit::test]
@@ -3003,13 +3003,13 @@ fn background_completion_saves_and_dispatches_the_originating_chat(cx: &mut Test
         context
             .messages()
             .iter()
-            .any(|message| message.text == "First half, second half.")
+            .any(|message| message.text() == "First half, second half.")
     );
     assert!(
         context
             .messages()
             .iter()
-            .all(|message| !message.text.contains("Second context"))
+            .all(|message| !message.text().contains("Second context"))
     );
     shell.read_with(cx, |shell, _| {
         assert_eq!(shell.workspace().session_id, second);
@@ -3288,14 +3288,10 @@ fn a_one_off_is_not_refused_by_a_guessed_time_zone(cx: &mut TestAppContext) {
 
 /// Once the runtime has said which time zone this computer is in, the form
 /// checks a one-off against that zone, not against UTC.
-#[gpui_kit::test]
-fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestAppContext) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|time| i64::try_from(time.as_millis()).unwrap())
-        .unwrap();
-    // Find a zone and a time whose answer differs from UTC's and will not
-    // change while the test runs, whatever the time of day.
+/// A zone, by its minutes from UTC, and a time today that is ahead there and over in UTC,
+/// or the other way round, with whether it is ahead there. None of it changes while a test
+/// runs.
+fn disagrees_with_utc(now: i64) -> (i32, String, bool) {
     let accepted = |phrase: &str, at: i64, offset: i32| {
         sovra_core::parse_cadence(
             phrase,
@@ -3304,24 +3300,47 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
         )
         .is_ok()
     };
-    let (offset, phrase, here) = (-12 * 60..=14 * 60)
-        .step_by(30)
-        .flat_map(|offset| {
-            (0..48).map(move |half| {
-                (
-                    offset,
-                    format!("today at {}:{:02}", half / 2, half % 2 * 30),
-                )
-            })
+    // Shortly before midnight in UTC every answer there is about to change. Then it only
+    // has to hold for as long as the test takes.
+    [600_000, 60_000, 10_000]
+        .into_iter()
+        .find_map(|holds| {
+            (-12 * 60..=14 * 60)
+                .step_by(30)
+                .flat_map(|offset| {
+                    (0..48).map(move |half| {
+                        (
+                            offset,
+                            format!("today at {}:{:02}", half / 2, half % 2 * 30),
+                        )
+                    })
+                })
+                .find_map(|(offset, phrase)| {
+                    let here = accepted(&phrase, now, offset);
+                    let utc = accepted(&phrase, now, 0);
+                    let settled = here == accepted(&phrase, now + holds, offset)
+                        && utc == accepted(&phrase, now + holds, 0);
+                    (settled && here != utc).then_some((offset, phrase, here))
+                })
         })
-        .find_map(|(offset, phrase)| {
-            let here = accepted(&phrase, now, offset);
-            let utc = accepted(&phrase, now, 0);
-            let settled = here == accepted(&phrase, now + 600_000, offset)
-                && utc == accepted(&phrase, now + 600_000, 0);
-            (settled && here != utc).then_some((offset, phrase, here))
-        })
-        .expect("some zone disagrees with UTC about today");
+        .expect("some zone disagrees with UTC about today")
+}
+
+#[test]
+fn some_zone_disagrees_with_utc_at_any_time_of_the_day() {
+    let midnight = 1_782_518_400_000;
+    for minute in (0..24 * 60).step_by(7).chain(23 * 60 + 45..24 * 60) {
+        disagrees_with_utc(midnight + minute * 60_000);
+    }
+}
+
+#[gpui_kit::test]
+fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestAppContext) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| i64::try_from(time.as_millis()).unwrap())
+        .unwrap();
+    let (offset, phrase, here) = disagrees_with_utc(now);
 
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));

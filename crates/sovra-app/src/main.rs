@@ -87,7 +87,7 @@ fn main() -> anyhow::Result<ExitCode> {
             && std::env::var_os("SOVRA_DEV").is_some_and(|value| value == "1")
     };
     let data_dir = if second {
-        directories::ProjectDirs::from("com", "Sovra", "SovraHarnessSecondDevelopment")
+        second_development()
             .context("could not resolve the second development profile")?
             .data_local_dir()
             .to_owned()
@@ -285,13 +285,30 @@ fn main() -> anyhow::Result<ExitCode> {
     let encrypted_memory_slot: Arc<std::sync::Mutex<Option<SurrealStore>>> =
         Arc::new(std::sync::Mutex::new(None));
     let memory_dir = data_dir.as_path().join("memory");
+    // One opening of the database serves both memory and workflow runs: a
+    // folder has one owner at a time. The runs' store is handed over from
+    // inside the memory factory, once the database is open.
+    let (give_runs_store, take_runs_store) = sovra_runtime::workflow_store_handoff();
     let plain_memory_dir = memory_dir.clone();
     let memory: sovra_runtime::MemoryFactory = Box::new(move || {
         Box::pin(async move {
             let store = SurrealStore::open(StoreConfig::on_disk(plain_memory_dir)).await?;
+            give_runs_store.give(Arc::new(store.clone()));
             Ok(Arc::new(store) as Arc<dyn MemoryStore>)
         })
     });
+    // What carries out a workflow's file actions, on this computer's own
+    // disks. Its records make a repeated call count once, so their folder is
+    // the same on every start. Everything Sovra keeps is under the data
+    // folder, the database included, and no workflow may be pointed there, nor
+    // at the folders of the home folder that hold passwords and sign-ins.
+    let workflow_files: Arc<dyn sovra_core::workflow_files::WorkflowFiles> =
+        Arc::new(sovra_files::LocalWorkflowFiles::new(
+            data_dir.as_path().join("workflow-records"),
+            data_of_every_profile(&dirs, &data_dir),
+            directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
+            started_at(),
+        ));
     let model_repository = sovra_providers::ModelRepository::new(
         data_dir.as_path().join("models"),
         credential_store(&data_dir),
@@ -403,8 +420,9 @@ fn main() -> anyhow::Result<ExitCode> {
     };
     // One owner for the local model server, shared by chat and by Training's
     // "Add to Ollama", so Ollama is never started twice.
-    let local_servers: Arc<dyn sovra_core::models::ModelReadiness> =
-        Arc::new(sovra_runtime::LocalModelServers::new(ollama_programs()));
+    let local_servers: Arc<dyn sovra_core::models::ModelReadiness> = Arc::new(
+        sovra_runtime::LocalModelServers::new(ollama_programs()).with_context(ollama_context()),
+    );
     let model_outlets = Arc::new(sovra_providers::HttpModelOutlets::new(
         credential_store(&data_dir),
         Some(local_servers.clone()),
@@ -583,6 +601,12 @@ fn main() -> anyhow::Result<ExitCode> {
                 policy: sovra_core::updates::CheckPolicy::default(),
                 startup_delay: std::time::Duration::from_secs(20),
             }),
+            workflows: Some(sovra_runtime::WorkflowServices::new(
+                take_runs_store,
+                sovra_runtime::WorkflowActions::BuiltIn {
+                    files: workflow_files,
+                },
+            )),
         },
     )
     .context("failed to start the runtime")?;
@@ -697,6 +721,14 @@ fn read_memory_extraction_slots() -> usize {
         .unwrap_or(sovra_core::DEFAULT_MEMORY_EXTRACTION_SLOTS)
 }
 
+/// How many tokens an Ollama that Sovra starts makes room for. `None` leaves the
+/// size to the person who has set one for Ollama themselves.
+fn ollama_context() -> Option<u32> {
+    std::env::var_os("OLLAMA_CONTEXT_LENGTH")
+        .is_none_or(|value| value.is_empty())
+        .then_some(32_768)
+}
+
 /// The search helper compiled into this copy of Sovra. A build made without its model
 /// (see `cargo xtask fetch-embedder`) has none, and saved details are then found by
 /// matching words or through a service the person chooses.
@@ -733,6 +765,16 @@ fn read_model_keys() -> std::collections::BTreeMap<String, sovra_core::models::M
             })
     })
     .collect()
+}
+
+/// The moment Sovra starts, for what is cleared away by age at start-up.
+fn started_at() -> sovra_core::Timestamp {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+        });
+    sovra_core::Timestamp(millis)
 }
 
 /// Terminal settings live beside the other app data; commands start in the person's
@@ -1124,6 +1166,23 @@ fn data_directory(dirs: &directories::ProjectDirs) -> std::path::PathBuf {
     dirs.data_local_dir().to_path_buf()
 }
 
+/// Where Sovra keeps its data on this computer: this copy's own folder, the
+/// usual one, and the one of the second development copy. Each of them holds
+/// somebody's chats and saved work, whichever copy is asking. A copy started
+/// with a `SOVRA_DATA_DIR` of its own is known only to itself.
+fn data_of_every_profile(
+    dirs: &directories::ProjectDirs,
+    data_dir: &std::path::Path,
+) -> Vec<std::path::PathBuf> {
+    let mut folders = vec![data_dir.to_path_buf(), dirs.data_local_dir().to_path_buf()];
+    folders.extend(second_development().map(|dirs| dirs.data_local_dir().to_path_buf()));
+    folders
+}
+
+fn second_development() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("com", "Sovra", "SovraHarnessSecondDevelopment")
+}
+
 /// `cargo xtask dev` sets `SOVRA_DEV`: every rebuild changes the binary's code
 /// signature, which makes macOS re-prompt for the keychain password each reload.
 fn credential_store(data_dir: &std::path::Path) -> Arc<dyn sovra_providers::CredentialStore> {
@@ -1161,7 +1220,7 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{data_directory, first_non_blank};
+    use super::{data_directory, data_of_every_profile, first_non_blank, second_development};
 
     /// An update replaces the installed app's folder; a person's data must never be
     /// inside it. Sovra keeps it in the per-user data folder on every system.
@@ -1179,6 +1238,25 @@ mod tests {
             !data.starts_with(app_folder),
             "{data:?} is inside {app_folder:?}"
         );
+    }
+
+    /// A workflow is kept out of all of these, whichever copy of Sovra runs it.
+    #[test]
+    fn the_data_of_every_profile_is_known_to_each() {
+        let dirs = directories::ProjectDirs::from("com", "Sovra", "SovraHarness").expect("home");
+        let usual = dirs.data_local_dir().to_path_buf();
+        let second = second_development()
+            .expect("home")
+            .data_local_dir()
+            .to_path_buf();
+        assert_ne!(usual, second);
+        let elsewhere = std::path::PathBuf::from("/somewhere/else");
+        for this_copy in [&usual, &second, &elsewhere] {
+            let every = data_of_every_profile(&dirs, this_copy);
+            for folder in [this_copy, &usual, &second] {
+                assert!(every.contains(folder), "{folder:?} of {this_copy:?}");
+            }
+        }
     }
 
     #[test]

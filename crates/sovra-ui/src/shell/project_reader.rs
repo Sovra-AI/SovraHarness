@@ -65,7 +65,7 @@ impl Shell {
         };
         self.projects_view
             .update(cx, |view, cx| view.read_source(id, scope, path, cx));
-        self.reveal_project_tools();
+        self.reveal_project_tools(cx);
         self.refresh(cx);
     }
 }

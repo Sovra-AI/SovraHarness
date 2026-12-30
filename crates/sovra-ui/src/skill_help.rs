@@ -1,7 +1,7 @@
 //! In-chat help is transient. It never becomes a saved turn or model context.
 use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::{
@@ -152,6 +152,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::Settings | SkillAction::Closing | SkillAction::ReportBug => "Open Settings",
         SkillAction::Help => "Browse all skills",
         SkillAction::Schedules => "Open Schedules",
+        SkillAction::Workflows => "Open Workflows",
         SkillAction::Skills => "Open Skills",
         SkillAction::Agents => "Open your chat AI",
         SkillAction::Artifacts => "Open Artifacts",
@@ -274,7 +275,7 @@ pub(crate) fn render(
             header_actions.child(open_button.small().accessibility_label(label).on_click(
                 cx.listener(move |shell, _, window, cx| {
                     shell.skill_menu.help = None;
-                    shell.run_skill_action(action, "", window, cx);
+                    shell.press_skill_action(action, "", window, cx);
                 }),
             ));
     }
@@ -285,11 +286,7 @@ pub(crate) fn render(
             .accessibility_label("Close skill help")
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.skill_menu.help = None;
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
                 cx.notify();
             })),
     );
@@ -453,18 +450,14 @@ pub(crate) fn render(
                                 && let SkillKind::Action(action) = invocation.skill.kind
                             {
                                 let args = invocation.arguments.to_owned();
-                                shell.run_skill_action(action, &args, window, cx);
+                                shell.press_skill_action(action, &args, window, cx);
                             } else {
                                 let mut staged = draft.clone();
                                 if !staged.contains(char::is_whitespace) {
                                     staged.push(' ');
                                 }
-                                shell.fill_composer_draft(&staged, window, cx);
-                                shell
-                                    .composer_input
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .focus(window, cx);
+                                shell.offer_words(&staged, window, cx);
+                                shell.return_to_message_box(window, cx);
                             }
                         })),
                 ),

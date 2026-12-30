@@ -21,11 +21,13 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Rems, Render, Role,
+    IntoElement, ListOffset, ListState, ParentElement as _, Rems, Render, Role,
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
 use sovra_core::models::ChromeKey;
+use sovra_core::workflow_chat::{RunByName, are_of_two_runs, is_workflow_line, own_answer_in};
+use sovra_core::workflows::OwnAnswer;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
@@ -33,6 +35,19 @@ use crate::composer::render_composer;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::markdown_segments::Segmenter;
 use crate::shell::{Shell, logo};
+
+/// What is still to be done to bring the card of a plan into sight. A row has a
+/// height once it was drawn, so this takes a few frames.
+#[derive(Clone, Copy)]
+enum PlanInSight {
+    /// The end of the chat is drawn first: the card may be in sight there.
+    AtTheEnd,
+    /// The card was put at the top. Its buttons are at its end.
+    AtTheCard,
+}
+
+/// How many frames that may take before it is let go.
+const FRAMES_TO_SHOW_A_PLAN: u8 = 8;
 
 /// One rendered slice of a reply (see `markdown_segments`).
 struct Segment {
@@ -68,6 +83,7 @@ struct MarkdownMessage {
     widgets: Vec<AgUiWidget>,
     model: Option<ResponseModel>,
     thinking: Option<ThinkingView>,
+    seen: Seen,
 }
 
 struct ThinkingView {
@@ -92,12 +108,18 @@ enum Row {
     Terminal {
         index: usize,
     },
+    /// The apps the person's message needs, under everything that was said.
+    Apps,
+    /// What a workflow asks the person, as the next thing that is said.
+    Questions,
 }
 
 pub(crate) struct ChatPresentation {
     pub(crate) pi: crate::raspberry_pi_gpio_view::PiChatPresentation,
     pub(crate) maps: std::rc::Rc<std::cell::RefCell<crate::map_view::MapState>>,
     pub(crate) list: ListState,
+    /// By the button that goes to the latest message.
+    covered: design::Covered,
     /// Keyed by position: a conversation only grows, and saved history can hold
     /// duplicate message ids from older builds.
     markdown: HashMap<usize, MarkdownMessage>,
@@ -109,6 +131,16 @@ pub(crate) struct ChatPresentation {
     pub(crate) work_open: HashMap<usize, bool>,
     /// Choices pressed on a screen's question form: widget, question, choice.
     pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
+    /// What the person changed on the plan for a workflow and has not answered
+    /// yet. By plan and not by place, so another chat does not lose it.
+    /// The message whose plan is to come into sight, and the frames left for it.
+    plan_to_show: Option<(usize, PlanInSight, u8)>,
+    pub(crate) plan_edits:
+        HashMap<sovra_core::workflow_builder::PlanId, crate::workflow_plan_card::PlanEdits>,
+    /// How far the apps are that this chat needs.
+    pub(crate) apps: crate::workflow_needs::AppsOnScreen,
+    /// Whose questions stand at its end.
+    asks: Option<crate::workflow_panel::questions::AsksInChat>,
     /// Terminal cards showing all their output, by call id.
     pub(crate) terminal_expanded: HashSet<String>,
     /// Where each expanded card's output is scrolled to, so a running command
@@ -119,7 +151,7 @@ pub(crate) struct ChatPresentation {
     /// timer. By conversation: a turn keeps running while another chat is open.
     pub(crate) turn_started: HashMap<String, Instant>,
     /// Last rendered (generating, reconnecting) pair for the live row's height.
-    last_status: (bool, bool),
+    last_status: (bool, bool, bool),
     pub(crate) composer_focused: bool,
     pub(crate) composer_options_open: bool,
     /// "Share with group" on messages.
@@ -245,6 +277,37 @@ impl ThinkingView {
     }
 }
 
+/// What a reply looked like when it was last fed. Every draw offers every reply of the
+/// conversation again, and nearly all of them are as they were.
+#[derive(Default)]
+struct Seen {
+    text: usize,
+    /// The last bytes, as [`SegmentedText`] tells replaced text from streamed text.
+    end: Vec<u8>,
+    thinking: usize,
+    streaming: bool,
+}
+
+impl Seen {
+    fn of(message: &ChatMessage, streaming: bool) -> Self {
+        let bytes = message.text.as_bytes();
+        Self {
+            text: bytes.len(),
+            end: bytes[bytes.len().saturating_sub(FED_TAIL_BYTES)..].to_vec(),
+            thinking: message.thinking.len(),
+            streaming,
+        }
+    }
+
+    fn is(&self, message: &ChatMessage, streaming: bool) -> bool {
+        self.text > 0
+            && self.text == message.text.len()
+            && self.thinking == message.thinking.len()
+            && self.streaming == streaming
+            && message.text.as_bytes().ends_with(&self.end)
+    }
+}
+
 impl MarkdownMessage {
     fn new(message: &ChatMessage, index: usize, streaming: bool, cx: &mut Context<Shell>) -> Self {
         let mut markdown = Self {
@@ -253,6 +316,7 @@ impl MarkdownMessage {
             widgets: message.widgets.clone(),
             model: message.model.clone(),
             thinking: None,
+            seen: Seen::default(),
         };
         markdown.feed(message, index, streaming, cx);
         markdown
@@ -268,6 +332,10 @@ impl MarkdownMessage {
         streaming: bool,
         cx: &mut Context<Shell>,
     ) -> bool {
+        if self.seen.is(message, streaming) {
+            return false;
+        }
+        self.seen = Seen::of(message, streaming);
         let visible = sovra_core::hide_memory_citation_tokens(&message.text);
         let visible = if streaming {
             crate::markdown_segments::hold_back_partial_citation(&visible)
@@ -293,26 +361,31 @@ fn push(view: &Entity<TextViewState>, delta: &str, cx: &mut Context<Shell>) {
 }
 
 impl ChatPresentation {
-    pub(crate) fn new(cx: &mut Context<Shell>) -> Self {
+    pub(crate) fn new(window: &Window, cx: &mut Context<Shell>) -> Self {
         // Rows carry their own spacing so segments of one reply sit flush.
-        let list = ListState::new(0, ListAlignment::Top, px(0.));
+        let list = design::list_state(0, window, cx);
         list.set_follow_mode(FollowMode::Tail);
         // Only the conversation depends on the scroll position.
         list.set_scroll_handler(cx.listener(|shell, _, _, cx| shell.refresh_transcript(cx)));
         Self {
             list,
+            covered: design::Covered::default(),
             markdown: HashMap::new(),
             rows: Vec::new(),
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
             screen_answers: HashSet::new(),
+            plan_to_show: None,
+            plan_edits: HashMap::new(),
+            apps: crate::workflow_needs::AppsOnScreen::new(cx),
+            asks: None,
             terminal_expanded: HashSet::new(),
             terminal_scroll: HashMap::new(),
             pi: crate::raspberry_pi_gpio_view::PiChatPresentation::default(),
             maps: std::rc::Rc::default(),
             session_id: String::new(),
             turn_started: HashMap::new(),
-            last_status: (false, false),
+            last_status: (false, false, false),
             composer_focused: false,
             composer_options_open: false,
             share: crate::chat_share::ChatShare::default(),
@@ -328,6 +401,19 @@ impl ChatPresentation {
     /// A reply's first row (reasoning, work log) changed height.
     pub(crate) fn remeasure_message(&self, message: usize) {
         self.remeasure(message, 0);
+    }
+
+    /// A card on a reply changed height. Cards are drawn in its last row.
+    pub(crate) fn remeasure_cards(&self, message: usize) {
+        if let Some(row) = self.cards_row(message) {
+            self.list.remeasure_items(row..row + 1);
+        }
+    }
+
+    fn cards_row(&self, message: usize) -> Option<usize> {
+        self.rows
+            .iter()
+            .rposition(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
     }
 
     fn remeasure(&self, message: usize, segment: usize) {
@@ -348,6 +434,7 @@ impl ChatPresentation {
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();
             self.list.reset(0);
+            self.plan_to_show = None;
             self.follow_latest();
         }
         if state.is_generating {
@@ -357,8 +444,13 @@ impl ChatPresentation {
         } else {
             self.turn_started.remove(&state.session_id);
         }
-        let status = (state.is_generating, state.is_reconnecting);
-        if status != self.last_status {
+        let status = (
+            state.is_generating,
+            state.is_reconnecting,
+            state.is_trying_again(),
+        );
+        let status_changed = status != self.last_status;
+        if status_changed {
             self.last_status = status;
             // The streaming row gains/loses its live line and action row.
             let last = self.list.item_count();
@@ -386,6 +478,18 @@ impl ChatPresentation {
                 let markdown = MarkdownMessage::new(message, index, streaming, cx);
                 changed.push((index, markdown.answer.segments.len()));
                 self.markdown.insert(index, markdown);
+            }
+        }
+        // What a person does on a plan that can be answered has somewhere to be
+        // kept from its first frame.
+        for widget in state.messages.iter().flat_map(|message| &message.widgets) {
+            if let AgUiWidget::WorkflowPlan(card) = widget
+                && state.workflow_plans.standing(&card.plan)
+                    == Some(&sovra_core::workflow_builder::PlanStanding::Waiting)
+                && !self.plan_edits.contains_key(&card.plan)
+            {
+                let edits = crate::workflow_plan_card::PlanEdits::new(card, cx);
+                self.plan_edits.insert(card.plan.clone(), edits);
             }
         }
         let mut rows = Vec::with_capacity(self.rows.len() + 1);
@@ -418,6 +522,10 @@ impl ChatPresentation {
             }
             let segments = match message.role {
                 MessageRole::User => 1,
+                MessageRole::Assistant if own_answer_in(message).is_some() => 1,
+                MessageRole::Assistant if RunByName::of(message).is_some() => 1,
+                // It stands at the end of the chat, with its answers.
+                MessageRole::Assistant if is_being_asked(state, message) => 0,
                 MessageRole::Assistant => self
                     .markdown
                     .get(&index)
@@ -448,6 +556,12 @@ impl ChatPresentation {
         if awaiting_first_output(state) {
             rows.push(Row::Waiting);
         }
+        if self.apps.shown.is_some() {
+            rows.push(Row::Apps);
+        }
+        if self.asks.is_some() {
+            rows.push(Row::Questions);
+        }
         if rows != self.rows {
             let kept = self
                 .rows
@@ -475,6 +589,18 @@ impl ChatPresentation {
             self.remeasure(message, 0);
             self.remeasure(message, segments.saturating_sub(1));
         }
+        // A plan for a workflow says whether the helper is at work on it.
+        if status_changed {
+            for (index, message) in state.messages.iter().enumerate() {
+                if message
+                    .widgets
+                    .iter()
+                    .any(|widget| matches!(widget, AgUiWidget::WorkflowPlan(_)))
+                {
+                    self.remeasure_cards(index);
+                }
+            }
+        }
     }
 
     /// Terminal cards grow as output streams in and when expanded.
@@ -484,6 +610,80 @@ impl ChatPresentation {
                 self.list.remeasure_items(index..index + 1);
             }
         }
+    }
+
+    /// The apps a chat needs changed: their row is as high as they now need, and so is
+    /// the card of a plan that waits for them.
+    pub(crate) fn remeasure_apps(&self, state: &WorkspaceState) {
+        if let Some(row) = self.rows.iter().rposition(|row| *row == Row::Apps) {
+            self.list.remeasure_items(row..row + 1);
+        }
+        for (index, message) in state.messages.iter().enumerate() {
+            let waits = message.widgets.iter().any(|widget| {
+                matches!(widget, AgUiWidget::WorkflowPlan(card)
+                    if state.workflow_plans.standing(&card.plan)
+                        == Some(&sovra_core::workflow_builder::PlanStanding::Waiting))
+            });
+            if waits {
+                self.remeasure_cards(index);
+            }
+        }
+    }
+
+    /// Brings the plan that waits for an answer into sight, with its buttons.
+    pub(crate) fn show_waiting_plan(&mut self, state: &WorkspaceState) {
+        let waits = |widget: &AgUiWidget| {
+            matches!(widget, AgUiWidget::WorkflowPlan(card)
+                if state.workflow_plans.standing(&card.plan)
+                    == Some(&sovra_core::workflow_builder::PlanStanding::Waiting))
+        };
+        self.plan_to_show = state
+            .messages
+            .iter()
+            .rposition(|message| message.widgets.iter().any(waits))
+            .map(|message| (message, PlanInSight::AtTheEnd, FRAMES_TO_SHOW_A_PLAN));
+    }
+
+    /// The next move of that. Returns whether another frame is needed for it.
+    fn move_to_the_plan(&mut self) -> bool {
+        let Some((message, at, frames)) = self.plan_to_show.take() else {
+            return false;
+        };
+        let Some(row) = self.cards_row(message) else {
+            return false;
+        };
+        let view = self.list.viewport_bounds();
+        let card = self.list.bounds_for_item(row);
+        let at = match at {
+            PlanInSight::AtTheEnd => {
+                let end = self.list.item_count().saturating_sub(1);
+                if self.list.bounds_for_item(end).is_none() {
+                    at
+                } else if card.is_some_and(|card| {
+                    card.top() >= view.top() || card.bottom() - view.top() >= view.size.height * 0.5
+                }) {
+                    return false;
+                } else {
+                    self.list.scroll_to(ListOffset {
+                        item_ix: row,
+                        offset_in_item: px(0.),
+                    });
+                    PlanInSight::AtTheCard
+                }
+            }
+            PlanInSight::AtTheCard => match card {
+                None => at,
+                Some(card) => {
+                    let below = card.bottom() - view.bottom();
+                    if below > px(0.) {
+                        self.list.scroll_by(below);
+                    }
+                    return false;
+                }
+            },
+        };
+        self.plan_to_show = frames.checked_sub(1).map(|left| (message, at, left));
+        self.plan_to_show.is_some()
     }
 
     pub(crate) fn follow_latest(&self) {
@@ -509,11 +709,7 @@ impl ChatPresentation {
 
 /// The turn is running but no assistant message exists yet: show a waiting row.
 fn awaiting_first_output(state: &WorkspaceState) -> bool {
-    state.is_generating
-        && state
-            .messages
-            .last()
-            .is_none_or(|message| message.role != MessageRole::Assistant)
+    state.is_generating && state.last_reply().is_none()
 }
 
 /// `SovraSRX`'s elapsed format: `42s`, `3m`, `3m 12s`.
@@ -556,7 +752,7 @@ impl Transcript {
 }
 
 impl Render for Transcript {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
         {
             self.renders += 1;
@@ -564,11 +760,18 @@ impl Render for Transcript {
         let Some(shell) = self.shell.upgrade() else {
             return div().into_any_element();
         };
-        shell.update(cx, |shell, cx| {
+        let (transcript, again) = shell.update(cx, |shell, cx| {
+            shell.follow_apps_in_chat(cx);
+            shell.chat.asks = shell.asks_in_chat(cx);
             let Shell { chat, state, .. } = shell;
             chat.sync(state, cx);
-            render_transcript(&shell.chat, cx).into_any_element()
-        })
+            let again = chat.move_to_the_plan();
+            (render_transcript(&shell.chat, cx).into_any_element(), again)
+        });
+        if again {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
+        transcript
     }
 }
 
@@ -595,6 +798,7 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
                 .bottom(t.space.small)
                 .w_full()
                 .justify_center()
+                .child(chat.covered.probe(&chat.list))
                 .child(
                     design::button("chat-jump-latest", "Jump to latest", cx)
                         .icon(IconName::ChevronDown)
@@ -619,6 +823,10 @@ pub(crate) fn render_chat_column(
     let Shell {
         state, transcript, ..
     } = shell;
+    // It also changes with what stands beside the chat, which the conversation is not
+    // told of.
+    let asks = shell.asks_in_chat(cx);
+    let asks_anew = asks != shell.chat.asks;
     let t = design::tokens(cx);
     let help = shell
         .skill_menu
@@ -633,6 +841,7 @@ pub(crate) fn render_chat_column(
             .any(|m| m.session_id == state.session_id)
         && state.terminal.calls_for(&state.session_id).next().is_none()
         && state.messages.is_empty()
+        && asks.is_none()
         && shell.composer_input.read(cx).value().is_empty()
         && !state.is_generating
         && state
@@ -661,7 +870,10 @@ pub(crate) fn render_chat_column(
             }),
         )
         .children(welcome.then(|| render_welcome(state, cx)))
-        .children(help.is_none().then(|| transcript.clone().cached(area)))
+        .children(help.is_none().then(|| {
+            let anew = shell.read_aloud || asks_anew;
+            crate::shell::drawn_when_told(transcript, area, anew)
+        }))
         .children(crate::project_prep::render(shell, cx).map(|card| {
             h_flex()
                 .w_full()
@@ -780,11 +992,7 @@ fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> gpui_kit::
                                 .border_1()
                                 .border_color(t.chat.chip_border)
                                 .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.fill_composer_draft(
-                                        design::chrome(cx, draft),
-                                        window,
-                                        cx,
-                                    );
+                                    shell.offer_words(design::chrome(cx, draft), window, cx);
                                 }))
                         }))
                 })),
@@ -911,6 +1119,16 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
                 message_gap,
                 message_gap,
             ),
+            Some(msg) if let Some(about) = RunByName::of(msg) => (
+                crate::workflow_shortcuts::line_about_a_run(msg, about, message, cx),
+                message_gap,
+                message_gap,
+            ),
+            Some(msg) if let Some(answer) = own_answer_in(msg) => (
+                render_own_answer(shell, &answer, message, cx).into_any_element(),
+                message_gap,
+                message_gap,
+            ),
             Some(msg) => {
                 let streaming = state.is_generating && message + 1 == state.messages.len();
                 let answer = chat.markdown.get(&message).map(|markdown| &markdown.answer);
@@ -972,6 +1190,25 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
             ),
             None => (div().into_any_element(), Rems::ZERO, Rems::ZERO),
         },
+        Some(Row::Apps) => (
+            crate::workflow_needs::render_in_chat(shell, cx)
+                .unwrap_or_else(|| div().into_any_element()),
+            message_gap,
+            message_gap,
+        ),
+        Some(Row::Questions) => (
+            div()
+                .id("chat-workflow-questions")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Questions from this workflow")
+                .w_full()
+                .min_w_0()
+                .child(shell.workflow_questions.clone())
+                .into_any_element(),
+            message_gap,
+            message_gap,
+        ),
         Some(Row::Waiting) | None => (
             h_flex()
                 .w_full()
@@ -987,7 +1224,13 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
     h_flex()
         .w_full()
         .justify_center()
+        .relative()
         .child(column(cx).pt(top).pb(bottom).child(row))
+        .child(design::row_follows_keyboard(
+            &chat.list,
+            index,
+            &chat.covered,
+        ))
 }
 
 fn render_user_message(
@@ -1046,24 +1289,11 @@ fn render_user_message(
                     if let Some(text) = message_words(&shell.state, &copy_id) {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
-                })),
+                }))
+                .map(design::in_sight),
         )
         .child(
-            div()
-                .id(("user-bubble", index))
-                .test_support()
-                .max_w(relative(0.74))
-                .min_w_0()
-                .px(t.space.medium)
-                .py(t.space.small)
-                .bg(chat.user_bubble)
-                .rounded_tl(chat.user_bubble_radius)
-                .rounded_tr(chat.user_bubble_radius)
-                .rounded_bl(chat.user_bubble_radius)
-                .rounded_br(chat.user_bubble_tail_radius)
-                .shadow(vec![chat.user_bubble_shadow.clone()])
-                .sovra_text(TextRole::Body, cx)
-                .text_color(chat.user_bubble_foreground)
+            own_bubble(index, cx)
                 .child(v_flex().min_w_0().max_w_full().gap(t.space.small).children(
                     msg.attachments.iter().enumerate().map(|(att_idx, file)| {
                         let item = crate::widgets::media_card::item_from_attachment(
@@ -1149,18 +1379,90 @@ fn render_user_message(
                         })),
                 ),
         )
+        .child(own_avatar(shell, cx))
+}
+
+/// The bubble of the person's own words.
+fn own_bubble(
+    index: usize,
+    cx: &gpui_kit::App,
+) -> impl gpui_kit::ParentElement + IntoElement + use<> {
+    let t = design::tokens(cx);
+    let chat = &t.chat;
+    div()
+        .id(("user-bubble", index))
+        .test_support()
+        .max_w(relative(0.74))
+        .min_w_0()
+        .px(t.space.medium)
+        .py(t.space.small)
+        .bg(chat.user_bubble)
+        .rounded_tl(chat.user_bubble_radius)
+        .rounded_tr(chat.user_bubble_radius)
+        .rounded_bl(chat.user_bubble_radius)
+        .rounded_br(chat.user_bubble_tail_radius)
+        .shadow(vec![chat.user_bubble_shadow.clone()])
+        .sovra_text(TextRole::Body, cx)
+        .text_color(chat.user_bubble_foreground)
+}
+
+fn own_avatar(shell: &Shell, cx: &gpui_kit::App) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    h_flex()
+        .size(t.chat.avatar)
+        .mt(t.space.compact)
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(t.nav_active_background)
+        .sovra_text(TextRole::Caption, cx)
+        .child(shell.state.user.initials.clone())
+}
+
+/// What the person answered a workflow, as their own words. It is plain text: nothing
+/// they typed there is taken for Markdown, and it is no message to an AI.
+fn render_own_answer(
+    shell: &Shell,
+    answer: &OwnAnswer,
+    index: usize,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let from = answer
+        .from
+        .as_ref()
+        .map_or_else(String::new, |from| format!(" {from}"));
+    let read_out = format!("You answered{from}: {}", answer.words);
+    h_flex()
+        .id(("user-msg", index))
+        .w_full()
+        .justify_end()
+        .items_start()
+        .gap(t.chat.row_gap)
         .child(
-            h_flex()
-                .size(chat.avatar)
-                .mt(t.space.compact)
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(t.nav_active_background)
-                .sovra_text(TextRole::Caption, cx)
-                .child(shell.state.user.initials.clone()),
+            own_bubble(index, cx).child(
+                v_flex()
+                    .id(("user-text", index))
+                    .test_support()
+                    .role(Role::Comment)
+                    .aria_label(crate::workflow_panel::words::visible(&read_out).into_owned())
+                    .min_w_0()
+                    .max_w_full()
+                    .children(
+                        sovra_core::shown_words::visible_lines(&answer.words)
+                            .into_iter()
+                            .map(|line| {
+                                div()
+                                    .min_w_0()
+                                    .min_h(t.space.medium)
+                                    .whitespace_normal()
+                                    .child(line)
+                            }),
+                    ),
+            ),
         )
+        .child(own_avatar(shell, cx))
 }
 
 /// The Sovra logo; a ring marks the reply that is still being written. The ring is
@@ -1189,6 +1491,13 @@ pub(crate) fn member_avatar<V>(
 fn assistant_avatar(active: bool, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let chat = &t.chat;
+    // The chat cuts off what is beyond its left edge, where this stands. So the ring takes the
+    // place of the disc, which gives way for it.
+    let disc = if active {
+        chat.avatar - chat.avatar_ring_offset - chat.avatar_ring_offset
+    } else {
+        chat.avatar
+    };
     h_flex()
         .relative()
         .size(chat.avatar)
@@ -1196,15 +1505,23 @@ fn assistant_avatar(active: bool, cx: &Context<Shell>) -> impl IntoElement + use
         .flex_shrink_0()
         .items_center()
         .justify_center()
-        .rounded_full()
-        .bg(t.subtle)
-        .child(logo("assistant-avatar", chat.avatar - t.space.small))
+        .child(
+            h_flex()
+                .size(disc)
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(t.subtle)
+                .child(logo("assistant-avatar", chat.avatar - t.space.small)),
+        )
         .children(active.then(|| {
             div()
+                .id("assistant-ring")
+                .test_support()
                 .absolute()
-                .top(-chat.avatar_ring_offset)
-                .left(-chat.avatar_ring_offset)
-                .size(chat.avatar + chat.avatar_ring_offset + chat.avatar_ring_offset)
+                .top_0()
+                .left_0()
+                .size(chat.avatar)
                 .rounded_full()
                 .border_1()
                 .border_color(chat.avatar_ring)
@@ -1229,6 +1546,8 @@ fn waiting_pill(
 ) -> impl IntoElement + use<> {
     let label = if state.is_reconnecting {
         "Reconnecting…"
+    } else if state.is_trying_again() {
+        "No answer yet. Trying again…"
     } else {
         "Sovra is thinking…"
     };
@@ -1328,7 +1647,8 @@ fn render_thinking(
                         // The list is indexed by row, not by message.
                         shell.chat.remeasure_message(index);
                         shell.refresh_transcript(cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
             ),
         );
     if open {
@@ -1422,7 +1742,17 @@ fn render_assistant_segment(
             cx,
         )));
     }
-    if first && let Some(speaker) = &msg.speaker {
+    let by_a_workflow = is_workflow_line(msg);
+    // Several lines of one run are one thing it says, and the next run starts anew.
+    let goes_on = by_a_workflow
+        && index
+            .checked_sub(1)
+            .and_then(|before| state.messages.get(before))
+            .is_some_and(|before| writer(before) == writer(msg) && !are_of_two_runs(before, msg));
+    if first
+        && !goes_on
+        && let Some(speaker) = &msg.speaker
+    {
         content = content.child(
             div()
                 .id(("team-speaker", index))
@@ -1430,7 +1760,11 @@ fn render_assistant_segment(
                 .mt(t.space.compact)
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(format!("{} · {}", speaker.name, speaker.role)),
+                .child(if by_a_workflow {
+                    crate::workflow_shortcuts::called(state, speaker)
+                } else {
+                    signature(speaker)
+                }),
         );
     }
     if first {
@@ -1446,7 +1780,9 @@ fn render_assistant_segment(
         }
         // The work log replaces the initial thinking pill.
         for widget in &msg.widgets {
-            if let AgUiWidget::WorkLog(work) = widget {
+            if let AgUiWidget::WorkLog(work) = widget
+                && !work.only_about_a_workflow()
+            {
                 content = content.child(crate::work_log::render(
                     work,
                     index,
@@ -1497,7 +1833,8 @@ fn render_assistant_segment(
                     shell.chat.work_open.insert(index, !raw_open);
                     shell.chat.remeasure_message(index);
                     shell.refresh_transcript(cx);
-                })),
+                }))
+                .map(design::in_sight),
             ),
         );
     }
@@ -1538,7 +1875,8 @@ fn render_assistant_segment(
                             .icon(IconName::Copy)
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            }),
+                            })
+                            .map(design::in_sight),
                     )
                     .child(
                         design::button("save-code", "Save", cx)
@@ -1552,7 +1890,8 @@ fn render_assistant_segment(
                                         sovra_core::artifacts::ArtifactCommand::Save(save.clone()),
                                     ),
                                 );
-                            }),
+                            })
+                            .map(design::in_sight),
                     )
             });
         let body = div()
@@ -1610,6 +1949,13 @@ fn render_assistant_segment(
                             cx,
                         );
                     }
+                    if let AgUiWidget::WorkflowPlan(card) = widget {
+                        let place = crate::workflow_plan_card::Place {
+                            widget: index * 10 + widget_index,
+                            message: index,
+                        };
+                        return crate::workflow_plan_card::render(card, place, shell, cx);
+                    }
                     // A board whose turn failed or was stopped never got its last
                     // update; once the turn is over it must not read "in progress".
                     // Only for earlier turns (the person has written since): the
@@ -1632,7 +1978,9 @@ fn render_assistant_segment(
         if streaming {
             let empty = !answering
                 && markdown.thinking.is_none()
-                && msg.widgets.is_empty()
+                && msg.widgets.iter().all(|widget| {
+                    matches!(widget, AgUiWidget::WorkLog(work) if work.only_about_a_workflow())
+                })
                 && msg.speaker.is_none();
             if state.is_reconnecting || empty {
                 content = content.child(waiting_pill(state, chat, cx));
@@ -1640,7 +1988,10 @@ fn render_assistant_segment(
                 content = content.child(live_line(chat, cx));
             }
         }
-        if !streaming && (answering || msg.model.is_some()) {
+        // What a workflow says in a few words is read, and there is nothing to
+        // do with it.
+        let brief = by_a_workflow && msg.text.lines().count() <= 1 && msg.text.len() <= 160;
+        if !streaming && !brief && (answering || msg.model.is_some()) {
             let citations = sovra_core::memory_citation_refs(&msg.text);
             if !citations.is_empty() {
                 content = content.child(crate::agui_widgets::render_memory_recall_card(
@@ -1710,6 +2061,7 @@ fn render_assistant_segment(
                                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                                 }
                             }))
+                            .map(design::in_sight)
                     }))
                     .children(answering.then(|| {
                         design::button(
@@ -1746,6 +2098,7 @@ fn render_assistant_segment(
                                 ),
                             );
                         }))
+                        .map(design::in_sight)
                     }))
                     .children(
                         answering
@@ -1757,7 +2110,7 @@ fn render_assistant_segment(
                             .as_ref()
                             .map(|model| render_model_pill(model, index, cx)),
                     )
-                    .children(answering.then(|| {
+                    .children((answering && !by_a_workflow).then(|| {
                         design::button(("record-decision", index), "Record a decision", cx)
                             .ghost()
                             .xsmall()
@@ -1778,11 +2131,18 @@ fn render_assistant_segment(
                                 };
                                 shell.record_decision(draft, window, cx);
                             }))
+                            .map(design::in_sight)
                     })),
             );
         }
     }
-    let gutter = if first && let Some(speaker) = &msg.speaker {
+    let gutter = if goes_on {
+        div().w(t.chat.avatar).flex_shrink_0().into_any_element()
+    } else if first && by_a_workflow {
+        crate::workflow_panel::look::speaker(cx)
+            .mt(t.space.compact)
+            .into_any_element()
+    } else if first && let Some(speaker) = &msg.speaker {
         div()
             .mt(t.space.compact)
             .child(member_avatar(&speaker.icon, t.chat.avatar, cx))
@@ -1812,6 +2172,24 @@ fn render_assistant_segment(
         .child(content)
 }
 
+/// Which workflow says a line. What the person answered it, they say themselves.
+fn writer(message: &ChatMessage) -> Option<&str> {
+    message
+        .speaker
+        .as_ref()
+        .filter(|_| is_workflow_line(message) && own_answer_in(message).is_none())
+        .map(|speaker| speaker.member_id.as_str())
+}
+
+/// Whether `message` is a question of a workflow that is not answered yet.
+fn is_being_asked(state: &WorkspaceState, message: &ChatMessage) -> bool {
+    is_workflow_line(message)
+        && state.workflow_runs.questions.iter().any(|question| {
+            question.chat.as_deref() == Some(state.session_id.as_str())
+                && question.line_id() == message.id
+        })
+}
+
 /// Data written for a program, not a person: folded away until asked for.
 fn is_raw_data(text: &str) -> bool {
     let text = text.trim();
@@ -1832,6 +2210,17 @@ pub(crate) fn message_words(state: &WorkspaceState, id: &str) -> Option<String> 
     } else {
         sovra_core::hide_memory_citation_tokens(&message.text).into_owned()
     })
+}
+
+/// Who wrote a reply, over it: the name and what the helper does. A workflow is named after
+/// what it does, and says it once.
+fn signature(speaker: &sovra_core::Speaker) -> String {
+    let (name, role) = (speaker.name.trim(), speaker.role.trim());
+    if role.is_empty() || role.eq_ignore_ascii_case(name) {
+        name.to_owned()
+    } else {
+        format!("{name} · {role}")
+    }
 }
 
 fn render_model_pill(
@@ -1897,6 +2286,22 @@ mod tests {
     use sovra_core::Event;
     use sovra_core::models::{UiLanguage, chrome};
     use sovra_runtime::Client;
+
+    #[test]
+    fn a_writer_named_after_what_it_does_is_named_once() {
+        let signed = |name: &str, role: &str| {
+            signature(&sovra_core::Speaker {
+                member_id: String::new(),
+                name: name.into(),
+                icon: String::new(),
+                role: role.into(),
+            })
+        };
+        assert_eq!(signed("Priya", "Plans trips"), "Priya · Plans trips");
+        assert_eq!(signed("Workflow", "Workflow"), "Workflow");
+        assert_eq!(signed("Research", "research "), "Research");
+        assert_eq!(signed("Priya", ""), "Priya");
+    }
 
     #[gpui_kit::test]
     fn old_reviews_do_not_cover_the_next_report(cx: &mut TestAppContext) {
@@ -2562,6 +2967,8 @@ mod tests {
         };
         for (event, expected) in [
             (retry(), Some("Sovra is thinking…")),
+            (retry(), Some("No answer yet. Trying again…")),
+            (retry(), Some("No answer yet. Trying again…")),
             (step, None),
             (retry(), Some("Reconnecting…")),
             (answer, Some("Sovra is writing")),
@@ -2781,6 +3188,35 @@ mod tests {
             );
         })
         .unwrap();
+    }
+
+    /// The chat ends right beside Sovra's sign, and cuts off what is beyond its edge.
+    #[gpui_kit::test]
+    fn the_ring_round_the_sign_that_thinks_is_whole(cx: &mut TestAppContext) {
+        for width in [640., 1500.] {
+            let (client, _commands, _events) = Client::loopback();
+            cx.update(|cx| crate::init(client, cx));
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(700.)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let shell = shell.unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.send_prompt_text("What is due today?", window, cx);
+                });
+                window.render_frame(cx);
+                let ring = window.find("assistant-ring").bounds();
+                let chat = window.find("chat-scroll-area").bounds();
+                assert!(
+                    ring.left() >= chat.left() && ring.right() <= chat.right(),
+                    "{ring:?} in {chat:?}"
+                );
+            })
+            .unwrap();
+        }
     }
 
     #[gpui_kit::test]

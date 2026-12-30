@@ -60,6 +60,10 @@ pub const WRAP_UP_PROMPT: &str = "You finished working but did not tell me anyth
 pub struct ClosingReply {
     used_tools: bool,
     spoke_after_tools: bool,
+    /// Whether anything was said in this turn.
+    spoke: bool,
+    /// The line breaks after the last word.
+    line_breaks: usize,
 }
 
 impl ClosingReply {
@@ -71,8 +75,29 @@ impl ClosingReply {
 
     /// The model wrote reply text.
     pub fn text(&mut self, text: &str) {
-        if !text.trim().is_empty() {
+        let after = &text[text.trim_end().len()..];
+        let line_breaks = after.matches('\n').count();
+        if text.trim().is_empty() {
+            self.line_breaks += line_breaks;
+        } else {
+            self.spoke = true;
             self.spoke_after_tools = true;
+            self.line_breaks = line_breaks;
+        }
+    }
+
+    /// What belongs in front of `text`, the next words of the reply. The words before a
+    /// tool step and the words after it are paragraphs of their own, and a model that
+    /// begins anew after the step does not write the break between them.
+    pub fn break_before(&self, text: &str) -> &'static str {
+        if !self.spoke || !self.needs_wrap_up() || text.trim().is_empty() {
+            return "";
+        }
+        let before = &text[..text.len() - text.trim_start().len()];
+        match self.line_breaks + before.matches('\n').count() {
+            0 => "\n\n",
+            1 => "\n",
+            _ => "",
         }
     }
 
@@ -87,6 +112,18 @@ impl ClosingReply {
 pub fn is_step_limit_error(message: &str) -> bool {
     message.contains("Max iterations")
 }
+
+/// What the steps say that plan, make and change a workflow. A saved chat is
+/// read by them: see [`WorkActivity::planned_or_built_a_workflow`].
+const PLANNING_A_WORKFLOW: &str = "Planning a workflow";
+const STARTING_A_WORKFLOW: &str = "Starting a workflow called";
+const CHANGING_A_WORKFLOW: &str = "Changing a workflow";
+/// The same for those that only look at workflows, on the way to that.
+const LOOKING_AT_WORKFLOWS: [&str; 3] = [
+    "Looking at your workflows",
+    "Checking what a workflow can do",
+    "Reading a workflow",
+];
 
 /// What kind of thing a step does; picks the icon and the verb.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +173,30 @@ pub struct WorkStep {
 }
 
 impl WorkStep {
+    /// Whether it plans, makes or changes a workflow.
+    fn plans_or_builds_a_workflow(&self) -> bool {
+        match self.kind {
+            StepKind::Plan => self.label == PLANNING_A_WORKFLOW,
+            StepKind::Write => {
+                self.label == CHANGING_A_WORKFLOW || self.label.starts_with(STARTING_A_WORKFLOW)
+            }
+            StepKind::Search
+            | StepKind::Read
+            | StepKind::Save
+            | StepKind::Run
+            | StepKind::Remember
+            | StepKind::Message
+            | StepKind::Ask
+            | StepKind::Other => false,
+        }
+    }
+
+    /// Whether the turn ended in the middle of it. It may have done its work or not, and nobody
+    /// can say which.
+    pub fn was_cut_off(&self) -> bool {
+        self.state == StepState::Failed && self.finished_ms.is_none()
+    }
+
     /// How long the step took, once it finished.
     pub fn duration_ms(&self) -> Option<u64> {
         self.finished_ms
@@ -175,9 +236,35 @@ pub struct WorkActivity {
     /// Finished steps dropped from `steps` to keep the snapshot small.
     #[serde(default)]
     pub hidden_steps: u32,
+    /// Those of `hidden_steps` that did not work.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_failed: u32,
     /// Milliseconds from the start of the turn to the latest change.
     #[serde(default)]
     pub elapsed_ms: u64,
+    /// Calls that were turned down with the way to put them right. Their steps
+    /// still run: the model is expected to call again, and what is written in
+    /// red while it does looks like a fault. Kept only while the turn runs.
+    #[serde(skip)]
+    pub mending: Vec<Mending>,
+}
+
+/// A call that was turned down and is expected to be made again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mending {
+    /// Its step.
+    id: String,
+    tool: String,
+    helper: String,
+    at_ms: u64,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands a field to this by reference"
+)]
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 /// A tool call the loop just made, as the adapter saw it.
@@ -209,6 +296,12 @@ impl WorkActivity {
             return;
         }
         self.elapsed_ms = self.elapsed_ms.max(call.at_ms);
+        // The same tool again goes on with the step that was turned down.
+        let before = self
+            .mending
+            .iter()
+            .position(|mending| mending.tool == call.tool && mending.helper == call.helper)
+            .map(|index| self.mending.remove(index).id);
         let (kind, label, target) = if let Some(name) = call.asks_helper {
             // One lane per request, not per helper: the same helper asked two
             // things at once shows as two lanes working side by side.
@@ -238,6 +331,13 @@ impl WorkActivity {
             lane.steps = lane.steps.saturating_add(1);
             lane.doing = Some(label.clone());
         }
+        let goes_on = before.and_then(|id| self.steps.iter_mut().find(|step| step.id == id));
+        if let Some(step) = goes_on {
+            call.id.clone_into(&mut step.id);
+            step.label = label;
+            self.refresh_status();
+            return;
+        }
         self.steps.push(WorkStep {
             id: call.id.to_owned(),
             helper: call.helper.to_owned(),
@@ -249,6 +349,24 @@ impl WorkActivity {
             finished_ms: None,
         });
         self.trim();
+        self.refresh_status();
+    }
+
+    /// The call of a step was turned down, and the model was told how to put it
+    /// right. The step goes on with the next call of the same `tool`. When the
+    /// turn ends without one that worked, it did not work.
+    pub fn turned_down(&mut self, id: &str, tool: &str, at_ms: u64) {
+        let step = self.running().find(|step| step.id == id);
+        let Some(helper) = step.map(|step| step.helper.clone()) else {
+            return;
+        };
+        self.elapsed_ms = self.elapsed_ms.max(at_ms);
+        self.mending.push(Mending {
+            id: id.to_owned(),
+            tool: tool.to_owned(),
+            helper,
+            at_ms,
+        });
         self.refresh_status();
     }
 
@@ -287,13 +405,17 @@ impl WorkActivity {
     }
 
     /// Ends the log. Anything still running is settled: done when the turn
-    /// succeeded, failed when it stopped early.
+    /// succeeded, cut off when it stopped early.
     pub fn finish(&mut self, ok: bool, at_ms: u64) {
         self.elapsed_ms = self.elapsed_ms.max(at_ms);
+        for mending in std::mem::take(&mut self.mending) {
+            self.finish_step(&mending.id, false, mending.at_ms);
+        }
         for step in &mut self.steps {
             if step.state == StepState::Running {
                 step.state = settled(ok);
-                step.finished_ms = Some(at_ms);
+                // Without an end it reads as cut off: see `WorkStep::was_cut_off`.
+                step.finished_ms = ok.then_some(at_ms);
             }
         }
         for lane in &mut self.helpers {
@@ -305,6 +427,11 @@ impl WorkActivity {
         self.finished = true;
         self.stopped = !ok;
         self.status = self.summary();
+    }
+
+    /// Ends a log whose turn is over and will send no more, at its latest change.
+    pub fn cut_off(&mut self) {
+        self.finish(false, self.elapsed_ms);
     }
 
     /// Steps running right now; more than one means work is happening in parallel.
@@ -320,15 +447,69 @@ impl WorkActivity {
             .saturating_add(u32::try_from(self.steps.len()).unwrap_or(u32::MAX))
     }
 
-    /// "Worked through 4 steps with 2 helpers in 12s" — the closed log's title.
-    pub fn summary(&self) -> String {
-        let steps = self.total_steps();
-        let noun = if steps == 1 { "step" } else { "steps" };
-        let verb = if self.stopped {
-            "Stopped after"
-        } else {
-            "Worked through"
+    /// Whether a plan for a workflow was noted, or a workflow made or changed.
+    /// A step that was turned down did neither.
+    pub fn planned_or_built_a_workflow(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| step.state == StepState::Done && step.plans_or_builds_a_workflow())
+    }
+
+    /// Whether all it does is look at, plan, make or change workflows, and that
+    /// goes well. The plan and the picture of the workflow show it step by step, so a
+    /// chat has no need of a log beside them. What was stopped, cut off or not put
+    /// right in the end is to be seen in the log all the same.
+    pub fn only_about_a_workflow(&self) -> bool {
+        let steps = &self.steps;
+        let about = |step: &WorkStep| {
+            step.plans_or_builds_a_workflow()
+                || (step.kind == StepKind::Read && LOOKING_AT_WORKFLOWS.contains(&&*step.label))
         };
+        if self.hidden_steps > 0
+            || !self.helpers.is_empty()
+            || steps.is_empty()
+            || !steps.iter().all(about)
+        {
+            return false;
+        }
+        if !self.finished {
+            return true;
+        }
+        let last = |state| steps.iter().rposition(|step| step.state == state);
+        let made = steps
+            .iter()
+            .rposition(|step| step.state == StepState::Done && step.plans_or_builds_a_workflow());
+        !self.stopped && self.cut_off_steps() == 0 && last(StepState::Failed) <= made
+    }
+
+    /// The steps that did not work, including ones trimmed from the snapshot.
+    pub fn failed_steps(&self) -> u32 {
+        let failed = |step: &&WorkStep| step.state == StepState::Failed && !step.was_cut_off();
+        let shown = self.steps.iter().filter(failed).count();
+        self.hidden_failed
+            .saturating_add(u32::try_from(shown).unwrap_or(u32::MAX))
+    }
+
+    /// The steps the turn ended in the middle of.
+    pub fn cut_off_steps(&self) -> u32 {
+        let cut_off = self.steps.iter().filter(|step| step.was_cut_off()).count();
+        u32::try_from(cut_off).unwrap_or(u32::MAX)
+    }
+
+    /// "Worked through 4 steps with 2 helpers in 12s · 1 didn’t work" — the closed log's
+    /// title. A step that did not work, or was not finished, is never one of those worked
+    /// through.
+    pub fn summary(&self) -> String {
+        let (failed, cut_off) = (self.failed_steps(), self.cut_off_steps());
+        let tried = failed.saturating_add(cut_off);
+        let worked = self.total_steps().saturating_sub(tried);
+        let (verb, steps) = match (self.stopped, worked) {
+            (true, 0) if tried > 0 => ("Stopped after trying", tried),
+            (true, _) => ("Stopped after", worked),
+            (false, 0) if tried > 0 => ("Tried", tried),
+            (false, _) => ("Worked through", worked),
+        };
+        let noun = if steps == 1 { "step" } else { "steps" };
         let mut text = format!("{verb} {steps} {noun}");
         match self.helpers.len() {
             0 => {}
@@ -340,6 +521,12 @@ impl WorkActivity {
         if self.elapsed_ms >= 1_000 {
             text.push_str(" in ");
             text.push_str(&format_duration(self.elapsed_ms));
+        }
+        if failed > 0 {
+            let _ = write!(text, " · {failed} didn’t work");
+        }
+        if cut_off > 0 {
+            let _ = write!(text, " · {cut_off} not finished");
         }
         text
     }
@@ -370,13 +557,21 @@ impl WorkActivity {
             else {
                 return;
             };
-            self.steps.remove(index);
+            let step = self.steps.remove(index);
             self.hidden_steps = self.hidden_steps.saturating_add(1);
+            if step.state == StepState::Failed {
+                self.hidden_failed = self.hidden_failed.saturating_add(1);
+            }
         }
     }
 
     fn refresh_status(&mut self) {
-        let running: Vec<&WorkStep> = self.running().collect();
+        // One that waits to be put right is not work under way beside another.
+        let waits = |step: &WorkStep| self.mending.iter().any(|mending| mending.id == step.id);
+        let mut running: Vec<&WorkStep> = self.running().filter(|step| !waits(step)).collect();
+        if running.is_empty() {
+            running.extend(self.running().last());
+        }
         self.status = match running.as_slice() {
             [] => "Working out what to do next…".to_owned(),
             [only] => trailing_ellipsis(&only.label),
@@ -536,6 +731,12 @@ pub fn describe_step(tool: &str, args: &Value) -> (StepKind, String) {
         "build_screen" => (StepKind::Write, with("Designing", &["title"])),
         "change_screen" => (StepKind::Write, "Changing your screen".to_owned()),
         "read_screen" => (StepKind::Read, "Looking at your screen".to_owned()),
+        "workflow_list" => (StepKind::Read, LOOKING_AT_WORKFLOWS[0].to_owned()),
+        "workflow_actions" => (StepKind::Read, LOOKING_AT_WORKFLOWS[1].to_owned()),
+        "workflow_read" => (StepKind::Read, LOOKING_AT_WORKFLOWS[2].to_owned()),
+        "workflow_plan" => (StepKind::Plan, PLANNING_A_WORKFLOW.to_owned()),
+        "workflow_create" => (StepKind::Write, with(STARTING_A_WORKFLOW, &["name"])),
+        "workflow_edit" => (StepKind::Write, CHANGING_A_WORKFLOW.to_owned()),
         "run_terminal_command" => (StepKind::Run, with("Running", &["command"])),
         "load_skill" => (
             StepKind::Plan,
@@ -749,6 +950,35 @@ mod tests {
         assert!(WRAP_UP_PROMPT.contains("Do not call any tools"));
     }
 
+    #[test]
+    fn words_after_a_tool_step_begin_a_paragraph() {
+        let after = |said: &[&str], next: &str| {
+            let mut turn = ClosingReply::default();
+            for words in said {
+                match *words {
+                    "[step]" => turn.tool_step(),
+                    words => turn.text(words),
+                }
+            }
+            turn.break_before(next)
+        };
+        assert_eq!(after(&["Let me look.", "[step]"], "It is done."), "\n\n");
+        assert_eq!(after(&["Let me look.\n", "[step]"], "Done."), "\n");
+        assert_eq!(after(&["Let me look.", "[step]"], "\nDone."), "\n");
+        assert_eq!(after(&["Let me look.", "[step]", "\n"], "Done."), "\n");
+        for (said, next) in [
+            (&["Let me look.\n", "[step]"][..], "\nDone."),
+            (&["Let me look.", "\n\n", "[step]"], "Done."),
+            // The same round goes on, nothing was said before, or nothing is said now.
+            (&["Let me "], "look."),
+            (&["Let me look.", "[step]", "It is "], "done."),
+            (&["[step]"], "Done."),
+            (&["Let me look.", "[step]"], " "),
+        ] {
+            assert_eq!(after(said, next), "", "{said:?} {next:?}");
+        }
+    }
+
     fn call<'a>(id: &'a str, tool: &'a str, args: &'a Value, at_ms: u64) -> StepCall<'a> {
         StepCall {
             id,
@@ -792,6 +1022,125 @@ mod tests {
         activity.finish_step("c1", true, 120);
         activity.finish_step("missing", false, 130);
         assert_eq!(activity, finished);
+    }
+
+    /// A small AI writes a call wrong, is told what to write, and writes it
+    /// again. Six lines in red for that say that Sovra is broken, when the
+    /// workflow is made in the end.
+    #[test]
+    fn a_call_that_is_put_right_is_one_step_and_never_in_red() {
+        let args = json!({ "steps": [] });
+        let states = |work: &WorkActivity| -> Vec<(String, StepState)> {
+            work.steps
+                .iter()
+                .map(|step| (step.label.clone(), step.state))
+                .collect()
+        };
+        let changing = |state| ("Changing a workflow".to_owned(), state);
+
+        let mut work = WorkActivity::default();
+        work.start(call("c1", "workflow_edit", &args, 10));
+        work.turned_down("c1", "workflow_edit", 20);
+        assert_eq!(states(&work), [changing(StepState::Running)]);
+        assert_eq!(work.failed_steps(), 0);
+        // What it looks up meanwhile is a step of its own, and the one that is
+        // named.
+        work.start(call("c2", "workflow_actions", &json!({}), 30));
+        assert!(!work.status.contains("at once"), "{}", work.status);
+        work.finish_step("c2", true, 40);
+        work.start(call("c3", "workflow_edit", &args, 50));
+        work.turned_down("c3", "workflow_edit", 60);
+        work.start(call("c4", "workflow_edit", &args, 70));
+        work.finish_step("c4", true, 90);
+        assert_eq!(work.steps.len(), 2);
+        assert_eq!(states(&work)[0], changing(StepState::Done));
+        assert_eq!(work.steps[0].duration_ms(), Some(80));
+        work.finish(true, 100);
+        assert_eq!(work.summary(), "Worked through 2 steps");
+        assert!(work.planned_or_built_a_workflow());
+    }
+
+    #[test]
+    fn a_call_that_is_never_put_right_did_not_work() {
+        for ok in [true, false] {
+            let mut work = WorkActivity::default();
+            work.start(call("c1", "workflow_edit", &json!({}), 10));
+            work.turned_down("c1", "workflow_edit", 20);
+            // Another tool of the same kind does not put it right.
+            work.start(call("c2", "workflow_read", &json!({}), 30));
+            work.finish_step("c2", true, 40);
+            // Nothing of this is saved with the chat or sent to a phone.
+            let saved = json!(work);
+            assert!(!saved.to_string().contains("mending"), "{saved}");
+            work.finish(ok, 50);
+            assert_eq!(work.steps[0].state, StepState::Failed);
+            assert_eq!(work.steps[0].duration_ms(), Some(10));
+            assert_eq!((work.failed_steps(), work.cut_off_steps()), (1, 0));
+            assert!(!work.planned_or_built_a_workflow());
+        }
+    }
+
+    #[test]
+    fn a_turn_that_only_builds_a_workflow_needs_no_log() {
+        let after = |tools: &[(&str, bool)], ok: bool| {
+            let mut work = WorkActivity::default();
+            for (at, (tool, worked)) in tools.iter().enumerate() {
+                let id = format!("c{at}");
+                work.start(call(&id, tool, &json!({"name": "Say hello"}), 10));
+                assert_eq!(
+                    work.only_about_a_workflow(),
+                    tools[..=at]
+                        .iter()
+                        .all(|(tool, _)| tool.starts_with("workflow_")),
+                    "while it goes on: {tools:?}"
+                );
+                work.finish_step(&id, *worked, 20);
+            }
+            work.finish(ok, 30);
+            work.only_about_a_workflow()
+        };
+        assert!(after(&[("workflow_create", true)], true));
+        assert!(after(&[("workflow_plan", true)], true));
+        let looked_first = [
+            ("workflow_list", true),
+            ("workflow_read", true),
+            ("workflow_actions", true),
+            ("workflow_edit", true),
+        ];
+        assert!(after(&looked_first, true));
+        // Put right by the next try: the picture has it as it should be.
+        let again = [("workflow_edit", false), ("workflow_edit", true)];
+        assert!(after(&again, true));
+
+        assert!(!after(
+            &[("workflow_edit", true), ("workflow_edit", false)],
+            true
+        ));
+        assert!(!after(&[("workflow_edit", true)], false), "it was stopped");
+        // Something else was done as well, and nothing else shows that.
+        assert!(!after(
+            &[("web_search", true), ("workflow_edit", true)],
+            true
+        ));
+        assert!(!WorkActivity::default().only_about_a_workflow());
+    }
+
+    #[test]
+    fn building_a_workflow_reads_as_plain_sentences() {
+        let (kind, label) = describe_step("workflow_create", &json!({"name": "File my invoices"}));
+        assert_eq!(kind, StepKind::Write);
+        assert_eq!(label, "Starting a workflow called “File my invoices”");
+        for tool in [
+            "workflow_list",
+            "workflow_actions",
+            "workflow_read",
+            "workflow_plan",
+            "workflow_edit",
+        ] {
+            let (kind, label) = describe_step(tool, &json!({}));
+            assert_ne!(kind, StepKind::Other, "{tool} has words of its own");
+            assert!(!label.contains('_') && !label.starts_with("Using"));
+        }
     }
 
     #[test]
@@ -932,7 +1281,62 @@ mod tests {
         log.start(call("c1", "web_search", &args, 0));
         log.finish(false, 5_000);
         assert_eq!(log.steps[0].state, StepState::Failed);
-        assert_eq!(log.status, "Stopped after 1 step in 5.0s");
+        assert_eq!(
+            log.status,
+            "Stopped after trying 1 step in 5.0s · 1 not finished"
+        );
+    }
+
+    #[test]
+    fn a_step_that_did_not_work_is_not_one_worked_through() {
+        let ended = |steps: &[bool], ok: bool| {
+            let mut log = WorkActivity::default();
+            let args = json!({});
+            for (n, worked) in steps.iter().enumerate() {
+                let id = format!("c{n}");
+                log.start(call(&id, "web_search", &args, 0));
+                log.finish_step(&id, *worked, 1);
+            }
+            log.finish(ok, 3_000);
+            log.status
+        };
+        assert_eq!(ended(&[true, true], true), "Worked through 2 steps in 3.0s");
+        assert_eq!(
+            ended(&[true, false], true),
+            "Worked through 1 step in 3.0s · 1 didn’t work"
+        );
+        assert_eq!(
+            ended(&[false], true),
+            "Tried 1 step in 3.0s · 1 didn’t work"
+        );
+        assert_eq!(
+            ended(&[true, true, false, false], false),
+            "Stopped after 2 steps in 3.0s · 2 didn’t work"
+        );
+    }
+
+    #[test]
+    fn a_failed_step_too_old_to_be_kept_is_still_counted() {
+        let mut log = WorkActivity::default();
+        let args = json!({});
+        let many = MAX_SHOWN_STEPS + 2;
+        for n in 0..many {
+            let id = format!("c{n}");
+            log.start(call(&id, "web_search", &args, 0));
+            log.finish_step(&id, n != 0, 1);
+        }
+        log.finish(true, 0);
+        assert!(log.steps.iter().all(|step| step.state == StepState::Done));
+        let through = many - 1;
+        assert_eq!(
+            log.status,
+            format!("Worked through {through} steps · 1 didn’t work")
+        );
+        // Kept with the chat, and nowhere to be seen when there is nothing to count.
+        let saved = serde_json::to_string(&log).unwrap();
+        assert_eq!(serde_json::from_str::<WorkActivity>(&saved).unwrap(), log);
+        let clean = serde_json::to_value(WorkActivity::default()).unwrap();
+        assert!(clean.get("hidden_failed").is_none(), "{clean}");
     }
 
     #[test]

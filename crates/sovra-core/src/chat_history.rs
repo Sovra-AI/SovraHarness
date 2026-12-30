@@ -421,6 +421,30 @@ impl ChatThread {
         }
     }
 
+    /// Names a chat that has no name yet after the workflow that was run in it.
+    /// Chats saved before that was done at once are named when they are read.
+    pub fn name_after_its_workflow(&mut self) {
+        if self.has_no_name()
+            && self.first_user_title().is_none()
+            && let Some(title) = self.workflow_title()
+        {
+            self.title = title;
+        }
+    }
+
+    fn has_no_name(&self) -> bool {
+        self.title == NEW_CHAT_TITLE || self.title.trim().is_empty()
+    }
+
+    /// The name of the first workflow that was run here by its name.
+    fn workflow_title(&self) -> Option<String> {
+        let run = self
+            .messages
+            .iter()
+            .find_map(crate::workflow_chat::RunByName::of)?;
+        Some(sanitize_generated_title(&run.title)).filter(|title| !title.is_empty())
+    }
+
     fn first_user_title(&self) -> Option<String> {
         self.messages
             .iter()
@@ -428,15 +452,17 @@ impl ChatThread {
             .map(|message| derive_chat_title(&message.text))
     }
 
-    /// Updates `title` (if still a placeholder on first user message), `last_message_preview`,
+    /// Updates `title` (if still a placeholder, from the first message a person wrote, or else
+    /// from the workflow that was run here), `last_message_preview`,
     /// and `updated_at` after a message is appended or updated.
     pub fn refresh_summary(&mut self, updated_at: Timestamp) {
         self.updated_at = updated_at;
-        if (self.title == NEW_CHAT_TITLE || self.title.trim().is_empty())
+        if self.has_no_name()
             && let Some(title) = self.first_user_title()
         {
             self.title = title;
         }
+        self.name_after_its_workflow();
         if let Some(last) = self
             .messages
             .iter()

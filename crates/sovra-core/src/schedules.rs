@@ -93,7 +93,7 @@ impl Weekday {
         }
     }
 
-    fn from_unix_days(days: i64) -> Self {
+    pub(crate) fn from_unix_days(days: i64) -> Self {
         match days.rem_euclid(7) {
             0 => Self::Thursday,
             1 => Self::Friday,
@@ -185,7 +185,7 @@ impl ScheduleCadence {
     }
 
     /// Fixed gap between turns. `None` for clock times, which follow the calendar.
-    fn step_ms(self) -> Option<i64> {
+    pub(crate) fn step_ms(self) -> Option<i64> {
         match self {
             Self::EveryHours { hours } => Some(i64::from(hours.max(1)) * HOUR_MS),
             Self::EveryMinutes { minutes } => Some(i64::from(minutes.max(1)) * MINUTE_MS),
@@ -874,7 +874,7 @@ fn ran_on(runs: &[ScheduleRun], id: &str, zone: &LocalZone) -> BTreeSet<i64> {
 
 /// Like [`next_on_clock`], but never on a day in `ran_on`, so a task does not
 /// run twice for one day on the person's clock (after a move, or a catch-up).
-fn next_on_a_new_day(
+pub(crate) fn next_on_a_new_day(
     cadence: ScheduleCadence,
     zone: &LocalZone,
     from: Timestamp,
@@ -1477,6 +1477,13 @@ pub fn check_scheduled_skill(
     catalog: &crate::skills::SkillCatalog,
     prompt: &str,
 ) -> Result<(), ScheduleError> {
+    if catalog.names_workflow(prompt) {
+        return Err(ScheduleError(
+            "This starts with the name of a workflow, and a schedule cannot run one. A workflow \
+             has times of its own: open it on Workflows and choose when it starts."
+                .into(),
+        ));
+    }
     match catalog.resolve(prompt) {
         Ok(None) => Ok(()),
         // `/team` hands the request to the person's helpers, as it does in chat.
@@ -1696,6 +1703,18 @@ fn validated_send(send: ScheduledSend) -> Result<ScheduledSend, ScheduleError> {
     })
 }
 
+/// The first time after `now` of something that repeats every `step`
+/// milliseconds and was due at `due`.
+///
+/// It steps from when it was due, not from when that was noticed: counting
+/// from the tick slid "every hour" later with each run. Times that passed
+/// meanwhile are skipped, not run one after another.
+pub(crate) fn next_step(due: Timestamp, step: i64, now: Timestamp) -> Timestamp {
+    let step = step.max(1);
+    let late = now.0.saturating_sub(due.0).max(0);
+    Timestamp(due.0.saturating_add((late / step + 1).saturating_mul(step)))
+}
+
 /// One-shots pause after they fire so a later tick cannot run them again.
 /// A bounded repeat pauses when the next slot would fall outside its window.
 /// The next run of a repeating task avoids every day in `ran_on`.
@@ -1725,15 +1744,7 @@ fn follow_on_after_run(
         return;
     }
     if let Some(step) = item.cadence.step_ms() {
-        // Step from when the run was due, not from when the tick noticed it:
-        // counting from the tick slid "every hour" later with each run. Slots
-        // missed while closed are skipped, not run one after another.
-        let late = now.0.saturating_sub(item.next_run_at.0).max(0);
-        item.next_run_at = Timestamp(
-            item.next_run_at
-                .0
-                .saturating_add((late / step + 1).saturating_mul(step)),
-        );
+        item.next_run_at = next_step(item.next_run_at, step, now);
         item.due_local = None;
         item.tz_offset_minutes = zone.offset_minutes_at(item.next_run_at);
         return;
@@ -1971,7 +1982,8 @@ pub fn snapshot_event(book: &ScheduleBook, zone: &LocalZone) -> ScheduleEvent {
     }
 }
 
-fn clock(hour: u8, minute: u8) -> String {
+/// A time on the clock, as every sentence says it: "8:00".
+pub fn clock(hour: u8, minute: u8) -> String {
     format!("{hour}:{minute:02}")
 }
 
@@ -2124,7 +2136,7 @@ fn parse_calendar_date(words: &[String], today: i64) -> Option<(i64, usize)> {
 }
 
 /// 1–12 for "dec", "dec." or "december".
-fn month_number(word: &str) -> Option<i64> {
+pub(crate) fn month_number(word: &str) -> Option<i64> {
     const MONTHS: [(&str, &str); 12] = [
         ("jan", "january"),
         ("feb", "february"),
@@ -2149,7 +2161,7 @@ fn month_number(word: &str) -> Option<i64> {
 }
 
 /// 1–31 for "8", "8th" or "22nd".
-fn day_of_month(word: &str) -> Option<i64> {
+pub(crate) fn day_of_month(word: &str) -> Option<i64> {
     let digits = word.trim_end_matches(|c: char| c.is_ascii_alphabetic());
     let day: i64 = digits.parse().ok()?;
     let suffix = word.get(digits.len()..)?;
@@ -2437,7 +2449,7 @@ fn parse_weekday(words: &[String]) -> Option<Weekday> {
     words.iter().find_map(|word| weekday_name(word))
 }
 
-fn weekday_name(word: &str) -> Option<Weekday> {
+pub(crate) fn weekday_name(word: &str) -> Option<Weekday> {
     const NAMES: &[(&str, Weekday)] = &[
         ("mondays", Weekday::Monday),
         ("monday", Weekday::Monday),

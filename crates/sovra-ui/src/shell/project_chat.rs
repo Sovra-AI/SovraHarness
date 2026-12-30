@@ -13,20 +13,23 @@ fn unique(mut ids: impl Iterator<Item = String>) -> Option<String> {
 }
 
 impl Shell {
-    // Wait until the input's Change event clears notices for the old text.
+    // Said at once for a phone that waits for its answer, and again after the
+    // input's Change event, which clears notices for the old text.
     pub(crate) fn project_draft_notice(
-        &self,
-        notice: &'static str,
+        &mut self,
+        notice: impl Into<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let notice = notice.into();
+        self.skill_menu.notice = Some(notice.clone());
         let session = self.state.session_id.clone();
         let draft = self.composer_input.read(cx).value().to_string();
         cx.defer_in(window, move |shell, _, cx| {
             if shell.state.session_id == session
                 && shell.composer_input.read(cx).value().as_ref() == draft
             {
-                shell.skill_menu.notice = Some(notice.into());
+                shell.skill_menu.notice = Some(notice);
                 cx.notify();
             }
         });
@@ -138,10 +141,10 @@ impl Shell {
             },
             Action::Draft(prefix) => {
                 self.fill_composer_draft(prefix, window, cx);
-                self.composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                // The request has been taken. What waits now is only its beginning.
+                let free = crate::remote_control_view::is_remote_input(cx);
+                self.phone_words.put(&self.state.session_id, prefix, free);
+                self.return_to_message_box(window, cx);
             }
             Action::StopRecording => {
                 if !crate::remote_control_view::is_remote_input(cx)
@@ -184,7 +187,7 @@ impl Shell {
                         !a.kind.previews_as_source()
                             && a.kind != sovra_core::artifacts::ArtifactKind::Screen
                     }) {
-                        self.reveal_project_tools();
+                        self.reveal_project_tools(cx);
                         self.projects_view.update(cx, |view, cx| {
                             view.read_project_artifact(&project.id, &item, cx);
                         });

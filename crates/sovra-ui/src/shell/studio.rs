@@ -30,21 +30,60 @@ impl Studio {
 }
 
 impl Shell {
-    fn project_code_visible(&self) -> bool {
-        self.code_panel_open
-            && self.state.messages.iter().rev().any(|message| {
-                message
-                    .widgets
-                    .iter()
-                    .any(|widget| matches!(widget, sovra_core::AgUiWidget::CodeWriting { .. }))
-            })
+    /// Whether the window shows a chat: the Chat page, or a project's page with a chat of
+    /// that project. While that page asks where to put a chat, there is none on it.
+    pub(crate) fn chat_on_screen(&self, cx: &App) -> bool {
+        self.state.route == ScreenRoute::MainWorkspace
+            && self.state.showing_chat()
+            && !(self.state.active_tab == NavTab::Projects
+                && self.projects_view.read(cx).filing_chat())
     }
 
-    pub(super) fn reveal_project_tools(&mut self) {
-        if self.project_code_visible() {
-            self.code_panel_open = false;
-        }
+    /// The tools and what sits beside the chat have one place between them. So what is
+    /// there is put away, as after its own Close, and the tools have it.
+    pub(super) fn reveal_project_tools(&mut self, cx: &mut Context<Self>) {
         self.studio.show_tools();
+        // A button of the project's page can lead here, while that page is being changed.
+        // The project may have been opened just now, too. What is beside the chat that was
+        // left stays there: only this project's chat makes room.
+        let shell = cx.entity();
+        cx.defer(move |cx| {
+            shell.update(cx, |shell, cx| {
+                shell.sync_studio(cx);
+                if shell.chat_on_screen(cx) {
+                    shell.put_side_pane_away(cx);
+                }
+            });
+        });
+    }
+
+    /// Something stands beside the chat, or over it, and a button in the tools can have
+    /// opened it. When it goes, **Back to chat** has to lead to the chat, so tools that
+    /// had the page to themselves do not come up again.
+    pub(crate) fn chat_comes_after_the_pane(&mut self) {
+        self.studio.full = false;
+        if !self.side.docked() {
+            self.studio.tools = None;
+        }
+    }
+
+    /// Starts an empty chat where the person is: in the project whose chat is open, or
+    /// an ordinary one. Says why when the project has no room for another.
+    pub(crate) fn start_chat_here(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let project = self
+            .state
+            .chat_project()
+            .filter(|_| self.state.showing_chat())
+            .map(|project| project.id.clone());
+        let Some(id) = project else {
+            self.open_empty_chat(window, cx);
+            return true;
+        };
+        let started = self.start_project_chat(&id, window, cx);
+        if !started && let Some(why) = self.state.projects.notice.clone() {
+            self.project_draft_notice(why, window, cx);
+        }
+        started
     }
 
     pub(super) fn remember_regular_chat(&mut self) {
@@ -72,18 +111,27 @@ impl Shell {
         if let Some(id) = previous {
             self.select_thread(&id, cx);
             self.select_tab(NavTab::Chat, cx);
-            self.composer_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.return_to_message_box(window, cx);
         } else {
-            self.start_new_chat(window, cx);
+            self.open_empty_chat(window, cx);
         }
     }
 
     // Creation, reopening from history and a project mention can all change the
     // destination. Resolve it before restoring any pending input for this frame.
     pub(super) fn sync_studio(&mut self, cx: &mut Context<Self>) {
+        let before = (self.state.active_tab, self.state.session_id.clone());
+        self.open_the_projects_chat(cx);
+        if before != (self.state.active_tab, self.state.session_id.clone()) {
+            // The window is in the middle of drawing itself. What it keeps of the
+            // conversation and the sidebar is right again one frame later, so there has
+            // to be one.
+            let shell = cx.entity();
+            cx.defer(move |cx| shell.update(cx, Self::refresh));
+        }
+    }
+
+    fn open_the_projects_chat(&mut self, cx: &mut Context<Self>) {
         if self.state.route != ScreenRoute::MainWorkspace {
             return;
         }
@@ -96,6 +144,8 @@ impl Shell {
         {
             self.state.projects.open = Some(id);
             self.state.active_tab = NavTab::Projects;
+            // The chat was asked for, so it is not left behind the project's tools.
+            self.studio.reset_panel();
         }
         if self.state.active_tab != NavTab::Projects || self.projects_view.read(cx).filing_chat() {
             return;
@@ -171,15 +221,14 @@ impl Shell {
             }
         }
         self.studio.reset_panel();
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        // The phone writes into the message box next, so nothing may cover it.
+        self.show_message_box(cx);
+        self.return_to_message_box(window, cx);
         cx.notify();
         Ok(self.state.session_id.clone())
     }
 
-    pub(super) fn link_project_draft(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn link_project_draft(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(project) = self.state.chat_project() else {
             return true;
         };
@@ -214,7 +263,7 @@ impl Shell {
     }
 
     pub(crate) fn open_project_sources(&mut self, cx: &mut Context<Self>) {
-        self.reveal_project_tools();
+        self.reveal_project_tools(cx);
         self.projects_view
             .update(cx, crate::projects_view::ProjectsView::sources_now);
         self.refresh(cx);
@@ -237,7 +286,7 @@ impl Shell {
     }
 
     pub(crate) fn project_agents(&mut self, cx: &mut Context<Self>) {
-        self.reveal_project_tools();
+        self.reveal_project_tools(cx);
         self.projects_view
             .update(cx, crate::projects_view::ProjectsView::agents_now);
         self.refresh(cx);
@@ -260,10 +309,7 @@ impl Shell {
         self.state.set_room(room);
         self.persist_active_thread(cx);
         self.studio.reset_panel();
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -277,11 +323,9 @@ impl Shell {
             return self.projects_view.clone().into_any_element();
         };
         let t = design::tokens(cx);
-        let dock = self.inspector_docked;
+        let dock = self.side.docked();
         let compact = self.history_compact || self.short_window;
-        let tools = self.studio.tools.unwrap_or(dock)
-            && !self.has_chat_screen()
-            && !self.project_code_visible();
+        let tools = self.studio.tools.unwrap_or(dock) && !self.side.in_use();
         let split = tools && dock && !self.studio.full;
         let show_chat = !tools || split;
         let id = project.id.clone();
@@ -405,15 +449,11 @@ impl Shell {
                     if tools {
                         shell.studio.tools = Some(false);
                     } else {
-                        shell.reveal_project_tools();
+                        shell.reveal_project_tools(cx);
                     }
                     shell.studio.full = false;
                     if tools {
-                        shell
-                            .composer_input
-                            .read(cx)
-                            .focus_handle(cx)
-                            .focus(window, cx);
+                        shell.return_to_message_box(window, cx);
                     }
                     cx.notify();
                 })),

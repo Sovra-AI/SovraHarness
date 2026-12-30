@@ -4,6 +4,7 @@
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::{RuntimeClient, Shell};
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -98,15 +99,19 @@ pub(crate) fn render(
             if short {
                 button = button.flex_1().min_w_0();
             }
-            actions = actions.child(button.on_click(move |_, _, cx| {
-                let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
-                    ConnectionCommand::ReviewMessage {
-                        id: id.clone(),
-                        session_id: session_id.clone(),
-                        send,
-                    },
-                ));
-            }));
+            actions = actions.child(
+                button
+                    .on_click(move |_, _, cx| {
+                        let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
+                            ConnectionCommand::ReviewMessage {
+                                id: id.clone(),
+                                session_id: session_id.clone(),
+                                send,
+                            },
+                        ));
+                    })
+                    .map(design::in_sight),
+            );
         }
     }
     if message.delivery == MessageDelivery::Expired {
@@ -117,14 +122,18 @@ pub(crate) fn render(
         if short {
             renew = renew.flex_1().min_w_0();
         }
-        actions = actions.child(renew.on_click(move |_, _, cx| {
-            let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
-                ConnectionCommand::RenewReview {
-                    id: id.clone(),
-                    session_id: session_id.clone(),
-                },
-            ));
-        }));
+        actions = actions.child(
+            renew
+                .on_click(move |_, _, cx| {
+                    let _ = cx.global::<RuntimeClient>().0.send(Command::Connections(
+                        ConnectionCommand::RenewReview {
+                            id: id.clone(),
+                            session_id: session_id.clone(),
+                        },
+                    ));
+                })
+                .map(design::in_sight),
+        );
     }
     let trust = trust_prompt(message, trusted).map(|(question, label)| {
         let channel = message.channel;
@@ -160,7 +169,8 @@ pub(crate) fn render(
                                 trusted: !trusted,
                             },
                         ));
-                    }),
+                    })
+                    .map(design::in_sight),
             )
     });
     let (save_id, save_session) = (message.id.clone(), message.session_id.clone());
@@ -197,7 +207,8 @@ pub(crate) fn render(
                 let _ = cx.global::<RuntimeClient>().0.send(Command::Artifacts(
                     sovra_core::artifacts::ArtifactCommand::Save(draft),
                 ));
-            })),
+            }))
+            .map(design::in_sight),
     );
     v_flex()
         .id(("message-review", index))

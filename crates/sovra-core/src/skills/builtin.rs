@@ -6,6 +6,13 @@ use super::{Skill, SkillAction, SkillKind};
 use crate::group::GroupPage;
 use crate::records::{RecordKind, RecordPage};
 
+/// The one example of a task for a workflow: on the Workflows page, on the
+/// skill's card and in its help, and in the message box's hint. It names a task
+/// Sovra can build, try and run today. The workflow it describes is written out
+/// in `workflow_desk/example_tests.rs`, so an example nobody can build fails there.
+pub const WORKFLOW_EXAMPLE: &str =
+    "Every weekday at nine, count the files in my Invoices folder and tell me how many there are.";
+
 /// Plain-English presentation metadata for a [`Skill`] on the Skills page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCardCopy {
@@ -57,6 +64,7 @@ impl Skill {
             "try-first" => "Choose which helper to try first",
             "what-to-teach" => "See what is ready to teach",
             "schedules" => "One-time and repeating tasks that run on their own",
+            "workflows" => "Automate a task",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
             "report-bug" => "Report a problem with Sovra",
@@ -240,6 +248,10 @@ impl Skill {
             "schedules" => (
                 "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
                 "/schedules ".to_owned(),
+            ),
+            "workflows" => (
+                WORKFLOW_EXAMPLE.to_owned(),
+                format!("/workflows {WORKFLOW_EXAMPLE}"),
             ),
             "agents" => (
                 "Open Models, turn on Choose an AI by how hard the question is under Your chat AI, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
@@ -889,6 +901,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open one-time and repeating tasks that run on their own, including a WhatsApp or Telegram text, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.",
             SkillAction::Schedules,
             &[],
+        ),
+        action(
+            "workflows",
+            "Automate a task",
+            "Describe a task you want done the same way every time, like counting the files in a folder every weekday at nine, or checking your Notion every Monday for tasks due this week. Sovra's helper builds it for you and tells you what it does. When an app like Notion has to be connected first, you see a short plan with a button for that. You can also build a workflow by hand, step by step, on the Workflows page. Press Run to start it, or turn on one that has a start time. Sovra asks you once about anything new it may do. After that it also stands on Skills, and runs when you send its name in chat.",
+            SkillAction::Workflows,
+            &["workflow", "automate"],
         ),
         action(
             "agents",
@@ -1572,6 +1591,7 @@ fn action(
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         "tell-sessions" => "What the sessions should know",
+        "workflows" => "What you want done, in your own words",
         "bring-in" | "update-copy" => {
             "The session's number, like 2 (blank for the one you have open)"
         }

@@ -157,9 +157,9 @@ pub(crate) fn finding_words(kind: FindingKind) -> (&'static str, IconName, &'sta
             "What kind of table a file holds and how complete it is.",
         ),
         FindingKind::Morphology => (
-            "Word forms",
+            "Word forms and shapes",
             IconName::PenLine,
-            "Words matched by their root, so “notes” also finds “note”.",
+            "Words matched by their root, so “notes” also finds “note”, and shapes found in simple black-and-white pictures.",
         ),
         FindingKind::Topology => (
             "Patterns in numbers",

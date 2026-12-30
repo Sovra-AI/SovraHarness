@@ -66,6 +66,16 @@ pub enum RemoteOperation {
         sequence: u32,
         request: super::AgentOperation,
     },
+    /// Something to do with workflows, by the names in the workflow reads: try, run,
+    /// stop, turn on or off, answer, approve a plan. Never replayed, like a control.
+    Workflow {
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+        /// One press of the person's. The same one again is the same act, done once.
+        press: super::Press,
+        request: Box<super::WorkflowOperation>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +109,11 @@ pub enum RemoteResponse {
         /// its direct addresses, in pairing-code order. A phone that saves these after
         /// every Hello follows the computer to a new network without any lookup service.
         address: PeerAddress,
+        /// What this computer can be asked beyond the first version of the protocol,
+        /// by name ([`super::WORKFLOWS_FEATURE`]). A phone passes over a name it does
+        /// not know, and tells the person to update Sovra when one it needs is missing.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<String>,
     },
     Result {
         value: serde_json::Value,

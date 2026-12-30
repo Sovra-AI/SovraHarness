@@ -200,6 +200,19 @@ impl GroupKnowledge {
             .and_then(std::sync::Weak::upgrade)
     }
 
+    /// Whether the project with this id is shared with a group from here.
+    pub(crate) async fn holds_project(&self, project: &str) -> bool {
+        self.0
+            .read()
+            .await
+            .values()
+            .flat_map(|group| &group.views)
+            .flat_map(|view| view.artifacts.values())
+            .any(|item| {
+                item.language == SHARED_PROJECT && item.origin == project && item.is_latest()
+            })
+    }
+
     fn group(&self, id: &GroupId) -> Option<Arc<Groups>> {
         self.5
             .read()
@@ -252,7 +265,6 @@ impl GroupKnowledge {
             .expect("admitted cache lock is never poisoned")
             .contains(device)
     }
-
     /// Adds group knowledge to a turn that already reads personal memory. Turns
     /// without a reader (untrusted senders, remembering paused) get none either.
     pub(crate) fn wrap(
@@ -447,9 +459,15 @@ pub(crate) struct GroupRuntime {
     pub(crate) summary: tokio::sync::watch::Receiver<String>,
     commands: Sender<GroupCommand>,
     pub(crate) knowledge: GroupKnowledge,
+    /// Told once the network of groups is closed; see [`Self::stop`].
+    closed: async_channel::Receiver<()>,
     /// Owns every group task; dropping the runtime cancels them all.
     _tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
 }
+
+/// How long the other computers of a group are given to hear that this one is
+/// going, when Sovra closes.
+const CLOSING: Duration = Duration::from_secs(1);
 
 fn spawner(
     tasks: &Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
@@ -1176,7 +1194,10 @@ impl GroupRuntime {
         let spawn = spawner(&tasks, handle);
         let readers = knowledge.clone();
         let launch = spawn.clone();
+        let (closing, closed) = async_channel::bounded::<()>(1);
         launch(Box::pin(async move {
+            // Dropped when this task is over, which is what `stop` waits for.
+            let _closing = closing;
             let unavailable_summary = "I couldn’t check this computer’s groups. Open Groups on the computer to try again.";
             let Some(services) = services else {
                 summary_tx.send_replace(unavailable_summary.into());
@@ -1290,7 +1311,21 @@ impl GroupRuntime {
             summary,
             commands,
             knowledge,
+            closed,
             _tasks: tasks,
+        }
+    }
+
+    /// Closes the network of groups, then ends every task of theirs. Dropped
+    /// without this, the network is never closed: its own tasks go on, and
+    /// Sovra waits for them until it gives up.
+    pub(crate) async fn stop(self) {
+        self.commands.close();
+        if tokio::time::timeout(CLOSING, self.closed.recv())
+            .await
+            .is_err()
+        {
+            tracing::debug!("the network of groups did not close in time");
         }
     }
 
@@ -2025,13 +2060,18 @@ const NEARBY_LISTEN_MS: u64 = 4_000;
 /// How long either side waits for the other person to compare pictures.
 const PICTURE_CHECK: Duration = Duration::from_millis(SHORT_CODE_LIFETIME_MS.unsigned_abs());
 
+/// What one computer is sent of something new.
+struct Parcel {
+    to: PeerAddress,
+    knowledge: Vec<KnowledgeOp>,
+}
+
 /// Maximum simultaneous borrowed AI jobs executed on one lending computer.
 const MAX_CONCURRENT_BORROWED_JOBS: usize = 2;
 /// Maximum socket addresses stored per peer address entry.
 const MAX_PEER_ADDRS: usize = 16;
 /// Maximum relay URL length accepted in a peer address entry.
 const MAX_RELAY_URL_CHARS: usize = 256;
-
 struct Groups {
     qr: Option<QrEncoder>,
     transport: Arc<dyn GroupTransport>,
@@ -3483,36 +3523,50 @@ impl Groups {
         }
     }
 
+    /// What each of `peers` is to be sent of `knowledge`, marked as on its way there.
+    ///
+    /// The caller still holds the lock under which it added the operations. Marked any
+    /// later, a computer that catches up in between is handed a second copy.
+    fn pack(inner: &mut Inner, peers: Vec<PeerAddress>, knowledge: &[KnowledgeOp]) -> Vec<Parcel> {
+        peers
+            .into_iter()
+            .map(|to| {
+                // A two-person space's history only ever goes to that pair's computers.
+                let mut knowledge = match &inner.roster {
+                    Some(roster) if !knowledge.is_empty() => {
+                        Self::reachable(roster, knowledge.to_vec(), &to.device)
+                    }
+                    Some(_) | None => Vec::new(),
+                };
+                if !knowledge.is_empty() {
+                    // Whatever is already on its way to this computer is left alone.
+                    let on_the_way = inner.pushing.entry(to.device).or_default();
+                    knowledge.retain(|op| on_the_way.insert(op.hash()));
+                }
+                Parcel { to, knowledge }
+            })
+            .collect()
+    }
+
     /// Sends new operations to every other computer, each on its own owned task.
     fn broadcast(
         self: &Arc<Self>,
         group: GroupId,
-        peers: Vec<PeerAddress>,
         membership: &[MembershipOp],
-        knowledge: &[KnowledgeOp],
+        parcels: Vec<Parcel>,
     ) {
-        for peer in peers {
+        for Parcel {
+            to: peer,
+            knowledge,
+        } in parcels
+        {
+            if membership.is_empty() && knowledge.is_empty() {
+                continue;
+            }
             let groups = self.clone();
             let membership = membership.to_vec();
-            let knowledge = knowledge.to_vec();
             (self.spawn)(Box::pin(async move {
-                // A two-person space's history only ever goes to that pair's computers.
-                let knowledge = groups.for_device(knowledge, &peer.device).await;
-                // Whatever is already on its way to this computer is left alone.
-                let (knowledge, sending) = {
-                    let mut inner = groups.inner.lock().await;
-                    let on_the_way = inner.pushing.entry(peer.device).or_default();
-                    let knowledge: Vec<KnowledgeOp> = knowledge
-                        .into_iter()
-                        .filter(|op| !on_the_way.contains(&op.hash()))
-                        .collect();
-                    let sending: Vec<OpHash> = knowledge.iter().map(KnowledgeOp::hash).collect();
-                    on_the_way.extend(sending.iter().copied());
-                    (knowledge, sending)
-                };
-                if membership.is_empty() && knowledge.is_empty() {
-                    return;
-                }
+                let sending: Vec<OpHash> = knowledge.iter().map(KnowledgeOp::hash).collect();
                 let request = PeerRequest::Push {
                     group,
                     membership,
@@ -3535,14 +3589,6 @@ impl Groups {
     }
 
     /// Only the operations whose space `device` belongs to.
-    async fn for_device(&self, ops: Vec<KnowledgeOp>, device: &DeviceId) -> Vec<KnowledgeOp> {
-        let inner = self.inner.lock().await;
-        let Some(roster) = inner.roster.as_ref() else {
-            return Vec::new();
-        };
-        Self::reachable(roster, ops, device)
-    }
-
     fn reachable(
         roster: &GroupState,
         ops: Vec<KnowledgeOp>,
@@ -5885,9 +5931,10 @@ impl Groups {
         let snapshot = Self::snapshot_record(&mut inner);
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
+        let parcels = Self::pack(&mut inner, peers, &[]);
         drop(inner);
         let _ = self.persist_snapshot(snapshot).await;
-        self.broadcast(roster.group, peers, &[op], &granted);
+        self.broadcast(roster.group, &[op], parcels);
         if left {
             self.publish_left().await;
         } else {
@@ -6067,6 +6114,7 @@ impl Groups {
         }
         inner.dirty_lanes.insert(lane);
         let peers = self.peers(&inner);
+        let parcels = Self::pack(&mut inner, peers, &new_ops);
         let lane_count = inner
             .record
             .knowledge
@@ -6094,7 +6142,7 @@ impl Groups {
             )));
         }
         if !new_ops.is_empty() {
-            self.broadcast(roster.group, peers, &[], &new_ops);
+            self.broadcast(roster.group, &[], parcels);
             self.announce_heads(roster.group, lane, lane_count, last_hash)
                 .await;
         }
@@ -6252,7 +6300,6 @@ impl Groups {
                     .sign(self.transport.sign(&unsigned.signing_bytes())),
             )
         });
-        let peers = self.peers(&inner);
         let rejection = match &op {
             Some(op) => {
                 inner.opened.insert(op.hash(), body);
@@ -6334,9 +6381,12 @@ impl Groups {
             .count() as u64;
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
+        // Key grants made on the way go out even when the share itself was refused.
+        let peers = self.peers(&inner);
+        let parcels = Self::pack(&mut inner, peers, &new_ops);
         drop(inner);
         if !new_ops.is_empty() {
-            self.broadcast(roster.group, peers, &[], &new_ops);
+            self.broadcast(roster.group, &[], parcels);
             self.announce_heads(roster.group, lane, lane_count, op_hash)
                 .await;
         }
@@ -6611,17 +6661,14 @@ impl Groups {
         };
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
+        let others = peers
+            .into_iter()
+            .filter(|peer| peer.device != from)
+            .collect();
+        let parcels = Self::pack(&mut inner, others, &granted);
         drop(inner);
         let _ = self.persist_snapshot(snapshot).await;
-        self.broadcast(
-            group,
-            peers
-                .into_iter()
-                .filter(|peer| peer.device != from)
-                .collect(),
-            &added,
-            &granted,
-        );
+        self.broadcast(group, &added, parcels);
         self.emit(GroupEvent::Pairing(PairingStep::PeerConnected))
             .await;
         self.emit(GroupEvent::Pairing(PairingStep::SkipCode)).await;
@@ -7212,6 +7259,7 @@ mod tests {
             summary: tokio::sync::watch::channel(String::new()).1,
             commands,
             knowledge: GroupKnowledge::default(),
+            closed: async_channel::bounded(1).1,
             _tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),
         };
         assert!(worker.send(GroupCommand::Load).is_ok());
@@ -7331,6 +7379,48 @@ mod tests {
         ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
             Ok(sovra_core::MemoryContext::default())
         }
+    }
+
+    #[tokio::test]
+    async fn a_project_is_held_by_a_group_only_while_it_is_shared_there() {
+        let groups = GroupKnowledge::default();
+        let mut project = SharedArtifact {
+            id: OpHash([7; 32]),
+            title: "Office move".into(),
+            kind: sovra_core::artifacts::ArtifactKind::Document,
+            language: SHARED_PROJECT.into(),
+            content: "".into(),
+            author: DeviceId([1; 32]),
+            person: None,
+            shared_by: "Sam".into(),
+            computer: "Desk".into(),
+            shared_at: Timestamp(1),
+            replaces: Vec::new(),
+            status: sovra_core::group::DetailStatus::Current,
+            from_former_member: false,
+            origin: "office".into(),
+            space: Space::Group,
+        };
+        let held = async |project: &SharedArtifact| {
+            let mut view = KnowledgeView::default();
+            view.artifacts.insert(project.id, project.clone());
+            groups.0.write().await.insert(
+                0,
+                VisibleGroup {
+                    id: "Office".into(),
+                    name: "Office".into(),
+                    views: vec![Arc::new(view)],
+                    members: std::collections::BTreeMap::new(),
+                },
+            );
+            (
+                groups.holds_project("office").await,
+                groups.holds_project("another").await,
+            )
+        };
+        assert_eq!(held(&project).await, (true, false));
+        project.status = sovra_core::group::DetailStatus::Redacted;
+        assert_eq!(held(&project).await, (false, false));
     }
 
     #[tokio::test]

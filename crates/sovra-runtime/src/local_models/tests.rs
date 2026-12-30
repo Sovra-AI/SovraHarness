@@ -227,3 +227,90 @@ async fn a_server_sovra_did_not_start_that_does_not_answer_is_reported() {
     let error = servers.ensure_ready(&connection).await.unwrap_err();
     assert!(error.0.contains("not responding"), "{error:?}");
 }
+
+/// A stand-in for Ollama that loads a model when asked to and then says how much
+/// room it made. Returns the requests it was sent, in order.
+async fn ollama(
+    says: Option<u64>,
+) -> (
+    ModelConnection,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    tokio::task::JoinSet<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut connection = ModelConnection::new("test", sovra_core::models::ProviderKind::Ollama);
+    connection.base_url = format!("http://{}", listener.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let mut server = tokio::task::JoinSet::new();
+    server.spawn(async move {
+        let mut loaded = false;
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut input = [0; 4096];
+            let count = stream.read(&mut input).await.unwrap_or(0);
+            let request = String::from_utf8_lossy(&input[..count]).into_owned();
+            let line = request.lines().next().unwrap_or_default().to_owned();
+            let body = if line.starts_with("POST /api/generate") {
+                loaded = true;
+                serde_json::json!({"done": true})
+            } else if line.starts_with("GET /api/ps") {
+                let models = if loaded {
+                    vec![serde_json::json!({"model": "small:latest", "context_length": says})]
+                } else {
+                    vec![]
+                };
+                serde_json::json!({"models": models})
+            } else {
+                serde_json::json!({"version": "test"})
+            }
+            .to_string();
+            seen.lock().unwrap().push(line);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+        }
+    });
+    (connection, asked, server)
+}
+
+/// Regression: Sovra planned for the 262,144 tokens a model was trained on while the
+/// server had made room for 65,536 and dropped the start of a long chat unnoticed.
+#[tokio::test]
+async fn the_room_a_server_made_is_asked_for_once_and_the_model_loaded_first() {
+    let (connection, asked, _server) = ollama(Some(65_536)).await;
+    let servers = LocalModelServers::new(vec![]);
+    for _ in 0..3 {
+        assert_eq!(
+            servers.loaded_context(&connection, "small").await,
+            Some(65_536)
+        );
+    }
+    let asked = asked.lock().unwrap().clone();
+    let count = |start: &str| asked.iter().filter(|line| line.starts_with(start)).count();
+    assert_eq!(count("POST /api/generate"), 1, "{asked:?}");
+    assert_eq!(
+        count("GET /api/ps"),
+        2,
+        "before and after loading: {asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_does_not_say_is_not_asked_to_load_again_and_again() {
+    let (connection, asked, _server) = ollama(None).await;
+    let servers = LocalModelServers::new(vec![]);
+    for _ in 0..3 {
+        assert_eq!(servers.loaded_context(&connection, "small").await, None);
+    }
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 4, "version, loaded, load, loaded: {asked:?}");
+    let mut remote = connection.clone();
+    remote.base_url = "https://models.example.com".into();
+    assert_eq!(servers.loaded_context(&remote, "small").await, None);
+}

@@ -648,7 +648,9 @@ you haven't opened, choose **New project → Choose a folder…**. Open **Sessio
 or type `/coding-sessions` in Code. Leave your helper running in its original terminal.
 
 Sovra checks about every five seconds for local sessions in your projects,
-including corresponding folders in linked Git worktrees. When you open
+including corresponding folders in linked Git worktrees. It reads a saved session
+again only when its file has changed. A worktree made in a terminal can take up to
+half a minute to appear; the button **Find terminal agents again** looks at once. When you open
 a checkout as a project it takes priority. The overview reads available
 session information locally. Opening a row leaves the original program
 and conversation alone. **Git** links open helpers to their worktrees.
@@ -759,7 +761,7 @@ running now.
 
 | What happens | What it does to your agents |
 | --- | --- |
-| You close the window while something runs | Agents that work or wait for you, active goals, commands Sovra's own helper left running, open Code terminals, replies being written, training and phone access all carry on |
+| You close the window while something runs | Agents that work or wait for you, active goals, commands Sovra's own helper left running, open Code terminals, replies being written, training, workflows that run, wait for you or start at a set time, and phone access all carry on |
 | You close the window and nothing runs | Sovra quits, as before |
 | The terminal that started Sovra is closed (Linux and macOS) | They carry on |
 | The computer sleeps | They pause with it. A turn that loses its connection may end with an error |
@@ -770,8 +772,9 @@ running now.
 Files an agent already changed stay changed in every case. Sovra does not open again
 by itself after a crash or a restart of the computer.
 
-- **The first close asks**: **Keep working**, **Stop everything and quit** or
-  **Cancel**. Once you have chosen **Keep working**, later closes in the same run of
+- **The first close asks**: **Keep working**, **Quit Sovra** or
+  **Cancel**. It lists what quitting stops, and what goes on when Sovra is opened
+  again. Once you have chosen **Keep working**, later closes in the same run of
   Sovra do not ask; a notice from your computer says that Sovra is still running.
 - **To come back**, open Sovra again the way you usually do, or click one of its
   notices. The window opens with the same chats, pages and unsent words. A plugin
@@ -786,9 +789,13 @@ by itself after a crash or a restart of the computer.
   and quits by itself. Opening it, or new work such as a scheduled task, ends that wait.
 - **Phone access that is on keeps Sovra running** with no end, also when no agent
   works or it is trying to come back after a sleep, until you turn it off or quit.
-- **To stop everything**, choose **Stop everything and quit** in Settings, or press
+- **A workflow that is switched on keeps Sovra running** until its last time is over,
+  you switch it off or quit
+  ([Let it start by itself](workflows.md#let-it-start-by-itself)).
+- **To stop your sessions**, choose **Quit Sovra** in Settings, or press
   Ctrl+Q (on a Mac ⌘Q, or **Quit** in the menu bar). Both list what will stop and
-  ask every time; **Close window** there lets the work carry on instead. Every agent stops first, then every conversation is saved, within 45
+  what goes on when Sovra is opened again, such as a [workflow](workflows.md) that
+  waits for you, and ask every time while something runs; **Close window** there lets the work carry on instead. Every agent stops first, then every conversation is saved, within 45
   seconds. In a very large project the last **Revert to here** may be missing. From a
   terminal, use `sovra --stop-agents`.
 - **Restart to update** asks too, when agents or other work would stop.

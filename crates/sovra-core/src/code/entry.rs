@@ -13,8 +13,8 @@
 
 use super::devices::{DeviceKind, DeviceModel, DeviceTarget, device_model};
 use crate::coding::{
-    CodingRequest, asks_for_work, classify_coding_request, has_build_request, is_howto,
-    normalize_request, opens_with_verb, project_folder_name, words,
+    CodingRequest, asks_for_work, classify_coding_request, has_build_request, is_for_workflows,
+    is_howto, normalize_request, opens_with_verb, project_folder_name, words,
 };
 use crate::raspberry_pi::{Family, PiSetup};
 
@@ -135,7 +135,7 @@ pub fn code_entry(prompt: &str, earlier: &[&str], coding_enabled: bool) -> Optio
         return None;
     }
     let text = normalize_request(prompt);
-    if text.is_empty() {
+    if text.is_empty() || is_for_workflows(&text) {
         return None;
     }
     let recent = &earlier[earlier.len().saturating_sub(EARLIER_MESSAGES)..];

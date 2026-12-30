@@ -21,6 +21,9 @@ pub(crate) struct Selection {
     initialized: bool,
     enabled: bool,
     harness: Option<AdkHarness>,
+    /// The AI answers one request after the other, so a chat's turn waits for whatever is
+    /// asked of it here.
+    one_at_a_time: bool,
     pause_epoch: u64,
 }
 
@@ -61,7 +64,9 @@ impl MemoryControl {
             });
         }
     }
-    pub(crate) fn publish(&self, enabled: bool, harness: Option<AdkHarness>) {
+    /// `one_at_a_time` is whether the AI is a server of the person's own. Those answer one
+    /// request after the other, and one that is broken off costs nothing.
+    pub(crate) fn publish(&self, enabled: bool, harness: Option<AdkHarness>, one_at_a_time: bool) {
         self.sender.send_if_modified(|selection| {
             let enabled = enabled && self.requested.load(Ordering::SeqCst);
             let same_model = match (&selection.harness, &harness) {
@@ -75,6 +80,7 @@ impl MemoryControl {
             selection.initialized = true;
             selection.enabled = enabled;
             selection.harness = harness;
+            selection.one_at_a_time = one_at_a_time;
             true
         });
     }
@@ -393,6 +399,7 @@ impl Worker {
                     && self.jobs.len() < self.slots && !crate::model_priority::busy() => {
                     dispatch_pending = false;
                     let Some(harness) = selection.harness.clone() else { continue; };
+                    let gives_way = selection.one_at_a_time;
                     let Ok(permit) = self.permits.clone().try_acquire_owned() else {
                         // Nothing says when another worker frees a permit.
                         look = look.min(tokio::time::Instant::now() + RECOVERY_POLL);
@@ -408,7 +415,7 @@ impl Worker {
                             let task = self.jobs.spawn(async move {
                                 let _permit = permit;
                                 let progress = Arc::new(JobProgress::new(limit));
-                                let work = process_chunk(store, harness, projects, task_claim, progress.clone());
+                                let work = process_chunk(store, harness, projects, task_claim, progress.clone(), gives_way);
                                 tokio::pin!(work);
                                 loop {
                                     tokio::select! {
@@ -629,12 +636,31 @@ async fn with_same_readers(
     Ok((related, recent))
 }
 
+/// What the AI answers. With `gives_way` a chat that begins comes first: the job goes back
+/// in line, and what it had saved is not asked again.
+///
+/// A person who had just been answered wrote on, and an AI on their own computer finished
+/// what it was noting down before it read their message.
+async fn answer_of<T, E: ToString>(
+    asked: impl Future<Output = Result<T, E>>,
+    gives_way: bool,
+) -> Result<T, String> {
+    let answer = if gives_way {
+        let answer = crate::model_priority::unless_a_turn_begins(asked).await;
+        answer.ok_or(WAITED_FOR_CHAT)?
+    } else {
+        asked.await
+    };
+    answer.map_err(|error| error.to_string())
+}
+
 async fn process_chunk(
     store: Arc<dyn MemoryStore>,
     harness: AdkHarness,
     projects: crate::projects::ProjectGate,
     mut claim: MemoryClaim,
     progress: Arc<JobProgress>,
+    gives_way: bool,
 ) -> Result<(), String> {
     static CONSOLIDATION: OnceLock<Mutex<()>> = OnceLock::new();
     progress
@@ -675,10 +701,11 @@ async fn process_chunk(
         saved.clone()
     } else {
         let saved = sovra_core::MemoryExtractedChunk {
-            candidates: harness
-                .extract_memories_in_context(&source, &context)
-                .await
-                .map_err(|error| error.to_string())?,
+            candidates: answer_of(
+                harness.extract_memories_in_context(&source, &context),
+                gives_way,
+            )
+            .await?,
             model: harness.memory_model_name().to_owned(),
         };
         store
@@ -748,10 +775,8 @@ async fn process_chunk(
         let candidates = if known.is_empty() || extracted.candidates.is_empty() {
             extracted.candidates.clone()
         } else {
-            harness
-                .reconcile_memories(&source, &extracted.candidates, &known)
-                .await
-                .map_err(|error| error.to_string())?
+            let reconciles = harness.reconcile_memories(&source, &extracted.candidates, &known);
+            answer_of(reconciles, gives_way).await?
         };
         match store
             .complete_memory(&claim, candidates, &extracted.model, crate::now())

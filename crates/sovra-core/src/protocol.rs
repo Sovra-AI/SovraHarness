@@ -75,6 +75,20 @@ pub enum Command {
     /// Terminal approvals and settings.
     Terminal(crate::terminal::TerminalCommand),
     Schedule(crate::schedules::ScheduleCommand),
+    /// Workflows as saved things: make one, change it by checked edits, keep
+    /// and restore versions, turn it on and off.
+    WorkflowDesk(crate::workflow_desk::DeskCommand),
+    /// What the person does with a plan for a new workflow on its card. Only a
+    /// screen sends this: the helper has no way to say it.
+    WorkflowPlan(crate::workflow_builder::PlanCommand),
+    /// Running workflows: start one now, stop, answer a question, look at a
+    /// run. Every one of these is a person's.
+    Workflow(crate::workflow_runs::WorkflowCommand),
+    /// Asks how these runs stand, and to be told when that changes, until each
+    /// has ended: a line in a chat says it. No person presses this.
+    FollowWorkflowRuns {
+        runs: Vec<crate::workflows::RunId>,
+    },
     /// Groups of people and their computers.
     Group(crate::group::GroupCommand),
     RunWithFiles {
@@ -196,6 +210,16 @@ pub enum Event {
     /// call names its own conversation, so cards for background chats are kept too.
     Terminal(crate::terminal::TerminalEvent),
     Schedule(crate::schedules::ScheduleEvent),
+    /// What happened to a saved workflow. Each change is saved before its
+    /// event is sent.
+    WorkflowDesk(crate::workflow_desk::DeskEvent),
+    /// Where a plan for a new workflow stands now, in the chat it was shown in.
+    WorkflowPlan(crate::workflow_builder::PlanEvent),
+    /// What happened to a run, a question or a stop.
+    Workflow(crate::workflow_runs::WorkflowEvent),
+    /// A workflow wrote a line into a chat. Boxed: a line is large next to the
+    /// other events, and every event is queued by value.
+    WorkflowLine(Box<crate::workflow_chat::WorkflowLine>),
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
@@ -284,6 +308,7 @@ impl Event {
             | Self::ChatTitleGenerated { session_id, .. }
             | Self::Memory(crate::MemoryEvent::SourceSaved { session_id, .. }) => Some(session_id),
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
+            Self::WorkflowPlan(event) => Some(&event.session_id),
             Self::Code(_)
             | Self::RemoteControl(_)
             | Self::PhoneInstall(_)
@@ -320,6 +345,10 @@ impl Event {
             | Self::Mcp(_)
             | Self::Terminal(_)
             | Self::Schedule(_)
+            | Self::WorkflowDesk(_)
+            | Self::Workflow(_)
+            // It names the chat it stands in and is no part of a reply there.
+            | Self::WorkflowLine(_)
             | Self::Training(_)
             | Self::Group(_)
             | Self::ChatHistoryLoaded { .. }

@@ -162,7 +162,7 @@ impl MemoryStore for Store {
 
 fn open(store: &Arc<Store>) -> (Arc<dyn MemoryReader>, MemoryControl) {
     let control = MemoryControl::new();
-    control.publish(true, None);
+    control.publish(true, None, false);
     (turn(store, &control), control)
 }
 
@@ -301,7 +301,7 @@ async fn later_turns_reuse_who_the_person_is_until_a_detail_changes_or_rememberi
 
     control.request(false);
     control.request(true);
-    control.publish(true, None);
+    control.publish(true, None, false);
     turn(&store, &control)
         .search(question("Suggest a film"))
         .await

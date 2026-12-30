@@ -258,6 +258,8 @@ pub enum ChromeKey {
     NavProjectsTooltip,
     LoginContinueGuest,
     LoginGuestHint,
+    NavWorkflows,
+    NavWorkflowsTooltip,
 }
 
 /// For each key, by its declaration number, its place in [`ChromeKey::ALL`]. Worked out
@@ -286,7 +288,7 @@ impl ChromeKey {
         CHROME_PLACES[self as usize] as usize
     }
 
-    pub const ALL: [Self; 101] = [
+    pub const ALL: [Self; 103] = [
         Self::LoginWelcomeTitle,
         Self::LoginWelcomeSubtitle,
         Self::LoginCreateTitle,
@@ -388,6 +390,8 @@ impl ChromeKey {
         Self::LoginContinueGuest,
         Self::LoginGuestHint,
         Self::LoginCopyLink,
+        Self::NavWorkflows,
+        Self::NavWorkflowsTooltip,
     ];
 }
 
@@ -1144,6 +1148,8 @@ fn arabic(key: ChromeKey) -> &'static str {
         ChromeKey::NavCode => "البرمجة",
         ChromeKey::NavCodeTooltip => "العمل على ملفات مشروع على هذا الكمبيوتر",
         ChromeKey::NavProjects => "المشاريع",
+        ChromeKey::NavWorkflows => "سير العمل",
+        ChromeKey::NavWorkflowsTooltip => "مهام ينجزها Sovra بالطريقة نفسها في كل مرة",
         ChromeKey::NavProjectsTooltip => "اجمع محادثات وملفات موضوع واحد في مكان واحد",
         ChromeKey::NavTraining => "التدريب",
         ChromeKey::NavTrainingTooltip => "علّم نموذج ذكاء اصطناعي خاصاً بك، مع مجموعتك",
@@ -1264,6 +1270,8 @@ fn english(key: ChromeKey) -> &'static str {
         ChromeKey::NavCode => "Code",
         ChromeKey::NavCodeTooltip => "Work on a project on this computer",
         ChromeKey::NavProjects => "Projects",
+        ChromeKey::NavWorkflows => "Workflows",
+        ChromeKey::NavWorkflowsTooltip => "Tasks Sovra does the same way every time",
         ChromeKey::NavProjectsTooltip => "Keep the chats and files for one thing together",
         ChromeKey::NavTraining => "Training",
         ChromeKey::NavTrainingTooltip => "Teach your own AI model, with your group",
@@ -1588,6 +1596,54 @@ mod tests {
                     info.tag
                 );
             }
+        }
+    }
+
+    #[test]
+    fn workflows_is_named_in_each_language_or_falls_back_to_english() {
+        // Packs with no confident wording yet leave the cell empty, and the
+        // English shows. Translating one means filling its cell and taking it
+        // off these lists.
+        const LABEL_IN_ENGLISH: [&str; 2] = ["ha", "zu"];
+        const TOOLTIP_IN_ENGLISH: [&str; 21] = [
+            "am", "ha", "yo", "ig", "zu", "mn", "si", "my", "km", "lo", "ps", "sd", "ku", "ckb",
+            "yi", "dv", "ug", "so", "rw", "ht", "jv",
+        ];
+        let english = UiLanguage::english();
+        let label = chrome(&english, ChromeKey::NavWorkflows);
+        let tooltip = chrome(&english, ChromeKey::NavWorkflowsTooltip);
+        assert_eq!(label, "Workflows");
+        assert_eq!(tooltip, "Tasks Sovra does the same way every time");
+        for info in world_languages() {
+            if info.tag == "en" {
+                continue;
+            }
+            let language = UiLanguage::from_tag(info.tag);
+            let own_label = chrome(&language, ChromeKey::NavWorkflows);
+            let own_tooltip = chrome(&language, ChromeKey::NavWorkflowsTooltip);
+            assert_eq!(
+                own_label == label,
+                LABEL_IN_ENGLISH.contains(&info.tag),
+                "{} label: {own_label}",
+                info.tag
+            );
+            assert_eq!(
+                own_tooltip == tooltip,
+                TOOLTIP_IN_ENGLISH.contains(&info.tag),
+                "{} tooltip: {own_tooltip}",
+                info.tag
+            );
+            // Every wording names the product the same way.
+            assert!(own_tooltip.contains("Sovra"), "{}: {own_tooltip}", info.tag);
+            // The sidebar gives a label one line.
+            assert!(
+                own_label.chars().count() <= 24 && !own_label.contains('\n'),
+                "{}: {own_label}",
+                info.tag
+            );
+        }
+        for tag in LABEL_IN_ENGLISH {
+            assert!(TOOLTIP_IN_ENGLISH.contains(&tag), "{tag}");
         }
     }
 

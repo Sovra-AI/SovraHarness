@@ -24,6 +24,15 @@ On a wide window, project tools appear beside the conversation. Use **Wider**,
 On smaller windows, press **Tools** to open a full view and **Back to chat**
 to continue where you were. The arrow at the top returns to all projects.
 
+A [workflow](workflows.md), a [screen](screens.md) or the code of a reply opens beside
+the project's chat, in the place of the project tools. **Tools** puts it away and brings
+the tools back. In a smaller window it covers the project's page, and **Back to chat**
+leads back to the conversation. To have a workflow built in a project chat, send
+`/workflows` and your own words. The chat stays in the project. The workflow is listed
+on the Workflows page, and in the project only if you add it from **Artifacts**. What it
+says when it runs stands in that chat, but not in a project you share with other people:
+there it uses a chat of its own, which they do not have.
+
 - **Overview** brings recent conversations, sources and saved work together.
 - **Agents** lets you choose a helper or a group for this conversation.
   Use **Add a helper** to create one for your team. On a small screen open
@@ -111,6 +120,9 @@ you want from **Projects**.
   question, even if you discussed it earlier. A new file attached directly to
   a message goes through the separate attachment reader. Use **Add** first
   when you want a document to stay in the project.
+- **Every Monday at nine, count the files in my Invoices folder** is something to do
+  again and again, not a question about your documents. Sovra answers it with all its
+  tools, so it can build a [workflow](workflows.md) for it.
 
 When a chat starts with a project lookup or document question, its title
 comes from your question. You can rename it in the chat list.
@@ -208,7 +220,8 @@ project away. Delete unwanted files in the folder.
 In a compatible iOS or Android app, choose a project to open its conversations
 or start a new one. Check the project name above the chat before sending.
 Open Artifacts to search by project or type. You can read saved work,
-project notes, meetings and indexed file text. A folder lists indexed names.
+project notes, meetings and indexed file text. A saved workflow is written out as its
+steps. A folder lists indexed names.
 Recordings, saved artifacts, project documents, and chat attachments appear
 inline in chat messages styled by file type. Tap a recording or file to fetch
 encrypted chunks over your paired connection and play or view it directly **on

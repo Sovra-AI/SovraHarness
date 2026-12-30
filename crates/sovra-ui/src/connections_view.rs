@@ -11,6 +11,7 @@ use gpui_kit::component::{
     switch::Switch,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Bounds, Context, Entity, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _,
@@ -30,6 +31,7 @@ use sovra_core::models::ProviderKind;
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, ShowLocalAi, caption, pill};
+use crate::service_connect_view::{AddMode, needs_you_words};
 use crate::settings_view::settings_section;
 
 pub(crate) struct WhatsAppForm {
@@ -898,10 +900,8 @@ impl ModelsView {
     ) {
         self.manual_form = None;
         self.discard_confirm = false;
-        if kind == CatalogueKind::WebAddress
-            && self.services_screen.mode == crate::service_connect_view::AddMode::RaspberryPi
-        {
-            self.services_screen.mode = crate::service_connect_view::AddMode::Paste;
+        if kind == CatalogueKind::WebAddress && self.services_screen.mode == AddMode::RaspberryPi {
+            self.services_screen.mode = AddMode::Paste;
         }
         // An account that only needs signing in again goes straight to it. A
         // saved setup that was never connected keeps its Connect, Edit setup and
@@ -1003,7 +1003,6 @@ impl ModelsView {
                     .id("connections-scroll")
                     .role(gpui_kit::Role::ScrollView)
                     .aria_label("Connections")
-                    .track_scroll(&self.connections_scroll)
                     .w_full()
                     .flex_1()
                     .min_h_0()
@@ -1020,7 +1019,8 @@ impl ModelsView {
                             .mx_auto()
                             .gap(t.space.medium)
                             .child(body),
-                    ),
+                    )
+                    .map(|page| design::follows_keyboard(&self.connections_scroll, page)),
             )
             .into_any_element()
     }
@@ -1079,7 +1079,7 @@ impl ModelsView {
             summary = summary.child(chip(
                 "connections-summary-needs-you",
                 IconName::CircleAlert,
-                format!("{needs_you} need you"),
+                needs_you_words(needs_you),
                 cx.theme().danger,
                 cx,
             ));
@@ -1157,7 +1157,11 @@ impl ModelsView {
             for hit in found.iter().filter(|hit| hit.kind.group() == group) {
                 cells.push(Self::render_catalogue_card(
                     catalogue.card(hit.kind),
-                    hit.because_of.as_deref(),
+                    hit.because_of
+                        .as_ref()
+                        .map(|name| format!("Matches your link “{name}”"))
+                        .or_else(|| hit.app.map(|app| format!("You can connect {app} here"))),
+                    hit.app.is_some(),
                     cx,
                 ));
             }
@@ -1215,8 +1219,8 @@ impl ModelsView {
                     .child(format!("Nothing here matches “{typed}”")),
             )
             .child(caption(
-                "Try an everyday word, like email, photos, phone or code. Many other apps, \
-                 like Slack or Notion, give you an address for their tools: add it as an MCP server.",
+                "Try an everyday word, like email, photos, phone or code. Many other apps give \
+                 you an address for connecting them. Add it here.",
                 cx,
             ))
             .child(
@@ -1226,7 +1230,7 @@ impl ModelsView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(
-                        design::button("connections-no-match-add-tool", "Add MCP server", cx)
+                        design::button("connections-no-match-add-tool", "Add another app", cx)
                             .primary()
                             .icon(IconName::Plus)
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -1248,7 +1252,8 @@ impl ModelsView {
 
     fn render_catalogue_card(
         card: &CatalogueCard,
-        because_of: Option<&str>,
+        found_for: Option<String>,
+        lists_apps: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -1348,8 +1353,7 @@ impl ModelsView {
                 .text_color(t.text_secondary)
                 .child(card.sentence),
         )
-        .children(because_of.map(|name| {
-            let words = format!("Matches your link “{name}”");
+        .children(found_for.map(|words| {
             div()
                 .id(gpui_kit::SharedString::from(format!(
                     "connection-match-{slug}"
@@ -1375,6 +1379,10 @@ impl ModelsView {
                         .flex_shrink_0()
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.open_catalogue_kind(kind, window, cx);
+                            // Looked for by name: the list it is in is open already.
+                            if lists_apps && view.services_screen.mode == AddMode::Closed {
+                                view.services_screen.mode = AddMode::Paste;
+                            }
                         })),
                 ),
         )

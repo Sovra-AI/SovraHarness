@@ -6,6 +6,7 @@
 
 mod admission;
 mod artifacts;
+mod asked_again;
 mod capabilities;
 mod chat_media;
 mod chrome;
@@ -30,11 +31,13 @@ mod local_time;
 mod memory;
 mod native_components;
 mod native_ui;
+mod one_question;
 mod opencode;
 mod openrouter;
 mod orchestrator;
 mod pool_cards;
 mod project;
+mod prompt_cache;
 mod readiness;
 mod recall;
 mod remote_tools;
@@ -52,6 +55,7 @@ mod text_tool_calls;
 mod thinking;
 mod web_search;
 mod work_log;
+mod workflows;
 mod working_context;
 
 pub use artifacts::ArtifactSaver;
@@ -64,6 +68,7 @@ pub use github::GitHubTools;
 pub use google::GoogleTools;
 pub use group_work::{GroupLlm, HarnessWork, job_from_request};
 pub use microsoft::MicrosoftTools;
+pub use one_question::NoAnswer;
 pub use opencode::{OpenCodeTurn, new_opencode_run_id};
 pub use schedules::ScheduleTools;
 pub use storage::StorageTools;
@@ -245,6 +250,11 @@ pub struct AdkHarness {
     /// User settings and application guidance, without a turn's selected procedure.
     standing_instruction: String,
     documents_only: bool,
+    /// Whether this turn has every tool it was given, or the workflow tools alone.
+    given: workflows::Given,
+    /// What Sovra knows of this chat's plan and workflows as the turn begins. It is told
+    /// to the helper that talks to the person, and to no specialist.
+    facts: Option<Arc<str>>,
     references: Option<document_references::References>,
     citation_reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     file_reader: Option<Arc<files::ReadAttachment>>,
@@ -257,6 +267,8 @@ pub struct AdkHarness {
     tools_enabled: bool,
     is_borrowed_group_llm: bool,
     memory_output: memory::OutputMode,
+    model_size: admission::ModelSize,
+    claims: asked_again::Claims,
     /// The thinking level this harness was built with; `ModelDefault` lets a Code
     /// session ask for light reasoning on whatever service and model this is.
     thinking: sovra_core::ai_tiers::ThinkingLevel,
@@ -289,6 +301,8 @@ pub struct AdkHarness {
     /// The model's context window from the catalogue, when known; Code sessions
     /// compact against it.
     context_window: Option<u64>,
+    /// What the model's own server made room for, which can be less.
+    room: admission::Room,
     /// Interactive requests use one retry loop. Background tasks keep the SDK's
     /// short policy and do not inherit a chat's connection waits or notifications.
     interactive_llm: Option<Arc<dyn Llm>>,
@@ -324,6 +338,7 @@ impl AdkHarness {
             .standing_instruction
             .clone_from(&scoped.base_instruction);
         scoped.base_tools.clear();
+        scoped.facts = None;
         scoped.references = None;
         scoped.citation_reader = None;
         scoped.file_reader = None;
@@ -341,6 +356,8 @@ impl AdkHarness {
         &self,
         reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     ) -> Result<Self, Error> {
+        // Passages reach a model without any tool.
+        let reader = reader.filter(|_| self.given.is_everything());
         let mut prepared = self.clone();
         if let Some(inner) = prepared.file_model.take() {
             prepared.llm = inner;
@@ -396,7 +413,9 @@ impl AdkHarness {
         }
         let caller: Arc<dyn sovra_core::mcp::RemoteToolCaller> = caller;
         let mut tools = self.base_tools.clone();
-        tools.retain(|tool| !tool.name().starts_with("connected_"));
+        tools.retain(|tool| {
+            !tool.name().starts_with("connected_") && tool.name() != remote_tools::READ_MORE
+        });
         tools.extend(remote_tools::tools(offers, &caller));
         let mut harness = self.rebuild(self.base_instruction.clone(), tools)?;
         harness.tool_titles = Arc::new(
@@ -408,6 +427,10 @@ impl AdkHarness {
                         offer.tool.title.clone(),
                     )
                 })
+                .chain([(
+                    remote_tools::READ_MORE.to_owned(),
+                    "Read more of the answer".to_owned(),
+                )])
                 .collect(),
         );
         Ok(harness)
@@ -578,10 +601,15 @@ impl AdkHarness {
         readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
         code_timeouts: adk_model::HttpTimeouts,
     ) -> Result<Self, Error> {
-        let build = |retry, readiness, timeouts| {
-            Self::selected_llm(
-                connection, model, secret, thinking, readiness, retry, timeouts,
-            )
+        let room = admission::Room::default();
+        let build = |retry, readiness: Option<_>, timeouts| {
+            let server = readiness.map(|readiness| admission::Server {
+                readiness,
+                connection: connection.clone(),
+                model_id: model.id.clone(),
+                room: room.clone(),
+            });
+            Self::selected_llm(connection, model, secret, thinking, server, retry, timeouts)
         };
         let llm = build(
             adk_model::RetryConfig::default(),
@@ -621,6 +649,8 @@ impl AdkHarness {
             provider: connection.name.clone(),
         };
         harness.memory_output = memory::OutputMode::for_selected(connection.kind, model);
+        harness.model_size = admission::ModelSize::of(connection, model);
+        harness.claims = asked_again::Claims::of(connection, model);
         harness.thinking = thinking;
         harness.provider_kind = connection.kind;
         harness.model_info = model.clone();
@@ -628,6 +658,7 @@ impl AdkHarness {
             harness.secrets.push(secret.clone());
         }
         harness.context_window = model.context_length;
+        harness.room = room;
         harness.interactive_llm = Some(interactive);
         harness.code_model = Some(CodeModel {
             llm: code_llm,
@@ -643,7 +674,7 @@ impl AdkHarness {
         model: &ModelInfo,
         secret: &ModelSecret,
         thinking: sovra_core::ai_tiers::ThinkingLevel,
-        readiness: Option<Arc<dyn sovra_core::models::ModelReadiness>>,
+        server: Option<admission::Server>,
         retry: adk_model::RetryConfig,
         timeouts: adk_model::HttpTimeouts,
     ) -> Result<Arc<dyn Llm>, Error> {
@@ -752,13 +783,17 @@ impl AdkHarness {
             ProviderKind::Anthropic => llm,
         };
         let llm = thinking::wrap(llm, connection.kind, model, thinking);
+        let llm = prompt_cache::wrap(llm, connection.kind, model);
+        let readiness = server.as_ref().map(|server| Arc::clone(&server.readiness));
         let llm = readiness::wrap(llm, connection, readiness);
-        let llm = admission::wrap(
+        let llm = admission::wrap_served(
             llm,
             sovra_core::ContextBudget {
                 context_tokens: model.context_length,
                 max_output_tokens: model.max_output_tokens,
             },
+            server.filter(|_| connection.kind == ProviderKind::Ollama),
+            admission::NotePlace::for_model(connection, model),
         );
         Ok(llm)
     }
@@ -875,12 +910,12 @@ impl AdkHarness {
 
     /// Drops `WebSearchAgent` so this turn cannot answer from web hits.
     pub fn without_web_search(&self) -> Result<Self, Error> {
-        self.rebuild_configured(
-            web_search::web_search_disabled_instruction(&self.base_instruction),
-            self.tools_without_search(),
-            None,
-            false,
-        )
+        let instruction = if self.given.is_everything() {
+            web_search::web_search_disabled_instruction(&self.base_instruction)
+        } else {
+            self.base_instruction.clone()
+        };
+        self.rebuild_configured(instruction, self.tools_without_search(), None, false)
     }
 
     /// Same provider session, specialized for the files explicitly attached to this chat.
@@ -1015,6 +1050,8 @@ impl AdkHarness {
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
         built.memory_output = self.memory_output;
+        built.model_size = self.model_size;
+        built.claims = self.claims;
         // What the model is does not change when its tools or instruction do. Left
         // at the defaults, a later Code session would treat (say) a Claude model as
         // OpenAI-compatible, and the work log would show raw tool aliases.
@@ -1029,16 +1066,20 @@ impl AdkHarness {
     fn assemble(
         config: &AgentConfig,
         llm: Arc<dyn Llm>,
-        tools: Vec<Arc<dyn Tool>>,
+        mut tools: Vec<Arc<dyn Tool>>,
         parent: Option<&Self>,
         search: Option<SearchClient>,
         web_search_enabled: bool,
         tools_enabled: bool,
         context_window: Option<u64>,
     ) -> Result<Self, Error> {
+        // Every harness of a turn comes through here, also one that was given
+        // more tools after it was made one for workflows alone.
+        let given = parent.map_or_else(workflows::Given::default, |parent| parent.given);
         let is_borrowed_group_llm = parent.is_some_and(|parent| parent.is_borrowed_group_llm);
         let tools_enabled = tools_enabled && !is_borrowed_group_llm;
-        let web_search_enabled = web_search_enabled && tools_enabled;
+        given.keep(&mut tools);
+        let web_search_enabled = web_search_enabled && tools_enabled && given.is_everything();
         let response_model = ResponseModel {
             route: None,
             model_id: llm.name().into(),
@@ -1054,7 +1095,11 @@ impl AdkHarness {
         let compact = context_window.is_some_and(|window| window <= 8_192);
         let include_ui_instruction = context_window.is_none_or(|window| window > 8_192);
         let include_skill_guide = context_window.is_none_or(|window| window > 16_384);
-        let mut instruction = if tools.is_empty() || documents_only || !include_ui_instruction {
+        let mut instruction = if tools.is_empty()
+            || documents_only
+            || !include_ui_instruction
+            || !given.is_everything()
+        {
             base_instruction.clone()
         } else {
             format!("{base_instruction}\n\n{}", native_ui::INSTRUCTION)
@@ -1096,7 +1141,10 @@ impl AdkHarness {
             ),
             // Even specialists with no required capabilities would otherwise
             // be available to answer a documents-only question.
-            delegates_enabled: tools_enabled && !documents_only,
+            delegates_enabled: tools_enabled && !documents_only && given.is_everything(),
+            given,
+            facts: parent.and_then(|parent| parent.facts.clone()),
+            claims: parent.map_or_else(Default::default, |parent| parent.claims),
             own_records: parent.and_then(|parent| parent.own_records.clone()),
             earlier_requests: parent
                 .map_or_else(Arc::default, |parent| Arc::clone(&parent.earlier_requests)),
@@ -1126,11 +1174,15 @@ impl AdkHarness {
             base_instruction,
             standing_instruction,
             documents_only,
+            given,
+            facts: parent.and_then(|parent| parent.facts.clone()),
             references: parent.and_then(|parent| parent.references.clone()),
             citation_reader: parent.and_then(|parent| parent.citation_reader.clone()),
             file_reader: None,
             page_viewer: None,
             memory_output: memory::OutputMode::Prompt,
+            model_size: admission::ModelSize::default(),
+            claims: asked_again::Claims::default(),
             thinking: sovra_core::ai_tiers::ThinkingLevel::ModelDefault,
             provider_kind: ProviderKind::OpenAiCompatible,
             model_info: ModelInfo::default(),
@@ -1144,6 +1196,7 @@ impl AdkHarness {
             chat_media_widgets: chat_media::CollectedMedia::default(),
             skill_guide: None,
             context_window: parent.and_then(|parent| parent.context_window),
+            room: parent.map_or_else(admission::Room::default, |parent| parent.room.clone()),
             interactive_llm: parent.and_then(|parent| parent.interactive_llm.clone()),
             code_model: parent.and_then(|parent| parent.code_model.clone()),
             root,
@@ -1161,7 +1214,9 @@ impl AdkHarness {
     }
 
     /// Runs a user prompt in `session_id` and streams resulting [`Event`]s to `events`.
-    pub async fn run_prompt(&self, session_id: &str, prompt: &str, events: &Sender<Event>) {
+    /// Returns whether the reply came to its end: `false` after an error, which
+    /// `events` was told, and when nobody listens any more.
+    pub async fn run_prompt(&self, session_id: &str, prompt: &str, events: &Sender<Event>) -> bool {
         if let Err(err) = self.ensure_session(session_id).await {
             let _ = events
                 .send(Event::AgentError {
@@ -1169,14 +1224,14 @@ impl AdkHarness {
                     message: self.safe_error(&err),
                 })
                 .await;
-            return;
+            return false;
         }
         self.stream_content(
             session_id,
             || Content::new("user").with_text(prompt),
             events,
         )
-        .await;
+        .await
     }
 
     async fn ensure_session(&self, session_id: &str) -> Result<(), Error> {
@@ -1208,7 +1263,7 @@ impl AdkHarness {
         session_id: &str,
         build: impl FnOnce() -> Content + Send,
         events: &Sender<Event>,
-    ) {
+    ) -> bool {
         let _turn = match self
             .references
             .as_ref()
@@ -1223,10 +1278,13 @@ impl AdkHarness {
                         message: message.into(),
                     })
                     .await;
-                return;
+                return false;
             }
         };
         let content = build();
+        let owes_something = self.given.owes_something();
+        // The words are read again at the end by what checks them there.
+        let reads_again = self.references.is_some() || owes_something;
         let mut answer = document_references::Answer::default();
         let mut stream = match self
             .runner
@@ -1243,7 +1301,7 @@ impl AdkHarness {
                         message,
                     })
                     .await;
-                return;
+                return false;
             }
         };
 
@@ -1263,14 +1321,17 @@ impl AdkHarness {
             match item {
                 Ok(adk_event) => {
                     if work.observe(&adk_event) && !work.send(session_id, events).await {
-                        return;
+                        return false;
                     }
+                    // Before the step counts: words in the piece that calls belong to
+                    // the words before it.
+                    let mut delta = deltas.push(&adk_event);
+                    set_apart(closing, &mut delta);
                     if has_tool_step(&adk_event) {
                         closing.tool_step();
                     }
-                    let delta = deltas.push(&adk_event);
                     if let (_, Some(text)) = extract_output(&delta) {
-                        if self.references.is_some() {
+                        if reads_again {
                             answer.append(&text);
                         }
                         closing.text(&text);
@@ -1287,7 +1348,7 @@ impl AdkHarness {
                         )
                         .await
                     {
-                        return;
+                        return false;
                     }
                 }
                 // ADK 3 reports a whitespace-only final turn as an error. A turn that
@@ -1328,7 +1389,7 @@ impl AdkHarness {
                             message,
                         })
                         .await;
-                    return;
+                    return false;
                 }
             }
         }
@@ -1340,10 +1401,11 @@ impl AdkHarness {
                     started,
                     events,
                     &mut answer,
+                    closing,
                 )
                 .await
         {
-            return;
+            return false;
         }
         if !work.is_empty() {
             work.finish(true);
@@ -1354,6 +1416,11 @@ impl AdkHarness {
                 .save_completed(session_id, saver, events)
                 .await;
         }
+        let nothing_came =
+            owes_something && !answer.overflow && !work.activity().planned_or_built_a_workflow();
+        let no_plan = nothing_came
+            .then(|| self.given.note(&answer.text))
+            .flatten();
         let footer = match &self.references {
             Some(refs) => {
                 refs.footer(
@@ -1389,19 +1456,22 @@ impl AdkHarness {
                     text,
                 })
                 .await;
-        } else if let Some(text) = footer {
-            let _ = events
-                .send(Event::AgentChunk {
-                    session_id: session_id.to_owned(),
-                    text,
-                })
-                .await;
+        } else {
+            for text in footer.into_iter().chain(no_plan) {
+                let _ = events
+                    .send(Event::AgentChunk {
+                        session_id: session_id.to_owned(),
+                        text,
+                    })
+                    .await;
+            }
         }
         let _ = events
             .send(Event::AgentCompleted {
                 session_id: session_id.to_owned(),
             })
             .await;
+        true
     }
 
     /// Asks the model once for the closing words a silent turn left out (what it did,
@@ -1414,6 +1484,7 @@ impl AdkHarness {
         started: std::time::Instant,
         events: &Sender<Event>,
         answer: &mut document_references::Answer,
+        mut closing: sovra_core::work::ClosingReply,
     ) -> bool {
         let content = Content::new("user").with_text(sovra_core::work::WRAP_UP_PROMPT);
         let mut stream = match self
@@ -1433,11 +1504,11 @@ impl AdkHarness {
                 tracing::warn!(%session_id, "wrap-up stream ended early");
                 break;
             };
-            let delta = deltas.push(&adk_event);
-            if self.references.is_some()
-                && let (_, Some(text)) = extract_output(&delta)
-            {
+            let mut delta = deltas.push(&adk_event);
+            set_apart(closing, &mut delta);
+            if let (_, Some(text)) = extract_output(&delta) {
                 answer.append(&text);
+                closing.text(&text);
             }
             if !self.documents_only
                 && !forward_adk_event(
@@ -1471,37 +1542,15 @@ impl AdkHarness {
     ) {
         let user_snippet: String = prompt.chars().take(240).collect();
         let reply_snippet: String = reply.chars().take(240).collect();
-        let request = adk_core::LlmRequest::new(
-            self.llm.name(),
-            vec![
-                Content::new("system").with_text(TITLE_INSTRUCTION),
-                Content::new("user")
-                    .with_text(format!("User: {user_snippet}\nAssistant: {reply_snippet}")),
-            ],
-        );
-        let Ok(mut responses) = self.llm.generate_content(request, false).await else {
+        let Ok(collected) = one_question::ask(
+            self.llm.as_ref(),
+            TITLE_INSTRUCTION,
+            &format!("User: {user_snippet}\nAssistant: {reply_snippet}"),
+        )
+        .await
+        else {
             return;
         };
-        let mut collected = String::new();
-        let mut streamed = false;
-        while let Some(Ok(response)) = responses.next().await {
-            let text: String = response
-                .content
-                .iter()
-                .flat_map(|content| &content.parts)
-                .filter_map(|part| match part {
-                    Part::Text { text } => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect();
-            // A closing whole-reply item repeats what the pieces already said.
-            if response.partial {
-                streamed = true;
-                collected.push_str(&text);
-            } else if !streamed {
-                collected.push_str(&text);
-            }
-        }
         let cleaned = sovra_core::sanitize_generated_title(&collected);
         let final_title = if cleaned.is_empty() {
             sovra_core::derive_chat_title(prompt)
@@ -1533,6 +1582,7 @@ async fn forward_adk_event(
     widgets.extend(pool_cards::widgets(adk_event));
     widgets.extend(code_offer::widgets(adk_event));
     widgets.extend(screens::widgets(adk_event));
+    widgets.extend(workflows::widgets(adk_event));
     let (thinking, text) = extract_output(adk_event);
     if (!widgets.is_empty() || text.is_some() || thinking.is_some())
         && let Some(model) = response_model.take()
@@ -1668,7 +1718,31 @@ fn rejected_key_message(provider: &str) -> String {
     )
 }
 
-/// Splits model output into (reasoning, answer) text; either may be absent.
+/// Puts the words after a tool step into a paragraph of their own. Here every round of
+/// a turn becomes one reply, so the screen, the saved chat and the phone read the same.
+fn set_apart(
+    closing: sovra_core::work::ClosingReply,
+    delta: &mut std::borrow::Cow<'_, adk_core::Event>,
+) {
+    let (_, Some(text)) = extract_output(delta) else {
+        return;
+    };
+    let gap = closing.break_before(&text);
+    if gap.is_empty() {
+        return;
+    }
+    let content = delta.to_mut().llm_response.content.as_mut();
+    let first = content.and_then(|content| {
+        content.parts.iter_mut().find_map(|part| match part {
+            Part::Text { text } if !text.is_empty() => Some(text),
+            _ => None,
+        })
+    });
+    if let Some(first) = first {
+        first.insert_str(0, gap);
+    }
+}
+
 /// True when the event calls a tool or carries a tool's answer.
 fn has_tool_step(event: &adk_core::Event) -> bool {
     event.llm_response.content.as_ref().is_some_and(|content| {
@@ -1681,6 +1755,7 @@ fn has_tool_step(event: &adk_core::Event) -> bool {
     })
 }
 
+/// Splits model output into (reasoning, answer) text; either may be absent.
 fn extract_output(event: &adk_core::Event) -> (Option<String>, Option<String>) {
     let Some(content) = event.llm_response.content.as_ref() else {
         return (None, None);
@@ -1991,6 +2066,99 @@ mod tests {
             }
             assert_eq!(chunks, ["Hello **", "世界", "**!"]);
         });
+    }
+
+    /// Replies with one round after the other: a turn calls a tool and goes on.
+    struct Rounds(std::sync::Mutex<std::collections::VecDeque<Vec<LlmResponse>>>);
+
+    #[async_trait::async_trait]
+    impl Llm for Rounds {
+        fn name(&self) -> &'static str {
+            "rounds"
+        }
+
+        async fn generate_content(
+            &self,
+            _request: LlmRequest,
+            _stream: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let round = self.0.lock().unwrap().pop_front().unwrap_or_default();
+            Ok(Box::pin(futures::stream::iter(round.into_iter().map(Ok))))
+        }
+    }
+
+    /// What the person reads of a turn whose model writes `rounds`, each in pieces. Every
+    /// round but the last ends with a call, in the same piece as its last words.
+    fn read_after(rounds: &[&[&str]]) -> String {
+        let last = rounds.len() - 1;
+        let written = rounds.iter().enumerate().map(|(round, pieces)| {
+            let end = pieces.len() - 1;
+            let pieces = pieces.iter().enumerate();
+            pieces
+                .map(|(piece, words)| {
+                    let mut content = Content::new("model").with_text(*words);
+                    if piece == end && round != last {
+                        content.parts.push(Part::FunctionCall {
+                            name: "render_alert".to_owned(),
+                            args: serde_json::json!({ "title": "Round", "description": round }),
+                            id: Some(format!("call-{round}")),
+                            thought_signature: None,
+                        });
+                    }
+                    LlmResponse {
+                        content: Some(content),
+                        partial: piece != end,
+                        turn_complete: piece == end,
+                        ..LlmResponse::default()
+                    }
+                })
+                .collect()
+        });
+        let llm = Arc::new(Rounds(std::sync::Mutex::new(written.collect())));
+        // ADK runs a tool with a time limit, which needs a reactor.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let tools = native_ui::tools();
+            let harness =
+                AdkHarness::with_llm_and_tools(&AgentConfig::default(), llm, tools).unwrap();
+            let (tx, rx) = async_channel::unbounded();
+            harness.run_prompt("rounds", "Change the title", &tx).await;
+            let mut read = String::new();
+            while let Ok(event) = rx.try_recv() {
+                match event {
+                    Event::AgentChunk { text, .. } => read.push_str(&text),
+                    Event::AgentError { message, .. } => panic!("{message}"),
+                    _ => {}
+                }
+            }
+            read
+        })
+    }
+
+    /// Seen live with `qwen3-coder:30b`: "Let me … build the workflow again.The workflow
+    /// \"Count Invoices\" is now updated."
+    #[test]
+    fn words_before_and_after_a_call_are_paragraphs_of_their_own() {
+        assert_eq!(
+            read_after(&[
+                &["Let me correct it ", "and build it again."],
+                &["The workflow ", "is now updated."],
+            ]),
+            "Let me correct it and build it again.\n\nThe workflow is now updated."
+        );
+        // What the model put there itself is enough.
+        assert_eq!(
+            read_after(&[&["One moment.\n"], &["\nIt is done."]]),
+            "One moment.\n\nIt is done."
+        );
+        // A round that says nothing adds nothing.
+        assert_eq!(
+            read_after(&[&[""], &["I looked."], &[""], &["It is ", "done."]]),
+            "I looked.\n\nIt is done."
+        );
     }
 
     struct ThinkingLlm;

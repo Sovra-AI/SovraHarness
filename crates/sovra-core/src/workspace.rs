@@ -3,7 +3,11 @@
 //! routing tree.
 
 mod conversations;
+mod unfinished;
+mod workflow_lines;
 use conversations::ConversationRun;
+pub(crate) use unfinished::before_note;
+use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
@@ -52,10 +56,13 @@ pub enum NavTab {
     Plugins,
     /// Chats, files and notes kept together for one piece of work.
     Projects,
+    /// Tasks Sovra does the same way every time. Appended, like the pages
+    /// before it, so existing discriminants stay stable.
+    Workflows,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Chat,
         Self::Projects,
         Self::Code,
@@ -68,6 +75,7 @@ impl NavTab {
         Self::Plugins,
         Self::Models,
         Self::Schedules,
+        Self::Workflows,
         Self::Connections,
         Self::Settings,
     ];
@@ -88,6 +96,7 @@ impl NavTab {
             Self::Training => "Training",
             Self::Plugins => "Plugins",
             Self::Projects => "Projects",
+            Self::Workflows => "Workflows",
         }
     }
 
@@ -107,6 +116,7 @@ impl NavTab {
             Self::Training => crate::models::ChromeKey::NavTraining,
             Self::Plugins => crate::models::ChromeKey::NavPlugins,
             Self::Projects => crate::models::ChromeKey::NavProjects,
+            Self::Workflows => crate::models::ChromeKey::NavWorkflows,
         }
     }
 
@@ -126,6 +136,7 @@ impl NavTab {
             Self::Training => crate::models::ChromeKey::NavTrainingTooltip,
             Self::Plugins => crate::models::ChromeKey::NavPluginsTooltip,
             Self::Projects => crate::models::ChromeKey::NavProjectsTooltip,
+            Self::Workflows => crate::models::ChromeKey::NavWorkflowsTooltip,
         }
     }
 
@@ -192,6 +203,8 @@ pub enum TourStep {
     Groups,
     /// Training: teach your own small AI or teach a real chat AI on your writing.
     Training,
+    /// Workflows: tasks done the same way every time.
+    Workflows,
     /// Settings → Account & security: local account, password, lock and local encryption.
     PrivacyAndSecurity,
     /// Settings: personal instructions, appearance, phone pairing and background work.
@@ -199,7 +212,7 @@ pub enum TourStep {
 }
 
 impl TourStep {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
@@ -211,6 +224,7 @@ impl TourStep {
         Self::Connections,
         Self::Plugins,
         Self::Schedules,
+        Self::Workflows,
         Self::Code,
         Self::Groups,
         Self::Training,
@@ -234,20 +248,21 @@ impl TourStep {
             Self::Connections => 8,
             Self::Plugins => 9,
             Self::Schedules => 10,
-            Self::Code => 11,
-            Self::Groups => 12,
-            Self::Training => 13,
-            Self::PrivacyAndSecurity => 14,
-            Self::MakeItYours => 15,
+            Self::Workflows => 11,
+            Self::Code => 12,
+            Self::Groups => 13,
+            Self::Training => 14,
+            Self::PrivacyAndSecurity => 15,
+            Self::MakeItYours => 16,
         }
     }
 
-    /// 1-based position in the tour, e.g. "Step 3 of 16".
+    /// 1-based position in the tour, e.g. "Step 3 of 17".
     pub fn step_number(self) -> usize {
         self.index() + 1
     }
 
-    /// Short plain-English chapter label grouping the 16 stops into 4 calm stages.
+    /// Short plain-English chapter label grouping the 17 stops into 4 calm stages.
     pub fn chapter(self) -> &'static str {
         match self {
             Self::Welcome | Self::ConnectAi | Self::AskAnything => "Getting started",
@@ -257,6 +272,7 @@ impl TourStep {
             Self::Connections
             | Self::Plugins
             | Self::Schedules
+            | Self::Workflows
             | Self::Code
             | Self::Groups
             | Self::Training => "Connect & build",
@@ -276,6 +292,7 @@ impl TourStep {
             Self::Connections => NavTab::Connections,
             Self::Plugins => NavTab::Plugins,
             Self::Schedules => NavTab::Schedules,
+            Self::Workflows => NavTab::Workflows,
             Self::Code => NavTab::Code,
             Self::Groups => NavTab::Groups,
             Self::Training => NavTab::Training,
@@ -296,6 +313,7 @@ impl TourStep {
             Self::Connections => "Link your apps & storage",
             Self::Plugins => "Add Chrome, Voice & extra tools",
             Self::Schedules => "Put jobs on autopilot",
+            Self::Workflows => "Hand over a routine task",
             Self::Code => "Build and fix software",
             Self::Groups => "Share with family or a team",
             Self::Training => "Teach your own AI",
@@ -324,6 +342,9 @@ impl TourStep {
             }
             Self::Knowledge => {
                 "When you mention something worth keeping — a birthday, a doctor or how you like things done — Sovra saves it here so you never repeat yourself. You can also connect folders on this computer so Sovra reads, sorts and maps connections across your files, and edit or forget any detail anytime."
+            }
+            Self::Workflows => {
+                "A workflow is a task with several steps that Sovra does the same way every time, like counting the files in your Invoices folder every weekday at nine and telling you how many there are. It can also stop to ask you, for example before it moves a file. Describe the task and Sovra's helper makes it for you, or build one here by hand, step by step. Press Run and it runs. Before it does something new outside Sovra, it asks you once. One that starts at a set time has a switch beside Run. This page is where yours are kept."
             }
             Self::SavedWork => {
                 "Letters, checklists, tables, code and pictures you save from chat live here so nothing gets lost. Ask Sovra to build an interactive screen of your own — like a packing tracker — and keep it here too. Switch to Records at the top to keep formal company decisions, supplier pages and recovery plans."
@@ -393,6 +414,7 @@ impl TourStep {
             Self::Code => {
                 Some("Press Open project and choose a folder. Nothing changes until you ask.")
             }
+            Self::Workflows => Some("Try: \"Every Monday, tell me which tasks are due.\""),
             Self::Groups => Some(
                 "Press Start a group or Join a group — everything walks you through step by step.",
             ),
@@ -480,6 +502,11 @@ pub struct WorkspaceState {
     pub is_generating: bool,
     /// Live model retry status for this conversation only. Never saved with its messages.
     pub is_reconnecting: bool,
+    /// Chats whose reply the person stopped. What was on its way then is not shown.
+    stopped_replies: std::collections::BTreeSet<String>,
+    /// How often Sovra has asked the AI again without any answer. Never saved.
+    /// See [`Self::is_trying_again`].
+    tries_unanswered: u32,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
     /// This computer's time zone, as the runtime reports it (with the
@@ -523,6 +550,22 @@ pub struct WorkspaceState {
     pub team: crate::teams::TeamRoster,
     /// Saved artifacts, folded from [`Event::Artifacts`].
     pub artifacts: crate::artifacts::ArtifactLibrary,
+    /// Saved workflows and the one that is open, folded from
+    /// [`Event::WorkflowDesk`].
+    pub workflow_desk: crate::workflow_desk::DeskState,
+    /// The workflow that is on the screen beside a chat, and that chat, while the
+    /// mark is on that says the person's messages there are about it. The window says
+    /// so; it goes along with what they write.
+    pub workflow_beside: Option<(String, crate::workflows::WorkflowId)>,
+    /// Where the plans of this run of Sovra stand, folded from
+    /// [`Event::WorkflowPlan`]. Not saved, so a card from before a restart is
+    /// told from one that can be answered.
+    pub workflow_plans: crate::workflow_builder::PlansState,
+    /// Runs, open questions and whether everything is stopped, folded from
+    /// [`Event::Workflow`].
+    pub workflow_runs: crate::workflow_runs::RunsState,
+    /// The lines in chats about workflows whose names were sent there.
+    workflow_lines: WorkflowLines,
     /// Shared, so the Decisions page reads it on every redraw without
     /// copying every record; a decision event copies it only while a reader
     /// still holds the old one.
@@ -574,6 +617,30 @@ pub struct WorkspaceState {
     next_thread_seq: u64,
 }
 
+/// What a message waits for that the person sent and Sovra keeps to send later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageWaits {
+    /// This chat is still being answered.
+    ForTheReply,
+    /// There is no AI to answer it.
+    ForAnAi,
+}
+
+impl MessageWaits {
+    /// That it waits, for what, and what the person has to do about it, if anything. It is
+    /// never to send it again: it is sent by itself.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::ForTheReply => {
+                "Your message is waiting, because Sovra is still answering in this chat. It is sent by itself after that. There is nothing you have to do."
+            }
+            Self::ForAnAi => {
+                "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra on your computer, and your message is sent by itself."
+            }
+        }
+    }
+}
+
 impl WorkspaceState {
     /// Starts a workspace with a fresh, externally supplied namespace. The app
     /// supplies OS randomness so even chats absent from loaded history stay distinct.
@@ -610,6 +677,8 @@ impl WorkspaceState {
             file_setup: None,
             is_generating: false,
             is_reconnecting: false,
+            stopped_replies: std::collections::BTreeSet::new(),
+            tries_unanswered: 0,
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
@@ -634,6 +703,11 @@ impl WorkspaceState {
             model_connections: Vec::new(),
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
+            workflow_desk: crate::workflow_desk::DeskState::default(),
+            workflow_beside: None,
+            workflow_plans: crate::workflow_builder::PlansState::default(),
+            workflow_runs: crate::workflow_runs::RunsState::default(),
+            workflow_lines: WorkflowLines::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
             projects: crate::projects::ProjectsState::default(),
@@ -1201,7 +1275,7 @@ impl WorkspaceState {
         let first_assistant = thread
             .messages
             .iter()
-            .find(|m| m.role == crate::agui::MessageRole::Assistant && !m.text.trim().is_empty())?;
+            .find(|m| workflow_lines::is_a_reply(m) && !m.text.trim().is_empty())?;
         self.titled_threads.insert(session_id.to_owned());
         Some((
             session_id.to_owned(),
@@ -1422,7 +1496,7 @@ impl WorkspaceState {
 
     pub fn submit_prompt(&mut self, raw_prompt: &str) -> Option<String> {
         let prompt = raw_prompt.trim();
-        if prompt.is_empty() {
+        if prompt.is_empty() || (!self.is_generating && self.answers_a_yes(prompt)) {
             return None;
         }
         if self.models_loaded
@@ -1451,8 +1525,54 @@ impl WorkspaceState {
             self.queued_prompts.push(prompt.to_owned());
             return None;
         }
+        if self.has_active_llm {
+            self.clear_setup_card();
+        }
         self.append_user_turn(prompt);
         Some(prompt.to_owned())
+    }
+
+    /// Answers a plain yes to a plan that waits. Only its button starts it, so
+    /// the AI has nothing to add, and one on this computer would take minutes
+    /// to say so. This starts nothing.
+    fn answers_a_yes(&mut self, prompt: &str) -> bool {
+        let plans_own = self.workflow_plans.waits_in(&self.session_id)
+            && self.team_prompt(prompt).is_none()
+            && crate::workflow_builder::answers_the_plan(prompt, &self.messages);
+        if plans_own {
+            self.append_user_turn(prompt);
+            self.is_generating = false;
+            let id = self.fresh_message_id("assistant");
+            self.messages.push(ChatMessage::assistant(
+                id,
+                crate::workflow_builder::PRESS_BUILD_IT,
+                "Just now",
+                Vec::new(),
+            ));
+            self.sync_active_thread();
+        }
+        plans_own
+    }
+
+    /// Whether the last line of this chat is Sovra's own answer to a plain yes,
+    /// so that the plan it is about has to be in view.
+    pub fn points_at_the_plan(&self) -> bool {
+        self.messages.last().is_some_and(|last| {
+            last.role == crate::MessageRole::Assistant
+                && last.text == crate::workflow_builder::PRESS_BUILD_IT
+        })
+    }
+
+    /// What the message waits for that [`Self::submit_prompt`] was just given and did not
+    /// send. `None` when nothing waits.
+    pub fn last_message_waits(&self) -> Option<MessageWaits> {
+        if self.prompt_awaiting_setup.is_some() && !self.has_active_llm {
+            Some(MessageWaits::ForAnAi)
+        } else if self.queued_prompts.is_empty() {
+            None
+        } else {
+            Some(MessageWaits::ForTheReply)
+        }
     }
 
     /// File turns remain in the composer until ready and are never queued without their files.
@@ -1478,17 +1598,24 @@ impl WorkspaceState {
     /// Stops the visible turn and discards queued work so Stop cannot trigger another request.
     pub fn interrupt_generation(&mut self) {
         self.is_reconnecting = false;
+        self.tries_unanswered = 0;
+        self.note_a_stop();
         self.is_generating = false;
         self.queued_prompts.clear();
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
+        self.stopped_replies.insert(self.session_id.clone());
         stop_unfinished_boards(&mut self.messages);
         self.team_subagents.clear();
         self.sync_active_thread();
     }
 
     fn append_user_turn(&mut self, prompt: &str) {
-        if self.messages.is_empty()
+        // A line a workflow wrote is nobody's first message.
+        if self
+            .messages
+            .iter()
+            .all(crate::workflow_chat::is_workflow_line)
             && !self.user_renamed_threads.contains(&self.session_id)
             && let Some(placeholder) = crate::teams::room_title(&self.room, &self.team.members)
             && let Some(thread) = self
@@ -1504,7 +1631,9 @@ impl WorkspaceState {
         message.occurred_at = Some(self.observed_at);
         self.messages.push(message);
         self.is_reconnecting = false;
+        self.tries_unanswered = 0;
         self.is_generating = true;
+        self.stopped_replies.remove(&self.session_id);
         self.sync_active_thread();
     }
 
@@ -1632,6 +1761,8 @@ impl WorkspaceState {
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {
         self.runtime_status.apply(event);
+        self.count_tries(event);
+        self.next_reply_begins(event);
         if self.is_reconnecting
             && matches!(
                 event,
@@ -1710,12 +1841,19 @@ impl WorkspaceState {
             }
             Event::ChatHistoryLoaded { threads } => {
                 for incoming in threads {
-                    if let Some(existing) = self.threads.iter_mut().find(|t| t.id == incoming.id) {
-                        if existing.messages.is_empty() && !incoming.messages.is_empty() {
-                            *existing = incoming.clone();
-                        }
-                    } else {
-                        self.threads.push(incoming.clone());
+                    let known = self.threads.iter().position(|t| t.id == incoming.id);
+                    if known.is_some_and(|at| {
+                        !self.threads[at].messages.is_empty() || incoming.messages.is_empty()
+                    }) {
+                        continue;
+                    }
+                    // A reply that still goes belongs to a chat that is known here, with its
+                    // messages. So nothing is on its way for one that comes from the disk.
+                    let mut incoming = incoming.clone();
+                    unfinished::close_what_was_left(&mut incoming);
+                    match known {
+                        Some(at) => self.threads[at] = incoming,
+                        None => self.threads.push(incoming),
                     }
                 }
                 if let Some(active) = self.threads.iter().find(|t| t.id == self.session_id)
@@ -1725,6 +1863,7 @@ impl WorkspaceState {
                     self.messages.clone_from(&active.messages);
                     self.room.clone_from(&active.room);
                 }
+                self.find_workflow_lines(threads.iter().map(|thread| thread.id.as_str()));
                 None
             }
             Event::Models(model_event) => {
@@ -1819,6 +1958,20 @@ impl WorkspaceState {
             }
             Event::Artifacts(artifact_event) => {
                 self.artifacts.apply(artifact_event);
+                None
+            }
+            Event::WorkflowDesk(event) => {
+                self.workflow_desk.apply(event);
+                None
+            }
+            Event::WorkflowPlan(event) => self.settle_plan(event),
+            Event::Workflow(event) => {
+                self.workflow_runs.apply(event);
+                self.tell_chats_of_workflows(event);
+                None
+            }
+            Event::WorkflowLine(written) => {
+                self.write_workflow_line(written);
                 None
             }
             Event::Decisions(event) => {
@@ -1923,14 +2076,16 @@ impl WorkspaceState {
             // thread on every token made a long answer quadratic; the thread is
             // synced when the response starts, finishes, fails or is stopped.
             Event::AgentChunk { text, .. } => {
+                if self.stopped_replies.contains(&self.session_id) {
+                    return None;
+                }
                 // Words written before and after a step arrive as one stream, and would
                 // otherwise run together as "board.Let me check".
                 let joined = std::mem::take(&mut self.step_since_text)
                     && !text.starts_with(char::is_whitespace)
-                    && self.messages.last().is_some_and(|last| {
-                        last.role == crate::agui::MessageRole::Assistant
-                            && last.text.ends_with(|c: char| !c.is_whitespace())
-                    });
+                    && self
+                        .last_reply()
+                        .is_some_and(|last| last.text.ends_with(|c: char| !c.is_whitespace()));
                 if joined {
                     self.append_or_extend_assistant(&format!("\n\n{text}"));
                 } else {
@@ -1960,7 +2115,8 @@ impl WorkspaceState {
             }
             Event::AgentError { message, .. } => {
                 self.is_generating = false;
-                self.append_or_extend_assistant(&format!("Note: {message}"));
+                stop_unfinished_boards(&mut self.messages);
+                self.append_note(message);
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
             }
@@ -2010,7 +2166,12 @@ impl WorkspaceState {
                         (AgUiWidget::ResearchBoard(board.clone()), "Research")
                     }
                     crate::agui::LiveActivity::Work(work) => {
-                        self.set_work_log(work.clone());
+                        if !self.stopped_replies.contains(&self.session_id) {
+                            self.set_work_log(work.clone());
+                            // Kept step by step: when Sovra is closed in the middle of a
+                            // reply, the person can see what was done.
+                            self.sync_active_thread();
+                        }
                         return None;
                     }
                 };
@@ -2021,10 +2182,9 @@ impl WorkspaceState {
                         ChatMessage::assistant(message_id.clone(), "", "Just now", vec![widget]);
                     author.clone_into(&mut message.author);
                     if matches!(activity, crate::LiveActivity::CodeWriting { .. })
-                        && self.messages.last().is_some_and(|last| {
-                            last.role == crate::MessageRole::Assistant
-                                && last.timestamp == "Just now"
-                        })
+                        && self
+                            .last_reply()
+                            .is_some_and(|last| last.timestamp == "Just now")
                     {
                         self.messages.insert(self.messages.len() - 1, message);
                     } else {
@@ -2091,7 +2251,7 @@ impl WorkspaceState {
                 let id = self.fresh_message_id("assistant");
                 self.messages.push(ChatMessage::assistant(
                     id,
-                    format!("Note: {message}"),
+                    unfinished::note(message),
                     "Just now",
                     Vec::new(),
                 ));
@@ -2153,16 +2313,20 @@ impl WorkspaceState {
         }
     }
 
+    /// The reply that new words belong to, once it has begun.
+    fn open_reply(&mut self) -> Option<&mut ChatMessage> {
+        self.last_reply_mut().filter(|last| {
+            last.timestamp == "Just now"
+                && !last
+                    .widgets
+                    .iter()
+                    .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
+        })
+    }
+
     fn append_or_extend_assistant(&mut self, chunk: &str) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
-            && last.timestamp == "Just now"
-            && !last
-                .widgets
-                .iter()
-                .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
-        {
-            last.text.push_str(chunk);
+        if let Some(reply) = self.open_reply() {
+            reply.text.push_str(chunk);
             return;
         }
         let id = self.fresh_message_id("assistant");
@@ -2177,8 +2341,7 @@ impl WorkspaceState {
         let steps =
             |work: &crate::work::WorkActivity| work.steps.len() + work.hidden_steps as usize;
         let before = self
-            .messages
-            .last()
+            .last_reply()
             .and_then(|last| {
                 last.widgets.iter().find_map(|widget| match widget {
                     AgUiWidget::WorkLog(work) => Some(steps(work)),
@@ -2191,8 +2354,7 @@ impl WorkspaceState {
             self.step_since_text = true;
         }
         let widget = AgUiWidget::WorkLog(work);
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+        if let Some(last) = self.last_reply_mut()
             && last.timestamp == "Just now"
             && last.speaker.is_none()
             && !last
@@ -2220,9 +2382,50 @@ impl WorkspaceState {
         ));
     }
 
-    fn attach_agui_widget(&mut self, widget: AgUiWidget) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+    /// Takes in where a plan for a new workflow stands: its card in this chat
+    /// is kept true, so the saved chat says it too. When the person has just
+    /// approved the plan, gives back the message that sends the helper on, in
+    /// the person's name, like any message of theirs: it waits its turn behind
+    /// an answer that is still being written, and for an AI when none is ready.
+    fn settle_plan(&mut self, event: &crate::workflow_builder::PlanEvent) -> Option<String> {
+        let approved = self.workflow_plans.apply(event);
+        for widget in self
+            .messages
+            .iter_mut()
+            .flat_map(|message| &mut message.widgets)
+        {
+            if let AgUiWidget::WorkflowPlan(card) = widget {
+                card.settle(event);
+            }
+        }
+        self.sync_active_thread();
+        if !approved {
+            return None;
+        }
+        // The plan is Sovra's own helper's to build, whoever answers in this
+        // chat by now.
+        self.set_room(crate::teams::TeamRoom::ordinary());
+        self.submit_prompt(crate::workflow_builder::BUILD_IT)
+    }
+
+    /// Whether what is written in the open chat is about a workflow: it is a
+    /// workflow's own chat, one is marked as what it is about, or a plan for one is
+    /// open in it or still to come.
+    pub fn talks_about_a_workflow(&self) -> bool {
+        crate::workflow_chat::is_workflow_chat(&self.session_id)
+            || self.marked_workflow().is_some()
+            || self.workflow_plans.open_in(&self.session_id)
+            || crate::workflow_builder::still_planning(&self.messages).is_some()
+    }
+
+    fn attach_agui_widget(&mut self, mut widget: AgUiWidget) {
+        // What happened to a plan can be told before its card arrives.
+        if let AgUiWidget::WorkflowPlan(card) = &mut widget
+            && let Some(standing) = self.workflow_plans.standing(&card.plan)
+        {
+            card.standing.clone_from(standing);
+        }
+        if let Some(last) = self.last_reply_mut()
             && !last
                 .widgets
                 .iter()
@@ -2275,27 +2478,37 @@ impl WorkspaceState {
         let (_, prompt) = self
             .prompt_awaiting_setup
             .take_if(|(session_id, _)| *session_id == self.session_id)?;
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
-        {
-            last.widgets.retain(|widget| {
-                !matches!(widget, AgUiWidget::Components { surface_id, .. } | AgUiWidget::SurfaceCard { surface_id, .. }
-                    if surface_id == crate::agui::LLM_SETUP_SURFACE_ID)
-            });
-            if last.widgets.is_empty() && last.text.is_empty() {
-                self.messages.pop();
-            }
-        }
+        self.clear_setup_card();
         self.is_generating = true;
         self.sync_active_thread();
         Some(prompt)
     }
 
-    fn dequeue_next_prompt(&mut self) -> Option<String> {
-        if self.queued_prompts.is_empty() {
-            return None;
+    /// Takes the card that asked for an AI off the end of the chat, now that
+    /// there is one.
+    fn clear_setup_card(&mut self) {
+        if let Some(last) = self.last_reply_mut() {
+            let before = last.widgets.len();
+            last.widgets.retain(|widget| {
+                !matches!(widget, AgUiWidget::Components { surface_id, .. } | AgUiWidget::SurfaceCard { surface_id, .. }
+                    if surface_id == crate::agui::LLM_SETUP_SURFACE_ID)
+            });
+            if last.widgets.len() < before && last.widgets.is_empty() && last.text.is_empty() {
+                self.messages.pop();
+            }
         }
-        let next = self.queued_prompts.remove(0);
+    }
+
+    fn dequeue_next_prompt(&mut self) -> Option<String> {
+        let next = loop {
+            if self.queued_prompts.is_empty() {
+                return None;
+            }
+            let next = self.queued_prompts.remove(0);
+            if !self.answers_a_yes(&next) {
+                break next;
+            }
+        };
         self.append_user_turn(&next);
         // A task's prompt that waited for this chat is a run from now on.
         if let Some(index) = self
@@ -2318,9 +2531,9 @@ impl WorkspaceState {
     }
 }
 
-/// Closes every team or research board still marked as running. A run that
-/// failed or was stopped sends no final board, and a board left open would
-/// read "in progress" for good and dock over later answers.
+/// Closes every record of steps, team or research board still marked as
+/// running. A run that failed or was stopped sends no final one, and one left
+/// open would read "in progress" for good and dock over later answers.
 fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
     const STOPPED: &str = "Stopped";
     // The text stream can end before its TEXT_MESSAGE_END arrives.
@@ -2334,6 +2547,7 @@ fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
                     activity.stop(STOPPED);
                 }
                 AgUiWidget::ResearchBoard(board) if !board.finished => board.finish(STOPPED),
+                AgUiWidget::WorkLog(work) if !work.finished => work.cut_off(),
                 _ => {}
             }
         }
@@ -2629,13 +2843,13 @@ mod tests {
             context
                 .messages()
                 .iter()
-                .any(|message| message.text == "First half, second half.")
+                .any(|message| message.text() == "First half, second half.")
         );
         assert!(
             context
                 .messages()
                 .iter()
-                .all(|message| !message.text.contains("Second conversation"))
+                .all(|message| !message.text().contains("Second conversation"))
         );
         assert_eq!(stored.updated_at, Timestamp(200));
         assert!(state.select_thread(&first));
@@ -3234,6 +3448,49 @@ mod tests {
         }
         let connect = TourStep::ConnectAi.explanation();
         assert!(connect.contains("OpenRouter") && connect.contains("Ollama"));
+    }
+
+    #[test]
+    fn workflows_is_a_page_after_schedules_with_its_own_tour_stop() {
+        // Appended: the pages that were there keep their numbers, which the
+        // sidebar uses in its element ids.
+        assert_eq!(NavTab::Projects as usize, 13);
+        assert_eq!(NavTab::Workflows as usize, 14);
+        let place = |tab| NavTab::ALL.iter().position(|each| *each == tab);
+        assert_eq!(
+            place(NavTab::Workflows),
+            place(NavTab::Schedules).map(|at| at + 1)
+        );
+        assert_eq!(NavTab::Workflows.label(), "Workflows");
+        let english = crate::models::UiLanguage::english();
+        assert_eq!(NavTab::Workflows.label_in(&english), "Workflows");
+        assert_eq!(
+            crate::models::chrome(&english, NavTab::Workflows.tooltip_key()),
+            "Tasks Sovra does the same way every time"
+        );
+        assert_eq!(
+            window_title(
+                ScreenRoute::MainWorkspace,
+                NavTab::Workflows,
+                "Sovra",
+                &english,
+                0
+            ),
+            "Workflows — Sovra"
+        );
+
+        let step = TourStep::Workflows;
+        assert_eq!(step.target_tab(), NavTab::Workflows);
+        assert_eq!(step.previous(), Some(TourStep::Schedules));
+        assert_eq!(step.next(), Some(TourStep::Code));
+        assert_eq!(TourStep::COUNT, 17);
+        // The stop says how one is tried and run, and no more that it cannot be.
+        assert!(step.explanation().contains("Press Run and it runs"));
+        assert!(!step.explanation().contains("cannot"));
+        assert!(
+            step.try_this()
+                .is_some_and(|words| words.contains("Every Monday"))
+        );
     }
 
     fn loaded(onboarding_completed: bool) -> Event {

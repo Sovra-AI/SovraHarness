@@ -55,8 +55,8 @@ fn more_button(view: &Value) -> String {
 
 /// A window on Code with a phone connected to it.
 pub(super) struct Desk {
-    window: gpui_kit::AnyWindowHandle,
-    shell: gpui_kit::Entity<Shell>,
+    pub(super) window: gpui_kit::AnyWindowHandle,
+    pub(super) shell: gpui_kit::Entity<Shell>,
     pub(super) commands: async_channel::Receiver<Command>,
     pub(super) events: async_channel::Sender<Event>,
     /// Code commands that arrived while waiting for a reply to the phone.
@@ -66,7 +66,7 @@ pub(super) struct Desk {
     pub(super) models: Vec<ModelCommand>,
 }
 
-fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
+pub(super) fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
         feature: None,
         last_active: None,
@@ -192,7 +192,7 @@ impl Desk {
     }
 
     /// The projects load and the last one reopens behind whatever page is showing.
-    fn load(&mut self, cx: &mut TestAppContext, projects: &[CodeSessionSummary]) {
+    pub(super) fn load(&mut self, cx: &mut TestAppContext, projects: &[CodeSessionSummary]) {
         self.code(
             cx,
             CodeEvent::Loaded {
@@ -333,7 +333,7 @@ impl Desk {
 
     /// Every Code command sent so far, in order. The Files pane's own requests for a
     /// folder's entries are left out.
-    fn sent(&mut self) -> Vec<CodeCommand> {
+    pub(super) fn sent(&mut self) -> Vec<CodeCommand> {
         let mut sent = std::mem::take(&mut self.code);
         sent.extend(
             std::iter::from_fn(|| self.commands.try_recv().ok()).filter_map(

@@ -173,8 +173,11 @@ permissions already given. Steps that need permission still wait for the person,
 or on a paired phone: a computer notice only opens the agent and cannot allow anything.
 Sovra saves the computer name locally and shares it in pairing codes and with paired phones when they connect. Choose a name you are comfortable sharing. Renaming grants no access.
 Phone access that is on keeps Sovra running and reachable by paired phones with no window
-open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is running and
-stops it. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+open, until it is turned off or Sovra quits. So does a workflow that is on with a set time
+still to come, and it starts then with no window open. **Settings → When you close Sovra** shows what is
+running. **Quit Sovra** there lists what will stop, and what goes on by itself when Sovra is
+opened again: phone access that was on, the workflows that were running, and those that
+start at a set time. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
 
 When Sovra stops while a coding agent works (a quit, a crash or being ended), a small
 record per agent under `code/unfinished/` keeps its request, its steps and its waiting
@@ -467,6 +470,311 @@ causal authority (`membership_heads`), permission, recipient, and previous
 version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
 disable tools and exclude `about_you`, personal memories, indexed files, and
 other groups' notes from requests sent to lending peers.
+
+### Workflows
+
+A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
+each time. You say in a chat what you want, and Sovra's helper builds it. It does nothing
+until you press **Run**, send its name in a chat, or switch on that it starts by itself.
+
+**What is new is asked about before it runs.** The first time, Sovra lists what the workflow
+will do outside Sovra: the files it reads or changes, the apps it uses, and what it gives to
+the AI you chose for your chats. Your yes covers that from then on. When something is added
+later, you are asked about that. The sentence about the AI is there wherever that AI runs,
+because you can choose another one later. You are not asked about what stays in Sovra, such as
+a line in a chat or a notice, nor about an AI that is given only words you can read in the
+workflow and answers to its questions, as long as its own answer stays in Sovra too.
+
+**Other words that leave Sovra are new as well.** These are the words and values written in a
+step that uses an app, a file or the AI: what it looks for, the text it sends, which file it
+takes, what the AI is asked about something it is given. When Sovra's helper changes one, or
+you bring back an older version, you are asked before the next run. Words you typed into a card
+yourself need no question, if you had said yes to that step before. A place is always asked
+about. Words that stay in Sovra, such as a line in a chat or a note, can change without a
+question. The cards show them.
+
+**So is another question, when something outside Sovra can still come after it.** Your answer
+lets the workflow go on, and the words of a choice are the workflow's. So you are asked before
+the next run when Sovra's helper, or an older version you bring back, changes what a question
+asks, its choices or its boxes, and a step that uses a file or an app, or gives the AI what was
+read, can still be reached from there. A question you wrote on its card
+yourself needs none, if you had said yes to that step before.
+
+**Sovra also asks when another answer than before decides, or when a step is done in more cases
+than before.** The first is so when the answer to one box would go where the answer to another
+went, or would decide what that one decided, even if the question looks as it did. The second
+counts for a step that changes something or sends something off this computer: a look-up that
+waited for your yes, for example, and would now always be done. It makes no difference whether
+the step was moved or taken out and written again.
+
+A question can also show words from a file, an app or the AI. Those are different in each run.
+Sovra asks only when they are taken from somewhere else, or the AI is told to write something
+else. A line the workflow writes in the chat just before a question can say anything. So can a
+question that is added, unless its answer goes on to something outside Sovra.
+
+The question says how much of a very long text it leaves out, and the card has all of it. A
+paired phone cannot say yes when part of what is new does not fit there. Read it on your
+computer then.
+
+**A workflow with a set time starts by itself while it is switched on**, as long as Sovra is
+open and whether or not you are there. What starts is the version you last said yes to, at
+most once for each time, and never for a time before you switched it on. If times were missed
+while Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
+It does not start while everything is stopped, nor after you switched it off.
+
+**A test run changes nothing.** You never have to do one. It shows what each step would do and
+asks its questions, and an answer to one lets nothing through in a real run. It does really
+look: it reads the files the steps name, looks things up in the apps where you allow that, and
+gives your AI what the workflow gives it. Sovra asks you about that first. That a test run worked
+means no fault was found. It does not show that a step will do what you want.
+
+**What a step can do.** It can show a notice on this computer, write a line in a chat and
+save a note. It can list the files in a folder, read the text
+of a file, copy a file, move a file and make a folder. File steps use your account's
+access and do not ask each time. They work only in folders written in the workflow. A
+folder cannot come from what an earlier step found, and Sovra does not follow a link
+out of a folder. A move that replaces a file cannot be put back, so a yes-or-no
+question must stand directly before it.
+
+**Folders a workflow cannot use.** Sovra refuses these when you pick a folder, and again
+each time a step runs, by where the folder really is:
+
+- Sovra's own data folder, and that of its second development copy.
+- Folders that hold passwords and keys, such as `.ssh`, `.aws` and the system's
+  keyrings. The names are the ones [Auto](#auto-mode-for-coding-agents) refuses, and more.
+- The profiles of common browsers, which hold your sign-ins.
+- Folders whose programs start by themselves, such as `.config/autostart` and
+  `Library/LaunchAgents`.
+- Folders the computer keeps its own settings in, such as `/etc` and `C:\Windows`.
+- Your home folder as a whole, and any folder that has one of these inside it.
+
+Every other folder you can open is allowed. Sovra knows these places by a list, so a
+program that keeps its keys somewhere else is not noticed, and neither is a file of keys
+in an ordinary folder. A folder that holds a copy of a home folder deep inside it is
+allowed, because a step reaches only what is directly in its folder. The copy itself is
+refused.
+
+**A step can ask the AI you chose for your chats about a text.** The question and the text go
+to that AI: a program on this computer, or the online service you picked in **Models**. You are
+asked about it once, before the first run that gives the AI something it read from a file or an
+app. After that it happens without a question, also at a set time and when you have chosen
+another AI since, so choose an AI you trust with that text. Only such a step and one in an app
+you connected send anything off this computer.
+
+**What was read never tells that AI what to do.** The step gives the AI a question and a text
+to read. The question holds only the workflow's own words and what a person answered. Nothing
+from a file, a folder or an app can stand in it, not even a file's name, and no answer the AI
+gave about one. Sovra goes by where the words come from: when the workflow is built, when it is
+checked, and once more right before the AI is asked. So this does not depend on the AI noticing
+an order in a letter, or on it obeying Sovra. An older workflow that breaks the rule opens and
+says what to put right. Until then it does not run.
+
+**And the AI can only answer there.** It has no tools. Its answer is text, or a yes or a no. It
+cannot add a step, pick a folder or stand for your yes.
+
+What this does not promise:
+
+- **The answer can still be wrong.** The AI reads the text, and a text can be written to mislead
+  it. When the workflow goes by such an answer, the text can decide which of the ways you see on
+  the cards is taken. On such a way a step can copy or move a file in the folders you agreed
+  to without asking again. Where that matters, put a question to yourself before the step.
+- **The words of the question can be the helper's**, and the helper may have read something in
+  your chat while it built. Read them on the card.
+- **What a person answers counts as theirs**, also when they copied it from a letter. Whoever may
+  answer a question of the workflow can tell the AI what to do, if the workflow hands their
+  answer on as the question.
+- **An app can have an AI of its own.** This rule is for the AI Sovra asks. What a step read goes
+  to an app only after you have seen it and said yes, but Sovra cannot tell what the app does
+  with it.
+
+**A step can use an app you connected, and only as far as you allowed.** For each app under
+**Connections** you say whether workflows may look things up there, change things there,
+both or neither. Right before each call Sovra checks
+again, by rules in its own code and not by asking an AI:
+
+- The app is connected and not paused, the tool is on, you allow workflows to use it, and
+  it still says about itself what it said when you allowed it. Sovra reads that from the
+  app once more each time. A tool that changed waits until you have looked at it.
+- A step that changes something runs only after your yes, with exactly what you were shown.
+- So does a step that hands an app what an earlier step read, a look-up included.
+- What an app answers is kept as text. Nothing in it can add a step, choose what the next
+  one does or stand for your yes.
+- When the app asks something back while it works, Sovra says no for you.
+
+A look-up whose words are written in the workflow needs your yes once, and again when those
+words change. After that it happens without a question, also when the workflow starts by itself.
+The app then learns what is looked up, and when. **An app
+says itself which of its tools only look.** Sovra takes any other tool as one that changes
+things, and cannot notice an app that says so falsely. Allow only apps you trust. A connected
+program on this computer runs with your own rights, whatever its tools say.
+
+When Sovra sent a change and heard nothing back, it says that it cannot tell, asks you, and
+does not send it again by itself.
+
+What a workflow holds can also leave in other ways:
+
+- When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
+  its name, its steps and the full location of its folders.
+- A run writes in the chat where you pressed **Run**, otherwise where the workflow last ran or
+  was built, otherwise in a chat of its own. What it says and asks stands there, with your
+  answers and with how a run went that you started by its name. This can hold text from your
+  files. When you write in that chat, its AI gets those lines too. It is told that a workflow
+  wrote them, and that they are text to read and not something you asked for. It can still be
+  misled.
+- When you share a project's chat with a group, the lines already in it are shared too. Each
+  begins with "A workflow:". A run writes nothing more in a project's chat once other people
+  share the project, nor in a chat that answers WhatsApp or Telegram.
+- A paired phone can see workflows, their chats, their notes and their notices.
+- You can share a saved workflow with a group from **Artifacts**.
+- A folder that another program copies to an online service is an ordinary folder to
+  Sovra. What a step saves there can leave.
+
+**Only you can have a workflow made in a chat.** Sovra's helper can make one in two cases:
+
+- **You ask for it in your own message.** You begin with `/workflows` and your words, or your
+  words clearly ask for one, or you write more after a request that brought nothing yet, as
+  when the helper asked you something. One message makes one workflow. When your words ask
+  without the shortcut, Sovra looks for that only up to the first empty line, quote (`>`) or
+  piece of code, because what you copied from an email or a page most often comes after one.
+- **You press Build it on a plan.** Sovra shows a plan when an app has to be connected first,
+  when another plan still waits, or when the helper offers a workflow you did not ask for. One
+  press makes one workflow. Typing yes does not.
+
+What this does not cover: text you paste right behind your own words, without an empty line,
+counts as yours. After `/workflows`, and when you write more after such a request, all of your
+message counts. And the AI always reads the whole message, so words in something you pasted can
+change what it builds. Look at the cards before you press **Run**.
+
+While it plans or builds, the helper has the tools for workflows and no others: it cannot run
+a command, open a file, search the web or send anything then. Once there is a workflow or a
+plan, or when you press **Not now**, send another shortcut or start a new chat, it has all its
+tools again. What Sovra says it has built is read from the saved steps, not from what the
+helper says. Sovra does not check whether the steps are what you meant, or match a plan.
+
+**The helper cannot decide for you.** It has no way to run a workflow, switch one on, keep its
+own suggestion, delete or restore a workflow, stop a run or answer a question. Before it
+changes something you made or changed yourself, Sovra keeps your workflow as a version, which
+you can bring back.
+
+- **In a workflow that starts by itself** and sends or changes something outside Sovra, every
+  change the helper makes to what it does waits for your **Keep**.
+- **In any other workflow** its changes are made at once. Nothing new in them happens before
+  you said yes to it at the next **Run** or at the switch.
+- **Your own change** to a workflow that starts by itself counts a few seconds after you made
+  it when there is nothing new in it. Otherwise it waits until you press **Make it live** or
+  **Run**, and what you said yes to before goes on starting until then.
+
+**What a connected app says about itself reaches the AI as the app's words.** When a plan
+or a workflow is about an app you connected, such as Notion, the AI that chat uses gets the
+app's name, the names of what it can do there, and at most 100 letters of the app's own
+description of each, marked as the app's words. Such a description can still mislead the AI.
+It cannot let a workflow do more than you allowed under **What may workflows do in …?**, and
+it cannot take away the question a workflow asks you before it changes something in an app.
+Sovra never connects an app by itself, and uses only the official address from its own
+list or one that you typed.
+
+**A test run asks first about everything it really does.** Sovra lists each folder and file it
+will read, each look-up in an app and what your AI will be given, and does none of it until you
+say yes. What you said yes to before a run is not asked about again. Your yes counts for the
+workflow exactly as you read it: after any change you are asked again. It allows no run. A
+phone cannot give this yes. What a test run reads is not written in a chat and not told to Sovra's helper. Your
+AI gets it only from a step that asks the AI.
+
+**Only a person starts one by its name.** A workflow you have run or switched on before runs
+when you send its shortcut, such as `/morning-summary`, in Sovra or from a paired phone. In an
+answer of the AI, a page, a document or a task in Schedules the same words start nothing. In a
+chat that answers WhatsApp or Telegram they are words for the AI. The shortcut goes through
+every check that **Run** goes through, and what is new is asked about under **Run**. A workflow
+never gets the shortcut of a skill, and wherever it stands among skills it is marked
+**Workflow** with its name in quotes.
+
+A yes counts for the version you were shown. If the workflow changes while you are reading
+what is new or what the helper suggests, your yes is not used, and Sovra asks you to look
+again. A place in that question is never cut.
+
+**What a yes lets through is on the card that asks.** The question stands in a block of
+its own, because those words are the workflow's or come from a file. Under it, in Sovra's
+words, is exactly what the step will do, with every folder in full, what cannot be undone,
+and by when you have to answer. When your choice or your words are given to an app, the card
+says which one. It does not say when only the AI or a file gets them. When all of that does not
+fit on screen, **Yes** stays off until you have scrolled to its end. **No** never waits. An
+answer that comes too late, or that someone gave already, does nothing. An answer counts as soon
+as Sovra has saved it. If Sovra closes right after that, the line about it in the chat can be
+missing. **Past runs** has it.
+
+**Stop** stops a run: a step that has begun may finish, and nothing after it starts.
+**Stop everything** on the Workflows page stops every run, and none starts until you
+press **Let workflows run again**.
+
+A paired phone counts as you here. Through the window it can change a workflow, do a test run,
+run it, stop it, switch it on or off, answer its questions and delete it. By message, also
+while Sovra's window is closed, it can read your workflows, their runs and their questions, and
+it can do a test run, run and stop them, switch them on and off, answer a question and approve
+a plan. Sovra sends the phone what is new before a run, and does not run until the phone says
+that you said yes. It cannot see whether the phone app showed you the question. A phone cannot
+change or delete a workflow by message, or keep a change the helper suggests. Each press on the
+phone is done once, names what was on the phone's screen, and is refused when that is no longer
+what is there. A question is sent with the exact thing a yes lets through, or without what an
+answer needs. Anyone holding your unlocked phone can do all of this; remove a lost phone under
+**Remote control**. Sovra writes down which phone changed a workflow, said yes to a suggestion,
+switched it on or off, deleted it, started or stopped a run, or answered. It does not write
+down where a workflow was made, an undo or a redo, a version kept or brought back, or a
+suggestion declined.
+
+**What is kept.** Every run, a test run too, keeps a history in Sovra's data folder. It holds
+what each step was given and gave back: file names, up to 128 KB of text from each file read,
+the words of questions, and your answers. It is not encrypted. Other programs running under
+your account can read it and change it.
+
+- Deleting a workflow deletes the history of all its runs. A run that is still going is
+  stopped first.
+- Sovra keeps at most 1,000 runs of one workflow. When there are more, the ones that
+  started first are deleted. A run that has not ended is never deleted this way, and
+  neither is one that started today, so a very busy day can go over the limit.
+- The limit counts runs, not space, and there is no way to delete the history of one run.
+- Something stays: the names of the events that started the runs, so that an old event
+  cannot start a second run, and the deleted workflow itself, which no page shows any
+  more. The files and notes a run made and the lines it wrote in chats stay where they are.
+
+**Be careful about these things.**
+
+- Choose a folder that holds only what the workflow needs.
+- A test run that worked is no promise that the workflow does what you want.
+- Read the cards, not only **What it is allowed to do**. The words of a question, a message
+  and a notice are the workflow's own words. Sovra refuses hidden characters in them, and
+  line breaks where they are shown on one line. Beside the chat, one that was saved before
+  is shown as a mark, so the words cannot pass for a heading of Sovra's. Sovra does not
+  judge what they say. A notice from a workflow is titled with that workflow's name.
+- When you are asked directly before a step that copies or moves a file, your yes covers
+  the file as it was when you were asked. If it changes before you answer, Sovra leaves it
+  alone and asks you what to do. A question further up covers no file.
+- "There is a way back" means that what would put a change back is known. Nothing in
+  this version does it for you.
+- If Sovra cannot save at that moment, a stop still holds while Sovra is open, and Sovra
+  keeps trying to save it. If Sovra closes before a stop of one run is saved, that run can
+  go on at the next start. A run that was going when you switched its workflow off does not.
+- The rules for files have been tried on Linux only, not on macOS or Windows.
+
+What holds each of these, and what is not covered, is in the
+[security assessment](docs/security-assessment.md#workflows).
+
+### Connected folders
+
+Sovra copies the text of files in a connected folder into its own index, which is not
+encrypted. On Linux it never reads the kernel's view of running programs and devices
+(`/proc`, `/sys` and others like them): the environment of a program can hold passwords
+and keys. Such a folder cannot be connected, and inside a connected folder it is left
+out and named in the scan report. So are network drives, connected services, temporary
+storage and read-only images, unless that folder was connected itself. macOS and Windows
+have no such rule. A file that holds more or less data than its size states is refused
+on every system.
+
+Versions up to 0.66.0 did read those folders when `/` was connected. Sovra now deletes
+what they stored, with the search entries and automatic knowledge made from it, and
+overwrites the space. Scraps can remain in unused parts of the index file. Knowledge a
+person accepted, saved answers and summaries are kept. Text that was already sent to an
+online helper cannot be called back, so change the passwords and keys your programs use
+if one searched that folder.
 
 ### Auto mode for coding agents
 

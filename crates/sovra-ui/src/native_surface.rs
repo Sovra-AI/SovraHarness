@@ -8,6 +8,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, chart::BarChart, chart::LineChart, h_flex,
     progress::Progress, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     ObjectFit, ParentElement as _, ScrollDelta, SharedString, StatefulInteractiveElement as _,
@@ -197,6 +198,7 @@ fn render_component(
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.handle_llm_setup_action(&target, window, cx);
                     }))
+                    .map(design::in_sight)
                     .into_any_element();
             }
             // What is sent as the person's message is exactly what the button
@@ -216,6 +218,7 @@ fn render_component(
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.send_prompt_text(&prompt, window, cx);
             }))
+            .map(design::in_sight)
             .into_any_element()
         }
         UiComponent::Divider => div()
@@ -724,7 +727,8 @@ fn render_places(
                 )
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.send_prompt_text(&prompt, window, cx);
-                })),
+                }))
+                .map(design::in_sight),
             );
         if let Some((lat, lon)) = place.coordinates() {
             let url = sovra_core::map::osm_place_url(lat, lon, 16);

@@ -514,11 +514,12 @@ pub(super) fn card(
     entry: Entry<'_>,
     index: usize,
     now: Timestamp,
+    read_as: &ReadAs,
     cx: &Context<ArtifactsView>,
 ) -> AnyElement {
     let t = design::tokens(cx);
     if let Destination::Saved(a) = entry.destination {
-        return artifact_card(a, &entry.projects, index, now, cx).into_any_element();
+        return artifact_card(a, &entry.projects, index, now, read_as, cx).into_any_element();
     }
     let Some(project) = entry.projects.first() else {
         return div().into_any_element();
@@ -583,7 +584,7 @@ pub(super) fn card(
             let name = recording.name.clone();
             let media_item = Some(crate::widgets::media_card::item_from_recording(
                 recording,
-                &sovra_core::LocalZone::utc(),
+                &LocalZone::utc(),
             ));
             (
                 icon,

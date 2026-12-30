@@ -8,6 +8,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex,
     shimmer::ShimmerText, v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     ClipboardItem, Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -124,7 +125,8 @@ pub(crate) fn render(
                                     call_id: call_id.clone(),
                                 },
                             );
-                        }),
+                        })
+                        .map(design::in_sight),
                 ),
             );
         }
@@ -311,7 +313,8 @@ fn terminal_pane(
                 }
                 shell.chat.remeasure_terminal();
                 shell.refresh_transcript(cx);
-            })),
+            }))
+            .map(design::in_sight),
         );
     }
     let copy_command = call.command.clone();
@@ -322,7 +325,8 @@ fn terminal_pane(
             .icon(IconName::Copy)
             .on_click(move |_, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copy_command.clone()));
-            }),
+            })
+            .map(design::in_sight),
     );
     if total > 0 {
         // Joined when the button is pressed: a card keeps up to 500 long
@@ -343,7 +347,8 @@ fn terminal_pane(
                     {
                         cx.write_to_clipboard(ClipboardItem::new_string(output));
                     }
-                })),
+                }))
+                .map(design::in_sight),
         );
     }
     v_flex()
@@ -456,7 +461,7 @@ fn approval_actions(
                 .accessibility_label("Don't run this command"),
         };
         button = button.on_click(decide(decision));
-        buttons = buttons.child(button);
+        buttons = buttons.child(design::in_sight(button));
     }
     let hint = if rules.is_empty() {
         "This kind of command is checked every time, so there's no “always” option.".to_owned()

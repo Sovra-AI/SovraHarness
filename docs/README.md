@@ -27,6 +27,7 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 | Keep company decisions, evidence and acceptance | [Decision records](decisions.md) |
 | Keep outside parties, separate pieces of work, packs and plans | [Company records](company-records.md) |
 | Run prompts or send messages later | [Schedules](schedules.md) |
+| Say what you want done, and have Sovra build a workflow that does it | [Workflows](workflows.md) |
 | See what's new and keep Sovra up to date | [Notifications and updates](notifications.md) |
 | Share selected work across computers | [Groups](groups.md) |
 | Train a small model with your group or teach a chat model locally | [Training](training.md) |
@@ -52,6 +53,8 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 ## Develop and test
 
 - [Roadmap](roadmap.md): the only list of work that is still open. No dates.
+- [Workflows implementation plan](superpowers/plans/2026-12-24-workflows-implementation-plan.md): the order of work in ten waves and the owner's decisions for Workflows, dated 2026-12-24. Not on `main`.
+- [Agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md): the longer reasoning behind it, dated 2026-12-23 and combined on 2026-12-24, for durable workflows, safety enforced by design, undo, approvals, deployment and regulated use, with its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md) and an [attack review](superpowers/plans/2026-12-24-workflow-attack-review.md) of its safety rules. Not built.
 - [Contributing](../CONTRIBUTING.md): issues, branches, pull requests, and required checks.
 - [Native development](development.md): prerequisites, manual launch, and build caches.
 - [Performance](performance.md): measure speed, find what is slow, and keep it fast. Local benchmarks and profiles, not a product speed guarantee.

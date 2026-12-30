@@ -1,8 +1,17 @@
 //! The bell, its count, the Update pill and the list fit and work at the minimum
 //! window, a wide window and 200% text, in both themes; clicks reach the runtime.
+
+#![allow(
+    clippy::unwrap_used,
+    reason = "headless UI fixtures fail loudly when the window or the runtime is gone"
+)]
+
 use gpui_kit::component::{Root, Theme, ThemeMode, WindowExt as _};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{
+    App, AppContext as _, InputEvent as _, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    Window, px, size,
+};
 use sovra_core::notifications::{
     Derived, Deriver, Inbox, Notification, NotificationAction, NotificationCommand,
     NotificationEvent, NotificationKind, Priority,
@@ -189,6 +198,232 @@ fn bell_badge_pill_and_list_fit_and_work_at_every_size(cx: &mut TestAppContext) 
                 .unwrap();
         }
     }
+}
+
+/// Opens the list in the smallest window with double text, with the inbox above.
+fn small_list(
+    cx: &mut TestAppContext,
+) -> (
+    gpui_kit::AnyWindowHandle,
+    async_channel::Receiver<Command>,
+    async_channel::Sender<Event>,
+) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        design::set_interface_scale(InterfaceScale::from_percent(200), cx);
+    });
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    events
+        .send_blocking(Event::Notifications(NotificationEvent::Inbox(inbox())))
+        .unwrap();
+    events.send_blocking(ready()).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        window.click("notifications-bell", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    (window.into(), commands, events)
+}
+
+/// Presses `key` until `id` has the keyboard.
+fn go_to(cx: &mut TestAppContext, window: gpui_kit::AnyWindowHandle, key: &str, id: &str) {
+    for _ in 0..80 {
+        let there = cx
+            .update_window(window, |_, window, cx| {
+                window.press(key, cx);
+                for _ in 0..3 {
+                    window.render_frame(cx);
+                }
+                window
+                    .try_find(id.to_owned())
+                    .is_some_and(|one| one.focused() == Some(true))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        if there {
+            return;
+        }
+    }
+    panic!("{key} reaches {id}");
+}
+
+#[gpui_kit::test]
+fn the_list_follows_the_keyboard_in_a_small_window(cx: &mut TestAppContext) {
+    let (window, _commands, _events) = small_list(cx);
+    let down = [
+        "notifications-mark-all-read",
+        "notification-action-0",
+        "notification-dismiss-0",
+        "notification-action-1",
+        "notification-dismiss-1",
+        "notifications-check-updates",
+    ];
+    let up: Vec<_> = down.iter().rev().skip(1).copied().collect();
+    for (key, ids) in [("tab", down.to_vec()), ("shift-tab", up)] {
+        for id in ids {
+            // There is nothing to check for while a version waits.
+            if id == "notifications-check-updates"
+                && cx
+                    .update_window(window, |_, window, _| window.try_find(id).is_none())
+                    .unwrap()
+            {
+                continue;
+            }
+            go_to(cx, window, key, id);
+            cx.update_window(window, |_, window, _| {
+                let panel = window.find("notifications-panel").bounds();
+                let button = window.find(id).bounds();
+                assert!(
+                    button.top() >= panel.top() && button.bottom() <= panel.bottom(),
+                    "{key}: {id} at {button:?} is out of {panel:?}"
+                );
+            })
+            .unwrap();
+        }
+    }
+}
+
+/// Enter, held for a while and let go once.
+pub(super) fn hold_enter(window: &mut Window, cx: &mut App) {
+    let keystroke = Keystroke::parse("enter").unwrap();
+    for again in 0..5 {
+        let down = KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: again > 0,
+            prefer_character_input: false,
+        };
+        window.dispatch_event(down.to_platform_input(), cx);
+        window.render_frame(cx);
+    }
+    window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    for _ in 0..3 {
+        window.render_frame(cx);
+    }
+}
+
+/// What the commands sent dismiss.
+fn dismissed(commands: &async_channel::Receiver<Command>) -> Vec<String> {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Notifications(NotificationCommand::Dismiss { key }) => Some(key),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn enter_held_or_pressed_twice_dismisses_one_item_and_tab_goes_on_from_there(
+    cx: &mut TestAppContext,
+) {
+    let (window, commands, events) = small_list(cx);
+    let hear = |cx: &mut TestAppContext, inbox: &Inbox| {
+        events
+            .send_blocking(Event::Notifications(NotificationEvent::Inbox(
+                inbox.clone(),
+            )))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+        })
+        .unwrap();
+    };
+    let mut left = inbox();
+    let first = left.items()[0].key.clone();
+    go_to(cx, window, "tab", "notification-dismiss-0");
+    dismissed(&commands);
+    cx.update_window(window, |_, window, cx| hold_enter(window, cx))
+        .unwrap();
+    assert_eq!(
+        dismissed(&commands),
+        std::slice::from_ref(&first),
+        "held is one press"
+    );
+    left.apply(&NotificationCommand::Dismiss { key: first }, Timestamp(0));
+    hear(cx, &left);
+
+    // The other item is where that one was. The keyboard is on the list, and a
+    // screen reader says so.
+    let on_the_list = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, _| {
+            assert!(window.try_find("notification-dismiss-1").is_none());
+            let button = window.find("notification-dismiss-0");
+            assert_eq!(button.focused(), Some(false));
+            let list = window.find("notifications-panel");
+            assert_eq!(list.focused(), Some(true));
+            assert_eq!(list.role(), Some(gpui_kit::Role::Group));
+            assert_eq!(list.label(), Some("Notifications"));
+        })
+        .unwrap();
+    };
+    on_the_list(cx);
+    cx.update_window(window, |_, window, cx| hold_enter(window, cx))
+        .unwrap();
+    assert_eq!(dismissed(&commands), Vec::<String>::new());
+    on_the_list(cx);
+
+    // Tab goes on after the place, which is what came to it, and back from it is
+    // what was before it.
+    let next = |cx: &mut TestAppContext, key: &str, id: &str| {
+        cx.update_window(window, |_, window, cx| {
+            window.press(key, cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, _| {
+            assert_eq!(
+                window.find(id.to_owned()).focused(),
+                Some(true),
+                "{key} goes to {id}"
+            );
+        })
+        .unwrap();
+    };
+    next(cx, "tab", "notification-action-0");
+    next(cx, "tab", "notification-dismiss-0");
+
+    // A list that closes gives the keyboard back to what opened it, also when a
+    // button in it went meanwhile.
+    let escape = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| window.press("escape", cx))
+            .unwrap();
+        hear(cx, &left);
+        cx.update_window(window, |_, window, _| {
+            assert!(window.try_find("notifications-panel").is_none());
+        })
+        .unwrap();
+    };
+    escape(cx);
+    go_to(cx, window, "tab", "notifications-bell");
+    cx.update_window(window, |_, window, cx| hold_enter(window, cx))
+        .unwrap();
+    hear(cx, &left);
+    go_to(cx, window, "tab", "notification-dismiss-0");
+    cx.update_window(window, |_, window, cx| hold_enter(window, cx))
+        .unwrap();
+    assert_eq!(dismissed(&commands).len(), 1);
+    hear(cx, &Inbox::default());
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(window.find("notifications-panel").focused(), Some(true));
+    })
+    .unwrap();
+    escape(cx);
+    cx.update_window(window, |_, window, _| {
+        assert_eq!(window.find("notifications-bell").focused(), Some(true));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

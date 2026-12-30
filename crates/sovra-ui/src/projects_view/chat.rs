@@ -1,7 +1,6 @@
 //! Project starters sit in the empty transcript. All typing, suggestions,
 //! attachments and submission go through the shared chat composer.
 use super::*;
-use gpui_kit::Focusable as _;
 
 pub(crate) fn welcome(project: &Project, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
@@ -71,14 +70,8 @@ pub(crate) fn welcome(project: &Project, cx: &mut Context<Shell>) -> AnyElement 
                                 .icon(icon)
                                 .tooltip(format!("Write “{example}” in this chat"))
                                 .on_click(cx.listener(move |shell, _, window, cx| {
-                                    if shell.composer_input.read(cx).value().trim().is_empty() {
-                                        shell.fill_composer_draft(example, window, cx);
-                                    }
-                                    shell
-                                        .composer_input
-                                        .read(cx)
-                                        .focus_handle(cx)
-                                        .focus(window, cx);
+                                    shell.offer_words(example, window, cx);
+                                    shell.return_to_message_box(window, cx);
                                 }))
                         })),
                 ),

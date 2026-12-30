@@ -1,9 +1,11 @@
 //! The active project is chosen by the runtime. The model never supplies a
 //! project ID, session ID or path, and has no delete or sharing operation.
 use crate::{AdkHarness, Error};
-use adk_core::{Content, Llm, LlmRequest, LlmResponseStream, Tool, ToolContext};
+use adk_core::{Llm, LlmRequest, LlmResponseStream, Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[cfg(test)]
+use sovra_core::projects::ProjectGuidance;
 use sovra_core::projects::{BoardAction, ChatProject, ProjectSection};
 use std::sync::Arc;
 
@@ -31,15 +33,12 @@ impl Llm for ProjectModel {
     ) -> adk_core::Result<LlmResponseStream> {
         // A card can move, an artifact can be saved or a file can be disabled
         // during a reply. The next model call must see the new state.
-        let text = self
+        let project = self
             .project
             .guidance(self.documents_only)
             .await
             .map_err(adk_core::AdkError::model)?;
-        crate::admission::mark_required(&mut request, 0)?;
-        request
-            .contents
-            .insert(0, Content::new("system").with_text(text));
+        crate::admission::lead(&mut request, [project.standing], [project.now])?;
         self.inner.generate_content(request, stream).await
     }
 }
@@ -208,8 +207,11 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ChatProject for Current {
-        async fn guidance(&self, _: bool) -> Result<String, String> {
-            Ok("Current".into())
+        async fn guidance(&self, _: bool) -> Result<ProjectGuidance, String> {
+            Ok(ProjectGuidance {
+                standing: "Current".into(),
+                now: "{}".into(),
+            })
         }
         async fn list(&self, section: ProjectSection, offset: usize) -> Result<Value, String> {
             assert!(matches!(section, ProjectSection::Artifacts));

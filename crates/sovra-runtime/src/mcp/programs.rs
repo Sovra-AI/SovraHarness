@@ -16,19 +16,18 @@ use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use rmcp::ServiceExt as _;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
+use rmcp::service::ServiceError;
 use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
-use sovra_core::AgUiWidget;
-use sovra_core::mcp::{
-    McpToolInfo, TOOL_FAILED_TEXT, ToolList, parse_tool_list_bounded, parse_tool_text,
-    parse_tool_widget,
-};
+use sovra_core::mcp::{McpToolInfo, ToolList, parse_tool_list_bounded};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, BufReader};
 use tokio::sync::{Mutex, oneshot};
 
 /// First start may download the program (`npx -y`), which can take a while.
 const START_TIMEOUT: Duration = Duration::from_secs(120);
 const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// A program that is running says what it offers at once.
+const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 /// How often an idle connection is checked for a program that quit by itself.
 const HEALTH_EVERY: Duration = Duration::from_secs(3);
 /// Error-output lines kept for the "what went wrong" message.
@@ -74,16 +73,33 @@ pub(super) enum ProgramUpdate {
     },
 }
 
-pub(super) struct ToolAnswer {
-    pub text: String,
-    pub widget: Option<AgUiWidget>,
+/// What came of one tool call.
+#[derive(Debug, PartialEq)]
+pub(super) enum Heard {
+    /// The program's reply, as `{"result": …}` or `{"error": …}`.
+    Reply(Value),
+    /// The program was not running, so it was told nothing.
+    NothingSent,
+    /// It was told, and did not answer in time or stopped.
+    NoAnswer,
 }
 
-impl ToolAnswer {
-    fn failed() -> Self {
-        Self {
-            text: TOOL_FAILED_TEXT.to_owned(),
-            widget: None,
+/// The questions a program was not asked yet. Whoever waits holds the other end, so what
+/// is left in here when the program ends has to be answered, or they would wait on.
+struct Questions(async_channel::Receiver<Request>);
+
+impl Drop for Questions {
+    fn drop(&mut self) {
+        self.0.close();
+        while let Ok(request) = self.0.try_recv() {
+            match request {
+                Request::Call { reply, .. } => {
+                    let _ = reply.send(Heard::NothingSent);
+                }
+                Request::List { reply } => {
+                    let _ = reply.send(None);
+                }
+            }
         }
     }
 }
@@ -92,7 +108,11 @@ enum Request {
     Call {
         tool: String,
         arguments: Value,
-        reply: oneshot::Sender<ToolAnswer>,
+        within: Duration,
+        reply: oneshot::Sender<Heard>,
+    },
+    List {
+        reply: oneshot::Sender<Option<Vec<McpToolInfo>>>,
     },
 }
 
@@ -105,16 +125,41 @@ pub(super) struct ProgramHandle {
 }
 
 impl ProgramHandle {
-    /// Calls one tool; the answer is the tool's text or a plain failure sentence.
-    pub(super) fn call(&self, tool: String, arguments: Value, reply: oneshot::Sender<ToolAnswer>) {
-        if let Err(error) = self.requests.try_send(Request::Call {
-            tool,
-            arguments,
-            reply,
-        }) {
-            let Request::Call { reply, .. } = error.into_inner();
-            let _ = reply.send(ToolAnswer::failed());
+    /// A way to ask this start of the program things, for a task of its own.
+    pub(super) fn line(&self) -> ProgramLine {
+        ProgramLine {
+            requests: self.requests.clone(),
         }
+    }
+}
+
+/// Asks a running program things. It keeps nothing running.
+#[derive(Clone)]
+pub(super) struct ProgramLine {
+    requests: Sender<Request>,
+}
+
+impl ProgramLine {
+    /// Calls one tool. Dropping this tells the program that nobody waits any more.
+    pub(super) async fn call(&self, tool: &str, arguments: Value, within: Duration) -> Heard {
+        let (reply, answer) = oneshot::channel();
+        let request = Request::Call {
+            tool: tool.to_owned(),
+            arguments,
+            within,
+            reply,
+        };
+        if self.requests.try_send(request).is_err() {
+            return Heard::NothingSent;
+        }
+        answer.await.unwrap_or(Heard::NoAnswer)
+    }
+
+    /// What the program offers now.
+    pub(super) async fn list(&self) -> Option<Vec<McpToolInfo>> {
+        let (reply, answer) = oneshot::channel();
+        self.requests.try_send(Request::List { reply }).ok()?;
+        answer.await.ok().flatten()
     }
 }
 
@@ -132,7 +177,7 @@ pub(super) fn start(
 ) -> ProgramHandle {
     let (requests, inbox) = async_channel::bounded(64);
     let generation = spec.generation;
-    let task = handle.spawn(run(spec, inbox, updates));
+    let task = handle.spawn(run(spec, Questions(inbox), updates));
     ProgramHandle {
         generation,
         requests,
@@ -170,11 +215,7 @@ pub(crate) fn resolve_program(name: &str, search_path: Option<&OsString>) -> OsS
         .map_or_else(|| OsString::from(name), std::path::PathBuf::into_os_string)
 }
 
-async fn run(
-    spec: ProgramSpec,
-    inbox: async_channel::Receiver<Request>,
-    updates: Sender<super::Input>,
-) {
+async fn run(spec: ProgramSpec, inbox: Questions, updates: Sender<super::Input>) {
     let id = spec.id.clone();
     let generation = spec.generation;
     let (base_env, search_path) = match &spec.environment {
@@ -271,17 +312,9 @@ async fn run(
         .peer_info()
         .and_then(|info| info.server_info.as_ref().map(|server| server.name.clone()))
         .filter(|name| !name.trim().is_empty());
-    let ToolList { tools, left_out } =
-        match tokio::time::timeout(CALL_TIMEOUT, client.list_all_tools()).await {
-            Ok(Ok(tools)) => serde_json::to_value(&tools)
-                .map(|tools| parse_tool_list_bounded(&json!({ "tools": tools })))
-                .unwrap_or_default(),
-            Ok(Err(error)) => {
-                tracing::warn!(service_id = %id, %error, "program did not list its tools");
-                ToolList::default()
-            }
-            Err(_) => ToolList::default(),
-        };
+    let ToolList { tools, left_out } = list_tools(&client, &id, CALL_TIMEOUT)
+        .await
+        .unwrap_or_default();
     tracing::info!(
         service_id = %id,
         tools = tools.len(),
@@ -311,45 +344,33 @@ async fn run(
     let mut calls = FuturesUnordered::new();
     loop {
         tokio::select! {
-            request = inbox.recv(), if calls.len() < CALLS_AT_ONCE => {
-                let Ok(Request::Call { tool, arguments, mut reply }) = request else {
+            request = inbox.0.recv(), if calls.len() < CALLS_AT_ONCE => {
+                let Ok(request) = request else {
                     break;
-                };
-                let mut params = CallToolRequestParams::new(tool);
-                params.arguments = match arguments {
-                    Value::Object(map) => Some(map),
-                    _ => None,
-                };
-                let deadline = if is_pi_server && params.name == "deploy_project" {
-                    Duration::from_mins(30)
-                } else {
-                    CALL_TIMEOUT
                 };
                 let (client, id) = (&client, &id);
                 calls.push(async move {
-                    let result = tokio::select! {
-                        () = reply.closed() => return,
-                        result = tokio::time::timeout(deadline, client.call_tool(params)) => result,
-                    };
-                    let answer = match result {
-                        Ok(Ok(result)) => serde_json::to_value(&result)
-                            .ok()
-                            .and_then(|value| {
-                                let text = parse_tool_text(&value);
-                                let widget = parse_tool_widget(&value);
-                                (!text.is_empty()).then_some(ToolAnswer { text, widget })
-                            })
-                            .unwrap_or_else(ToolAnswer::failed),
-                        Ok(Err(error)) => {
-                            tracing::warn!(service_id = %id, %error, "program tool call failed");
-                            ToolAnswer::failed()
+                    match request {
+                        Request::Call { tool, arguments, within, mut reply } => {
+                            let within = if is_pi_server && tool == "deploy_project" {
+                                Duration::from_mins(30)
+                            } else {
+                                within
+                            };
+                            let heard = tokio::select! {
+                                () = reply.closed() => return,
+                                heard = call_tool(client, id, tool, arguments, within) => heard,
+                            };
+                            let _ = reply.send(heard);
                         }
-                        Err(_) => ToolAnswer {
-                            text: "The service took too long to answer.".to_owned(),
-                            widget: None,
-                        },
-                    };
-                    let _ = reply.send(answer);
+                        Request::List { mut reply } => {
+                            let listed = tokio::select! {
+                                () = reply.closed() => return,
+                                listed = list_tools(client, id, LIST_TIMEOUT) => listed,
+                            };
+                            let _ = reply.send(listed.map(|list| list.tools));
+                        }
+                    }
                 });
             }
             Some(()) = calls.next(), if !calls.is_empty() => {}
@@ -371,6 +392,55 @@ async fn run(
     drop(calls);
     // Paused or removed: close politely; the group guard ends any leftovers.
     let _ = tokio::time::timeout(Duration::from_secs(3), client.cancel()).await;
+}
+
+type Client = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
+
+/// What the program offers. `None` when it did not say.
+async fn list_tools(client: &Client, id: &str, within: Duration) -> Option<ToolList> {
+    match tokio::time::timeout(within, client.list_all_tools()).await {
+        Ok(Ok(tools)) => serde_json::to_value(&tools)
+            .ok()
+            .map(|tools| parse_tool_list_bounded(&json!({ "tools": tools }))),
+        Ok(Err(error)) => {
+            tracing::warn!(service_id = %id, %error, "program did not list its tools");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// Makes one call. A question the program asks meanwhile is declined by the client
+/// itself (`rmcp`'s own answer when nobody else gives one).
+async fn call_tool(
+    client: &Client,
+    id: &str,
+    tool: String,
+    arguments: Value,
+    within: Duration,
+) -> Heard {
+    if client.is_transport_closed() || client.is_closed() {
+        return Heard::NothingSent;
+    }
+    let mut params = CallToolRequestParams::new(tool);
+    params.arguments = match arguments {
+        Value::Object(map) => Some(map),
+        _ => None,
+    };
+    match tokio::time::timeout(within, client.call_tool(params)).await {
+        Ok(Ok(result)) => serde_json::to_value(&result).map_or(Heard::NoAnswer, |result| {
+            Heard::Reply(json!({ "result": result }))
+        }),
+        Ok(Err(ServiceError::McpError(error))) => {
+            tracing::warn!(service_id = %id, code = error.code.0, "program refused a tool call");
+            Heard::Reply(json!({ "error": { "message": error.message } }))
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(service_id = %id, %error, "program tool call failed");
+            Heard::NoAnswer
+        }
+        Err(_) => Heard::NoAnswer,
+    }
 }
 
 async fn stopped(
@@ -468,6 +538,37 @@ async fn keep_line(bytes: &[u8], sink: &Mutex<VecDeque<String>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A program can end between a question being put to it and being read. Whoever
+    /// asked is told at once, and that nothing was sent.
+    #[tokio::test]
+    async fn what_a_program_was_never_asked_is_answered_when_it_ends() {
+        let (requests, inbox) = async_channel::bounded(4);
+        let inbox = Questions(inbox);
+        let line = ProgramLine { requests };
+        let asked = async {
+            tokio::join!(
+                line.call("write", json!({}), Duration::from_secs(60)),
+                line.list()
+            )
+        };
+        let ended = async {
+            while inbox.0.len() < 2 {
+                tokio::task::yield_now().await;
+            }
+            drop(inbox);
+        };
+        let ((called, listed), ()) =
+            tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(asked, ended) })
+                .await
+                .expect("nobody is left waiting");
+        assert_eq!(called, Heard::NothingSent);
+        assert!(listed.is_none());
+        assert_eq!(
+            line.call("write", json!({}), Duration::from_secs(60)).await,
+            Heard::NothingSent
+        );
+    }
 
     #[tokio::test]
     async fn error_output_is_read_to_the_end_whatever_it_holds() {

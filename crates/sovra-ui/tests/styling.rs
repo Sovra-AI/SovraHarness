@@ -12,6 +12,8 @@ mod artifact_source;
 mod chat_ai_on_models;
 #[path = "styling/chat_ai_phone.rs"]
 mod chat_ai_phone;
+#[path = "styling/chat_keyboard.rs"]
+mod chat_keyboard;
 #[path = "styling/code_agents.rs"]
 mod code_agents;
 #[path = "styling/code_console.rs"]
@@ -42,6 +44,8 @@ mod file_knowledge;
 mod help_hint;
 #[path = "styling/history_skill_pill.rs"]
 mod history_skill_pill;
+#[path = "styling/keyboard_in_sight.rs"]
+mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
 #[path = "styling/media_cards.rs"]
@@ -64,6 +68,8 @@ mod microsoft;
 mod more_pages_phone;
 #[path = "styling/notifications.rs"]
 mod notifications;
+#[path = "styling/phone_words.rs"]
+mod phone_words;
 #[path = "styling/plugins.rs"]
 mod plugins;
 #[path = "styling/pool_cards.rs"]
@@ -90,10 +96,46 @@ mod storage;
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/unsent.rs"]
+mod unsent;
 #[path = "styling/voice.rs"]
 mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
+#[path = "styling/workflow_apps.rs"]
+mod workflow_apps;
+#[path = "styling/workflow_board.rs"]
+mod workflow_board;
+#[path = "styling/workflow_building.rs"]
+mod workflow_building;
+#[path = "styling/workflow_filling_in.rs"]
+mod workflow_filling_in;
+#[path = "styling/workflow_in_a_project.rs"]
+mod workflow_in_a_project;
+#[path = "styling/workflow_needs.rs"]
+mod workflow_needs;
+#[path = "styling/workflow_phone.rs"]
+mod workflow_phone;
+#[path = "styling/workflow_plan.rs"]
+mod workflow_plan;
+#[path = "styling/workflow_questions.rs"]
+mod workflow_questions;
+#[path = "styling/workflow_running.rs"]
+mod workflow_running;
+#[path = "styling/workflow_runs.rs"]
+mod workflow_runs;
+#[path = "styling/workflow_sample.rs"]
+mod workflow_sample;
+#[path = "styling/workflow_shortcuts.rs"]
+mod workflow_shortcuts;
+#[path = "styling/workflow_signs.rs"]
+mod workflow_signs;
+#[path = "styling/workflow_step_editor.rs"]
+mod workflow_step_editor;
+#[path = "styling/workflow_watch.rs"]
+mod workflow_watch;
+#[path = "styling/workflows_place.rs"]
+mod workflows_place;
 #[path = "styling/workspace_fit.rs"]
 mod workspace_fit;
 
@@ -438,6 +480,7 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
             for (tab, page) in [
                 ("nav-knowledge", "sovra-knowledge-view"),
                 ("nav-schedules", "sovra-schedules-view"),
+                ("nav-workflows", "sovra-workflows-view"),
                 ("nav-skills", "sovra-skills-view"),
                 ("nav-plugins", "sovra-plugins-view"),
                 ("nav-settings", "sovra-settings-view"),
@@ -721,6 +764,7 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
             ("nav-training", "training-page"),
             ("nav-knowledge", "sovra-knowledge-view"),
             ("nav-schedules", "sovra-schedules-view"),
+            ("nav-workflows", "sovra-workflows-view"),
             ("nav-skills", "sovra-skills-view"),
             ("nav-plugins", "sovra-plugins-view"),
             ("nav-settings", "sovra-settings-view"),

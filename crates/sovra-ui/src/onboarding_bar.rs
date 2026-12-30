@@ -77,6 +77,7 @@ fn step_icon(step: TourStep) -> IconName {
         TourStep::Team => IconName::Users,
         TourStep::Code => IconName::SquareTerminal,
         TourStep::Schedules => IconName::Calendar,
+        TourStep::Workflows => IconName::Workflow,
         TourStep::SavedWork => IconName::Archive,
         TourStep::Groups => IconName::House,
         TourStep::PrivacyAndSecurity => IconName::Lock,
@@ -441,7 +442,7 @@ fn render_tour_actions(step: TourStep, cx: &mut Context<Shell>) -> impl IntoElem
             design::button("tour-try-sample-btn", "Try a question", cx)
                 .small()
                 .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.fill_composer_draft(
+                    shell.offer_words(
                         "Explain what Sovra can help me do in 3 simple bullet points.",
                         window,
                         cx,

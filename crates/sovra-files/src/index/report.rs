@@ -1,6 +1,10 @@
 //! Latest-scan diagnostics, persisted without an example cap and read in bounded pages.
 
-use super::{db_error, digest, get_root};
+use std::collections::HashMap;
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher as _;
+
+use super::{BatchWrites as _, db_error, digest, get_root};
 use rusqlite::{Connection, OptionalExtension as _, params};
 use sovra_core::file_index::{
     IndexError, IndexStatus, NoticeCursor, NoticeKind, NoticePage, NoticeQuery, ScanNotice,
@@ -9,47 +13,103 @@ use sovra_core::file_index::{
 pub(super) struct PendingNotice {
     pub(super) kind: NoticeKind,
     pub(super) path: String,
-    pub(super) message: String,
+    /// `None` refers to the note saved with the file at that path.
+    pub(super) message: Option<String>,
 }
 
-pub(super) fn begin(db: &Connection, root: &str, scan: i64) -> Result<(), IndexError> {
-    db.execute("DELETE FROM index_scan_reports WHERE root_id=?1", [root])
+/// Notices with their text. An empty message stands for the file's own note.
+const NOTICES: &str = "index_scan_notices n
+    LEFT JOIN index_files f ON n.message='' AND f.root_id=n.root_id AND f.path=n.path
+    LEFT JOIN index_versions v ON v.id=f.current_version";
+const MESSAGE: &str = "CASE n.message WHEN '' THEN coalesce(f.detail,v.note,'') ELSE n.message END";
+
+/// The notices of one scan. One that the last scan had too stays where it is, so a folder
+/// that did not change has none to write. Until the scan ends, those of the last scan that
+/// were not met again are still listed.
+pub(super) struct Report {
+    root: String,
+    hasher: RandomState,
+    /// Notices of the last scan that were not met again yet, by what they say.
+    earlier: HashMap<u64, i64>,
+    /// Further ones that say the same.
+    repeated: Vec<i64>,
+}
+
+impl Report {
+    pub(super) fn begin(db: &Connection, root: &str, scan: i64) -> Result<Self, IndexError> {
+        db.execute(
+            "INSERT INTO index_scan_reports(root_id,scan_id) VALUES(?1,?2)
+             ON CONFLICT(root_id) DO UPDATE SET scan_id=excluded.scan_id",
+            params![root, scan],
+        )
         .map_err(|e| db_error(&e))?;
-    db.execute(
-        "INSERT INTO index_scan_reports(root_id,scan_id) VALUES(?1,?2)",
-        params![root, scan],
-    )
-    .map_err(|e| db_error(&e))?;
-    Ok(())
-}
-
-pub(super) fn append(
-    db: &mut Connection,
-    root: &str,
-    notices: &[PendingNotice],
-) -> Result<(), IndexError> {
-    if notices.is_empty() {
-        return Ok(());
+        let mut report = Self {
+            root: root.to_owned(),
+            hasher: RandomState::new(),
+            earlier: HashMap::new(),
+            repeated: Vec::new(),
+        };
+        let mut statement = db
+            .prepare("SELECT sequence,kind,path,message FROM index_scan_notices WHERE root_id=?1")
+            .map_err(|e| db_error(&e))?;
+        let mut rows = statement.query([root]).map_err(|e| db_error(&e))?;
+        while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+            let (sequence, says) = (|| {
+                let text = |index| -> rusqlite::Result<&str> { Ok(row.get_ref(index)?.as_str()?) };
+                let says = report
+                    .hasher
+                    .hash_one((row.get::<_, i64>(1)?, text(2)?, text(3)?));
+                rusqlite::Result::Ok((row.get(0)?, says))
+            })()
+            .map_err(|e| db_error(&e))?;
+            if let Some(same) = report.earlier.insert(says, sequence) {
+                report.repeated.push(same);
+            }
+        }
+        Ok(report)
     }
-    let tx = db.transaction().map_err(|e| db_error(&e))?;
-    {
-        let mut insert = tx
-            .prepare(
+
+    pub(super) fn append(
+        &mut self,
+        db: &mut Connection,
+        notices: &[PendingNotice],
+    ) -> Result<(), IndexError> {
+        let new: Vec<_> = notices
+            .iter()
+            .map(|notice| {
+                (
+                    kind_key(notice.kind),
+                    notice.path.as_str(),
+                    notice.message.as_deref().unwrap_or_default(),
+                )
+            })
+            .filter(|notice| self.earlier.remove(&self.hasher.hash_one(notice)).is_none())
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let tx = db.transaction().map_err(|e| db_error(&e))?;
+        for (kind, path, message) in new {
+            tx.execute_cached(
                 "INSERT INTO index_scan_notices(root_id,kind,path,message) VALUES(?1,?2,?3,?4)",
+                params![self.root, kind, path, message],
             )
             .map_err(|e| db_error(&e))?;
-        for notice in notices {
-            insert
-                .execute(params![
-                    root,
-                    kind_key(notice.kind),
-                    notice.path,
-                    notice.message
-                ])
-                .map_err(|e| db_error(&e))?;
         }
+        tx.commit().map_err(|e| db_error(&e))
     }
-    tx.commit().map_err(|e| db_error(&e))
+
+    /// Drops what the last scan said and this one did not.
+    pub(super) fn finish(self, db: &Connection) -> Result<(), IndexError> {
+        for sequence in self.earlier.into_values().chain(self.repeated) {
+            db.execute_cached(
+                "DELETE FROM index_scan_notices WHERE sequence=?1",
+                [sequence],
+            )
+            .map_err(|e| db_error(&e))?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePage, IndexError> {
@@ -132,13 +192,24 @@ pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePa
         }
     });
     let (path, message) = if query.match_case {
-        ("path", "message")
+        ("n.path".to_owned(), MESSAGE.to_owned())
     } else {
-        ("sovra_fold(path)", "sovra_fold(message)")
+        (
+            "sovra_fold(n.path)".to_owned(),
+            format!("sovra_fold({MESSAGE})"),
+        )
     };
-    let total = tx.query_row(&format!("SELECT count(*) FROM index_scan_notices WHERE root_id=?1 AND sequence<=?2 AND (?3 IS NULL OR kind=?3) AND (?4 IS NULL OR instr({path},?4)>0 OR instr({message},?4)>0)"), params![query.root_id,through_sql,kind,contains], |r| counted(r,0)).map_err(|e| db_error(&e))?;
+    let total = if contains.is_some() {
+        tx.query_row(&format!("SELECT count(*) FROM {NOTICES} WHERE n.root_id=?1 AND n.sequence<=?2 AND (?3 IS NULL OR n.kind=?3) AND (instr({path},?4)>0 OR instr({message},?4)>0)"), params![query.root_id,through_sql,kind,contains], |r| counted(r,0)).map_err(|e| db_error(&e))?
+    } else {
+        counts
+            .iter()
+            .filter(|(of, _)| query.kind.is_none_or(|kind| kind == *of))
+            .map(|(_, count)| count)
+            .sum()
+    };
     let mut notices = {
-        let mut statement = tx.prepare(&format!("SELECT sequence,kind,path,message FROM index_scan_notices WHERE root_id=?1 AND sequence>?2 AND sequence<=?3 AND (?4 IS NULL OR kind=?4) AND (?5 IS NULL OR instr({path},?5)>0 OR instr({message},?5)>0) ORDER BY sequence LIMIT ?6")).map_err(|e| db_error(&e))?;
+        let mut statement = tx.prepare(&format!("SELECT n.sequence,n.kind,n.path,{MESSAGE} FROM {NOTICES} WHERE n.root_id=?1 AND n.sequence>?2 AND n.sequence<=?3 AND (?4 IS NULL OR n.kind=?4) AND (?5 IS NULL OR instr({path},?5)>0 OR instr({message},?5)>0) ORDER BY n.sequence LIMIT ?6")).map_err(|e| db_error(&e))?;
         statement
             .query_map(
                 params![

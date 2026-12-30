@@ -21,7 +21,7 @@ use std::{
 
 use async_channel::{Receiver, Sender};
 use sovra_core::training::{
-    ChartPoint, HardwareInfo,
+    ChartPoint,
     tune::{
         AddonPlan, ChatTurn, DownloadStatus, Fit, Lessons, ModelDownload, ModelKey, OpenModel,
         Speaker, StepReport, Talk, TaughtModel, TuneCommand, TuneEngine, TuneError, TunePhase,
@@ -206,10 +206,6 @@ fn words(error: &TuneError) -> String {
 impl Actor {
     fn tune_root(&self) -> Option<PathBuf> {
         self.root().map(|root| files::tune_root(&root))
-    }
-
-    fn hardware_now(&self) -> HardwareInfo {
-        self.state.hardware.clone().unwrap_or_default()
     }
 
     /// Reads what is on disk: downloads, taught models and the last run. At
@@ -672,7 +668,7 @@ impl Actor {
                     .into(),
             );
         }
-        let hardware = self.hardware_now();
+        let hardware = self.known_hardware().await;
         if Fit::of(plan.model.info(), &hardware) == Fit::TooLarge {
             return Err(words(&TuneError::NotEnoughMemory));
         }

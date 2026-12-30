@@ -339,6 +339,7 @@ fn service(id: &str, name: &str, phase: McpPhase, enabled: bool) -> McpService {
         enabled,
         disabled_tools: vec!["delete_note".into()],
         header_names: Vec::new(),
+        workflows: crate::mcp::WorkflowAccess::default(),
     }
 }
 

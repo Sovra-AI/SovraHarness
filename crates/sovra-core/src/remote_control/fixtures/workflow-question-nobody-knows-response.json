@@ -1,0 +1,49 @@
+{
+  "chat": null,
+  "gone": null,
+  "question": {
+    "about": {
+      "cannot_be_undone": false,
+      "leaves_this_computer": false,
+      "places": [
+        "Folder to move from: it can change things in \"/home/sam/Invoices\".",
+        "Folder to move into: it can change things in \"/home/sam/Paid\"."
+      ],
+      "text": "Move \"a.pdf\" from \"Invoices\" into \"Paid\"."
+    },
+    "answer": {
+      "choices": [
+        {
+          "choice": "try_again",
+          "label": "Try again. If it did happen, it may happen twice"
+        },
+        {
+          "choice": "carry_on",
+          "label": "It did happen: carry on"
+        },
+        {
+          "choice": "leave_it",
+          "label": "Leave it"
+        }
+      ],
+      "kind": "decision"
+    },
+    "asks": null,
+    "content": "5ec8d7de09c451ee75f82ba58377a0bd1083deaa61ef90d3e07af91aa528699c",
+    "expires_at_ms": null,
+    "name": {
+      "quoted": "File my invoices"
+    },
+    "question": "run-7c21:move/trouble/1",
+    "run": "run-7c21",
+    "simulated": false,
+    "step": "move",
+    "then": null,
+    "trouble": "Sovra cannot tell whether this happened. Sovra started this step earlier and did not hear how it ended. \"a.pdf\" is in both \"Invoices\" and \"Paid\". Trying again may do it twice. If you can, check whether it was done before you answer. If it was, choose “It did happen: carry on”.",
+    "who_may_answer": "You can answer.",
+    "whole": true,
+    "workflow": "art-1765350000000-4",
+    "you_may_answer": true
+  },
+  "view": "251a084dee6fc8df"
+}

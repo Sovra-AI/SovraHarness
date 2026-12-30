@@ -366,16 +366,7 @@ impl Console {
             }
             (command, Some(program.after))
         } else {
-            // Keep unit tests deterministic rather than loading the host's
-            // personal shell startup files (e.g. ~/.zshrc).
-            #[cfg(all(test, unix))]
-            let command = {
-                let mut command = CommandBuilder::new("/bin/sh");
-                command.env("PS1", "");
-                command
-            };
-            #[cfg(not(all(test, unix)))]
-            let command = CommandBuilder::new_default_prog();
+            let command = shell();
             // Report the PTY's login shell (ComSpec on Windows), which
             // can differ from the shell used for model commands.
             info.shell = Path::new(&command.get_shell())
@@ -593,6 +584,24 @@ impl Console {
             tracing::warn!(%error, "terminal cleanup stopped unexpectedly");
         }
     }
+}
+
+/// The person's own shell, as their terminal starts it.
+#[cfg(not(all(test, unix)))]
+fn shell() -> CommandBuilder {
+    CommandBuilder::new_default_prog()
+}
+
+/// A plain shell for the tests. The person's own reads their start-up files first. That is
+/// most of a terminal test's time, more than it waits for on a busy computer, and not what
+/// it is about. This one says nothing before a command's output. The price: no test starts
+/// the shell a person really gets, the one line above.
+#[cfg(all(test, unix))]
+fn shell() -> CommandBuilder {
+    let mut shell = CommandBuilder::new("/bin/sh");
+    shell.env_remove("ENV");
+    shell.env("PS1", "");
+    shell
 }
 
 impl Drop for Console {

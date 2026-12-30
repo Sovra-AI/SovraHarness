@@ -9,10 +9,12 @@ mod detection;
 mod index;
 mod inspection;
 mod media_duration;
+mod notes;
 mod project;
 mod property_list;
 mod text;
 mod vector;
+mod workflow_files;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Cursor, Read as _, Write as _};
@@ -35,6 +37,7 @@ const VAULT_ENVELOPE_OVERHEAD: u64 = 1024;
 pub use clustering::RaptorClusterer;
 pub use index::LocalFileIndex;
 pub use project::LocalProjectFiles;
+pub use workflow_files::LocalWorkflowFiles;
 const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
@@ -522,18 +525,9 @@ struct PreparedFile {
     partial: bool,
 }
 
-fn prepared(mut content: FileContent, mut warnings: Vec<String>) -> PreparedFile {
-    warnings.sort();
-    warnings.dedup();
+fn prepared(mut content: FileContent, warnings: Vec<String>) -> PreparedFile {
     let partial = !warnings.is_empty();
-    if partial {
-        let note = content.attachment.note.get_or_insert_with(String::new);
-        if !note.is_empty() {
-            note.push('\n');
-        }
-        note.push_str("Reading may be incomplete. Check the original before relying on this file. Reader details:\n");
-        note.push_str(&warnings.join("\n"));
-    }
+    content.attachment.note = notes::with_details(content.attachment.note, warnings);
     PreparedFile {
         content,
         partial,

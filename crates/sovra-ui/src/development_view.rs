@@ -224,8 +224,32 @@ impl Output {
     }
 }
 
+/// Set while a phone or a testing tool reads the window. Rows far out of sight say
+/// what they are only in the frames drawn for that ([`page_is_read`]).
+struct PageIsRead(bool);
+
+impl gpui_kit::Global for PageIsRead {}
+
+/// Whether this frame is drawn for a phone or a testing tool to read.
+pub(crate) fn page_is_read(cx: &App) -> bool {
+    cx.try_global::<PageIsRead>().is_some_and(|read| read.0)
+}
+
 /// Called with no borrowed view: rendering or dispatch may re-enter any entity.
 pub(crate) fn execute(
+    request: UiRequest,
+    generation: &str,
+    viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Output, String> {
+    cx.set_global(PageIsRead(true));
+    let output = perform(request, generation, viewport, window, cx);
+    cx.set_global(PageIsRead(false));
+    output
+}
+
+fn perform(
     request: UiRequest,
     generation: &str,
     viewport: gpui_kit::Bounds<gpui_kit::Pixels>,

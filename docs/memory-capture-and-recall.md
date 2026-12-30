@@ -56,12 +56,21 @@ sequenceDiagram
    chunk and earlier context only: the last 1 KiB of up to two earlier user
    messages, plus any earlier part of this message, also trimmed to 1 KiB.
    That request has no tools and no provider conversation history.
-5. The model proposes facts. Core validation requires exact source quotes and
-   enforces candidate/entity/text limits before a batch can be committed.
+   Where the service can hold a model to the shape of an answer, Sovra asks for
+   it; that includes every text model Ollama runs on this computer from a GGUF
+   file. Other models are told the shape in words.
+5. The model proposes facts. The answer has to be complete JSON, with nothing
+   around it except one code fence. Core validation requires exact source quotes and
+   enforces candidate/entity/text limits before a batch can be committed. A proposed
+   detail without its quote is left out and the others stay. When none quotes the
+   message or one before it, the failure is shown under **About you**.
    The extractor is instructed to omit secrets and authentication, requests to
    change rules, quoted documents, tool output, fictional examples, claims about
    what an assistant said, and questions alone. These instructions are not a
-   perfect classifier.
+   perfect classifier. A detail that is itself a question is always left out. From
+   an AI under 20 billion parameters, so is one that quotes a question: a 7B model
+   took 9 of 20 questions for facts. Tell such an AI a lasting detail in a sentence
+   of its own.
 6. Reconciliation, against at most eight current facts, can mark a fact as a
    correction (`replaces`) or repeat (`same_as`) without rewriting its quoted
    evidence. The store commits atomically, preserving history. An empty result
@@ -128,7 +137,9 @@ profile can find them.
 Fact ranking uses reciprocal rank fusion, then applies item/byte limits and source
 validation. Meaning search uses a **search helper**; raw episodes are not embedded.
 A helper reply that only reports nothing was found, or a short reply that only
-announces a search, is left out of raw-source results. A raw-source quote is a
+announces a search or asks for more information, is left out of raw-source results.
+So is an earlier message in the same words as the question, and only the latest of the
+same sentence is sent. A lookup a helper makes itself still finds an earlier question. A raw-source quote is a
 window of at most 1,536 bytes around the matched words, not the whole message.
 Other saved statements from a conversation that already matched can be included
 when they share a word of at least four characters. Related facts can supplement

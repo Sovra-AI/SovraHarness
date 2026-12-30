@@ -1,6 +1,7 @@
 //! Only associate helpers when their provider records the relationship.
 use super::{
-    Agent, Connection, Path, PathBuf, Provider, file, identifier, owned, read_json, session,
+    Agent, Connection, Path, PathBuf, Provider, Remembered, file, identifier, owned, parse_json,
+    read_json, session,
 };
 use serde::Deserialize;
 use std::{
@@ -58,7 +59,7 @@ pub(super) fn codex_parents(db: &Connection) -> BTreeMap<String, Option<String>>
     links
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Child {
     agent_id: String,
@@ -71,6 +72,27 @@ pub(super) fn claude_id(id: &str) -> bool {
     (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+impl Child {
+    fn read(head: &[u8]) -> Option<Self> {
+        head.split(|b| *b == b'\n')
+            .take(24)
+            .find_map(|line| serde_json::from_slice(line).ok())
+    }
+
+    fn belongs_in_project(
+        &self,
+        id: &str,
+        parent: &str,
+        folder: &str,
+        projects: &[String],
+    ) -> bool {
+        self.agent_id == id
+            && self.session_id == parent
+            && self.is_sidechain
+            && (self.cwd == folder || super::in_project(&self.cwd, projects))
+    }
+}
+
 pub(super) fn verify_child_in_project(
     head: &[u8],
     id: &str,
@@ -78,15 +100,7 @@ pub(super) fn verify_child_in_project(
     folder: &str,
     projects: &[String],
 ) -> bool {
-    head.split(|b| *b == b'\n')
-        .take(24)
-        .find_map(|line| serde_json::from_slice::<Child>(line).ok())
-        .is_some_and(|r| {
-            r.agent_id == id
-                && r.session_id == parent
-                && r.is_sidechain
-                && (r.cwd == folder || super::in_project(&r.cwd, projects))
-        })
+    Child::read(head).is_some_and(|child| child.belongs_in_project(id, parent, folder, projects))
 }
 
 fn scan_claude_subagent_dir(
@@ -98,6 +112,8 @@ fn scan_claude_subagent_dir(
     budget: &mut usize,
     out: &mut Vec<Agent>,
 ) {
+    static HELPERS: LazyLock<Remembered<(Child, Option<u64>)>> = LazyLock::new(Remembered::default);
+    static LABELS: LazyLock<Remembered<Label>> = LazyLock::new(Remembered::default);
     if !owned(children, true) {
         return;
     }
@@ -120,25 +136,29 @@ fn scan_claude_subagent_dir(
         else {
             continue;
         };
-        let Some(f) = file(&entry.path()) else {
+        let Some((found, updated_at)) = HELPERS.get(&entry.path(), |f| {
+            let modified = f
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|t| t.as_secs());
+            let mut head = Vec::new();
+            f.take(32768).read_to_end(&mut head).ok()?;
+            Some((Child::read(&head)?, modified))
+        }) else {
             continue;
         };
-        let mut child = session(Provider::Claude, id, row.folder.clone());
-        child.updated_at = f
-            .metadata()
-            .ok()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|t| t.as_secs());
-        let mut head = Vec::new();
-        if f.take(32768).read_to_end(&mut head).is_err()
-            || !verify_child_in_project(&head, id, parent, &row.folder, projects)
-        {
+        if !found.belongs_in_project(id, parent, &row.folder, projects) {
             continue;
         }
+        let mut child = session(Provider::Claude, id, row.folder.clone());
+        child.updated_at = updated_at;
         child.parent_session_id = Some(parent.to_owned());
         child.is_subagent = true;
-        let meta = read_json::<Label>(&entry.path().with_extension("meta.json"), 8192);
+        let meta = LABELS.get(&entry.path().with_extension("meta.json"), |f| {
+            parse_json::<Label>(f, 8192)
+        });
         child.title = meta
             .as_ref()
             .and_then(|m| m.description.clone())
@@ -210,7 +230,7 @@ pub(super) fn claude_helpers(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Label {
     description: Option<String>,

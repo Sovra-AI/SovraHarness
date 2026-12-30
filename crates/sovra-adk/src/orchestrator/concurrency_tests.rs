@@ -340,6 +340,8 @@ async fn the_work_log_shows_a_helpers_own_steps_in_its_lane() {
 /// Never stops asking the same helper the same thing.
 struct LoopingModel {
     helper_runs: Arc<AtomicUsize>,
+    /// How many requests held the words that tell it to stop repeating.
+    told: Arc<AtomicUsize>,
 }
 
 #[async_trait::async_trait]
@@ -354,6 +356,14 @@ impl Llm for LoopingModel {
     ) -> adk_core::Result<LlmResponseStream> {
         let part = if request.tools.contains_key("CodingAgent") {
             let turn = request.contents.len();
+            let told = request.contents.iter().flat_map(|content| &content.parts);
+            let told = told.filter(|part| match part {
+                Part::FunctionResponse {
+                    function_response, ..
+                } => function_response.response["error"] == sovra_core::work::REPEATED_CALL_MESSAGE,
+                _ => false,
+            });
+            self.told.fetch_max(told.count(), Ordering::SeqCst);
             Part::FunctionCall {
                 name: "CodingAgent".into(),
                 args: serde_json::json!({"request": "Check it again"}),
@@ -377,10 +387,12 @@ impl Llm for LoopingModel {
 #[tokio::test]
 async fn a_looping_agent_is_refused_repeats_then_stopped_with_plain_words() {
     let helper_runs = Arc::new(AtomicUsize::new(0));
+    let told = Arc::new(AtomicUsize::new(0));
     let harness = AdkHarness::with_llm_and_tools(
         &sovra_core::AgentConfig::default(),
         Arc::new(LoopingModel {
             helper_runs: helper_runs.clone(),
+            told: told.clone(),
         }),
         vec![],
     )
@@ -397,6 +409,10 @@ async fn a_looping_agent_is_refused_repeats_then_stopped_with_plain_words() {
         helper_runs.load(Ordering::SeqCst),
         sovra_core::work::REPEAT_LIMIT as usize,
         "identical requests past the limit never reach the helper"
+    );
+    assert!(
+        told.load(Ordering::SeqCst) > 0,
+        "the agent is told why, and what to do instead"
     );
     assert!(
         output.iter().any(|event| matches!(event,

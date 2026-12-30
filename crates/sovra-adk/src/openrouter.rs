@@ -1033,7 +1033,7 @@ data: [DONE]\n\n"
                 .expect("harness");
         let (events, rx) = async_channel::unbounded();
         let seen_requests = tokio::select! {
-            () = harness.run_prompt("bedrock-signed", "Check ethernet", &events) => {
+            _ = harness.run_prompt("bedrock-signed", "Check ethernet", &events) => {
                 let emitted: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
                 let reqs = seen.lock().expect("lock").clone();
                 assert_eq!(
@@ -1101,7 +1101,7 @@ data: [DONE]\n\n"
                 .expect("harness");
         let (events, rx) = async_channel::unbounded();
         let seen_requests = tokio::select! {
-            () = harness.run_prompt("bedrock-unsigned", "Check ethernet", &events) => {
+            _ = harness.run_prompt("bedrock-unsigned", "Check ethernet", &events) => {
                 let emitted: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
                 let reqs = seen.lock().expect("lock").clone();
                 assert_eq!(

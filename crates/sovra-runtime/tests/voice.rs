@@ -223,6 +223,16 @@ async fn closing_the_window_finishes_a_project_recording_before_background_work(
 }
 
 async fn saved_recordings(client: &Client) -> Vec<sovra_core::projects::SavedRecording> {
+    recordings_once(client, |_| true).await
+}
+
+/// The recordings once the list of them is as `wanted`. Deleting a project, and bringing one
+/// back, reads the list by itself. So there can be one more on its way from before the last
+/// change, and which of them comes first is nobody's to say.
+async fn recordings_once(
+    client: &Client,
+    wanted: impl Fn(&[sovra_core::projects::SavedRecording]) -> bool,
+) -> Vec<sovra_core::projects::SavedRecording> {
     use sovra_core::projects::ProjectEvent;
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -230,7 +240,9 @@ async fn saved_recordings(client: &Client) -> Vec<sovra_core::projects::SavedRec
                 client.events().recv().await.unwrap()
             {
                 assert_eq!(notice, None);
-                return items;
+                if wanted(&items) {
+                    return items;
+                }
             }
         }
     })
@@ -275,11 +287,12 @@ async fn recording_catalogue_reopens_refreshes_and_rejects_unknown_files() {
         id: "kitchen".into(),
     });
     refresh();
-    assert_eq!(saved_recordings(&client).await.len(), 0);
+    recordings_once(&client, <[_]>::is_empty).await;
     project(ProjectCommand::Restore {
         id: "kitchen".into(),
     });
-    assert_eq!(saved_recordings(&client).await, items);
+    let back = recordings_once(&client, |items| !items.is_empty()).await;
+    assert_eq!(back, items);
     project(ProjectCommand::Recording(RecordingCommand::Open {
         id: "kitchen".into(),
         name: "../other-file.mkv".into(),
@@ -298,7 +311,7 @@ async fn recording_catalogue_reopens_refreshes_and_rejects_unknown_files() {
     .expect("invalid path refused");
     std::fs::remove_file(folder.join(name)).unwrap();
     refresh();
-    assert_eq!(saved_recordings(&client).await.len(), 0);
+    recordings_once(&client, <[_]>::is_empty).await;
     shutdown(&client).await;
 }
 

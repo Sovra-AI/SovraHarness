@@ -27,6 +27,9 @@ settings live outside the folder the installer replaces.
   title bar of Sovra's own), the bell sits at the bottom right of the status bar
   instead. A failed check is said in plain words under the list and does not leave
   that install control behind.
+- **From your workflow "Morning note".** What a workflow's own step says stands
+  under that title, which Sovra writes. One workflow keeps at most five of these.
+  A question a workflow asks is `Your workflow "Morning note" needs you`.
 - **Project reminders.** Give a [board card](projects.md#track-tasks-and-link-code)
   a reminder, or write `Todo: Call Malik tomorrow at 9am` in meeting notes
   and save it as a card. The computer checks its local clock every five
@@ -105,7 +108,15 @@ flowchart LR
   whether it is news, and the inbox is saved (owner-only file
   `notifications/inbox.json`), published to the window and to phones. To add a new
   kind of notification, add a case to `Deriver::observe` and a test; do not send
-  notifications from features directly.
+  notifications from features directly. A workflow run that waits for an answer
+  is one such case: each open question is one item, taken away when it is
+  answered or runs out of time, and **Open the question** on it shows the
+  question in the chat beside its workflow
+  ([Workflow internals](workflow-internals.md#the-bell-and-staying-when-the-window-closes)).
+  The one exception has a notification and no event to stand for it: a
+  workflow's own **Notify me** step posts through
+  `NotificationPoster`, which hands the item to the same inbox and hears
+  whether it was taken in.
 - **Updates** (`sovra-runtime/src/updates.rs`) run on one worker, so checks,
   downloads and installs never overlap. The first check waits 20 seconds after
   start (skipped if one ran in the last hour), then every 6 hours plus a random

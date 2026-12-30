@@ -25,9 +25,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 0.0,
-        "width": 299.0,
+        "width": 367.0,
         "height": 33.0
       }
     },
@@ -116,7 +116,7 @@
         "x": 33.5,
         "y": 42.0,
         "width": 44.0,
-        "height": 262.0
+        "height": 245.0
       }
     },
     {
@@ -326,16 +326,6 @@
       }
     },
     {
-      "target": "bd95cc06619a15d1",
-      "visible": true,
-      "bounds": {
-        "x": 41.5,
-        "y": 296.0,
-        "width": 28.0,
-        "height": 28.0
-      }
-    },
-    {
       "target": "02ed487fa0ef56bd",
       "label": "Account & security",
       "role": "Button",
@@ -380,7 +370,7 @@
       }
     },
     {
-      "target": "6bd2a2f2e42284d6",
+      "target": "105c3ae3cdaf6776",
       "label": "Conversation",
       "role": "Log",
       "visible": false,
@@ -401,6 +391,16 @@
         "y": 256.0,
         "width": 370.0,
         "height": 72.0
+      }
+    },
+    {
+      "target": "bd95cc06619a15d1",
+      "visible": false,
+      "bounds": {
+        "x": 41.5,
+        "y": 296.0,
+        "width": 28.0,
+        "height": 28.0
       }
     },
     {
@@ -647,8 +647,8 @@
       }
     },
     {
-      "target": "da8f2517739a9590",
-      "label": "Connections",
+      "target": "4480bbb822be1284",
+      "label": "Workflows",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -660,11 +660,34 @@
       }
     },
     {
-      "target": "79320242001b16c9",
+      "target": "ff0644b290efb721",
       "visible": false,
       "bounds": {
         "x": 41.5,
         "y": 896.0,
+        "width": 28.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "da8f2517739a9590",
+      "label": "Connections",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 33.5,
+        "y": 942.0,
+        "width": 44.0,
+        "height": 56.0
+      }
+    },
+    {
+      "target": "79320242001b16c9",
+      "visible": false,
+      "bounds": {
+        "x": 41.5,
+        "y": 956.0,
         "width": 28.0,
         "height": 28.0
       }
@@ -677,7 +700,7 @@
       "checked": false,
       "bounds": {
         "x": 33.5,
-        "y": 942.0,
+        "y": 1002.0,
         "width": 44.0,
         "height": 56.0
       }
@@ -687,13 +710,13 @@
       "visible": false,
       "bounds": {
         "x": 41.5,
-        "y": 956.0,
+        "y": 1016.0,
         "width": 28.0,
         "height": 28.0
       }
     }
   ],
-  "total": 61,
+  "total": 63,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -743,6 +766,11 @@
       "active": false
     },
     {
+      "id": "Workflows",
+      "label": "Workflows",
+      "active": false
+    },
+    {
       "id": "Groups",
       "label": "Groups",
       "active": false
@@ -775,6 +803,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "d170228ca3f104a1",
-  "view": "31d5b300f509d94f"
+  "revision": "75e5f0e939bd6bf8",
+  "view": "f2d794898189a2b8"
 }

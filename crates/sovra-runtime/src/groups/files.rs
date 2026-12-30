@@ -171,7 +171,7 @@ impl Groups {
         } else {
             &file_name
         });
-        let (group, lane, key_id, key, new_key_ops, peers) = {
+        let (group, lane, key_id, key, key_parcels) = {
             let mut inner = self.inner.lock().await;
             let Some(roster) = inner.roster.clone() else {
                 fail(GroupProblem::Other("Create or join a group first.".into())).await;
@@ -194,10 +194,11 @@ impl Groups {
                 return;
             };
             let peers = self.peers(&inner);
-            (roster.group, lane, key_id, key, added, peers)
+            let parcels = Self::pack(&mut inner, peers, &added);
+            (roster.group, lane, key_id, key, parcels)
         };
-        if !new_key_ops.is_empty() {
-            self.broadcast(group, peers, &[], &new_key_ops);
+        if !key_parcels.is_empty() {
+            self.broadcast(group, &[], key_parcels);
         }
         let expected_chunks = usize::try_from(metadata.len())
             .unwrap_or(0)
@@ -314,7 +315,7 @@ impl Groups {
         let safe_name = sanitize_file_name(&file_name);
         let total_bytes = bytes.len() as u64;
         let root_hash = ContentHash::of(&bytes);
-        let (group, lane, key_id, key, new_key_ops, peers) = {
+        let (group, lane, key_id, key, key_parcels) = {
             let mut inner = self.inner.lock().await;
             let Some(roster) = inner.roster.clone() else {
                 return Err(GroupProblem::Other("Create or join a group first.".into()));
@@ -331,10 +332,12 @@ impl Groups {
                     "Couldn't prepare an encryption key for this file.".into(),
                 ));
             };
-            (roster.group, lane, key_id, key, added, self.peers(&inner))
+            let peers = self.peers(&inner);
+            let parcels = Self::pack(&mut inner, peers, &added);
+            (roster.group, lane, key_id, key, parcels)
         };
-        if !new_key_ops.is_empty() {
-            self.broadcast(group, peers, &[], &new_key_ops);
+        if !key_parcels.is_empty() {
+            self.broadcast(group, &[], key_parcels);
         }
         let mut chunks = Vec::with_capacity(bytes.len().div_ceil(FILE_CHUNK_BYTES));
         for (idx, chunk) in bytes.chunks(FILE_CHUNK_BYTES).enumerate() {

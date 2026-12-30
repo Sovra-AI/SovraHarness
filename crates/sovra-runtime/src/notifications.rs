@@ -13,7 +13,7 @@ use sovra_core::notifications::{
     NotificationKind, Posted, Priority, alerts,
 };
 use sovra_core::{Event, Timestamp};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::private_storage;
 
@@ -23,8 +23,50 @@ const MAX_FILE_BYTES: u64 = 512 * 1024;
 
 pub(crate) struct NotificationsRuntime {
     commands: Sender<NotificationCommand>,
+    posts: Sender<Post>,
     inbox: watch::Receiver<Inbox>,
     agents: watch::Receiver<AgentBoard>,
+}
+
+/// One notification handed to the inbox from inside the runtime, with the way
+/// its sender hears what became of it.
+struct Post {
+    notification: Notification,
+    heard: oneshot::Sender<Posted>,
+}
+
+/// Posts a notification that no event stands for, and hears whether the inbox
+/// took it. Most features notify by emitting the events they already emit;
+/// this is for the few that have a notification and no event, such as a
+/// workflow's own **Show a notification** step.
+#[derive(Clone)]
+pub(crate) struct NotificationPoster {
+    posts: Sender<Post>,
+}
+
+impl NotificationPoster {
+    /// Hands `notification` to the inbox. The answer arrives once the inbox
+    /// has taken it in: posting a key again replaces that item, and the same
+    /// words again change nothing. `None` means the inbox took nothing in,
+    /// because it is stopped or has too much waiting.
+    pub(crate) fn post(&self, notification: Notification) -> Option<oneshot::Receiver<Posted>> {
+        let (heard, hears) = oneshot::channel();
+        self.posts
+            .try_send(Post {
+                notification,
+                heard,
+            })
+            .ok()
+            .map(|()| hears)
+    }
+
+    /// A poster whose posts are taken in and never answered, and the end
+    /// that holds them: an inbox that has stopped answering.
+    #[cfg(test)]
+    pub(crate) fn unanswered() -> (Self, Receiver<impl Sized>) {
+        let (posts, held) = async_channel::bounded::<Post>(64);
+        (Self { posts }, held)
+    }
 }
 
 impl NotificationsRuntime {
@@ -55,6 +97,7 @@ impl NotificationsRuntime {
     ) -> (Self, Sender<Event>) {
         let (tap, tapped) = async_channel::unbounded::<Event>();
         let (commands, inbox_commands) = async_channel::bounded(64);
+        let (posts, inbox_posts) = async_channel::bounded(64);
         let (published, inbox) = watch::channel(Inbox::default());
         let (board, agents) = watch::channel(AgentBoard::default());
         drop(
@@ -68,17 +111,25 @@ impl NotificationsRuntime {
                     inbox: Inbox::default(),
                     deriver: Deriver::default(),
                 }
-                .run(tapped, inbox_commands, projects),
+                .run(tapped, inbox_commands, inbox_posts, projects),
             ),
         );
         (
             Self {
                 commands,
+                posts,
                 inbox,
                 agents,
             },
             tap,
         )
+    }
+
+    /// The way to post a notification that no event stands for.
+    pub(crate) fn poster(&self) -> NotificationPoster {
+        NotificationPoster {
+            posts: self.posts.clone(),
+        }
     }
 
     pub(crate) fn send(&self, command: NotificationCommand) {
@@ -113,6 +164,7 @@ impl Worker {
         mut self,
         events: Receiver<Event>,
         commands: Receiver<NotificationCommand>,
+        posts: Receiver<Post>,
         projects: crate::projects::ProjectGate,
     ) {
         self.inbox = self.load().await;
@@ -125,8 +177,27 @@ impl Worker {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut commands_open = true;
+        let mut posts_open = true;
         loop {
             tokio::select! {
+                post = posts.recv(), if posts_open => match post {
+                    Ok(Post { notification, heard }) => {
+                        let now = crate::now();
+                        let posted = self.inbox.post(notification.clone(), now);
+                        if posted == Posted::Fresh {
+                            self.save().await;
+                            // The whole list goes out with it, so a saved list
+                            // that was still waiting for the first event has
+                            // now been shown too.
+                            saved = false;
+                            let alert = alerts(&notification).then_some(notification);
+                            self.publish(alert.into_iter().collect()).await;
+                        }
+                        // Nobody may be listening any more: they gave up waiting.
+                        let _ = heard.send(posted);
+                    }
+                    Err(_) => posts_open = false,
+                },
                 _ = tick.tick() => {
                     if let Some(book)=projects.current(){
                         let now=crate::now();

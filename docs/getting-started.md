@@ -94,7 +94,7 @@ see [Login and local encryption](login-and-server-alpha.md) and
 ## The guided tour
 
 The first time you sign in, on an empty Chat page, a guided tour opens above
-the page and walks you through Sovra in **16 short steps** grouped into
+the page and walks you through Sovra in **17 short steps** grouped into
 **4 chapters**. Each step opens the page it is about, explains what it is for
 in everyday words, and suggests one thing to try:
 
@@ -113,11 +113,13 @@ in everyday words, and suggests one thing to try:
   servers), **Add Chrome, Voice & extra tools** (**Plugins** — **Made by
   Sovra** Chrome and Voice plus community plugins switched off until approved),
   **Put jobs on autopilot** (**Schedules** — one-time and repeating jobs, timed
-  messages), **Build and fix software** (**Code** — Sovra, Claude, Codex, Grok,
-  OpenCode or Antigravity, parallel sessions, terminal, Goals, Raspberry Pi,
-  carry on and undo), **Share with family or a team** (**Groups** — invite
-  links, roles, private notes, borrow or lend AI), and **Teach your own AI**
-  (**Training** — small AI, marked folders and **Teach a real AI**).
+  messages), **Hand over a routine task** (**Workflows** — multi-step tasks
+  built in chat or step by step), **Build and fix software** (**Code** — Sovra,
+  Claude, Codex, Grok, OpenCode or Antigravity, parallel sessions, terminal,
+  Goals, Raspberry Pi, carry on and undo), **Share with family or a team**
+  (**Groups** — invite links, roles, private notes, borrow or lend AI), and
+  **Teach your own AI** (**Training** — small AI, marked folders and **Teach a
+  real AI**).
 - **Privacy & yours:** **Keep your data private & locked** (opens
   **Settings → Account & security** for your local account, password, optional
   local encryption and recovery key, and `/lock`), and **Make Sovra yours & use
@@ -228,6 +230,7 @@ group does not help. See [Teach a real AI model](training.md#teach-a-real-ai-mod
 | Keep a decision, its evidence and acceptance | [Decision records](decisions.md) |
 | Keep a page per supplier, keep each customer's work apart, make a pack or a plan | [Company records](company-records.md) |
 | Run something later | [Schedules](schedules.md) |
+| Build a task you want done the same way every time | [Workflows](workflows.md). Say what you want, look at the picture Sovra makes of it, and press **Run** |
 | Share a detail with family or colleagues | [Groups](groups.md) |
 | Train your own small AI, alone or with my group | [Training](training.md) |
 | Connect WhatsApp or Telegram | [Messaging](communications.md) |

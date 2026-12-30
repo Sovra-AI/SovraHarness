@@ -38,9 +38,9 @@
       "target": "22797b7906a2449b",
       "visible": true,
       "bounds": {
-        "x": 80.0,
+        "x": 12.0,
         "y": 7.5,
-        "width": 361.0,
+        "width": 429.0,
         "height": 18.0
       }
     },
@@ -65,7 +65,7 @@
       }
     },
     {
-      "target": "3e7434c99726c380",
+      "target": "bbdb8f1047fd418d",
       "label": "Code workspace",
       "role": "Group",
       "visible": true,
@@ -97,11 +97,11 @@
         "x": 16.5,
         "y": 38.0,
         "width": 22.0,
-        "height": 324.0
+        "height": 315.0
       }
     },
     {
-      "target": "8e07a1233dedb40b",
+      "target": "592d46fafaea6bbc",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -114,7 +114,7 @@
       }
     },
     {
-      "target": "65216cd91913deb8",
+      "target": "b09028835fa4aa37",
       "label": "Sessions",
       "role": "Button",
       "visible": true,
@@ -127,7 +127,7 @@
       }
     },
     {
-      "target": "cc4da54aa39a61a8",
+      "target": "0517154a55c10665",
       "label": "Git",
       "role": "Button",
       "visible": true,
@@ -140,7 +140,7 @@
       }
     },
     {
-      "target": "709e824dc5558882",
+      "target": "62e8bff68cfc5d2f",
       "label": "Terminal",
       "role": "Button",
       "visible": true,
@@ -165,7 +165,7 @@
       }
     },
     {
-      "target": "1e1dddf056c48b70",
+      "target": "cc0672d6ca6b7f95",
       "label": "Start a project",
       "role": "Group",
       "visible": true,
@@ -177,7 +177,7 @@
       }
     },
     {
-      "target": "902884ea417ca9b7",
+      "target": "8ea9befe1fc22b2d",
       "visible": true,
       "bounds": {
         "x": 56.0,
@@ -279,7 +279,7 @@
       }
     },
     {
-      "target": "e3cfbe3dac40b664",
+      "target": "95ef07b2d9d08cda",
       "label": "Where should this be saved?",
       "role": "Heading",
       "visible": true,
@@ -373,7 +373,7 @@
       }
     },
     {
-      "target": "b0fa1690905bc9aa",
+      "target": "94c27d8679de6322",
       "label": "Your new project gets a folder of its own. Keep the one below, type another place, or choose a folder. Nothing is made until you start.",
       "visible": true,
       "bounds": {
@@ -497,7 +497,7 @@
       }
     },
     {
-      "target": "1dc35b4b8ab4c7b4",
+      "target": "afec761fc5a0b1b5",
       "label": "The helper starts on this as soon as you choose: “Build a website for our garden club”",
       "role": "Note",
       "visible": false,
@@ -542,8 +542,8 @@
       }
     },
     {
-      "target": "da8f2517739a9590",
-      "label": "Connections",
+      "target": "4480bbb822be1284",
+      "label": "Workflows",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -555,7 +555,7 @@
       }
     },
     {
-      "target": "3ccb1d9973f89aa0",
+      "target": "c219662048f0eba8",
       "label": "The new project will be saved in /Users/sam/Projects/website-garden-club",
       "role": "Note",
       "visible": false,
@@ -567,7 +567,7 @@
       }
     },
     {
-      "target": "79320242001b16c9",
+      "target": "ff0644b290efb721",
       "visible": false,
       "bounds": {
         "x": 20.5,
@@ -577,7 +577,7 @@
       }
     },
     {
-      "target": "01e7e905b452e47d",
+      "target": "2c0239a9380be918",
       "visible": false,
       "bounds": {
         "x": 132.0,
@@ -587,8 +587,8 @@
       }
     },
     {
-      "target": "4abe851f130f3a00",
-      "label": "Settings",
+      "target": "da8f2517739a9590",
+      "label": "Connections",
       "role": "Button",
       "visible": false,
       "checked": false,
@@ -600,7 +600,7 @@
       }
     },
     {
-      "target": "d1d8c76fc95734e1",
+      "target": "8a65b8771ec23b24",
       "label": "Folder for the new project",
       "role": "TextInput",
       "visible": false,
@@ -612,7 +612,7 @@
       }
     },
     {
-      "target": "038c36dbead7f64e",
+      "target": "79320242001b16c9",
       "visible": false,
       "bounds": {
         "x": 20.5,
@@ -622,7 +622,30 @@
       }
     },
     {
-      "target": "798873ba3b04cc41",
+      "target": "4abe851f130f3a00",
+      "label": "Settings",
+      "role": "Button",
+      "visible": false,
+      "checked": false,
+      "bounds": {
+        "x": 16.5,
+        "y": 518.0,
+        "width": 22.0,
+        "height": 28.0
+      }
+    },
+    {
+      "target": "038c36dbead7f64e",
+      "visible": false,
+      "bounds": {
+        "x": 20.5,
+        "y": 525.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "005ca99d71cc906e",
       "label": "Start here",
       "role": "Button",
       "visible": false,
@@ -634,7 +657,7 @@
       }
     },
     {
-      "target": "c0e6223a3ff14578",
+      "target": "ef5bb69fb36afed1",
       "label": "Choose another folder…",
       "role": "Button",
       "visible": false,
@@ -646,7 +669,7 @@
       }
     },
     {
-      "target": "1e444099d23a0543",
+      "target": "06f14a8fbb458c3f",
       "label": "Keep working on Garden site",
       "role": "Button",
       "visible": false,
@@ -658,7 +681,7 @@
       }
     }
   ],
-  "total": 57,
+  "total": 59,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -708,6 +731,11 @@
       "active": false
     },
     {
+      "id": "Workflows",
+      "label": "Workflows",
+      "active": false
+    },
+    {
       "id": "Groups",
       "label": "Groups",
       "active": false
@@ -739,6 +767,6 @@
     }
   ],
   "code_session": "garden",
-  "revision": "ea58c48723787226",
-  "view": "4c66c76c88a6ae1e"
+  "revision": "e4db33d2151e6c33",
+  "view": "7d5d35a83e326e3d"
 }

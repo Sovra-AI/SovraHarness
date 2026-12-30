@@ -137,7 +137,7 @@ impl ChatMediaKind {
             ArtifactKind::Diagram => Self::Diagram,
             ArtifactKind::Webpage | ArtifactKind::Project => Self::Webpage,
             ArtifactKind::Picture => Self::Image,
-            ArtifactKind::Screen => Self::Screen,
+            ArtifactKind::Screen | ArtifactKind::Workflow => Self::Screen,
         }
     }
 

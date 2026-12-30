@@ -205,6 +205,8 @@ The compiler lists every `match` that needs the new variant.
 - **Never lose work.**
   - Editing an artifact keeps the old content as a version.
   - Deleting is soft in the store and needs a second click ("Click again to delete").
+    For a workflow, which cannot come back, **Yes, delete it** is a button of its
+    own beside **Keep it**.
   - Built-in helpers are switched off rather than deleted, and **Restore original**
     brings back their settings, including how they sound and where they step back.
   - A saved team gains any missing shipped helper. It does not overwrite an edit
@@ -259,8 +261,10 @@ Visible fenced code streams as `ACTIVITY_SNAPSHOT` with activity type `sovra.cod
 The native source panel displays up to 32,768 characters, and never executes the
 source. Saved content is not truncated to that preview limit. It can offer
 **Continue in Code**, **Open saved work**, **Open in browser** and **Run
-website**. Wide windows dock the panel; narrow windows show it over chat with
-**Back to chat**.
+website**. Wide windows dock the panel; narrow windows show it over chat.
+**Back to chat** puts it away in either, and **Show code** on the reply opens
+it again. A screen open beside the same chat takes the place first; the panel
+returns when the screen is closed.
 
 After saving, ask to run the website, use **Run website** in the panel or Artifacts,
 or try the **Run your website on this computer** skill. `deploy_artifact` uses a

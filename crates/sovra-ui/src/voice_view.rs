@@ -12,6 +12,7 @@ use gpui_kit::component::{
     popover::Popover,
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Anchor, AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
@@ -232,9 +233,14 @@ impl Shell {
             // stay as the draft that dictation will extend.
             let value = self.composer_input.read(cx).value();
             if value.trim_start().starts_with('/') {
-                self.fill_composer_draft(arguments, window, cx);
+                self.rewrite_words(arguments, window, cx);
             }
             self.start_dictation(cx);
+        }
+        // Voice stays on the computer. Somebody who sent this from a phone hears why
+        // nothing was started.
+        if crate::remote_control_view::is_remote_input(cx) {
+            self.skill_menu.notice.clone_from(&self.voice.state.notice);
         }
         self.refresh(cx);
     }
@@ -491,7 +497,12 @@ pub(crate) fn composer_status(shell: &Shell, cx: &Context<Shell>) -> Option<AnyE
     Some(row.into_any_element())
 }
 
-pub(crate) fn read_button(shell: &Shell, id: &str, index: usize, cx: &Context<Shell>) -> Button {
+pub(crate) fn read_button(
+    shell: &Shell,
+    id: &str,
+    index: usize,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
     read_button_at(shell, id, index, "voice-read-message", cx)
 }
 
@@ -501,7 +512,7 @@ pub(crate) fn read_button_at(
     index: usize,
     placement: &'static str,
     cx: &Context<Shell>,
-) -> Button {
+) -> impl IntoElement + use<> {
     let id = id.to_owned();
     compact_icon(
         (placement, index),
@@ -515,6 +526,7 @@ pub(crate) fn read_button_at(
             shell.read_aloud(id.clone(), text, false, cx);
         }
     }))
+    .map(design::in_sight)
 }
 
 /// Pause or resume, plus stop, while this message is the one being read.
@@ -599,10 +611,13 @@ fn transport_button(
     label: &'static str,
     command: VoiceCommand,
     cx: &Context<Shell>,
-) -> Button {
-    compact_icon(id, icon, label, label, cx).on_click(cx.listener(move |shell, _, _, cx| {
-        shell.voice_command(command.clone(), cx);
-    }))
+) -> AnyElement {
+    compact_icon(id, icon, label, label, cx)
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            shell.voice_command(command.clone(), cx);
+        }))
+        .map(design::in_sight)
+        .into_any_element()
 }
 
 pub(crate) fn panel(shell: &Shell, plugin: bool, cx: &Context<Shell>) -> AnyElement {

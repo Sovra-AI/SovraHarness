@@ -170,7 +170,8 @@ pub struct LayoutTokens {
     pub dialog_width: Rems,
     pub modal_width: Rems,
     pub side_panel_width: Rems,
-    pub list_row_min_height: Rems,
+    /// How far beyond both edges of a list its rows are measured ([`super::list_state`]).
+    pub list_measured_beyond: Rems,
     /// The chat history keeps at least this much of the sidebar (search, filters and
     /// two conversations); in a short window the page list above it scrolls instead.
     pub history_rail_min_height: Rems,
@@ -213,7 +214,7 @@ pub struct MotionTokens {
     pub press: Duration,
     pub control: Duration,
     pub material: Duration,
-    /// Repeating typing demonstration for discovering skills in a new chat.
+    /// One round of the typing demonstration for discovering skills in a new chat.
     pub help_hint: Duration,
     pub enter_distance: Pixels,
 }
@@ -361,6 +362,7 @@ pub struct SovraTokens {
     pub chat: ChatTokens,
     pub graph: GraphTokens,
     pub training: TrainingTokens,
+    pub board: std::rc::Rc<super::workflow::BoardTokens>,
     pub map: MapTokens,
     pub text_secondary: Hsla,
     pub canvas: Hsla,
@@ -568,7 +570,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             dialog_width: rem(432.),
             modal_width: rem(560.),
             side_panel_width: rem(260.),
-            list_row_min_height: rem(72.),
+            list_measured_beyond: rem(240.),
             history_rail_min_height: rem(200.),
             command_menu_height: rem(128.),
             index_preview_height: rem(280.),
@@ -714,6 +716,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             legend_mark: rem(16.),
             legend_mark_height: rem(3.),
         },
+        board: std::rc::Rc::new(super::workflow::board(cx.theme().mode)),
         map: MapTokens {
             width: rem(560.),
             height: rem(315.),

@@ -8,7 +8,7 @@ not a guarantee for the current tree; use the commands to measure it.
 ## Benchmarks
 
 The search benchmarks use [Divan](https://docs.rs/divan); Code hot paths,
-CPU timing, schedules and project IO use Criterion. They live in each crate's
+CPU timing, schedules, workflows and project IO use Criterion. They live in each crate's
 `benches/` and build with the optimised `bench` profile (it inherits `release`).
 Choose flags for that benchmark's harness: Criterion baseline flags do not
 apply to Divan. On the shared development Mac, queue benchmark builds and
@@ -123,10 +123,23 @@ SOVRA_SCAN_BENCH_FILES=10000 cargo test -p sovra-files --lib \
   end_to_end_folder_indexing -- --ignored --nocapture
 ```
 
+With 10,000 files on one Linux machine that was busy with other work, the scan of an
+unchanged folder took 645 ms while it opened every file and wrote about each one, and takes
+195 ms since it does neither (medians of three alternating runs, optimised builds). The scan
+after a change to 1% of the files went from 719 to 295 ms. The first scan did not change
+(5.1 and 5.0 s).
+
 Set the count to 200000 for the larger run. For native file-change notifications,
 run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with
 20,000 files.
+
+`meaning_measurements` times one round of the worker that prepares meaning search,
+in a folder where every passage already has its vector. With 240,001 passages
+(`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
+searched the whole folder, and takes 3 milliseconds since the count is saved. The
+first round after one file changed takes about a second, because the folder is then
+counted again.
 
 Five interleaved runs per build on a Ryzen 7 3700X with an ext4 NVMe disk gave
 the following median wall times. The baseline was `f02d3a8`. Both builds used
@@ -239,6 +252,49 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 - **Return borrowed text when nothing changes.** `hide_memory_citation_tokens`
   returns a `Cow` and copies only replies that hold citation tokens.
 
+- **Keep the front of a request to an AI the same.** An AI service, on this computer
+  or online, goes on from the part it has already read, up to the first difference.
+  Anything that changes from one message to the next goes through
+  `admission::lead` as `now`, which places it in one note directly before the
+  person's message. Instructions, tools and earlier messages stay byte for byte the
+  same; the test `everything_before_the_new_message_reads_the_same_as_last_time`
+  checks it.
+  A small AI is different: with the note there it lost the thread of the chat. For one
+  under 20 billion parameters the note stands after the instructions and tools and
+  before the chat (`NotePlace` in `admission.rs`, with the measurements). Try a change to
+  what an AI is sent on a small one, and compare the answers as well as the time.
+  Most services keep what they have read by themselves. For Claude through OpenRouter,
+  `prompt_cache.rs` asks for it once a message uses tools: [keeping costs 1.25 times
+  the price and reading it again a tenth](https://openrouter.ai/docs/features/prompt-caching),
+  so a message answered in one step is not charged more.
+- **Search once a message, check on every step.** A message is several model calls.
+  Folder passages and saved details are found once and only their right to be read is
+  checked again (`file_index/evidence.rs`).
+- **One clock for what moves by itself.** An animation redraws its view with
+  everything around it for each of its steps. A busy sign uses `design::spinner` or
+  `design::status_icon`, and anything else that repeats uses `design/moments.rs`: they
+  all change at the same moments, and nothing runs once they are off the screen. Do not
+  use `with_animation(..repeat())` or `Spinner` on a page; both redraw it on every
+  frame of the screen.
+- **Draw what is near.** Chat uses GPUI's `list`, which builds only the rows near what
+  is on screen. A phone reads a coding conversation whole, so its far rows are put away
+  instead (`code_view/rows.rs`): an empty box of the row's height, which says what the
+  drawn row said in the frames a phone or a testing tool reads. A row that changes by
+  itself or can be answered from anywhere is always drawn. Whatever changes a row's
+  looks belongs in its `Looks`, or the old row stays.
+- **What stands beside the chat keeps its looks.** The sidebar and the workflow pane are
+  drawn through `drawn_when_told` in `shell.rs`: they are built again when they or the
+  shell are told of a change, not for each letter typed or word that arrives beside them.
+  A pane that shows something another view holds has to observe that view
+  (`_workflow_pane_changes`). While a screen reader is connected they are built every
+  time, because what GPUI takes over from the last frame is not in what it tells the
+  screen reader.
+- **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
+  many times a second and what they change. A new event of that kind belongs there.
+- **Nothing runs while nothing happens.** A timer that has nothing to do waits
+  longer, and a scan reads again only the files that changed
+  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it.
+
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
 | `models_facets` | 5.69 ms | 0.25 ms |
@@ -249,6 +305,268 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 
 A frame at 60 Hz has 16.7 ms for everything, so each of these used to take a fifth
 to a third of one on its own.
+
+Redraws of the Code page with 500 rows in half a second, counted by the headless test
+`words_in_a_long_coding_conversation_are_drawn_together`:
+
+| While | Before | After |
+| --- | --- | --- |
+| The helper thinks | about 35 | 6 |
+| Fifty words arrive | 132 | 15 |
+
+One redraw of the Code page in a window of 1280 by 820, median of 30, with this
+repository's crates built with `opt-level = 2`. Both columns come from the same build on
+one Linux development machine, with far rows drawn and put away:
+
+| The conversation | All drawn | Far rows put away |
+| --- | --- | --- |
+| Empty | 1.6 ms | 1.6 ms |
+| 300 requests | 20.5 ms | 3.6 ms |
+| 300 answers | 108.6 ms | 4.3 ms |
+| 300 steps | 22.5 ms | 4.4 ms |
+
+## Building a workflow by chat
+
+`workflow_live::a_whole_building_is_timed` sends one chat through a real AI in Ollama: a
+question, the wish for a workflow, **Build it** on its plan, three changes, and two more
+questions in between. It prints what the person waits for in each turn, and for each request how many
+tokens the AI still had and how many it read. `workflow_live::a_real_ai_plans_and_builds`
+does 20 tasks and says how many workflows came out right. The first lines of
+[`workflow_live.rs`](../crates/sovra-runtime/tests/workflow_live.rs) say how to run them.
+The numbers below are of a workflow that is built from a plan on a card. One that is built
+at once has no turn for the plan.
+
+qwen2.5-coder 7B on one development machine, the middle of three runs. "Before" is the
+same program with the changes below switched off:
+
+| Turn | Before | Requests, tokens read | After | Requests, tokens read |
+| --- | --- | --- | --- | --- |
+| "Count the files …, ask me …, show me …" | 1.9 s | 2, 402 | 1.4 s | 1, 133 |
+| **Build it** | 6.0 s | 2, 3,087 | 3.7 s | 1, 319 |
+| "Start it every Monday at ten." | 2.1 s, not done | 1, 2,642 | 6.2 s, done | 3, 1,285 |
+| "Save the number in a note as well." | 1.1 s, not done | 1, 26 | 8.7 s, done | 3, 1,346 |
+| "Take the note out." | 1.6 s, not done | 1, 71 | 11.0 s, done | 5, 1,792 |
+| A question between the changes | 6.3 s | 1, 9,341 | 1.6 s | 1, 633 |
+| A question after them | 1.1 s | 1, 88 | 1.5 s | 1, 438 |
+
+qwen3-coder 30B on the same machine, one run each. Other programs kept the processor busy,
+so look at the tokens before the seconds:
+
+| Turn | Before | Requests, tokens read | After | Requests, tokens read |
+| --- | --- | --- | --- | --- |
+| "Count the files …, ask me …, show me …" | 15.7 s | 3, 3,912 | 16.2 s | 2, 3,273 |
+| **Build it** | 20.8 s | 2, 3,389 | 16.7 s | 1, 2,856 |
+| "Start it every Monday at ten." | 15.5 s | 2, 3,450 | 24.7 s | 2, 3,526 |
+| "Save the number in a note as well." | 21.6 s | 2, 3,470 | 29.7 s | 2, 1,120 |
+| A question between the changes | 35.9 s | 1, 11,646 | 10.6 s | 1, 765 |
+| "Take the note out." | 27.4 s | 2, 3,883 | 12.1 s, not done | 1, 538 |
+| A question after them | 39.3 s | 1, 11,824 | 4.7 s | 1, 570 |
+
+What was changed for it:
+
+- **What changes stands in one note.** The plan and the workflow stood among the
+  instructions, before the tools and the whole chat, so an AI read everything again after
+  every change. Now the instructions of a kind of turn read the same in every chat
+  (`TurnFacts::told`), and the rest travels in the note that already carries the time and
+  saved details (`FactsNote`).
+- **Sovra says that the plan is on its card,** and that the workflow is made. An AI on the
+  person's computer needed another request to say so. This holds for replies in English,
+  and after **Build it** only when one call put in a step for every line of the plan.
+- **How a step is written is not sent while a plan is asked for.** It is most of what the
+  workflow tools say, and a plan holds no steps.
+- **A reply that goes round in circles is stopped** at its third time. One ran to 4,096
+  tokens and took 150 s.
+
+The note is read again with every message, about 400 tokens while a workflow is open. So a
+question after another question takes no less than before. A change takes the 7B longer
+than before, because now it is made. Before, the reply said so and nothing had changed,
+three times of three
+([a change that was only claimed](workflow-internals.md#a-turn-for-a-workflow-has-these-tools-and-no-others)).
+
+Right workflows, of 20 tasks done three times each with the 7B, and once each with the 30B:
+
+| | Before | After |
+| --- | --- | --- |
+| 7B, right of 60 | 39 | 43 |
+| 7B, calls that were refused | 11 | 3 |
+| 7B, tokens in | 386,339 | 293,399 |
+| 30B, right of 20 | 16 (an earlier run) | 16 |
+
+The replies of one AI to the same words hardly differ, so three right or wrong are often
+one task. Four runs of nearly the same build gave 41 to 43, so take 39 and 43 for almost the
+same. The 30B was not run again after the last changes to how a reply is read.
+
+Tried and left out, each because fewer workflows came out right:
+
+- The note right before the message for a small AI too: 29 of 60.
+- The call shown in the instruction for a change, so that no step comes alone: "Ask me
+  before the notification" came out right in 8 of 8 replies, and "also list this folder"
+  in none of 8, where it was 8 of 8 without. Sovra asks again after a lone step in its place.
+- One list of tools for every kind of turn: two of three presses of **Build it** made
+  nothing.
+- Fewer tools on the turn that fills a workflow: 21 and 23 of 48 replies right, with 25
+  of 48 as it is.
+- The change asked for without the conversation from the start, in place of only after a
+  claim: a first draft came out right in 6 of 24 replies. An answer to the AI's own
+  question brought a change in 6 of 12, and in 12 of 12 with that question kept, which is
+  how it is done.
+
+## At rest
+
+What one Linux development machine used while Sovra stood open and nobody touched it.
+Both columns are development builds with an empty data folder and the same clicks,
+measured over a minute. "Before" is version 0.66.0. The numbers are a share of one
+processor core.
+
+| Page | Before | After |
+| --- | --- | --- |
+| Chat, first run with its tour | 11.9% | 3.4% |
+| Chat | 10.1 to 12.1% | 2.2% |
+| Code, no conversation | 4.9 to 5.1% | 1.3 to 1.4% |
+| Models | 5.8% | 1.6% |
+
+On the Chat page the memory in use went from about 780 to 590 MB, and what was written
+to the disk from 2.2 to 0.2 MB a minute.
+
+Two things remain. On X11 the window system wakes the program about every 8 ms, which is
+in GPUI. After **Training** has been opened once, the graphics library keeps one thread
+that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
+closed; it has no public way to stop it.
+
+## Workflow screens
+
+The pane beside the chat and the **Workflows** page, in headless tests of a development
+build on one Linux machine. The first four rows are how often something was built, which
+does not depend on the machine. The times are processor time, one after the other on the
+same machine. They were taken before the pane became one picture and were not taken again
+since. How often something is built is held by the tests in `workflow_panel/redraws.rs`.
+
+| While | Before | After |
+| --- | --- | --- |
+| A step runs in sight: windows built in a second | 44 | 13 |
+| A letter is typed in the message box: panes built | 1 | 0 |
+| A word of an answer arrives: panes built | 2 | 0 |
+| Nothing happens, also after a run, or with 500 workflows on the page: windows built | 0 | 0 |
+| A step runs in sight, for a second | 282 ms | 105 ms |
+| A letter in the message box | 10 to 16 ms | 3 to 5 ms |
+| A word of an answer | 16 to 20 ms | 8 to 10 ms |
+
+Whatever moves on a running step moves with the turning icons, on their clock. While a run
+waits for an answer nothing is built.
+
+What was measured and left as it is:
+
+- The picture builds only what is in sight: 5, 50 and 200 steps take about
+  the same time for one frame of scrolling, zooming or dragging (9 to 14 ms). The layout
+  is worked out once for each change of the workflow (7 ms for 200 steps), never for a
+  frame.
+- Opening a workflow takes about 20 ms with 5 steps and 50 ms with 200, in two frames.
+- **Past runs**, the **Workflows** page, **Skills** and the menu under `/` build every row,
+  also those out of sight, which a phone or a testing tool can read. One redraw of the runs
+  takes 13 ms with 20 runs, 18 ms with 50 and 45 ms with 200, the most that are kept. The
+  page takes 9 ms with 10 workflows, 27 ms with 100 and 113 ms with 500. The menu takes 15
+  to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
+  be too slow, `code_view/rows.rs` shows the way.
+
+## Follow-up messages
+
+The time to the first word of the same four short questions, asked in the app one after
+another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
+10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
+version 0.66.0.
+
+| Message | Before | After | Tokens it did not read again |
+| --- | --- | --- | --- |
+| First | 7.1 s | 6.0 s | none |
+| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
+| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
+| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
+
+After each message Sovra also asks once what to remember. It used to ask three times.
+
+With two small folders connected, 0.66.0 refused every question to this AI: "This request
+cannot fit the selected model's input budget". It guessed the size of a request too high.
+Now it goes by the size the AI itself reports, and answers from the folders.
+
+## Workflows between the window, the phone and the files
+
+What a press on a workflow takes until its answer is there, on one Linux development
+machine in the build `cargo xtask dev` makes, with other work going on beside it. Each
+number is the middle one of eleven, but the first list after Sovra opens was timed once.
+"Before" is the first version with workflows.
+
+| Press | Before | After |
+| --- | --- | --- |
+| List, 20 workflows of 5 steps | 2.1 ms | 0.4 ms |
+| List, 200 workflows of 5 steps | 10.8 ms | 1.4 ms |
+| Open one of 200, 5 steps | 11.5 ms | 0.8 ms |
+| Open one of 20, 200 steps | 44 ms | 22 ms |
+| Change a field, one workflow of 5 steps | 6.2 ms | 3.0 ms |
+| Change a field, one of 20 with 50 steps | 30 ms | 21 ms |
+| Change a field, one of 20 with 200 steps | 116 ms | 49 ms |
+| Turn off, one of 200 | 11.6 ms | 1.3 ms |
+| `/its-name` until the run is there, one of 200 | 83 ms | 8 ms |
+| First list after Sovra opens, 200 workflows of 5 steps | 0.41 s | 0.28 s |
+| First list after Sovra opens, 200 workflows of 50 steps, 5 versions of each | 3.0 s | 1.2 s |
+
+What made the difference:
+
+- **The desk went through every workflow for every message**, also for one that only
+  reads, to see whether a shortcut had changed. It now does so only when a shortcut may
+  have (`names_in_doubt` in `workflow_desk.rs`). A phone asks every second or two and a
+  start sends several messages, so they felt it most.
+- **The checker looked at each text letter by letter**, and for sixteen names of a
+  password in each. Most texts are plain and hold none. A workflow of 50 steps is checked
+  in 2.1 ms instead of 6.0 and hashed in 0.33 instead of 1.04. `serde_json` writes the
+  canonical form now. A test holds it, byte for byte, against the writer it replaced.
+- **A list of a folder asked the disk about every file**, though it holds only the first
+  500 names. For 50,000 files it takes 65 ms instead of 240.
+
+How often each part runs for one change of a person: the workflow is read twice (from
+where it is kept, and once more to see that what will be written reads back the same),
+checked twice (before the change is accepted and for the screen), hashed three times and
+written once, with one more write for the desk's record when who changed it is new. When
+another version of it is in use, that one is read and hashed too. None of that grows with the
+number of workflows. What is written does grow with the versions that are kept, because
+they are saved together: 6 KB for one version of 5 steps and 2.4 MB for 100
+versions of 50 steps. That takes 0.1 seconds for each change in a development build,
+nearly all of it for writing the text of the versions as JSON.
+
+A look of a phone with 100 workflows and 1,000 runs, the quickest of two rounds in which
+both versions took turns:
+
+| Asked for | Before | After | Answer | Answer when nothing changed |
+| --- | --- | --- | --- | --- |
+| The list | 12.2 ms | 8.9 ms | 41,420 bytes | 44 bytes |
+| One workflow | 3.4 ms | 2.4 ms | 1,752 bytes | 44 bytes |
+| One run | 5.7 ms | 2.8 ms | 1,693 bytes | 44 bytes |
+| The questions | 0.8 ms | 0.7 ms | 724 bytes | 44 bytes |
+
+The questions cost the same as before: that difference is within what two rounds differ.
+The answer is worked out in full each time and compared with what the phone holds. For a
+phone that looks at the list every second that is about one hundredth of a processor core.
+
+Tried and left out, because nobody would notice:
+
+- Judging a folder with fewer questions to the disk. Each file step asks about 800 times
+  whether its folder is closed, which takes 1.2 ms and could take 0.5. A copy or a move
+  takes 8 to 20 ms, nearly all of it for waiting until the disk has what was written.
+- Letting the system copy a file (`copy_file_range`). A copy of 1 GB takes 3 to 7 seconds,
+  after how busy the disk is. Copying it with `dd` takes 2.5 to 4.3 and with the system's
+  own copy 5 to 11, because the disk is what takes the time. The file would also have to be
+  read once more for its mark. A move of 1 GB on the same disk takes half a second.
+
+Measure it again with:
+
+```sh
+cargo bench -p sovra-core --bench workflows --profile dev
+cargo nextest run -p sovra-runtime --test integration --run-ignored only --no-capture workflow_desk_timings::
+cargo nextest run -p sovra-runtime --test integration --run-ignored only --no-capture how_long_a_look
+cargo nextest run -p sovra-files --run-ignored only --no-capture workflow_files::tests::timings
+```
+
+The second and the last write to the temporary folder. Where that is in memory, set
+`TMPDIR` to a folder on a disk, or the files say nothing about one.
 
 ## Schedules
 
@@ -267,6 +585,45 @@ and the 200-run history cap. On one Linux development machine (Criterion medians
 The timeline looked up each run's task by scanning every task; one lookup table
 halves it. The rest is far below a frame, so the scheduler's real latency risk was
 waiting: a scheduled web search used to hold up every other task while it ran.
+
+## Running workflows
+
+What one run costs beyond the work of its steps, on one Linux development machine
+that was busy with other builds, in the profile `cargo xtask dev` uses. "Before" is
+version 0.66.0 with workflows. The steps do nothing unless it says otherwise, so the
+time is Sovra's own. Each figure is the middle of several rounds taken in turns.
+
+| A run of 200 steps | Before | After |
+| --- | --- | --- |
+| By itself | 3.3 s | 2.6 s |
+| Opened on the screen and on its list | 4.1 s | 2.9 s |
+| Processor time for that | 3.7 s | 2.0 s |
+| The same with 50 ms steps, processor time | 6.3 s | 3.3 s |
+| Entries of its journal read to show it, 50 ms steps | about 26,600 | 402 |
+
+- **A step is two saves**: that it begins, and what came of it. Each waits for the disk,
+  4 to 8 ms, so they are most of a step's 11 to 13 ms. They stay two: a step is saved
+  before it is done. A step costs the same at the start of a run and at its end.
+- **What never changes is worked out once.** Every entry had the whole workflow written
+  out and hashed again to see that it was still the same version. With 200 steps, working
+  out what is next took 5 to 7 ms each time and takes less than 1 ms now (`KnownVersion`).
+- **A run is read on, not read again.** Each time the window is told of a run, only the
+  entries that are new are read, once for every part of the screen that shows it
+  (`Reads`, `read_back.rs`).
+- **Nothing polls between a person and a step.** From pressing **Run** to the first step
+  is about 30 ms, and from **Yes** to the next step about 25 ms. The window hears of it
+  some 150 ms later, because news is gathered that long and told together.
+- **Opening Sovra does not wait for old runs.** No journal is read for them. A newly
+  started program had the database open after 0.9 to 2.4 s, with 1,000 runs kept as with
+  100. The rows of the list followed within 0.1 s for one workflow, and mostly within
+  0.5 s for 100.
+- **At rest** with 20 workflows, ten of them switched on, one question a minute goes
+  to the database and nothing is written.
+
+The tests `a_run_that_is_shown_as_it_grows_is_read_on_from_where_it_was` and
+`a_run_on_several_parts_of_a_screen_is_read_once_each_time_they_are_told` count the
+readings. How it works: [Carrying a run](workflow-internals.md#carrying-a-run) and
+[What a screen is told](workflow-internals.md#what-a-screen-is-told).
 
 
 - [The Rust Performance Book](https://nnethercote.github.io/perf-book/): benchmarking,

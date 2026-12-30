@@ -17,7 +17,7 @@ struct Review {
 
 impl Shell {
     pub(super) fn review_source(
-        &self,
+        &mut self,
         project: &Project,
         path: Result<PathBuf, &'static str>,
         window: &mut Window,

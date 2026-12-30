@@ -185,6 +185,7 @@ fn honest_details(origin: &str) -> Value {
         "authorization_endpoint": format!("{origin}/authorize"),
         "token_endpoint": format!("{origin}/token"),
         "registration_endpoint": format!("{origin}/register"),
+        "code_challenge_methods_supported": ["S256"],
     })
 }
 
@@ -266,6 +267,71 @@ async fn a_service_cannot_have_an_unsafe_address_opened_or_asked() {
         assert!(!server.saw("/register"), "{what}: nothing is registered");
         assert!(!server.saw("/authorize"), "{what}: nothing is fetched");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_does_not_match_or_is_not_protected_is_not_begun() {
+    type Details = fn(&str) -> Value;
+    let cases: [(Details, ConnectFailure); 3] = [
+        (
+            |origin| {
+                let mut details = honest_details(origin);
+                details["issuer"] = json!(format!("{origin}/another"));
+                details
+            },
+            ConnectFailure::SignInMismatch,
+        ),
+        (
+            |origin| {
+                let mut details = honest_details(origin);
+                details["code_challenge_methods_supported"] = json!(["plain"]);
+                details
+            },
+            ConnectFailure::UnsafeSignIn,
+        ),
+        (
+            |origin| {
+                let mut details = honest_details(origin);
+                details
+                    .as_object_mut()
+                    .expect("details")
+                    .remove("code_challenge_methods_supported");
+                details
+            },
+            ConnectFailure::UnsafeSignIn,
+        ),
+    ];
+    for (number, (details, expected)) in cases.into_iter().enumerate() {
+        let server = signing_in(details).await;
+        let fixture = fixture_in(temp_dir(&format!("not-protected-{number}")));
+        let id = fixture.connect(&server.mcp());
+        let failed = fixture
+            .service_where(&id, |s| s.phase == McpPhase::Failed)
+            .await;
+        assert_eq!(failed.message, expected.text());
+        assert!(!opened_a_page(&fixture.delivered()));
+        assert!(!server.saw("/register"), "Sovra did not introduce itself");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_in_details_about_another_service_are_not_used() {
+    let server = serve(|hit, origin| match hit.path.as_str() {
+        "/mcp" => unauthorized(origin),
+        "/.well-known/oauth-protected-resource/mcp" => json_reply(&json!({
+            "resource": "https://notes.example.org/mcp",
+            "authorization_servers": [format!("{origin}/as")],
+        })),
+        _ => http(404, "", ""),
+    })
+    .await;
+    let fixture = fixture_in(temp_dir("another-resource"));
+    let id = fixture.connect(&server.mcp());
+    let failed = fixture
+        .service_where(&id, |s| s.phase == McpPhase::Failed)
+        .await;
+    assert_eq!(failed.message, ConnectFailure::SignInMismatch.text());
+    assert!(!server.saw("/.well-known/oauth-authorization-server/as"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

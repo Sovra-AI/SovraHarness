@@ -135,30 +135,61 @@ impl LocalZone {
         )
     }
 
+    /// How long ago something was, as a person would say it: "just now", "5
+    /// minutes ago", "this morning", "yesterday", "on 4 January". A clock that
+    /// was set back can make it later than now, and that is just now.
+    pub fn ago_words(&self, at: Timestamp, now: Timestamp) -> String {
+        let minutes = now.0.saturating_sub(at.0) / 60_000;
+        let (then, today) = (self.local(at), self.local(now));
+        match (minutes, today.days - then.days) {
+            (..1, _) => "just now".to_owned(),
+            (1, _) => "a minute ago".to_owned(),
+            (..60, _) => format!("{minutes} minutes ago"),
+            (_, ..=0) => match then.hour {
+                0..12 => "this morning",
+                12..18 => "this afternoon",
+                _ => "this evening",
+            }
+            .to_owned(),
+            (_, 1) => "yesterday".to_owned(),
+            _ => {
+                let (year, month, day) = civil_from_days(then.days);
+                let (this_year, ..) = civil_from_days(today.days);
+                // The year goes without saying when it is this one.
+                if year == this_year {
+                    format!("on {day} {}", month_name(month))
+                } else {
+                    format!("on {day} {} {year}", month_name(month))
+                }
+            }
+        }
+    }
+
+    /// The day of something close by, as a person would say it: "today",
+    /// "tomorrow", "yesterday", else "20 December", with the year when that is
+    /// not this one.
+    pub fn near_day_words(&self, at: Timestamp, now: Timestamp) -> String {
+        let (then, today) = (self.local(at).days, self.local(now).days);
+        match then - today {
+            -1 => return "yesterday".to_owned(),
+            0 => return "today".to_owned(),
+            1 => return "tomorrow".to_owned(),
+            _ => {}
+        }
+        let (year, month, day) = civil_from_days(then);
+        let (this_year, ..) = civil_from_days(today);
+        if year == this_year {
+            format!("{day} {}", month_name(month))
+        } else {
+            format!("{day} {} {year}", month_name(month))
+        }
+    }
+
     /// `7 December 2026`: the day `at` falls on by this zone's clock, for
     /// pages that show when something happened to the day.
     pub fn day_words(&self, at: Timestamp) -> String {
-        const MONTHS: [&str; 12] = [
-            "January",
-            "February",
-            "March",
-            "April",
-            "May",
-            "June",
-            "July",
-            "August",
-            "September",
-            "October",
-            "November",
-            "December",
-        ];
         let (year, month, day) = civil_from_days(self.local(at).days);
-        let name = usize::try_from(month - 1)
-            .ok()
-            .and_then(|index| MONTHS.get(index))
-            .copied()
-            .unwrap_or("January");
-        format!("{day} {name} {year}")
+        format!("{day} {} {year}", month_name(month))
     }
 
     /// `2026-12-07 (Monday)`: today's date on this zone's clock.
@@ -199,6 +230,29 @@ impl LocalZone {
         (civil_from_days(days) == (year, month, day))
             .then(|| self.instant(LocalTime::new(days, 0, 0)))
     }
+}
+
+/// The name of a month, counted from 1.
+pub(crate) fn month_name(month: i64) -> &'static str {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    usize::try_from(month - 1)
+        .ok()
+        .and_then(|index| MONTHS.get(index))
+        .copied()
+        .unwrap_or("January")
 }
 
 fn fixed(minutes: i32) -> TimeZone {
@@ -345,6 +399,33 @@ pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn how_long_ago_something_was_is_said_as_a_person_would() {
+        let zone = LocalZone::utc();
+        let minute = 60_000;
+        let hour = 60 * minute;
+        let day = 24 * hour;
+        // The afternoon of a day in the middle of a year.
+        let now = Timestamp(200 * day + 20 * hour);
+        let ago = |back: i64| zone.ago_words(Timestamp(now.0 - back), now);
+        assert_eq!(ago(0), "just now");
+        assert_eq!(ago(-hour), "just now");
+        assert_eq!(ago(minute), "a minute ago");
+        assert_eq!(ago(25 * minute), "25 minutes ago");
+        assert_eq!(ago(90 * minute), "this evening");
+        assert_eq!(ago(4 * hour), "this afternoon");
+        assert_eq!(ago(11 * hour), "this morning");
+        assert_eq!(ago(day), "yesterday");
+        assert_eq!(ago(2 * day), "on 18 July");
+        assert_eq!(ago(250 * day), "on 12 November 1969");
+        let day_of = |back: i64| zone.near_day_words(Timestamp(now.0 - back), now);
+        assert_eq!(day_of(4 * hour), "today");
+        assert_eq!(day_of(21 * hour), "yesterday");
+        assert_eq!(day_of(-5 * hour), "tomorrow");
+        assert_eq!(day_of(2 * day), "18 July");
+        assert_eq!(day_of(-200 * day), "5 February 1971");
+    }
 
     #[test]
     fn a_time_on_the_clock_saves_and_reads_back() {
