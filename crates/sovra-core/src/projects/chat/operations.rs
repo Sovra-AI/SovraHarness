@@ -13,7 +13,14 @@ pub enum OperationRequest {
     Refresh(String),
     Archived,
     Reminders,
+    Boards,
+    Board(String),
     Card(u64),
+    AddToBoard {
+        board: String,
+        task: String,
+        is_todo: bool,
+    },
     Edit(ProjectEdit),
 }
 
@@ -21,6 +28,8 @@ pub enum OperationRequest {
 pub enum ProjectEdit {
     Rename(String),
     Description(String),
+    CreateBoard(String),
+    MoveToBoard { id: u64, board: String },
     Source { name: String, on: bool },
     Title(u64, String),
     Details(u64, String),
@@ -65,7 +74,17 @@ fn edit_card(text: &str) -> Option<ProjectEdit> {
     let (command, rest) = text.split_once(' ')?;
     let command = command.to_ascii_lowercase();
     if command == "move" && strip(rest, &["card "]).is_some() {
-        // Keep the existing "Move card 1 to Done" route and its receipt.
+        // Keep the existing "Move card 1 to Done" route, and handle cross-board moves.
+        if let Some(after) = strip(rest, &["card "])
+            && let Some((id, tail)) = card_number(after)
+            && let Some(board) = strip(tail, &["to board "])
+            && !board.is_empty()
+        {
+            return Some(ProjectEdit::MoveToBoard {
+                id,
+                board: board.into(),
+            });
+        }
         return None;
     }
     let details = strip(rest, &["details for ", "details on "]);
@@ -98,6 +117,14 @@ fn edit_card(text: &str) -> Option<ProjectEdit> {
             Some(ProjectEdit::Move(id, BoardColumn::Done))
         }
         "mark" | "move" => {
+            if let Some(board) = strip(tail, &["to board "])
+                && !board.is_empty()
+            {
+                return Some(ProjectEdit::MoveToBoard {
+                    id,
+                    board: board.into(),
+                });
+            }
             let status = strip(tail, &["as ", "to "]).unwrap_or(tail);
             Some(ProjectEdit::Move(id, column(status)?))
         }
@@ -144,13 +171,60 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
         "reminders" | "upcoming reminders" | "project reminders" => {
             return Some(OperationRequest::Reminders);
         }
+        "boards" | "all boards" | "project boards" => {
+            return Some(OperationRequest::Boards);
+        }
         _ => {}
     }
     if let Some((id, "")) = card_number(subject) {
         return Some(OperationRequest::Card(id));
     }
+    if let Some(board_name) = strip(query, &["show board ", "list board ", "view board "])
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("cards"))
+        && let Some(after_prefix) = strip(query, &["show board ", "list board ", "view board "])
+    {
+        let _ = board_name;
+        return Some(OperationRequest::Board(after_prefix.into()));
+    }
     if text.ends_with('?') {
         return None;
+    }
+    if let Some((head, body)) = text.split_once(':') {
+        let task = body.trim();
+        if !task.is_empty() && !task.contains('\n') {
+            if let Some(board) = strip(
+                head.trim(),
+                &[
+                    "add card to ",
+                    "add a card to ",
+                    "add task to ",
+                    "add a task to ",
+                ],
+            ) && !board.is_empty()
+            {
+                return Some(OperationRequest::AddToBoard {
+                    board: board.into(),
+                    task: task.into(),
+                    is_todo: false,
+                });
+            }
+            if let Some(board) = strip(
+                head.trim(),
+                &[
+                    "add todo to ",
+                    "add a todo to ",
+                    "add to-do to ",
+                    "add a to-do to ",
+                ],
+            ) && !board.is_empty()
+            {
+                return Some(OperationRequest::AddToBoard {
+                    board: board.into(),
+                    task: task.into(),
+                    is_todo: true,
+                });
+            }
+        }
     }
     if let Some(about) = strip(
         text,
@@ -169,6 +243,26 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
     }
     if text.contains(['\r', '\n']) {
         return None;
+    }
+    if let Some(name) = strip(
+        text,
+        &[
+            "create board:",
+            "create board ",
+            "create a board:",
+            "create a board ",
+            "new board:",
+            "new board ",
+            "add board:",
+            "add board ",
+            "add a board:",
+            "add a board ",
+        ],
+    ) && !name.is_empty()
+    {
+        return Some(OperationRequest::Edit(ProjectEdit::CreateBoard(
+            name.into(),
+        )));
     }
     if let Some(name) = strip(
         text,
@@ -228,6 +322,20 @@ impl Project {
         }
         Ok(item)
     }
+
+    pub fn named_board(&self, label: &str) -> Result<&crate::projects::ProjectBoard, ProjectError> {
+        let matches = self.board_by_name(label);
+        match matches.as_slice() {
+            [board] => Ok(*board),
+            [] => Err(ProjectError(
+                "I couldn’t find that board here. Try “Show boards” to see the board names.".into(),
+            )),
+            _ => Err(ProjectError(
+                "More than one board has that name. Choose the one you want on the project page."
+                    .into(),
+            )),
+        }
+    }
 }
 
 impl ProjectEdit {
@@ -248,37 +356,104 @@ impl ProjectEdit {
                 ProjectError("This project changed. Check the latest version and try again.".into())
             })?;
         let card_by_id = |id| {
-            project.board.cards.iter().find(|c| c.id == id && !c.archived).ok_or_else(|| {
-                ProjectError(
-                    "I couldn’t find that active card. Try “Show board” or “List archived cards”.".into()
-                )
-            })
+            project
+                .find_card(id)
+                .filter(|(_, c)| !c.archived)
+                .ok_or_else(|| {
+                    ProjectError(
+                        "I couldn’t find that active card. Try “Show boards” or “List archived cards”."
+                            .into(),
+                    )
+                })
         };
-        let action = match self {
+        let (board_id, board_rev, action) = match self {
             Self::Rename(name) => return book.rename(key, name, now),
             Self::Description(about) => return book.set_about(key, about, now),
+            Self::CreateBoard(name) => {
+                let board_id = format!("board-{}-{}", now.0, project.board_count());
+                let color_index = u8::try_from(
+                    project.board_count() % usize::from(crate::projects::BOARD_COLOR_COUNT),
+                )
+                .unwrap_or(0);
+                return book.create_board(key, &board_id, name, color_index, now);
+            }
+            Self::MoveToBoard { id, board } => {
+                let (from_id, from_rev, to_id, column) = {
+                    let (from_board, card) = card_by_id(*id)?;
+                    let to_board = project.named_board(board)?;
+                    (
+                        from_board.id.clone(),
+                        from_board.revision,
+                        to_board.id.clone(),
+                        card.column,
+                    )
+                };
+                return book.move_card_to_board(key, &from_id, from_rev, *id, &to_id, column, now);
+            }
             Self::Source { name, on } => {
                 let path = project.named_source(name)?.path.clone();
                 return book.set_source_on(key, &path, *on, now);
             }
-            Self::Archive(id) => BoardAction::Archive { id: *id },
-            Self::Restore(id) => BoardAction::Restore { id: *id },
-            Self::Move(id, column) => BoardAction::Move {
-                id: *id,
-                column: *column,
-            },
-            Self::Title(id, title) => BoardAction::Edit {
-                id: *id,
-                title: title.clone(),
-                details: card_by_id(*id)?.details.clone(),
-            },
-            Self::Details(id, details) => BoardAction::Edit {
-                id: *id,
-                title: card_by_id(*id)?.title.clone(),
-                details: details.clone(),
-            },
+            Self::Archive(id) => {
+                let (board, _) = card_by_id(*id)?;
+                (
+                    Some(board.id.clone()),
+                    board.revision,
+                    BoardAction::Archive { id: *id },
+                )
+            }
+            Self::Restore(id) => {
+                let (board, _) = project
+                    .find_card(*id)
+                    .filter(|(_, c)| c.archived)
+                    .ok_or_else(|| {
+                        ProjectError(
+                            "I couldn’t find that archived card. Try “List archived cards”.".into(),
+                        )
+                    })?;
+                (
+                    Some(board.id.clone()),
+                    board.revision,
+                    BoardAction::Restore { id: *id },
+                )
+            }
+            Self::Move(id, column) => {
+                let (board, _) = card_by_id(*id)?;
+                (
+                    Some(board.id.clone()),
+                    board.revision,
+                    BoardAction::Move {
+                        id: *id,
+                        column: *column,
+                    },
+                )
+            }
+            Self::Title(id, title) => {
+                let (board, card) = card_by_id(*id)?;
+                (
+                    Some(board.id.clone()),
+                    board.revision,
+                    BoardAction::Edit {
+                        id: *id,
+                        title: title.clone(),
+                        details: card.details.clone(),
+                    },
+                )
+            }
+            Self::Details(id, details) => {
+                let (board, card) = card_by_id(*id)?;
+                (
+                    Some(board.id.clone()),
+                    board.revision,
+                    BoardAction::Edit {
+                        id: *id,
+                        title: card.title.clone(),
+                        details: details.clone(),
+                    },
+                )
+            }
             Self::Reminder(id, time) => {
-                let card = card_by_id(*id)?;
+                let (board, card) = card_by_id(*id)?;
                 if time.is_some() && card.column == BoardColumn::Done {
                     return Err(ProjectError(
                         "This card is done. Reopen it before setting a reminder.".into(),
@@ -288,16 +463,20 @@ impl ProjectEdit {
                     .as_deref()
                     .map(|t| parse_reminder(t, now, zone))
                     .transpose()?;
-                BoardAction::SetTask {
-                    id: Some(*id),
-                    title: card.title.clone(),
-                    details: card.details.clone(),
-                    column: card.column,
-                    reminder,
-                }
+                (
+                    Some(board.id.clone()),
+                    board.revision,
+                    BoardAction::SetTask {
+                        id: Some(*id),
+                        title: card.title.clone(),
+                        details: card.details.clone(),
+                        column: card.column,
+                        reminder,
+                    },
+                )
             }
         };
-        book.change_board(key, project.board.revision, action, now)
+        book.change_board_in(key, board_id.as_deref(), board_rev, action, now)
     }
 }
 
@@ -475,5 +654,79 @@ mod tests {
                 .is_err()
         );
         assert_eq!(book.get("p"), Some(&ambiguous));
+    }
+
+    #[test]
+    fn multi_board_chat_commands_parse_and_move_without_breaking_plain_todos() {
+        let now = Timestamp(100);
+        let zone = LocalZone::utc();
+        assert_eq!(
+            operation_request("Show boards"),
+            Some(OperationRequest::Boards)
+        );
+        assert_eq!(
+            operation_request("Show board Design"),
+            Some(OperationRequest::Board("Design".into()))
+        );
+        assert_eq!(operation_request("Show board"), None);
+        assert_eq!(
+            operation_request("Add todo to call Malik tomorrow at 9am"),
+            None
+        );
+        assert_eq!(
+            operation_request("Add todo to Design: Call Malik tomorrow at 9am"),
+            Some(OperationRequest::AddToBoard {
+                board: "Design".into(),
+                task: "Call Malik tomorrow at 9am".into(),
+                is_todo: true,
+            })
+        );
+        assert_eq!(
+            operation_request("Add card to Launch: Publish notes"),
+            Some(OperationRequest::AddToBoard {
+                board: "Launch".into(),
+                task: "Publish notes".into(),
+                is_todo: false,
+            })
+        );
+        assert_eq!(
+            edit("Create board: Design"),
+            ProjectEdit::CreateBoard("Design".into())
+        );
+        assert_eq!(
+            edit("New board Launch"),
+            ProjectEdit::CreateBoard("Launch".into())
+        );
+        assert_eq!(
+            edit("Move card #1 to board Design"),
+            ProjectEdit::MoveToBoard {
+                id: 1,
+                board: "Design".into(),
+            }
+        );
+
+        let mut book = ProjectBook::default();
+        let p = book.create("p", "Kitchen", now).unwrap();
+        let p = edit("Create board: Design")
+            .apply(&mut book, &p, now, &zone)
+            .unwrap();
+        assert_eq!(p.board_count(), 2);
+        let p = book
+            .change_board(
+                "p",
+                0,
+                BoardAction::Add {
+                    title: "Wireframe".into(),
+                    details: String::new(),
+                    column: BoardColumn::ToDo,
+                },
+                now,
+            )
+            .unwrap();
+        let p = edit("Move card #1 to board Design")
+            .apply(&mut book, &p, now, &zone)
+            .unwrap();
+        assert_eq!(p.board.cards, []);
+        assert_eq!(p.board_by_name("Design")[0].cards[0].id, 1);
     }
 }

@@ -28,14 +28,29 @@ fn describe(card: &BoardCard, details: bool) -> String {
 
 fn card_text(project: &Project, id: u64) -> Result<String, String> {
     project
-        .board
-        .cards
-        .iter()
-        .find(|c| c.id == id)
-        .map(|card| describe(card, true))
-        .ok_or_else(|| {
-            "I couldn’t find that card. Try “Show board” or “List archived cards”.".into()
+        .find_card(id)
+        .map(|(board, card)| {
+            let mut text = describe(card, true);
+            if project.board_count() > 1 {
+                text = format!("{} · {text}", literal(&board.name));
+            }
+            text
         })
+        .ok_or_else(|| {
+            "I couldn’t find that card. Try “Show boards” or “List archived cards”.".into()
+        })
+}
+
+fn board_lines(board: &sovra_core::projects::ProjectBoard) -> String {
+    let mut cards = board.cards.iter().filter(|c| !c.archived).peekable();
+    if cards.peek().is_none() {
+        return "No active cards yet.".into();
+    }
+    cards
+        .map(|c| describe(c, false))
+        .map(|s| format!("- {s}"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn status(project: &Project) -> String {
@@ -48,16 +63,19 @@ fn status(project: &Project) -> String {
     let lanes = BoardColumn::ALL
         .map(|column| {
             let count = project
-                .board
-                .cards
-                .iter()
-                .filter(|c| !c.archived && c.column == column)
+                .all_cards()
+                .filter(|(_, c)| !c.archived && c.column == column)
                 .count();
             format!("{} {count}", column.label())
         })
         .join(" · ");
+    let board_label = if project.board_count() == 1 {
+        "**Board**".to_owned()
+    } else {
+        format!("**Boards ({})**", project.board_count())
+    };
     format!(
-        "{about}\n\n**Board** · {lanes}\n\n**Meetings** {} · **Chats** {} · **Sources on** {}/{} · **Coding projects** {}",
+        "{about}\n\n{board_label} · {lanes}\n\n**Meetings** {} · **Chats** {} · **Sources on** {}/{} · **Coding projects** {}",
         project.meetings.len(),
         project.chats.len(),
         project.in_use(),
@@ -82,6 +100,15 @@ fn edit_result(project: &Project, edit: &ProjectEdit) -> Result<String, String> 
         ProjectEdit::Description(_) => Ok(format!(
             "Updated the description for {name}.\n\n{}",
             literal(&project.about)
+        )),
+        ProjectEdit::CreateBoard(board) => Ok(format!(
+            "Created the board **{}** in {name}.",
+            literal(board)
+        )),
+        ProjectEdit::MoveToBoard { id, board } => Ok(format!(
+            "Moved card #{id} to **{}** in {name}.\n\n{}",
+            literal(board),
+            card_text(project, *id)?
         )),
         ProjectEdit::Source { name: source, on } => {
             let state = if *on { "on" } else { "off" };
@@ -133,27 +160,128 @@ impl Session {
             OperationRequest::Edit(edit) => return self.edit_project(project, &edit).await,
             OperationRequest::Status => status(project),
             OperationRequest::Card(id) => card_text(project, id)?,
+            OperationRequest::Boards => list(
+                project.boards().map(|b| {
+                    let count = b.cards.iter().filter(|c| !c.archived).count();
+                    let label = if count == 1 {
+                        "1 card".into()
+                    } else {
+                        format!("{count} cards")
+                    };
+                    format!("**{}** · {label}", literal(&b.name))
+                }),
+                "No boards yet.",
+            ),
+            OperationRequest::Board(board_name) => {
+                let board = project.named_board(&board_name).map_err(|e| e.0)?;
+                format!("**{}**\n\n{}", literal(&board.name), board_lines(board))
+            }
+            OperationRequest::AddToBoard {
+                board: board_name,
+                task,
+                is_todo,
+            } => {
+                let now = crate::now();
+                let zone = crate::user_zone();
+                let (title, reminder) = if is_todo {
+                    let (t, r) = sovra_core::projects::task_with_reminder(&task, now, &zone)
+                        .map_err(|e| e.0)?;
+                    (t.to_owned(), r)
+                } else {
+                    (task, None)
+                };
+                let target = project.named_board(&board_name).map_err(|e| e.0)?;
+                let target_id = target.id.clone();
+                let target_name = target.name.clone();
+                let target_rev = target.revision;
+                let action = sovra_core::projects::BoardAction::SetTask {
+                    id: None,
+                    title,
+                    details: String::new(),
+                    column: BoardColumn::ToDo,
+                    reminder,
+                };
+                let _order = self.shared.telling.lock().await;
+                let mut added_card = None;
+                let changes = self.shared.apply(|book| {
+                    let p = self.project(book).map_err(ProjectError)?;
+                    let next_id = p
+                        .all_cards()
+                        .map(|(_, c)| c.id)
+                        .max()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or_else(|| {
+                            ProjectError("This project has no more card numbers.".into())
+                        })?;
+                    let b = p
+                        .board_by_id(&target_id)
+                        .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
+                    let card = b.preview_with_next_id(&action, next_id)?;
+                    let updated = book.change_board_in(
+                        &project.id,
+                        Some(&target_id),
+                        target_rev,
+                        action,
+                        now,
+                    )?;
+                    added_card = Some(card);
+                    Ok(vec![updated])
+                })?;
+                self.shared
+                    .report_change(Some(&project.id), Ok(changes))
+                    .await;
+                let card = added_card.ok_or_else(|| "Couldn’t add that card.".to_owned())?;
+                let when = reminder.map_or_else(String::new, |t| {
+                    format!(
+                        " I’ll remind you on {} ({}).",
+                        String::from(t).replace('T', " "),
+                        zone.label(now)
+                    )
+                });
+                return self
+                    .checked(
+                        project,
+                        format!(
+                            "Added #{} {} to **To do** on **{}**.{when}",
+                            card.id,
+                            literal(&card.title),
+                            literal(&target_name)
+                        ),
+                    )
+                    .await;
+            }
             OperationRequest::Archived => list(
                 project
-                    .board
-                    .cards
-                    .iter()
-                    .filter(|c| c.archived)
-                    .map(|c| describe(c, false)),
+                    .all_cards()
+                    .filter(|(_, c)| c.archived)
+                    .map(|(b, c)| {
+                        let line = describe(c, false);
+                        if project.board_count() > 1 {
+                            format!("{} · {line}", literal(&b.name))
+                        } else {
+                            line
+                        }
+                    }),
                 "No archived cards here.",
             ),
             OperationRequest::Reminders => {
                 let mut cards = project
-                    .board
-                    .cards
-                    .iter()
-                    .filter(|c| {
+                    .all_cards()
+                    .filter(|(_, c)| {
                         !c.archived && c.column != BoardColumn::Done && c.reminder.is_some()
                     })
                     .collect::<Vec<_>>();
-                cards.sort_by_key(|card| card.reminder);
+                cards.sort_by_key(|(_, card)| card.reminder);
                 list(
-                    cards.into_iter().map(|c| describe(c, false)),
+                    cards.into_iter().map(|(b, c)| {
+                        let line = describe(c, false);
+                        if project.board_count() > 1 {
+                            format!("{} · {line}", literal(&b.name))
+                        } else {
+                            line
+                        }
+                    }),
                     "No reminders on open cards. Try “Set reminder for card 1 tomorrow at 9am”.",
                 )
             }

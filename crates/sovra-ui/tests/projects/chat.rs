@@ -327,6 +327,7 @@ fn editing_a_meeting_or_its_board_card_from_chat_preserves_unfinished_work(
                 revision: 0,
                 notes: "Action: Call Malik".into(),
                 add_actions: true,
+                board_id: None,
             },
             super::Timestamp(6),
         )

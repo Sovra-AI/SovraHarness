@@ -13,7 +13,7 @@ pub(super) enum Menu {
 }
 
 /// One press in a menu.
-fn item(
+pub(super) fn item(
     id: &'static str,
     icon: IconName,
     words: impl Into<SharedString>,
@@ -138,10 +138,11 @@ impl ProjectsView {
         cx.notify();
     }
 
-    fn sheet(
+    /// What a menu's lines stand in. A long one scrolls.
+    pub(super) fn sheet(
         &self,
         id: &'static str,
-        name: &'static str,
+        name: SharedString,
         cx: &App,
     ) -> impl IntoElement + gpui_kit::ParentElement + gpui_kit::StatefulInteractiveElement + use<>
     {
@@ -170,7 +171,7 @@ impl ProjectsView {
 
     fn add_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        self.sheet("project-add-panel", "Add to this project", cx)
+        self.sheet("project-add-panel", "Add to this project".into(), cx)
             .child(design::in_sight(
                 item(
                     "project-add-files",
@@ -289,7 +290,7 @@ impl ProjectsView {
             project.id.clone(),
         );
         let roomy = self.wants_room();
-        self.sheet("project-more-actions", "More for this project", cx)
+        self.sheet("project-more-actions", "More for this project".into(), cx)
             .when(place.compact, |menu| {
                 menu.child(design::in_sight(self.share_button(shared, true, cx)))
             })

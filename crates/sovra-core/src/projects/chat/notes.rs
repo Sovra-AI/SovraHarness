@@ -385,6 +385,7 @@ mod tests {
                         title: "Weekly".into(),
                         notes: String::new(),
                         add_actions: false,
+                        board_id: None,
                     },
                     Timestamp(2),
                 )

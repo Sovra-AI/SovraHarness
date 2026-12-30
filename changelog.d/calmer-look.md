@@ -13,3 +13,5 @@
   in the light theme. When you share something with a group, a tick marks who gets it.
 - **Code shows what needs you.** The coloured edge of a session that waits for you, of an
   interrupted one and of the terminal you are typing in was painted over. It is back.
+- **The Sovra bird has smooth edges.** It was drawn very large and shrunk in one step, which
+  left them jagged, most of all on the small one in the sidebar.

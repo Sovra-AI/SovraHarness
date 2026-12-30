@@ -169,11 +169,11 @@ Without a title, the first few words become the name.
 
 | To do this | Try these messages in the project |
 | --- | --- |
-| Check progress | `Show project status`, `Show board`, `List reminders` |
+| Check progress | `Show project status`, `Show board`, `Show boards`, `Show board Design`, `List reminders` |
 | Read or update a note | `Show notes`, `Show note Budget`, `Append to note Budget: Include delivery` |
-| Organize work | `Add todo to call Malik tomorrow at 9am`, `Edit card 1`, `Move card 1 to In progress`, `Mark card 1 done` |
+| Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit card 1`, `Move card 1 to In progress`, `Move card #1 to board Design`, `Mark card 1 done` |
 | Adjust a reminder | `Set reminder for card 1 tomorrow at 9am`, `Clear reminder for card 1` |
-| Put away or recover a card | `Archive card 1`, `List archived cards`, `Restore card 1` |
+| Put away or bring back a task | `Archive card 1`, `List archived cards`, `Restore card 1` |
 | Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
 | Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Show recordings`, `Open artifact Quote`, `Link coding project` |
 | Update the project | `Rename project`, `Project instructions`, `Add chat` |
@@ -194,7 +194,7 @@ attachments inline as rich cards on both desktop and paired phones.
    Editing or switching off the original later leaves that copy in the meeting.
 3. Send `Add note to meeting Weekly: Action: Call Malik`.
 4. Check `Show meeting Weekly`, then send `Add actions from meeting Weekly`
-   to create cards. Repeating this skips actions already added. Use
+   to create tasks. Repeating this skips actions already added. Use
    `Edit meeting Weekly` to review the notes on the Meetings page.
 
 ## Record a meeting
@@ -278,50 +278,63 @@ a link keeps the original.
    Alex will check the delivery date
    ```
 
-3. Review the two proposed cards. On desktop, **Save meeting** keeps just
-   the notes by default. To make tasks, switch on adding cards and choose
-   **Save & add cards**. On a phone check the switch before saving.
+3. Review the two proposed tasks. On desktop, **Save meeting** keeps just
+   the notes by default. To make tasks, switch on adding them, pick the board when
+   the project has more than one, and choose **Save and add tasks**. On a phone check
+   the switch before saving.
    The phone keeps one meeting you did not save. Its project and **More → Meetings**
    say **Not saved yet**, and lead back to it. On desktop it is also the first line
    under **Meetings → See all**, with the other meetings below it.
    Action detection works locally without a chat model.
-4. Reopen the meeting to edit the notes and see the linked cards and their
+4. Reopen the meeting to edit the notes and see the linked tasks and their
    current status. In a project chat, try `Show meetings` or ask for a
    summary by meeting title.
 
 Each action goes on its own line. Sovra recognises `Action:`, `Todo:`,
 `Task:`, `Follow up:`, unchecked boxes like `- [ ] Call Malik` and short
 commitments like “Alex will call”. Use **Add action** if it misses one.
-Editing or deleting a line leaves existing cards alone. A changed action
-can create another card, so edit the card on the board to change its wording.
-Previously added lines stay linked, even after the card moves or is archived.
+Editing or deleting a line leaves existing tasks alone. A changed action
+can create another task, so edit the task on the board to change its wording.
+Previously added lines stay linked, even after the task moves or is archived.
 
 If a save fails, keep the editor open while you retry. If another device
 saved the meeting first, compare with that version before continuing.
-On desktop, **Save a copy** keeps your draft separately without adding cards.
+On desktop, **Save a copy** keeps your draft separately without adding tasks.
 A project holds up to 200 meetings. Titles take up to 120 characters and
 each meeting holds 32,000 bytes of notes. If the board is full, switch off
-adding cards to keep the notes.
+adding tasks to keep the notes.
 
 ## Track tasks and link code
 
-Press **Add → A task**, or **Open board** and **Add card**. Give it a title and
-optional details.
+Press **Add → A task**, or **Open board** and **Add task**. The **+** beside **To do**,
+**In progress** or **Done** adds one right there. Give it a title and optional details.
+Task numbers such as `#1` are never used twice in a project.
+
+To keep some tasks apart from the others, press **•••** beside **Add task** and choose
+**New board**. Give it a name and a colour. A project holds up to 20 boards. With more
+than one, their names stand above the tasks: press one to see it. The project's page
+lists the tasks of all of them, with the name of the board beside each. **•••** also
+changes the board's **Name and colour**, or deletes the board after a second press. Its
+tasks go with it and can't be brought back, so move the ones you need first: a task's own
+**•••** has **Move to another board**, which keeps its number, details, column and
+reminder. A project always keeps one board.
+
 For a reminder, enter `tomorrow at 9am`, `14:30` or `2030-05-14 09:00`.
 A time alone means its next occurrence on the computer's clock. You can
-also type `@test add todo to call Malik tomorrow at 9am` in chat.
-Check **Show board** for the date and time. Edit the card to change or clear
-the reminder. When it comes due, check the [bell](notifications.md) on your
+also type `@test add todo to call Malik tomorrow at 9am` or
+`Add todo to Design: Review layout` in chat.
+Check **Show board** or **Show boards** for the date and time. Edit the task to change
+or clear the reminder. When it comes due, check the [bell](notifications.md) on your
 computer or connected phone. Keep Sovra running on the computer for timely
 reminders. If it was closed, outstanding reminders appear when it reopens.
-Tick a card when it is done, on the board or on the project's page. A task ticked on
+Tick a task when it is done, on the board or on the project's page. A task ticked on
 the page stays there, crossed out, until you leave the page. Untick it to put it back
-in the column it came from. To move a card, drag it by its title or press its **•••**
+in the column it came from. To move a task, drag it by its title or press its **•••**
 and choose **To do**, **In progress** or **Done**. Press the title to edit it.
-**•••** also archives a card, and **Archived** on the board restores one. In a project
-chat, try `Add a card: Compare quotes`, `Show board`, `Edit card 1` and
-`Move card 1 to Done`. These short commands, file lists and project overviews work
-without a chat AI.
+**•••** also archives a task, and **Archived** on the board restores one. In a project
+chat, try `Create board: Design`, `Add a card: Compare quotes`, `Show board`,
+`Edit card 1`, `Move card 1 to Done` and `Move card #1 to board Design`. These short
+commands, file lists and project overviews work without a chat AI.
 
 Choose **Add → A coding project** to link a folder from [Code](code-tab.md).
 The link opens the coding workspace. To answer questions from its files,
@@ -333,7 +346,7 @@ add the folder separately. Unlinking keeps the folder and coding sessions.
 | --- | --- | --- |
 | The project's files, notes and folders | Yes, when switched on | No |
 | Folders connected in **Knowledge** | Only if you add them to the project | Yes |
-| Meeting notes and linked cards | Yes, except during a document-only lookup | No |
+| Meeting notes and linked tasks | Yes, except during a document-only lookup | No |
 | What was said in the project | Yes | No |
 | What Sovra learned in ordinary chats, and details you typed in **Knowledge** | Yes | Yes |
 
@@ -386,10 +399,10 @@ looks up to the AI you chose, as any chat does.
 | --- | --- |
 | Project name, instructions and your active notes | Switched-off sources and the note received from a group |
 | Names of active files and folders | Their contents and any links to coding projects |
-| Saved work and active board cards if ticked | Meeting notes, reminder settings, archived cards and board controls |
+| Saved work and active tasks if ticked | Meeting notes, reminder settings, archived tasks and boards |
 | Chats you tick, without pictures | Other chats and what Sovra remembers |
 
-Meeting titles and actions can appear in selected board cards. Check the
+Meeting titles and actions can appear in the tasks you share. Check the
 preview for meeting details quoted in chats or saved work too.
 
 The copy can be up to 512 KB. A recipient finds it under **Groups → Shared**, with

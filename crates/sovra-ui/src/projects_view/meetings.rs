@@ -27,7 +27,7 @@ use super::home::draft_line;
 use super::parts::{self, Line, State};
 use super::{PageFocus, Panel, ProjectsView, caption, fill, section_title};
 use crate::RuntimeClient;
-use crate::design;
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::PendingDelete;
 use crate::widgets::record_fields::{input, textarea};
 
@@ -101,6 +101,7 @@ struct Editor {
     /// The title and the notes as they were when it was opened.
     opened_with: (String, String),
     add_actions: bool,
+    board_id: Option<String>,
     pending: Option<String>,
     _events: [Subscription; 2],
 }
@@ -222,9 +223,9 @@ impl ProjectsView {
         let mut meta = date(zone, meeting.created_at);
         match meeting.actions.len() {
             0 => {}
-            1 => meta.push_str(" · 1 card"),
+            1 => meta.push_str(" · 1 task"),
             n => {
-                let _ = write!(meta, " · {n} cards");
+                let _ = write!(meta, " · {n} tasks");
             }
         }
         parts::line(
@@ -343,8 +344,9 @@ impl ProjectsView {
                 notes,
                 opened_with,
                 // A detected commitment is a suggestion until the person
-                // explicitly chooses to add cards for this save.
+                // explicitly chooses to add tasks for this save.
                 add_actions: false,
+                board_id: None,
                 pending: None,
                 _events: events,
             },
@@ -388,6 +390,9 @@ impl ProjectsView {
             title: editor.title.read(cx).value().trim().to_owned(),
             notes: editor.notes.read(cx).value().to_string(),
             add_actions: !copy && editor.add_actions,
+            // A board that was deleted meanwhile: the tasks go to the first one,
+            // which is the one that is shown as chosen.
+            board_id: (editor.board_id.clone()).filter(|id| project.board_by_id(id).is_some()),
         };
         let key = meeting.id.clone();
         let command = ProjectCommand::SaveMeeting {
@@ -461,7 +466,7 @@ impl ProjectsView {
         if project.meetings.is_empty() && !self.meetings.drafts.contains_key(&project.id) {
             panel = panel.child(caption(
                 "meetings-empty",
-                "Choose New meeting or type “Create meeting: Weekly” in chat. Start a line with “Action:” to suggest a task. You choose which meetings add cards.",
+                "Choose New meeting or type “Create meeting: Weekly” in chat. Start a line with “Action:” to suggest a task. You choose which meetings add tasks.",
                 cx,
             ));
         }
@@ -535,7 +540,7 @@ impl ProjectsView {
         } else {
             "Meeting notes"
         };
-        let warning = "Someone saved a newer version. Save your notes as a separate meeting to keep both. This won’t add any cards.";
+        let warning = "Someone saved a newer version. Save your notes as a separate meeting to keep both. This won’t add any tasks.";
         let mut form = v_flex()
             .id("meeting-editor")
             .test_support()
@@ -614,7 +619,7 @@ impl ProjectsView {
         } else if conflict {
             "Save a copy"
         } else if editor.add_actions && !pending.is_empty() {
-            "Save & add cards"
+            "Save and add tasks"
         } else {
             "Save meeting"
         };
@@ -689,8 +694,8 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let target = project.id.clone();
         let label = match actions.len() {
-            1 => "Add 1 card to To do".to_owned(),
-            n => format!("Add {n} cards to To do"),
+            1 => "Add 1 task to To do".to_owned(),
+            n => format!("Add {n} tasks to To do"),
         };
         v_flex()
             .w_full()
@@ -733,6 +738,49 @@ impl ProjectsView {
                     .whitespace_normal()
                     .child(design::paragraph(format!("• {title}")))
             }))
+            .when(editor.add_actions && project.board_count() > 1, |panel| {
+                let wanted = (editor.board_id.as_deref())
+                    .and_then(|id| project.board_by_id(id))
+                    .unwrap_or(&project.board);
+                let picker = h_flex()
+                    .id("meeting-boards")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label("Add tasks to")
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.hair)
+                    .child(
+                        div()
+                            .pr(t.space.small)
+                            .sovra_text(TextRole::Detail, cx)
+                            .text_color(t.text_secondary)
+                            .child("Add tasks to:"),
+                    )
+                    .children(project.boards().enumerate().map(|(index, board)| {
+                        let (id, key) = (project.id.clone(), board.id.clone());
+                        design::in_sight(
+                            super::board::board_choice(
+                                ("meeting-board", index),
+                                board,
+                                board.id == wanted.id,
+                                cx,
+                            )
+                            .disabled(editor.pending.is_some())
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    if let Some(editor) = view.meetings.drafts.get_mut(&id) {
+                                        editor.board_id = Some(key.clone());
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        )
+                    }));
+                panel.child(picker)
+            })
             .into_any_element()
     }
 
@@ -743,17 +791,17 @@ impl ProjectsView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let links = meeting.actions.iter().filter_map(|action| {
-            let card = project
-                .board
-                .cards
-                .iter()
-                .find(|card| card.id == action.card_id)?;
+            let (board, card) = project.find_card(action.card_id)?;
             let status = if card.archived {
                 "Archived"
             } else {
                 card.column.label()
             };
-            let mut text = format!("{status} · {}", card.title);
+            let mut text = if project.board_count() > 1 {
+                format!("{} · {status} · {}", board.name, card.title)
+            } else {
+                format!("{status} · {}", card.title)
+            };
             if !card.archived
                 && card.column != sovra_core::projects::BoardColumn::Done
                 && let Some(at) = card.reminder
@@ -780,7 +828,7 @@ impl ProjectsView {
             .child(section_title("meeting-linked", "Already on the board", cx))
             .child(caption(
                 "meeting-linked-help",
-                "Editing the notes leaves these cards unchanged.",
+                "Editing the notes leaves these tasks unchanged.",
                 cx,
             ))
             .children(links)

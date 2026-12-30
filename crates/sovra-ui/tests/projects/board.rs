@@ -37,6 +37,7 @@ fn apply(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook, expected:
         commands,
         [ProjectCommand::Board {
             id: "kitchen".into(),
+            board_id: Some("main".into()),
             revision,
             action: expected.clone()
         }]
@@ -166,6 +167,7 @@ fn board_drafts_survive_escape_switching_projects_and_failed_saves(cx: &mut Test
         page.asked(),
         [ProjectCommand::Board {
             id: "kitchen".into(),
+            board_id: Some("main".into()),
             revision: 0,
             action: expected.clone()
         }]
@@ -474,4 +476,265 @@ fn reading_a_task_leaves_nothing_unfinished_and_a_changed_one_is_kept(cx: &mut T
     page.click(cx, "project-overview");
     assert!(!page.shows(cx, "project-task-draft"));
     assert_eq!(page.asked(), [], "nothing was changed");
+}
+
+/// The project with a second board, made as a person makes it.
+fn second_board(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook) -> String {
+    page.click(cx, "board-choices");
+    page.click(cx, "board-new");
+    page.type_text(cx, "board-name", "Design");
+    page.click(cx, ("board-colour", 3usize));
+    page.click(cx, "board-form-save");
+    let asked = page.asked();
+    let [
+        ProjectCommand::CreateBoard {
+            id,
+            board_id,
+            name,
+            color_index: 3,
+        },
+    ] = asked.as_slice()
+    else {
+        panic!("expected a new board, got {asked:?}");
+    };
+    assert_eq!((id.as_str(), name.as_str()), ("kitchen", "Design"));
+    let next = book
+        .create_board(id, board_id, name, 3, Timestamp(50))
+        .expect("the name is free");
+    page.tell(cx, ProjectEvent::Changed(Box::new(next)));
+    board_id.clone()
+}
+
+/// Does on the second board what the page asked for.
+fn apply_on(
+    page: &Page,
+    cx: &mut TestAppContext,
+    book: &mut ProjectBook,
+    board: &str,
+    expected: BoardAction,
+) {
+    let revision = book
+        .get("kitchen")
+        .and_then(|project| project.board_by_id(board))
+        .expect("the board is there")
+        .revision;
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::Board {
+            id: "kitchen".into(),
+            board_id: Some(board.into()),
+            revision,
+            action: expected.clone()
+        }]
+    );
+    let next = book
+        .change_board_in("kitchen", Some(board), revision, expected, Timestamp(51))
+        .expect("the UI sent a valid board change");
+    page.tell(cx, ProjectEvent::Changed(Box::new(next)));
+}
+
+fn sketch(column: BoardColumn) -> BoardAction {
+    BoardAction::Add {
+        title: "Sketch layout".into(),
+        details: String::new(),
+        column,
+    }
+}
+
+#[gpui_kit::test]
+fn tasks_can_be_kept_on_several_boards(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    // With one board nothing speaks of boards, and the last one can't go.
+    assert!(!page.shows(cx, "board-switcher"));
+    page.click(cx, "board-choices");
+    assert!(!page.shows(cx, "board-delete"));
+    page.click(cx, "board-new");
+    press(&page, cx, "escape");
+    assert!(!page.shows(cx, "board-form"));
+    assert!(
+        page.shows(cx, "project-board-panel"),
+        "only the form closes"
+    );
+
+    let design = second_board(&page, cx, &mut book);
+    // The new one is open, and a task goes right into a column of it.
+    page.click(cx, ("board-lane-add", 1usize));
+    page.type_text(cx, "board-title", "Sketch layout");
+    page.click(cx, "board-save");
+    apply_on(
+        &page,
+        cx,
+        &mut book,
+        &design,
+        sketch(BoardColumn::InProgress),
+    );
+    assert!(page.shows(cx, ("board-card", 1u64)));
+
+    // The project's page lists the tasks of every board, and ticks them there.
+    page.click(cx, "project-overview");
+    page.click(cx, ("project-task-done", 1u64));
+    let done = BoardAction::Move {
+        id: 1,
+        column: BoardColumn::Done,
+    };
+    apply_on(&page, cx, &mut book, &design, done);
+    // Its name opens it on its own board.
+    page.click(cx, ("project-task", 1u64));
+    assert!(page.shows(cx, "board-editor"));
+    page.click(cx, "board-cancel");
+    assert!(page.shows(cx, ("board-card", 1u64)));
+
+    // To the other board, with its number and its column.
+    page.click(cx, ("board-more", 1u64));
+    page.click(cx, ("board-card-to", 0usize));
+    let revision = book
+        .get("kitchen")
+        .and_then(|project| project.board_by_id(&design))
+        .expect("the board is there")
+        .revision;
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::MoveCardToBoard {
+            id: "kitchen".into(),
+            from_board: design.clone(),
+            revision,
+            card_id: 1,
+            to_board: "main".into(),
+            column: BoardColumn::Done,
+        }]
+    );
+    let next = book
+        .move_card_to_board(
+            "kitchen",
+            &design,
+            revision,
+            1,
+            "main",
+            BoardColumn::Done,
+            Timestamp(52),
+        )
+        .expect("the card can move");
+    page.tell(cx, ProjectEvent::Changed(Box::new(next)));
+    assert!(!page.shows(cx, ("board-card", 1u64)));
+    page.click(cx, ("board-tab", 0usize));
+    assert!(page.shows(cx, ("board-card", 1u64)));
+
+    // A board is deleted by a second press.
+    page.click(cx, ("board-tab", 1usize));
+    page.click(cx, "board-choices");
+    page.click(cx, "board-delete");
+    assert_eq!(page.asked(), []);
+    page.click(cx, "board-delete");
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::DeleteBoard {
+            id: "kitchen".into(),
+            board_id: design.clone(),
+        }]
+    );
+    let next = book
+        .delete_board("kitchen", &design, Timestamp(54))
+        .expect("another board is left");
+    page.tell(cx, ProjectEvent::Changed(Box::new(next)));
+    assert!(!page.shows(cx, "board-switcher"));
+    assert!(page.shows(cx, ("board-card", 1u64)));
+}
+
+#[gpui_kit::test]
+fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    let design = second_board(&page, cx, &mut book);
+    page.click(cx, "board-choices");
+    page.click(cx, "board-rename");
+    page.type_text(cx, "board-name", " work");
+    page.click(cx, "board-form-save");
+    let rename = |name: &str| ProjectCommand::RenameBoard {
+        id: "kitchen".into(),
+        board_id: design.clone(),
+        name: name.into(),
+        color_index: 3,
+    };
+    assert_eq!(page.asked(), [rename("Design work")]);
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: Some("kitchen".into()),
+            message: "A board named “Design work” already exists.".into(),
+        },
+    );
+    assert!(page.shows(cx, "projects-notice"));
+    page.click(cx, "projects-notice-close");
+    page.type_text(cx, "board-name", " two");
+    page.click(cx, "board-form-save");
+    assert_eq!(page.asked(), [rename("Design work two")]);
+    let next = book
+        .rename_board("kitchen", &design, "Design work two", 3, Timestamp(60))
+        .expect("the name is free");
+    page.tell(cx, ProjectEvent::Changed(Box::new(next)));
+    assert!(!page.shows(cx, "board-form"));
+    assert!(page.shows(cx, "board-switcher"));
+}
+
+#[gpui_kit::test]
+fn words_of_a_task_outlive_its_board(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    let design = second_board(&page, cx, &mut book);
+    page.click(cx, "board-add");
+    page.type_text(cx, "board-title", "Sketch layout");
+    // On another board a line leads back to what is being written.
+    page.click(cx, ("board-tab", 0usize));
+    assert!(!page.shows(cx, "board-editor"));
+    page.click(cx, "board-draft");
+    assert!(page.shows(cx, "board-editor"));
+    // The board goes, for example from a phone. The words do not.
+    let next = book
+        .delete_board("kitchen", &design, Timestamp(70))
+        .expect("another board is left");
+    page.tell(cx, ProjectEvent::Changed(Box::new(next)));
+    assert!(page.shows(cx, "board-editor"));
+    page.click(cx, "board-save");
+    apply(&page, cx, &mut book, sketch(BoardColumn::ToDo));
+    assert!(page.shows(cx, ("board-card", 1u64)));
+}
+
+#[gpui_kit::test]
+fn boards_fit_in_a_small_window_with_large_words(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let mut book = ProjectBook::new(vec![kitchen()]);
+        for index in 1..6u8 {
+            book.create_board(
+                "kitchen",
+                &format!("b{index}"),
+                &format!("{index}{}", "w".repeat(59)),
+                index,
+                Timestamp(20),
+            )
+            .expect("the name is free");
+        }
+        let project = book.get("kitchen").expect("it is there").clone();
+        let page = open(cx, width, height, vec![project]);
+        page.go(cx);
+        open_card(&page, cx, "Kitchen refit");
+        // In a small window the project's list opens over the chat.
+        if !page.shows(cx, "project-inspector") {
+            page.click(cx, "project-tools");
+        }
+        page.click(cx, "project-board");
+        cx.update_window(page.window.into(), |_, window, cx| {
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                Theme::change(mode, Some(window), cx);
+                window.render_frame(cx);
+                let area = window.find("projects-page").bounds();
+                for index in 0..6usize {
+                    let tab = window.find(("board-tab", index)).bounds();
+                    assert!(
+                        tab.left() >= area.left() && tab.right() <= area.right(),
+                        "{index} {tab:?} at {scale} in {area:?}"
+                    );
+                }
+            }
+        })
+        .unwrap();
+    }
 }

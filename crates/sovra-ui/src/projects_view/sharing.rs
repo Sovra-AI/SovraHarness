@@ -503,20 +503,12 @@ impl ProjectsView {
             "The copy includes instructions, your active notes and the names of active files and folders. Files, coding links and anything switched off stay here. Check the text for private details.",
             cx,
         ));
-        let cards = project
-            .board
-            .cards
-            .iter()
-            .filter(|card| !card.archived)
-            .count();
+        let cards = project.active_card_count();
         if cards > 0 {
             panel = panel.child(
                 Checkbox::new("project-share-board")
                     .cursor_pointer()
-                    .label(format!(
-                        "Board as text ({cards} {})",
-                        if cards == 1 { "card" } else { "cards" }
-                    ))
+                    .label(format!("Tasks as text ({cards})"))
                     .checked(self.share.board)
                     .on_click(cx.listener(|view, on: &bool, _, cx| {
                         view.share.board = *on;

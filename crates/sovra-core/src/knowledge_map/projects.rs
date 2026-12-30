@@ -36,11 +36,9 @@ fn entries(project: &Project) -> impl Iterator<Item = Entry<'_>> {
         is_meeting: true,
     });
     let cards = project
-        .board
-        .cards
-        .iter()
-        .filter(|c| !c.archived)
-        .map(move |card| Entry {
+        .all_cards()
+        .filter(|(_, c)| !c.archived)
+        .map(move |(_, card)| Entry {
             id: EntryId::Card(card.id),
             kind: card.column.label(),
             title: &card.title,
@@ -279,10 +277,8 @@ impl MapPage {
             for action in &meeting.actions {
                 let to = format!("{hub}:card:{}", action.card_id);
                 if project
-                    .board
-                    .cards
-                    .iter()
-                    .any(|c| c.id == action.card_id && !c.archived)
+                    .find_card(action.card_id)
+                    .is_some_and(|(_, c)| !c.archived)
                     && self.nodes.contains_key(&to)
                 {
                     self.link(&from, &to, "created task", false);
@@ -334,6 +330,7 @@ mod tests {
                     title: "Site visit".into(),
                     notes: "The quote is XK-123.\nAction: Order tiles".into(),
                     add_actions: true,
+                    board_id: None,
                 },
                 Timestamp(2),
             )

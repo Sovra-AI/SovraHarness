@@ -27,3 +27,12 @@
   Escape from a menu gives the keyboard back to its button.
 - A project says in one line what is in it, such as "2 chats · 1 task", in the list and on
   the knowledge map, and leaves out what there is none of.
+- **Several boards, only when you want them.** **New board** is under **•••** beside
+  **Add task**. With one board nothing speaks of boards. With more, their names stand
+  above the tasks, and the project's page lists the tasks of all of them. A task's own
+  **•••** sends it to another board.
+- **What you write outlives its board.** If a board is deleted while you write a task on
+  it, for example from a phone, your words stay and can be saved on another board. A
+  board name that is taken stays in its box, so you can change it.
+- Tasks are called tasks everywhere in a project, no longer cards in one place and tasks
+  in the next. Typed commands such as `Add a card: Compare quotes` still work.

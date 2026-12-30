@@ -1,0 +1,39 @@
+{
+  "boards": [
+    {
+      "cards": [
+        {
+          "archived": false,
+          "column": "to_do",
+          "details": "Confirm tile quote",
+          "id": 1,
+          "title": "Call Malik"
+        }
+      ],
+      "color_index": 0,
+      "id": "main",
+      "name": "Main board",
+      "revision": 1
+    },
+    {
+      "cards": [
+        {
+          "archived": false,
+          "column": "in_progress",
+          "details": "Check island spacing",
+          "id": 2,
+          "reminder": "2030-05-14T09:00",
+          "title": "Review layout"
+        }
+      ],
+      "color_index": 1,
+      "id": "design",
+      "name": "Design",
+      "revision": 1
+    }
+  ],
+  "color_count": 6,
+  "max_boards": 20,
+  "name": "Kitchen",
+  "project": "kitchen"
+}

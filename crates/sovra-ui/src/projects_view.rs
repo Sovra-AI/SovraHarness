@@ -115,6 +115,8 @@ pub(crate) struct ProjectsView {
     more_focus: gpui_kit::FocusHandle,
     /// The button of the card whose menu was opened last.
     card_focus: gpui_kit::FocusHandle,
+    /// The button of the menu for a whole board.
+    board_focus: gpui_kit::FocusHandle,
     /// The button of a menu that was put away. The keyboard goes on from there.
     menu_closed: Option<gpui_kit::FocusHandle>,
     /// The panel on the last frame, to notice one closing.
@@ -673,6 +675,7 @@ impl ProjectsView {
             add_focus: cx.focus_handle(),
             more_focus: cx.focus_handle(),
             card_focus: cx.focus_handle(),
+            board_focus: cx.focus_handle(),
             menu_closed: None,
             panel_shown: Panel::Closed,
             filing: None,
@@ -1052,6 +1055,11 @@ impl ProjectsView {
     }
 
     fn step_back(&mut self, cx: &mut Context<Self>) {
+        if self.panel == Panel::Board && self.board.close_form(self.seen.as_deref()) {
+            self.focus = PageFocus::Wanted;
+            cx.notify();
+            return;
+        }
         if self.panel == Panel::Meetings && self.meetings.leads_to_list(self.seen.as_deref()) {
             self.list_meetings(cx);
             return;

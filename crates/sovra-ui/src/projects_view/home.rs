@@ -1,10 +1,12 @@
 //! A project's page: a few of everything in it, always in the same order, each
 //! with what leads to all of it. A part with nothing in it keeps its place as
 //! one quiet line, so that the page does not move when the first thing comes.
+use super::board::Place;
 use super::parts::{self, Line, State, Told};
 use super::*;
 use gpui_kit::component::{button::Button, checkbox::Checkbox};
-use sovra_core::projects::{BoardCard, BoardColumn};
+use gpui_kit::relative;
+use sovra_core::projects::{BoardCard, BoardColumn, ProjectBoard};
 
 /// How many things a part shows of its own.
 const SHOWN: usize = 3;
@@ -396,10 +398,9 @@ impl ProjectsView {
     }
 
     fn tasks_part(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let cards = &project.board.cards;
-        let open = cards
-            .iter()
-            .filter(|card| !card.archived && card.column != BoardColumn::Done)
+        let open = project
+            .all_cards()
+            .filter(|(_, card)| !card.archived && card.column != BoardColumn::Done)
             .count();
         let (words, spoken) = if open == 0 {
             ("Open board".to_owned(), "Open the task board".to_owned())
@@ -414,19 +415,19 @@ impl ProjectsView {
                 .accessibility_label(spoken)
                 .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Board, cx))),
         );
-        let mut tasks: Vec<_> = cards
-            .iter()
-            .filter(|card| !card.archived)
+        let mut tasks: Vec<_> = project
+            .all_cards()
+            .filter(|(_, card)| !card.archived)
             // What was ticked here stays, so that it can be taken back.
-            .filter(|card| card.column != BoardColumn::Done || self.board.ticked(card.id))
-            .filter(|card| !self.board.drafting(&project.id, card.id))
+            .filter(|(_, card)| card.column != BoardColumn::Done || self.board.ticked(card.id))
+            .filter(|(_, card)| !self.board.drafting(&project.id, card.id))
             .collect();
         // What is due first, then what has no date, in the order it was written.
-        tasks.sort_by_key(|card| (card.reminder.is_none(), card.reminder, card.id));
+        tasks.sort_by_key(|(_, card)| (card.reminder.is_none(), card.reminder, card.id));
         let draft = self.board.draft_name(&project.id, cx).map(|name| {
             parts::row(cx).child(design::in_sight(
                 draft_line("project-task-draft", name, cx)
-                    .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Board, cx))),
+                    .on_click(cx.listener(|view, _, _, cx| view.go_on_with_task(cx))),
             ))
         });
         let none = (tasks.is_empty() && draft.is_none()).then(|| {
@@ -439,7 +440,7 @@ impl ProjectsView {
             );
             parts::quiet(
                 "project-no-tasks",
-                if cards.iter().any(|card| !card.archived) {
+                if project.active_card_count() > 0 {
                     "Everything on the board is done."
                 } else {
                     "Write down what needs doing, with a reminder if you like."
@@ -451,7 +452,7 @@ impl ProjectsView {
         let rows: Vec<_> = tasks
             .into_iter()
             .take(SHOWN)
-            .map(|card| self.task_line(project, card, cx))
+            .map(|(board, card)| self.task_line(project, board, card, cx))
             .collect();
         parts::part(
             "project-part-tasks",
@@ -467,22 +468,28 @@ impl ProjectsView {
     }
 
     /// One task: a box that ticks it, and its name, which opens it.
-    fn task_line(&self, project: &Project, card: &BoardCard, cx: &Context<Self>) -> AnyElement {
+    fn task_line(
+        &self,
+        project: &Project,
+        board: &ProjectBoard,
+        card: &BoardCard,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         let id = card.id;
         let done = card.column == BoardColumn::Done;
-        let end = card.reminder.map_or_else(
-            || {
-                if card.column == BoardColumn::InProgress {
-                    card.column.label().to_owned()
-                } else {
-                    String::new()
-                }
-            },
-            |at| at.short_day(self.clock(cx)),
-        );
-        let revision = project.board.revision;
-        let (tick_project, column) = (project.id.clone(), card.column);
+        let when = match card.reminder {
+            Some(at) => Some(at.short_day(self.clock(cx))),
+            None if card.column == BoardColumn::InProgress => Some(card.column.label().to_owned()),
+            None => None,
+        };
+        let on = (project.board_count() > 1).then(|| board.name.clone());
+        let end = [when, on]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let (at, column) = (Place::of(project, board), card.column);
         let open_project = project.id.clone();
         parts::row(cx)
             .id(("project-task-row", id))
@@ -505,7 +512,7 @@ impl ProjectsView {
                                 .checked(done)
                                 .accessibility_label(format!("{} is done", card.title))
                                 .on_click(cx.listener(move |view, on: &bool, _, cx| {
-                                    view.tick(&tick_project, revision, id, column, *on, cx);
+                                    view.tick(&at, id, column, *on, cx);
                                 })),
                         ),
                     )),
@@ -540,7 +547,8 @@ impl ProjectsView {
                     .when(!end.is_empty(), |row| {
                         row.child(
                             div()
-                                .flex_shrink_0()
+                                .max_w(relative(0.5))
+                                .truncate()
                                 .sovra_text(TextRole::Detail, cx)
                                 .text_color(t.text_secondary)
                                 .child(end),

@@ -24,7 +24,10 @@ pub use reminders::{parse_reminder, task_with_reminder};
 
 mod artifacts;
 mod board;
-pub use board::{BoardAction, BoardCard, BoardColumn, ProjectBoard};
+pub use board::{
+    BOARD_COLOR_COUNT, BoardAction, BoardCard, BoardColumn, DEFAULT_BOARD_ID, DEFAULT_BOARD_NAME,
+    MAX_BOARD_NAME, MAX_BOARDS, ProjectBoard, board_name_valid,
+};
 
 mod chat;
 mod code;
@@ -133,6 +136,9 @@ pub struct Project {
     /// A project owns this board even before its first chat.
     #[serde(default)]
     pub board: ProjectBoard,
+    /// Additional named boards inside this project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_boards: Vec<ProjectBoard>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meetings: Vec<ProjectMeeting>,
     /// Chats in the project, by conversation ID. A chat is in one project at most.
@@ -163,8 +169,8 @@ impl Project {
     /// What is in the project, in one line, with the names its page uses. What
     /// there is none of is not mentioned. `chats`: how many of them are known.
     pub fn whats_in(&self, chats: usize) -> String {
-        let tasks = (self.board.cards.iter())
-            .filter(|card| !card.archived && card.column != BoardColumn::Done)
+        let tasks = (self.all_cards())
+            .filter(|(_, card)| !card.archived && card.column != BoardColumn::Done)
             .count();
         let words: Vec<_> = [
             (chats, "chat", "chats"),
@@ -273,8 +279,33 @@ pub enum ProjectCommand {
     },
     Board {
         id: String,
+        board_id: Option<String>,
         revision: u64,
         action: BoardAction,
+    },
+    CreateBoard {
+        id: String,
+        board_id: String,
+        name: String,
+        color_index: u8,
+    },
+    RenameBoard {
+        id: String,
+        board_id: String,
+        name: String,
+        color_index: u8,
+    },
+    DeleteBoard {
+        id: String,
+        board_id: String,
+    },
+    MoveCardToBoard {
+        id: String,
+        from_board: String,
+        revision: u64,
+        card_id: u64,
+        to_board: String,
+        column: BoardColumn,
     },
     /// Files are copied into the project; folders stay where they are.
     AddPaths {
@@ -541,6 +572,7 @@ impl ProjectBook {
             sources: Vec::new(),
             meetings: Vec::new(),
             board: ProjectBoard::default(),
+            extra_boards: Vec::new(),
             chats: Vec::new(),
             home: None,
             joined: None,

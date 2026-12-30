@@ -138,6 +138,7 @@ fn documents_and_meetings_open_in_the_project(cx: &mut TestAppContext) {
                 title: "Shop visit".into(),
                 notes: "Measure fridge".into(),
                 add_actions: false,
+                board_id: None,
             },
             Timestamp(5),
         )

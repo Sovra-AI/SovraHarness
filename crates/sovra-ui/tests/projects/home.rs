@@ -33,6 +33,7 @@ fn busy() -> Project {
                 revision: 0,
                 notes: "Measure the wall".into(),
                 add_actions: false,
+                board_id: None,
             },
             Timestamp(30 + index),
         )
@@ -363,6 +364,7 @@ fn a_projects_line_says_only_what_is_in_it(cx: &mut TestAppContext) {
                 revision: 0,
                 notes: "Measure the beds".into(),
                 add_actions: false,
+                board_id: None,
             },
             Timestamp(30),
         )

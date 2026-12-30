@@ -294,7 +294,7 @@ impl Session {
                 column: sovra_core::projects::BoardColumn::ToDo,
                 reminder,
             };
-            let (card, _) = self.apply(p.board.revision, action).await?;
+            let (card, _) = self.apply(p.board.revision, None, action).await?;
             let when = reminder.map_or_else(String::new, |t| {
                 format!(
                     " I’ll remind you on {} ({}).",
@@ -310,7 +310,19 @@ impl Session {
             ));
         }
         if let ProjectRequest::Change(action) = request {
-            let (card, _) = self.apply(p.board.revision, action).await?;
+            let board_hint = match &action {
+                BoardAction::Move { id, .. }
+                | BoardAction::Edit { id, .. }
+                | BoardAction::Archive { id }
+                | BoardAction::Restore { id } => {
+                    p.find_card(*id).map(|(b, _)| (b.id.clone(), b.revision))
+                }
+                _ => None,
+            };
+            let (bid, rev) = board_hint
+                .map(|(id, rev)| (Some(id), rev))
+                .unwrap_or((None, p.board.revision));
+            let (card, _) = self.apply(rev, bid.as_deref(), action).await?;
             return Ok(format!(
                 "Card #{} {} is in **{}** on the {} board.",
                 card.id,
@@ -324,23 +336,48 @@ impl Session {
             self.files(&p, 200).await.lines(&p, &mut lines);
         }
         if matches!(request, ProjectRequest::Board | ProjectRequest::Overview) {
-            lines.push("\n**Board**".into());
-            let mut cards = p.board.cards.iter().filter(|c| !c.archived).peekable();
-            if cards.peek().is_none() {
-                lines.push("No active cards yet. Try typing “Add a card: Compare quotes”.".into());
+            if p.board_count() == 1 {
+                lines.push("\n**Board**".into());
+                let mut cards = p.board.cards.iter().filter(|c| !c.archived).peekable();
+                if cards.peek().is_none() {
+                    lines.push(
+                        "No active cards yet. Try typing “Add a card: Compare quotes”.".into(),
+                    );
+                }
+                lines.extend(cards.map(|c| {
+                    format!(
+                        "- #{} {} · {}{}",
+                        c.id,
+                        literal(&c.title),
+                        c.column.label(),
+                        c.reminder.map_or_else(String::new, |t| format!(
+                            " · {}",
+                            String::from(t).replace('T', " ")
+                        ))
+                    )
+                }));
+            } else {
+                lines.push("\n**Boards**".into());
+                for board in p.boards() {
+                    lines.push(format!("\n**{}**", literal(&board.name)));
+                    let mut cards = board.cards.iter().filter(|c| !c.archived).peekable();
+                    if cards.peek().is_none() {
+                        lines.push("No active cards yet.".into());
+                    }
+                    lines.extend(cards.map(|c| {
+                        format!(
+                            "- #{} {} · {}{}",
+                            c.id,
+                            literal(&c.title),
+                            c.column.label(),
+                            c.reminder.map_or_else(String::new, |t| format!(
+                                " · {}",
+                                String::from(t).replace('T', " ")
+                            ))
+                        )
+                    }));
+                }
             }
-            lines.extend(cards.map(|c| {
-                format!(
-                    "- #{} {} · {}{}",
-                    c.id,
-                    literal(&c.title),
-                    c.column.label(),
-                    c.reminder.map_or_else(String::new, |t| format!(
-                        " · {}",
-                        String::from(t).replace('T', " ")
-                    ))
-                )
-            }));
         }
         if matches!(
             request,
@@ -396,7 +433,12 @@ impl Session {
         self.checked(&p, lines.join("\n")).await
     }
 
-    async fn apply(&self, revision: u64, action: BoardAction) -> Result<(BoardCard, u64), String> {
+    async fn apply(
+        &self,
+        revision: u64,
+        board_id: Option<&str>,
+        action: BoardAction,
+    ) -> Result<(BoardCard, u64), String> {
         if !matches!(
             action,
             BoardAction::Add { .. }
@@ -409,9 +451,26 @@ impl Session {
         let mut saved = None;
         let changed = self.shared.apply(|book| {
             let p = self.project(book).map_err(ProjectError)?;
-            let card = p.board.preview(&action)?;
-            let project = book.change_board(&self.project_id, revision, action, crate::now())?;
-            saved = Some((card, project.board.revision));
+            let next_id = p
+                .all_cards()
+                .map(|(_, c)| c.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or_else(|| ProjectError("This project has no more card numbers.".into()))?;
+            let target = match board_id {
+                None => &p.board,
+                Some(bid) => p
+                    .board_by_id(bid)
+                    .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
+            };
+            let card = target.preview_with_next_id(&action, next_id)?;
+            let project =
+                book.change_board_in(&self.project_id, board_id, revision, action, crate::now())?;
+            let out_rev = board_id
+                .and_then(|bid| project.board_by_id(bid))
+                .map_or(project.board.revision, |b| b.revision);
+            saved = Some((card, out_rev));
             Ok(vec![project])
         })?;
         for project in changed {
@@ -450,14 +509,25 @@ impl ChatProject for Session {
             }).await;
         }
         let saved = self.artifacts.project_items(p, 0, 9, 384).await;
-        let mut cards = p.board.cards.iter().filter(|c| !c.archived);
-        let active = cards.clone().count();
+        let cards: Vec<_> = p.all_cards().filter(|(_, c)| !c.archived).collect();
+        let active = cards.len();
+        let boards: Vec<_> = p
+            .boards()
+            .map(|b| {
+                json!({
+                    "id": b.id,
+                    "name": b.name,
+                    "revision": b.revision,
+                    "active_cards": b.cards.iter().filter(|c| !c.archived).count()
+                })
+            })
+            .collect();
         let snapshot = json!({
             "enabled_source_count":p.in_use(),"switched_off_count":p.sources.len()-p.in_use(),
             "sources":files.sources(p,0),"indexed_file_names":paths,
             "partial_listing":files.more||files.problem||paths.len()<files.names.len()||files.roots.iter().any(|r|r.status!=IndexStatus::Ready),
-            "board_revision":p.board.revision,"active_cards":active,
-            "cards":cards.by_ref().take(12).map(|c|json!({"id":c.id,"title":c.title,"column":c.column,"reminder":c.reminder,"details_excerpt":clip(&c.details,180)})).collect::<Vec<_>>(),
+            "board_revision":p.board.revision,"boards":boards,"active_cards":active,
+            "cards":cards.iter().take(12).map(|(b,c)|json!({"id":c.id,"board_id":b.id,"board_name":b.name,"title":c.title,"column":c.column,"reminder":c.reminder,"details_excerpt":clip(&c.details,180)})).collect::<Vec<_>>(),
             "saved_work":saved.as_ref().ok().map(|v|v.iter().take(8).collect::<Vec<_>>()),
             "saved_work_unavailable":saved.is_err(),"more_saved_work":saved.is_ok_and(|v|v.len()>8),
             "meeting_count":p.meetings.len(),
@@ -487,14 +557,25 @@ impl ChatProject for Session {
                 )
             }
             ProjectSection::Coding => page(p.coding_names().into_iter().map(Value::String), offset),
-            ProjectSection::Board => page(
-                p.board
-                    .cards
-                    .iter()
-                    .filter(|c| !c.archived)
-                    .map(|c| json!(c)),
-                offset,
-            ),
+            ProjectSection::Board => {
+                let mut rows = page(
+                    p.all_cards().filter(|(_, c)| !c.archived).map(|(b, c)| {
+                        let mut val = json!(c);
+                        if let Some(obj) = val.as_object_mut() {
+                            obj.insert("board_id".into(), json!(b.id));
+                            obj.insert("board_name".into(), json!(b.name));
+                        }
+                        val
+                    }),
+                    offset,
+                );
+                rows["boards"] = json!(
+                    p.boards()
+                        .map(|b| json!({"id": b.id, "name": b.name, "revision": b.revision}))
+                        .collect::<Vec<_>>()
+                );
+                rows
+            }
             ProjectSection::Artifacts => {
                 let mut result = self
                     .artifacts
@@ -515,9 +596,25 @@ impl ChatProject for Session {
         self.checked(&p, result).await
     }
 
-    async fn change(&self, revision: u64, action: BoardAction) -> Result<Value, String> {
-        let (card, revision) = self.apply(revision, action).await?;
-        Ok(json!({"card":card,"board_revision":revision}))
+    async fn change(
+        &self,
+        revision: u64,
+        board_id: Option<&str>,
+        action: BoardAction,
+    ) -> Result<Value, String> {
+        let resolved_board = match (board_id, &action) {
+            (Some(bid), _) => Some(bid.to_owned()),
+            (None, BoardAction::Move { id, .. }) => self
+                .current()
+                .await?
+                .find_card(*id)
+                .map(|(b, _)| b.id.clone()),
+            _ => None,
+        };
+        let (card, revision) = self
+            .apply(revision, resolved_board.as_deref(), action)
+            .await?;
+        Ok(json!({"card":card,"board_revision":revision,"board_id":resolved_board}))
     }
 }
 fn clip(s: &str, n: usize) -> &str {
