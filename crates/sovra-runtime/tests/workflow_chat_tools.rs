@@ -150,7 +150,9 @@ impl Chat {
         remote_control: Option<sovra_runtime::RemoteConfig>,
     ) -> Self {
         let workflows = crate::workflow_desk::something_to_try_with();
-        let accounts = crate::signup::nobody_yet();
+        let store: Arc<dyn sovra_core::MemoryStore> = crate::workflow_desk::DiskStore::of_its_own();
+        let accounts: sovra_runtime::MemoryFactory =
+            Box::new(move || Box::pin(async move { Ok(store) }));
         Self::start_on(true, remote_control, workflows, None, Some(accounts)).await
     }
 

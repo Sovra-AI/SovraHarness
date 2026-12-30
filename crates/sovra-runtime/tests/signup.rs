@@ -46,13 +46,6 @@ impl AuthMemory {
     }
 }
 
-/// A database that keeps accounts and nothing else, with none in it yet, for a
-/// test of what happens when somebody signs in or out.
-pub(crate) fn nobody_yet() -> sovra_runtime::MemoryFactory {
-    let store: Arc<dyn MemoryStore> = Arc::new(AuthMemory::holding(Mutex::default()));
-    Box::new(move || Box::pin(async move { Ok(store) }))
-}
-
 #[async_trait::async_trait]
 impl MemoryStore for AuthMemory {
     async fn health(&self) -> Result<(), MemoryError> {

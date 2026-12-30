@@ -10,6 +10,7 @@ use std::time::Duration;
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
 };
+use sovra_core::auth::AuthRecords;
 use sovra_core::records::RecordRow;
 use sovra_core::workflow_desk::{
     Asked, ChangeKind, DESK_RECORD, DeskCommand, DeskEvent, DeskFailure, DeskRecord, DeskRefusal,
@@ -45,10 +46,25 @@ pub(crate) struct DiskStore {
     written: std::sync::Mutex<(usize, usize)>,
     /// The chats, for as long as this is there. A deleted one stays.
     chats: std::sync::Mutex<BTreeMap<String, ChatThread>>,
+    /// Who has an account and is signed in, for as long as this is there.
+    accounts: std::sync::Mutex<Option<AuthRecords>>,
+    /// The folder, when nobody else needs it.
+    _own: Option<tempfile::TempDir>,
 }
 
 impl DiskStore {
     pub(crate) fn at(dir: &Path) -> Arc<Self> {
+        Self::keeping(dir, None)
+    }
+
+    /// One in a folder that goes when it does.
+    pub(crate) fn of_its_own() -> Arc<Self> {
+        let folder = tempfile::tempdir().expect("a folder of its own");
+        let dir = folder.path().to_owned();
+        Self::keeping(&dir, Some(folder))
+    }
+
+    fn keeping(dir: &Path, own: Option<tempfile::TempDir>) -> Arc<Self> {
         std::fs::create_dir_all(dir.join("artifacts")).expect("the test's own files are in order");
         std::fs::create_dir_all(dir.join("records")).expect("the test's own files are in order");
         Arc::new(Self {
@@ -57,6 +73,8 @@ impl DiskStore {
             refused: std::sync::Mutex::default(),
             written: std::sync::Mutex::default(),
             chats: std::sync::Mutex::default(),
+            accounts: std::sync::Mutex::default(),
+            _own: own,
         })
     }
 
@@ -182,6 +200,16 @@ impl MemoryStore for DiskStore {
 
     async fn recall(&self, _: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
         Ok(Vec::new())
+    }
+
+    async fn load_auth(&self) -> Result<Option<AuthRecords>, MemoryError> {
+        let accounts = self.accounts.lock().expect("no test died holding it");
+        Ok(accounts.clone())
+    }
+
+    async fn save_auth(&self, records: &AuthRecords) -> Result<(), MemoryError> {
+        *self.accounts.lock().expect("no test died holding it") = Some(records.clone());
+        Ok(())
     }
 
     async fn save_chat_thread(&self, thread: &ChatThread) -> Result<(), MemoryError> {

@@ -591,15 +591,19 @@ async fn while_nobody_is_signed_in_neither_a_phone_nor_a_chat_reaches_a_workflow
         .chat
         .person_says(
             "chat-1",
-            "Build me a workflow",
-            vec![Says::Call("workflow_create", json!({"name": "Mine"}))],
+            "What do my workflows do?",
+            vec![
+                Says::Call("workflow_list", json!({})),
+                Says::Call("workflow_read", json!({"workflow": view.id.as_str()})),
+            ],
         )
         .await;
     let words = WhyWaiting::SignedOut.words();
-    assert!(
-        told.iter().any(|told| told.to_string().contains(words)),
-        "the helper is told why: {told:?}"
-    );
+    assert_eq!(told.len(), 2, "{told:?}");
+    for told in told.iter().map(ToString::to_string) {
+        assert!(told.contains(words), "the helper is told why: {told}");
+        assert!(!told.contains("Morning note"), "{told}");
+    }
 
     // Signed in again, everything is as it was: the question waits, nothing
     // that was pressed meanwhile has counted, and no second workflow is there.
