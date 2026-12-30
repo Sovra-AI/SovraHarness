@@ -236,12 +236,16 @@ fn greeting_line(greeting: String, cx: &Context<Shell>) -> impl IntoElement + us
 }
 
 /// "What's on your mind, Ada?", for a person who still connects an AI and in the
-/// languages the tips are not written in.
+/// languages the tips are not written in. Without a name "Good morning" reads better, where
+/// there is one.
 fn question(shell: &Shell, cx: &Context<Shell>) -> impl IntoElement + use<> {
-    let name = shell
-        .first_name()
-        .unwrap_or(design::chrome(cx, ChromeKey::ChatWelcomeGuest));
-    let title = design::chrome(cx, ChromeKey::ChatWelcomeTitle).replace("{name}", name);
+    let ask = |name| design::chrome(cx, ChromeKey::ChatWelcomeTitle).replace("{name}", name);
+    let title = match shell.first_name() {
+        Some(name) => ask(name),
+        None => shell
+            .greeting()
+            .unwrap_or_else(|| ask(design::chrome(cx, ChromeKey::ChatWelcomeGuest))),
+    };
     div()
         .id("chat-welcome-title")
         .test_support()
@@ -435,7 +439,7 @@ mod tests {
     };
     use sovra_core::code::question::QuestionPrompt;
     use sovra_core::code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode};
-    use sovra_core::models::UiLanguage;
+    use sovra_core::models::{SetupStage, UiLanguage};
     use sovra_core::{Command, NavTab};
     use sovra_runtime::Client;
 
@@ -713,6 +717,23 @@ mod tests {
             shell.state.auth.phase = sovra_core::auth::AuthPhase::SignedIn(guest);
         });
         assert!(!greeting(cx).contains(','), "{}", greeting(cx));
+        // Also while no AI is chosen, where a person with a name is asked by it.
+        home.change(cx, |shell, _, _| {
+            shell.state.models_loaded = true;
+            shell.state.has_active_llm = false;
+            shell.state.setup_stage = SetupStage::NeedsModelSelection {
+                connected_service: "Ollama".into(),
+                key_preview: None,
+            };
+        });
+        let hello = greeting(cx);
+        cx.update_window(home.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-first-step").visible());
+            let title = window.find("chat-welcome-title");
+            assert_eq!(title.label(), Some(hello.as_str()));
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

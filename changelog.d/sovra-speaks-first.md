@@ -3,4 +3,5 @@
   you to finish, and **Something else** gives you another idea. Each new chat starts with
   a different one. If a session or a workflow is waiting for your answer, the bird says
   that first. Languages other than English and Arabic keep their greeting and starters.
+  Without a name, Sovra says "Good afternoon" where it asked "What's on your mind, there?"
 - **Training has its own picture in the sidebar.** It shared the book with Skills.
