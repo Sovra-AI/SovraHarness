@@ -1,0 +1,1 @@
+- **Older messages load as you move up.** Opening a saved conversation shows a recent page of messages, and scrolling toward the start loads earlier pages until the first message. Messages outside the loaded pages are not all built at once.
