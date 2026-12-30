@@ -132,6 +132,10 @@ Streamed reply events wait one frame (8 ms) and then apply together, up to 1024
 queued events, instead of redrawing once per token.
 
 The pinned GPUI `ListState` owns variable-height virtualization and `FollowMode::Tail`.
+A saved conversation opens on a recent page of messages and loads earlier pages as
+the reader scrolls toward the start, so only loaded assistant messages retain a
+`TextViewState` while older messages wait until scrolled into view. Prepending an
+earlier page splices rows at the start so the reader keeps their place.
 It follows additions and Markdown remeasurement until the user scrolls up, keeps
 the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the
