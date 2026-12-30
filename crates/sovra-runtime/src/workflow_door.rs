@@ -174,8 +174,10 @@ impl WorkflowDoor {
     /// says how it is then.
     pub(crate) async fn no_longer(&self, why: Option<WhyWaiting>) -> Option<WhyWaiting> {
         let mut state = self.state.subscribe();
-        match state.wait_for(|state| state.why_shut() != why).await {
-            Ok(state) => state.why_shut(),
+        let other = state.wait_for(|state| state.why_shut() != why).await;
+        // What it read is let go of before anything else is waited for.
+        match other.map(|state| state.why_shut()) {
+            Ok(why) => why,
             Err(_) => std::future::pending().await,
         }
     }
