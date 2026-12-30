@@ -20,7 +20,7 @@ Only the Sovra mark is imported as an image asset. It remains SVG, including its
 original radial gradient. `assets.rs` embeds it with `include_bytes!` and delegates
 other paths to the GPUI icon bundle. No asset fetches, runtime file paths, browser
 framework, CSS engine, external fonts or added runtime dependencies are required.
-Use `img(assets::logo(size))` with a named image wrapper, as `shell::logo` does. It draws
+Use `img(design::logo(size))` with a named image wrapper, as `shell::logo` does. It draws
 the mark for the pixels it has on the screen; from the file itself the toolkit makes a
 picture of thousands of pixels and shrinks it, with jagged edges. GPUI's `svg()` paints an
 alpha mask and would discard the brand colours. Do not add raster/logo variants.
