@@ -13,6 +13,10 @@
     reason = "integration tests fail loudly by design; the helper kept this allowance as its own binary"
 )]
 mod http;
+// How the app opens its database, so that the tests of a Sovra that is locked
+// start one that is wired as the real one is.
+#[path = "../src/memory.rs"]
+mod memory;
 
 mod code_workspace;
 mod decision_records;

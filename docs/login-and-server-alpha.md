@@ -131,6 +131,8 @@ the **Lock Sovra** button in the sidebar, the `/lock` skill, or optional idle
 flushes encrypted memory to disk, unmounts the in-memory store, wipes the DEK
 from memory, clears visible UI workspace state, pauses paired-phone remote
 control (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+[Workflows](workflows.md#when-sovra-is-locked) wait until you unlock Sovra, and
+Sovra gives a step that is going about two seconds to finish before it locks.
 
 ### How encryption works
 
@@ -150,7 +152,9 @@ control (`"Sovra is locked on this computer."`), and shows the Unlock screen.
   atomically with no restart required. On SSDs and copy-on-write filesystems,
   deleting old plaintext files after turning encryption on later does not
   guarantee physical erasure of prior disk blocks; turning encryption on during
-  first-time setup avoids writing plaintext first.
+  first-time setup avoids writing plaintext first. When encryption cannot be
+  turned on, Sovra says why, opens your data as it was and goes on without a
+  restart.
 
 ### What is encrypted and what stays outside
 
@@ -158,7 +162,8 @@ When local data encryption is enabled, Sovra encrypts:
 
 - `memory/` — `SurrealStore` runs in memory via `kv-mem` while unlocked and
   persists atomically to `memory/memory.sve1`, leaving zero plaintext SurrealKV
-  files on disk while full BM25 and HNSW vector search continue working.
+  files on disk while full BM25 and HNSW vector search continue working. This
+  holds your [workflows](workflows.md), their versions and what their runs keep.
 - `attachments/` (managed chat attachments) and `code/snapshots/` (file rewind
   snapshots).
 - `code/` (`sessions.json`, conversation files, and `unfinished/` records).

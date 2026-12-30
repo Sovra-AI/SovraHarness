@@ -89,12 +89,12 @@ mod training;
 pub mod workflow_actions;
 mod workflow_builder;
 mod workflow_desk;
+mod workflow_door;
 mod workflow_runs;
+mod workflow_store;
 mod workflow_talk;
-pub use workflow_runs::{
-    WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
-    workflow_store_handoff,
-};
+pub use workflow_runs::{WorkflowActions, WorkflowServices};
+pub use workflow_store::{WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff};
 mod vault;
 pub mod workflows;
 pub use ai_tiers::LayaSetup;
@@ -734,7 +734,13 @@ async fn serve(
         .map_or_else(sovra_core::SharedVaultCipher::plaintext, |cfg| {
             cfg.cipher.clone()
         });
-    let access_gate = vault::WorkspaceAccessGate::new();
+    // Workflows run only while Sovra is unlocked.
+    let workflow_door = workflow_door::WorkflowDoor::new(
+        workflow_services
+            .as_ref()
+            .map(|services| services.store.place()),
+    );
+    let access_gate = vault::WorkspaceAccessGate::new(workflow_door.clone());
     let runtime_file_targets = vault_config
         .as_ref()
         .map(|cfg| {
@@ -1202,6 +1208,7 @@ async fn serve(
         },
         workflow_talk,
         mcp.workflow_actions(),
+        workflow_door,
         events.clone(),
         &handle,
     );

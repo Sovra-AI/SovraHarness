@@ -684,6 +684,13 @@ fn full_vault_lifecycle_enable_lock_throttle_unlock_recovery_and_disable() {
                 Box::pin(async move { Ok(store) })
             }
         }),
+        reopen_plaintext_memory: Arc::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        }),
         migrate_memory_to_plaintext: Arc::new({
             let make_store = make_store.clone();
             move || {
@@ -1058,4 +1065,160 @@ fn saving_google_client_refreshes_auth_google_ready_without_restart() {
     });
 
     harness.shutdown();
+}
+
+const NEW_PASSPHRASE: &str = "a passphrase for this vault";
+
+/// A Sovra whose memory opens or not as `opens` says: unencrypted again after
+/// a failure, and encrypted.
+struct Fragile {
+    harness: Harness,
+    manager: VaultManager,
+    /// The store Sovra has open from the start, held here as somebody holds
+    /// it who is still reading.
+    reading: Option<Arc<dyn MemoryStore>>,
+    opens: Arc<AtomicBool>,
+    _dir: tempfile::TempDir,
+}
+
+fn fragile() -> Fragile {
+    let dir = tempfile::tempdir().expect("a folder of its own");
+    let state = Arc::new(Mutex::new(TestMemoryState::default()));
+    let opens = Arc::new(AtomicBool::new(true));
+    let store = {
+        let state = Arc::clone(&state);
+        move || Arc::new(TestMemory::sharing(Arc::clone(&state))) as Arc<dyn MemoryStore>
+    };
+    let opening = |while_it_opens: bool| -> sovra_runtime::VaultMemoryOp {
+        let (store, opens) = (store.clone(), Arc::clone(&opens));
+        Arc::new(move || {
+            let opened = if while_it_opens && !opens.load(Ordering::SeqCst) {
+                Err(MemoryError::Backend("the disk is broken".into()))
+            } else {
+                Ok(store())
+            };
+            Box::pin(async move { opened })
+        })
+    };
+    let manager = VaultManager::new(dir.path().to_path_buf(), None).with_kdf_params(19_456, 2, 1);
+    let first = store();
+    let config = VaultConfig {
+        data_dir: dir.path().to_path_buf(),
+        manager: manager.clone(),
+        cipher: SharedVaultCipher::plaintext(),
+        open_encrypted_memory: opening(true),
+        migrate_memory_to_encrypted: opening(true),
+        reopen_plaintext_memory: opening(true),
+        migrate_memory_to_plaintext: opening(true),
+        flush_encrypted_memory: Arc::new(|_| Box::pin(async { Ok(()) })),
+        migrate_adapters: Arc::new(|_| Ok(())),
+    };
+    let harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new({
+            let first = Arc::clone(&first);
+            move || Box::pin(async move { Ok(first) })
+        })),
+        vault: Some(config),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+    Fragile {
+        harness,
+        manager,
+        reading: Some(first),
+        opens,
+        _dir: dir,
+    }
+}
+
+impl Fragile {
+    fn turn_on(&self) {
+        self.harness.send(Command::Vault(VaultCommand::Enable {
+            passphrase: NEW_PASSPHRASE.into(),
+            unlock_mode: UnlockMode::PassphraseEveryLaunch,
+            auto_lock: AutoLockDuration::Off,
+        }));
+    }
+
+    fn refused(&self) -> String {
+        self.harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::Failed { message }) => Some(message.clone()),
+            Event::Vault(VaultEvent::RecoveryKeyReady { .. }) => panic!("it was turned on"),
+            _ => None,
+        })
+    }
+
+    fn is_on(&self) {
+        self.harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::RecoveryKeyReady { .. }) => Some(()),
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+
+    /// An account can only be made where it can be saved.
+    fn makes_an_account(&self) {
+        self.harness.send(Command::Auth(AuthCommand::CreateAccount {
+            email: "somebody@example.com".into(),
+            password: "account login passphrase".into(),
+            full_name: "Somebody".into(),
+        }));
+        self.harness.wait_for(|e| match e {
+            Event::Auth(AuthEvent::SignedIn { .. }) => Some(()),
+            Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+}
+
+#[test]
+fn encryption_waits_for_memory_that_is_in_use_and_leaves_it_there() {
+    let mut sovra = fragile();
+    sovra.turn_on();
+    let said = sovra.refused();
+    assert!(said.contains("Try again"), "{said}");
+    assert!(!sovra.manager.exists(), "the new key opens nothing");
+    sovra.makes_an_account();
+
+    sovra.reading = None;
+    sovra.turn_on();
+    sovra.is_on();
+    assert!(sovra.manager.exists());
+}
+
+#[test]
+fn a_new_key_is_kept_and_sovra_locked_when_memory_does_not_open_either_way() {
+    let mut sovra = fragile();
+    sovra.reading = None;
+    sovra.makes_an_account();
+    sovra.opens.store(false, Ordering::SeqCst);
+    sovra.turn_on();
+    sovra
+        .harness
+        .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+    let said = sovra.refused();
+    assert!(said.contains("the disk is broken"), "{said}");
+    // It may be all that opens what was saved.
+    assert!(sovra.manager.exists());
+
+    // Unlocking tries again, without a restart.
+    sovra.opens.store(true, Ordering::SeqCst);
+    sovra
+        .harness
+        .send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+            passphrase: NEW_PASSPHRASE.into(),
+        }));
+    sovra
+        .harness
+        .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Unlocked)).then_some(()));
+    sovra.harness.wait_for(|e| {
+        matches!(
+            e,
+            Event::Auth(AuthEvent::Loaded {
+                session: Some(_),
+                ..
+            })
+        )
+        .then_some(())
+    });
 }

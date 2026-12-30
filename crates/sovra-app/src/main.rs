@@ -5,6 +5,7 @@
 
 mod client_env;
 mod logging;
+mod memory;
 mod updater;
 
 #[cfg(test)]
@@ -15,8 +16,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use sovra_core::{AgentConfig, MemoryStore};
-use sovra_store_surreal::{StoreConfig, SurrealStore};
+use sovra_core::AgentConfig;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -282,21 +282,9 @@ fn main() -> anyhow::Result<ExitCode> {
                 as Arc<dyn sovra_providers::CredentialStore>
         });
     let vault_manager = sovra_providers::vault::VaultManager::new(data_dir.clone(), vault_keychain);
-    let encrypted_memory_slot: Arc<std::sync::Mutex<Option<SurrealStore>>> =
-        Arc::new(std::sync::Mutex::new(None));
-    let memory_dir = data_dir.as_path().join("memory");
     // One opening of the database serves both memory and workflow runs: a
-    // folder has one owner at a time. The runs' store is handed over from
-    // inside the memory factory, once the database is open.
-    let (give_runs_store, take_runs_store) = sovra_runtime::workflow_store_handoff();
-    let plain_memory_dir = memory_dir.clone();
-    let memory: sovra_runtime::MemoryFactory = Box::new(move || {
-        Box::pin(async move {
-            let store = SurrealStore::open(StoreConfig::on_disk(plain_memory_dir)).await?;
-            give_runs_store.give(Arc::new(store.clone()));
-            Ok(Arc::new(store) as Arc<dyn MemoryStore>)
-        })
-    });
+    // folder has one owner at a time.
+    let database = memory::in_folder(data_dir.as_path().join("memory"), &vault_cipher);
     // What carries out a workflow's file actions, on this computer's own
     // disks. Its records make a repeated call count once, so their folder is
     // the same on every start. Everything Sovra keeps is under the data
@@ -329,63 +317,6 @@ fn main() -> anyhow::Result<ExitCode> {
     );
     let groups = open_group_wiring(&data_dir.as_path().join("groups"), &vault_cipher);
     let vault_config = {
-        let open_dir = memory_dir.clone();
-        let open_cipher = vault_cipher.clone();
-        let open_slot = Arc::clone(&encrypted_memory_slot);
-        let open_encrypted_memory: sovra_runtime::VaultMemoryOp = Arc::new(move || {
-            let dir = open_dir.clone();
-            let cipher = open_cipher.clone();
-            let slot = Arc::clone(&open_slot);
-            Box::pin(async move {
-                let store = SurrealStore::open(StoreConfig::encrypted_on_disk(dir, cipher)).await?;
-                if let Ok(mut guard) = slot.lock() {
-                    *guard = Some(store.clone());
-                }
-                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
-            })
-        });
-        let enc_dir = memory_dir.clone();
-        let enc_cipher = vault_cipher.clone();
-        let enc_slot = Arc::clone(&encrypted_memory_slot);
-        let migrate_memory_to_encrypted: sovra_runtime::VaultMemoryOp = Arc::new(move || {
-            let dir = enc_dir.clone();
-            let cipher = enc_cipher.clone();
-            let slot = Arc::clone(&enc_slot);
-            Box::pin(async move {
-                let store = SurrealStore::migrate_plaintext_to_encrypted(&dir, &cipher).await?;
-                if let Ok(mut guard) = slot.lock() {
-                    *guard = Some(store.clone());
-                }
-                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
-            })
-        });
-        let dec_dir = memory_dir;
-        let dec_cipher = vault_cipher.clone();
-        let dec_slot = Arc::clone(&encrypted_memory_slot);
-        let migrate_memory_to_plaintext: sovra_runtime::VaultMemoryOp = Arc::new(move || {
-            let dir = dec_dir.clone();
-            let cipher = dec_cipher.clone();
-            let slot = Arc::clone(&dec_slot);
-            Box::pin(async move {
-                let store = SurrealStore::migrate_encrypted_to_plaintext(&dir, &cipher).await?;
-                if let Ok(mut guard) = slot.lock() {
-                    *guard = None;
-                }
-                Ok(Arc::new(store) as Arc<dyn MemoryStore>)
-            })
-        });
-        let flush_slot = Arc::clone(&encrypted_memory_slot);
-        let flush_encrypted_memory: sovra_runtime::VaultFlushOp = Arc::new(move |_store| {
-            let slot = Arc::clone(&flush_slot);
-            Box::pin(async move {
-                // Take the handle so locking/shutdown drops the in-memory DB right after flushing.
-                let active = slot.lock().ok().and_then(|mut guard| guard.take());
-                if let Some(store) = active {
-                    store.flush_encrypted().await?;
-                }
-                Ok(())
-            })
-        });
         let migrate_models = model_repository.clone();
         let migrate_files = Arc::clone(&file_store);
         let migrate_snapshots = Arc::clone(&project_files);
@@ -411,10 +342,11 @@ fn main() -> anyhow::Result<ExitCode> {
             data_dir: data_dir.clone(),
             manager: vault_manager,
             cipher: vault_cipher.clone(),
-            open_encrypted_memory,
-            migrate_memory_to_encrypted,
-            migrate_memory_to_plaintext,
-            flush_encrypted_memory,
+            open_encrypted_memory: database.open_encrypted,
+            migrate_memory_to_encrypted: database.to_encrypted,
+            reopen_plaintext_memory: database.reopen_plaintext,
+            migrate_memory_to_plaintext: database.to_plaintext,
+            flush_encrypted_memory: database.flush_encrypted,
             migrate_adapters,
         }
     };
@@ -522,7 +454,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 outlets: Some(model_outlets),
                 tuner: Some(Arc::new(sovra_tune::CandleTuneEngine::new())),
             }),
-            memory: Some(memory),
+            memory: Some(database.open_plain),
             memory_extraction_slots: read_memory_extraction_slots(),
             search_helper: built_in_search_helper(),
             models: Some(models),
@@ -602,7 +534,7 @@ fn main() -> anyhow::Result<ExitCode> {
                 startup_delay: std::time::Duration::from_secs(20),
             }),
             workflows: Some(sovra_runtime::WorkflowServices::new(
-                take_runs_store,
+                database.runs,
                 sovra_runtime::WorkflowActions::BuiltIn {
                     files: workflow_files,
                 },

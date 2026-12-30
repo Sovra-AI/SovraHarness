@@ -103,12 +103,14 @@ profile in the sidebar). See
   sidebar lock button, `/lock`, or optional idle auto-lock at 15 min / 30 min /
   1 hour) flushes encrypted memory, unmounts the in-memory store, wipes the
   DEK, clears visible UI workspace state, pauses paired-phone remote control
-  (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+  (`"Sovra is locked on this computer."`), makes
+  [workflow runs](#workflows) wait, and shows the Unlock screen.
   Startup does not load workspace data or allow paired-phone remote control
   while locked or signed out.
 - **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
   via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
-  leaving zero plaintext SurrealKV files on disk while encrypted),
+  leaving zero plaintext SurrealKV files on disk while encrypted; workflows and
+  their runs are in it),
   `attachments/`, `code/snapshots/`, `code/` (`sessions.json`, conversation
   files and `unfinished/`), `schedules.json`, `notifications/`,
   `models/connections.json`, `connected-services/services.json`,
@@ -125,7 +127,10 @@ profile in the sidebar). See
   `screen-packages/`), external-process data (`chrome-profile`,
   `local-databases/mysql`, `local-databases/sqlite`, `whatsapp/session.sqlite`,
   `file-index/`), training runs and project recordings, ephemeral IPC files
-  (`running/`, `development-control/`, `bug-reports/`), application logs
+  (`running/`, `development-control/`, `bug-reports/`), the records of
+  workflows' file steps (`workflow-records/`: names of files and folders, and a
+  mark of their content), what each linked service offers
+  (`connected-services/services-offered.json`), application logs
   (`logs/`, directory tightened to `0700` on Unix; no universal
   secret-redaction filter), external project folders (`~/Sovra Projects`), and
   data sent to cloud AI models, connected services or Groups.
@@ -519,8 +524,17 @@ computer then.
 **A workflow with a set time starts by itself while it is switched on**, as long as Sovra is
 open and whether or not you are there. What starts is the version you last said yes to, at
 most once for each time, and never for a time before you switched it on. If times were missed
-while Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
-It does not start while everything is stopped, nor after you switched it off.
+while Sovra was closed or locked, or the computer was asleep, it starts once when Sovra is
+back. It does not start while everything is stopped, nor after you switched it off.
+
+**While Sovra is locked, workflow runs wait.** None starts, goes on, comes due or is answered. A
+step that is going gets about two seconds to finish and is then cut off. After you unlock Sovra
+each run goes on from what it had written down. A step that was cut off is looked into first,
+and Sovra asks you when it cannot tell whether it was done. Locking never waits longer than
+about ten seconds for a workflow. Signing out without locking does not stop workflows.
+
+**A step is carried out only after the entry that announces it is on the disk**, with local
+encryption on too.
 
 **A test run changes nothing.** You never have to do one. It shows what each step would do and
 asks its questions, and an answer to one lets nothing through in a real run. It does really

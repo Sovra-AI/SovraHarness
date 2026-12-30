@@ -16,6 +16,8 @@
 
 #![allow(clippy::unwrap_used, reason = "integration fixtures fail loudly")]
 
+mod locked;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

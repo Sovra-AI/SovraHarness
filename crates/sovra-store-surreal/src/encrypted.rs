@@ -6,12 +6,22 @@
 //! relations and transactions) works identically while zero plaintext database
 //! bytes ever touch disk. Mutations flush an atomic `SVE1`-encrypted `SurrealQL`
 //! snapshot to `<dir>/memory.sve1` and zeroize exported plaintext bytes in memory.
+//!
+//! **A change that returned is on the disk.** Every snapshot holds the whole
+//! database, so changes that arrive while one is being written share the next
+//! one instead of each writing it again.
+//!
+//! **What is in memory only is never taken for saved.** A workflow run reads its
+//! journal back to know what it has done. When a snapshot failed, the entry it
+//! was for is still in the database in memory, and a crash would lose it. So
+//! those reads write a snapshot first, or fail
+//! ([`SurrealStore::nothing_unkept`]).
 
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicI64;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use futures::StreamExt as _;
 use sovra_core::{MemoryError, MemoryStore as _, SharedVaultCipher, VaultError};
@@ -30,6 +40,24 @@ pub(crate) struct EncryptedPersistence {
     pub(crate) dir: PathBuf,
     pub(crate) vault: SharedVaultCipher,
     pub(crate) flush_lock: futures::lock::Mutex<()>,
+    /// Goes up with every change in the database in memory, once the change is
+    /// there.
+    changes: AtomicU64,
+    /// How far up the last snapshot that was written is known to reach.
+    kept: AtomicU64,
+}
+
+/// Counts a change of a workflow run when it goes away: also when the change
+/// failed, or when whoever asked for it went away in the middle of it. It may
+/// be in the database in memory all the same, and nobody may take it for kept.
+struct CountsAsChange<'a>(Option<&'a AtomicU64>);
+
+impl Drop for CountsAsChange<'_> {
+    fn drop(&mut self) {
+        if let Some(changes) = self.0 {
+            changes.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl std::fmt::Debug for EncryptedPersistence {
@@ -47,6 +75,8 @@ impl EncryptedPersistence {
             dir,
             vault,
             flush_lock: futures::lock::Mutex::new(()),
+            changes: AtomicU64::new(0),
+            kept: AtomicU64::new(0),
         }
     }
 
@@ -247,22 +277,85 @@ impl SurrealStore {
         let Some(enc) = &self.encrypted else {
             return Ok(());
         };
-        let _guard = enc.flush_lock.lock().await;
+        let _one_at_a_time = enc.flush_lock.lock().await;
+        self.write_snapshot(enc).await
+    }
+
+    /// Writes the whole database down. The caller holds `flush_lock`.
+    async fn write_snapshot(&self, enc: &EncryptedPersistence) -> Result<(), MemoryError> {
         enc.ensure_unlocked()?;
+        // Read before the export: what is counted by now is in it.
+        let changes = enc.changes.load(Ordering::SeqCst);
         let exported = export_surrealql(&self.db).await?;
         let ciphertext = enc
             .vault
             .encrypt_for(VAULT_DOMAIN, VAULT_AAD, &exported)
             .map_err(vault_error)?;
         drop(exported);
-        write_encrypted_snapshot(&enc.dir, &ciphertext)
+        write_encrypted_snapshot(&enc.dir, &ciphertext)?;
+        enc.kept.store(changes, Ordering::SeqCst);
+        Ok(())
     }
 
+    /// Returns once the change its caller just made is on the disk. Changes that
+    /// arrive while a snapshot is being written wait for it to end, and the
+    /// next one has them all.
     pub(crate) async fn maybe_flush_encrypted(&self) -> Result<(), MemoryError> {
-        if self.encrypted.is_some() {
-            self.flush_encrypted().await?;
+        let Some(enc) = &self.encrypted else {
+            return Ok(());
+        };
+        let mine = enc.changes.fetch_add(1, Ordering::SeqCst) + 1;
+        self.keep_up_to(enc, mine).await
+    }
+
+    async fn keep_up_to(&self, enc: &EncryptedPersistence, change: u64) -> Result<(), MemoryError> {
+        let _one_at_a_time = enc.flush_lock.lock().await;
+        if enc.kept.load(Ordering::SeqCst) >= change {
+            return Ok(());
         }
-        Ok(())
+        self.write_snapshot(enc).await
+    }
+
+    /// Carries out a change of a workflow run, and returns once it is on the
+    /// disk. `change` gives an inner error when it was refused and changed
+    /// nothing.
+    ///
+    /// An outer error says that the change is not known to be kept, whichever
+    /// half failed.
+    pub(crate) async fn change_and_keep<T, R, E>(
+        &self,
+        change: impl Future<Output = Result<Result<T, R>, E>>,
+        failed: impl Fn(&MemoryError) -> E,
+    ) -> Result<Result<T, R>, E> {
+        let Some(enc) = &self.encrypted else {
+            return change.await;
+        };
+        enc.ensure_unlocked().map_err(|error| failed(&error))?;
+        let mut counts = CountsAsChange(Some(&enc.changes));
+        let done = change.await?;
+        if done.is_err() {
+            counts.0 = None;
+            return Ok(done);
+        }
+        drop(counts);
+        let changes = enc.changes.load(Ordering::SeqCst);
+        self.keep_up_to(enc, changes)
+            .await
+            .map_err(|error| failed(&error))?;
+        Ok(done)
+    }
+
+    /// Returns once nothing a caller just read about a workflow run is in memory
+    /// alone. Called after the read: what it saw was counted before that.
+    pub(crate) async fn nothing_unkept(&self) -> Result<(), MemoryError> {
+        let Some(enc) = &self.encrypted else {
+            return Ok(());
+        };
+        let changes = enc.changes.load(Ordering::SeqCst);
+        if enc.kept.load(Ordering::SeqCst) >= changes {
+            return Ok(());
+        }
+        self.keep_up_to(enc, changes).await
     }
 
     pub(crate) fn ensure_unlocked(&self) -> Result<(), MemoryError> {
@@ -270,6 +363,33 @@ impl SurrealStore {
             enc.ensure_unlocked()?;
         }
         Ok(())
+    }
+
+    /// Opens the encrypted store in `dir`, and first finishes what a Sovra that
+    /// stopped while it was turning encryption on or off left there.
+    ///
+    /// The snapshot is written whole or not at all, and the plain files are
+    /// removed only after it. So where there is a snapshot it has everything, and
+    /// plain files beside it are only a readable copy: they are removed. Where
+    /// there is none, the plain files are still all there is, and are encrypted
+    /// now. Without this, what they hold would be taken for nothing.
+    pub async fn open_encrypted(
+        dir: &Path,
+        vault: &SharedVaultCipher,
+    ) -> Result<Self, MemoryError> {
+        let config = StoreConfig::encrypted_on_disk(dir, vault.clone());
+        if !vault.is_unlocked() || !has_plaintext_entries(dir)? {
+            return Self::open(config).await;
+        }
+        if read_encrypted_snapshot(dir)?.is_none() {
+            tracing::warn!("encrypting saved memory that an earlier start left unencrypted");
+            return Self::migrate_plaintext_to_encrypted(dir, vault).await;
+        }
+        let store = Self::open(config).await?;
+        store.health().await?;
+        tracing::warn!("removing an unencrypted copy of memory that an earlier start left");
+        remove_non_snapshot_entries(dir)?;
+        Ok(store)
     }
 
     /// Migrates an existing plaintext `SurrealKV` store in `dir` to an encrypted
@@ -285,10 +405,9 @@ impl SurrealStore {
         let defaults = StoreConfig::encrypted_on_disk(dir, vault.clone());
         let has_plaintext = has_plaintext_entries(dir)?;
         let (embedding_model, embedding_dimension) = if has_plaintext {
-            let plain_db =
-                surrealdb::engine::any::connect(format!("surrealkv://{}", dir.display()))
-                    .await
-                    .map_err(|e| unavailable(&e))?;
+            let plain_db = surrealdb::engine::any::connect(StoreConfig::on_disk(dir).address())
+                .await
+                .map_err(|e| unavailable(&e))?;
             plain_db
                 .use_ns(&defaults.namespace)
                 .use_db(&defaults.database)
@@ -337,6 +456,30 @@ impl SurrealStore {
         Ok(store)
     }
 
+    /// Opens the store in `dir` unencrypted again, after encrypting it failed
+    /// somewhere on the way. The key it was being encrypted with is still in
+    /// `vault`.
+    ///
+    /// A snapshot that key opens was written whole, and the plain files are
+    /// removed only after it, so some of them may be gone: it is what counts
+    /// then. Without one nothing has been removed yet.
+    pub async fn reopen_plaintext(
+        dir: &Path,
+        vault: &SharedVaultCipher,
+    ) -> Result<Self, MemoryError> {
+        let encrypted_by_it = read_encrypted_snapshot(dir)?.is_some_and(|ciphertext| {
+            vault
+                .decrypt_strict(VAULT_DOMAIN, VAULT_AAD, &ciphertext)
+                .map(Zeroizing::new)
+                .is_ok()
+        });
+        if encrypted_by_it {
+            Self::migrate_encrypted_to_plaintext(dir, vault).await
+        } else {
+            Self::open(StoreConfig::on_disk(dir)).await
+        }
+    }
+
     /// Migrates an encrypted `<dir>/memory.sve1` snapshot back to a plaintext
     /// `SurrealKV` store in `dir`, verifies it opens cleanly, and removes
     /// `<dir>/memory.sve1`.
@@ -359,7 +502,11 @@ impl SurrealStore {
 
         let defaults = StoreConfig::on_disk(dir);
         let result: Result<Self, MemoryError> = async {
-            let db = surrealdb::engine::any::connect(format!("surrealkv://{}", dir.display()))
+            // Opened as any later start opens it: what is written waits for the
+            // disk, and a workflow's journal goes on in this very database.
+            let settings =
+                surrealdb::opt::Config::new().node_membership_refresh_interval(crate::HEARTBEAT);
+            let db = surrealdb::engine::any::connect((defaults.address(), settings))
                 .await
                 .map_err(|e| unavailable(&e))?;
             db.use_ns(&defaults.namespace)
