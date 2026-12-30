@@ -8,7 +8,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ListState, ParentElement as _, Pixels, Rems, SharedString, Stateful,
+    IntoElement, ListState, ParentElement as _, Pixels, Rems, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, canvas, div, fill,
     linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rems, svg,
 };
@@ -227,13 +227,13 @@ pub(crate) fn unseen() -> Hsla {
     gpui_kit::transparent_black()
 }
 
-/// Fades a `list` out under a bar, a title or the message box, instead of cutting its words
-/// off. Put it after the list in a `relative` pane; presses go through it. It is not there
-/// while the list stands at that end, or its first or last line would stay faint. The list
-/// knows where it stands only once it is laid out, so this asks when it is painted.
-pub fn scroll_edge(end: ScrollEnd, list: &ListState, cx: &App) -> impl IntoElement + use<> {
+/// Fades a list or a page out under a bar, a title or the message box, instead of cutting its
+/// words off. Put it after what scrolls in a `relative` pane; presses go through it. It is
+/// not there while the page stands at that end, or its first or last line would stay faint.
+/// A page knows where it stands only once it is laid out, so this asks when it is painted.
+pub fn scroll_edge<S: Scrolls>(end: ScrollEnd, page: &S, cx: &App) -> impl IntoElement + use<S> {
     let t = tokens(cx);
-    let list = list.clone();
+    let page = page.clone();
     let fade = linear_gradient(
         match end {
             ScrollEnd::Top => 180.,
@@ -245,7 +245,7 @@ pub fn scroll_edge(end: ScrollEnd, list: &ListState, cx: &App) -> impl IntoEleme
     let edge = canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            if goes_on(&list, end) {
+            if page.goes_on(end) {
                 window.paint_quad(fill(bounds, fade));
             }
         },
@@ -260,14 +260,34 @@ pub fn scroll_edge(end: ScrollEnd, list: &ListState, cx: &App) -> impl IntoEleme
     }
 }
 
-/// Whether there is more of the `list` past this end of what is in sight.
-pub(crate) fn goes_on(list: &ListState, end: ScrollEnd) -> bool {
-    match end {
-        ScrollEnd::Top => {
-            let top = list.logical_scroll_top();
-            top.item_ix > 0 || top.offset_in_item > px(0.)
+/// What [`scroll_edge`] can fade: a `list`, or a page with a `ScrollHandle`.
+pub trait Scrolls: Clone + 'static {
+    /// Whether there is more of it past this end of what is in sight.
+    fn goes_on(&self, end: ScrollEnd) -> bool;
+}
+
+impl Scrolls for ListState {
+    fn goes_on(&self, end: ScrollEnd) -> bool {
+        match end {
+            ScrollEnd::Top => {
+                let top = self.logical_scroll_top();
+                top.item_ix > 0 || top.offset_in_item > px(0.)
+            }
+            ScrollEnd::Bottom => {
+                !self.is_following_tail() && self.is_scrolled_to_end() != Some(true)
+            }
         }
-        ScrollEnd::Bottom => !list.is_following_tail() && list.is_scrolled_to_end() != Some(true),
+    }
+}
+
+impl Scrolls for ScrollHandle {
+    fn goes_on(&self, end: ScrollEnd) -> bool {
+        // A page at its start may stand at minus nothing, which counts as less than nothing.
+        let hidden = match end {
+            ScrollEnd::Top => -self.offset().y,
+            ScrollEnd::Bottom => self.max_offset().y + self.offset().y,
+        };
+        hidden > px(0.5)
     }
 }
 
@@ -813,6 +833,53 @@ mod tests {
                 assert_eq!(height("beside"), height("free"), "at {percent}%");
             })
             .expect("the window is open");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_page_goes_on_where_there_is_more_of_it(cx: &mut gpui_kit::TestAppContext) {
+        struct Page(ScrollHandle, Pixels);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("page")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.0)
+                            .child(div().h(self.1)),
+                    )
+                    .child(scroll_edge(ScrollEnd::Top, &self.0, cx))
+                    .child(scroll_edge(ScrollEnd::Bottom, &self.0, cx))
+            }
+        }
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        // How long the page is, how far it is scrolled, and at which ends it goes on.
+        for (length, scrolled, top, bottom) in [
+            (300., 0., false, false),
+            (1000., 0., false, true),
+            (1000., 200., true, true),
+            (1000., 5000., true, false),
+        ] {
+            let handle = ScrollHandle::new();
+            let page = handle.clone();
+            let window = cx.open_window(size(px(600.), px(400.)), |window, cx| {
+                let view = cx.new(|_| Page(page, px(length)));
+                Root::new(view, window, cx)
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                handle.set_offset(gpui_kit::point(px(0.), px(-scrolled)));
+                window.refresh();
+                window.render_frame(cx);
+            })
+            .expect("the window is open");
+            let goes_on = [ScrollEnd::Top, ScrollEnd::Bottom].map(|end| handle.goes_on(end));
+            assert_eq!(goes_on, [top, bottom], "{length} long, at {scrolled}");
         }
     }
 

@@ -3150,8 +3150,8 @@ mod tests {
             window.render_frame(cx);
             let list = &shell.read(cx).chat.list;
             assert!(list.item_count() > 0);
-            assert!(!design::goes_on(list, ScrollEnd::Top));
-            assert!(!design::goes_on(list, ScrollEnd::Bottom));
+            assert!(!design::Scrolls::goes_on(list, ScrollEnd::Top));
+            assert!(!design::Scrolls::goes_on(list, ScrollEnd::Bottom));
         })
         .unwrap();
     }
@@ -3249,8 +3249,8 @@ mod tests {
             assert!(!list.is_following_tail());
             assert!(window.find("chat-jump-latest").visible());
             // In the middle it goes on at both ends, and fades out there.
-            assert!(design::goes_on(list, ScrollEnd::Top));
-            assert!(design::goes_on(list, ScrollEnd::Bottom));
+            assert!(design::Scrolls::goes_on(list, ScrollEnd::Top));
+            assert!(design::Scrolls::goes_on(list, ScrollEnd::Bottom));
         })
         .unwrap();
         let position = shell.read_with(cx, |shell, _| shell.chat.list.logical_scroll_top());

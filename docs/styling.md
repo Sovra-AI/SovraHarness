@@ -195,9 +195,9 @@ claims that a design system prescribes this exact palette or layout.
   `Subtle`), and never on other glass. Apple's
   [Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
   page is the model.
-- **Edges of a scrolling page:** `design::scroll_edge` fades the words of a list out under
-  a bar or the message box instead of cutting them off. It is not drawn at an end the list
-  stands at, or its first or last line would stay faint.
+- **Edges of a scrolling page:** `design::scroll_edge` fades the words of a list, or of a
+  page with a `ScrollHandle`, out under a bar or the message box instead of cutting them off.
+  It is not drawn at an end the page stands at, or its first or last line would stay faint.
 - **Rows of a menu:** `design::menu_row` starts at the start of the line. The toolkit
   centres what a button holds, also in a wide one, so a row with more in it than a picture
   and a name puts that in `design::row_line`.
