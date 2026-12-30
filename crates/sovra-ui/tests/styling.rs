@@ -48,6 +48,8 @@ mod history_skill_pill;
 mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
+#[path = "styling/look.rs"]
+mod look;
 #[path = "styling/media_cards.rs"]
 mod media_cards;
 #[path = "styling/memory_citations.rs"]

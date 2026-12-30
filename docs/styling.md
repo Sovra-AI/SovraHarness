@@ -176,12 +176,23 @@ claims that a design system prescribes this exact palette or layout.
 
 ### Component intent
 
+- **Surfaces:** a tone tells a surface apart, never an outline. `Surface::Matte`,
+  `Subtle`, `Glass` and `Elevated` keep a one-pixel transparent border in the layout, so
+  a page can colour it to say "selected" or "wrong" without anything moving. Floating
+  material adds a shadow. Fields that hold text keep their visible boundary at 3:1.
+- **Buttons:** `design::button` is a pill in a veil of the text colour. It has no
+  outline and shows on the page, on a card and in a panel alike, so do not add
+  `.outline()`. `primary_button` is for the one thing to press.
+- **Shapes:** buttons are pills (18px, half a control), cards 20px, big panels and the
+  speech bubble 28px. A speech bubble has one small corner, at whoever speaks.
+- **`speech`:** `t.speech` and `t.speech_foreground` stand behind what Sovra itself says
+  in an empty chat, and nothing else, so that colour always means Sovra is talking.
 - **Shell:** quiet chrome, a compact status line and a 256px sidebar. Navigation
   rows have consistent icon/text alignment and comfortable targets. At narrow
   widths, the existing icon rail preserves content space.
 - **Conversation:** reading comes first. Neutral user bubbles replace repeated
-  gradients; the brand remains in the avatar. The composer is an 18px rounded
-  surface with a clear focus treatment, send/stop controls and keyboard hint.
+  gradients; the brand remains in the avatar. The composer is a 26px rounded
+  surface told apart by its tone. Its violet line shows only while it has the keyboard.
 - **Chat composer:** a compact **+** menu holds attachments, helpers and thinking
   choices. The microphone stays visible as an icon; Voice controls appear in a
   bounded native popover. Popovers scroll at small sizes and restore focus when

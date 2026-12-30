@@ -109,6 +109,7 @@ pub struct RadiusTokens {
     pub button: Pixels,
     pub input: Pixels,
     pub card: Pixels,
+    /// Big panels and the bubble Sovra speaks in.
     pub panel: Pixels,
     pub pill: Pixels,
 }
@@ -138,6 +139,9 @@ pub struct LayoutTokens {
     pub team_dock_max_height: Rems,
     /// Voice setup and playback yield to the draft; extra controls scroll.
     pub composer_menu_width: Rems,
+    /// The least the bubble Sovra speaks in has beside the bird; below it the bird
+    /// stands under the bubble.
+    pub speech_width: Rems,
     /// The bell's list: wide enough for a sentence, narrow like other apps' panels.
     pub notification_panel_width: Rems,
     pub notification_panel_max_height: Rems,
@@ -216,6 +220,9 @@ pub struct MotionTokens {
     pub material: Duration,
     /// One round of the typing demonstration for discovering skills in a new chat.
     pub help_hint: Duration,
+    /// The bird's one hop when it says something else, and how high.
+    pub hop: Duration,
+    pub hop_height: Pixels,
     pub enter_distance: Pixels,
 }
 
@@ -380,6 +387,10 @@ pub struct SovraTokens {
     pub assistant_background: Hsla,
     pub user_bubble_background: Hsla,
     pub hero_banner_background: Hsla,
+    /// Behind what Sovra itself says in an empty chat. Nothing else uses it, so the
+    /// colour always means "Sovra is talking to you".
+    pub speech: Hsla,
+    pub speech_foreground: Hsla,
     pub nav_active_background: Hsla,
     pub status_pill_background: Hsla,
     pub code_background: Hsla,
@@ -533,11 +544,13 @@ fn build_tokens(cx: &App) -> SovraTokens {
             section: rem(48.),
         },
         radius: RadiusTokens {
-            small: radius(6.),
-            button: radius(10.),
-            input: radius(10.),
-            card: radius(14.),
-            panel: radius(18.),
+            small: radius(8.),
+            // Half a control's height: a pill at its usual size, and still softly
+            // rounded when its words wrap onto a second line.
+            button: radius(18.),
+            input: radius(14.),
+            card: radius(20.),
+            panel: radius(28.),
             pill: radius(999.),
         },
         layout: LayoutTokens {
@@ -552,6 +565,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             kanban_lane_width: rem(144.),
             team_dock_max_height: rem(132.),
             composer_menu_width: rem(240.),
+            speech_width: rem(320.),
             notification_panel_width: rem(360.),
             notification_panel_max_height: rem(460.),
             popover_reserve: rem(72.),
@@ -608,6 +622,8 @@ fn build_tokens(cx: &App) -> SovraTokens {
             control: duration(180),
             material: duration(220),
             help_hint: duration(4000),
+            hop: duration(420),
+            hop_height: px(if cx.reduce_motion() { 0. } else { 6. }),
             enter_distance: px(if cx.reduce_motion() { 0. } else { 8. }),
         },
         chat: ChatTokens {
@@ -621,8 +637,8 @@ fn build_tokens(cx: &App) -> SovraTokens {
             // keeps long conversations from becoming a wall of brand colour.
             user_bubble: colour(p.hover).into(),
             user_bubble_foreground: colour(p.text),
-            user_bubble_radius: radius(14.),
-            user_bubble_tail_radius: radius(14.),
+            user_bubble_radius: radius(20.),
+            user_bubble_tail_radius: radius(6.),
             user_bubble_shadow: shadow(0., 0., 0., 0.),
             avatar_ring: colour(VIOLET_LIGHT).alpha(0.55),
             thinking_pill: if dark {
@@ -634,11 +650,8 @@ fn build_tokens(cx: &App) -> SovraTokens {
             thinking_max_height: rem(240.),
             terminal_output_max_height: rem(320.),
             composer_background: colour(p.surface),
-            composer_border: colour(if dark { WHITE } else { 0x4c_1d_95 }).alpha(if dark {
-                0.1
-            } else {
-                0.14
-            }),
+            // The box is told apart by its tone. The line shows only with the focus.
+            composer_border: colour(p.surface),
             composer_focus_border: colour(VIOLET).alpha(0.6),
             composer_focus_glow: BoxShadow {
                 color: colour(VIOLET).alpha(0.2),
@@ -647,7 +660,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
                 spread_radius: px(0.),
                 inset: false,
             },
-            composer_radius: radius(18.),
+            composer_radius: radius(26.),
             send_size: rem(36.),
             input_wave_height: rem(24.),
             input_wave_bar_width: rem(3.),
@@ -659,7 +672,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             stop_background: colour(0xdc_26_26),
             code_radius: radius(6.),
             action_idle_opacity: 1.0,
-            welcome_width: rem(680.),
+            welcome_width: rem(720.),
             chip_border: p.border,
             chip_height: rem(36.),
         },
@@ -734,19 +747,12 @@ fn build_tokens(cx: &App) -> SovraTokens {
         canvas,
         // Precompose glass on the canvas: stable contrast, no backdrop sampling
         // or platform-specific vibrancy, including remote/low-power desktops.
-        chrome: if dark {
-            colour(0x16_17_1c)
-        } else {
-            colour(0xf5_f5_f9)
-        },
+        chrome: colour(p.side),
         glass: colour(p.surface),
-        subtle: if dark {
-            layer(0.025)
-        } else {
-            colour(0xf5_f5_f9)
-        },
+        // Halfway to `matte`: it has no outline, so its tone has to be seen.
+        subtle: colour(if dark { 0x19_16_21 } else { 0xf6_f3_fc }),
         matte: colour(p.surface),
-        elevated: if dark { colour(p.hover) } else { layer(0.94) },
+        elevated: colour(if dark { p.hover } else { WHITE }),
         material_border: colour(if dark { WHITE } else { 0x4c_1d_95 }).alpha(if dark {
             0.14
         } else {
@@ -772,18 +778,20 @@ fn build_tokens(cx: &App) -> SovraTokens {
         } else {
             colour(0xef_e8_ff)
         },
-        nav_active_background: if dark {
-            canvas.blend(colour(VIOLET_LIGHT).alpha(0.16))
-        } else {
-            colour(0xed_e9_f9)
-        },
+        nav_active_background: colour(p.hover),
+        speech: colour(p.speech),
+        speech_foreground: colour(p.speech_text),
         status_pill_background: if dark {
             canvas.blend(colour(0x22_c5_5e).alpha(0.18))
         } else {
             colour(0xdc_fc_e7)
         },
         // Code and diffs sit on a surface barely lifted from the canvas, as editors do.
-        code_background: if dark { layer(0.035) } else { colour(p.hover) },
+        code_background: if dark {
+            layer(0.035)
+        } else {
+            colour(p.surface)
+        },
         terminal: if dark {
             [
                 0x9a_9c_ac, 0xf8_71_71, 0x4a_de_80, 0xfb_bf_24, 0x7a_a2_f7, 0xc0_84_fc, 0x22_d3_ee,
