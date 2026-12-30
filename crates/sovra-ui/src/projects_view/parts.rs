@@ -190,9 +190,12 @@ pub(super) fn part(
         )
 }
 
-/// "See all 6", said in full as "See all 6 chats".
+/// "See all 6", said in full as "See all 6 chats". One is not counted.
 pub(super) fn see_all(id: &'static str, count: Option<usize>, what: &str, cx: &App) -> Button {
-    let shown = count.map_or_else(|| "See all".to_owned(), |count| format!("See all {count}"));
+    let shown = match count {
+        Some(count) if count > 1 => format!("See all {count}"),
+        _ => "See all".to_owned(),
+    };
     design::text_button(id, shown.clone(), cx).accessibility_label(format!("{shown} {what}"))
 }
 

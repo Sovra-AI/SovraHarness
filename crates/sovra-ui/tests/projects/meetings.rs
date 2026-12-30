@@ -330,3 +330,23 @@ fn meeting_editor_reflows_in_both_themes_and_at_double_size(cx: &mut TestAppCont
         .unwrap();
     }
 }
+
+#[gpui_kit::test]
+fn a_meeting_with_unsaved_changes_is_listed_once(cx: &mut TestAppContext) {
+    let (page, mut book) = begin(cx);
+    type_here(&page, cx, "The quote is approved");
+    let first = save(&page, cx);
+    saved(&page, cx, &mut book, first, 0);
+    page.click(cx, "project-overview");
+    assert!(page.shows(cx, ("project-meeting", 0usize)));
+    page.click(cx, ("project-meeting", 0usize));
+    page.type_text(cx, "meeting-notes", " and paid");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "project-meeting-draft"));
+    assert!(
+        !page.shows(cx, ("project-meeting", 0usize)),
+        "the saved line stands aside for it"
+    );
+    page.click(cx, "project-meeting-draft");
+    assert!(page.shows(cx, "meeting-editor"));
+}

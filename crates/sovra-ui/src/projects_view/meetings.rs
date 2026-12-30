@@ -54,6 +54,13 @@ impl MeetingsState {
             title.to_owned()
         })
     }
+
+    /// Whether this meeting is the one being written: it already has its line.
+    pub(super) fn drafting(&self, project: &str, meeting: &str) -> bool {
+        self.drafts
+            .get(project)
+            .is_some_and(|editor| editor.id == meeting)
+    }
 }
 
 struct Editor {

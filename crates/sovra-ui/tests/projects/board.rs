@@ -458,7 +458,11 @@ fn reading_a_task_leaves_nothing_unfinished_and_a_changed_one_is_kept(cx: &mut T
     page.type_text(cx, "board-title", " today");
     press(&page, cx, "escape");
     assert!(page.shows(cx, "project-task-draft"));
-    page.click(cx, ("project-task", 2u64));
+    assert!(
+        !page.shows(cx, ("project-task", 2u64)),
+        "a task is listed once"
+    );
+    page.click(cx, "project-task-draft");
     assert!(!page.shows(cx, "projects-notice"), "it is the same task");
     assert_eq!(title(cx).as_deref(), Some("Order taps today"));
     press(&page, cx, "escape");

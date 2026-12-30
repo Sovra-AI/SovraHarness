@@ -402,6 +402,7 @@ impl ProjectsView {
             .filter(|card| !card.archived)
             // What was ticked here stays, so that it can be taken back.
             .filter(|card| card.column != BoardColumn::Done || self.board.ticked(card.id))
+            .filter(|card| !self.board.drafting(&project.id, card.id))
             .collect();
         // What is due first, then what has no date, in the order it was written.
         tasks.sort_by_key(|card| (card.reminder.is_none(), card.reminder, card.id));
@@ -566,7 +567,11 @@ impl ProjectsView {
                 cx,
             )
         });
-        let mut meetings: Vec<_> = project.meetings.iter().collect();
+        let mut meetings: Vec<_> = project
+            .meetings
+            .iter()
+            .filter(|meeting| !self.meetings.drafting(&project.id, &meeting.id))
+            .collect();
         meetings.sort_by_key(|meeting| std::cmp::Reverse(meeting.updated_at));
         let rows: Vec<_> = meetings
             .into_iter()

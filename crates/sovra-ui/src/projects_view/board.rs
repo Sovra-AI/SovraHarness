@@ -104,6 +104,14 @@ impl BoardState {
         })
     }
 
+    /// Whether this card is the one being written: it already has its line.
+    pub(super) fn drafting(&self, project: &str, card: u64) -> bool {
+        self.drafts
+            .get(project)
+            .and_then(|draft| draft.original.as_ref())
+            .is_some_and(|original| original.id == card)
+    }
+
     pub(super) fn ticked(&self, card: u64) -> bool {
         self.ticked.contains_key(&card)
     }
