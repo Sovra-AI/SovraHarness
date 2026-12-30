@@ -533,13 +533,14 @@ fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEleme
     let current = listed
         .iter()
         .find(|m| Some(&m.key) == models.state.preferences.active.as_ref());
-    let label =
-        readout::chat_model_chip_label(current.map_or(readout::NO_CHAT_MODEL, |m| &m.choice_label));
+    let name = current.map_or(readout::NO_CHAT_MODEL, |m| m.choice_label.as_str());
     let t = design::tokens(cx);
-    design::button("chat-model-chip", label.clone(), cx)
+    // The phones find the button by its spoken label. A person only needs the name.
+    design::button("chat-model-chip", name.to_owned(), cx)
         .ghost()
+        .dropdown_caret(true)
         .flex_shrink_0()
-        .accessibility_label(label)
+        .accessibility_label(readout::chat_model_chip_label(name))
         .disabled(models.pending_activation.is_some())
         .when(shell.short_window, |chip| {
             chip.h(t.layout.compact_control_height)
