@@ -495,16 +495,32 @@ async fn once_it_is_locked_nothing_of_a_run_is_read_or_written() {
     }
 }
 
+/// Only copies: this crate is not optimised in a test build, and a cipher
+/// written here would be what is measured.
+struct Copies;
+
+impl VaultCipher for Copies {
+    fn encrypt(&self, _: &str, _: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, VaultError> {
+        Ok([SVE1_MAGIC.as_slice(), plaintext].concat())
+    }
+
+    fn decrypt(&self, _: &str, _: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, VaultError> {
+        ciphertext
+            .strip_prefix(SVE1_MAGIC.as_slice())
+            .map(<[u8]>::to_vec)
+            .ok_or(VaultError::InvalidCiphertext)
+    }
+}
+
 /// What one entry of a run costs while encryption is on, by how much Sovra has
-/// saved. Each entry writes the whole encrypted file. Run it by name, in a
-/// release build, with `TMPDIR` on a real disk.
+/// saved. Each entry writes the whole encrypted file. Run it by name, with
+/// `TMPDIR` on a real disk.
 #[tokio::test]
 #[ignore = "a measurement, to be run by name"]
 async fn what_an_entry_costs_with_encryption_on() {
-    const STEP: usize = 200;
     let folder = Folder::new("encrypted-cost");
     let directory: PathBuf = folder.store();
-    let (_, vault) = vault();
+    let vault = SharedVaultCipher::unlocked(Arc::new(Copies));
     let definition = asked_first("notify.show");
     // About 1 KB each.
     let text = "What somebody told Sovra once, in a sentence or two. ".repeat(18);
@@ -513,20 +529,18 @@ async fn what_an_entry_costs_with_encryption_on() {
         // Filled as a plain store, which is far faster.
         let plain = open(&directory).await;
         while facts < goal {
-            join_all((facts..facts + STEP).map(|n| {
-                plain.save_fact(NewFact {
-                    content: format!("{n}: {text}"),
-                    entities: vec![format!("Somebody {}", n % 97)],
+            plain
+                .save_fact(NewFact {
+                    content: format!("{facts}: {text}"),
+                    entities: vec![format!("Somebody {}", facts % 97)],
                     source: None,
-                    embedding: Some(vector(n)),
+                    embedding: Some(vector(facts)),
                     valid_at: None,
                     replaces: None,
                 })
-            }))
-            .await
-            .into_iter()
-            .for_each(|saved| drop(saved.expect("a fact is saved")));
-            facts += STEP;
+                .await
+                .expect("a fact is saved");
+            facts += 1;
         }
         let name = format!("run-{goal}");
         begin(
@@ -539,11 +553,11 @@ async fn what_an_entry_costs_with_encryption_on() {
         )
         .await;
         let run = RunId::from(name.as_str());
-        let plainly = time_of(&plain, &run).await;
+        let plainly = time_of(&plain, &run, 10).await;
         drop(plain);
 
         let store = encrypted_from_plain(&directory, &vault).await;
-        let encrypted = time_of(&store, &run).await;
+        let encrypted = time_of(&store, &run, 30).await;
         let size = std::fs::metadata(directory.join(ENCRYPTED_SNAPSHOT_NAME))
             .unwrap()
             .len();
@@ -573,9 +587,9 @@ fn vector(n: usize) -> sovra_core::Embedding {
 }
 
 /// The middle one of eleven writes.
-async fn time_of(store: &SurrealStore, run: &RunId) -> Duration {
+async fn time_of(store: &SurrealStore, run: &RunId, first_owner: u64) -> Duration {
     let mut took = Vec::new();
-    for owner in 10..21 {
+    for owner in first_owner..first_owner + 11 {
         let state = store.load(run).await.unwrap().state().unwrap();
         let entry = state.entry(owner, Timestamp(2), RunEvent::Resumed);
         let mut after = state;

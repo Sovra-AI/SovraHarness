@@ -353,33 +353,43 @@ fn encryption_is_turned_on_while_the_first_account_is_made() {
 }
 
 /// Encryption that could not be turned on leaves Sovra as it was, without
-/// closing it first.
+/// closing it first, wherever it went wrong.
 #[test]
 fn what_is_saved_can_still_be_used_after_encryption_could_not_be_turned_on() {
     let computer = Computer::new("encrypt-refused");
+    let folder = computer.sovras_folder();
     let mut sovra = computer.scripted();
     let on = sovra.build();
-    let first = sovra.runs_to_its_end(&on, "press-1");
+    let mut runs = vec![sovra.runs_to_its_end(&on, "press-0")];
     sovra.saves("Before");
-    // The encrypted file cannot be written: a folder stands in its way.
-    let in_the_way = computer.sovras_folder().join("memory/.memory.sve1.tmp");
-    std::fs::create_dir_all(in_the_way.join("something")).unwrap();
-    let said = sovra.encryption_is_refused();
-    assert!(said.contains("Could not encrypt"), "{said}");
+    // A folder stands in the way of a file: first of the encrypted database,
+    // which is not written then, and then of one that is encrypted after it.
+    for (n, in_the_way) in ["memory/.memory.sve1.tmp", "schedules.json"]
+        .into_iter()
+        .enumerate()
+    {
+        let in_the_way = folder.join(in_the_way);
+        std::fs::create_dir_all(in_the_way.join("something")).unwrap();
+        let said = sovra.encryption_is_refused();
+        assert!(said.contains("Could not"), "{said}");
+        assert!(!folder.join("vault.json").exists());
+        assert!(!folder.join("memory/memory.sve1").exists());
 
-    sovra.saves("After");
-    let library = sovra.library();
-    for title in ["Before", "After"] {
-        assert!(library.iter().any(|kept| kept.title == title), "{title}");
+        let title = format!("After {n}");
+        sovra.saves(&title);
+        let library = sovra.library();
+        for title in ["Before", &title] {
+            assert!(library.iter().any(|kept| kept.title == title), "{title}");
+        }
+        runs.push(sovra.runs_to_its_end(&on, &format!("press-after-{n}")));
+        sovra.still_has(&on, &runs.iter().collect::<Vec<_>>());
+        std::fs::remove_dir_all(in_the_way).unwrap();
     }
-    let second = sovra.runs_to_its_end(&on, "press-2");
-    sovra.still_has(&on, &[&first, &second]);
 
     // Once nothing is in the way any more, the same Sovra turns it on.
-    std::fs::remove_dir_all(in_the_way).unwrap();
     sovra.encrypt();
-    let third = sovra.runs_to_its_end(&on, "press-3");
-    sovra.still_has(&on, &[&first, &second, &third]);
+    runs.push(sovra.runs_to_its_end(&on, "press-last"));
+    sovra.still_has(&on, &runs.iter().collect::<Vec<_>>());
     sovra.close();
 }
 

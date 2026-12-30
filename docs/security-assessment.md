@@ -387,7 +387,14 @@ plaintext `dev-credentials/` is never used for vault keys.
 
 When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
-disk while encrypted, preserving BM25 and HNSW vector search), alongside
+disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
+their runs are in it, and an entry of a run is in that file before the run acts
+on it. While Sovra is locked no run starts, goes on or is answered: the service
+that runs workflows ends, lets go of the store and starts again after the next
+unlock (`WorkflowDoor`). Signing out alone does not stop workflow runs. In
+0.76.0 the store that runs kept made turning encryption on fail for every
+profile. A failed attempt opens memory unencrypted again. The new key is thrown
+away only once that has worked. Covered too are
 encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
 `unfinished/`, `schedules.json`, `notifications/`, `models/connections.json`,
 `connected-services/services.json`, `storage/places.json`,
@@ -403,14 +410,18 @@ old blocks. Public downloaded AI weights (`laya/`, `training/tune/models/`,
 `voice/installed/`, `screen-packages/`), external-process stores
 (`chrome-profile`, `local-databases/mysql`, `local-databases/sqlite`,
 `whatsapp/session.sqlite`, `file-index/`), training runs, project recordings,
-ephemeral IPC files (`running/`, `development-control/`, `bug-reports/`),
+ephemeral IPC files (`running/`, `development-control/`, `bug-reports/`), the
+records of workflows' file steps (`workflow-records/`: names of files and
+folders, and a mark of their content), `connected-services/services-offered.json`,
 `logs/`, and external project folders (`~/Sovra Projects`) stay outside `SVE1`.
 `sovra --code-headless` refuses to run against an encrypted profile, and local
 accounts still share one workspace profile per OS user.
 Evidence: [vault core](../crates/sovra-core/src/vault.rs),
 [vault cipher and manifest](../crates/sovra-providers/src/vault.rs),
 [vault runtime](../crates/sovra-runtime/src/vault.rs),
-[encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs).
+[encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs),
+[door for workflow runs](../crates/sovra-runtime/src/workflow_door.rs),
+[tests on the app's own wiring](../crates/sovra-app/tests/workflow_runs/locked.rs).
 
 Logging retains at most 14 daily files and defaults to info in release builds,
 with more verbose development logging and a `RUST_LOG` override. In the current
