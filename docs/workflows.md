@@ -223,6 +223,8 @@ so. Look first, then choose.
 With a workflow open beside the chat, **About "Count my invoices"** stands over the
 message box. What you write is then about that workflow: "Start at ten instead of nine",
 or "What does it do?" Take the mark off with its cross to talk about something else.
+In a small window the mark stays when you press **Back to chat**, and **Open** in it leads
+back to the workflow.
 
 New and changed cards are marked, and Sovra says in the chat what the workflow does now.
 If you do not want the change, press **Undo** in the line **Sovra changed this.**, or

@@ -322,6 +322,9 @@ pub struct Shell {
     /// The workflow beside this chat that the person's messages are not about: they
     /// took the mark off (`workflow_panel/about.rs`).
     pub(crate) not_about: Option<(String, sovra_core::workflows::WorkflowId)>,
+    /// The chat the person went back to from a workflow that covered it, to write there
+    /// (`workflow_panel/about.rs`).
+    pub(crate) went_back: Option<crate::workflow_panel::WentBack>,
     /// The project a file was last dropped into from its chat. What came of
     /// it is said in that chat, and nowhere else.
     pub(crate) project_drop: Option<String>,
@@ -2233,6 +2236,7 @@ impl Shell {
             studio: studio::Studio::default(),
             projects_view,
             not_about: None,
+            went_back: None,
             project_drop: None,
             records_view,
             saved_page: SavedPage::Work,

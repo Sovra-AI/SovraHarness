@@ -682,6 +682,7 @@ impl Shell {
         let showing = self.state.showing_chat() && beside == self.state.session_id;
         if let DeskEvent::Deleted { id } = event {
             self.workflows.builds.gone(id);
+            self.went_back.take_if(|left| left.is_from(id));
         }
         let seen = self
             .workflow_pane

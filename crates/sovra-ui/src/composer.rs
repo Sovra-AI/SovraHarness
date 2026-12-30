@@ -80,6 +80,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     // actions have to fit in that pane, and the message box was taking it.
     let short = shell.short_window;
     let asking = shell.unsent_question(cx);
+    let about_one = !has_files && !for_a_skill && shell.workflow_beside(cx).is_some();
     let mut bar = h_flex()
         .id("sovra-composer-bar")
         .test_support()
@@ -203,8 +204,9 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 })
                 .flatten(),
         )
-        // A short window has room for the question or for these, and the question waits.
-        .children((!short || asking.is_none()).then_some(model_controls))
+        // A short window has room for one line here. The question waits, and which workflow
+        // the message is about has to be seen before it is sent.
+        .children((!short || asking.is_none() && !about_one).then_some(model_controls))
         .children(shell.skill_menu.notice.as_deref().or(hint).map(|notice| {
             div()
                 .id("skill-command-notice")
