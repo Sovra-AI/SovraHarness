@@ -195,7 +195,8 @@ impl Waits {
 /// Makes `area` the place for the keyboard when `input`, the box in it, is no safe one: it has
 /// words, and Enter does something with them. `place` is no tab stop, and Tab goes on from it to
 /// the box. So does a press beside the words, and a letter: a person who types on is heard. Up
-/// and down go there too, because a list that is open over the box is worked from it.
+/// and down go there too, and count there, because a list that is open over the box is worked
+/// from it.
 ///
 /// `name` is what a screen reader says. Give it only while the area has the keyboard: the box has
 /// a name already, and a phone reads every name on the page.
@@ -226,6 +227,10 @@ where
             if arrow(key) {
                 typed.read(cx).focus_handle(cx).focus(window, cx);
                 cx.stop_propagation();
+                let pressed = key.keystroke.clone();
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_keystroke(pressed, cx);
+                });
             } else if let Some(letter) = letter(key) {
                 typed.update(cx, |input, cx| {
                     input.focus_handle(cx).focus(window, cx);
