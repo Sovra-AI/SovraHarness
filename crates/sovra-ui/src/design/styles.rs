@@ -10,7 +10,7 @@ use gpui_kit::{
     AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Rems, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, div,
-    prelude::FluentBuilder as _, px, relative, rems, svg,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rems, svg,
 };
 
 use super::tokens;
@@ -69,14 +69,18 @@ pub trait SovraStyled: Styled + Sized {
             Surface::HeroBanner => t.hero_banner_background,
             Surface::NavActive => t.nav_active_background,
         };
-        let element = self.bg(background).text_color(cx.theme().foreground);
+        let mut element = self.bg(background).text_color(cx.theme().foreground);
         // A tone tells a surface apart, never an outline. The hairline stays in the
-        // layout, unseen, for a page that colours it to say "selected" or "wrong".
+        // layout, unseen, for a page that colours it to say "selected" or "wrong". A
+        // colour the page gave before this call stays.
+        let calm = match surface {
+            Surface::Glass => t.glass_edge,
+            _ => gpui_kit::transparent_black(),
+        };
+        let edge = element.style().border_color.unwrap_or(calm);
         let element = match surface {
             Surface::Canvas | Surface::Chrome | Surface::NavActive => element,
-            _ => element
-                .border_1()
-                .border_color(gpui_kit::transparent_black()),
+            _ => element.border_1().border_color(edge),
         };
         match surface {
             Surface::Canvas | Surface::Chrome => element,
@@ -84,9 +88,7 @@ pub trait SovraStyled: Styled + Sized {
             Surface::Subtle | Surface::UserBubble | Surface::Matte | Surface::HeroBanner => {
                 element.rounded(t.radius.card)
             }
-            Surface::Glass => element
-                .rounded(t.radius.card)
-                .shadow(vec![t.material_shadow]),
+            Surface::Glass => element.rounded(t.radius.card).shadow(vec![t.glass_shadow]),
             Surface::Elevated => element
                 .rounded(t.radius.panel)
                 .shadow(vec![t.elevated_shadow]),
@@ -150,8 +152,9 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App
     button
         .cursor_pointer()
         .rounded(t.radius.button)
-        // The toolkit draws its field outline around a plain button; the tone is enough.
-        .border_color(gpui_kit::transparent_black())
+        // The toolkit draws its field outline around a plain button, also under the mouse
+        // and while pressed. The tone is enough.
+        .border_0()
         .min_h(t.layout.control_height)
         .max_w_full()
         .min_w_0()
@@ -187,6 +190,37 @@ pub fn title_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx
         .h_full()
         .sovra_text(TextRole::Caption, cx)
         .line_height(relative(1.0))
+}
+
+/// Fades a scrolling page out under a bar, a title or the message box, instead of cutting
+/// its words off. Put it last in a `relative` pane; presses go through it. Leave it out
+/// where the page is scrolled to that end, or its last line would stay faint.
+pub fn scroll_edge(end: ScrollEnd, cx: &App) -> Div {
+    let t = tokens(cx);
+    let edge = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(t.space.large)
+        .bg(linear_gradient(
+            match end {
+                ScrollEnd::Top => 180.,
+                ScrollEnd::Bottom => 0.,
+            },
+            linear_color_stop(t.canvas, 0.),
+            linear_color_stop(t.canvas.alpha(0.), 1.),
+        ));
+    match end {
+        ScrollEnd::Top => edge.top_0(),
+        ScrollEnd::Bottom => edge.bottom_0(),
+    }
+}
+
+/// Which end of a page [`scroll_edge`] fades.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollEnd {
+    Top,
+    Bottom,
 }
 
 /// Full-pane dim scrim for in-page modal dialogs.
@@ -236,28 +270,42 @@ pub(crate) fn speech_button(
     cx: &App,
 ) -> Button {
     let t = tokens(cx);
-    let (ground, ink) = (t.speech, t.speech_foreground);
-    let look = ButtonCustomVariant::new(cx);
-    // The toolkit thins a colour of our own at rest, so the fill is given again.
     if filled {
-        button(id, label, cx)
-            .custom(
-                look.color(ink)
-                    .foreground(ground)
-                    .hover(ink.blend(ground.alpha(0.12)))
-                    .active(ink.blend(ground.alpha(0.2))),
-            )
-            .bg(ink)
+        solid_button(id, label, t.speech_foreground, t.speech, cx)
     } else {
-        button(id, label, cx)
-            .custom(
-                look.color(ground)
-                    .foreground(ink)
-                    .hover(ground.blend(ink.alpha(0.1)))
-                    .active(ground.blend(ink.alpha(0.18))),
-            )
-            .bg(ground)
+        solid_button(id, label, t.speech, t.speech_foreground, cx)
     }
+}
+
+/// A button that floats over text or a picture. A plain button is a veil, and what is
+/// behind it would show through its words.
+pub(crate) fn floating_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let t = tokens(cx);
+    solid_button(id, label, t.elevated, cx.theme().foreground, cx).shadow(vec![t.button_shadow])
+}
+
+/// A button with a ground of its own in every state.
+fn solid_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    ground: Hsla,
+    ink: Hsla,
+    cx: &App,
+) -> Button {
+    button(id, label, cx)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(ground)
+                .foreground(ink)
+                .hover(ground.blend(ink.alpha(0.1)))
+                .active(ground.blend(ink.alpha(0.18))),
+        )
+        // The toolkit thins a colour of our own at rest, so the ground is given again.
+        .bg(ground)
 }
 
 /// The skills shortcut, drawn as a book in a pill. Callers keep the `/` character

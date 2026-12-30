@@ -7,6 +7,7 @@
 //!    for Chat messages, editable statement for Notes/Memories).
 //! 4. `ShareRequestId`-tracked submit so concurrent shares never cross-talk.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
@@ -14,6 +15,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     KeyDownEvent, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
@@ -433,6 +435,9 @@ impl GroupShareSheet {
                             .min_w_0()
                             .disabled(!group.can_share)
                             .selected(self.selected_group == Some(id))
+                            .when(self.selected_group == Some(id), |button| {
+                                button.icon(IconName::Check)
+                            })
                             .accessibility_label(format!("Share to group {label}"))
                             .on_click(cx.listener(move |shell, _, _, cx| {
                                 shell.share_sheet.selected_group = Some(id);
@@ -458,6 +463,10 @@ impl GroupShareSheet {
                     design::button("share-sheet-everyone", "Everyone in this group", cx)
                         .xsmall()
                         .selected(self.selected_circle.is_none() && self.selected_person.is_none())
+                        .when(
+                            self.selected_circle.is_none() && self.selected_person.is_none(),
+                            |button| button.icon(IconName::Check),
+                        )
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.share_sheet.selected_circle = None;
                             shell.share_sheet.selected_person = None;
@@ -479,6 +488,9 @@ impl GroupShareSheet {
                                 .xsmall()
                                 .min_w_0()
                                 .selected(self.selected_circle == Some(cid))
+                                .when(self.selected_circle == Some(cid), |button| {
+                                    button.icon(IconName::Check)
+                                })
                                 .accessibility_label(format!("Share only with {circle_label}"))
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.share_sheet.selected_circle = Some(cid);
@@ -504,6 +516,9 @@ impl GroupShareSheet {
                                 .xsmall()
                                 .min_w_0()
                                 .selected(self.selected_person == Some(person))
+                                .when(self.selected_person == Some(person), |button| {
+                                    button.icon(IconName::Check)
+                                })
                                 .accessibility_label(format!("Share privately with {name}"))
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.share_sheet.selected_person = Some(person);

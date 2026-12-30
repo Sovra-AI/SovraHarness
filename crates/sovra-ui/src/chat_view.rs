@@ -31,7 +31,7 @@ use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceS
 
 use crate::agui_widgets::render_agui_widget;
 use crate::composer::render_composer;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, ScrollEnd, SovraStyled as _, Surface, TextRole};
 use crate::markdown_segments::Segmenter;
 use crate::shell::{Shell, logo};
 
@@ -776,6 +776,8 @@ impl Render for Transcript {
 
 fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let top = chat.list.logical_scroll_top();
+    let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
     div()
         .id("chat-scroll-area")
         .role(Role::Log)
@@ -791,6 +793,10 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
             )
             .size_full(),
         )
+        .children(scrolled.then(|| design::scroll_edge(ScrollEnd::Top, cx)))
+        .children(
+            (!chat.list.is_following_tail()).then(|| design::scroll_edge(ScrollEnd::Bottom, cx)),
+        )
         .children((!chat.list.is_following_tail()).then(|| {
             h_flex()
                 .absolute()
@@ -799,11 +805,9 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
                 .justify_center()
                 .child(chat.covered.probe(&chat.list))
                 .child(
-                    design::button("chat-jump-latest", "Jump to latest", cx)
+                    design::floating_button("chat-jump-latest", "Jump to latest", cx)
                         .icon(IconName::ChevronDown)
                         .small()
-                        .sovra_surface(Surface::Glass, cx)
-                        .rounded(t.radius.pill)
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.chat.follow_latest();
                             shell.refresh(cx);

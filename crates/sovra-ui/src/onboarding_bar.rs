@@ -401,10 +401,7 @@ fn choice_card(
         .prefer_width(t.layout.card_min_width)
         .gap(t.space.compact)
         .p(t.space.small)
-        .rounded(t.radius.card)
-        .sovra_surface(Surface::Glass, cx)
-        .border_1()
-        .border_color(t.material_border)
+        .sovra_surface(Surface::Matte, cx)
         .child(
             h_flex()
                 .items_center()

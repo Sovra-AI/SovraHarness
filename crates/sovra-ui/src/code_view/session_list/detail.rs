@@ -593,7 +593,7 @@ impl CodeView {
                 .bg(t.chat.composer_background)
                 .rounded(t.chat.composer_radius)
                 .border_1()
-                .border_color(t.chat.composer_border)
+                .border_color(cx.theme().input)
                 .child(
                     Textarea::new(&draft.input)
                         .aria_label(format!("Message {}", agent.provider.label()))

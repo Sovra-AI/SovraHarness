@@ -183,7 +183,7 @@ fn both_modes_keep_native_components_and_product_surfaces_readable(cx: &mut Test
             for background in [
                 t.canvas,
                 t.chrome,
-                t.glass,
+                t.canvas.blend(t.glass),
                 t.subtle,
                 t.matte,
                 t.elevated,
@@ -241,9 +241,9 @@ fn both_modes_keep_native_components_and_product_surfaces_readable(cx: &mut Test
                     contrast(tone.foreground, tone.background)
                 );
                 assert!(
-                    contrast(tone.foreground, t.glass) >= 3.0,
+                    contrast(tone.foreground, t.matte) >= 3.0,
                     "{mode:?}: {name} tile ink on a card {}",
-                    contrast(tone.foreground, t.glass)
+                    contrast(tone.foreground, t.matte)
                 );
             }
             for token in [

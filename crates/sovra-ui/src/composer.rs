@@ -113,9 +113,11 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         } else {
             c.composer_border
         });
-    if chat.composer_focused {
-        bar = bar.shadow(vec![c.composer_focus_glow.clone()]);
-    }
+    bar = bar.shadow(vec![if chat.composer_focused {
+        c.composer_focus_glow.clone()
+    } else {
+        t.glass_shadow.clone()
+    }]);
     if design::is_rtl(cx) {
         bar = bar.flex_row_reverse();
     }

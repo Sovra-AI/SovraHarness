@@ -174,7 +174,7 @@ fn render(
         .min_w_0()
         .gap(t.space.medium)
         .p(t.space.large)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
         .child(header(google, cx))
         .children(google.notice.clone().map(|notice| {
             div()

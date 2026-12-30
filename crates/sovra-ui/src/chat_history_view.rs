@@ -94,8 +94,10 @@ fn render_rail_search(
         .gap(t.space.compact)
         .px(t.space.small)
         .py(t.space.hair)
-        .rounded(t.radius.input)
         .sovra_surface(Surface::Subtle, cx)
+        // A box to type in keeps an edge that can be seen.
+        .border_color(cx.theme().input)
+        .rounded(t.radius.input)
         .child(
             Icon::new(IconName::Search)
                 .xsmall()

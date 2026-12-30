@@ -750,7 +750,7 @@ impl TeamView {
                         };
                         let template_label =
                             format!("{}, {}. {}", template.name, template.role, description);
-                        card_shell(("team-template", index), Surface::Glass, cx)
+                        card_shell(("team-template", index), Surface::Matte, cx)
                             .test_support()
                             .child(
                                 div()
@@ -770,7 +770,7 @@ impl TeamView {
                             )
                     }))
                     .child(
-                        card_shell("team-template-blank", Surface::Glass, cx)
+                        card_shell("team-template-blank", Surface::Matte, cx)
                             .test_support()
                             .child(
                                 v_flex()
@@ -926,7 +926,7 @@ fn member_card(
         if open {
             Surface::Elevated
         } else {
-            Surface::Glass
+            Surface::Matte
         },
         cx,
     )
