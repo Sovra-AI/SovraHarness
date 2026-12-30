@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.76.2] — 2026-12-30
+
+- **Older messages load as you move up.** Opening a saved conversation shows a recent page of messages, and scrolling toward the start loads earlier pages until the first message. Messages outside the loaded pages are not all built at once.
+
 ## [0.76.1] — 2026-12-30
 
 - **Updated `jsonschema` to `0.67.0`.**
@@ -6736,7 +6740,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.2...HEAD
+[0.76.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.1...v0.76.2
 [0.76.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.0...v0.76.1
 [0.76.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.5...v0.76.0
 [0.75.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.4...v0.75.5
