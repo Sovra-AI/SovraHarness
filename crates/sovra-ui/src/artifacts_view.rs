@@ -11,6 +11,7 @@
 //! artifacts and **Keep a copy** on shared ones. Which saved artifact belongs to
 //! which shared one is decided by `sovra_core::group::sharing_state`.
 
+mod bar;
 mod projects;
 pub(crate) mod tile;
 use std::rc::Rc;
@@ -459,6 +460,7 @@ pub(crate) struct ArtifactsView {
     room: design::WidthClass,
     columns: usize,
     more: MoreMenu,
+    bar: bar::Bar,
     _search_events: Subscription,
 }
 
@@ -517,6 +519,7 @@ impl ArtifactsView {
                 page: design::Spot::default(),
                 focus: cx.focus_handle(),
             },
+            bar: bar::Bar::default(),
             _search_events: search_events,
         }
     }
@@ -531,6 +534,7 @@ impl ArtifactsView {
         }
         self.project_file = None;
         self.projects.clear_link();
+        self.projects.close_panels();
         self.open = Some(id.to_owned());
         self.open_shared = None;
         self.editing = false;
@@ -547,6 +551,7 @@ impl ArtifactsView {
             return;
         }
         self.close_more();
+        self.projects.close_panels();
         self.open = None;
         self.open_shared = Some(id);
         // A copy still being saved belongs to the piece that was open.
@@ -1128,18 +1133,24 @@ impl Render for ArtifactsView {
             .open_shared
             .and_then(|id| self.shared(&id, cx))
             .map(|(artifact, may_withdraw)| (Rc::new(artifact), may_withdraw));
-        let menu = open
-            .as_ref()
-            .and_then(|artifact| self.more_menu(artifact, window, cx));
-        let body = match (open, shared) {
-            (Some(artifact), _) => self.detail(&artifact, cx).into_any_element(),
-            (None, Some((artifact, may_withdraw))) => self
-                .shared_detail(&artifact, may_withdraw, cx)
-                .into_any_element(),
+        let (bar, body, over) = match (open, shared) {
+            (Some(artifact), _) => {
+                let (bar, body) = self.detail(&artifact, cx);
+                (Some(bar), body, self.more_menu(&artifact, window, cx))
+            }
+            (None, Some((artifact, may_withdraw))) => {
+                let (bar, body) = self.shared_detail(&artifact, may_withdraw, cx);
+                (Some(bar), body, None)
+            }
             (None, None) => {
                 let data = self.list_data(cx);
-                self.list(data, cx).into_any_element()
+                self.list(data, window, cx)
             }
+        };
+        let floats = bar.as_ref().and_then(|_| self.bar.floats());
+        let (afloat, along) = match floats {
+            Some(_) => (bar.map(|bar| Self::afloat(bar, cx)), None),
+            None => (None, bar),
         };
         let page = v_flex()
             .id("sovra-artifacts-view")
@@ -1158,6 +1169,8 @@ impl Render for ArtifactsView {
                     .max_w(t.layout.page_width)
                     .mx_auto()
                     .gap(t.space.large)
+                    .when_some(floats, |page, high| page.pt(high + t.space.medium))
+                    .children(along)
                     .children(notice.map(|notice| {
                         div()
                             .id("artifacts-notice")
@@ -1170,7 +1183,10 @@ impl Render for ArtifactsView {
                     }))
                     .child(body)
                     .relative()
-                    .child(design::width_probe(cx, |view: &mut Self| &mut view.room)),
+                    .child(design::width_probe(cx, |view: &mut Self| &mut view.room))
+                    .children(floats.map(|high| {
+                        design::library::clear_of_bar(high + t.space.medium + t.space.medium)
+                    })),
             );
         div()
             .relative()
@@ -1178,8 +1194,16 @@ impl Render for ArtifactsView {
             .min_w_0()
             .min_h_0()
             .child(self.more.page.probe())
-            .child(page)
-            .children(menu)
+            .child(Self::page_probe(cx))
+            .on_key_down(cx.listener(|view, event: &gpui_kit::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && view.projects.close_panels() {
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }))
+            .child(design::follows_keyboard(&self.scroll, page))
+            .children(afloat)
+            .children(over)
     }
 }
 
@@ -1282,7 +1306,17 @@ impl ArtifactsView {
         }
     }
 
-    fn list(&self, data: ListData, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The bar, the page under it and what is open over both.
+    fn list(
+        &self,
+        data: ListData,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (
+        Option<gpui_kit::AnyElement>,
+        gpui_kit::AnyElement,
+        Option<gpui_kit::AnyElement>,
+    ) {
         let t = design::tokens(cx);
         let ListData {
             shown,
@@ -1297,10 +1331,22 @@ impl ArtifactsView {
             total,
         } = data;
         let page_count = matching.div_ceil(PAGE_SIZE).max(1);
-        let panel = self
-            .projects
-            .filters
-            .then(|| self.filter_panel(collections, kind_counts, with_projects, total, cx));
+        let panel = if total == 0 {
+            None
+        } else if self.projects.filters {
+            let inside = self.filter_panel(collections, kind_counts, with_projects, total, cx);
+            let at = &self.bar.filters_at;
+            Some(self.glass_panel(
+                "artifact-folders",
+                "Sort and filter",
+                at,
+                inside,
+                window,
+                cx,
+            ))
+        } else {
+            self.scope_panel(&project_names, window, cx)
+        };
         let paging = h_flex()
             .w_full()
             .min_w_0()
@@ -1434,7 +1480,6 @@ impl ArtifactsView {
         };
         let search = (total > 0).then(|| {
             div()
-                .min_w_0()
                 .prefer_width(LIBRARY.tile)
                 .max_w(t.layout.detail_width)
                 .child(
@@ -1443,44 +1488,44 @@ impl ArtifactsView {
                         .aria_label("Search by name, text or project"),
                 )
         });
-        let tools = (total > 0).then(|| {
-            v_flex()
+        let bar = search.map(|search| {
+            let (tabs, tools) =
+                self.library_navigation(&project_names, &sections, with_projects, total, cx);
+            let tools = h_flex()
                 .id("artifact-library-tools")
                 .test_support()
-                .w_full()
-                .min_w_0()
+                .prefer_width(LIBRARY.panel)
+                .flex_wrap()
+                .justify_end()
                 .gap(t.space.small)
-                .child(self.library_navigation(&project_names, &sections, with_projects, total, cx))
-                .children(panel)
+                .child(search)
+                .child(tools);
+            Self::glass_bar(tabs, tools, cx)
         });
-        v_flex()
+        let page = v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
             .child(
-                h_flex()
-                    .w_full()
+                div()
                     .min_w_0()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .sovra_text(TextRole::PageTitle, cx)
-                            .child(design::paragraph("Artifacts").id("page-title")),
-                    )
-                    .children(search),
+                    .sovra_text(TextRole::PageTitle, cx)
+                    .child(design::paragraph("Artifacts").id("page-title")),
             )
-            .children(tools)
             .children(recording_problem.map(|message| Self::recording_error(message, cx)))
             .children(group_hint)
             .child(content)
             .children((page_count > 1).then_some(paging))
+            .into_any_element();
+        (bar, page, panel)
     }
 
-    fn detail(&self, artifact: &Rc<Artifact>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The bar, and the page under it.
+    fn detail(
+        &self,
+        artifact: &Rc<Artifact>,
+        cx: &mut Context<Self>,
+    ) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
         let t = design::tokens(cx);
         let info = artifact.kind.info();
         let made_by = if artifact.source.author.is_empty() {
@@ -1499,9 +1544,10 @@ impl ArtifactsView {
         let sharing = group.as_ref().and_then(|_| self.sharing(artifact, cx));
         let mut actions = h_flex()
             .id("artifact-actions")
-            .w_full()
             .min_w_0()
+            .max_w_full()
             .flex_wrap()
+            .items_center()
             .gap(t.space.small);
         if artifact.kind == ArtifactKind::Workflow {
             // It is tried, changed and turned on in its own place, not here.
@@ -1870,9 +1916,19 @@ impl ArtifactsView {
         };
         let side = (!self.editing)
             .then(|| self.side_details(artifact, share_buttons, share_status, wide, cx));
-        // Name, one row of actions and the writing lead. What is known about the
-        // piece stands beside it, or under it where there is no room.
-        v_flex()
+        let bar = Self::glass_bar(
+            back("artifact-back", cx)
+                .disabled(self.pending_save.is_some())
+                .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
+            div()
+                .min_w_0()
+                .max_w_full()
+                .when(!self.editing, |rest| rest.child(actions)),
+            cx,
+        );
+        // The name and the writing lead. What is known about the piece stands
+        // beside it, or under it where there is no room.
+        let page = v_flex()
             .id("artifact-detail")
             .test_support()
             .w_full()
@@ -1931,13 +1987,6 @@ impl ArtifactsView {
                 )
             })
             .child(
-                h_flex().w_full().min_w_0().child(
-                    back("artifact-back", cx)
-                        .disabled(self.pending_save.is_some())
-                        .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
-                ),
-            )
-            .child(
                 h_flex()
                     .id("artifact-title")
                     .test_support()
@@ -1971,8 +2020,6 @@ impl ArtifactsView {
                         info.label
                     ))),
             )
-            // Above the piece: a long one would push them out of sight.
-            .when(!self.editing, |detail| detail.child(actions))
             .children(delete_question)
             .children(
                 self.build_status(&artifact.id, cx)
@@ -2000,6 +2047,8 @@ impl ArtifactsView {
                     )
                     .children(side),
             )
+            .into_any_element();
+        (bar, page)
     }
 
     fn delete(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -2088,9 +2137,8 @@ impl ArtifactsView {
             .occlude()
             .w(b.menu_width)
             .p(t.space.compact)
+            .sovra_surface(Surface::Glass, cx)
             .rounded(b.menu_radius)
-            .bg(b.raise)
-            .shadow(b.popup_shadow.clone())
             .on_key_down(
                 cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
                     match event.keystroke.key.as_str() {
@@ -2348,7 +2396,7 @@ impl ArtifactsView {
         artifact: &Rc<SharedArtifact>,
         may_withdraw: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
         let t = design::tokens(cx);
         let info = artifact.kind.info();
         let when = format_relative_time(artifact.shared_at, now());
@@ -2374,8 +2422,8 @@ impl ArtifactsView {
         let my_copy = self.my_copy_of(id, cx);
         let mut actions = h_flex()
             .id("shared-artifact-actions")
-            .w_full()
             .min_w_0()
+            .max_w_full()
             .flex_wrap()
             .gap(t.space.small)
             .child(
@@ -2450,7 +2498,13 @@ impl ArtifactsView {
             &self.read_as(cx),
             cx,
         );
-        v_flex()
+        let bar = Self::glass_bar(
+            back("shared-artifact-back", cx)
+                .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
+            actions,
+            cx,
+        );
+        let page = v_flex()
             .id("shared-artifact-detail")
             .test_support()
             .w_full()
@@ -2458,12 +2512,6 @@ impl ArtifactsView {
             .max_w(t.chat.column_width)
             .mx_auto()
             .gap(t.space.small)
-            .child(
-                h_flex().w_full().min_w_0().child(
-                    back("shared-artifact-back", cx)
-                        .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
-                ),
-            )
             .child(
                 h_flex()
                     .w_full()
@@ -2504,8 +2552,9 @@ impl ArtifactsView {
                     .text_color(t.text_secondary)
                     .child(design::paragraph(note))
             }))
-            .child(actions)
             .children(self.share_feedback(None, cx))
+            .into_any_element();
+        (bar, page)
     }
 }
 

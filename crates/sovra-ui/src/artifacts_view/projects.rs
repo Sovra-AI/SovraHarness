@@ -34,6 +34,11 @@ impl Browser {
         self.choose_scope = false;
     }
 
+    /// Closes what the bar opened. Says whether anything was open.
+    pub(super) fn close_panels(&mut self) -> bool {
+        std::mem::take(&mut self.filters) | std::mem::take(&mut self.choose_scope)
+    }
+
     pub(super) fn clear_link(&mut self) {
         self.pending = None;
         self.problem = None;
@@ -41,7 +46,17 @@ impl Browser {
     }
 }
 
+/// A button that notes where it is, for the panel that opens there.
+fn opens_at(spot: &design::Spot, button: gpui_kit::component::button::Button) -> gpui_kit::Div {
+    div()
+        .relative()
+        .flex_shrink_0()
+        .child(spot.probe())
+        .child(button)
+}
+
 impl ArtifactsView {
+    /// The tabs, and the buttons that open a panel.
     pub(super) fn library_navigation(
         &self,
         names: &[(String, String)],
@@ -49,7 +64,7 @@ impl ArtifactsView {
         with_projects: bool,
         total: usize,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> (AnyElement, AnyElement) {
         let t = design::tokens(cx);
         let scope = self.projects.scope.as_ref();
         let label = scope.map_or("All projects", |id| {
@@ -102,7 +117,7 @@ impl ArtifactsView {
             .flex_wrap()
             .gap(t.space.compact)
             .children(with_projects.then(|| {
-                tab("library-scope", short(label), choosing, cx)
+                let scope = tab("library-scope", short(label), choosing, cx)
                     .icon(IconName::FolderOpen)
                     .accessibility_label(format!("Filter by project. {label}"))
                     .tooltip(label.to_owned())
@@ -110,9 +125,11 @@ impl ArtifactsView {
                         view.projects.choose_scope = !view.projects.choose_scope;
                         view.projects.filters = false;
                         cx.notify();
-                    }))
+                    }));
+                opens_at(&self.bar.scope_at, scope)
             }))
-            .child(
+            .child(opens_at(
+                &self.bar.filters_at,
                 tab(
                     "library-more",
                     if self.has_file_filters() {
@@ -129,53 +146,45 @@ impl ArtifactsView {
                     view.projects.choose_scope = false;
                     cx.notify();
                 })),
-            );
-        v_flex()
+            ));
+        (tabs.into_any_element(), tools.into_any_element())
+    }
+
+    /// The projects the list can be narrowed to, while they are asked for.
+    pub(super) fn scope_panel(
+        &self,
+        names: &[(String, String)],
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.projects.choose_scope {
+            return None;
+        }
+        let scope = self.projects.scope.as_ref();
+        let list = v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
+            .items_start()
+            .gap(design::tokens(cx).space.compact)
             .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(t.space.compact)
-                    .child(tabs)
-                    .child(tools),
+                library_control("library-scope-all", "All projects", cx)
+                    .selected(scope.is_none())
+                    .on_click(cx.listener(|view, _, _, cx| view.scope(None, cx)))
+                    .map(design::in_sight),
             )
-            .when(self.projects.choose_scope, |panel| {
-                panel.child(
-                    v_flex()
-                        .id("library-project-list")
-                        .test_support()
-                        .w_full()
-                        .min_w_0()
-                        .max_h(t.layout.composer_menu_max_height)
-                        .overflow_y_scroll()
-                        .items_start()
-                        .gap(t.space.compact)
-                        .p(t.space.medium)
-                        .rounded(t.radius.panel)
-                        .bg(t.subtle)
-                        .child(
-                            library_control("library-scope-all", "All projects", cx)
-                                .selected(scope.is_none())
-                                .on_click(cx.listener(|view, _, _, cx| view.scope(None, cx))),
-                        )
-                        .children(names.iter().enumerate().map(|(index, (id, name))| {
-                            let project = id.clone();
-                            library_control(("library-scope-project", index), short(name), cx)
-                                .accessibility_label(format!("Show artifacts in {name}"))
-                                .tooltip(name.clone())
-                                .selected(scope == Some(id))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.scope(Some(project.clone()), cx);
-                                }))
-                        })),
-                )
-            })
-            .into_any_element()
+            .children(names.iter().enumerate().map(|(index, (id, name))| {
+                let project = id.clone();
+                library_control(("library-scope-project", index), short(name), cx)
+                    .accessibility_label(format!("Show artifacts in {name}"))
+                    .tooltip(name.clone())
+                    .selected(scope == Some(id))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.scope(Some(project.clone()), cx);
+                    }))
+                    .map(design::in_sight)
+            }));
+        let at = &self.bar.scope_at;
+        Some(self.glass_panel("library-project-list", "Projects", at, list, window, cx))
     }
 
     /// Everything that narrows or orders the list, behind **Sort and filter**.
@@ -205,7 +214,7 @@ impl ArtifactsView {
                         .min_w_0()
                         .flex_wrap()
                         .gap(t.space.compact)
-                        .children(choices),
+                        .children(choices.into_iter().map(design::in_sight)),
                 )
         };
         // These are about saved work, so choosing one shows that part of the library.
@@ -321,16 +330,9 @@ impl ArtifactsView {
             }))
         }));
         v_flex()
-            .id("artifact-folders")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Sort and filter")
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
-            .p(t.space.medium)
-            .rounded(t.radius.panel)
-            .bg(t.subtle)
             .child(group("Sort by", sorts))
             .child(group("Show only", vec![favorites]))
             .child(group("Folder", folders))

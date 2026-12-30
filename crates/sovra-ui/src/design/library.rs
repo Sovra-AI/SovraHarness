@@ -4,7 +4,9 @@
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{App, ElementId, Hsla, Rems, SharedString, Styled as _};
+use gpui_kit::{
+    App, Bounds, ElementId, Hsla, IntoElement, Rems, SharedString, Styled as _, canvas, point,
+};
 
 use super::{TextRole, button, styles::SovraStyled as _, tokens};
 
@@ -22,6 +24,8 @@ pub(crate) struct LibraryTokens {
     pub tile: Rems,
     /// The details beside an open piece.
     pub side: Rems,
+    /// What opens from the bar over the gallery.
+    pub panel: Rems,
 }
 
 pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
@@ -30,6 +34,7 @@ pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
     sign: Rems(2.),
     tile: Rems(14.),
     side: Rems(19.),
+    panel: Rems(27.),
 };
 
 /// The most tiles side by side: more would make each too small to read.
@@ -38,6 +43,27 @@ pub(crate) const MOST_TILES: usize = 4;
 /// A picture's ground while the pointer is on its tile.
 pub(crate) fn lifted(ground: Hsla, ink: Hsla) -> Hsla {
     ground.blend(ink.opacity(0.07))
+}
+
+/// Keeps what the keyboard comes to clear of the bar that floats over the first
+/// `high` of a page. Place it as the last child of what scrolls.
+pub(crate) fn clear_of_bar(high: Rems) -> impl IntoElement {
+    canvas(
+        move |_, window, _| {
+            if let Some(asked) = window.take_autoscroll() {
+                let top = asked.top() - high.to_pixels(window.rem_size());
+                window.request_autoscroll(Bounds::from_corners(
+                    point(asked.left(), top),
+                    asked.bottom_right(),
+                ));
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Plain words that choose what is listed. The chosen one has a soft ground.

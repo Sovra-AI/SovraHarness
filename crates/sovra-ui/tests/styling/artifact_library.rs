@@ -5,30 +5,76 @@ use sovra_core::artifacts::{
 };
 use sovra_core::{Command, Event, NavTab, Timestamp};
 
+/// What the bar over the page holds, and what opens from it.
+const ON_BAR: [&str; 8] = [
+    "artifact-search",
+    "library-more",
+    "library-scope",
+    "artifact-back",
+    "artifact-copy",
+    "artifact-save-copy",
+    "artifact-edit",
+    "artifact-more",
+];
+const IN_PANEL: [&str; 5] = [
+    "artifact-favorites",
+    "artifact-folder-all",
+    "artifact-kind-all",
+    "artifact-kind",
+    "artifact-sort",
+];
+
 fn reveal(
     window: &mut gpui_kit::Window,
     id: impl Into<gpui_kit::ElementId> + Clone + std::fmt::Debug,
     cx: &mut gpui_kit::App,
 ) {
     let id = id.into();
+    let is = |name: &&str| match &id {
+        gpui_kit::ElementId::Name(id) => id == *name,
+        gpui_kit::ElementId::NamedInteger(id, _) => id == *name,
+        _ => false,
+    };
+    let (on_bar, in_panel) = (
+        ON_BAR.iter().any(|n| is(&n)),
+        IN_PANEL.iter().any(|n| is(&n)),
+    );
+    let holder = if in_panel {
+        "artifact-folders"
+    } else {
+        "sovra-artifacts-view"
+    };
     for _ in 0..40 {
         window.render_frame(cx);
-        let page = window.find("sovra-artifacts-view").bounds();
+        let page = window.find(holder).bounds();
         let item = window.find(id.clone()).bounds();
         assert!(
             item.left() >= page.left() && item.right() <= page.right(),
             "{id:?} {item:?} exceeds {page:?}"
         );
-        if item.top() >= page.top() && item.bottom() <= page.bottom() {
+        // What scrolls under the bar cannot be pressed there.
+        let bar = window.try_find("artifact-bar").map(|bar| bar.bounds());
+        let top = match bar {
+            Some(bar)
+                if !on_bar
+                    && !in_panel
+                    && item.top() < bar.bottom()
+                    && item.bottom() > bar.top() =>
+            {
+                bar.bottom()
+            }
+            _ => page.top(),
+        };
+        if item.top() >= top && item.bottom() <= page.bottom() {
             return;
         }
-        let delta = if item.top() < page.top() {
-            page.top() - item.top()
+        let delta = if item.top() < top {
+            top - item.top()
         } else {
             page.bottom() - item.bottom()
         };
         window.scroll(
-            "sovra-artifacts-view",
+            holder,
             gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
             cx,
         );
@@ -778,6 +824,60 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                         assert!(!tile.intersects(other), "{where_}: {tile:?} on {other:?}");
                     }
                 }
+                // The bar stays while the page runs on under it, except where it
+                // would take too much of a low window: there it scrolls away.
+                let scroll = |window: &mut gpui_kit::Window, down, cx: &mut gpui_kit::App| {
+                    window.scroll(
+                        "sovra-artifacts-view",
+                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(down))),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                };
+                let bar = window.find("artifact-bar").bounds();
+                assert!(
+                    bar.left() >= page.left() && bar.right() <= page.right(),
+                    "{where_}"
+                );
+                assert!(
+                    tiles[0].top() >= bar.bottom(),
+                    "{where_}: {bar:?} hides a tile"
+                );
+                scroll(window, -60., cx);
+                let moved = window.find(("artifact-card", 0usize)).bounds().top() < tiles[0].top();
+                let stays = window.find("artifact-bar").bounds().top() == bar.top();
+                if moved {
+                    assert_eq!(stays, height > 800., "{where_}: {bar:?}");
+                }
+                if stays {
+                    assert!(
+                        bar.size.height * 4. <= page.size.height + px(16.),
+                        "{where_}: {bar:?} takes too much of {page:?}"
+                    );
+                }
+                scroll(window, 4000., cx);
+                assert!(
+                    window.find("page-title").bounds().top()
+                        >= window.find("artifact-bar").bounds().bottom(),
+                    "{where_}: the title starts clear of the bar"
+                );
+                // The panel opens over the page and moves nothing in it.
+                reveal(window, "library-more", cx);
+                let before = window.find("artifact-grid").bounds();
+                window.click("library-more", cx);
+                window.render_frame(cx);
+                let panel = window.find("artifact-folders").bounds();
+                assert!(
+                    panel.left() >= page.left()
+                        && panel.right() <= page.right()
+                        && panel.top() >= page.top()
+                        && panel.bottom() <= page.bottom(),
+                    "{where_}: the panel {panel:?} leaves {page:?}"
+                );
+                assert_eq!(window.find("artifact-grid").bounds(), before, "{where_}");
+                window.click("library-more", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("artifact-folders").is_none(), "{where_}");
                 shell.update(cx, |shell, cx| shell.open_artifact("piece-0", cx));
                 for _ in 0..3 {
                     window.render_frame(cx);
