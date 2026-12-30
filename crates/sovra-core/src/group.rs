@@ -30,7 +30,7 @@ mod work;
 pub use federated::{
     ASKS_PER_MINUTE, AskLimiter, AskRecord, FederatedItem, FederatedSettings, GroupAnswer,
     MAX_ASK_CHARS, MAX_ASK_LOG, MAX_FEDERATED_ITEMS, MAX_FEDERATED_STATEMENT_CHARS, check_ask,
-    federated_items, log_ask,
+    federated_items, federated_items_filtered, log_ask, topic_allowed,
 };
 pub use files_and_projects::{
     FILE_CHUNK_BYTES, LiveProjectCard, LiveProjectFile, LiveProjectMeeting, LiveProjectNote,

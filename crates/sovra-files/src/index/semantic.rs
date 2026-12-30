@@ -14,7 +14,7 @@ use sovra_core::file_index::{
     IndexError, IndexPassage, IndexQuery,
     semantic::{
         EMBEDDING_BATCH, EmbeddingInput, EmbeddingVector, FolderSearchHelper, PendingCursor,
-        SemanticIndex, SemanticSetting, SemanticStatus,
+        SemanticIndex, SemanticSetting, SemanticStatus, dot_le_blob_normalized,
     },
 };
 
@@ -625,7 +625,9 @@ impl SemanticIndex for LocalFileIndex {
         {
             // Check the submitted chunk through the existing reverse indexes;
             // rebuilding the entire current-chunk set per vector is quadratic.
-            let mut insert = tx.prepare("INSERT OR IGNORE INTO index_embeddings(setting_id,chunk_id,vector) SELECT ?2,c.id,?4 FROM index_chunks c WHERE c.id=?3 AND c.body=?5 AND EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=c.id AND f.root_id=?1 AND f.available=1)").map_err(|e| db_error(&e))?;
+            // `c.id` is SHA-256(`c.body`), so matching on `c.id` alone avoids sending
+            // multi-KiB chunk bodies back across the SQLite FFI boundary on every commit.
+            let mut insert = tx.prepare("INSERT OR IGNORE INTO index_embeddings(setting_id,chunk_id,vector) SELECT ?2,c.id,?4 FROM index_chunks c WHERE c.id=?3 AND EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=c.id AND f.root_id=?1 AND f.available=1)").map_err(|e| db_error(&e))?;
             for (input, vector) in inputs.iter().zip(vectors) {
                 let bytes: Vec<u8> = vector
                     .values()
@@ -637,8 +639,7 @@ impl SemanticIndex for LocalFileIndex {
                         setting.root_id,
                         sql_id(setting.id)?,
                         input.chunk_id,
-                        bytes,
-                        input.text
+                        bytes
                     ])
                     .map_err(|e| db_error(&e))?;
                 if added == 0 {
@@ -692,48 +693,66 @@ impl SemanticIndex for LocalFileIndex {
         // Keep only the strongest passage per unique file digest so one long
         // document cannot crowd out every other match within `query.limit`.
         let mut by_file = BTreeMap::<String, Scored>::new();
+        let query_values = vector.values();
+        let expected_bytes = query_values.len().saturating_mul(4);
+        let floor = match setting.target {
+            FolderSearchHelper::BuiltIn { .. } => sovra_core::BUILT_IN_SIMILARITY_FLOOR,
+            FolderSearchHelper::Service(_) => f64::NEG_INFINITY,
+        };
         let started = Instant::now();
         {
             let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
-            let rows = statement
-                .query_map(params![setting.root_id, sql_id(setting.id)?, prefix], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, u32>(2)?,
-                        r.get::<_, Vec<u8>>(3)?,
-                        r.get::<_, String>(4)?,
-                    ))
-                })
+            let mut rows = statement
+                .query(params![setting.root_id, sql_id(setting.id)?, prefix])
                 .map_err(|e| db_error(&e))?;
-            for row in rows {
-                if started.elapsed() > Duration::from_secs(5) {
+            let mut scanned = 0_u32;
+            while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+                scanned = scanned.wrapping_add(1);
+                if scanned.is_multiple_of(256) && started.elapsed() > Duration::from_secs(5) {
                     return Err(IndexError(
                         "Semantic ranking took too long. Search a smaller folder.".into(),
                     ));
                 }
-                let (file, version, ordinal, bytes, digest) = row.map_err(|e| db_error(&e))?;
-                if bytes.len() % 4 != 0 {
+                let raw = row
+                    .get_ref(3)
+                    .and_then(|v| Ok(v.as_blob()?))
+                    .map_err(|e| db_error(&e))?;
+                if raw.len() != expected_bytes {
                     return Err(IndexError(
                         "An embedding is corrupt. Re-enable semantic search to rebuild it.".into(),
                     ));
                 }
-                let values = bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| f32::from_le_bytes(*b))
-                    .collect();
-                let score = vector.cosine(&EmbeddingVector::new(values)?)?;
+                let score =
+                    f64::from(dot_le_blob_normalized(query_values, raw).ok_or_else(|| {
+                        IndexError(
+                            "An embedding is corrupt. Re-enable semantic search to rebuild it."
+                                .into(),
+                        )
+                    })?);
+                if score < floor {
+                    continue;
+                }
+                let digest_ref = row
+                    .get_ref(4)
+                    .and_then(|v| Ok(v.as_str()?))
+                    .map_err(|e| db_error(&e))?;
+                if let Some(existing) = by_file.get(digest_ref)
+                    && score < existing.0
+                {
+                    continue;
+                }
+                let file: String = row.get(0).map_err(|e| db_error(&e))?;
+                let version: String = row.get(1).map_err(|e| db_error(&e))?;
+                let ordinal: u32 = row.get(2).map_err(|e| db_error(&e))?;
                 let candidate = (score, file, version, ordinal);
-                match by_file.entry(digest) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(candidate);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        if ranked(&candidate, entry.get()) == std::cmp::Ordering::Less {
-                            entry.insert(candidate);
+                match by_file.get_mut(digest_ref) {
+                    Some(existing) => {
+                        if ranked(&candidate, existing) == std::cmp::Ordering::Less {
+                            *existing = candidate;
                         }
+                    }
+                    None => {
+                        by_file.insert(digest_ref.to_owned(), candidate);
                     }
                 }
             }

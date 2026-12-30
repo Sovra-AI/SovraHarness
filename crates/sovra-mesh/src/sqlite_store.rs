@@ -21,7 +21,7 @@ use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehav
 use sovra_core::SharedVaultCipher;
 use sovra_core::Timestamp;
 use sovra_core::group::{
-    Bytes, ContentHash, DeviceId, FederatedSettings, GroupId, GroupRecord, GroupStore,
+    AskRecord, Bytes, ContentHash, DeviceId, FederatedSettings, GroupId, GroupRecord, GroupStore,
     GroupStoreError, GroupStores, InviteId, KnowledgeBody, KnowledgeOp, MembershipOp, OpHash,
     PeerAddress, PersonId, SavedInvite, WorkSettings,
 };
@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS groups_meta (
     shown_at INTEGER,
     seen_op_count INTEGER NOT NULL DEFAULT 0,
     federated_json TEXT NOT NULL,
+    asks_json TEXT NOT NULL DEFAULT '[]',
     work_json TEXT NOT NULL,
     help_train INTEGER NOT NULL DEFAULT 0,
     training_help INTEGER NOT NULL DEFAULT 0
@@ -207,6 +208,7 @@ impl SharedDb {
         )
         .map_err(write_err_sql)?;
         conn.execute_batch(SCHEMA_SQL).map_err(write_err_sql)?;
+        ensure_asks_column(&conn)?;
         restrict_db_files(&db_path);
         let wal_exists = wal_sidecar_exists(&db_path);
 
@@ -809,13 +811,14 @@ fn save_in_tx(
     )
     .map_err(|_| GroupStoreError::Write("operation count exceeds SQLite integer limit".into()))?;
     let federated_json = serde_json::to_string(&record.federated).map_err(write_err_json)?;
+    let asks_json = serde_json::to_string(&record.asks).map_err(write_err_json)?;
     let work_json = serde_json::to_string(&record.work).map_err(write_err_json)?;
 
     tx.prepare_cached(
         "INSERT INTO groups_meta (
              slot_key, group_id, person_id, person_name, computer_name,
-             shown_at, seen_op_count, federated_json, work_json, help_train, training_help
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             shown_at, seen_op_count, federated_json, asks_json, work_json, help_train, training_help
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(slot_key) DO UPDATE SET
              group_id = excluded.group_id,
              person_id = excluded.person_id,
@@ -824,6 +827,7 @@ fn save_in_tx(
              shown_at = excluded.shown_at,
              seen_op_count = excluded.seen_op_count,
              federated_json = excluded.federated_json,
+             asks_json = excluded.asks_json,
              work_json = excluded.work_json,
              help_train = excluded.help_train,
              training_help = excluded.training_help
@@ -835,6 +839,7 @@ fn save_in_tx(
              OR groups_meta.shown_at IS NOT excluded.shown_at
              OR groups_meta.seen_op_count != excluded.seen_op_count
              OR groups_meta.federated_json != excluded.federated_json
+             OR groups_meta.asks_json != excluded.asks_json
              OR groups_meta.work_json != excluded.work_json
              OR groups_meta.help_train != excluded.help_train
              OR groups_meta.training_help != excluded.training_help",
@@ -849,6 +854,7 @@ fn save_in_tx(
         shown_at,
         seen_op_count,
         federated_json,
+        asks_json,
         work_json,
         i64::from(record.help_train),
         i64::from(record.training_help),
@@ -1433,7 +1439,7 @@ fn load_in_conn(conn: &Connection, slot_key: &str) -> Result<GroupRecord, GroupS
     let meta = conn
         .query_row(
             "SELECT group_id, person_id, person_name, computer_name,
-                    shown_at, federated_json, work_json, help_train, training_help
+                    shown_at, federated_json, asks_json, work_json, help_train, training_help
              FROM groups_meta WHERE slot_key = ?1",
             [slot_key],
             |row| {
@@ -1445,8 +1451,9 @@ fn load_in_conn(conn: &Connection, slot_key: &str) -> Result<GroupRecord, GroupS
                     row.get::<_, Option<i64>>(4)?,
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
-                    row.get::<_, i64>(7)? != 0,
+                    row.get::<_, String>(7)?,
                     row.get::<_, i64>(8)? != 0,
+                    row.get::<_, i64>(9)? != 0,
                 ))
             },
         )
@@ -1460,6 +1467,7 @@ fn load_in_conn(conn: &Connection, slot_key: &str) -> Result<GroupRecord, GroupS
         computer_name,
         shown_at,
         federated_json,
+        asks_json,
         work_json,
         help_train,
         training_help,
@@ -1480,6 +1488,7 @@ fn load_in_conn(conn: &Connection, slot_key: &str) -> Result<GroupRecord, GroupS
         .map_err(|error| GroupStoreError::Read(error.to_string()))?;
     let federated: FederatedSettings =
         serde_json::from_str(&federated_json).map_err(read_err_json)?;
+    let asks: Vec<AskRecord> = serde_json::from_str(&asks_json).map_err(read_err_json)?;
     let work: WorkSettings = serde_json::from_str(&work_json).map_err(read_err_json)?;
 
     let membership = load_json_vec::<MembershipOp>(
@@ -1563,6 +1572,7 @@ fn load_in_conn(conn: &Connection, slot_key: &str) -> Result<GroupRecord, GroupS
         shown_at: shown_at.map(Timestamp),
         invites,
         federated,
+        asks,
         work,
         training_help,
         help_train,
@@ -1589,6 +1599,26 @@ fn load_json_vec<T: serde::de::DeserializeOwned>(
         out.push(serde_json::from_str(&json).map_err(read_err_json)?);
     }
     Ok(out)
+}
+
+fn ensure_asks_column(conn: &Connection) -> Result<(), GroupStoreError> {
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(groups_meta)")
+        .map_err(read_err_sql)?;
+    let has_asks = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(read_err_sql)?
+        .filter_map(Result::ok)
+        .any(|name| name == "asks_json");
+    drop(stmt);
+    if !has_asks {
+        conn.execute(
+            "ALTER TABLE groups_meta ADD COLUMN asks_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        )
+        .map_err(write_err_sql)?;
+    }
+    Ok(())
 }
 
 fn ensure_owner_only_file(path: &Path) -> Result<(), GroupStoreError> {
@@ -1863,6 +1893,13 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
+            let dir_mode = fs::metadata(&dir).expect("dir exists").permissions().mode();
+            assert_eq!(dir_mode & 0o777, 0o700, "groups/ must be 0700");
+            let blobs_mode = fs::metadata(dir.join(BLOBS_DIR))
+                .expect("blobs dir exists")
+                .permissions()
+                .mode();
+            assert_eq!(blobs_mode & 0o777, 0o700, "groups/blobs/ must be 0700");
             let mode = fs::metadata(dir.join(DB_FILE))
                 .expect("db exists")
                 .permissions()
@@ -2076,6 +2113,49 @@ mod tests {
                 .any(|window| window == b"Mum")
         );
         assert_eq!(store.load().await.expect("loads resealed record"), record);
+
+        fs::remove_dir_all(&dir).expect("cleans up");
+    }
+
+    #[tokio::test]
+    async fn persists_asks_audit_log_and_federated_policy_across_reopen() {
+        let dir = temp_dir("asks-roundtrip");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))
+                .expect("sets permissive dir");
+        }
+        let store = SqliteGroupStore::new(&dir).expect("opens sqlite store");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = fs::metadata(&dir).expect("dir exists").permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "SqliteGroupStore must tighten dir to 0700");
+        }
+        let record = GroupRecord {
+            federated: FederatedSettings {
+                answer: true,
+                ask: true,
+                allowed_topics: vec!["dentist".into(), "school".into()],
+                redact_secrets: true,
+            },
+            asks: vec![AskRecord {
+                asked_by: "Dad".into(),
+                computer: "Desktop".into(),
+                question: "who is the dentist".into(),
+                answered: 1,
+                at: Timestamp(42_000),
+            }],
+            ..GroupRecord::default()
+        };
+        store.save(&record).await.expect("saves record with asks");
+        drop(store);
+
+        let reopened = SqliteGroupStore::new(&dir).expect("reopens sqlite store");
+        let loaded = reopened.load().await.expect("loads record");
+        assert_eq!(loaded.asks, record.asks);
+        assert_eq!(loaded.federated, record.federated);
 
         fs::remove_dir_all(&dir).expect("cleans up");
     }

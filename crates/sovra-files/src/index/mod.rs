@@ -115,71 +115,139 @@ impl LocalFileIndex {
         }
         crate::private_directory(&self.directory).map_err(|e| IndexError(e.to_string()))?;
         let path = self.directory.join("files.sqlite3");
-        match std::fs::symlink_metadata(&path) {
-            Ok(meta) if !meta.is_file() || meta.is_symlink() => {
-                return Err(IndexError(
-                    "The index database must be a regular file.".into(),
-                ));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let mut options = std::fs::OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt as _;
-                    options.mode(0o600);
+        for attempt in 0..2 {
+            ensure_index_file(&path)?;
+            match open_and_configure(&path) {
+                Ok(db) => return Ok(db),
+                Err(OpenError::Corrupt(error)) if attempt == 0 => {
+                    quarantine_corrupt_db(&path, &error)?;
                 }
-                match options.open(&path) {
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(io_error(&error)),
-                }
+                Err(OpenError::Corrupt(error)) => return Err(db_error(&error)),
+                Err(OpenError::Index(error)) => return Err(error),
             }
-            Err(error) => return Err(io_error(&error)),
-            Ok(_) => {}
         }
-        let mut db = Connection::open(path).map_err(|error| db_error(&error))?;
-        matching::register(&db).map_err(|error| db_error(&error))?;
-        db.busy_timeout(Duration::from_secs(5))
-            .map_err(|error| db_error(&error))?;
-        let version: i64 = db
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .map_err(|error| db_error(&error))?;
-        if version > SCHEMA_VERSION {
+        Err(IndexError(
+            "The local file index could not be opened after recovery.".into(),
+        ))
+    }
+}
+
+enum OpenError {
+    Corrupt(rusqlite::Error),
+    Index(IndexError),
+}
+
+fn ensure_index_file(path: &Path) -> Result<(), IndexError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() || meta.is_symlink() => {
             return Err(IndexError(
-                "This file index was created by a newer Sovra version.".into(),
+                "The index database must be a regular file.".into(),
             ));
         }
-        // `synchronous` belongs to the connection, not the file: set only by the
-        // connection that created the database, every later one synced the log on
-        // each commit. The index is derived data and stays consistent without that.
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=NORMAL;",
-        )
-        .map_err(|error| db_error(&error))?;
-        if version < SCHEMA_VERSION {
-            if version == 0 {
-                db.execute_batch("PRAGMA journal_mode=WAL;")
-                    .map_err(|e| db_error(&e))?;
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                options.mode(0o600);
             }
-            let tx = db
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(|e| db_error(&e))?;
-            // Another reader may have initialized this database while this
-            // connection waited for the migration lock.
-            let current: i64 = tx
-                .query_row("PRAGMA user_version", [], |r| r.get(0))
-                .map_err(|e| db_error(&e))?;
-            if current > SCHEMA_VERSION {
-                return Err(IndexError(
-                    "This file index was upgraded by a newer Sovra version.".into(),
-                ));
+            match options.open(path) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(io_error(&error)),
             }
-            migrate(&tx, current, SCHEMA_VERSION)?;
-            tx.commit().map_err(|e| db_error(&e))?;
         }
-        Ok(db)
+        Err(error) => return Err(io_error(&error)),
+        Ok(_) => {}
     }
+    Ok(())
+}
+
+fn is_corrupt_db_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+    )
+}
+
+fn map_open_err(error: rusqlite::Error) -> OpenError {
+    if is_corrupt_db_error(&error) {
+        OpenError::Corrupt(error)
+    } else {
+        OpenError::Index(db_error(&error))
+    }
+}
+
+fn open_and_configure(path: &Path) -> Result<Connection, OpenError> {
+    let mut db = Connection::open(path).map_err(map_open_err)?;
+    matching::register(&db).map_err(map_open_err)?;
+    db.busy_timeout(Duration::from_secs(5))
+        .map_err(map_open_err)?;
+    let version: i64 = db
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(map_open_err)?;
+    if version > SCHEMA_VERSION {
+        return Err(OpenError::Index(IndexError(
+            "This file index was created by a newer Sovra version.".into(),
+        )));
+    }
+    // `synchronous` belongs to the connection, not the file: set only by the
+    // connection that created the database, every later one synced the log on
+    // each commit. The index is derived data and stays consistent without that.
+    db.execute_batch(
+        "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-16384; PRAGMA temp_store=MEMORY; PRAGMA mmap_size=268435456;",
+    )
+    .map_err(map_open_err)?;
+    let journal_mode: String = db
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .map_err(map_open_err)?;
+    if !journal_mode.eq_ignore_ascii_case("wal") {
+        db.execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(map_open_err)?;
+    }
+    if version < SCHEMA_VERSION {
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(map_open_err)?;
+        // Another reader may have initialized this database while this
+        // connection waited for the migration lock.
+        let current: i64 = tx
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(map_open_err)?;
+        if current > SCHEMA_VERSION {
+            return Err(OpenError::Index(IndexError(
+                "This file index was upgraded by a newer Sovra version.".into(),
+            )));
+        }
+        migrate(&tx, current, SCHEMA_VERSION).map_err(OpenError::Index)?;
+        tx.commit().map_err(map_open_err)?;
+    }
+    Ok(db)
+}
+
+fn quarantine_corrupt_db(path: &Path, error: &rusqlite::Error) -> Result<(), IndexError> {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let quarantine = path.with_file_name(format!("files.sqlite3.corrupt-{stamp}"));
+    for suffix in ["", "-wal", "-shm"] {
+        let from = PathBuf::from(format!("{}{suffix}", path.display()));
+        let to = PathBuf::from(format!("{}{suffix}.corrupt-{stamp}", path.display()));
+        match std::fs::rename(&from, &to) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(io_error(&err)),
+        }
+    }
+    tracing::warn!(
+        path = %path.display(),
+        quarantine = %quarantine.display(),
+        error = %error,
+        "quarantined corrupt file index database; recreating a fresh index"
+    );
+    Ok(())
 }
 
 /// Brings a database from the version it was saved with up to `target`, one step at a
@@ -251,7 +319,7 @@ fn name_catalogued_files(tx: &Connection) -> Result<(), IndexError> {
 impl FileIndex for LocalFileIndex {
     fn table_wording(&self, reference: &PassageRef) -> Result<Option<String>, IndexError> {
         let db = self.connect()?;
-        let mut stmt = db.prepare("SELECT c.body FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.id=?2 AND f.current_version=?3 AND f.available=1 ORDER BY vc.ordinal").map_err(|e|db_error(&e))?;
+        let mut stmt = db.prepare("SELECT c.body,vc.start_line,vc.end_line FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.id=?2 AND f.current_version=?3 AND f.available=1 ORDER BY vc.ordinal").map_err(|e|db_error(&e))?;
         let mut rows = stmt
             .query(params![
                 reference.root_id,
@@ -260,9 +328,17 @@ impl FileIndex for LocalFileIndex {
             ])
             .map_err(|e| db_error(&e))?;
         let mut whole = String::new();
+        let mut prev_end_line: Option<u32> = None;
         while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
             let text: String = row.get(0).map_err(|e| db_error(&e))?;
-            let body = sovra_core::file_index::passage_wording(&text);
+            let start_line: u32 = row.get(1).map_err(|e| db_error(&e))?;
+            let end_line: u32 = row.get(2).map_err(|e| db_error(&e))?;
+            let mut body = sovra_core::file_index::passage_wording(&text);
+            if let Some(prev_end) = prev_end_line {
+                let skip = overlap_prefix_len(&whole, prev_end, body, start_line);
+                body = &body[skip..];
+            }
+            prev_end_line = Some(end_line);
             if whole.len() + body.len() > sovra_core::knowledge_analysis::MAX_ANALYSIS_BYTES {
                 return Ok(None);
             }
@@ -469,6 +545,7 @@ impl FileIndex for LocalFileIndex {
         report.finish(&tx)?;
         history::finish(&tx, activity, root.status)?;
         tx.commit().map_err(|e| db_error(&e))?;
+        let _ = db.execute_batch("PRAGMA optimize;");
         observer.progress(&root);
         Ok(root)
     }
@@ -585,6 +662,17 @@ impl FileIndex for LocalFileIndex {
             .map_err(|error| db_error(&error))?;
         let rebuild = leaving.saturating_mul(REBUILD_SHARE) >= total;
         let triggers = if rebuild {
+            // Contentless language stem tables cannot run FTS5 rebuild; drop them before
+            // suspending triggers so they refill cleanly on the next search in that language.
+            matching::forget_languages(&tx).map_err(|error| db_error(&error))?;
+            // Invalidate any summaries referencing files from this folder before
+            // suspending `summary_deleted_source`.
+            tx.execute(
+                "UPDATE index_summaries SET invalidated=CAST(strftime('%s','now') AS INTEGER),reason='\"source_changed\"'
+                 WHERE invalidated IS NULL AND id IN (SELECT s.summary_id FROM index_summary_sources s JOIN index_files f ON f.id=s.file_id WHERE f.root_id=?1)",
+                [root_id],
+            )
+            .map_err(|error| db_error(&error))?;
             suspend_row_triggers(&tx)?
         } else {
             Vec::new()
@@ -606,14 +694,26 @@ impl FileIndex for LocalFileIndex {
         if rebuild {
             tx.execute_batch(
                 "INSERT INTO index_fts(index_fts) VALUES('rebuild');
-                 INSERT INTO index_word_forms(index_word_forms) VALUES('rebuild');",
+                 INSERT INTO index_word_forms(index_word_forms) VALUES('rebuild');
+                 DELETE FROM index_auto_counts;
+                 INSERT INTO index_auto_counts(facet,label,n)
+                     SELECT 'kind',kind,count(*) FROM index_auto_files WHERE kind IS NOT NULL GROUP BY kind;
+                 INSERT INTO index_auto_counts(facet,label,n)
+                     SELECT 'area',area,count(*) FROM index_auto_files WHERE area IS NOT NULL GROUP BY area;
+                 INSERT INTO index_auto_counts(facet,label,n)
+                     SELECT 'finding',category,count(*) FROM index_auto_findings GROUP BY category;
+                 INSERT INTO index_auto_counts(facet,label,n)
+                     SELECT facet,label,count(*) FROM index_auto_terms GROUP BY facet,label;
+                 UPDATE index_auto_state SET revision=revision+1;",
             )
             .map_err(|error| db_error(&error))?;
         }
         restore_row_triggers(&tx, &triggers)?;
         tx.execute("DELETE FROM index_roots WHERE id=?1", [root_id])
             .map_err(|error| db_error(&error))?;
-        tx.commit().map_err(|error| db_error(&error))
+        tx.commit().map_err(|error| db_error(&error))?;
+        let _ = db.execute_batch("PRAGMA optimize;");
+        Ok(())
     }
 
     fn search(&self, query: &IndexQuery) -> Result<Vec<IndexPassage>, IndexError> {
@@ -642,10 +742,8 @@ impl FileIndex for LocalFileIndex {
             + "%";
         let db = self.connect()?;
         // Identifiers, paths and explicitly quoted searches keep their literal tokens.
-        let literal = query
-            .text
-            .chars()
-            .any(|c| c.is_numeric() || matches!(c, '-' | '_' | '/' | '.' | '"' | ':' | '\\'));
+        // Trailing sentence punctuation (e.g. "Find running costs.") does not disable stemming.
+        let literal = query_needs_literal(&query.text);
         let stemmed;
         let mut source = query.text.as_str();
         let (table, terms) = if literal {
@@ -841,8 +939,8 @@ fn set_train_mark(db: &Connection, id: &str, enabled: bool) -> Result<(), IndexE
 }
 
 /// Current text of a folder's files in path order, one string per file, with
-/// the search headers taken off. Chunks of one file are contiguous slices of
-/// its text, so joining them restores the file.
+/// the search headers taken off. Consecutive chunks may carry a small overlap
+/// between boundaries, which is stripped here so each file comes back intact.
 fn training_text(
     db: &Connection,
     root_id: &str,
@@ -850,7 +948,7 @@ fn training_text(
 ) -> Result<Vec<String>, IndexError> {
     let mut statement = db
         .prepare(
-            "SELECT f.id,c.body FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 ORDER BY f.path,vc.ordinal",
+            "SELECT f.id,c.body,vc.start_line,vc.end_line FROM index_files f JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_chunks c ON c.id=vc.chunk_id WHERE f.root_id=?1 AND f.available=1 ORDER BY f.path,vc.ordinal",
         )
         .map_err(|error| db_error(&error))?;
     let mut rows = statement
@@ -858,19 +956,28 @@ fn training_text(
         .map_err(|error| db_error(&error))?;
     let mut files: Vec<String> = Vec::new();
     let mut current: Option<String> = None;
+    let mut prev_end_line: Option<u32> = None;
     let mut total = 0usize;
     while total < max_bytes
         && let Some(row) = rows.next().map_err(|error| db_error(&error))?
     {
         let file: String = row.get(0).map_err(|error| db_error(&error))?;
         let body: String = row.get(1).map_err(|error| db_error(&error))?;
-        let wording = sovra_core::file_index::passage_wording(&body);
-        let wording = &wording[..wording.floor_char_boundary(max_bytes - total)];
-        total += wording.len();
+        let start_line: u32 = row.get(2).map_err(|error| db_error(&error))?;
+        let end_line: u32 = row.get(3).map_err(|error| db_error(&error))?;
+        let mut wording = sovra_core::file_index::passage_wording(&body);
         if current.as_deref() != Some(file.as_str()) {
             current = Some(file);
             files.push(String::new());
+        } else if let Some(prev_end) = prev_end_line
+            && let Some(text) = files.last()
+        {
+            let matched = overlap_prefix_len(text, prev_end, wording, start_line);
+            wording = &wording[matched..];
         }
+        prev_end_line = Some(end_line);
+        let wording = &wording[..wording.floor_char_boundary(max_bytes - total)];
+        total += wording.len();
         if let Some(text) = files.last_mut() {
             text.push_str(wording);
         }
@@ -911,30 +1018,66 @@ fn digest(bytes: &[u8]) -> String {
     }
 }
 
-/// Row triggers whose per-record work dominates removal of a large folder.
-/// Names are a fixed allow-list: SQLite cannot bind an identifier.
-const ROW_TRIGGERS: &[&str] = &[
-    "catalogue_delete",
-    "summary_deleted_source",
-    "index_chunks_delete",
-    "word_forms_delete",
-];
+/// Returns the byte length of the overlapping prefix between consecutive chunks when
+/// `next_start_line <= prev_end_line`, bounded by `scan::CHUNK_OVERLAP_BYTES`.
+pub(super) fn overlap_prefix_len(
+    prev: &str,
+    prev_end_line: u32,
+    next: &str,
+    next_start_line: u32,
+) -> usize {
+    if next_start_line > prev_end_line {
+        return 0;
+    }
+    let max_ov = scan::CHUNK_OVERLAP_BYTES.min(prev.len()).min(next.len());
+    for len in (1..=max_ov).rev() {
+        if next.is_char_boundary(len)
+            && prev.is_char_boundary(prev.len() - len)
+            && prev.ends_with(&next[..len])
+        {
+            return len;
+        }
+    }
+    0
+}
 
+/// Returns `true` when a search query contains identifiers, paths, numbers, or quotes
+/// that should bypass Porter stemming. Trailing sentence punctuation is ignored so
+/// natural sentences like `"Find running costs."` still benefit from stemming.
+pub(super) fn query_needs_literal(text: &str) -> bool {
+    text.split_whitespace().any(|token| {
+        let token = token.trim_end_matches(['.', ',', ';', '!', '?']);
+        token
+            .chars()
+            .any(|c| c.is_numeric() || matches!(c, '-' | '_' | '/' | '.' | '"' | ':' | '\\'))
+    })
+}
+
+/// Suspend all row-level triggers on files, chunks, derived auto tables, and stem tables
+/// so bulk folder removal doesn't pay per-row FTS and count maintenance.
+/// Grant-level triggers on `index_roots` stay active.
 fn suspend_row_triggers(tx: &rusqlite::Transaction<'_>) -> Result<Vec<String>, IndexError> {
-    let mut saved = Vec::new();
-    for name in ROW_TRIGGERS {
-        let sql: Option<String> = tx
-            .query_row(
-                "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?1",
-                [*name],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| db_error(&error))?;
-        let Some(sql) = sql else {
-            continue;
-        };
-        tx.execute(&format!("DROP TRIGGER {name}"), [])
+    let mut statement = tx
+        .prepare(
+            "SELECT name, sql FROM sqlite_master
+             WHERE type='trigger'
+               AND sql IS NOT NULL
+               AND (
+                   tbl_name IN ('index_files', 'index_chunks', 'index_auto_files', 'index_auto_findings', 'index_auto_terms')
+                   OR tbl_name GLOB 'index_stems_*'
+               )
+             ORDER BY name",
+        )
+        .map_err(|error| db_error(&error))?;
+    let rows: Vec<(String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .map_err(|error| db_error(&error))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|error| db_error(&error))?;
+    let mut saved = Vec::with_capacity(rows.len());
+    for (name, sql) in rows {
+        let quoted = name.replace('"', "\"\"");
+        tx.execute(&format!("DROP TRIGGER \"{quoted}\""), [])
             .map_err(|error| db_error(&error))?;
         saved.push(sql);
     }

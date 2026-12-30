@@ -33,22 +33,32 @@ impl WordPiece {
         let normalised = normalise(text);
         let mut ids = Vec::new();
         let mut piece = String::new();
+        let mut chars = Vec::new();
+        let mut word_ids = Vec::new();
         for word in pre_tokenise(&normalised) {
             if ids.len() >= max_tokens {
                 break;
             }
-            self.push_word(word, &mut ids, &mut piece);
+            self.push_word(word, &mut ids, &mut piece, &mut chars, &mut word_ids);
         }
         ids.truncate(max_tokens);
         ids
     }
 
-    fn push_word(&self, word: &str, ids: &mut Vec<u32>, piece: &mut String) {
-        let chars: Vec<(usize, char)> = word.char_indices().collect();
+    fn push_word(
+        &self,
+        word: &str,
+        ids: &mut Vec<u32>,
+        piece: &mut String,
+        chars: &mut Vec<(usize, char)>,
+        word_ids: &mut Vec<u32>,
+    ) {
+        chars.clear();
+        chars.extend(word.char_indices());
         if chars.len() > MAX_WORD_CHARS {
             return;
         }
-        let mut word_ids = Vec::new();
+        word_ids.clear();
         let mut start = 0;
         while start < chars.len() {
             let byte_start = chars[start].0;
@@ -67,7 +77,7 @@ impl WordPiece {
             word_ids.push(id);
             start = end;
         }
-        ids.extend(word_ids);
+        ids.extend_from_slice(word_ids);
     }
 }
 

@@ -46,9 +46,46 @@ pub fn federated_items(
     found: impl IntoIterator<Item = (String, Timestamp)>,
     owner_name: &str,
 ) -> Vec<FederatedItem> {
+    federated_items_filtered(found, owner_name, &FederatedSettings::default())
+}
+
+/// Returns whether a candidate statement is allowed under `allowed_topics`.
+/// An empty allow-list permits all topics; otherwise at least one trimmed,
+/// non-empty topic must match case-insensitively.
+pub fn topic_allowed(allowed_topics: &[String], text: &str) -> bool {
+    let active: Vec<&str> = allowed_topics
+        .iter()
+        .map(|topic| topic.trim())
+        .filter(|topic| !topic.is_empty())
+        .collect();
+    if active.is_empty() {
+        return true;
+    }
+    let haystack = text.to_lowercase();
+    active
+        .iter()
+        .any(|topic| haystack.contains(&topic.to_lowercase()))
+}
+
+/// Turns the owner's own recall results into outbound group answers while
+/// enforcing topic scoping and secret blocking from `settings`.
+pub fn federated_items_filtered(
+    found: impl IntoIterator<Item = (String, Timestamp)>,
+    owner_name: &str,
+    settings: &FederatedSettings,
+) -> Vec<FederatedItem> {
     let mut items: Vec<FederatedItem> = Vec::new();
-    for (statement, recorded_at) in found {
-        let worded = shareable_text(&statement, owner_name);
+    for (raw_statement, recorded_at) in found {
+        if !topic_allowed(&settings.allowed_topics, &raw_statement) {
+            continue;
+        }
+        if settings.redact_secrets && crate::secrets_scan::contains_secret(&raw_statement) {
+            continue;
+        }
+        let worded = shareable_text(&raw_statement, owner_name);
+        if settings.redact_secrets && crate::secrets_scan::contains_secret(&worded) {
+            continue;
+        }
         if worded.is_empty() || items.iter().any(|item| item.statement == worded) {
             continue;
         }
@@ -123,8 +160,13 @@ impl AskLimiter {
     }
 }
 
-/// This computer's choices for federated recall. Both start off.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+const fn default_true() -> bool {
+    true
+}
+
+/// This computer's choices for federated recall. Answering and asking start off;
+/// secret blocking starts on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FederatedSettings {
     /// Answer other computers' helpers from this computer's memory.
     #[serde(default)]
@@ -132,4 +174,23 @@ pub struct FederatedSettings {
     /// Ask the group's computers when this computer's helpers recall.
     #[serde(default)]
     pub ask: bool,
+    /// Optional topic allow-list. When non-empty, only facts matching at least
+    /// one topic (case-insensitively) may leave this computer in federated answers.
+    #[serde(default)]
+    pub allowed_topics: Vec<String>,
+    /// Drop any outbound federated answer containing a detected secret or key.
+    /// Defaults to `true` for safety, including when loading older saved records.
+    #[serde(default = "default_true")]
+    pub redact_secrets: bool,
+}
+
+impl Default for FederatedSettings {
+    fn default() -> Self {
+        Self {
+            answer: false,
+            ask: false,
+            allowed_topics: Vec::new(),
+            redact_secrets: true,
+        }
+    }
 }

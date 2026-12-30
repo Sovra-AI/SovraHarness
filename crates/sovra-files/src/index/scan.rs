@@ -104,8 +104,10 @@ fn run_observed(
     // single writer's cache. The limit is per connection and allocated on demand.
     db.pragma_update(None, "cache_size", -32_768_i64)
         .map_err(|e| db_error(&e))?;
-    let dir = Dir::open_ambient_dir(&root.path, cap_std::ambient_authority())
-        .map_err(|e| io_error(&e))?;
+    let dir = Arc::new(
+        Dir::open_ambient_dir(&root.path, cap_std::ambient_authority())
+            .map_err(|e| io_error(&e))?,
+    );
     if mounts::is_kernel(&dir) {
         // Listed before such folders were refused.
         unwanted::queue(db, &root.id, "")?;
@@ -164,6 +166,7 @@ fn run_observed(
         seen: known::Seen::default(),
         db,
         root,
+        root_dir: Arc::clone(&dir),
         observer,
         generation,
         excluded,
@@ -292,6 +295,7 @@ struct Scan<'a> {
     seen: known::Seen,
     db: &'a mut Connection,
     root: &'a mut IndexedRoot,
+    root_dir: Arc<Dir>,
     observer: &'a activity::Live<'a>,
     generation: i64,
     excluded: Option<PathBuf>,
@@ -324,7 +328,7 @@ impl Scan<'_> {
     }
 
     /// What the walk found out when it came to its end; `None` when it was stopped.
-    fn walk(&mut self, dir: Dir) -> Result<Option<walk::Walked>, IndexError> {
+    fn walk(&mut self, dir: Arc<Dir>) -> Result<Option<walk::Walked>, IndexError> {
         let readers = readers();
         let budget = read::ByteBudget::new(
             IN_FLIGHT_BYTES.max(self.root.scan_options.documents.source_bytes()),
@@ -342,7 +346,7 @@ impl Scan<'_> {
         };
         let context = read::ReadContext {
             root_id: self.root.id.clone(),
-            root_path: self.root.path.clone(),
+            root_dir: Arc::clone(&self.root_dir),
             generation: self.generation,
             budget: self.root.scan_options.documents,
             database: self.database.clone(),
@@ -365,6 +369,8 @@ impl Scan<'_> {
         } else {
             dir.try_clone().ok()
         };
+        let walk_dir = dir.try_clone().map_err(|e| io_error(&e))?;
+        drop(dir);
         std::thread::scope(|threads| {
             if let Some(counter_dir) = counter_dir {
                 let (scope, shared) = (&scope, &shared);
@@ -379,7 +385,7 @@ impl Scan<'_> {
                             known::Known::open(&context.database, &context.root_id, context.budget)
                         })
                         .flatten();
-                    walk::walk(dir, scope, known.as_ref(), shared, &job_tx, &out)
+                    walk::walk(walk_dir, scope, known.as_ref(), shared, &job_tx, &out)
                 })
             };
             let workers: Vec<_> = (0..readers)
@@ -549,7 +555,7 @@ impl Scan<'_> {
         let writer = Writer {
             live: self.observer,
             root_id: root.id.clone(),
-            root_path: root.path.clone(),
+            root_dir: Arc::clone(&self.root_dir),
             generation: *generation,
             activity: *activity,
         };
@@ -722,7 +728,7 @@ impl Scan<'_> {
         file_id(
             self.db,
             &self.root.id,
-            &self.root.path,
+            &self.root_dir,
             self.generation,
             path,
             physical,
@@ -734,7 +740,7 @@ impl Scan<'_> {
 struct Writer<'a> {
     live: &'a activity::Live<'a>,
     root_id: String,
-    root_path: PathBuf,
+    root_dir: Arc<Dir>,
     generation: i64,
     activity: i64,
 }
@@ -744,7 +750,7 @@ impl<'a> Writer<'a> {
         Self {
             live: scan.observer,
             root_id: scan.root.id.clone(),
-            root_path: scan.root.path.clone(),
+            root_dir: Arc::clone(&scan.root_dir),
             generation: scan.generation,
             activity: scan.activity,
         }
@@ -839,7 +845,7 @@ impl<'a> Writer<'a> {
         let id = file_id(
             tx,
             &self.root_id,
-            &self.root_path,
+            &self.root_dir,
             self.generation,
             path,
             &physical,
@@ -884,7 +890,7 @@ impl<'a> Writer<'a> {
         let file_id = file_id(
             tx,
             &self.root_id,
-            &self.root_path,
+            &self.root_dir,
             self.generation,
             &path,
             &physical,
@@ -964,6 +970,22 @@ impl<'a> Writer<'a> {
                 } else {
                     ""
                 };
+            let scrubbed = if source_text.is_empty() {
+                None
+            } else {
+                let scan = sovra_core::secrets_scan::redact_secrets(source_text);
+                if scan.count > 0 {
+                    tracing::debug!(
+                        path = %path,
+                        redacted_count = scan.count,
+                        "redacted secrets before indexing file text"
+                    );
+                    Some(scan.redacted)
+                } else {
+                    None
+                }
+            };
+            let source_text = scrubbed.as_deref().unwrap_or(source_text);
             let mut context = sovra_core::file_index::PassageContext::new(&path, source_text, None);
             for (ordinal, chunk) in chunks(source_text).into_iter().enumerate() {
                 self.live.saving_passage(ordinal as u64 + 1);
@@ -1138,7 +1160,7 @@ fn version_id(budget: DocumentBudget, file_id: &str, content_hash: &str) -> Stri
 fn file_id(
     db: &Connection,
     root_id: &str,
-    root_path: &Path,
+    root_dir: &Dir,
     generation: i64,
     path: &str,
     physical: &str,
@@ -1166,15 +1188,12 @@ fn file_id(
             .map_err(|error| db_error(&error))?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(|error| db_error(&error))?;
-        if let [(id, old_path)] = candidates.as_slice() {
-            let root = Dir::open_ambient_dir(root_path, cap_std::ambient_authority())
-                .map_err(|e| io_error(&e))?;
-            if root
+        if let [(id, old_path)] = candidates.as_slice()
+            && root_dir
                 .symlink_metadata(old_path)
                 .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-            {
-                return Ok(id.clone());
-            }
+        {
+            return Ok(id.clone());
         }
     }
     Ok(digest(
@@ -1311,11 +1330,44 @@ struct TextChunk<'a> {
     body: &'a str,
     start_line: u32,
     end_line: u32,
+    /// Non-overlapping end byte offset in the input string so streaming and exact
+    /// reconstruction never duplicate overlap bytes.
+    next_start: usize,
 }
 
-const MAX_CHUNK_BYTES: usize = 7_680;
+/// Sized so even a worst-case 4-byte UTF-8 `Source:`/`Section:` prefix fits alongside
+/// the full chunk body within `MAX_EMBEDDING_TEXT_BYTES` (8,196 bytes) without truncation.
+const MAX_CHUNK_BYTES: usize = 6_656;
+/// Small word-aligned overlap between consecutive chunks so facts straddling a boundary
+/// remain intact in at least one chunk.
+pub(super) const CHUNK_OVERLAP_BYTES: usize = 192;
 /// How far a cut may move forward to reach a line end or a gap between words.
 const BREAK_WINDOW: usize = 256;
+
+/// Finds a word- or line-aligned overlap start within `[core_start - max_overlap, core_start]`.
+fn overlap_start(text: &str, core_start: usize, max_overlap: usize) -> usize {
+    if core_start == 0 || max_overlap == 0 {
+        return core_start;
+    }
+    let earliest = text.ceil_char_boundary(core_start.saturating_sub(max_overlap));
+    if earliest >= core_start {
+        return core_start;
+    }
+    let window = &text[earliest..core_start];
+    if let Some(pos) = window.find('\n') {
+        let candidate = earliest + pos + 1;
+        if candidate < core_start {
+            return candidate;
+        }
+    }
+    if let Some((pos, ch)) = window.char_indices().find(|(_, ch)| ch.is_whitespace()) {
+        let candidate = earliest + pos + ch.len_utf8();
+        if candidate < core_start {
+            return candidate;
+        }
+    }
+    earliest
+}
 
 /// Moves a content-defined cut to the next line end, or failing that the next gap
 /// between words. Each passage is searched on its own, so a word cut in two is two
@@ -1355,7 +1407,8 @@ fn chunks(text: &str) -> Vec<TextChunk<'_>> {
     let mut result = Vec::new();
     let mut start = 0;
     let mut line = 1_u32;
-    // Max leaves room for the path and section prefix. Embeddings reject text over 8,196 bytes.
+    // Max leaves room for the path and section prefix (even 4-byte UTF-8).
+    // Embeddings reject text over 8,196 bytes.
     for chunk in fastcdc::v2020::FastCDC::new(text.as_bytes(), 512, 2048, MAX_CHUNK_BYTES) {
         let end = word_break(
             text,
@@ -1365,17 +1418,34 @@ fn chunks(text: &str) -> Vec<TextChunk<'_>> {
         if end <= start {
             continue;
         }
-        let body = &text[start..end];
-        let newlines =
-            u32::try_from(body.bytes().filter(|b| *b == b'\n').count()).unwrap_or(u32::MAX);
+        let core_len = end - start;
+        let max_overlap = CHUNK_OVERLAP_BYTES.min(MAX_CHUNK_BYTES.saturating_sub(core_len));
+        let chunk_start = if result.is_empty() {
+            start
+        } else {
+            overlap_start(text, start, max_overlap)
+        };
+        let body = &text[chunk_start..end];
+        let overlap_newlines = u32::try_from(
+            text[chunk_start..start]
+                .bytes()
+                .filter(|b| *b == b'\n')
+                .count(),
+        )
+        .unwrap_or(u32::MAX);
+        let core_newlines = u32::try_from(text[start..end].bytes().filter(|b| *b == b'\n').count())
+            .unwrap_or(u32::MAX);
+        let start_line = line.saturating_sub(overlap_newlines);
+        let body_newlines = overlap_newlines.saturating_add(core_newlines);
         result.push(TextChunk {
             body,
-            start_line: line,
-            end_line: line
-                .saturating_add(newlines)
+            start_line,
+            end_line: start_line
+                .saturating_add(body_newlines)
                 .saturating_sub(u32::from(body.ends_with('\n'))),
+            next_start: end,
         });
-        line = line.saturating_add(newlines);
+        line = line.saturating_add(core_newlines);
         start = end;
     }
     result
@@ -1406,6 +1476,18 @@ mod tests {
         assert_eq!(paths, ["n\\xfe", "n\\xff"]);
     }
 
+    fn reconstruct(text: &str, parts: &[TextChunk<'_>]) -> String {
+        let mut out = String::new();
+        let mut cursor = 0;
+        for part in parts {
+            let core_offset = part.next_start - part.body.len();
+            assert!(core_offset <= cursor);
+            out.push_str(&text[cursor..part.next_start]);
+            cursor = part.next_start;
+        }
+        out
+    }
+
     #[test]
     fn content_chunks_preserve_utf8_and_reuse_unmodified_regions_after_an_insertion() {
         use std::fmt::Write as _;
@@ -1414,10 +1496,16 @@ mod tests {
             let _ = writeln!(text, "Line {n}: flowering cây 🌳 {}", n * 15_485_863);
         }
         let before = chunks(&text);
-        assert_eq!(before.iter().map(|c| c.body).collect::<String>(), text);
+        assert_eq!(reconstruct(&text, &before), text);
+        // Consecutive chunks overlap smoothly so facts near boundaries stay intact.
+        assert!(
+            before
+                .windows(2)
+                .any(|w| w[1].start_line <= w[0].end_line && w[1].body.len() <= MAX_CHUNK_BYTES)
+        );
         let changed = format!("A new opening paragraph.\n{text}");
         let after = chunks(&changed);
-        assert_eq!(after.iter().map(|c| c.body).collect::<String>(), changed);
+        assert_eq!(reconstruct(&changed, &after), changed);
         let reused = after
             .iter()
             .filter(|chunk| before.iter().any(|old| old.body == chunk.body))
@@ -1441,7 +1529,7 @@ mod tests {
         }
         let parts = chunks(&text);
         assert!(parts.len() > 10);
-        assert_eq!(parts.iter().map(|c| c.body).collect::<String>(), text);
+        assert_eq!(reconstruct(&text, &parts), text);
         for part in &parts[..parts.len() - 1] {
             assert!(part.body.len() <= MAX_CHUNK_BYTES);
             assert!(
@@ -1460,9 +1548,7 @@ mod tests {
         assert!(parts.iter().all(|part| part.body.ends_with('\n')));
         // A run with no gap in reach still gets cut, and nothing is lost.
         let solid = "x".repeat(40_000);
-        assert_eq!(
-            chunks(&solid).iter().map(|c| c.body).collect::<String>(),
-            solid
-        );
+        let parts = chunks(&solid);
+        assert_eq!(reconstruct(&solid, &parts), solid);
     }
 }

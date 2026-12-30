@@ -146,7 +146,7 @@ async fn explicit_memory_corrections_keep_sources_and_roll_back_stale_edits_whil
     let current = store.memory_fact(&corrected).await.unwrap();
     assert!(current.is_current());
     assert_eq!(current.replaces, Some(original.clone()));
-    assert_eq!(current.entities, Vec::<String>::new());
+    assert_eq!(current.entities, vec!["Tea".to_owned()]);
     assert!(current.extraction.is_none());
     let source = store
         .episode(current.source.as_ref().unwrap())

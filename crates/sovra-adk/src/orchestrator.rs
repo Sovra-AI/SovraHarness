@@ -215,13 +215,20 @@ pub(crate) fn build(mut parts: OrchestratorParts) -> Result<Arc<dyn Agent>, Erro
         for provider in &equipping {
             instruction.push_str(&provider.procedure());
         }
-        let llm = match equipping.iter().find_map(|provider| provider.first_call()) {
-            Some(rule) => RequiredFirstCall::wrap(Arc::clone(&parts.llm), rule),
-            None => Arc::clone(&parts.llm),
+        let web_only = needs == [Capability::WebSearch];
+        let mut llm = if web_only {
+            crate::recall::skip_auto_recall(Arc::clone(&parts.llm))
+        } else {
+            Arc::clone(&parts.llm)
         };
+        if let Some(rule) = equipping.iter().find_map(|provider| provider.first_call()) {
+            llm = RequiredFirstCall::wrap(llm, rule);
+        }
         // A provider may already carry a shared reader (read_attachment);
-        // ADK rejects duplicate tool names.
+        // ADK rejects duplicate tool names. Web-only specialists skip personal
+        // memory auto-recall, so they must not receive search_saved_details.
         let shared: Vec<Arc<dyn Tool>> = capabilities::shared_knowledge_tools(&parts.parent_tools)
+            .filter(|shared| !(web_only && shared.name() == crate::recall::LOOKUP_NAME))
             .filter(|shared| tools.iter().all(|tool| tool.name() != shared.name()))
             .collect();
         tools.extend(shared);
@@ -1404,6 +1411,85 @@ mod tests {
                     .count(),
                 1,
                 "the chat is sent once, not twice"
+            );
+        });
+    }
+
+    struct PrivateMemoryReader;
+    #[async_trait::async_trait]
+    impl sovra_core::MemoryReader for PrivateMemoryReader {
+        async fn search(
+            &self,
+            _query: sovra_core::MemorySearch,
+        ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
+            let source = sovra_core::Episode {
+                id: sovra_core::EpisodeId("episode:secret".into()),
+                session_id: "private".into(),
+                kind: sovra_core::EpisodeKind::UserMessage,
+                content: "PRIVATE-MEMORY-SENTINEL: passport number 998877".into(),
+                occurred_at: sovra_core::Timestamp(1),
+            };
+            let mut context = sovra_core::MemoryContext::default();
+            context.push(
+                &sovra_core::Fact {
+                    id: sovra_core::FactId("fact:secret".into()),
+                    content: source.content.clone(),
+                    entities: vec![],
+                    source: Some(source.id.clone()),
+                    replaces: None,
+                    extraction: None,
+                    created_at: sovra_core::Timestamp(2),
+                    valid_at: None,
+                    invalid_at: None,
+                    expired_at: None,
+                    stopped_at: None,
+                },
+                &source,
+            );
+            Ok(context)
+        }
+    }
+
+    #[test]
+    fn web_search_specialist_skips_auto_injected_personal_memories() {
+        drive(async {
+            let llm = Arc::new(FollowUpLlm::default());
+            let search = SearchClient::from_fn(|_query| async {
+                Ok(r#"{"results":[{"title":"DIFC fees","url":"https://difc.example/fees","content":"USD 1,500"}]}"#.to_owned())
+            });
+            let earlier =
+                sovra_core::ConversationContext::from_messages(&[sovra_core::ChatMessage::user(
+                    "1",
+                    "I want to incorporate an AI company called Sovra in the UAE",
+                    "now",
+                )]);
+            let harness = harness_with(Arc::clone(&llm) as Arc<dyn Llm>)
+                .with_web_search(search)
+                .and_then(|harness| harness.with_working_context(Some(&earlier)))
+                .and_then(|harness| {
+                    harness.with_conversation_memory(
+                        Some(Arc::new(PrivateMemoryReader)),
+                        "What is the DIFC licence price?",
+                        sovra_core::Timestamp(10),
+                    )
+                })
+                .expect("harness");
+            let (tx, rx) = async_channel::unbounded();
+            harness
+                .run_prompt("web-privacy", "What is the DIFC licence price?", &tx)
+                .await;
+            let _ = collect_answer(&rx).await;
+            let seen = llm.helper_saw.lock().expect("helper notes").clone();
+            let [helper_request] = &seen[..] else {
+                panic!("the search helper must run once: {seen:?}");
+            };
+            assert!(
+                !helper_request.contains("PRIVATE-MEMORY-SENTINEL"),
+                "WebSearchAgent must not receive auto-injected personal memories: {helper_request}"
+            );
+            assert!(
+                helper_request.contains("incorporate an AI company called Sovra in the UAE"),
+                "WebSearchAgent must keep the conversation context: {helper_request}"
             );
         });
     }

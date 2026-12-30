@@ -5891,7 +5891,9 @@ impl Shell {
                             render_chat_column(self, cx).into_any_element()
                         })
                         .into_any_element(),
-                    NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
+                    NavTab::Knowledge => {
+                        render_knowledge_view(self, self.history_compact, cx).into_any_element()
+                    }
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
                     NavTab::Workflows => crate::workflows_view::render(self, cx).into_any_element(),
                     NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),

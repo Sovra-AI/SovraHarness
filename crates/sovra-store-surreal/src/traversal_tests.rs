@@ -42,9 +42,15 @@ FOR $i IN 0..400 {
     IF $i % 10 = 7 { RELATE $f->repeats->(type::record('fact', string::concat('k', <string> ($i - 1)))); };
     IF $i % 37 = 0 { UPDATE $f SET stopped_at = $i, invalid_at = $i, expired_at = $i; };
     IF $i % 41 = 0 { UPDATE $e SET revoked_at = $i; };
-    CREATE type::record('memory_job', string::concat('k', <string> ($i))) SET episode = $e, session_id = 'seeded', attempts = 0,
+    LET $job = type::record('memory_job', string::concat('k', <string> ($i)));
+    LET $next_f = type::record('fact', string::concat('k', <string> (($i + 1) % 400)));
+    CREATE $job SET episode = $e, session_id = 'seeded', attempts = 0,
         state = IF $i % 5 = 0 { 'pending' } ELSE { 'complete' },
-        fact_ids = IF $i % 6 = 0 { [] } ELSE { [$f, type::record('fact', string::concat('k', <string> (($i + 1) % 400)))] };
+        fact_ids = IF $i % 6 = 0 { [] } ELSE { [$f, $next_f] };
+    IF $i % 6 != 0 {
+        RELATE $job->produced->$f;
+        RELATE $job->produced->$next_f;
+    };
 };";
 
 async fn seeded() -> SurrealStore {
@@ -338,6 +344,14 @@ async fn details_of_one_source_and_sources_of_one_detail_are_the_same_as_before(
     )
     .await;
     assert!(jobs.contains("memory_job_episode"), "{jobs}");
+    let produced = plan(
+        &store,
+        "SELECT VALUE episode FROM $fact<-produced<-memory_job",
+        ("fact", fact(104)),
+    )
+    .await;
+    assert!(produced.contains("GraphEdgeScan"), "{produced}");
+    assert!(!produced.contains("TableScan"), "{produced}");
 }
 
 /// The engine picks an index on the listed details of a job when one exists, and

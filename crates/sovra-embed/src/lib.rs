@@ -28,8 +28,13 @@ pub const MODEL_ID: &str = "potion-retrieval-32M@6fc8051-int8";
 /// Output dimension of the bundled model.
 pub const DIMENSION: usize = 512;
 
-/// The `Model2Vec` default token budget per text.
+/// The `Model2Vec` default token budget per short text (pinned by `tests/golden.json`).
+#[cfg(test)]
 const MAX_TOKENS: usize = 512;
+
+/// Extended token budget for long chunks so static embeddings see the entire chunk
+/// (beyond the first 512 tokens) without altering output for texts `<= 512` tokens.
+const LONG_MAX_TOKENS: usize = 2048;
 
 // Statics, not consts: a const is copied into each place that names it and into the
 // crate's metadata, at 33 MB a copy.
@@ -80,7 +85,9 @@ impl BundledEmbedder {
     /// One text as a unit vector. Text the model has no words for (another script,
     /// only emoji) gets a direction of its own, so it only matches the same text.
     pub fn embed_text(&self, text: &str) -> Vec<f32> {
-        let vector = self.table.pool(&self.wordpiece().encode(text, MAX_TOKENS));
+        let vector = self
+            .table
+            .pool(&self.wordpiece().encode(text, LONG_MAX_TOKENS));
         if vector.iter().any(|value| *value != 0.0) {
             vector
         } else {
@@ -96,7 +103,7 @@ impl TextEmbedder for BundledEmbedder {
     async fn embed(&self, input: &[String]) -> Result<Vec<EmbeddingVector>, IndexError> {
         input
             .iter()
-            .map(|text| EmbeddingVector::new(self.embed_text(text)))
+            .map(|text| EmbeddingVector::from_unit_norm(self.embed_text(text)))
             .collect()
     }
 }
@@ -214,6 +221,21 @@ mod tests {
         bytes.extend([1_u8, 0]);
         assert!(BundledEmbedder::from_parts("tea\n", Vec::leak(bytes)).is_none());
         assert!(BundledEmbedder::from_parts("tea\n", b"not a table").is_none());
+    }
+
+    #[test]
+    fn keyword_past_token_512_is_included_in_long_chunk_pooling() {
+        let embedder = toy();
+        let mut long_text = "tea ".repeat(700);
+        long_text.push_str("bicycle");
+        let long_vec = embedder.embed_text(&long_text);
+        let tea_only = embedder.embed_text(&"tea ".repeat(700));
+        let query = embedder.embed_text("bicycle");
+        assert!(
+            cosine(&long_vec, &query) > 0.0,
+            "keyword at token #701 must contribute to pooled vector"
+        );
+        assert!(cosine(&long_vec, &query) > cosine(&tea_only, &query));
     }
 }
 

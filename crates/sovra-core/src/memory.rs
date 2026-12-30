@@ -315,6 +315,126 @@ pub fn fuse_rrf(legs: Vec<Vec<Fact>>, limit: usize) -> Vec<RecalledFact> {
         .collect()
 }
 
+/// Maximum non-destructive ACT-R recency tie-breaker bonus applied by [`fuse_hybrid`].
+const RECENCY_BONUS_MAX: f32 = 0.05;
+const RECENCY_HALF_LIFE_DAYS: f64 = 30.0;
+const MS_PER_DAY: f64 = 86_400_000.0;
+
+/// Chooses the lexical share `alpha` in `[0, 1]` for hybrid convex combination:
+/// identifier/code/digit/quoted queries lean lexical (`0.70`), while natural-language
+/// conceptual queries lean slightly semantic (`0.45` lexical / `0.55` semantic).
+fn query_lexical_weight(query: &str) -> f32 {
+    let trimmed = query.trim();
+    let has_quote = trimmed.contains('"') || trimmed.contains('`');
+    let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+    let has_code_punct = trimmed.contains("::")
+        || trimmed.contains("->")
+        || trimmed.contains("=>")
+        || trimmed.contains('_')
+        || trimmed.contains('/')
+        || trimmed.contains('\\');
+    let has_camel = trimmed.split_whitespace().any(|tok| {
+        let mut chars = tok.chars().filter(|c| c.is_alphanumeric());
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        let rest: Vec<char> = chars.collect();
+        first.is_ascii_lowercase() && rest.iter().any(char::is_ascii_uppercase)
+    });
+    if has_quote || has_digit || has_code_punct || has_camel {
+        0.70
+    } else {
+        0.45
+    }
+}
+
+/// Balanced query-adaptive convex combination of **one** collapsed lexical ranking
+/// and semantic cosine hits, avoiding the N-to-1 imbalance of passing every keyword
+/// term as a separate equal-weight RRF leg.
+///
+/// - Collapses all `lexical_legs` via RRF and normalizes to `[0, 1]`.
+/// - Normalizes semantic cosine similarities to `[0, 1]`.
+/// - Weights lexical by `alpha(query)` (`0.70` for code/digits/quotes, `0.45` for
+///   natural language) and semantic by `1 - alpha(query)`.
+/// - Applies a bounded ACT-R recency bonus (`<= 0.05`, disabled when `historical`).
+pub fn fuse_hybrid(
+    lexical_legs: Vec<Vec<Fact>>,
+    semantic_hits: Vec<(Fact, f64)>,
+    query: &str,
+    now: Timestamp,
+    historical: bool,
+    limit: usize,
+) -> Vec<RecalledFact> {
+    use std::collections::HashMap;
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut facts: HashMap<FactId, Fact> = HashMap::new();
+    let mut lex_raw: HashMap<FactId, f32> = HashMap::new();
+    let fused_lex = ranked_fusion(lexical_legs, usize::MAX, |fact| fact.id.clone());
+    let mut max_lex: f32 = 0.0;
+    for (fact, score) in fused_lex {
+        if score > max_lex {
+            max_lex = score;
+        }
+        lex_raw.insert(fact.id.clone(), score);
+        facts.entry(fact.id.clone()).or_insert(fact);
+    }
+    let mut sem_norm: HashMap<FactId, f32> = HashMap::new();
+    for (fact, cosine) in semantic_hits {
+        if !cosine.is_finite() {
+            continue;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let normalized = cosine.clamp(0.0, 1.0) as f32;
+        let entry = sem_norm.entry(fact.id.clone()).or_insert(0.0);
+        if normalized > *entry {
+            *entry = normalized;
+        }
+        facts.entry(fact.id.clone()).or_insert(fact);
+    }
+    let alpha = query_lexical_weight(query);
+    let beta = 1.0 - alpha;
+    let mut results: Vec<RecalledFact> = facts
+        .into_iter()
+        .map(|(id, fact)| {
+            let lex = if max_lex > 0.0 {
+                lex_raw.get(&id).copied().unwrap_or(0.0) / max_lex
+            } else {
+                0.0
+            };
+            let sem = sem_norm.get(&id).copied().unwrap_or(0.0);
+            let recency = if historical {
+                0.0
+            } else {
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "millis delta fits cleanly in f64"
+                )]
+                let age_days = (now.millis().saturating_sub(fact.created_at.millis()).max(0)
+                    as f64)
+                    / MS_PER_DAY;
+                #[allow(clippy::cast_possible_truncation)]
+                let bonus = (f64::from(RECENCY_BONUS_MAX)
+                    / (1.0 + age_days / RECENCY_HALF_LIFE_DAYS)) as f32;
+                bonus.clamp(0.0, RECENCY_BONUS_MAX)
+            };
+            RecalledFact {
+                fact,
+                score: alpha * lex + beta * sem + recency,
+            }
+        })
+        .collect();
+    results.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.fact.id.0.cmp(&b.fact.id.0))
+    });
+    results.truncate(limit);
+    results
+}
+
 fn ranked_fusion<T, K: Clone + Eq + std::hash::Hash>(
     legs: Vec<Vec<T>>,
     limit: usize,
@@ -467,6 +587,15 @@ pub trait MemoryStore: Send + Sync {
     /// "not tracked": readers then never reuse an earlier read.
     async fn memory_revision(&self) -> Result<u64, MemoryError> {
         Ok(0)
+    }
+
+    /// Revision of revocations, invalidations, removals, edits, and policy changes.
+    /// Unlike [`Self::memory_revision`], purely additive background extraction does
+    /// not advance it, so active recall does not discard valid evidence when a new
+    /// fact finishes extracting. Defaults to [`Self::memory_revision`] for stores
+    /// that do not track it separately.
+    async fn memory_revocation_revision(&self) -> Result<u64, MemoryError> {
+        self.memory_revision().await
     }
 
     /// Newest current details about the person, for the standing "About you"
@@ -933,6 +1062,52 @@ mod tests {
             ..fact("a")
         };
         assert!(!expired.is_current());
+    }
+
+    #[test]
+    fn hybrid_fusion_prevents_noisy_lexical_matches_from_drowning_out_semantic_winner() {
+        let now = Timestamp(100 * 86_400_000);
+        let mut sem_winner = fact("sem-winner");
+        sem_winner.created_at = Timestamp(10 * 86_400_000);
+        let mut noise1 = fact("noise-1");
+        noise1.created_at = now;
+        let mut noise2 = fact("noise-2");
+        noise2.created_at = now;
+        let mut noise3 = fact("noise-3");
+        noise3.created_at = now;
+        let lexical_legs = vec![vec![noise1.clone()], vec![noise2], vec![noise3]];
+        let semantic_hits = vec![(sem_winner.clone(), 0.95)];
+        let fused = fuse_hybrid(
+            lexical_legs.clone(),
+            semantic_hits.clone(),
+            "What snacks are safe to pack for the trip?",
+            now,
+            false,
+            10,
+        );
+        assert_eq!(fused[0].fact.id, sem_winner.id);
+        assert!(fused[0].score > fused[1].score);
+        // On a code/identifier query, lexical dominates.
+        let code_fused = fuse_hybrid(
+            lexical_legs,
+            semantic_hits,
+            "ERR_4092 timeout in `sync_worker`",
+            now,
+            true,
+            10,
+        );
+        assert_eq!(code_fused[0].fact.id, noise1.id);
+        // Recency bonus is disabled when historical == true.
+        let hist_old = fuse_hybrid(
+            vec![],
+            vec![(sem_winner, 0.80)],
+            "snack ideas",
+            now,
+            true,
+            5,
+        );
+        let hist_new = fuse_hybrid(vec![], vec![(noise1, 0.80)], "snack ideas", now, true, 5);
+        assert!((hist_old[0].score - hist_new[0].score).abs() < f32::EPSILON);
     }
 
     #[test]

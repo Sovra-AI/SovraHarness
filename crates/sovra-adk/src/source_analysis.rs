@@ -42,6 +42,9 @@ impl Tool for Analyze {
     fn is_read_only(&self) -> bool {
         true
     }
+    fn is_concurrency_safe(&self) -> bool {
+        true
+    }
     fn parameters_schema(&self) -> Option<Value> {
         Some(
             json!({"type":"object","properties":{"text":{"type":"string","maxLength":65536},"options":{"type":"object","properties":{"language":{"enum":["english","french","german","spanish","italian","portuguese","dutch","arabic"]},"window_seconds":{"type":"integer","minimum":1,"maximum":31_536_000},"mask_radius":{"type":"integer","minimum":0,"maximum":64},"properties":{"type":"array","maxItems":32,"items":crate::file_index::property_schema()},"profiles":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"name":{"type":"string"},"required_columns":{"type":"array","items":{"type":"string"}},"numeric_columns":{"type":"array","items":{"type":"string"}}},"required":["name","required_columns"]}}},"additionalProperties":false}},"required":["text"],"additionalProperties":false}),
@@ -80,6 +83,9 @@ impl Tool for Search {
     fn is_read_only(&self) -> bool {
         true
     }
+    fn is_concurrency_safe(&self) -> bool {
+        true
+    }
     fn parameters_schema(&self) -> Option<Value> {
         Some(
             json!({"type":"object","properties":{"query":{"type":"string","maxLength":2048},"language":{"type":"string","enum":["english","french","german","spanish","italian","portuguese","dutch","arabic"]}},"required":["query"],"additionalProperties":false}),
@@ -108,5 +114,33 @@ impl Tool for Search {
             }
             Err(message) => json!({"error":message}),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adk_core::ToolExecutionStrategy;
+
+    #[test]
+    fn analyze_and_search_are_read_only_and_concurrency_safe() {
+        let analyze: Arc<dyn Tool> = Arc::new(Analyze(Arc::new(|_, _| {
+            Box::pin(async { Err("unused".into()) })
+        })));
+        let search: Arc<dyn Tool> = Arc::new(Search(Arc::new(|_, _| {
+            Box::pin(async { Err("unused".into()) })
+        })));
+        for tool in [&analyze, &search] {
+            assert!(tool.is_read_only(), "{} must be read-only", tool.name());
+            assert!(
+                tool.is_concurrency_safe(),
+                "{} must be concurrency-safe",
+                tool.name()
+            );
+        }
+        assert_eq!(
+            crate::orchestrator::execution_strategy(&[analyze, search]),
+            ToolExecutionStrategy::Auto
+        );
     }
 }

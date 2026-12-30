@@ -86,30 +86,79 @@ impl MemorySearch {
 
     /// Search separate terms so a natural-language question is not an AND of every
     /// function word. No recency fallback: unrelated questions must abstain.
+    ///
+    /// Filters multilingual stopwords (EN, FR, DE, ES, IT, PT, NL, AR) and, when
+    /// more than 8 content terms remain, keeps the highest-salience terms (digits,
+    /// capitalized proper nouns, longer words) while preserving deterministic order.
     pub fn terms(&self) -> Vec<String> {
         const STOP: &[&str] = &[
+            // English
             "a", "an", "and", "are", "as", "at", "be", "been", "but", "by", "can", "could", "do",
             "does", "for", "from", "had", "has", "have", "how", "i", "in", "is", "it", "me", "my",
             "of", "on", "or", "our", "please", "s", "should", "some", "that", "the", "their",
             "them", "there", "these", "they", "this", "to", "us", "was", "we", "were", "what",
             "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
+            // French
+            "au", "aux", "avec", "ce", "ces", "cette", "dans", "de", "des", "du", "elle", "en",
+            "est", "et", "il", "ils", "je", "la", "le", "les", "leur", "leurs", "lui", "ma",
+            "mais", "mes", "mon", "ne", "nos", "notre", "nous", "ou", "par", "pas", "pour", "qu",
+            "que", "quel", "quelle", "qui", "sa", "se", "ses", "son", "sont", "sur", "ta", "tes",
+            "ton", "tu", "un", "une", "vos", "votre", "vous", // German
+            "aber", "als", "am", "auch", "auf", "aus", "bei", "bin", "bis", "das", "dass", "dem",
+            "den", "der", "des", "die", "du", "ein", "eine", "einem", "einen", "einer", "er", "es",
+            "für", "hat", "ich", "ihr", "ihre", "im", "ist", "kann", "mich", "mir", "mit", "nach",
+            "nicht", "noch", "nur", "oder", "sehr", "sich", "sie", "sind", "um", "und", "uns",
+            "von", "vor", "war", "wie", "wir", "zu", "zum", "zur", // Spanish
+            "al", "como", "con", "del", "el", "ella", "ellas", "ellos", "es", "esa", "ese", "eso",
+            "esta", "este", "esto", "fue", "ha", "han", "la", "las", "lo", "los", "más", "mi",
+            "mis", "muy", "no", "nos", "para", "pero", "por", "qué", "se", "sin", "sobre", "su",
+            "sus", "también", "tu", "tus", "una", "unas", "uno", "unos", "ya",
+            // Italian
+            "che", "chi", "ci", "come", "con", "da", "dal", "dalla", "degli", "dei", "del", "della",
+            "delle", "di", "ed", "gli", "ha", "hanno", "io", "la", "le", "li", "loro", "ma", "mi",
+            "ne", "nei", "nel", "nella", "non", "per", "più", "quale", "quanto", "questo", "se",
+            "si", "sono", "su", "sua", "suo", "tra", "una", "uno", "vi", // Portuguese
+            "ao", "aos", "com", "como", "da", "das", "do", "dos", "ela", "elas", "ele", "eles",
+            "em", "era", "essa", "esse", "esta", "este", "eu", "foi", "há", "já", "mas", "na",
+            "nas", "não", "nem", "no", "nos", "nós", "ou", "para", "pela", "pelo", "por", "qual",
+            "quem", "se", "sem", "ser", "seu", "sua", "são", "também", "tem", "um", "uma", "você",
+            // Dutch
+            "aan", "bij", "dan", "dat", "de", "der", "deze", "die", "dit", "een", "en", "er",
+            "geen", "heb", "heeft", "het", "hij", "hoe", "hun", "ik", "in", "is", "je", "kan",
+            "maar", "met", "mijn", "naar", "niet", "nog", "of", "om", "onder", "ons", "ook", "op",
+            "over", "te", "tot", "uit", "van", "voor", "waar", "wanneer", "wat", "wel", "wie",
+            "wij", "zijn", "zo", // Arabic
+            "ال", "إلى", "الى", "أن", "ان", "أو", "او", "على", "عن", "في", "لا", "ما", "مع", "من",
+            "هل", "هو", "هي", "هذا", "هذه", "و", "يا",
         ];
-        let mut terms = Vec::new();
-        for word in self.text.split(|c: char| !c.is_alphanumeric()) {
-            let word = word.to_lowercase();
+        const MAX_TERMS: usize = 8;
+        let mut seen = std::collections::HashSet::new();
+        let mut candidates: Vec<(usize, u32, String)> = Vec::new();
+        for (idx, raw) in self.text.split(|c: char| !c.is_alphanumeric()).enumerate() {
+            let word = raw.to_lowercase();
             if word.len() < 2
                 || word.len() > 128
                 || STOP.contains(&word.as_str())
-                || terms.contains(&word)
+                || !seen.insert(word.clone())
             {
                 continue;
             }
-            terms.push(word);
-            if terms.len() == 8 {
-                break;
-            }
+            let has_digit = raw.chars().any(|c| c.is_ascii_digit());
+            let capitalized = raw.chars().next().is_some_and(char::is_uppercase);
+            let char_len = u32::try_from(word.chars().count()).unwrap_or(u32::MAX);
+            // Higher score = higher salience: digit-bearing tokens, then capitalized
+            // proper nouns, then longer words. Original index breaks ties deterministically.
+            let salience =
+                u32::from(has_digit) * 1000 + u32::from(capitalized) * 200 + char_len.min(199);
+            candidates.push((idx, salience, word));
         }
-        terms
+        if candidates.len() > MAX_TERMS {
+            candidates.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            candidates.truncate(MAX_TERMS);
+            // Restore original query order among the selected terms.
+            candidates.sort_by_key(|(idx, _, _)| *idx);
+        }
+        candidates.into_iter().map(|(_, _, word)| word).collect()
     }
 
     pub fn query(&self, text: String, now: Timestamp) -> RecallQuery {
@@ -176,7 +225,8 @@ impl MemorySearch {
             .collect()
     }
 
-    /// Prefer source siblings that connect a matched entity to another entity.
+    /// Prefer source siblings and entity-connected facts ranked via lightweight
+    /// 2-hop Personalized `PageRank` over the seed/candidate fact–entity graph.
     /// Co-occurrence supplies context, never proof of an inferred relationship.
     pub fn related_facts(
         &self,
@@ -186,18 +236,21 @@ impl MemorySearch {
     ) -> Vec<Fact> {
         let names = self.related_entities(seeds, now);
         let mut seen = std::collections::HashSet::new();
-        let mut selected = candidates
+        let eligible = candidates
             .into_iter()
             .filter_map(|fact| {
-                let anchor = names.iter().position(|name| fact.entities.contains(name))?;
+                let anchor = names.iter().position(|name| {
+                    fact.entities
+                        .iter()
+                        .any(|entity| entity.eq_ignore_ascii_case(name))
+                })?;
                 if !self.accepts(&fact, now)
                     || seeds.iter().any(|seed| seed.id == fact.id)
                     || !seen.insert(fact.id.clone())
                     || fact.source.is_none()
-                    || !fact
-                        .entities
-                        .iter()
-                        .any(|name| !name.trim().is_empty() && name != &names[anchor])
+                    || !fact.entities.iter().any(|name| {
+                        !name.trim().is_empty() && !name.eq_ignore_ascii_case(&names[anchor])
+                    })
                 {
                     return None;
                 }
@@ -205,8 +258,21 @@ impl MemorySearch {
                 Some((!sibling, anchor, fact))
             })
             .collect::<Vec<_>>();
-        selected.sort_by_key(|(not_sibling, anchor, _)| (*not_sibling, *anchor));
-        selected
+        let eligible_facts: Vec<Fact> = eligible.iter().map(|(_, _, f)| f.clone()).collect();
+        let ppr_scores: std::collections::HashMap<super::FactId, f32> =
+            score_related_ppr(seeds, &eligible_facts, 0.85, 2)
+                .into_iter()
+                .collect();
+        let mut ranked = eligible;
+        ranked.sort_by(|a, b| {
+            let sa = ppr_scores.get(&a.2.id).copied().unwrap_or(0.0);
+            let sb = ppr_scores.get(&b.2.id).copied().unwrap_or(0.0);
+            a.0.cmp(&b.0)
+                .then_with(|| sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal))
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.id.0.cmp(&b.2.id.0))
+        });
+        ranked
             .into_iter()
             .take(MAX_RELATED_ITEMS)
             .map(|(_, _, fact)| self.as_known(fact))
@@ -653,6 +719,112 @@ pub fn validate_memory_searches(queries: &[MemorySearch]) -> Result<(), MemoryEr
     queries.iter().try_for_each(MemorySearch::validate)
 }
 
+/// Lightweight pure-Rust Personalized `PageRank` (PPR) over the bipartite graph of
+/// facts ↔ normalized entities (excluding self-labels) and shared source episodes.
+/// Returns candidate `(FactId, score)` pairs sorted best-first, with deterministic
+/// tie-breaking on `FactId`.
+pub fn score_related_ppr(
+    seeds: &[Fact],
+    candidates: &[Fact],
+    damping: f32,
+    iterations: usize,
+) -> Vec<(super::FactId, f32)> {
+    use std::collections::{HashMap, HashSet};
+    if seeds.is_empty() || candidates.is_empty() {
+        return Vec::new();
+    }
+    let damping = damping.clamp(0.0, 0.99);
+    let seed_ids: HashSet<&super::FactId> = seeds.iter().map(|f| &f.id).collect();
+    let mut facts: Vec<&Fact> = Vec::with_capacity(seeds.len() + candidates.len());
+    let mut fact_index: HashMap<&super::FactId, usize> = HashMap::new();
+    for fact in seeds.iter().chain(candidates.iter()) {
+        if !fact_index.contains_key(&fact.id) {
+            let idx = facts.len();
+            fact_index.insert(&fact.id, idx);
+            facts.push(fact);
+        }
+    }
+    // Map each hub key (normalized entity or source episode) to connected fact indices.
+    let mut hub_to_facts: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut fact_to_hubs: Vec<Vec<String>> = vec![Vec::new(); facts.len()];
+    for (idx, fact) in facts.iter().enumerate() {
+        let mut local_seen = HashSet::new();
+        for entity in &fact.entities {
+            let norm = entity.trim().to_lowercase();
+            if norm.is_empty() || is_self_label(&norm) {
+                continue;
+            }
+            let hub = format!("e:{norm}");
+            if local_seen.insert(hub.clone()) {
+                hub_to_facts.entry(hub.clone()).or_default().push(idx);
+                fact_to_hubs[idx].push(hub);
+            }
+        }
+        if let Some(source) = &fact.source {
+            let hub = format!("s:{}", source.0);
+            if local_seen.insert(hub.clone()) {
+                hub_to_facts.entry(hub.clone()).or_default().push(idx);
+                fact_to_hubs[idx].push(hub);
+            }
+        }
+    }
+    let n = facts.len();
+    let mut p = vec![0.0_f32; n];
+    #[allow(clippy::cast_precision_loss, reason = "seed counts are tiny")]
+    let seed_mass = 1.0 / seeds.len() as f32;
+    for seed in seeds {
+        if let Some(&idx) = fact_index.get(&seed.id) {
+            p[idx] += seed_mass;
+        }
+    }
+    let mut rank = p.clone();
+    let steps = iterations.clamp(1, 8);
+    for _ in 0..steps {
+        let mut hub_mass: HashMap<&str, f32> = HashMap::new();
+        for (idx, hubs) in fact_to_hubs.iter().enumerate() {
+            if hubs.is_empty() || rank[idx] == 0.0 {
+                continue;
+            }
+            #[allow(clippy::cast_precision_loss, reason = "degree counts are tiny")]
+            let share = rank[idx] / hubs.len() as f32;
+            for hub in hubs {
+                *hub_mass.entry(hub.as_str()).or_insert(0.0) += share;
+            }
+        }
+        let mut next = vec![0.0_f32; n];
+        for (idx, &base) in p.iter().enumerate() {
+            next[idx] = (1.0 - damping) * base;
+        }
+        for (hub, mass) in hub_mass {
+            if let Some(neighbors) = hub_to_facts.get(hub)
+                && !neighbors.is_empty()
+            {
+                #[allow(clippy::cast_precision_loss, reason = "degree counts are tiny")]
+                let share = damping * mass / neighbors.len() as f32;
+                for &idx in neighbors {
+                    next[idx] += share;
+                }
+            }
+        }
+        rank = next;
+    }
+    let mut scored: Vec<(super::FactId, f32)> = candidates
+        .iter()
+        .filter(|fact| !seed_ids.contains(&fact.id))
+        .filter_map(|fact| {
+            fact_index
+                .get(&fact.id)
+                .map(|&idx| (fact.id.clone(), rank[idx]))
+        })
+        .collect();
+    scored.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.0.0.cmp(&b.0.0))
+    });
+    scored
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,6 +884,28 @@ mod tests {
             }
             .terms(),
             Vec::<String>::new()
+        );
+        // Multilingual stopwords are filtered too.
+        assert_eq!(
+            MemorySearch {
+                text: "dans pour mit nicht sobre pero della também naar".into(),
+                ..Default::default()
+            }
+            .terms(),
+            Vec::<String>::new()
+        );
+        // Proper noun at word #12 survives salience-based truncation.
+        let long = MemorySearch {
+            text:
+                "please help find quick small notes about green olive garden plans Reykjavik today"
+                    .into(),
+            ..Default::default()
+        };
+        let terms = long.terms();
+        assert_eq!(terms.len(), 8);
+        assert!(
+            terms.contains(&"reykjavik".to_owned()),
+            "expected proper noun 'reykjavik' in selected terms: {terms:?}"
         );
         search.entity = Some("User".into());
         search.valid_at = Some(Timestamp(5));

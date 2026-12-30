@@ -279,7 +279,7 @@ impl SurrealStore {
                     None
                 }
             }
-            Some(2..=14 | schema::SCHEMA_VERSION) => Some(
+            Some(2..=15 | schema::SCHEMA_VERSION) => Some(
                 self.embedding_index()
                     .await?
                     .ok_or_else(|| MemoryError::Backend("missing memory index metadata".into()))?,
@@ -305,7 +305,7 @@ impl SurrealStore {
         } else {
             self.config.embedding_model.clone()
         };
-        let definitions = schema::static_fingerprint(self.config.embedding_dimension);
+        let definitions = schema::static_fingerprint();
         // Re-running the definitions rebuilds every index over all stored rows, so an
         // open that finds this version, these exact definitions and this model writes
         // nothing. That also leaves two processes opening together nothing to race on.
@@ -399,10 +399,21 @@ impl SurrealStore {
             )
             .await?;
         }
+        let v16_migration = if version.is_none_or(|v| v < 16) {
+            if has_facts {
+                self.query(
+                    schema::DROP_LEGACY_FACT_EMBEDDING,
+                    surrealdb::types::Object::default(),
+                )
+                .await?;
+            }
+            schema::MIGRATE_V16_RELATIONS
+        } else {
+            ""
+        };
         let statements = format!(
-            "BEGIN TRANSACTION;\n{}\n{}\nUPSERT meta:embedding SET model = $model, dimension = $dimension;\nUPSERT meta:remembering SET enabled = enabled ?? true, generation = generation ?? 0, revision = revision ?? 0;\nUPSERT meta:memory_semantic SET generation = generation ?? 0, revision = revision ?? 0;\n{withdrawal_migration}\n{source_migration}\n{attribution_migration}\n{dependency_migration}\nUPSERT meta:memory_facts SET revision = revision ?? 0;\nUPSERT meta:schema SET version = $version, definitions = $definitions;\nCOMMIT TRANSACTION;",
+            "BEGIN TRANSACTION;\n{}\nUPSERT meta:embedding SET model = $model, dimension = $dimension;\nUPSERT meta:remembering SET enabled = enabled ?? true, generation = generation ?? 0, revision = revision ?? 0;\nUPSERT meta:memory_semantic SET generation = generation ?? 0, revision = revision ?? 0;\n{withdrawal_migration}\n{source_migration}\n{attribution_migration}\n{dependency_migration}\n{v16_migration}\nUPSERT meta:memory_facts SET revision = revision ?? 0, revocation_revision = revocation_revision ?? 0;\nUPSERT meta:schema SET version = $version, definitions = $definitions;\nCOMMIT TRANSACTION;",
             schema::STATIC_SCHEMA,
-            schema::hnsw_index(self.config.embedding_dimension),
         );
         self.query(
             &statements,
@@ -523,6 +534,8 @@ impl SurrealStore {
             let response = self.db.query(statements).bind(bindings.clone()).await;
             let mut response = match response {
                 Err(error) if transactional && attempt < 7 && transaction_conflict(&error) => {
+                    tracing::debug!(attempt, "retrying rolled-back memory transaction conflict");
+                    conflict_backoff(attempt).await;
                     continue;
                 }
                 Err(error) => return Err(backend(&error)),
@@ -531,6 +544,7 @@ impl SurrealStore {
             let errors = response.take_errors();
             if transactional && attempt < 7 && errors.values().any(transaction_conflict) {
                 tracing::debug!(attempt, "retrying rolled-back memory transaction conflict");
+                conflict_backoff(attempt).await;
                 continue;
             }
             // A rolled-back transaction also reports cancelled sibling statements.
@@ -704,6 +718,16 @@ impl MemoryStore for SurrealStore {
         .take::<Option<u64>>(0)
         .map_err(|error| backend(&error))?
         .ok_or_else(|| MemoryError::Backend("missing fact revision".into()))
+    }
+    async fn memory_revocation_revision(&self) -> Result<u64, MemoryError> {
+        self.query(
+            "SELECT VALUE revocation_revision ?? 0 FROM ONLY meta:memory_facts;",
+            surrealdb::types::Object::default(),
+        )
+        .await?
+        .take::<Option<u64>>(0)
+        .map_err(|error| backend(&error))?
+        .ok_or_else(|| MemoryError::Backend("missing fact revocation revision".into()))
     }
     async fn profile_facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
         if limit > sovra_core::MAX_RECALL_RESULTS {
@@ -922,10 +946,11 @@ impl MemoryStore for SurrealStore {
     }
 
     async fn invalidate_fact(&self, id: &FactId, at: Timestamp) -> Result<(), MemoryError> {
+        let record_id = parse_id(&id.0, "fact")?;
         let updated: Vec<RecordId> = self
             .query(
-                "BEGIN TRANSACTION; UPDATE meta:memory_facts SET revision += 1; UPDATE $fact SET invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at RETURN VALUE id; COMMIT TRANSACTION;",
-                ("fact", parse_id(&id.0, "fact")?, "at", at.millis()),
+                "BEGIN TRANSACTION; UPDATE meta:memory_facts SET revision += 1, revocation_revision = (revocation_revision ?? 0) + 1; UPDATE $fact SET invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at RETURN VALUE id; COMMIT TRANSACTION;",
+                ("fact", record_id, "at", at.millis()),
             )
             .await?
             .take(2)
@@ -933,20 +958,27 @@ impl MemoryStore for SurrealStore {
         if updated.is_empty() {
             return Err(MemoryError::NotFound(id.0.clone()));
         }
+        // Keep the vector row for bi-temporal historical recall (`valid_at` / `known_at`).
+        // Only explicit withdrawal (`stop_memory`, `remove_memory`, `stop_memory_source`)
+        // prunes vectors from the active semantic index.
         self.maybe_flush_encrypted().await
     }
 
     async fn stop_memory(&self, id: &FactId, at: Timestamp) -> Result<(), MemoryError> {
+        let record_id = parse_id(&id.0, "fact")?;
         let updated: Vec<RecordId> = self.query(
-            "BEGIN TRANSACTION; UPDATE meta:memory_facts SET revision += 1; UPDATE $fact SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at RETURN VALUE id;
-             UPDATE (SELECT VALUE id FROM (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact)) SET raw_withdrawn_at = raw_withdrawn_at ?? $at;
+            "BEGIN TRANSACTION; UPDATE meta:memory_facts SET revision += 1, revocation_revision = (revocation_revision ?? 0) + 1; UPDATE $fact SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at RETURN VALUE id;
+             UPDATE (SELECT VALUE episode FROM $fact<-produced<-memory_job) SET raw_withdrawn_at = raw_withdrawn_at ?? $at;
              UPDATE memory_job SET state = 'cancelled', token = NONE
                  WHERE state IN ['pending', 'processing'] AND (episode.revoked_at IS NOT NONE OR episode.raw_withdrawn_at IS NOT NONE);
              COMMIT TRANSACTION;",
-            ("fact", parse_id(&id.0, "fact")?, "at", at.millis()),
+            ("fact", record_id.clone(), "at", at.millis()),
         ).await?.take(2).map_err(|error| backend(&error))?;
         if updated.is_empty() {
             return Err(MemoryError::NotFound(id.0.clone()));
+        }
+        if let Err(error) = self.delete_fact_vectors(&[record_id]).await {
+            tracing::warn!(%error, "failed to prune stopped fact vector");
         }
         self.maybe_flush_encrypted().await
     }
@@ -987,8 +1019,8 @@ impl MemoryStore for SurrealStore {
         if let Some(embedding) = &query.embedding {
             self.check_embedding(embedding).await?;
             let sql = format!(
-                "SELECT {FACT_FIELDS}, vector::distance::knn() AS knn_distance FROM fact \
-                 WHERE embedding <|{fetch},40|> $vector{current}{entity}{valid}{known} \
+                "SELECT {FACT_FIELDS}, vector::distance::knn() AS knn_distance FROM fact WITH NOINDEX \
+                 WHERE embedding <|{fetch},COSINE|> $vector{current}{entity}{valid}{known} \
                  ORDER BY knn_distance ASC;"
             );
             legs.push(
@@ -1639,6 +1671,55 @@ fn transaction_conflict(error: &surrealdb::Error) -> bool {
         error.query_details(),
         Some(surrealdb::types::QueryError::TransactionConflict)
     )
+}
+
+/// Deterministic jittered exponential backoff for rolled-back MVCC conflicts.
+/// Uses a dedicated sleeper thread with `park_timeout` so the caller's async
+/// worker thread is never blocked and `sovra-store-surreal` remains free of `tokio`.
+async fn conflict_backoff(attempt: usize) {
+    const SCHEDULE_MS: [u64; 7] = [2, 5, 12, 25, 50, 100, 150];
+    let base = SCHEDULE_MS[attempt.min(SCHEDULE_MS.len() - 1)];
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::from(d.subsec_nanos()));
+    let jitter = nanos % (base / 2 + 1);
+    let delay = std::time::Duration::from_millis(base + jitter);
+    let state = Arc::new(std::sync::Mutex::new((false, None::<std::task::Waker>)));
+    let thread_state = Arc::clone(&state);
+    if std::thread::Builder::new()
+        .name("sovra-mvcc-backoff".into())
+        .spawn(move || {
+            let deadline = std::time::Instant::now() + delay;
+            loop {
+                let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                std::thread::park_timeout(remaining);
+            }
+            if let Ok(mut guard) = thread_state.lock() {
+                guard.0 = true;
+                if let Some(waker) = guard.1.take() {
+                    waker.wake();
+                }
+            }
+        })
+        .is_err()
+    {
+        return;
+    }
+    futures::future::poll_fn(|cx| {
+        if let Ok(mut guard) = state.lock() {
+            if guard.0 {
+                return std::task::Poll::Ready(());
+            }
+            guard.1 = Some(cx.waker().clone());
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
 }
 
 fn unavailable(error: &surrealdb::Error) -> MemoryError {

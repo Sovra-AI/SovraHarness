@@ -2817,6 +2817,7 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
         sovra_core::group::FederatedSettings {
             answer: true,
             ask: false,
+            ..sovra_core::group::FederatedSettings::default()
         },
     ));
     family

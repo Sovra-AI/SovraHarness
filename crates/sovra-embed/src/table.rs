@@ -53,7 +53,7 @@ impl Table {
     /// Mean of the token rows, L2-normalised; a zero vector when no token is known.
     pub(crate) fn pool(&self, ids: &[u32]) -> Vec<f32> {
         let mut sum = vec![0.0_f32; self.dim];
-        let mut count = 0_u16;
+        let mut count = 0_usize;
         for &id in ids {
             let Ok(row) = usize::try_from(id) else {
                 continue;
