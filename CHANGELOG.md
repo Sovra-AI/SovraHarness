@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.76.1] — 2026-12-30
+
+- **Updated `jsonschema` to `0.67.0`.**
+
 ## [0.76.0] — 2026-12-30
 
 - **A step that did not work no longer looks done.** Above a reply, the line said
@@ -6732,7 +6736,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.1...HEAD
+[0.76.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.0...v0.76.1
 [0.76.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.5...v0.76.0
 [0.75.5]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.4...v0.75.5
 [0.75.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.3...v0.75.4
