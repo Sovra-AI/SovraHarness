@@ -4134,7 +4134,7 @@ impl Shell {
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
-        self.hello.greet_anew();
+        self.greet_anew(cx);
         self.keep_text_draft(&previous, cx);
         let words = self.text_drafts.remove(&self.state.session_id);
         let words = words.map(|words| {

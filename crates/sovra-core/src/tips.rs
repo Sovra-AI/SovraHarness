@@ -9,6 +9,7 @@
 use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState};
 use crate::models::UiLanguage;
 use crate::workflow_runs::QuestionRow;
+use crate::workflows::Who;
 
 /// One thing Sovra can do that a person may not know of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -31,12 +32,9 @@ pub enum Tip {
     Phone,
 }
 
-/// How many of [`Tip::ALL`], from the first, the phones know as well. The rest are done
-/// at the computer.
-pub const SHARED: usize = 12;
-
 impl Tip {
-    /// In the order they are said.
+    /// In the order they are said. The phones say the first twelve as well; the rest are
+    /// done at the computer.
     pub const ALL: [Self; 16] = [
         Self::Letter,
         Self::Quotes,
@@ -56,27 +54,27 @@ impl Tip {
         Self::Phone,
     ];
 
-    /// The skill that does it, so a tip goes when its skill does and is not said while
-    /// the person has that skill switched off. `None` for what any chat can do.
-    pub fn skill(self) -> Option<&'static str> {
-        Some(match self {
-            Self::Letter => "read-files",
-            Self::Quotes => "table",
-            Self::Research => crate::DEEP_RESEARCH_SKILL,
-            Self::Remember => "knowledge",
-            Self::Write => "document-author",
-            Self::Schedule => "scheduler",
-            Self::Message => "communications",
-            Self::Budget => "spreadsheet",
-            Self::Order => "todos",
-            Self::Website => "coding",
-            Self::Differences => "document-reader",
-            Self::Explain => return None,
-            Self::Screen => "build-ui",
-            Self::Folder => "index-folder",
-            Self::Team => "team",
-            Self::Phone => "remote-control",
-        })
+    /// The skills that do it, the main one first. With one of them off, it can't be done.
+    #[must_use]
+    pub fn skills(self) -> &'static [&'static str] {
+        match self {
+            Self::Letter => &["read-files"],
+            Self::Quotes => &["table"],
+            Self::Research => &[crate::DEEP_RESEARCH_SKILL],
+            Self::Remember => &["knowledge"],
+            Self::Write => &["document-author"],
+            Self::Schedule => &["scheduler"],
+            Self::Message => &["communications", "scheduler"],
+            Self::Budget => &["spreadsheet"],
+            Self::Order => &["todos"],
+            Self::Website => &["coding"],
+            Self::Differences => &["document-reader"],
+            Self::Explain => &[],
+            Self::Screen => &["build-ui"],
+            Self::Folder => &["index-folder"],
+            Self::Team => &["team"],
+            Self::Phone => &["remote-control"],
+        }
     }
 
     /// What Sovra says, and what **Try it** puts in the message box. It is never sent
@@ -223,12 +221,24 @@ impl Tip {
     }
 }
 
-/// The tip for `turn`, which counts up by one each time another is wanted: they come
-/// round in order, so none is said twice before all that may be offered were said.
-pub fn tip(turn: usize, offered: impl Fn(Tip) -> bool) -> Option<Tip> {
-    let offered: Vec<Tip> = Tip::ALL.into_iter().filter(|tip| offered(*tip)).collect();
-    let at = turn.checked_rem(offered.len())?;
-    offered.get(at).copied()
+/// What to say at this place in the order: the tip that stands there or, when it can't be
+/// offered, the next one that can. So a skill switched off somewhere else changes what is
+/// being read only when it is about that very skill.
+#[must_use]
+pub fn tip(place: usize, offered: impl Fn(Tip) -> bool) -> Option<Tip> {
+    let from = place % Tip::ALL.len();
+    let (before, after) = Tip::ALL.split_at(from);
+    after
+        .iter()
+        .chain(before)
+        .copied()
+        .find(|tip| offered(*tip))
+}
+
+/// The place after this tip, where the next one is looked for.
+#[must_use]
+pub fn place_after(said: Tip) -> usize {
+    said as usize + 1
 }
 
 /// "Good morning", with the person's first name when it is known. `hour` is the hour on
@@ -290,7 +300,10 @@ pub fn waiting(board: &AgentBoard, questions: &[QuestionRow]) -> Option<Waiting>
             }
         });
     }
-    let question = questions.iter().find(|question| !question.trial)?;
+    // A card has answer buttons only for a question this person may answer.
+    let question = questions
+        .iter()
+        .find(|question| !question.trial && question.who.contains(&Who::Me))?;
     Some(Waiting::Question {
         key: question.key(),
         workflow: question.title.trim().to_owned(),
@@ -383,11 +396,12 @@ mod tests {
     fn every_tip_is_something_a_skill_does() {
         let skills = SkillCatalog::default();
         for tip in Tip::ALL {
-            let Some(name) = tip.skill() else { continue };
-            let skill = skills
-                .find(name)
-                .unwrap_or_else(|| panic!("{tip:?} is about a skill that is gone: {name}"));
-            assert!(skill.builtin, "{tip:?}");
+            for name in tip.skills() {
+                let skill = skills
+                    .find(name)
+                    .unwrap_or_else(|| panic!("{tip:?} is about a skill that is gone: {name}"));
+                assert!(skill.builtin, "{tip:?}");
+            }
         }
     }
 
@@ -399,7 +413,11 @@ mod tests {
                 let (_, draft) = tip.words(&language).unwrap();
                 if draft.starts_with('/') {
                     let found = skills.resolve(draft).unwrap().unwrap();
-                    assert_eq!(Some(found.skill.name.as_str()), tip.skill(), "{tip:?}");
+                    assert_eq!(
+                        Some(&found.skill.name.as_str()),
+                        tip.skills().first(),
+                        "{tip:?}"
+                    );
                 }
             }
         }
@@ -425,14 +443,34 @@ mod tests {
     #[test]
     fn all_that_may_be_offered_are_said_before_one_comes_again() {
         let without_phone = |tip: Tip| tip != Tip::Phone;
-        let said: Vec<Tip> = (7..7 + 15)
-            .filter_map(|turn| tip(turn, without_phone))
-            .collect();
+        let mut place = 7;
+        let mut said = Vec::new();
+        for _ in 0..Tip::ALL.len() {
+            let now = tip(place, without_phone).unwrap();
+            place = place_after(now);
+            said.push(now);
+        }
+        let last = said.pop();
         let different: BTreeSet<_> = said.iter().map(|tip| format!("{tip:?}")).collect();
         assert_eq!(different.len(), 15);
         assert!(!said.contains(&Tip::Phone));
-        assert_eq!(tip(7, without_phone), tip(7 + 15, without_phone));
+        assert_eq!(last, said.first().copied(), "then it starts over");
         assert_eq!(tip(3, |_| false), None);
+    }
+
+    #[test]
+    fn what_is_being_read_stays_when_something_else_is_switched_off() {
+        for (place, now) in Tip::ALL.into_iter().enumerate() {
+            assert_eq!(tip(place, |_| true), Some(now));
+            assert_eq!(
+                place_after(now),
+                place + 1,
+                "ALL is in the order of the list"
+            );
+            for off in Tip::ALL.into_iter().filter(|off| *off != now) {
+                assert_eq!(tip(place, |tip| tip != off), Some(now), "{off:?} is off");
+            }
+        }
     }
 
     #[test]
@@ -479,5 +517,39 @@ mod tests {
             assert!(waiting.words(&UiLanguage::arabic()).is_some());
         }
         assert_eq!(waiting(&AgentBoard::default(), &[]), None);
+    }
+
+    #[test]
+    fn a_question_is_only_said_to_someone_who_may_answer_it() {
+        use crate::workflows::{RunId, StepId, WaitId, WorkflowId};
+        let asks = |run: &str, who: Who, trial| QuestionRow {
+            run: RunId::from(run),
+            workflow: WorkflowId::from("w"),
+            title: format!("Workflow {run}"),
+            wait: WaitId::question(&StepId::from("ask"), 1),
+            words: "Send it?".into(),
+            kind: crate::workflow_runs::QuestionKind::YesOrNo,
+            covers: None,
+            expires_at: None,
+            when_expired: None,
+            answer_goes_to: None,
+            who: vec![who],
+            asked_next: Vec::new(),
+            content: crate::group::ContentHash([7; 32]),
+            trial,
+            chat: None,
+        };
+        let sam = Who::Person { name: "Sam".into() };
+        let not_mine = [asks("1", sam, false), asks("2", Who::Me, true)];
+        let nobody_yet = AgentBoard::default();
+        assert_eq!(waiting(&nobody_yet, &not_mine), None);
+        let mine = asks("3", Who::Me, false);
+        let key = mine.key();
+        let rows = [not_mine[0].clone(), not_mine[1].clone(), mine];
+        let workflow = "Workflow 3".into();
+        assert_eq!(
+            waiting(&nobody_yet, &rows),
+            Some(Waiting::Question { key, workflow })
+        );
     }
 }

@@ -52,6 +52,20 @@ fn the_bubble_fits_and_its_buttons_are_reached_at_every_size(cx: &mut TestAppCon
                         composer.bottom() <= px(height),
                         "{at}: the message box stays on screen"
                     );
+                    let bird = window.find("chat-bird").bounds();
+                    let bubble = window.find("chat-welcome-bubble").bounds();
+                    let beside = bird.right() <= bubble.left() || bird.left() >= bubble.right();
+                    if beside {
+                        // At the small corner, where a speech bubble points.
+                        let off = (bird.bottom() - bubble.bottom()).abs();
+                        assert!(off <= px(2.), "{at}: {bird:?} beside {bubble:?}");
+                    } else {
+                        assert!(bird.top() >= bubble.bottom(), "{at}: {bird:?} {bubble:?}");
+                    }
+                    assert!(
+                        beside || scale > 100 || width < 1000.,
+                        "{at}: there is room"
+                    );
                     for id in ["chat-tip-next", "chat-tip-try", "chat-welcome-tip"] {
                         // A short window scrolls the bubble above the message box.
                         for _ in 0..40 {

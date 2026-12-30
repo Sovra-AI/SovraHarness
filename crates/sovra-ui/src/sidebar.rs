@@ -1,4 +1,4 @@
-//! Unified left sidebar: Brand header + collapse toggle, prominent `+ New Chat` hero CTA,
+//! Unified left sidebar: Brand header + collapse toggle, **New chat**,
 //! chunked & plain-language primary navigation (`Workspace` vs `Your AI & Setup`) with live
 //! context badges and helpful tooltips, integrated conversation history, and user footer.
 
