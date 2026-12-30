@@ -591,7 +591,7 @@ impl Questions {
             // have the answer then, and the line under the name says how it ended.
             (Place::Pane { run, .. }, How::Here { .. }) => {
                 run == settled.beside.as_ref()
-                    && !settled.row(runs).is_some_and(|row| !row.in_progress)
+                    && settled.row(runs).is_none_or(|row| row.in_progress)
             }
             // The pane says how the run stands, and in the list of runs too.
             (Place::Pane { .. }, How::Elsewhere) => false,

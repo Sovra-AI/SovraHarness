@@ -1208,17 +1208,18 @@ fn a_new_key_is_kept_and_sovra_locked_when_memory_does_not_open_either_way() {
         .send(Command::Vault(VaultCommand::UnlockWithPassphrase {
             passphrase: NEW_PASSPHRASE.into(),
         }));
-    sovra
-        .harness
-        .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Unlocked)).then_some(()));
+    // The account is read again while Sovra says that it is open: either may
+    // come first.
+    let (mut unlocked, mut signed_in) = (false, false);
     sovra.harness.wait_for(|e| {
-        matches!(
-            e,
+        match e {
+            Event::Vault(VaultEvent::Unlocked) => unlocked = true,
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
             Event::Auth(AuthEvent::Loaded {
-                session: Some(_),
-                ..
-            })
-        )
-        .then_some(())
+                session: Some(_), ..
+            }) => signed_in = true,
+            _ => {}
+        }
+        (unlocked && signed_in).then_some(())
     });
 }

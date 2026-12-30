@@ -1019,7 +1019,13 @@ fn a_card_shows_what_the_ai_looks_at_however_long_the_question_is(cx: &mut TestA
                     "{context}: {line:?} in {whole:?}"
                 );
                 let says = label(window, card("more"));
-                assert!(says.contains(" Looks at the AI's answer."), "{says}");
+                // Two steps ask the AI, so it says which answer is meant.
+                assert!(
+                    says.ends_with(
+                        " Looks at the AI's answer to \u{201c}Think of a greeting.\u{201d}."
+                    ),
+                    "{says}"
+                );
                 assert!(
                     !there(window, "workflow-looks-at-reply"),
                     "it was given nothing to read"
