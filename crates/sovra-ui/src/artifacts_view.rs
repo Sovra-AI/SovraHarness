@@ -1152,6 +1152,8 @@ impl Render for ArtifactsView {
             Some(_) => (bar.map(|bar| Self::afloat(bar, cx)), None),
             None => (None, bar),
         };
+        // What runs on past the bar fades out over it. At its start nothing does.
+        let fades = floats.is_some() && self.scroll.offset().y < gpui_kit::Pixels::ZERO;
         let page = v_flex()
             .id("sovra-artifacts-view")
             .test_support()
@@ -1200,6 +1202,7 @@ impl Render for ArtifactsView {
                 }
             }))
             .child(design::follows_keyboard(&self.scroll, page))
+            .children(fades.then(|| design::scroll_edge(design::ScrollEnd::Top, cx)))
             .children(afloat)
             .children(over)
     }

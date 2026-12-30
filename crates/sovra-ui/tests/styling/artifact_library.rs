@@ -31,14 +31,10 @@ fn reveal(
 ) {
     let id = id.into();
     let is = |name: &&str| match &id {
-        gpui_kit::ElementId::Name(id) => id == *name,
-        gpui_kit::ElementId::NamedInteger(id, _) => id == *name,
+        gpui_kit::ElementId::Name(id) | gpui_kit::ElementId::NamedInteger(id, _) => id == *name,
         _ => false,
     };
-    let (on_bar, in_panel) = (
-        ON_BAR.iter().any(|n| is(&n)),
-        IN_PANEL.iter().any(|n| is(&n)),
-    );
+    let (on_bar, in_panel) = (ON_BAR.iter().any(|n| is(n)), IN_PANEL.iter().any(|n| is(n)));
     let holder = if in_panel {
         "artifact-folders"
     } else {
