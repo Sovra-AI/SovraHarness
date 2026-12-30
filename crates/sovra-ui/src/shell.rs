@@ -183,6 +183,7 @@ pub struct Shell {
     pub(crate) short_window: bool,
     /// What Sovra says in the empty chat.
     pub(crate) hello: crate::welcome::Hello,
+    _hello_wait: Task<()>,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
     pub(crate) window_rems: (f32, f32),
     pub(crate) composer_input: Entity<TextareaState>,
@@ -2133,6 +2134,15 @@ impl Shell {
             drawer_keys: crate::sidebar::NavKeyboard::new(cx),
             short_window: design::is_short_window(window),
             hello: crate::welcome::Hello::default(),
+            _hello_wait: cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(crate::welcome::FIRST_WORDS_WAIT)
+                    .await;
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.hello.stop_waiting();
+                    shell.refresh(cx);
+                });
+            }),
             window_rems: design::window_room(window),
             composer_input,
             composer_area: cx.focus_handle(),
@@ -5416,7 +5426,7 @@ impl Render for Shell {
                             RuntimeStatus::Ready { .. } => None,
                             RuntimeStatus::Stopped => Some("Disconnected"),
                         };
-                        let controls = h_flex().flex_shrink_0();
+                        let controls = h_flex().min_w_0();
                         let controls = if has_bottom_status_controls {
                             controls.relative().left(-t.space.medium)
                         } else {
@@ -5451,7 +5461,7 @@ impl Render for Shell {
                                     })
                                     .cursor_pointer()
                                     .min_w_0()
-                                    .max_w(gpui_kit::relative(0.12))
+                                    .max_w(t.layout.status_model_width)
                                     .truncate()
                                     .rounded(t.radius.small)
                                     .px(t.space.small)
@@ -5604,7 +5614,7 @@ impl Shell {
             .on_close_window(|_, window, cx| crate::window_host::request_close(window, cx))
             .sovra_surface(Surface::Chrome, cx)
             // Its tone tells it apart from the page, so it needs no line.
-            .border_color(gpui_kit::transparent_black())
+            .border_color(design::unseen())
             // The kit sizes the drag strip from its children's intrinsic widths.
             // Lay out the text only after the buttons have taken their space.
             .child(

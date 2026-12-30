@@ -4,6 +4,8 @@
 //!
 //! What is said, and in which order, is `sovra_core::tips`.
 
+use std::time::{Duration, Instant};
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,7 +15,7 @@ use gpui_kit::{
 };
 use sovra_core::NavTab;
 use sovra_core::models::ChromeKey;
-use sovra_core::tips::{self, Tip, TipButton, Waiting};
+use sovra_core::tips::{self, PutOff, Tip, TipButton, Waiting};
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, TextRole};
 use crate::shell::{Shell, logo, wall_time};
@@ -25,12 +27,20 @@ pub(crate) struct Hello {
     /// does not open on the first tip each time, and is kept here from then on: a chat
     /// that comes in from a phone does not change what is being read.
     place: Option<usize>,
-    /// How often **Something else** was pressed in this chat. The bird moves then, and
-    /// only then.
+    /// How often **Something else** was pressed in this chat, and when last. The bird moves
+    /// then, and only then: not when the person comes back from another page.
     asked: usize,
-    /// The person will answer what waits later, and hears tips in this chat until then.
-    later: bool,
+    asked_at: Option<Instant>,
+    /// What the person will answer later. They hear tips in this chat until something new
+    /// waits for them.
+    later: PutOff,
+    /// It has waited long enough for what it does not know yet, and says what it can.
+    waited: bool,
 }
+
+/// How long the first words may stay out of sight after the start. What they depend on is
+/// here much sooner, unless something is wrong with it.
+pub(crate) const FIRST_WORDS_WAIT: Duration = Duration::from_secs(1);
 
 /// Starters for people who don't know what to ask an AI yet.
 const STARTERS: [(ChromeKey, ChromeKey, IconName); 4] = [
@@ -64,9 +74,23 @@ enum Says {
 }
 
 impl Hello {
+    fn ask(&mut self) {
+        self.asked += 1;
+        self.asked_at = Some(Instant::now());
+    }
+
+    /// Whether a movement of this length, which began with the last press, is still going on.
+    fn moves(&self, length: Duration) -> bool {
+        self.asked_at.is_some_and(|at| at.elapsed() < length)
+    }
+
     /// The saved conversations are here. Only the first time counts.
     pub(crate) fn begin(&mut self, conversations: usize) {
         self.place.get_or_insert(conversations);
+    }
+
+    pub(crate) fn stop_waiting(&mut self) {
+        self.waited = true;
     }
 }
 
@@ -90,8 +114,18 @@ impl Shell {
     pub(crate) fn greet_anew(&mut self, cx: &App) {
         self.hello = Hello {
             place: Some(self.next_place(cx)),
+            waited: self.hello.waited,
             ..Hello::default()
         };
+    }
+
+    /// Whether Sovra knows what to say: the hour for the greeting, the saved chats for the
+    /// tip, and the AI for whether a tip helps at all. Before that, right after the start,
+    /// other words would stand here for a moment and change while they are read.
+    fn knows_what_to_say(&self) -> bool {
+        let state = &self.state;
+        self.hello.waited
+            || (state.models_loaded && state.local_zone.is_some() && self.hello.place.is_some())
     }
 
     fn tip(&self, cx: &App) -> Option<Tip> {
@@ -126,6 +160,11 @@ impl Shell {
                 let preferences = &models.read(cx).state.preferences;
                 preferences.agent_settings.memory_enabled
             }
+            Tip::Research => {
+                let models = self.models();
+                let preferences = &models.read(cx).state.preferences;
+                preferences.agent_settings.web_search_enabled
+            }
             Tip::Phone => self.state.remote_control.phones.is_empty(),
             Tip::Folder => self.file_index.state.roots.is_empty(),
             _ => true,
@@ -134,10 +173,11 @@ impl Shell {
 
     fn says(&self, cx: &App) -> Option<Says> {
         let language = &self.state.language;
-        if !self.hello.later
-            && let Some(waiting) =
-                tips::waiting(&self.state.code.board, &self.state.workflow_runs.questions)
-            && let Some(words) = waiting.words(language)
+        if let Some(waiting) = tips::waiting(
+            &self.state.code.board,
+            &self.state.workflow_runs.questions,
+            &self.hello.later,
+        ) && let Some(words) = waiting.words(language)
         {
             return Some(Says::Waiting(waiting, words));
         }
@@ -218,7 +258,11 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .overflow_y_scroll()
         .test_support()
         .items_center()
-        .child(block.flex_shrink_0())
+        .child(
+            block
+                .flex_shrink_0()
+                .when(!shell.knows_what_to_say(), |block| block.opacity(0.)),
+        )
         .into_any_element()
 }
 
@@ -236,12 +280,16 @@ fn greeting_line(greeting: String, cx: &Context<Shell>) -> impl IntoElement + us
 }
 
 /// "What's on your mind, Ada?", for a person who still connects an AI and in the
-/// languages the tips are not written in.
+/// languages the tips are not written in. Without a name "Good morning" reads better, where
+/// there is one.
 fn question(shell: &Shell, cx: &Context<Shell>) -> impl IntoElement + use<> {
-    let name = shell
-        .first_name()
-        .unwrap_or(design::chrome(cx, ChromeKey::ChatWelcomeGuest));
-    let title = design::chrome(cx, ChromeKey::ChatWelcomeTitle).replace("{name}", name);
+    let ask = |name| design::chrome(cx, ChromeKey::ChatWelcomeTitle).replace("{name}", name);
+    let title = match shell.first_name() {
+        Some(name) => ask(name),
+        None => shell
+            .greeting()
+            .unwrap_or_else(|| ask(design::chrome(cx, ChromeKey::ChatWelcomeGuest))),
+    };
     div()
         .id("chat-welcome-title")
         .test_support()
@@ -294,7 +342,7 @@ fn bird(shell: &Shell, cx: &Context<Shell>) -> AnyElement {
         .flex_shrink_0()
         .relative()
         .child(logo("chat-welcome-logo", t.layout.logo_hero));
-    if shell.hello.asked == 0 || t.motion.hop.is_zero() {
+    if !shell.hello.moves(t.motion.hop) {
         return bird.into_any_element();
     }
     let height = t.motion.hop_height;
@@ -327,8 +375,11 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
                 )),
                 design::speech_button("chat-waiting-later", label(TipButton::Later), false, cx)
                     .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.hello.later = true;
-                        shell.hello.asked += 1;
+                        shell.hello.later = PutOff::all(
+                            &shell.state.code.board,
+                            &shell.state.workflow_runs.questions,
+                        );
+                        shell.hello.ask();
                         cx.notify();
                     })),
             )
@@ -346,7 +397,7 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
                 .icon(IconName::RefreshCw)
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.hello.place = Some(shell.next_place(cx));
-                    shell.hello.asked += 1;
+                    shell.hello.ask();
                     cx.notify();
                 })),
         ),
@@ -367,9 +418,7 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
         )
         .when(design::is_rtl(cx), Styled::text_right)
         .child(words);
-    let said = if shell.hello.asked == 0 || t.motion.enter.is_zero() {
-        said.into_any_element()
-    } else {
+    let said = if shell.hello.moves(t.motion.enter) {
         let rise = t.motion.enter_distance;
         said.relative()
             .with_animation(
@@ -378,6 +427,8 @@ fn bubble(shell: &Shell, says: Says, cx: &mut Context<Shell>) -> impl IntoElemen
                 move |said, gone| said.opacity(gone).top(rise * (1. - gone)),
             )
             .into_any_element()
+    } else {
+        said.into_any_element()
     };
     v_flex()
         .id("chat-welcome-bubble")
@@ -435,7 +486,7 @@ mod tests {
     };
     use sovra_core::code::question::QuestionPrompt;
     use sovra_core::code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode};
-    use sovra_core::models::UiLanguage;
+    use sovra_core::models::{SetupStage, UiLanguage};
     use sovra_core::{Command, NavTab};
     use sovra_runtime::Client;
 
@@ -572,6 +623,33 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::RunPrompt { .. }))
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_first_words_wait_until_nothing_will_change_them(cx: &mut TestAppContext) {
+        let started = home(cx);
+        let ready = |home: &Home, cx: &mut TestAppContext| {
+            home.shell
+                .read_with(cx, |shell, _| shell.knows_what_to_say())
+        };
+        started.change(cx, |shell, _, _| {
+            shell.state.models_loaded = true;
+            shell.hello.begin(2);
+        });
+        assert!(!ready(&started, cx), "the greeting still needs the hour");
+        started.change(cx, |shell, _, _| {
+            shell.state.local_zone = Some(sovra_core::LocalZone::utc());
+        });
+        assert!(ready(&started, cx));
+
+        // Something is wrong and part of it never comes: Sovra says what it can.
+        started.change(cx, |shell, _, _| shell.state.local_zone = None);
+        assert!(!ready(&started, cx));
+        cx.executor().advance_clock(FIRST_WORDS_WAIT);
+        cx.run_until_parked();
+        assert!(ready(&started, cx));
+        started.change(cx, |shell, _, cx| shell.greet_anew(cx));
+        assert!(ready(&started, cx), "it waits at the start only");
     }
 
     #[gpui_kit::test]
@@ -713,6 +791,23 @@ mod tests {
             shell.state.auth.phase = sovra_core::auth::AuthPhase::SignedIn(guest);
         });
         assert!(!greeting(cx).contains(','), "{}", greeting(cx));
+        // Also while no AI is chosen, where a person with a name is asked by it.
+        home.change(cx, |shell, _, _| {
+            shell.state.models_loaded = true;
+            shell.state.has_active_llm = false;
+            shell.state.setup_stage = SetupStage::NeedsModelSelection {
+                connected_service: "Ollama".into(),
+                key_preview: None,
+            };
+        });
+        let hello = greeting(cx);
+        cx.update_window(home.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-first-step").visible());
+            let title = window.find("chat-welcome-title");
+            assert_eq!(title.label(), Some(hello.as_str()));
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

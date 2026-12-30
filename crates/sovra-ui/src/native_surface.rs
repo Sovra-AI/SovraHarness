@@ -408,22 +408,26 @@ fn render_places(
             .items_center()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                design::button(SharedString::from(format!("place-zoom-in-{path}")), "+", cx)
-                    .small()
-                    .accessibility_label("Zoom in")
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        if shell
-                            .chat
-                            .maps
-                            .borrow_mut()
-                            .zoom_at_point(&zoom_in_path, 1, None)
-                        {
-                            cx.notify();
-                        }
-                    })),
+                design::floating_button(
+                    SharedString::from(format!("place-zoom-in-{path}")),
+                    "+",
+                    cx,
+                )
+                .small()
+                .accessibility_label("Zoom in")
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if shell
+                        .chat
+                        .maps
+                        .borrow_mut()
+                        .zoom_at_point(&zoom_in_path, 1, None)
+                    {
+                        cx.notify();
+                    }
+                })),
             )
             .child(
-                design::button(
+                design::floating_button(
                     SharedString::from(format!("place-zoom-out-{path}")),
                     "−",
                     cx,
@@ -443,7 +447,7 @@ fn render_places(
             );
         if !is_default_view {
             controls = controls.child(
-                design::button(
+                design::floating_button(
                     SharedString::from(format!("place-zoom-reset-{path}")),
                     "Fit",
                     cx,

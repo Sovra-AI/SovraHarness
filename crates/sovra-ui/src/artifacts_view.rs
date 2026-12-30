@@ -1159,8 +1159,6 @@ impl Render for ArtifactsView {
             Some(_) => (bar.map(|bar| Self::afloat(bar, cx)), None),
             None => (None, bar),
         };
-        // What runs on past the bar fades out over it. At its start nothing does.
-        let fades = floats.is_some() && self.scroll.offset().y < gpui_kit::Pixels::ZERO;
         let page = v_flex()
             .id("sovra-artifacts-view")
             .test_support()
@@ -1209,7 +1207,8 @@ impl Render for ArtifactsView {
                 }
             }))
             .child(design::follows_keyboard(&self.scroll, page))
-            .children(fades.then(|| design::scroll_edge(design::ScrollEnd::Top, cx)))
+            // What runs on past the bar fades out over it.
+            .children(floats.map(|_| design::scroll_edge(design::ScrollEnd::Top, &self.scroll, cx)))
             .children(afloat)
             .children(over)
     }
@@ -2178,12 +2177,8 @@ impl ArtifactsView {
                 }),
             )
             .child(
-                design::button("artifact-delete", words, cx)
-                    .ghost()
-                    .w_full()
-                    .justify_start()
+                design::menu_row("artifact-delete", Some(IconName::Trash), words, cx)
                     .role(gpui_kit::Role::MenuItem)
-                    .icon(Icon::new(IconName::Trash))
                     .text_color(b.failed)
                     // The second half of a double click is not an answer.
                     .on_click(crate::workflow_panel::parts::pressed_once(cx.listener(

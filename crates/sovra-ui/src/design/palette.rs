@@ -92,15 +92,15 @@ fn alpha(value: Hsla) -> SharedString {
 }
 
 /// The tint of glass: what floats over a page, such as a menu or the message box. GPUI
-/// can't blur what is behind a panel, so the tint is as see-through as the smallest words
-/// on it allow over a white or a black picture (`styling::look` proves it).
+/// can't blur what is behind a panel, and unblurred words are read together with the ones
+/// on it. So only a trace of them comes through, and the edge and the shadow say "glass".
 pub(super) fn glass(mode: ThemeMode) -> Hsla {
     colour(if mode.is_dark() {
         palette(mode).surface
     } else {
         WHITE
     })
-    .alpha(0.92)
+    .alpha(0.97)
 }
 
 pub(super) fn config(mode: ThemeMode) -> ThemeConfigColors {
