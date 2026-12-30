@@ -174,24 +174,33 @@ pub fn dot_le_blob_normalized(query: &[f32], blob: &[u8]) -> Option<f32> {
     if query.is_empty() || blob.len() != query.len().checked_mul(4)? {
         return None;
     }
-    let (q_chunks, q_rem) = query.as_chunks::<4>();
-    let (b_chunks, b_rem) = blob.as_chunks::<16>();
+    let (q_chunks, q_rem) = query.as_chunks::<8>();
+    let (b_chunks, b_rem) = blob.as_chunks::<32>();
     let (mut s0, mut s1, mut s2, mut s3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    let (mut s4, mut s5, mut s6, mut s7) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
     for (qc, bc) in q_chunks.iter().zip(b_chunks) {
         let v0 = f32::from_le_bytes([bc[0], bc[1], bc[2], bc[3]]);
         let v1 = f32::from_le_bytes([bc[4], bc[5], bc[6], bc[7]]);
         let v2 = f32::from_le_bytes([bc[8], bc[9], bc[10], bc[11]]);
         let v3 = f32::from_le_bytes([bc[12], bc[13], bc[14], bc[15]]);
+        let v4 = f32::from_le_bytes([bc[16], bc[17], bc[18], bc[19]]);
+        let v5 = f32::from_le_bytes([bc[20], bc[21], bc[22], bc[23]]);
+        let v6 = f32::from_le_bytes([bc[24], bc[25], bc[26], bc[27]]);
+        let v7 = f32::from_le_bytes([bc[28], bc[29], bc[30], bc[31]]);
         s0 += qc[0] * v0;
         s1 += qc[1] * v1;
         s2 += qc[2] * v2;
         s3 += qc[3] * v3;
+        s4 += qc[4] * v4;
+        s5 += qc[5] * v5;
+        s6 += qc[6] * v6;
+        s7 += qc[7] * v7;
     }
     let mut tail = 0.0_f32;
     for (&q, bc) in q_rem.iter().zip(b_rem.as_chunks::<4>().0) {
         tail += q * f32::from_le_bytes(*bc);
     }
-    let dot = (s0 + s1) + (s2 + s3) + tail;
+    let dot = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7)) + tail;
     dot.is_finite().then(|| dot.clamp(-1.0, 1.0))
 }
 
@@ -445,9 +454,12 @@ pub fn fuse_passages_weighted(
     legs: Vec<(f64, Vec<IndexPassage>)>,
     limit: usize,
 ) -> Vec<IndexPassage> {
-    let mut scores = std::collections::BTreeMap::new();
-    for (weight, leg) in legs {
-        let mut seen = std::collections::BTreeSet::new();
+    use std::collections::BTreeMap;
+    use std::collections::btree_map::Entry;
+    type Key = (String, String, String, u32);
+
+    let mut scores: BTreeMap<Key, (f64, IndexPassage, usize)> = BTreeMap::new();
+    for (leg_idx, (weight, leg)) in legs.into_iter().enumerate() {
         for (rank, passage) in leg.into_iter().take(super::MAX_SEARCH_RESULTS).enumerate() {
             let r = &passage.reference;
             let key = (
@@ -456,19 +468,28 @@ pub fn fuse_passages_weighted(
                 r.version_id.clone(),
                 r.ordinal,
             );
-            if seen.insert(key.clone()) {
-                let entry = scores.entry(key).or_insert((0., passage));
-                entry.0 += weight
-                    / (61. + f64::from(u32::try_from(rank).expect("bounded result rank fits u32")));
+            let contribution = weight
+                / (61. + f64::from(u32::try_from(rank).expect("bounded result rank fits u32")));
+            match scores.entry(key) {
+                Entry::Occupied(mut occupied) => {
+                    let entry = occupied.get_mut();
+                    if entry.2 != leg_idx {
+                        entry.0 += contribution;
+                        entry.2 = leg_idx;
+                    }
+                }
+                Entry::Vacant(vacant) => {
+                    vacant.insert((contribution, passage, leg_idx));
+                }
             }
         }
     }
     let mut scores: Vec<_> = scores.into_iter().collect();
-    scores.sort_by(|(ka, (a, _)), (kb, (b, _))| b.total_cmp(a).then_with(|| ka.cmp(kb)));
+    scores.sort_by(|(ka, (a, _, _)), (kb, (b, _, _))| b.total_cmp(a).then_with(|| ka.cmp(kb)));
     scores
         .into_iter()
         .take(limit)
-        .map(|(_, (_, passage))| passage)
+        .map(|(_, (_, passage, _))| passage)
         .collect()
 }
 

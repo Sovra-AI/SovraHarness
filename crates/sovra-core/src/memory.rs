@@ -326,26 +326,22 @@ const MS_PER_DAY: f64 = 86_400_000.0;
 fn query_lexical_weight(query: &str) -> f32 {
     let trimmed = query.trim();
     let has_quote = trimmed.contains('"') || trimmed.contains('`');
-    let has_digit = trimmed.chars().any(|c| c.is_ascii_digit());
+    let has_digit = trimmed.bytes().any(|b| b.is_ascii_digit());
     let has_code_punct = trimmed.contains("::")
         || trimmed.contains("->")
         || trimmed.contains("=>")
         || trimmed.contains('_')
         || trimmed.contains('/')
         || trimmed.contains('\\');
+    if has_quote || has_digit || has_code_punct {
+        return 0.70;
+    }
     let has_camel = trimmed.split_whitespace().any(|tok| {
         let mut chars = tok.chars().filter(|c| c.is_alphanumeric());
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        let rest: Vec<char> = chars.collect();
-        first.is_ascii_lowercase() && rest.iter().any(char::is_ascii_uppercase)
+        chars.next().is_some_and(|first| first.is_ascii_lowercase())
+            && chars.any(|c| c.is_ascii_uppercase())
     });
-    if has_quote || has_digit || has_code_punct || has_camel {
-        0.70
-    } else {
-        0.45
-    }
+    if has_camel { 0.70 } else { 0.45 }
 }
 
 /// Balanced query-adaptive convex combination of **one** collapsed lexical ranking
@@ -366,65 +362,67 @@ pub fn fuse_hybrid(
     limit: usize,
 ) -> Vec<RecalledFact> {
     use std::collections::HashMap;
+    use std::collections::hash_map::Entry;
     if limit == 0 {
         return Vec::new();
     }
-    let mut facts: HashMap<FactId, Fact> = HashMap::new();
-    let mut lex_raw: HashMap<FactId, f32> = HashMap::new();
     let fused_lex = ranked_fusion(lexical_legs, usize::MAX, |fact| fact.id.clone());
+    let mut combined: HashMap<FactId, (Fact, f32, f32)> =
+        HashMap::with_capacity(fused_lex.len() + semantic_hits.len());
     let mut max_lex: f32 = 0.0;
     for (fact, score) in fused_lex {
         if score > max_lex {
             max_lex = score;
         }
-        lex_raw.insert(fact.id.clone(), score);
-        facts.entry(fact.id.clone()).or_insert(fact);
+        let id = fact.id.clone();
+        combined.entry(id).or_insert((fact, score, 0.0));
     }
-    let mut sem_norm: HashMap<FactId, f32> = HashMap::new();
     for (fact, cosine) in semantic_hits {
         if !cosine.is_finite() {
             continue;
         }
         #[allow(clippy::cast_possible_truncation)]
         let normalized = cosine.clamp(0.0, 1.0) as f32;
-        let entry = sem_norm.entry(fact.id.clone()).or_insert(0.0);
-        if normalized > *entry {
-            *entry = normalized;
+        match combined.entry(fact.id.clone()) {
+            Entry::Occupied(mut occupied) => {
+                let entry = occupied.get_mut();
+                if normalized > entry.2 {
+                    entry.2 = normalized;
+                }
+            }
+            Entry::Vacant(vacant) => {
+                vacant.insert((fact, 0.0, normalized));
+            }
         }
-        facts.entry(fact.id.clone()).or_insert(fact);
     }
     let alpha = query_lexical_weight(query);
     let beta = 1.0 - alpha;
-    let mut results: Vec<RecalledFact> = facts
-        .into_iter()
-        .map(|(id, fact)| {
-            let lex = if max_lex > 0.0 {
-                lex_raw.get(&id).copied().unwrap_or(0.0) / max_lex
-            } else {
-                0.0
-            };
-            let sem = sem_norm.get(&id).copied().unwrap_or(0.0);
-            let recency = if historical {
-                0.0
-            } else {
-                #[allow(
-                    clippy::cast_precision_loss,
-                    reason = "millis delta fits cleanly in f64"
-                )]
-                let age_days = (now.millis().saturating_sub(fact.created_at.millis()).max(0)
-                    as f64)
-                    / MS_PER_DAY;
-                #[allow(clippy::cast_possible_truncation)]
-                let bonus = (f64::from(RECENCY_BONUS_MAX)
-                    / (1.0 + age_days / RECENCY_HALF_LIFE_DAYS)) as f32;
-                bonus.clamp(0.0, RECENCY_BONUS_MAX)
-            };
-            RecalledFact {
-                fact,
-                score: alpha * lex + beta * sem + recency,
-            }
-        })
-        .collect();
+    let mut results: Vec<RecalledFact> = Vec::with_capacity(combined.len());
+    for (_, (fact, lex_score, sem)) in combined {
+        let lex = if max_lex > 0.0 {
+            lex_score / max_lex
+        } else {
+            0.0
+        };
+        let recency = if historical {
+            0.0
+        } else {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "millis delta fits cleanly in f64"
+            )]
+            let age_days =
+                (now.millis().saturating_sub(fact.created_at.millis()).max(0) as f64) / MS_PER_DAY;
+            #[allow(clippy::cast_possible_truncation)]
+            let bonus =
+                (f64::from(RECENCY_BONUS_MAX) / (1.0 + age_days / RECENCY_HALF_LIFE_DAYS)) as f32;
+            bonus.clamp(0.0, RECENCY_BONUS_MAX)
+        };
+        results.push(RecalledFact {
+            fact,
+            score: alpha * lex + beta * sem + recency,
+        });
+    }
     results.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
@@ -440,33 +438,51 @@ fn ranked_fusion<T, K: Clone + Eq + std::hash::Hash>(
     limit: usize,
     key: impl Fn(&T) -> K,
 ) -> Vec<(T, f32)> {
-    let mut order = Vec::new();
-    let mut fused: std::collections::HashMap<K, (T, f32)> = std::collections::HashMap::new();
-    for leg in legs {
-        let mut seen = std::collections::HashSet::new();
-        for (rank, item) in leg
-            .into_iter()
-            .filter(|item| seen.insert(key(item)))
-            .enumerate()
-        {
-            #[allow(clippy::cast_precision_loss, reason = "ranks are tiny")]
-            let contribution = 1.0 / (RRF_K + 1.0 + rank as f32);
+    use std::collections::HashMap;
+    use std::collections::hash_map::Entry;
+    let est: usize = legs.iter().map(Vec::len).sum();
+    let mut fused: HashMap<K, (T, f32, usize, usize)> = HashMap::with_capacity(est);
+    let mut next_seen = 0usize;
+    for (leg_idx, leg) in legs.into_iter().enumerate() {
+        let mut seen_rank = 0usize;
+        for item in leg {
             let id = key(&item);
-            if let Some(existing) = fused.get_mut(&id) {
-                existing.1 += contribution;
-            } else {
-                order.push(id.clone());
-                fused.insert(id, (item, contribution));
+            match fused.entry(id) {
+                Entry::Occupied(mut occupied) => {
+                    let entry = occupied.get_mut();
+                    if entry.2 == leg_idx {
+                        continue;
+                    }
+                    #[allow(clippy::cast_precision_loss, reason = "ranks are tiny")]
+                    let contribution = 1.0 / (RRF_K + 1.0 + seen_rank as f32);
+                    entry.1 += contribution;
+                    entry.2 = leg_idx;
+                    seen_rank += 1;
+                }
+                Entry::Vacant(vacant) => {
+                    #[allow(clippy::cast_precision_loss, reason = "ranks are tiny")]
+                    let contribution = 1.0 / (RRF_K + 1.0 + seen_rank as f32);
+                    vacant.insert((item, contribution, leg_idx, next_seen));
+                    next_seen += 1;
+                    seen_rank += 1;
+                }
             }
         }
     }
-    let mut results: Vec<(T, f32)> = order
-        .into_iter()
-        .filter_map(|id| fused.remove(&id))
+    let mut results: Vec<(T, f32, usize)> = fused
+        .into_values()
+        .map(|(item, score, _, first_seen)| (item, score, first_seen))
         .collect();
-    results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.2.cmp(&b.2))
+    });
     results.truncate(limit);
     results
+        .into_iter()
+        .map(|(item, score, _)| (item, score))
+        .collect()
 }
 
 /// Backend-neutral storage errors. Adapters map their native errors into these,

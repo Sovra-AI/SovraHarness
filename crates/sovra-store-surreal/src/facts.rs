@@ -103,7 +103,10 @@ IF $data.embed_model != NONE {
 LET $target = $write.id ?? type::record('fact', rand::ulid());
 LET $created = (CREATE ONLY $target CONTENT $data RETURN VALUE id);
 FOR $entity IN $write.entities {
-    LET $existing = (SELECT VALUE id FROM entity WHERE name_lower = $entity.name_lower OR string::lowercase(name) = $entity.name_lower LIMIT 1)[0];
+    LET $by_lower = (SELECT VALUE id FROM entity WHERE name_lower = $entity.name_lower LIMIT 1)[0];
+    LET $existing = IF $by_lower != NONE { $by_lower } ELSE {
+        (SELECT VALUE id FROM entity WHERE name_lower IS NONE AND string::lowercase(name) = $entity.name_lower LIMIT 1)[0]
+    };
     LET $target = $existing ?? $entity.id;
     UPSERT $target SET name = name ?? $entity.name, name_lower = $entity.name_lower;
     RELATE $created->mentions->$target;

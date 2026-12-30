@@ -224,7 +224,10 @@ impl SurrealStore {
             index
         };
         let mut bindings = surrealdb::types::Object::default();
-        let mut statements = String::new();
+        // Read the pause flag once per batch; leaving the subquery inside WHERE
+        // forces a RecordIdScan of meta:remembering on every candidate row.
+        let mut statements =
+            String::from("LET $enabled = (SELECT VALUE enabled FROM ONLY meta:remembering);");
         for (index, term) in terms.iter().enumerate() {
             bindings.insert(format!("term{index}"), term.clone());
             statements.push_str(&search_statement(index, &search_index));
@@ -242,7 +245,7 @@ impl SurrealStore {
         let mut legs = Vec::new();
         for index in 0..terms.len() {
             let rows: Vec<SourceEvidenceRow> =
-                result.take(index).map_err(|error| backend(&error))?;
+                result.take(index + 1).map_err(|error| backend(&error))?;
             legs.push(
                 rows.into_iter()
                     .map(|row| row.into_evidence(&query))
@@ -288,9 +291,10 @@ impl SurrealStore {
         let entity = query.entity.as_ref().map(|name| name.to_lowercase());
         let rows: Vec<SourceEvidenceRow> = self
             .query(
-                "SELECT id, session_id, kind, content, occurred_at, source_version, false AS support_changed FROM episode
+                "LET $enabled = (SELECT VALUE enabled FROM ONLY meta:remembering);
+                 SELECT id, session_id, kind, content, occurred_at, source_version, false AS support_changed FROM episode
                  WHERE session_id IN $sessions
-                 AND (SELECT VALUE enabled FROM ONLY meta:remembering)
+                 AND $enabled
                  AND permission_scope = 'private' AND origin = 'user_statement'
                  AND revoked_at IS NONE AND raw_withdrawn_at IS NONE
                  AND kind IN ['user_message', 'note']
@@ -301,7 +305,7 @@ impl SurrealStore {
                 ("sessions", sessions, "before", before, "entity", entity),
             )
             .await?
-            .take(0)
+            .take(1)
             .map_err(|error| backend(&error))?;
         let ranked_ids: std::collections::BTreeSet<_> = ranked
             .iter()
@@ -489,7 +493,7 @@ fn search_statement(parameter: usize, index: &str) -> String {
                         (expired_at IS NOT NONE AND expired_at <= $before)
                         OR (expired_at IS NONE AND invalid_at IS NOT NONE AND invalid_at <= $valid)]) > 0)) > 0
             }} ELSE {{ false }} AS support_changed FROM episode WITH INDEX {index}
-            WHERE (SELECT VALUE enabled FROM ONLY meta:remembering)
+            WHERE $enabled
             AND permission_scope = 'private' AND revoked_at IS NONE AND raw_withdrawn_at IS NONE
             AND ((origin = 'user_statement' AND kind IN ['user_message', 'note'])
                 OR (origin = 'assistant_output' AND kind = 'agent_message' AND dependency_complete = true
@@ -756,6 +760,8 @@ mod tests {
                 .query(
                     &sql,
                     (
+                        "enabled",
+                        true,
                         "term0",
                         "cedarlock",
                         "term1",

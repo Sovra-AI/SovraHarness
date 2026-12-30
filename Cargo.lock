@@ -16200,6 +16200,7 @@ name = "sovra-embed"
 version = "0.78.1"
 dependencies = [
  "async-trait",
+ "divan",
  "serde",
  "serde_json",
  "sovra-core",

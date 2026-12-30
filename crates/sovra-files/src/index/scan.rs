@@ -85,7 +85,10 @@ pub(super) fn run(
     start: Start<'_>,
 ) -> Result<Completion, IndexError> {
     let live = activity::Live::new(observer, root, readers());
-    live.during(|| run_observed(db, root, storage, &live, start))
+    let result = live.during(|| run_observed(db, root, storage, &live, start));
+    // Restore the normal pooled connection page-cache ceiling after scanning.
+    let _ = db.pragma_update(None, "cache_size", -16_384_i64);
+    result
 }
 
 fn run_observed(
@@ -1001,7 +1004,16 @@ impl<'a> Writer<'a> {
             }
             (state, note, Some(prepared.attachment.mime_type))
         } else {
-            let (has_text, note, partial, mime): (bool, Option<String>, bool, Option<String>) = tx.query_row("SELECT EXISTS(SELECT 1 FROM index_version_chunks WHERE version_id=?1),note,partial,mime FROM index_versions WHERE id=?1", [&version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(|e| db_error(&e))?;
+            let (has_text, note, partial, mime): (bool, Option<String>, bool, Option<String>) = tx
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM index_version_chunks WHERE version_id=?1),note,partial,mime FROM index_versions WHERE id=?1",
+                )
+                .and_then(|mut statement| {
+                    statement.query_row([&version], |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })
+                })
+                .map_err(|e| db_error(&e))?;
             let state = if has_text && partial {
                 ExtractionState::PartialText
             } else if has_text {
@@ -1142,7 +1154,13 @@ fn settle(root: &mut IndexedRoot, path: &str, media_type: Option<&str>) {
     if let Some(area) = ontology::life_area(path) {
         *progress.areas.entry(area).or_default() += 1;
     }
-    progress.current = Some(path.to_owned());
+    match &mut progress.current {
+        Some(current) => {
+            current.clear();
+            current.push_str(path);
+        }
+        None => progress.current = Some(path.to_owned()),
+    }
 }
 
 /// Decoder changes create new snapshots on refresh, never relabel old citations or
@@ -1269,7 +1287,7 @@ impl CatalogFile<'_> {
         state: ExtractionState,
         note: Option<&str>,
     ) -> Result<(), IndexError> {
-        let (name, directory, extension) = super::catalogue::path_parts(self.path);
+        let (name, directory, extension) = super::catalogue::path_parts_borrowed(self.path);
         let metadata = self.metadata;
         db.execute_cached(
             "INSERT INTO index_files(

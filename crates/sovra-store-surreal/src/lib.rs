@@ -994,24 +994,38 @@ impl MemoryStore for SurrealStore {
         if query.limit == 0 {
             return Ok(Vec::new());
         }
-        // Over-fetch each leg: temporal/entity clauses post-filter the KNN operator's
-        // K results, and RRF fusion needs depth to be meaningful.
-        let fetch = (query.limit * 4).max(10);
-        let current = if query.include_expired {
-            " AND stopped_at IS NONE"
+        // Over-fetch when KNN post-filtering or multi-leg RRF fusion needs depth.
+        // Single-leg text/recency/entity queries filter before LIMIT, so fetching
+        // more than `query.limit` only discards extra rows and graph-edge lookups.
+        let fetch = if query.embedding.is_some() {
+            (query.limit * 4).max(10)
         } else {
-            " AND stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE"
+            query.limit
+        };
+        let current = if query.include_expired {
+            "stopped_at IS NONE"
+        } else {
+            "stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE"
         };
         let entity = query
             .entity
             .as_ref()
             .map_or("", |_| " AND $entity IN entities");
         let entity_value = query.entity.clone().unwrap_or_default();
-        let valid = query.valid_at.map_or("", |_| " AND (valid_at IS NONE OR valid_at <= $valid) AND (invalid_at IS NONE OR invalid_at > $valid OR ($has_known AND expired_at > $known))");
-        let known = query.known_at.map_or(
-            "",
-            |_| " AND created_at <= $known AND (expired_at IS NONE OR expired_at > $known)",
-        );
+        let valid = match (query.valid_at, query.include_expired) {
+            (None, _) => "",
+            (Some(_), false) => " AND (valid_at IS NONE OR valid_at <= $valid)",
+            (Some(_), true) => {
+                " AND (valid_at IS NONE OR valid_at <= $valid) AND (invalid_at IS NONE OR invalid_at > $valid OR ($has_known AND expired_at > $known))"
+            }
+        };
+        let known = match (query.known_at, query.include_expired) {
+            (None, _) => "",
+            (Some(_), false) => " AND created_at <= $known",
+            (Some(_), true) => {
+                " AND created_at <= $known AND (expired_at IS NONE OR expired_at > $known)"
+            }
+        };
         let valid_value = query.valid_at.map_or(0, Timestamp::millis);
         let known_value = query.known_at.map_or(0, Timestamp::millis);
 
@@ -1020,7 +1034,7 @@ impl MemoryStore for SurrealStore {
             self.check_embedding(embedding).await?;
             let sql = format!(
                 "SELECT {FACT_FIELDS}, vector::distance::knn() AS knn_distance FROM fact WITH NOINDEX \
-                 WHERE embedding <|{fetch},COSINE|> $vector{current}{entity}{valid}{known} \
+                 WHERE embedding <|{fetch},COSINE|> $vector AND {current}{entity}{valid}{known} \
                  ORDER BY knn_distance ASC;"
             );
             legs.push(
@@ -1045,7 +1059,7 @@ impl MemoryStore for SurrealStore {
         if let Some(text) = &query.text {
             let sql = format!(
                 "SELECT {FACT_FIELDS}, search::score(1) AS text_score FROM fact \
-                 WHERE content @1@ $text{current}{entity}{valid}{known} \
+                 WHERE content @1@ $text AND {current}{entity}{valid}{known} \
                  ORDER BY text_score DESC LIMIT {fetch};"
             );
             legs.push(
@@ -1068,26 +1082,57 @@ impl MemoryStore for SurrealStore {
             );
         }
         if legs.is_empty() {
-            let sql = format!(
-                "SELECT {FACT_FIELDS} FROM fact \
-                 WHERE true{current}{entity}{valid}{known} ORDER BY created_at DESC LIMIT {fetch};"
-            );
-            legs.push(
-                self.fact_leg(
-                    &sql,
-                    (
-                        "entity",
-                        entity_value,
-                        "valid",
-                        valid_value,
-                        "known",
-                        known_value,
-                        "has_known",
-                        query.known_at.is_some(),
-                    ),
-                )
-                .await?,
-            );
+            if let Some(entity_name) = &query.entity {
+                // Start from the indexed entity node(s) and follow `<-mentions<-fact`
+                // instead of scanning every fact. Keep `$entity IN entities` so exact
+                // case matching stays identical when spellings share a node.
+                let sql = format!(
+                    "LET $candidates = array::distinct(array::flatten(\
+                         (SELECT VALUE <-mentions<-fact FROM entity WHERE name_lower = $entity_lower)\
+                     ));\
+                     SELECT {FACT_FIELDS} FROM $candidates \
+                     WHERE {current}{entity}{valid}{known} ORDER BY created_at DESC LIMIT {fetch};"
+                );
+                let rows: Vec<FactRow> = self
+                    .query(
+                        &sql,
+                        (
+                            "entity_lower",
+                            entity_name.trim().to_lowercase(),
+                            "entity",
+                            entity_value,
+                            "valid",
+                            valid_value,
+                            "known",
+                            known_value,
+                            "has_known",
+                            query.known_at.is_some(),
+                        ),
+                    )
+                    .await?
+                    .take(1)
+                    .map_err(|e| backend(&e))?;
+                legs.push(rows.into_iter().map(FactRow::into_fact).collect());
+            } else {
+                let sql = format!(
+                    "SELECT {FACT_FIELDS} FROM fact \
+                     WHERE {current}{valid}{known} ORDER BY created_at DESC LIMIT {fetch};"
+                );
+                legs.push(
+                    self.fact_leg(
+                        &sql,
+                        (
+                            "valid",
+                            valid_value,
+                            "known",
+                            known_value,
+                            "has_known",
+                            query.known_at.is_some(),
+                        ),
+                    )
+                    .await?,
+                );
+            }
         }
         Ok(fuse_rrf(legs, query.limit))
     }
