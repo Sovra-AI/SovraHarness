@@ -128,12 +128,12 @@ impl Shell {
                     self.read_project_source(id, &source.path, cx);
                 }
                 Ok(source) if source.kind != kind => self.project_draft_notice(
-                    "That name matches a different kind of item. Check the name under Context.",
+                    "That name matches a different kind of item. Check the name under Files and notes.",
                     window,
                     cx,
                 ),
                 Ok(_) => self.project_draft_notice(
-                    "That item is off. Turn it on under Context first.",
+                    "That item is off. Turn it on under Files and notes first.",
                     window,
                     cx,
                 ),

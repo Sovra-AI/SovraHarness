@@ -20,7 +20,12 @@ fn local_in(action: Action, view: &mut ProjectsView, cx: &mut Context<ProjectsVi
 }
 
 impl ProjectsView {
-    pub(super) fn recording_panel(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn recording_panel(
+        &self,
+        shown: &Shown,
+        project: &Project,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         let status = self
             .shell
@@ -40,42 +45,120 @@ impl ProjectsView {
                 "Records the desktop, including messages and alerts, without sound. Close private windows first."
             }
         };
+        let failed = shown.recording_notice.clone().or_else(|| {
+            status
+                .as_ref()
+                .filter(|s| s.id == project.id)
+                .and_then(|s| match &s.phase {
+                    Phase::Failed(error) => Some(format!("{} · {error}", s.source.label())),
+                    _ => None,
+                })
+        });
         let result = status
             .filter(|s| s.id == project.id)
             .and_then(|s| match s.phase {
-                Phase::Saved(_) => Some("Saved in this project’s Artifacts.".to_owned()),
-                Phase::Cancelled => Some("Recording discarded.".to_owned()),
-                Phase::Failed(error) => Some(format!("{} · {error}", s.source.label())),
+                Phase::Saved(_) => Some("Saved in this project’s Artifacts."),
+                Phase::Cancelled => Some("Recording discarded."),
                 _ => None,
             });
-        v_flex().id("record-options").test_support().w_full().min_w_0()
-            .p(t.space.medium).gap(t.space.small).sovra_surface(Surface::Matte,cx)
-            .child(section_title("record-heading","What would you like to record?",cx))
-            .child(h_flex().flex_wrap().gap(t.space.small).children([
-                ("record-mic",Source::Microphone),("record-output",Source::System),("record-screen",Source::Screen)
-            ].into_iter().map(|(key,source)|{
-                design::button(key,source.label(),cx)
-                    .disabled(active).selected(selected==source).toggled(selected==source)
-                    .on_click(cx.listener(move|view,_,_,cx|{
-                        view.recording_source=source;
+        let sources = [
+            ("record-mic", Source::Microphone),
+            ("record-output", Source::System),
+            ("record-screen", Source::Screen),
+        ]
+        .map(|(key, source)| {
+            design::in_sight(
+                design::button(key, source.label(), cx)
+                    .ghost()
+                    .disabled(active)
+                    .selected(selected == source)
+                    .toggled(selected == source)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.recording_source = source;
                         cx.notify();
-                    }))
-            })))
-            .child(caption("record-description",explanation,cx))
-            .child(caption("record-consent","Get everyone’s permission first. The recording stays on this computer in Artifacts. Chats and groups can’t access it. Recording stops and saves when you close the window or reach 2 hours or 1 GB.",cx))
-            .children(result.map(|message|caption("record-result",message,cx)))
-            .when(active,|panel|panel.child(caption("record-in-use","Use Stop and save at the top of the window before starting another recording.",cx)))
-            .child(h_flex().flex_wrap().gap(t.space.small)
-                .child(design::button("record-start",format!("Start recording · {}",selected.label()),cx).primary().disabled(active)
-                    .on_click(cx.listener(move|view,_,_,cx|{
-                        if view.recording_source==selected && view.open_id(cx).as_deref()==Some(&id){
-                            local_in(Action::Start{id:id.clone(),source:selected},view,cx);
-                        }
-                    })))
-                .child(design::button("record-library","View recordings",cx)
-                    .on_click(cx.listener(move|view,_,_,cx| view.recordings_now(&library,cx))))
-                .child(design::button("record-folder","Open folder",cx).ghost()
-                    .on_click(cx.listener(move|view,_,_,cx| local_in(Action::OpenFolder{id:open.clone()},view,cx)))))
+                    })),
+            )
+        });
+        v_flex()
+            .id("record-options")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .child(parts::panel_head(
+                Self::back(cx),
+                "record-heading",
+                "New recording",
+                Vec::new(),
+                cx,
+            ))
+            .children(
+                failed.map(|message| parts::problem("project-recording-notice", message, None, cx)),
+            )
+            .child(parts::field(
+                "What would you like to record?",
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .children(sources),
+                cx,
+            ))
+            .child(caption("record-description", explanation, cx))
+            .child(caption(
+                "record-consent",
+                "Get everyone’s permission first. The recording stays on this computer in Artifacts. Chats and groups can’t access it. Recording stops and saves when you close the window or reach 2 hours or 1 GB.",
+                cx,
+            ))
+            .children(result.map(|message| caption("record-result", message, cx)))
+            .when(active, |panel| {
+                panel.child(caption(
+                    "record-in-use",
+                    "Use Stop and save at the top of the window before starting another recording.",
+                    cx,
+                ))
+            })
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(design::in_sight(design::resting(
+                        design::action_button(
+                            "record-start",
+                            format!("Start recording · {}", selected.label()),
+                            cx,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if view.recording_source == selected
+                                && view.open_id(cx).as_deref() == Some(&id)
+                            {
+                                local_in(
+                                    Action::Start {
+                                        id: id.clone(),
+                                        source: selected,
+                                    },
+                                    view,
+                                    cx,
+                                );
+                            }
+                        })),
+                        active,
+                        cx,
+                    )))
+                    .child(design::in_sight(
+                        design::calm_button("record-library", "View recordings", cx).on_click(
+                            cx.listener(move |view, _, _, cx| view.recordings_now(&library, cx)),
+                        ),
+                    ))
+                    .child(design::in_sight(
+                        design::button("record-folder", "Open folder", cx)
+                            .ghost()
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                local_in(Action::OpenFolder { id: open.clone() }, view, cx);
+                            })),
+                    )),
+            )
             .into_any_element()
     }
 }
@@ -88,6 +171,7 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
         Phase::Saving => "Finishing recording…".into(),
         Phase::Cancelled => return None,
         Phase::Saved(_) | Phase::Failed(_) => {
+            let failed = matches!(status.phase, Phase::Failed(_));
             let (message, saved) = match &status.phase {
                 Phase::Saved(_) => {
                     let project = shell
@@ -116,9 +200,29 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
                     .test_support()
                     .w_full()
                     .flex_shrink_0()
-                    .p(t.space.small)
+                    .items_center()
+                    .px(t.space.medium)
+                    .py(t.space.compact)
                     .gap(t.space.small)
-                    .sovra_surface(Surface::Matte, cx)
+                    .bg(if failed {
+                        t.board.failed_soft
+                    } else {
+                        t.board.done_soft
+                    })
+                    .child(
+                        Icon::new(if failed {
+                            IconName::CircleAlert
+                        } else {
+                            IconName::Check
+                        })
+                        .size(t.board.icon)
+                        .flex_shrink_0()
+                        .text_color(if failed {
+                            t.board.failed
+                        } else {
+                            t.board.done
+                        }),
+                    )
                     .child(
                         div()
                             .id("recording-message")
@@ -132,8 +236,7 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
                     )
                     .when(saved, |row| {
                         row.child(
-                            design::button("recording-open", "View in Artifacts", cx)
-                                .small()
+                            design::calm_button("recording-open", "View in Artifacts", cx)
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     if !crate::remote_control_view::is_remote_input(cx)
                                         && shell.state.projects.recording.as_ref().is_some_and(
@@ -184,9 +287,18 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
             .w_full()
             .flex_shrink_0()
             .flex_wrap()
-            .p(t.space.small)
+            .items_center()
+            .px(t.space.medium)
+            .py(t.space.compact)
             .gap(t.space.small)
-            .sovra_surface(Surface::Matte, cx)
+            // Being recorded is not to be missed, in any theme and on any page.
+            .bg(t.board.failed_soft)
+            .child(
+                Icon::new(IconName::CircleDot)
+                    .size(t.board.icon)
+                    .flex_shrink_0()
+                    .text_color(t.board.failed),
+            )
             .child(
                 div()
                     .id("recording-elapsed")
@@ -199,8 +311,7 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
                     .child(text),
             )
             .child(
-                design::button("record-stop", "Stop and save", cx)
-                    .primary()
+                design::primary_button("record-stop", "Stop and save", cx)
                     .disabled(busy)
                     .on_click(cx.listener(|_, _, _, cx| local(Action::Stop, cx))),
             )
@@ -210,6 +321,8 @@ pub(crate) fn recording_banner(shell: &Shell, cx: &mut Context<Shell>) -> Option
                     if armed { "Confirm discard" } else { "Discard" },
                     cx,
                 )
+                .ghost()
+                .when(armed, |button| button.text_color(t.board.failed))
                 .disabled(busy)
                 .on_click(cx.listener(|shell, _, _, cx| {
                     if !crate::remote_control_view::is_remote_input(cx)

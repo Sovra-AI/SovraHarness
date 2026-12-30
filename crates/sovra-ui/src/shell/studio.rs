@@ -1,13 +1,7 @@
 //! One conversation, one composer. The tools beside it can take the full
 //! window on demand or yield the space when the window gets smaller.
 use super::*;
-use gpui_kit::{
-    AnyElement,
-    assets::IconName,
-    component::{Sizable as _, button::ButtonVariants as _},
-    prelude::FluentBuilder as _,
-    relative,
-};
+use gpui_kit::{AnyElement, assets::IconName, prelude::FluentBuilder as _, relative};
 use sovra_core::{projects::ProjectCommand, teams::TeamRoom};
 
 #[derive(Default)]
@@ -15,7 +9,39 @@ pub(super) struct Studio {
     regular: Option<String>,
     tools: Option<bool>,
     full: bool,
+    /// The person made the list wide.
     wide: bool,
+    /// The person made what has more room than the list narrow.
+    slim: bool,
+}
+
+/// Where a project's list stands, for what offers to change it.
+#[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "where the list stands, whether the bar is narrow and what the person chose are separate"
+)]
+pub(crate) struct ProjectPlace {
+    /// There is room for the list beside a chat.
+    pub(crate) dock: bool,
+    /// The list is showing, beside the chat or in its place.
+    pub(crate) tools: bool,
+    /// It is beside the chat.
+    pub(crate) split: bool,
+    /// It has the page to itself because the person asked for that.
+    pub(crate) full: bool,
+    /// The bar has no room for words.
+    pub(crate) compact: bool,
+    wide: bool,
+    slim: bool,
+}
+
+impl ProjectPlace {
+    /// Whether it has the larger share of the page. What wants `roomy`, such as
+    /// the board, starts with that and the list does not.
+    pub(crate) fn wide(self, roomy: bool) -> bool {
+        if roomy { !self.slim } else { self.wide }
+    }
 }
 
 impl Studio {
@@ -41,7 +67,7 @@ impl Shell {
 
     /// The tools and what sits beside the chat have one place between them. So what is
     /// there is put away, as after its own Close, and the tools have it.
-    pub(super) fn reveal_project_tools(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reveal_project_tools(&mut self, cx: &mut Context<Self>) {
         self.studio.show_tools();
         // A button of the project's page can lead here, while that page is being changed.
         // The project may have been opened just now, too. What is beside the chat that was
@@ -258,8 +284,45 @@ impl Shell {
         sent
     }
 
-    pub(crate) fn compact_project_header(&self) -> bool {
-        self.history_compact || self.short_window
+    pub(crate) fn project_place(&self) -> ProjectPlace {
+        let dock = self.side.docked();
+        let tools = self.studio.tools.unwrap_or(dock) && !self.side.in_use();
+        ProjectPlace {
+            dock,
+            tools,
+            split: tools && dock && !self.studio.full,
+            full: tools && dock && self.studio.full,
+            compact: self.history_compact || self.short_window,
+            wide: self.studio.wide,
+            slim: self.studio.slim,
+        }
+    }
+
+    /// Changes how much of the page the list has beside the chat.
+    pub(crate) fn widen_project_tools(&mut self, roomy: bool, cx: &mut Context<Self>) {
+        if roomy {
+            self.studio.slim = !self.studio.slim;
+        } else {
+            self.studio.wide = !self.studio.wide;
+        }
+        cx.notify();
+    }
+
+    /// Gives the list the whole page, or puts the chat back beside it.
+    pub(crate) fn fill_project_page(&mut self, cx: &mut Context<Self>) {
+        let fill = !self.project_place().full;
+        self.reveal_project_tools(cx);
+        self.studio.full = fill;
+        cx.notify();
+    }
+
+    /// An empty chat in the open project, with the list out of its way.
+    pub(crate) fn new_project_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.state.projects.opened().map(|p| p.id.clone()) else {
+            return;
+        };
+        self.studio.reset_panel();
+        self.start_project_chat(&id, window, cx);
     }
 
     pub(crate) fn open_project_sources(&mut self, cx: &mut Context<Self>) {
@@ -323,41 +386,30 @@ impl Shell {
             return self.projects_view.clone().into_any_element();
         };
         let t = design::tokens(cx);
-        let dock = self.side.docked();
-        let compact = self.history_compact || self.short_window;
-        let tools = self.studio.tools.unwrap_or(dock) && !self.side.in_use();
-        let split = tools && dock && !self.studio.full;
-        let show_chat = !tools || split;
-        let id = project.id.clone();
+        let place = self.project_place();
+        let show_chat = !place.tools || place.split;
         let title = project.name.clone();
-        let tools_label = if !tools {
-            "Tools"
-        } else if split {
-            "Hide tools"
-        } else {
-            "Back to chat"
-        };
+        let buttons = self
+            .projects_view
+            .update(cx, |view, cx| view.bar(self, project, place.compact, cx));
         let bar = h_flex()
             .id("project-workspace-header")
             .test_support()
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            .flex_wrap()
             .items_center()
             .gap(t.space.compact)
             .px(t.space.small)
             .py(t.space.compact)
-            .border_b_1()
-            .border_color(cx.theme().border)
             .child(
-                design::button("project-back", "", cx)
-                    .ghost()
-                    .small()
-                    .icon(IconName::ArrowLeft)
-                    .accessibility_label("All projects")
-                    .tooltip("All projects")
-                    .on_click(cx.listener(|shell, _, _, cx| shell.close_project(cx))),
+                design::quiet_icon_button(
+                    "project-back",
+                    IconName::ChevronLeft,
+                    "All projects",
+                    cx,
+                )
+                .on_click(cx.listener(|shell, _, _, cx| shell.close_project(cx))),
             )
             .child(
                 div()
@@ -368,96 +420,30 @@ impl Shell {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .sovra_text(TextRole::SectionTitle, cx)
+                    .sovra_text(TextRole::Title, cx)
                     .child(title),
             )
-            .when(!compact, |row| {
+            .when(!place.compact, |row| {
                 row.child(
-                    design::button("project-agents", "Agents", cx)
-                        .ghost()
-                        .small()
-                        .icon(IconName::Bot)
-                        .tooltip("Choose or create helpers for this conversation")
-                        .on_click(cx.listener(|shell, _, _, cx| shell.project_agents(cx))),
-                )
-            })
-            .child(
-                design::button(
-                    "project-new-chat",
-                    if compact { "" } else { "New chat" },
-                    cx,
-                )
-                .ghost()
-                .small()
-                .icon(IconName::Plus)
-                .accessibility_label("New project chat")
-                .tooltip("New project chat")
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.studio.reset_panel();
-                    shell.start_project_chat(&id, window, cx);
-                })),
-            )
-            .when(tools && dock, |row| {
-                row.when(split, |row| {
-                    row.child(
-                        design::button(
-                            "project-width",
-                            if self.studio.wide {
-                                "Narrower"
-                            } else {
-                                "Wider"
-                            },
-                            cx,
-                        )
-                        .ghost()
-                        .small()
-                        .tooltip("Change the width of project tools")
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.studio.wide = !shell.studio.wide;
-                            cx.notify();
-                        })),
-                    )
-                })
-                .child(
-                    design::button(
-                        "project-expand",
-                        if split { "Expand" } else { "Split view" },
+                    design::quiet_icon_button(
+                        "project-new-chat",
+                        IconName::MessageCirclePlus,
+                        "New project chat",
                         cx,
                     )
-                    .ghost()
-                    .small()
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.studio.full = !shell.studio.full;
-                        cx.notify();
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.new_project_chat(window, cx);
                     })),
                 )
             })
-            .child(
-                design::button(
-                    "project-tools",
-                    if self.short_window { "" } else { tools_label },
-                    cx,
-                )
-                .small()
-                .ghost()
-                .icon(IconName::PanelRightOpen)
-                .accessibility_label(tools_label)
-                .tooltip(tools_label)
-                .selected(tools)
-                .toggled(tools)
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    if tools {
-                        shell.studio.tools = Some(false);
-                    } else {
-                        shell.reveal_project_tools(cx);
-                    }
-                    shell.studio.full = false;
-                    if tools {
-                        shell.return_to_message_box(window, cx);
-                    }
-                    cx.notify();
-                })),
-            );
+            .children(buttons)
+            .child(Self::list_button(place, cx));
+        // While the list shows, it says this itself, where the person pressed.
+        let notice = (!place.tools)
+            .then(|| self.state.projects.notice.clone())
+            .flatten()
+            .filter(|_| self.project_drop.is_none());
+        let roomy = self.projects_view.read(cx).wants_room();
         let body = h_flex()
             .flex_1()
             .min_h_0()
@@ -471,7 +457,7 @@ impl Shell {
                     render_chat_column(self, cx).into_any_element()
                 })
             })
-            .when(tools, |row| {
+            .when(place.tools, |row| {
                 row.child(
                     div()
                         .id("project-inspector")
@@ -480,13 +466,17 @@ impl Shell {
                         .min_h_0()
                         .h_full()
                         .overflow_hidden()
-                        .when(split, |pane| {
-                            pane.w(relative(if self.studio.wide { 0.56 } else { 0.40 }))
-                                .flex_shrink_0()
-                                .border_l_1()
-                                .border_color(cx.theme().border)
+                        .when(place.split, |pane| {
+                            if place.wide(roomy) {
+                                // The chat keeps its least width in the smallest
+                                // window that has room for both.
+                                pane.w(relative(0.56))
+                            } else {
+                                pane.w(t.layout.detail_width)
+                            }
+                            .flex_shrink_0()
                         })
-                        .when(!split, gpui_kit::Styled::flex_1)
+                        .when(!place.split, gpui_kit::Styled::flex_1)
                         .child(self.projects_view.clone()),
                 )
             });
@@ -512,7 +502,55 @@ impl Shell {
             .h_full()
             .overflow_hidden()
             .child(bar)
+            .children(notice.map(|message| {
+                div()
+                    .w_full()
+                    .flex_shrink_0()
+                    .px(t.space.medium)
+                    .pb(t.space.small)
+                    .child(crate::projects_view::notice_line(
+                        message,
+                        cx.listener(|shell, _: &gpui_kit::ClickEvent, _, cx| {
+                            shell.state.projects.notice = None;
+                            shell.refresh(cx);
+                        }),
+                        cx,
+                    ))
+            }))
             .child(body)
+            .into_any_element()
+    }
+
+    /// Shows what is in the project, or puts it away for the chat.
+    fn list_button(place: ProjectPlace, cx: &Context<Self>) -> AnyElement {
+        let words = if !place.tools {
+            "Show what is in the project"
+        } else if place.split {
+            "Hide what is in the project"
+        } else {
+            "Back to chat"
+        };
+        let icon = if place.split {
+            IconName::PanelRightClose
+        } else if place.tools {
+            IconName::MessageCircle
+        } else {
+            IconName::PanelRightOpen
+        };
+        design::quiet_icon_button("project-tools", icon, words, cx)
+            .toggled(place.tools)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if place.tools {
+                    shell.studio.tools = Some(false);
+                } else {
+                    shell.reveal_project_tools(cx);
+                }
+                shell.studio.full = false;
+                if place.tools {
+                    shell.return_to_message_box(window, cx);
+                }
+                cx.notify();
+            }))
             .into_any_element()
     }
 }

@@ -103,7 +103,7 @@ fn project_note_starter_sends_once_on_enter_and_keeps_the_chat_in_context(cx: &m
     );
     assert!(page.shows(cx, "chat-project-strip"));
     assert!(page.shows(cx, "chat-project-help"));
-    page.click(cx, "project-meetings");
+    page.click(cx, "project-first-meeting");
     assert!(page.shows(cx, "project-meetings-panel"));
     assert!(page.shows(cx, "chat-composer-input"));
 }
@@ -156,7 +156,7 @@ fn switching_views_keeps_the_existing_draft_and_never_sends_it(cx: &mut TestAppC
     let page = project_page(cx);
     page.type_text(cx, "chat-composer-input", "Unfinished message");
     page.click(cx, "project-board");
-    page.click(cx, "project-expand");
+    page.pick(cx, "project-more", "project-expand");
     assert!(!page.shows(cx, "chat-composer-input"));
     page.click(cx, "project-tools");
     assert!(page.shows(cx, "chat-composer-input"));
@@ -301,7 +301,7 @@ fn named_actions_reuse_the_project_controls_and_leave_saves_to_the_person(cx: &m
     assert!(page.shows(cx, "project-meetings-panel"));
     for (request, panel) in [
         ("Open sources", "project-sources"),
-        ("Show chats", "project-list-done"),
+        ("Show chats", "project-chats"),
         ("Add chat", "project-chats-panel"),
         ("Add to project", "project-add-panel"),
         ("Link coding project", "project-code-picker"),
@@ -445,5 +445,23 @@ fn same_project_mention_and_shift_enter_keep_a_multiline_note_together(cx: &mut 
             "kitchen".to_owned(),
             "Add note Budget: Quote\nSave delivery costs too.".to_owned()
         )]
+    );
+}
+
+#[gpui_kit::test]
+fn a_chat_search_stays_behind_when_a_command_opens_another_project(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Add note: Delivery");
+    page.click(cx, "project-back");
+    open_card(&page, cx, "Garden");
+    ask_project(&page, cx, "Add note: Seeds");
+    page.see(cx, "project-history");
+    page.type_text(cx, "project-find-chat", "nothing is called this");
+    assert!(page.shows(cx, "project-no-match"));
+    ask_chat(&page, cx, "Show chats");
+    assert!(page.shows(cx, "project-chats"));
+    assert!(
+        page.shows(cx, ("project-chat", 0usize)),
+        "the kitchen's chat is not hidden by a search in the garden"
     );
 }

@@ -523,7 +523,7 @@ impl ProjectSource {
             Some(IndexStatus::Cancelled) => "Stopped",
             Some(IndexStatus::Interrupted) => "Interrupted",
             Some(IndexStatus::Failed) => "Couldn’t read",
-            None => "Waiting for index",
+            None => "Waiting to be read",
         }
     }
 }

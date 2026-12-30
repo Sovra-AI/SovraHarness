@@ -14,10 +14,16 @@ fn show(cx: &mut TestAppContext) -> (Page, ProjectBook) {
     let page = open(cx, 1440., 1120., vec![project.clone(), garden()]);
     page.go(cx);
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-board");
+    page.see(cx, "project-board");
     assert!(page.shows(cx, "board-help"));
     page.asked();
     (page, ProjectBook::new(vec![project]))
+}
+
+/// One of the things under a card's three dots.
+fn card(page: &Page, cx: &mut TestAppContext, id: u64, action: &'static str) {
+    page.click(cx, ("board-more", id));
+    page.click(cx, (action, id));
 }
 
 fn apply(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook, expected: BoardAction) {
@@ -65,7 +71,7 @@ fn create_edit_click_move_drag_archive_and_restore_a_card(cx: &mut TestAppContex
         },
     );
     assert!(!page.shows(cx, "board-editor"));
-    page.click(cx, ("board-edit", 1u64));
+    card(&page, cx, 1, "board-edit");
     cx.update_window(page.window.into(), |_, window, cx| {
         window.input(" today", cx);
         window.render_frame(cx);
@@ -82,7 +88,7 @@ fn create_edit_click_move_drag_archive_and_restore_a_card(cx: &mut TestAppContex
             details: "Compare colours".into(),
         },
     );
-    page.click(cx, ("board-progress", 1u64));
+    card(&page, cx, 1, "board-progress");
     apply(
         &page,
         cx,
@@ -112,15 +118,22 @@ fn create_edit_click_move_drag_archive_and_restore_a_card(cx: &mut TestAppContex
             column: BoardColumn::Done,
         },
     );
-    page.click(cx, ("board-archive", 1u64));
+    card(&page, cx, 1, "board-archive");
     apply(&page, cx, &mut book, BoardAction::Archive { id: 1 });
     assert!(!page.shows(cx, ("board-card", 1u64)));
     page.click(cx, "board-archived");
     page.click(cx, ("board-restore", 1u64));
     apply(&page, cx, &mut book, BoardAction::Restore { id: 1 });
     assert!(!page.shows(cx, "board-archived"));
+    // It comes back to where it was: Done is the one column not offered.
+    page.click(cx, ("board-more", 1u64));
     assert!(page.shows(cx, ("board-todo", 1u64)));
     assert!(!page.shows(cx, ("board-done", 1u64)));
+    press(&page, cx, "escape");
+    assert!(
+        page.shows(cx, "project-board-panel"),
+        "only the menu closes"
+    );
     page.click(cx, "board-add");
     page.click(cx, "board-cancel");
     assert!(!page.shows(cx, "board-editor"));
@@ -136,11 +149,11 @@ fn board_drafts_survive_escape_switching_projects_and_failed_saves(cx: &mut Test
     assert!(!page.shows(cx, "project-board-panel"));
     page.click(cx, "project-back");
     open_card(&page, cx, "Garden");
-    page.click(cx, "project-board");
+    page.see(cx, "project-board");
     assert!(!page.shows(cx, "board-editor"));
     page.click(cx, "project-back");
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-board");
+    page.see(cx, "project-board");
     assert!(page.shows(cx, "board-editor"));
     page.asked();
     page.click(cx, "board-save");
@@ -184,7 +197,7 @@ fn a_chat_edit_while_typing_offers_to_keep_both_cards(cx: &mut TestAppContext) {
         .change_board("kitchen", 0, add.clone(), Timestamp(28))
         .unwrap();
     page.tell(cx, ProjectEvent::Changed(Box::new(first)));
-    page.click(cx, ("board-edit", 1u64));
+    card(&page, cx, 1, "board-edit");
     let edit = BoardAction::Edit {
         id: 1,
         title: "Tile delivery".into(),
@@ -247,13 +260,7 @@ fn board_columns_and_controls_fit_at_both_extremes_in_both_themes(cx: &mut TestA
                 Theme::change(mode, Some(window), cx);
                 window.render_frame(cx);
                 let area = window.find("projects-page").bounds();
-                for id in [
-                    "board-progress",
-                    "board-done",
-                    "board-archive",
-                    "board-edit",
-                    "board-card",
-                ] {
+                for id in ["board-tick", "board-more", "board-card"] {
                     let item = window.find((id, 1u64)).bounds();
                     assert!(
                         item.left() >= area.left() && item.right() <= area.right(),
@@ -310,7 +317,7 @@ fn reminders_reject_invalid_times_and_can_be_removed_without_moving_a_card(
         task(None, BoardColumn::ToDo, Some(at)),
     );
     assert!(page.shows(cx, ("board-reminder-at", 1u64)));
-    page.click(cx, ("board-progress", 1u64));
+    card(&page, cx, 1, "board-progress");
     apply(
         &page,
         cx,
@@ -320,7 +327,7 @@ fn reminders_reject_invalid_times_and_can_be_removed_without_moving_a_card(
             column: BoardColumn::InProgress,
         },
     );
-    page.click(cx, ("board-edit", 1u64));
+    card(&page, cx, 1, "board-edit");
     page.click(cx, "board-reminder-clear");
     page.click(cx, "board-save");
     apply(
@@ -330,5 +337,137 @@ fn reminders_reject_invalid_times_and_can_be_removed_without_moving_a_card(
         task(Some(1), BoardColumn::InProgress, None),
     );
     assert!(!page.shows(cx, ("board-reminder-at", 1u64)));
+    page.click(cx, ("board-more", 1u64));
     assert!(page.shows(cx, ("board-todo", 1u64)));
+}
+
+#[gpui_kit::test]
+fn a_task_ticked_on_the_project_page_can_be_put_back(cx: &mut TestAppContext) {
+    let mut book = ProjectBook::new(vec![kitchen()]);
+    let project = book
+        .change_board(
+            "kitchen",
+            0,
+            BoardAction::Add {
+                title: "Pick tiles".into(),
+                details: String::new(),
+                column: BoardColumn::InProgress,
+            },
+            Timestamp(14),
+        )
+        .unwrap();
+    let page = open(cx, 1440., 1120., vec![project, garden()]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    page.asked();
+    page.click(cx, ("project-task-done", 1u64));
+    let to = |column| BoardAction::Move { id: 1, column };
+    apply(&page, cx, &mut book, to(BoardColumn::Done));
+    // It stays where it was ticked, so that a slip can be taken back.
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("project-task-done", 1u64)).checked(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    // The second press of a double-click does not undo the first.
+    page.click(cx, ("project-task-done", 1u64));
+    assert_eq!(page.asked(), []);
+    let later = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+    };
+    later(cx);
+    page.click(cx, ("project-task-done", 1u64));
+    apply(&page, cx, &mut book, to(BoardColumn::InProgress));
+    later(cx);
+    page.click(cx, ("project-task-done", 1u64));
+    apply(&page, cx, &mut book, to(BoardColumn::Done));
+    // Leaving the page puts finished work away. The board still has it.
+    page.see(cx, "project-board");
+    page.click(cx, "project-overview");
+    assert!(!page.shows(cx, ("project-task-done", 1u64)));
+    page.see(cx, "project-board");
+    assert!(page.shows(cx, ("board-card", 1u64)));
+}
+
+#[gpui_kit::test]
+fn a_task_on_the_project_page_opens_for_editing(cx: &mut TestAppContext) {
+    let mut book = ProjectBook::new(vec![kitchen()]);
+    let project = book
+        .change_board(
+            "kitchen",
+            0,
+            BoardAction::Add {
+                title: "Pick tiles".into(),
+                details: "Compare colours".into(),
+                column: BoardColumn::ToDo,
+            },
+            Timestamp(14),
+        )
+        .unwrap();
+    let page = open(cx, 1440., 1120., vec![project]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    page.click(cx, ("project-task", 1u64));
+    assert!(page.shows(cx, "board-editor"));
+    assert!(page.shows(cx, "board-title"));
+}
+
+#[gpui_kit::test]
+fn reading_a_task_leaves_nothing_unfinished_and_a_changed_one_is_kept(cx: &mut TestAppContext) {
+    let mut book = ProjectBook::new(vec![kitchen()]);
+    for (revision, title) in ["Pick tiles", "Order taps"].into_iter().enumerate() {
+        book.change_board(
+            "kitchen",
+            revision as u64,
+            BoardAction::Add {
+                title: title.into(),
+                details: String::new(),
+                column: BoardColumn::ToDo,
+            },
+            Timestamp(14),
+        )
+        .unwrap();
+    }
+    let project = book.get("kitchen").unwrap().clone();
+    let page = open(cx, 1440., 1120., vec![project]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    let title = |cx: &mut TestAppContext| {
+        cx.update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.find("board-title").value().map(str::to_owned)
+        })
+        .unwrap()
+    };
+    page.click(cx, ("project-task", 1u64));
+    assert!(page.shows(cx, "board-editor"));
+    page.click(cx, "project-overview");
+    assert!(
+        !page.shows(cx, "project-task-draft"),
+        "it was only looked at"
+    );
+    page.click(cx, ("project-task", 2u64));
+    assert!(!page.shows(cx, "projects-notice"), "nothing is in the way");
+    assert_eq!(title(cx).as_deref(), Some("Order taps"));
+
+    // Words that are not saved stay, and say so when another task is opened.
+    page.type_text(cx, "board-title", " today");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "project-task-draft"));
+    page.click(cx, ("project-task", 2u64));
+    assert!(!page.shows(cx, "projects-notice"), "it is the same task");
+    assert_eq!(title(cx).as_deref(), Some("Order taps today"));
+    press(&page, cx, "escape");
+    page.click(cx, ("project-task", 1u64));
+    assert!(page.shows(cx, "projects-notice"));
+    assert_eq!(title(cx).as_deref(), Some("Order taps today"));
+    page.asked();
+    page.click(cx, "board-cancel");
+    page.click(cx, "project-overview");
+    assert!(!page.shows(cx, "project-task-draft"));
+    assert_eq!(page.asked(), [], "nothing was changed");
 }

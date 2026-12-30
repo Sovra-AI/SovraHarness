@@ -5,17 +5,17 @@ use std::fmt::Write as _;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::ButtonVariants as _,
+    Disableable as _, Sizable as _,
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     switch::Switch,
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::projects::{
     MAX_MEETING_NOTES, MAX_MEETING_TITLE, MAX_MEETINGS, MeetingDraft, Project, ProjectCommand,
@@ -23,9 +23,10 @@ use sovra_core::projects::{
 };
 use sovra_core::{Command, LocalZone, Timestamp};
 
+use super::parts::{self, Kind, Line};
 use super::{PageFocus, Panel, ProjectsView, caption, fill, section_title};
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design;
 use crate::shell::PendingDelete;
 use crate::widgets::record_fields::{input, textarea};
 
@@ -37,8 +38,21 @@ pub(super) struct MeetingsState {
 }
 
 impl MeetingsState {
-    pub(super) fn editing(&self, id: &str) -> bool {
-        self.drafts.contains_key(id)
+    /// Lets go of what was opened and not changed.
+    pub(super) fn drop_unchanged(&mut self, cx: &App) {
+        self.drafts.retain(|_, editor| editor.changed(cx));
+    }
+
+    /// What the meeting being written is called, for the way back to it.
+    pub(super) fn draft_name(&self, project: &str, cx: &App) -> Option<String> {
+        let editor = self.drafts.get(project)?;
+        let title = editor.title.read(cx).value();
+        let title = title.trim();
+        Some(if title.is_empty() {
+            "a new meeting".to_owned()
+        } else {
+            title.to_owned()
+        })
     }
 }
 
@@ -48,12 +62,22 @@ struct Editor {
     copy_id: String,
     title: Entity<InputState>,
     notes: Entity<TextareaState>,
+    /// The title and the notes as they were when it was opened.
+    opened_with: (String, String),
     add_actions: bool,
     pending: Option<String>,
     _events: [Subscription; 2],
 }
 
 impl Editor {
+    /// Whether the person did anything here that would be lost.
+    fn changed(&self, cx: &App) -> bool {
+        self.pending.is_some()
+            || self.add_actions
+            || self.title.read(cx).value() != self.opened_with.0
+            || self.notes.read(cx).value() != self.opened_with.1
+    }
+
     fn conflict(&self, project: &Project) -> bool {
         project.meeting(&self.id).map_or(0, |m| m.revision) != self.revision
     }
@@ -82,9 +106,77 @@ impl ProjectsView {
     }
 
     pub(crate) fn meetings_now(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.seen = Some(id.into());
-        self.panel = Panel::Meetings;
-        cx.notify();
+        self.arrive(id);
+        self.go(Panel::Meetings, cx);
+    }
+
+    /// Whether another meeting is open here with words that are not saved, or
+    /// `wanted` itself is. Says so when it is another one. `None` is a new one.
+    pub(super) fn meeting_in_the_way(
+        &mut self,
+        id: &str,
+        wanted: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.meetings.drop_unchanged(cx);
+        let Some(editor) = self.meetings.drafts.get(id) else {
+            return false;
+        };
+        let same = wanted.map_or(editor.revision == 0, |key| editor.id == key);
+        if !same {
+            self.say(
+                "Finish or cancel the open meeting draft first. Your notes are still here.".into(),
+                cx,
+            );
+        }
+        true
+    }
+
+    /// Opens an empty meeting to write, or the one that was being written.
+    pub(super) fn new_meeting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open_id(cx) else { return };
+        self.meetings_now(&id, cx);
+        let full = self.shell.upgrade().is_some_and(|shell| {
+            let state = &shell.read(cx).state.projects;
+            state
+                .opened()
+                .is_some_and(|project| project.meetings.len() >= MAX_MEETINGS)
+        });
+        // A full project says so on the page that is open now.
+        if !self.meeting_in_the_way(&id, None, cx) && !full {
+            self.focus = PageFocus::Kept;
+            self.edit_meeting(&id, None, window, cx);
+        }
+    }
+
+    /// The press that opens a meeting, on the project's page and in the list.
+    pub(super) fn meeting_line(
+        id: impl Into<ElementId>,
+        meeting: &ProjectMeeting,
+        zone: &LocalZone,
+        cx: &App,
+    ) -> Button {
+        let mut meta = date(zone, meeting.created_at);
+        match meeting.actions.len() {
+            0 => {}
+            1 => meta.push_str(" · 1 card"),
+            n => {
+                let _ = write!(meta, " · {n} cards");
+            }
+        }
+        parts::line(
+            id,
+            format!("Open meeting {} · {meta}", meeting.title),
+            Line {
+                icon: IconName::Calendar,
+                kind: Kind::Meeting,
+                name: meeting.title.clone().into(),
+                detail: meta.into(),
+                told: None,
+            },
+            false,
+            cx,
+        )
     }
 
     pub(crate) fn meeting_event(&mut self, event: &ProjectEvent, cx: &mut Context<Self>) {
@@ -111,28 +203,6 @@ impl ProjectsView {
             self.focus = PageFocus::Wanted;
         }
         cx.notify();
-    }
-
-    pub(super) fn meetings_button(
-        &self,
-        project: &Project,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let label = if self.meetings.drafts.contains_key(&project.id) {
-            "Meetings · Draft".to_owned()
-        } else if project.meetings.is_empty() {
-            "Meetings".to_owned()
-        } else {
-            format!("Meetings ({})", project.meetings.len())
-        };
-        design::button("project-meetings", label, cx)
-            .small()
-            .ghost()
-            .icon(IconName::Calendar)
-            .selected(self.panel == Panel::Meetings)
-            .toggled(self.panel == Panel::Meetings)
-            .tooltip("Take notes and turn action items into board cards")
-            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Meetings, cx)))
     }
 
     pub(super) fn edit_meeting(
@@ -166,6 +236,7 @@ impl ProjectsView {
         );
         let revision = original.map_or(0, |m| m.revision);
         let existing = original.map(|m| (m.title.clone(), m.notes.clone()));
+        let opened_with = existing.clone().unwrap_or_default();
         let title = input("", window, cx);
         let notes = textarea(
             existing.as_ref().map_or("", |(_, notes)| notes.as_str()),
@@ -205,6 +276,7 @@ impl ProjectsView {
                 copy_id,
                 title,
                 notes,
+                opened_with,
                 // A detected commitment is a suggestion until the person
                 // explicitly chooses to add cards for this save.
                 add_actions: false,
@@ -276,10 +348,7 @@ impl ProjectsView {
 
     pub(super) fn meetings_panel(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let zone = self
-            .shell
-            .upgrade()
-            .map_or_else(LocalZone::utc, |s| s.read(cx).state.local_zone_or_utc());
+        let zone = self.zone(cx);
         let mut panel = v_flex()
             .id("project-meetings-panel")
             .test_support()
@@ -295,21 +364,24 @@ impl ProjectsView {
         }
         let target = project.id.clone();
         let full = project.meetings.len() >= MAX_MEETINGS;
-        panel = panel.child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(section_title("meetings-heading", "Meetings", cx))
-                .child(
-                    design::primary_button("meeting-new", "New meeting", cx)
+        panel = panel.child(parts::panel_head(
+            Self::back(cx),
+            "meetings-heading",
+            "Meetings",
+            vec![
+                design::in_sight(design::resting(
+                    design::calm_button("meeting-new", "New meeting", cx)
                         .icon(IconName::Plus)
-                        .disabled(full)
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.edit_meeting(&target, None, window, cx);
                         })),
-                ),
-        );
+                    full,
+                    cx,
+                ))
+                .into_any_element(),
+            ],
+            cx,
+        ));
         if project.meetings.is_empty() {
             panel = panel.child(caption(
                 "meetings-empty",
@@ -323,53 +395,18 @@ impl ProjectsView {
         let mut meetings: Vec<_> = project.meetings.iter().collect();
         meetings.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
         panel
-            .children(meetings.into_iter().enumerate().map(|(index, m)| {
-                let target = project.id.clone();
-                let key = m.id.clone();
-                let mut meta = date(&zone, m.created_at);
-                match m.actions.len() {
-                    0 => {}
-                    1 => meta.push_str(" · 1 card"),
-                    n => {
-                        let _ = write!(meta, " · {n} cards");
-                    }
-                }
-                design::button(("meeting-open", index), "", cx)
-                    .ghost()
-                    .w_full()
-                    .h_auto()
-                    .p(t.space.medium)
-                    .justify_start()
-                    .sovra_surface(Surface::Matte, cx)
-                    .accessibility_label(format!("Open meeting {} · {meta}", m.title))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .items_start()
-                            .gap(t.space.hair)
-                            .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_left()
-                                    .sovra_text(TextRole::Body, cx)
-                                    .child(m.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .whitespace_normal()
-                                    .text_left()
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(design::paragraph(meta)),
-                            ),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.edit_meeting(&target, Some(&key), window, cx);
-                    }))
-            }))
+            .child(v_flex().w_full().min_w_0().gap(t.space.hair).children(
+                meetings.into_iter().enumerate().map(|(index, meeting)| {
+                    let (target, key) = (project.id.clone(), meeting.id.clone());
+                    parts::row(cx).child(design::in_sight(
+                        Self::meeting_line(("meeting-open", index), meeting, &zone, cx).on_click(
+                            cx.listener(move |view, _, window, cx| {
+                                view.edit_meeting(&target, Some(&key), window, cx);
+                            }),
+                        ),
+                    ))
+                }),
+            ))
             .into_any_element()
     }
 
@@ -409,25 +446,30 @@ impl ProjectsView {
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
-            .child(section_title("meeting-heading", heading, cx))
+            .gap(t.space.medium)
+            .child(parts::panel_head(
+                Self::back(cx),
+                "meeting-heading",
+                heading,
+                Vec::new(),
+                cx,
+            ))
             .when_some(original, |form, m| {
                 form.child(caption("meeting-date", date(zone, m.created_at), cx))
             })
             .when(conflict, |form| {
-                form.child(caption("meeting-conflict", warning, cx))
+                form.child(parts::problem("meeting-conflict", warning, None, cx))
             })
-            .child("Meeting title")
-            .child(
+            .child(parts::field(
+                "Title",
                 Input::new(&editor.title)
                     .id("meeting-title")
                     .aria_label("Meeting title")
                     .disabled(saving),
-            )
-            .child("Notes")
-            .child(
+                cx,
+            ))
+            .child(parts::field(
+                "Notes",
                 div()
                     .id("meeting-notes")
                     .test_support()
@@ -438,31 +480,35 @@ impl ProjectsView {
                             .aria_label("Meeting notes")
                             .disabled(saving),
                     ),
-            )
+                cx,
+            ))
             .child(
-                h_flex().w_full().flex_wrap().gap(t.space.small).child(
-                    design::button("meeting-action", "Add action", cx)
-                        .small()
-                        .icon(IconName::Plus)
-                        .disabled(saving)
-                        .on_click({
-                            let notes = editor.notes.clone();
-                            move |_, window, cx| {
-                                notes.update(cx, |input, cx| {
-                                    let value = input.value();
-                                    let end = value.len();
-                                    input.set_selected_range(end..end, cx);
-                                    let prefix = if value.is_empty() || value.ends_with('\n') {
-                                        "Action: "
-                                    } else {
-                                        "\nAction: "
-                                    };
-                                    input.insert(prefix, window, cx);
-                                    input.focus(window, cx);
-                                });
-                            }
-                        }),
-                ),
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(design::in_sight(
+                        design::calm_button("meeting-action", "Add action", cx)
+                            .icon(IconName::Plus)
+                            .disabled(saving)
+                            .on_click({
+                                let notes = editor.notes.clone();
+                                move |_, window, cx| {
+                                    notes.update(cx, |input, cx| {
+                                        let value = input.value();
+                                        let end = value.len();
+                                        input.set_selected_range(end..end, cx);
+                                        let prefix = if value.is_empty() || value.ends_with('\n') {
+                                            "Action: "
+                                        } else {
+                                            "\nAction: "
+                                        };
+                                        input.insert(prefix, window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                }
+                            }),
+                    )),
             );
         let pending = project.pending_meeting_actions(&editor.id, &notes);
         if !conflict {
@@ -490,22 +536,24 @@ impl ProjectsView {
         let disabled = saving || title.trim().is_empty() || problem.is_some();
         form = form
             .when_some(problem, |form, message| {
-                form.child(caption("meeting-problem", message, cx))
+                form.child(parts::problem("meeting-problem", message, None, cx))
             })
             .child(
                 h_flex()
                     .w_full()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::primary_button("meeting-save", save_label, cx)
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |view, _, _, cx| {
+                    .child(design::in_sight(design::resting(
+                        design::action_button("meeting-save", save_label, cx).on_click(
+                            cx.listener(move |view, _, _, cx| {
                                 view.save_meeting(&save_id, conflict, cx);
-                            })),
-                    )
-                    .child(
-                        design::button("meeting-cancel", cancel_label, cx)
+                            }),
+                        ),
+                        disabled,
+                        cx,
+                    )))
+                    .child(design::in_sight(
+                        design::calm_button("meeting-cancel", cancel_label, cx)
                             .disabled(saving)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if changed
@@ -522,7 +570,7 @@ impl ProjectsView {
                                 view.scroll.set_offset(gpui_kit::Point::default());
                                 cx.notify();
                             })),
-                    ),
+                    )),
             );
         if let Some(meeting) = original.filter(|m| !m.actions.is_empty() && !conflict) {
             form = form.child(Self::linked_actions(project, meeting, cx));

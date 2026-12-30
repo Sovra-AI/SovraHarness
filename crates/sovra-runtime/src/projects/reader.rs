@@ -10,10 +10,9 @@ use sovra_core::{
 use super::{Shared, files::Allowed};
 
 pub(crate) const CHANGED: &str =
-    "This source changed or was switched off. Check Context and open it again.";
-const WAIT: &str =
-    "The file list isn’t ready yet. Check the scan status in Context, then try again.";
-const NO_TEXT: &str = "Sovra couldn’t read text from this file. Check the scan status in Context.";
+    "This source changed or was switched off. Check Files and notes and open it again.";
+const WAIT: &str = "The file list isn’t ready yet. Check it under Files and notes, then try again.";
+const NO_TEXT: &str = "Sovra couldn’t read text from this file. Check it under Files and notes.";
 
 impl Shared {
     pub(super) async fn read_source(

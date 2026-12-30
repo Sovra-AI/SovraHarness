@@ -4,23 +4,26 @@ use std::collections::BTreeMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _,
     button::ButtonVariants as _,
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    popover::Popover,
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Entity, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::projects::{
     BoardAction, BoardCard, BoardColumn, Project, ProjectCommand, parse_reminder,
 };
 use sovra_core::{Command, LocalTime};
 
-use super::{Panel, ProjectsView, caption, fill, section_title};
+use super::{PageFocus, Panel, ProjectsView, ROW_PAUSE, caption, fill, parts, section_title};
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::widgets::record_fields::{input, textarea};
@@ -29,6 +32,13 @@ use crate::widgets::record_fields::{input, textarea};
 pub(super) struct BoardState {
     drafts: BTreeMap<String, Draft>,
     pub(super) archived: bool,
+    /// Cards ticked on the project's page, with the column each came from. They
+    /// stay on the page until it is left, so that a slip can be taken back.
+    ticked: BTreeMap<u64, BoardColumn>,
+    /// The card whose menu is open.
+    menu: Option<u64>,
+    /// The card that was ticked or moved last, and when.
+    pressed: Option<(u64, std::time::Instant)>,
 }
 
 struct Draft {
@@ -51,6 +61,24 @@ pub(super) fn reminder_text(at: LocalTime) -> String {
 }
 
 impl Draft {
+    /// Whether the person did anything here that would be lost.
+    fn changed(&self, cx: &App) -> bool {
+        let (title, details, reminder) =
+            self.original
+                .as_ref()
+                .map_or_else(Default::default, |card| {
+                    (
+                        card.title.clone(),
+                        card.details.clone(),
+                        card.reminder.map(reminder_text).unwrap_or_default(),
+                    )
+                });
+        self.saving.is_some()
+            || self.title.read(cx).value() != title
+            || self.details.read(cx).value() != details
+            || self.reminder.read(cx).value() != reminder
+    }
+
     fn stale(&self, project: &Project) -> bool {
         self.original
             .as_ref()
@@ -59,8 +87,30 @@ impl Draft {
 }
 
 impl BoardState {
-    pub(super) fn editing(&self, id: &str) -> bool {
-        self.drafts.contains_key(id)
+    /// Lets go of what was opened and not changed.
+    pub(super) fn drop_unchanged(&mut self, cx: &App) {
+        self.drafts.retain(|_, draft| draft.changed(cx));
+    }
+
+    /// What the card being written is called, for the way back to it.
+    pub(super) fn draft_name(&self, project: &str, cx: &App) -> Option<String> {
+        let draft = self.drafts.get(project)?;
+        let title = draft.title.read(cx).value();
+        let title = title.trim();
+        Some(if title.is_empty() {
+            "a new task".to_owned()
+        } else {
+            title.to_owned()
+        })
+    }
+
+    pub(super) fn ticked(&self, card: u64) -> bool {
+        self.ticked.contains_key(&card)
+    }
+
+    pub(super) fn forget_ticks(&mut self) {
+        self.ticked.clear();
+        self.menu = None;
     }
 
     /// Keep an unacknowledged draft through navigation, failed saves and
@@ -105,25 +155,104 @@ impl Render for DragCard {
 }
 
 impl ProjectsView {
-    pub(super) fn board_button(
-        &self,
-        project: &Project,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let active = project.board.cards.iter().filter(|c| !c.archived).count();
-        let label = if active == 0 {
-            "Board".to_owned()
-        } else {
-            format!("Board ({active})")
+    /// Opens the board with an empty card to write, or with the new one that
+    /// was being written.
+    pub(super) fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open_id(cx) else { return };
+        self.board_now(&id, cx);
+        if !self.card_in_the_way(&id, None, cx) {
+            self.focus = PageFocus::Kept;
+            self.write_card(&id, None, window, cx);
+        }
+    }
+
+    /// Whether another card is open here with words that are not saved, or
+    /// `wanted` itself is. Says so when it is another one. `None` is a new one.
+    fn card_in_the_way(&mut self, id: &str, wanted: Option<u64>, cx: &mut Context<Self>) -> bool {
+        self.board.drop_unchanged(cx);
+        let Some(draft) = self.board.drafts.get(id) else {
+            return false;
         };
-        design::button("project-board", label, cx)
-            .small()
-            .ghost()
-            .icon(IconName::LayoutGrid)
-            .tooltip("Keep track of this project’s tasks")
-            .selected(self.panel == Panel::Board)
-            .toggled(self.panel == Panel::Board)
-            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Board, cx)))
+        if draft.original.as_ref().map(|card| card.id) != wanted {
+            self.say(
+                "Finish or cancel your current card before editing another one.".into(),
+                cx,
+            );
+        }
+        true
+    }
+
+    /// Opens one card on the board, to read all of it or change it.
+    pub(super) fn open_card(
+        &mut self,
+        id: &str,
+        number: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let card = self.shell.upgrade().and_then(|shell| {
+            let state = &shell.read(cx).state.projects;
+            let project = state.opened().filter(|project| project.id == id)?;
+            let cards = &project.board.cards;
+            cards.iter().find(|card| card.id == number).cloned()
+        });
+        self.board_now(id, cx);
+        if self.card_in_the_way(id, Some(number), cx) {
+            // It says so, or it is the one that was asked for.
+        } else if let Some(card) = card {
+            if card.archived {
+                self.board.archived = true;
+                self.say("Restore this card before editing it.".into(), cx);
+            } else {
+                self.focus = PageFocus::Kept;
+                self.write_card(id, Some(card), window, cx);
+            }
+        } else {
+            self.say(
+                "I couldn’t find that card. Choose one on the board.".into(),
+                cx,
+            );
+        }
+    }
+
+    /// Whether this is the second press of a double-click. It must not undo the
+    /// first one, nor land on the card that slid into its place on the board.
+    fn pressed_twice(&mut self, id: u64, cx: &App) -> bool {
+        let now = cx.background_executor().now();
+        let twice = self.board.pressed.is_some_and(|(card, at)| {
+            (card == id || self.panel == Panel::Board) && now.duration_since(at) < ROW_PAUSE
+        });
+        if !twice {
+            self.board.pressed = Some((id, now));
+        }
+        twice
+    }
+
+    /// Finishes a card, or takes that back.
+    pub(super) fn tick(
+        &mut self,
+        project: &str,
+        revision: u64,
+        id: u64,
+        from: BoardColumn,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.pressed_twice(id, cx) {
+            return;
+        }
+        let column = if done {
+            BoardColumn::Done
+        } else {
+            self.board
+                .ticked
+                .get(&id)
+                .copied()
+                .unwrap_or(BoardColumn::ToDo)
+        };
+        if self.change_card(project, revision, BoardAction::Move { id, column }, cx) && done {
+            self.board.ticked.insert(id, from);
+        }
     }
 
     pub(super) fn write_card(
@@ -282,7 +411,9 @@ impl ProjectsView {
         action: BoardAction,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.open_id(cx).as_deref() != Some(id) || self.panel != Panel::Board {
+        // The project's own page ticks cards, too.
+        let here = matches!(self.panel, Panel::Board | Panel::Closed);
+        if self.open_id(cx).as_deref() != Some(id) || !here {
             return false;
         }
         let command = ProjectCommand::Board {
@@ -323,29 +454,29 @@ impl ProjectsView {
             .w_full()
             .min_w_0()
             .max_w(t.layout.reading_width)
-            .sovra_surface(Surface::Matte, cx)
-            .gap(t.space.small)
-            .p(t.space.medium)
+            .gap(t.space.medium)
             .when(stale, |form| {
-                form.child(caption("board-conflict", conflict, cx))
+                form.child(parts::problem("board-conflict", conflict, None, cx))
             })
-            .child("Card title")
-            .child(
+            .child(parts::field(
+                "Title",
                 Input::new(&draft.title)
                     .id("board-title")
                     .aria_label("Card title")
                     .disabled(saving),
-            )
-            .child("Details (optional)")
-            .child(
+                cx,
+            ))
+            .child(parts::field(
+                "Details (optional)",
                 div().id("board-details").test_support().w_full().child(
                     Textarea::new(&draft.details)
                         .aria_label("Card details")
                         .disabled(saving),
                 ),
-            )
-            .child("Remind me (optional)")
-            .child(
+                cx,
+            ))
+            .child(parts::field(
+                "Remind me (optional)",
                 h_flex()
                     .w_full()
                     .min_w_0()
@@ -360,11 +491,10 @@ impl ProjectsView {
                     )
                     .when(!draft.reminder.read(cx).value().is_empty(), |row| {
                         let reminder = draft.reminder.clone();
-                        row.child(
-                            design::button("board-reminder-clear", "Clear", cx)
+                        row.items_center().child(design::in_sight(
+                            design::text_button("board-reminder-clear", "Clear", cx)
+                                .mx_0()
                                 .accessibility_label("Clear reminder")
-                                .small()
-                                .ghost()
                                 .disabled(saving)
                                 .on_click(cx.listener(move |_, _, window, cx| {
                                     reminder.update(cx, |input, cx| {
@@ -373,9 +503,10 @@ impl ProjectsView {
                                     });
                                     cx.notify();
                                 })),
-                        )
+                        ))
                     }),
-            )
+                cx,
+            ))
             .child(caption(
                 "board-reminder-help",
                 "Try “tomorrow at 9am” or a date and time like “2030-05-14 09:00”.",
@@ -386,21 +517,25 @@ impl ProjectsView {
                     .w_full()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::primary_button("board-save", save, cx)
-                            .disabled(saving || draft.title.read(cx).value().trim().is_empty())
-                            .on_click(cx.listener(move |view, _, _, cx| {
+                    .child(design::in_sight(design::resting(
+                        design::action_button("board-save", save, cx).on_click(cx.listener(
+                            move |view, _, _, cx| {
                                 view.save_card(&save_id, stale, cx);
-                            })),
-                    )
-                    .child(
-                        design::button("board-cancel", "Cancel", cx)
-                            .disabled(saving)
-                            .on_click(cx.listener(move |view, _, _, cx| {
+                            },
+                        )),
+                        saving || draft.title.read(cx).value().trim().is_empty(),
+                        cx,
+                    )))
+                    .child(design::in_sight(design::resting(
+                        design::calm_button("board-cancel", "Cancel", cx).on_click(cx.listener(
+                            move |view, _, _, cx| {
                                 view.board.drafts.remove(&cancel_id);
                                 cx.notify();
-                            })),
-                    ),
+                            },
+                        )),
+                        saving,
+                        cx,
+                    ))),
             )
             .into_any_element()
     }
@@ -409,7 +544,36 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let draft = self.board.drafts.get(&project.id);
         let archived = project.board.cards.iter().filter(|c| c.archived).count();
-        let id = project.id.clone();
+        let mut actions = Vec::new();
+        if draft.is_none() {
+            if archived > 0 {
+                actions.push(
+                    design::in_sight(
+                        design::button("board-archived", format!("Archived ({archived})"), cx)
+                            .ghost()
+                            .text_color(t.text_secondary)
+                            .selected(self.board.archived)
+                            .toggled(self.board.archived)
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.board.archived = !view.board.archived;
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+                );
+            }
+            let id = project.id.clone();
+            actions.push(
+                design::in_sight(
+                    design::calm_button("board-add", "Add card", cx)
+                        .icon(IconName::Plus)
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.write_card(&id, None, window, cx);
+                        })),
+                )
+                .into_any_element(),
+            );
+        }
         let mut board = v_flex()
             .id("project-board-panel")
             .test_support()
@@ -418,40 +582,13 @@ impl ProjectsView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(section_title("board-heading", "Task board", cx))
-                    .when(draft.is_none(), |bar| {
-                        bar.child(
-                            design::primary_button("board-add", "Add card", cx)
-                                .icon(IconName::Plus)
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.write_card(&id, None, window, cx);
-                                })),
-                        )
-                        .when(archived > 0, |bar| {
-                            bar.child(
-                                design::button(
-                                    "board-archived",
-                                    format!("Archived ({archived})"),
-                                    cx,
-                                )
-                                .selected(self.board.archived)
-                                .toggled(self.board.archived)
-                                .on_click(cx.listener(
-                                    |view, _, _, cx| {
-                                        view.board.archived = !view.board.archived;
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                        })
-                    }),
-            );
+            .child(parts::panel_head(
+                Self::back(cx),
+                "board-heading",
+                "Tasks",
+                actions,
+                cx,
+            ));
         if let Some(draft) = draft {
             board = board.child(Self::card_editor(project, draft, cx));
         } else {
@@ -459,7 +596,7 @@ impl ProjectsView {
                 || "Choose Add card or type “Add todo to pick tiles tomorrow at 9am” in chat.".to_owned(),
                 |card| {
                     let target = if card.column == BoardColumn::Done { "To do" } else { "Done" };
-                    format!("Drag a card by its title or choose where to move it. In chat, try “Move card #{} to {target}”.",card.id)
+                    format!("Tick a card when it is done, or drag it by its title. In chat, try “Move card #{} to {target}”.", card.id)
                 });
             board = board.child(caption("board-help", hint, cx));
         }
@@ -467,26 +604,30 @@ impl ProjectsView {
         if self.board.archived && !editing {
             board = board
                 .child(section_title("board-archive-heading", "Archived cards", cx))
-                .children(
-                    project
-                        .board
-                        .cards
-                        .iter()
-                        .filter(|c| c.archived)
-                        .map(|card| Self::board_card(project, card, editing, cx)),
+                .child(
+                    v_flex().w_full().min_w_0().gap(t.space.small).children(
+                        project
+                            .board
+                            .cards
+                            .iter()
+                            .filter(|c| c.archived)
+                            .map(|card| self.board_card(project, card, editing, cx)),
+                    ),
                 );
         }
         let lanes = BoardColumn::ALL
             .into_iter()
             .enumerate()
-            .map(|(index, column)| Self::board_lane(project, index, column, editing, cx));
+            .map(|(index, column)| self.board_lane(project, index, column, editing, cx));
         board
             .child(
                 h_flex()
                     .w_full()
                     .min_w_0()
                     .flex_wrap()
-                    .items_start()
+                    // A short column is as high as the longest one beside it, so
+                    // a card can be let go anywhere under its heading.
+                    .items_stretch()
                     .gap(t.space.medium)
                     .children(lanes),
             )
@@ -494,6 +635,7 @@ impl ProjectsView {
     }
 
     fn board_lane(
+        &self,
         project: &Project,
         index: usize,
         column: BoardColumn,
@@ -507,23 +649,42 @@ impl ProjectsView {
             .iter()
             .filter(|c| !c.archived && c.column == column);
         let count = cards.clone().count();
-        let heading = format!("{} ({count})", column.label());
         let id = project.id.clone();
         let highlight = cx.theme().accent;
         v_flex()
             .id(("board-lane", index))
             .test_support()
             .role(Role::Group)
-            .aria_label(heading.clone())
-            .prefer_width(t.layout.card_min_width)
-            .sovra_surface(Surface::Subtle, cx)
+            .aria_label(format!("{} ({count})", column.label()))
+            .prefer_width(t.layout.kanban_lane_width)
+            .rounded(t.radius.card)
             .gap(t.space.small)
-            .p(t.space.small)
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child(heading))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_baseline()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::Item, cx)
+                            .child(column.label()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .sovra_text(TextRole::Detail, cx)
+                            .text_color(t.text_secondary)
+                            .child(count.to_string()),
+                    ),
+            )
             .when(count == 0, |lane| {
                 lane.child(
                     div()
-                        .sovra_text(TextRole::Caption, cx)
+                        .py(t.space.small)
+                        .sovra_text(TextRole::Detail, cx)
                         .text_color(t.text_secondary)
                         .child("No cards yet"),
                 )
@@ -544,11 +705,14 @@ impl ProjectsView {
                         }
                     }))
             })
-            .children(cards.map(|card| Self::board_card(project, card, editing, cx)))
+            .children(cards.map(|card| self.board_card(project, card, editing, cx)))
             .into_any_element()
     }
 
+    /// One card: a box that finishes it, its words, which open it, and a menu
+    /// with what else can be done.
     fn board_card(
+        &self,
         project: &Project,
         card: &BoardCard,
         editing: bool,
@@ -557,143 +721,244 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let id = card.id;
         let revision = project.board.revision;
-        let project_id = project.id.clone();
+        let done = card.column == BoardColumn::Done;
         let title = card.title.clone();
-        let card_label = format!("Card {id} · {title} · {}", card.column.label());
-        let mut item = v_flex()
+        let quiet = |key: &'static str, words: String| {
+            div()
+                .id((key, id))
+                .test_support()
+                .role(Role::Note)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Detail, cx)
+                .text_color(t.text_secondary)
+                .child(design::paragraph(words))
+        };
+        let name = div()
+            .id(("board-card-title", id))
+            .test_support()
+            .aria_label(format!("Card {id} · {title} · {}", card.column.label()))
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .sovra_text(TextRole::Body, cx)
+            .font_weight(FontWeight::MEDIUM)
+            .when(done, |name| name.text_color(t.text_secondary))
+            .child(design::paragraph(title.clone()));
+        let name = if editing || card.archived {
+            name.role(Role::Note).into_any_element()
+        } else {
+            let open_project = project.id.clone();
+            let name = name
+                .role(Role::Button)
+                .tab_index(0)
+                .cursor_pointer()
+                .rounded(t.board.chip_radius)
+                .hover(|name| name.text_color(cx.theme().link))
+                .focus_visible(|name| name.bg(t.board.accent_soft))
+                .on_click(cx.listener(move |view, click: &ClickEvent, window, cx| {
+                    // The second click on a menu that closed can land here.
+                    if click.click_count() == 1 {
+                        view.open_card(&open_project, id, window, cx);
+                    }
+                }))
+                .on_drag(
+                    DragCard {
+                        project: project.id.clone(),
+                        revision,
+                        id,
+                        title: title.clone(),
+                    },
+                    |drag, _, _, cx| cx.new(|_| drag.clone()),
+                );
+            name.into_any_element()
+        };
+        let words = v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(t.space.hair)
+            .child(name)
+            .child(match card.reminder {
+                Some(at) => quiet(
+                    "board-reminder-at",
+                    format!("#{id} · Reminder {}", reminder_text(at)),
+                ),
+                None => quiet("board-card-number", format!("#{id}")),
+            })
+            .when(!card.details.is_empty(), |words| {
+                words.child(quiet("board-card-details", card.details.clone()))
+            });
+        let mut item = h_flex()
             .id(("board-card", id))
             .test_support()
             .w_full()
             .min_w_0()
-            .sovra_surface(Surface::Matte, cx)
-            .p(t.space.small)
+            .items_start()
             .gap(t.space.small)
-            .child(
+            .p(t.space.small)
+            .rounded(t.radius.card)
+            .bg(t.board.surface);
+        if !editing && !card.archived {
+            let (tick_project, from) = (project.id.clone(), card.column);
+            item = item.child(design::group_in_sight(
                 div()
-                    .id(("board-card-title", id))
-                    .test_support()
-                    .role(Role::Note)
-                    .aria_label(card_label)
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .when(!editing && !card.archived, |heading| {
-                        heading.cursor_grab().on_drag(
-                            DragCard {
-                                project: project.id.clone(),
-                                revision,
-                                id,
-                                title: title.clone(),
-                            },
-                            |drag, _, _, cx| cx.new(|_| drag.clone()),
-                        )
-                    })
-                    .child(design::paragraph(format!("#{id}  {title}"))),
-            )
-            .when_some(card.reminder, |item, at| {
-                let message = format!("Reminder · {}", reminder_text(at));
-                item.child(
-                    div()
-                        .id(("board-reminder-at", id))
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(message.clone())
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(design::paragraph(message)),
-                )
-            })
-            .when(!card.details.is_empty(), |item| {
-                item.child(
-                    div()
-                        .id(("board-card-details", id))
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(card.details.clone())
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(design::paragraph(card.details.clone())),
-                )
-            });
+                    .id(("board-tick-box", id))
+                    .flex_shrink_0()
+                    .pt(t.space.hair)
+                    .child(
+                        Checkbox::new(("board-tick", id))
+                            .cursor_pointer()
+                            .checked(done)
+                            .accessibility_label(format!("{title} is done"))
+                            .on_click(cx.listener(move |view, on: &bool, _, cx| {
+                                view.tick(&tick_project, revision, id, from, *on, cx);
+                            })),
+                    ),
+            ));
+        }
+        item = item.child(words);
         if !editing {
-            let mut actions = h_flex().w_full().flex_wrap().gap(t.space.compact);
-            if !card.archived {
-                let edit = card.clone();
-                let edit_project = project.id.clone();
-                actions = actions.child(
-                    design::button(("board-edit", id), "Edit", cx)
-                        .small()
-                        .ghost()
-                        .accessibility_label(format!("Edit {title}"))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.write_card(&edit_project, Some(edit.clone()), window, cx);
-                        })),
-                );
-                let mut moves = h_flex()
-                    .w_full()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(t.space.compact)
-                    .child(div().sovra_text(TextRole::Caption, cx).child("Move to"));
-                for column in BoardColumn::ALL {
-                    if column == card.column {
-                        continue;
-                    }
-                    let key = match column {
-                        BoardColumn::ToDo => "board-todo",
-                        BoardColumn::InProgress => "board-progress",
-                        BoardColumn::Done => "board-done",
-                    };
-                    let target = project.id.clone();
-                    moves = moves.child(
-                        design::button((key, id), column.label(), cx)
-                            .small()
-                            .accessibility_label(format!("Move {title} to {}", column.label()))
-                            .on_click(cx.listener(
-                                move |view, click: &gpui_kit::ClickEvent, _, cx| {
-                                    // A second click can land on the card sliding into this place.
-                                    if click.click_count() != 1 {
-                                        return;
-                                    }
-                                    view.change_card(
-                                        &target,
-                                        revision,
-                                        BoardAction::Move { id, column },
-                                        cx,
-                                    );
-                                },
-                            )),
-                    );
-                }
-                item = item.child(moves);
-            }
-            let (key, label, action) = if card.archived {
-                ("board-restore", "Restore", BoardAction::Restore { id })
+            item = item.child(if card.archived {
+                Self::card_action(project, "board-restore", "Restore", card, cx)
             } else {
-                ("board-archive", "Archive", BoardAction::Archive { id })
-            };
-            item = item.child(
-                actions.child(
-                    design::button((key, id), label, cx)
-                        .small()
-                        .ghost()
-                        .accessibility_label(format!("{label} {title}"))
-                        .on_click(
-                            cx.listener(move |view, click: &gpui_kit::ClickEvent, _, cx| {
-                                if click.click_count() == 1 {
-                                    view.change_card(&project_id, revision, action.clone(), cx);
-                                }
-                            }),
-                        ),
-                ),
-            );
+                self.card_menu(project, card, cx)
+            });
         }
         item.into_any_element()
+    }
+
+    /// **Restore** on a card that was put away. It has nothing else.
+    fn card_action(
+        project: &Project,
+        key: &'static str,
+        words: &'static str,
+        card: &BoardCard,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let (project_id, revision, id) = (project.id.clone(), project.board.revision, card.id);
+        design::in_sight(
+            design::text_button((key, id), words, cx)
+                .mx_0()
+                .flex_shrink_0()
+                .accessibility_label(format!("{words} {}", card.title))
+                .on_click(cx.listener(move |view, click: &ClickEvent, _, cx| {
+                    // A second click can land on the card sliding into this place.
+                    if click.click_count() == 1 {
+                        view.change_card(&project_id, revision, BoardAction::Restore { id }, cx);
+                    }
+                })),
+        )
+        .into_any_element()
+    }
+
+    fn card_menu(&self, project: &Project, card: &BoardCard, cx: &Context<Self>) -> AnyElement {
+        let id = card.id;
+        let view = cx.entity().downgrade();
+        let project_id = project.id.clone();
+        Popover::new(("board-menu", id))
+            .anchor(gpui_kit::Anchor::TopRight)
+            .open(self.board.menu == Some(id))
+            .on_open_change(cx.listener(move |view, open: &bool, _, cx| {
+                if *open {
+                    view.board.menu = Some(id);
+                } else if view.board.menu == Some(id) {
+                    view.board.menu = None;
+                }
+                cx.notify();
+            }))
+            .trigger(
+                design::quiet_icon_button(
+                    ("board-more", id),
+                    IconName::Ellipsis,
+                    format!("More for {}", card.title),
+                    cx,
+                )
+                .toggled(self.board.menu == Some(id))
+                .tooltip("Edit, move or archive"),
+            )
+            .content(move |_, _, cx| {
+                view.update(cx, |view, cx| view.card_menu_items(&project_id, id, cx))
+                    .unwrap_or_else(|_| div().into_any_element())
+            })
+            .into_any_element()
+    }
+
+    fn card_menu_items(&self, project: &str, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let found = self.shell.upgrade().and_then(|shell| {
+            let state = &shell.read(cx).state.projects;
+            let project = state.opened().filter(|p| p.id == project)?;
+            let card = project.board.cards.iter().find(|card| card.id == id)?;
+            Some((project.board.revision, card.clone()))
+        });
+        let Some((revision, card)) = found else {
+            return div().into_any_element();
+        };
+        let press = |key: &'static str, words: String, spoken: String, action: BoardAction| {
+            let project = project.to_owned();
+            design::button((key, id), words, cx)
+                .ghost()
+                .w_full()
+                .justify_start()
+                .px(t.space.small)
+                .min_h(t.layout.compact_control_height)
+                .font_weight(FontWeight::NORMAL)
+                .accessibility_label(spoken)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.board.menu = None;
+                    view.pressed_twice(id, cx);
+                    view.change_card(&project, revision, action.clone(), cx);
+                    cx.notify();
+                }))
+        };
+        let edit_project = project.to_owned();
+        let title = &card.title;
+        v_flex()
+            .id("board-card-menu")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(format!("More for {title}"))
+            .w(t.layout.composer_menu_width)
+            .gap(t.space.hair)
+            .child(
+                design::button(("board-edit", id), "Edit", cx)
+                    .ghost()
+                    .w_full()
+                    .justify_start()
+                    .px(t.space.small)
+                    .min_h(t.layout.compact_control_height)
+                    .font_weight(FontWeight::NORMAL)
+                    .accessibility_label(format!("Edit {title}"))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.board.menu = None;
+                        view.open_card(&edit_project, id, window, cx);
+                    })),
+            )
+            .children(
+                BoardColumn::ALL
+                    .into_iter()
+                    .filter(|column| *column != card.column)
+                    .map(|column| {
+                        press(
+                            match column {
+                                BoardColumn::ToDo => "board-todo",
+                                BoardColumn::InProgress => "board-progress",
+                                BoardColumn::Done => "board-done",
+                            },
+                            format!("Move to {}", column.label()),
+                            format!("Move {title} to {}", column.label()),
+                            BoardAction::Move { id, column },
+                        )
+                    }),
+            )
+            .child(press(
+                "board-archive",
+                "Archive".to_owned(),
+                format!("Archive {title}"),
+                BoardAction::Archive { id },
+            ))
+            .into_any_element()
     }
 }

@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, checkbox::Checkbox, h_flex, v_flex,
+    Disableable as _, Selectable as _, button::ButtonVariants as _, checkbox::Checkbox, h_flex,
+    v_flex,
 };
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -17,11 +18,8 @@ use sovra_core::{
     },
 };
 
-use super::{Panel, PendingDelete, ProjectsView, Shown, caption, section_title};
-use crate::{
-    RuntimeClient,
-    design::{self, SovraStyled as _, Surface},
-};
+use super::{Panel, PendingDelete, ProjectsView, Shown, caption, parts, section_title};
+use crate::{RuntimeClient, design};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Target {
@@ -31,10 +29,6 @@ pub(super) struct Target {
 }
 
 impl Target {
-    pub(super) fn can_share(&self) -> bool {
-        self.group.can_share
-    }
-
     pub(super) fn of(group: &ProjectGroup, groups: &[ProjectGroup], project: Option<&str>) -> Self {
         let mine = project.and_then(|id| my_shared(id, &group.me, &group.projects));
         Self {
@@ -124,7 +118,7 @@ impl ProjectsView {
         let here = self.panel == Panel::Share && self.seen.as_ref() == Some(&pending.id);
         self.sharing = None;
         if result.is_ok() && here {
-            self.panel = Panel::Closed;
+            self.go(Panel::Closed, cx);
         }
         let message = result
             .unwrap_or_else(|reason| format!("Couldn't finish sharing. {}", reason.message()));
@@ -141,7 +135,7 @@ impl ProjectsView {
     }
 
     pub(super) fn review_share(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        self.panel = Panel::Share;
+        self.go(Panel::Share, cx);
         self.reset_share(cx);
         if name.is_empty() {
             return;
@@ -308,8 +302,13 @@ impl ProjectsView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx);
+            .child(parts::panel_head(
+                Self::back(cx),
+                "project-share-title",
+                "Share this project",
+                Vec::new(),
+                cx,
+            ));
         if self.sharing.is_some() {
             return panel
                 .child(caption(
@@ -319,12 +318,14 @@ impl ProjectsView {
                 ))
                 .into_any_element();
         }
-        let cancel = design::button("project-share-cancel", "Cancel", cx)
-            .accessibility_label("Cancel sharing this project")
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.reset_share(cx);
-                view.toggle(Panel::Share, cx);
-            }));
+        let cancel = design::in_sight(
+            design::calm_button("project-share-cancel", "Cancel", cx)
+                .accessibility_label("Cancel sharing this project")
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.reset_share(cx);
+                    view.go(Panel::Closed, cx);
+                })),
+        );
         if shown.groups.is_empty() {
             let message = self
                 .shell
@@ -343,14 +344,14 @@ impl ProjectsView {
                     h_flex()
                         .flex_wrap()
                         .gap(t.space.small)
-                        .child(
-                            design::primary_button("project-share-groups", "Open Groups", cx)
+                        .child(design::in_sight(
+                            design::action_button("project-share-groups", "Open Groups", cx)
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     let _ = view.shell.update(cx, |shell, cx| {
                                         shell.select_tab(sovra_core::NavTab::Groups, cx);
                                     });
                                 })),
-                        )
+                        ))
                         .child(cancel),
                 )
                 .into_any_element();
@@ -394,15 +395,15 @@ impl ProjectsView {
                         .items_center()
                         .gap(t.space.small)
                         .child(div().flex_1().min_w_0().child(design::paragraph(label)))
-                        .child(
-                            design::button(("project-share-group", index), "Choose", cx)
+                        .child(design::in_sight(
+                            design::calm_button(("project-share-group", index), "Choose", cx)
                                 .accessibility_label(format!("Choose group {name}{status}"))
                                 .disabled(!group.can_share)
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.reset_share(cx);
                                     view.share.target = Some(choice.clone());
                                 })),
-                        ),
+                        )),
                 );
             }
             if shown.groups.iter().any(|g| !g.group.can_share) {
@@ -436,10 +437,10 @@ impl ProjectsView {
                 h_flex()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::button("project-share-another", "Change group", cx)
+                    .child(design::in_sight(
+                        design::calm_button("project-share-another", "Change group", cx)
                             .on_click(cx.listener(|view, _, _, cx| view.reset_share(cx))),
-                    )
+                    ))
                     .child(cancel),
             );
         if shown.preparing_share {
@@ -462,35 +463,37 @@ impl ProjectsView {
                     h_flex()
                         .flex_wrap()
                         .gap(t.space.small)
-                        .child(
+                        .child(design::in_sight(
                             design::button("project-share-everyone", "Everyone", cx)
-                                .small()
+                                .ghost()
                                 .selected(self.share.with.is_none())
                                 .toggled(self.share.with.is_none())
                                 .on_click(cx.listener(|view, _, _, cx| {
                                     view.share.with = None;
                                     view.forget_preview(cx);
                                 })),
-                        )
+                        ))
                         .children(group.others.iter().enumerate().map(
                             |(index, (person, name))| {
                                 let person = *person;
                                 let chosen = self.share.with == Some(person);
                                 let name = target.member_label(person, name);
-                                design::button(
-                                    ("project-share-person", index),
-                                    format!("Just {name}"),
-                                    cx,
+                                design::in_sight(
+                                    design::button(
+                                        ("project-share-person", index),
+                                        format!("Just {name}"),
+                                        cx,
+                                    )
+                                    .ghost()
+                                    .selected(chosen)
+                                    .toggled(chosen)
+                                    .on_click(cx.listener(
+                                        move |view, _, _, cx| {
+                                            view.share.with = Some(person);
+                                            view.forget_preview(cx);
+                                        },
+                                    )),
                                 )
-                                .small()
-                                .selected(chosen)
-                                .toggled(chosen)
-                                .on_click(cx.listener(
-                                    move |view, _, _, cx| {
-                                        view.share.with = Some(person);
-                                        view.forget_preview(cx);
-                                    },
-                                ))
                             },
                         )),
                 );
@@ -567,11 +570,12 @@ impl ProjectsView {
                 h_flex()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::primary_button("project-share-prepare", "See what they get", cx)
-                            .disabled(who.is_none())
+                    .child(design::in_sight(design::resting(
+                        design::action_button("project-share-prepare", "See what they get", cx)
                             .on_click(cx.listener(|view, _, _, cx| view.prepare(cx))),
-                    )
+                        who.is_none(),
+                        cx,
+                    )))
                     .children(target.mine.map(|(previous, _)| {
                         let key = PendingDelete::project(&format!(
                             "share:{}:{}:{}",
@@ -580,7 +584,7 @@ impl ProjectsView {
                             previous.to_hex()
                         ));
                         let armed = PendingDelete::is(cx, &key);
-                        design::button(
+                        let stop = design::button(
                             "project-share-stop",
                             if armed {
                                 "Stop sharing?"
@@ -589,6 +593,8 @@ impl ProjectsView {
                             },
                             cx,
                         )
+                        .ghost()
+                        .text_color(t.board.failed)
                         .tooltip("Their Sovra stops using it. Copies they made are theirs.")
                         .on_click(cx.listener(move |view, _, _, cx| {
                             let sure = view.shell.upgrade().is_some_and(|shell| {
@@ -598,7 +604,8 @@ impl ProjectsView {
                                 view.publish(true, cx);
                             }
                             cx.notify();
-                        }))
+                        }));
+                        design::in_sight(stop)
                     })),
             )
             .into_any_element()
@@ -618,34 +625,35 @@ impl ProjectsView {
             .min_w_0()
             .max_h(t.layout.composer_menu_max_height)
             .overflow_y_scroll()
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
+            .p(t.space.medium)
+            .rounded(t.radius.card)
+            .bg(t.board.surface)
             .child(caption("project-share-preview", pages[page].to_owned(), cx));
         let navigation = (count > 1).then(|| {
             h_flex()
                 .flex_wrap()
                 .gap(t.space.small)
-                .child(
-                    design::button("project-share-prev", "Previous", cx)
+                .child(design::in_sight(
+                    design::calm_button("project-share-prev", "Previous", cx)
                         .disabled(page == 0)
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.share.page = view.share.page.saturating_sub(1);
                             cx.notify();
                         })),
-                )
+                ))
                 .child(caption(
                     "project-share-page-number",
                     format!("Page {} of {count}", page + 1),
                     cx,
                 ))
-                .child(
-                    design::button("project-share-next", "Next", cx)
+                .child(design::in_sight(
+                    design::calm_button("project-share-next", "Next", cx)
                         .disabled(page + 1 >= count)
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.share.page = (page + 1).min(count - 1);
                             cx.notify();
                         })),
-                )
+                ))
         });
         let confirm = if updating {
             "Share this version"
@@ -668,14 +676,14 @@ impl ProjectsView {
                 h_flex()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::primary_button("project-share-send", confirm, cx)
+                    .child(design::in_sight(
+                        design::action_button("project-share-send", confirm, cx)
                             .on_click(cx.listener(|view, _, _, cx| view.publish(false, cx))),
-                    )
-                    .child(
-                        design::button("project-share-back", "Change what's in it", cx)
+                    ))
+                    .child(design::in_sight(
+                        design::calm_button("project-share-back", "Change what's in it", cx)
                             .on_click(cx.listener(|view, _, _, cx| view.forget_preview(cx))),
-                    ),
+                    )),
             )
             .into_any_element()
     }

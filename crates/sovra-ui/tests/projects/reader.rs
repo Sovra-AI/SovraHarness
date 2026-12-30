@@ -9,6 +9,7 @@ fn read_a_note_ignore_late_replies_and_revoke_on_switch_off(cx: &mut TestAppCont
     let page = open(cx, 1440., 1200., vec![project.clone()]);
     page.go(cx);
     open_card(&page, cx, &project.name);
+    page.see(cx, "project-context");
     page.asked();
     let open_note = |cx: &mut TestAppContext| {
         page.click(cx, ("project-source-open", 2usize));
