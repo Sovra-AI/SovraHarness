@@ -449,7 +449,7 @@ impl ProjectsView {
                             format!("Read {name}"),
                             Line {
                                 icon: IconName::FileText,
-                                kind: Kind::File,
+                                state: State::Fine,
                                 name: file.to_owned().into(),
                                 detail: folder.to_owned().into(),
                                 told: None,

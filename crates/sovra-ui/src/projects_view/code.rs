@@ -1,6 +1,6 @@
 //! Coding workspaces stay in Code. This page stores links, not permission to
 //! read a repository, run code, or start a request with a helper.
-use super::parts::{self, Kind, Line};
+use super::parts::{self, Line, State};
 use super::{Panel, ProjectsView, caption};
 use crate::{RuntimeClient, design};
 use gpui_kit::assets::IconName;
@@ -263,7 +263,7 @@ fn folder_line(
             } else {
                 IconName::Code
             },
-            kind: if linked { Kind::Off } else { Kind::Code },
+            state: State::Fine,
             name: folder_name(key).to_owned().into(),
             detail: if linked {
                 "Linked to this project".into()

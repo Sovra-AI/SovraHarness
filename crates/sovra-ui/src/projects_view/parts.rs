@@ -3,61 +3,27 @@
 //! what went wrong. None of them has an outline or stands in a box, but for a
 //! problem, which has a tint so that it is not taken for a hint.
 use super::*;
-use design::TileTone;
+use crate::artifacts_view::tile::badge;
 use gpui_kit::component::button::Button;
 use gpui_kit::{Div, ElementId, FontWeight};
 
-/// What a line is about. The icon and the words say it as well as the colour.
+/// Whether a line needs the person's eye. What it is about is told by its icon
+/// and its words, never by a colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
-    Project,
-    Chat,
-    Folder,
-    File,
-    Note,
-    Meeting,
+pub(super) enum State {
+    Fine,
     /// Words that were typed and not saved yet.
-    Draft,
-    Saved,
-    Recording,
-    Code,
-    /// Kept in the project and not read now.
-    Off,
+    Unsaved,
     Failed,
 }
 
-impl Kind {
-    pub(super) const fn of_source(kind: SourceKind) -> Self {
-        match kind {
-            SourceKind::Folder => Self::Folder,
-            SourceKind::File => Self::File,
-            SourceKind::Note => Self::Note,
-        }
-    }
-
-    fn tone(self, cx: &App) -> TileTone {
-        let t = design::tokens(cx);
-        let [violet, sky, green, amber, pink, teal] = t.tiles.categories;
-        match self {
-            Self::Project | Self::Note => violet,
-            Self::Chat | Self::Code => sky,
-            Self::Meeting => green,
-            Self::Folder | Self::Draft => amber,
-            Self::File => pink,
-            Self::Saved | Self::Recording => teal,
-            Self::Off => t.tiles.neutral,
-            Self::Failed => TileTone {
-                background: t.board.failed_soft,
-                foreground: t.board.failed,
-            },
-        }
-    }
-}
-
-/// The coloured square with an icon at the start of a line.
-fn tile(icon: IconName, kind: Kind, cx: &App) -> Div {
+/// The icon at the start of a line, on the same quiet square as in the gallery
+/// of saved work.
+fn sign(icon: IconName, state: State, cx: &App) -> Div {
     let t = design::tokens(cx);
-    let tone = kind.tone(cx);
+    if state != State::Failed {
+        return badge(icon, cx);
+    }
     div()
         .flex()
         .flex_shrink_0()
@@ -65,18 +31,18 @@ fn tile(icon: IconName, kind: Kind, cx: &App) -> Div {
         .justify_center()
         .size(t.board.tile)
         .rounded(t.board.tile_radius)
-        .bg(tone.background)
+        .bg(t.board.failed_soft)
         .child(
             Icon::new(icon)
                 .size(t.board.icon)
-                .text_color(tone.foreground),
+                .text_color(t.board.failed),
         )
 }
 
 /// One thing in a list.
 pub(super) struct Line {
     pub(super) icon: IconName,
-    pub(super) kind: Kind,
+    pub(super) state: State,
     pub(super) name: SharedString,
     /// The quieter line under the name; empty for none.
     pub(super) detail: SharedString,
@@ -102,7 +68,6 @@ pub(super) fn line(
     cx: &App,
 ) -> Button {
     let t = design::tokens(cx);
-    let failed = what.kind == Kind::Failed;
     design::button(id, "", cx)
         .ghost()
         .flex_1()
@@ -114,7 +79,7 @@ pub(super) fn line(
         .py(t.space.snug)
         .when(here, |line| line.bg(t.nav_active_background))
         .accessibility_label(spoken)
-        .child(tile(what.icon, what.kind, cx))
+        .child(sign(what.icon, what.state, cx))
         .child(
             v_flex()
                 .flex_1()
@@ -135,10 +100,10 @@ pub(super) fn line(
                         .truncate()
                         .text_left()
                         .sovra_text(TextRole::Detail, cx)
-                        .text_color(if failed {
-                            t.board.failed
-                        } else {
-                            t.text_secondary
+                        .text_color(match what.state {
+                            State::Fine => t.text_secondary,
+                            State::Unsaved => cx.theme().warning,
+                            State::Failed => t.board.failed,
                         })
                         .child(what.detail);
                     words.child(match what.told {

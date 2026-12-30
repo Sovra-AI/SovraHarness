@@ -50,7 +50,7 @@ mod recording;
 pub(crate) use recording::recording_banner;
 mod sharing;
 use menus::Menu;
-use parts::{Kind, Line, Told, caption, section_title};
+use parts::{Line, State, Told, caption, section_title};
 
 /// Chats offered under **Add**: the recent ones; older ones are one search away.
 const OFFERED_CHATS: usize = 20;
@@ -1162,7 +1162,7 @@ impl ProjectsView {
                         },
                         Line {
                             icon: IconName::Folder,
-                            kind: Kind::Project,
+                            state: State::Fine,
                             name: project.name.clone().into(),
                             detail: details.clone().into(),
                             told: Some(Told {
@@ -1440,7 +1440,7 @@ impl ProjectsView {
                                 },
                                 Line {
                                     icon: if moved { IconName::Check } else { IconName::Plus },
-                                    kind: if moved { Kind::Off } else { Kind::Chat },
+                                    state: State::Fine,
                                     name: thread.title.clone().into(),
                                     detail: if moved {
                                         "In this project now".into()

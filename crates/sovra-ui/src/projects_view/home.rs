@@ -1,7 +1,7 @@
 //! A project's page: a few of everything in it, always in the same order, each
 //! with what leads to all of it. A part with nothing in it keeps its place as
 //! one quiet line, so that the page does not move when the first thing comes.
-use super::parts::{self, Kind, Line, Told};
+use super::parts::{self, Line, State, Told};
 use super::*;
 use gpui_kit::component::{button::Button, checkbox::Checkbox};
 use sovra_core::projects::{BoardCard, BoardColumn};
@@ -16,7 +16,7 @@ fn draft_line(id: &'static str, name: String, cx: &App) -> Button {
         format!("Go on with {name}. It is not saved yet"),
         Line {
             icon: IconName::Pencil,
-            kind: Kind::Draft,
+            state: State::Unsaved,
             name: name.into(),
             detail: "Not saved yet".into(),
             told: None,
@@ -225,7 +225,7 @@ impl ProjectsView {
                 format!("Open {} · {detail}", chat.title),
                 Line {
                     icon: IconName::MessageCircle,
-                    kind: Kind::Chat,
+                    state: State::Fine,
                     name: chat.title.clone().into(),
                     detail: detail.into(),
                     told: None,
@@ -342,12 +342,10 @@ impl ProjectsView {
                 } else {
                     source_icon(source.kind)
                 },
-                kind: if state.failed() {
-                    Kind::Failed
-                } else if on {
-                    Kind::of_source(source.kind)
+                state: if state.failed() {
+                    State::Failed
                 } else {
-                    Kind::Off
+                    State::Fine
                 },
                 name: label.clone().into(),
                 detail: detail.into(),

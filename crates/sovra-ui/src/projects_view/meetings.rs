@@ -23,7 +23,7 @@ use sovra_core::projects::{
 };
 use sovra_core::{Command, LocalZone, Timestamp};
 
-use super::parts::{self, Kind, Line};
+use super::parts::{self, Line, State};
 use super::{PageFocus, Panel, ProjectsView, caption, fill, section_title};
 use crate::RuntimeClient;
 use crate::design;
@@ -169,7 +169,7 @@ impl ProjectsView {
             format!("Open meeting {} · {meta}", meeting.title),
             Line {
                 icon: IconName::Calendar,
-                kind: Kind::Meeting,
+                state: State::Fine,
                 name: meeting.title.clone().into(),
                 detail: meta.into(),
                 told: None,

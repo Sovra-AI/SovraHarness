@@ -76,7 +76,6 @@ struct Row {
     title: String,
     detail: String,
     icon: IconName,
-    kind: Kind,
     target: Target,
     chat_item: Option<sovra_core::chat_media::ChatMediaItem>,
 }
@@ -106,7 +105,6 @@ impl Row {
                     title,
                     detail,
                     icon: IconName::Calendar,
-                    kind: Kind::Meeting,
                     target: Target::Meeting(id.to_owned()),
                     chat_item: None,
                 }
@@ -130,7 +128,6 @@ impl Row {
                     title,
                     detail: detail.to_owned(),
                     icon: source_icon(kind),
-                    kind: Kind::of_source(kind),
                     target: Target::Source(path.to_owned()),
                     chat_item,
                 }
@@ -148,7 +145,6 @@ impl Row {
             title,
             detail: format!("{} · On this computer", clip.size_label()),
             icon,
-            kind: Kind::Recording,
             target: Target::Recording(clip.name.clone()),
             chat_item: Some(crate::widgets::media_card::item_from_recording(clip, zone)),
         }
@@ -170,7 +166,6 @@ impl Row {
             title: title.clone(),
             detail: format!("{} · {origin}", kind.label()),
             icon: crate::artifacts_view::kind_icon(kind),
-            kind: Kind::Saved,
             target: Target::Saved(id.into(), kind),
             chat_item: Some(sovra_core::chat_media::ChatMediaItem::from_artifact_saved(
                 id.to_owned(),
@@ -221,7 +216,7 @@ impl Row {
             label.clone(),
             Line {
                 icon: self.icon,
-                kind: self.kind,
+                state: State::Fine,
                 name: self.title.into(),
                 detail: self.detail.into(),
                 told: None,
