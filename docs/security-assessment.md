@@ -408,7 +408,10 @@ if SQLite cannot be opened, the `group*.json` files are encrypted instead). Turn
 on or off migrates covered stores atomically
 without a restart. After a stop halfway, in either direction, the next unlocking
 encrypts what was left readable (`finish_migration`); turning encryption off is
-then asked for again. On SSDs/copy-on-write filesystems, deleting prior plaintext
+then asked for again. When turning it on fails, the files are brought back, and the
+new key is removed only if all of them were; otherwise encryption stays on. Turning it
+off saves unencrypted from then on and goes over the runtime's files once more before
+the key is removed, so nothing saved meanwhile is left without one. On SSDs/copy-on-write filesystems, deleting prior plaintext
 files after enabling encryption later does not guarantee physical erasure of
 old blocks. Public downloaded AI weights (`laya/`, `training/tune/models/`,
 `voice/installed/`, `screen-packages/`), external-process stores

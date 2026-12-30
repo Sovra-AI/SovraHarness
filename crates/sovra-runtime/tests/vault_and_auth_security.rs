@@ -1,7 +1,7 @@
 //! Integration tests for login security fixes and local data encryption (`VaultRuntime`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -1080,11 +1080,20 @@ struct Fragile {
     /// it who is still reading.
     reading: Option<Arc<dyn MemoryStore>>,
     opens: Arc<AtomicBool>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
 }
 
 fn fragile() -> Fragile {
+    fragile_with(|_, _, _| Ok(()))
+}
+
+/// The same with `files` for what keeps files of its own. It is given how those are to be
+/// written, the folder, and whether they are to be encrypted now or brought back.
+fn fragile_with(
+    files: impl Fn(&SharedVaultCipher, &Path, bool) -> Result<(), String> + Send + Sync + 'static,
+) -> Fragile {
     let dir = tempfile::tempdir().expect("a folder of its own");
+    let cipher = SharedVaultCipher::plaintext();
     let state = Arc::new(Mutex::new(TestMemoryState::default()));
     let opens = Arc::new(AtomicBool::new(true));
     let store = {
@@ -1107,13 +1116,16 @@ fn fragile() -> Fragile {
     let config = VaultConfig {
         data_dir: dir.path().to_path_buf(),
         manager: manager.clone(),
-        cipher: SharedVaultCipher::plaintext(),
+        cipher: cipher.clone(),
         open_encrypted_memory: opening(true),
         migrate_memory_to_encrypted: opening(true),
         reopen_plaintext_memory: opening(true),
         migrate_memory_to_plaintext: opening(true),
         flush_encrypted_memory: Arc::new(|_| Box::pin(async { Ok(()) })),
-        migrate_adapters: Arc::new(|_| Ok(())),
+        migrate_adapters: Arc::new({
+            let folder = dir.path().to_path_buf();
+            move |encrypt| files(&cipher, &folder, encrypt)
+        }),
     };
     let harness = Harness::start(RuntimeServices {
         memory: Some(Box::new({
@@ -1129,7 +1141,7 @@ fn fragile() -> Fragile {
         manager,
         reading: Some(first),
         opens,
-        _dir: dir,
+        dir,
     }
 }
 
@@ -1140,6 +1152,19 @@ impl Fragile {
             unlock_mode: UnlockMode::PassphraseEveryLaunch,
             auto_lock: AutoLockDuration::Off,
         }));
+    }
+
+    fn turn_off(&self) {
+        self.harness.send(Command::Vault(VaultCommand::Disable {
+            current_passphrase: NEW_PASSPHRASE.into(),
+        }));
+        self.harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::Status(status)) => {
+                (!status.enabled && !status.busy).then_some(())
+            }
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+            _ => None,
+        });
     }
 
     fn refused(&self) -> String {
@@ -1333,4 +1358,83 @@ fn a_stop_halfway_leaves_nothing_readable_after_the_next_unlocking() {
         let manifest = manager.load_manifest().expect("read").expect("it is on");
         assert_eq!(manifest.state, VaultMigrationState::Active);
     }
+}
+
+/// Turning encryption on fails at a file, and so does bringing that file back. It is
+/// encrypted then, and the key is all that opens it.
+#[test]
+fn a_new_key_is_kept_while_a_file_could_not_be_brought_back() {
+    let stuck = Arc::new(AtomicBool::new(true));
+    let mut sovra = fragile_with({
+        let stuck = Arc::clone(&stuck);
+        move |cipher, folder, encrypt| {
+            let file = folder.join("theirs");
+            let kept = std::fs::read(&file).map_err(|error| error.to_string())?;
+            let is_stuck = stuck.load(Ordering::SeqCst);
+            if encrypt != is_encrypted_blob(&kept) && (encrypt || !is_stuck) {
+                let other = if encrypt {
+                    cipher.encrypt_for("theirs", b"theirs", &kept)
+                } else {
+                    cipher.decrypt_for("theirs", b"theirs", &kept)
+                };
+                let other = other.map_err(|error| error.to_string())?;
+                std::fs::write(&file, other).map_err(|error| error.to_string())?;
+            }
+            if is_stuck {
+                return Err("the disk is full".into());
+            }
+            Ok(())
+        }
+    });
+    sovra.reading = None;
+    let file = sovra.dir.path().join("theirs");
+    std::fs::write(&file, "what was saved").unwrap();
+    sovra.makes_an_account();
+    sovra.turn_on();
+    let said = sovra.refused();
+    assert!(said.contains("the disk is full"), "{said}");
+    assert!(said.contains("encryption stays on"), "{said}");
+    assert!(is_encrypted_blob(&std::fs::read(&file).unwrap()));
+    assert!(sovra.manager.exists(), "only the key opens that file");
+
+    // Sovra goes on, and the next unlocking finishes it.
+    stuck.store(false, Ordering::SeqCst);
+    sovra.harness.send(Command::Vault(VaultCommand::Lock));
+    sovra
+        .harness
+        .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+    sovra
+        .harness
+        .send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+            passphrase: NEW_PASSPHRASE.into(),
+        }));
+    sovra.harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Unlocked) => Some(()),
+        Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+        _ => None,
+    });
+    sovra.turn_off();
+    assert_eq!(std::fs::read(&file).unwrap(), b"what was saved");
+    assert!(!sovra.manager.exists());
+}
+
+/// Something is saved after its file was brought back and before the key is gone. It must
+/// not be left encrypted with a key that nobody has.
+#[test]
+fn what_is_saved_while_encryption_is_turned_off_can_be_read_afterwards() {
+    let mut sovra = fragile_with(|cipher, folder, encrypt| {
+        if encrypt {
+            return Ok(());
+        }
+        // The files of the runtime are done by now.
+        let saved = cipher.encrypt_for("schedules", b"schedules.json", b"saved meanwhile");
+        let saved = saved.map_err(|error| error.to_string())?;
+        std::fs::write(folder.join("schedules.json"), saved).map_err(|error| error.to_string())
+    });
+    sovra.reading = None;
+    sovra.turn_on();
+    sovra.is_on();
+    sovra.turn_off();
+    let file = sovra.dir.path().join("schedules.json");
+    assert_eq!(std::fs::read(file).unwrap(), b"saved meanwhile");
 }

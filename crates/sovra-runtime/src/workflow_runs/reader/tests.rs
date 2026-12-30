@@ -589,6 +589,7 @@ impl Sovra {
             workflow: workflow.clone(),
             since,
             due_at,
+            held: None,
         };
         let sent = self.runs.messages.send(Message::Due { due, reply }).await;
         assert!(sent.is_ok(), "the service is running");

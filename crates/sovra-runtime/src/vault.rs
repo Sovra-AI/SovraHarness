@@ -243,14 +243,39 @@ impl RuntimeFileTargets {
         Self { fixed, code_dirs }
     }
 
+    /// Every file there may be now, with what it is encrypted for.
+    fn files(&self) -> Vec<(PathBuf, &'static str)> {
+        let code = self.code_dirs.iter().flat_map(|dir| code_files(dir));
+        self.fixed
+            .iter()
+            .cloned()
+            .chain(code.map(|path| (path, DOMAIN_CODE)))
+            .collect()
+    }
+
     fn migrate_all(&self, cipher: &SharedVaultCipher, encrypt: bool) -> Result<(), String> {
-        for (path, domain) in &self.fixed {
-            migrate_private_file(path, domain, cipher, encrypt)?;
-        }
-        for code_dir in &self.code_dirs {
-            migrate_code_dir(code_dir, cipher, encrypt)?;
+        for (path, domain) in self.files() {
+            migrate_private_file(&path, domain, cipher, encrypt)?;
         }
         Ok(())
+    }
+
+    /// Decrypts all of them that are encrypted, after encryption could not be turned on.
+    /// One that does not work does not keep the others from it. An error means that one
+    /// may still be encrypted, so its key is needed.
+    fn bring_back(&self, cipher: &SharedVaultCipher) -> Result<(), String> {
+        let mut left = Ok(());
+        for (path, domain) in self.files() {
+            let brought = migrate_private_file(&path, domain, cipher, false);
+            // A folder or a link that stands where the file should be may be why encryption
+            // could not be turned on. Sovra writes through neither, so nothing is encrypted.
+            let is_in_the_way =
+                std::fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file());
+            if !is_in_the_way {
+                left = left.and(brought);
+            }
+        }
+        left
     }
 }
 
@@ -292,42 +317,29 @@ async fn finish_migration(
     }
 }
 
-fn migrate_code_dir(
-    code_dir: &Path,
-    cipher: &SharedVaultCipher,
-    encrypt: bool,
-) -> Result<(), String> {
-    migrate_private_file(
-        &code_dir.join("sessions.json"),
-        DOMAIN_CODE,
-        cipher,
-        encrypt,
-    )?;
-    if let Ok(entries) = std::fs::read_dir(code_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.starts_with("conversation-")
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            {
-                migrate_private_file(&path, DOMAIN_CODE, cipher, encrypt)?;
-            }
-        }
-    }
-    let unfinished = code_dir.join("unfinished");
-    if let Ok(entries) = std::fs::read_dir(&unfinished) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                migrate_private_file(&path, DOMAIN_CODE, cipher, encrypt)?;
-            }
-        }
-    }
-    Ok(())
+/// The files with coding sessions that are in this folder now.
+fn code_files(code_dir: &Path) -> Vec<PathBuf> {
+    let found = |dir: &Path, prefix: &str| -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(prefix))
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            })
+            .collect()
+    };
+    let mut files = vec![code_dir.join("sessions.json")];
+    files.extend(found(code_dir, "conversation-"));
+    files.extend(found(&code_dir.join("unfinished"), ""));
+    files
 }
 
 /// Startup state produced before dependent runtimes and `Event::Ready`.
@@ -913,11 +925,30 @@ impl Actor {
             let rollback_targets = self.targets.clone();
             let rollback_cipher = config.cipher.clone();
             let rollback_adapters = Arc::clone(&config.migrate_adapters);
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = rollback_targets.migrate_all(&rollback_cipher, false);
-                let _ = rollback_adapters(false);
+            let rolled_back = tokio::task::spawn_blocking(move || {
+                // Each is tried, whatever became of the other.
+                let files = rollback_targets.bring_back(&rollback_cipher);
+                let adapters = rollback_adapters(false);
+                files.and(adapters)
             })
-            .await;
+            .await
+            .unwrap_or_else(|_| Err("File decryption worker stopped unexpectedly.".to_owned()));
+            if let Err(left) = rolled_back {
+                // Something may still be encrypted, and the new key is all that opens it.
+                // So Sovra is encrypted after all. Each unlocking tries to finish it.
+                tracing::error!(%left, "files could not be brought back; keeping the new key");
+                self.manifest = Some(manifest);
+                self.locked = false;
+                self.emit_status().await;
+                self.fail(format!(
+                    "Could not finish encrypting local files: {}. Some of them may be \
+                     encrypted already, so encryption stays on, with the passphrase you just chose. Sovra \
+                     tries the others again the next time you unlock it.",
+                    error.trim_end_matches('.')
+                ))
+                .await;
+                return;
+            }
             self.undo_enable(&config, &switchable, manifest).await;
             self.fail(format!("Could not finish encrypting local files: {error}"))
                 .await;
@@ -1396,21 +1427,37 @@ impl Actor {
             return;
         }
 
+        // From here on everything is saved unencrypted. What was saved since its file was
+        // brought back is still encrypted, so the files are gone over once more while there
+        // is a key.
+        let last_use = config.cipher.cipher().ok().flatten();
+        config.cipher.set_plaintext();
+        let targets = self.targets.clone();
         let manager = config.manager.clone();
-        let removed = tokio::task::spawn_blocking(move || manager.remove_vault())
-            .await
-            .unwrap_or_else(|_| {
-                Err(VaultError::Storage(
-                    "Could not remove the local encryption manifest.".into(),
-                ))
-            });
+        let key = last_use.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            if let Some(key) = key {
+                targets
+                    .migrate_all(&SharedVaultCipher::unlocked(key), false)
+                    .map_err(VaultError::Storage)?;
+            }
+            manager.remove_vault()
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(VaultError::Storage(
+                "Could not remove the local encryption manifest.".into(),
+            ))
+        });
         if let Err(error) = removed {
+            if let Some(key) = last_use {
+                config.cipher.unlock(key);
+            }
             self.emit_status().await;
             self.fail(error.to_string()).await;
             return;
         }
 
-        config.cipher.set_plaintext();
         self.manifest = None;
         self.locked = false;
         self.startup_error = None;

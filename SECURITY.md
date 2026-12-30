@@ -122,6 +122,10 @@ profile in the sidebar). See
   database cannot be opened). Turning encryption on or off migrates these stores
   atomically without a restart. If Sovra stops halfway, in either direction,
   encryption stays on and the next unlocking encrypts what was left readable.
+  The same holds when turning it on fails and a file cannot be brought back:
+  the key is only removed once nothing is encrypted with it. A profile that was
+  encrypted in 0.76.0 keeps a readable `services-offered.json` until a service
+  next connects.
   On SSDs and copy-on-write filesystems,
   deleting prior plaintext files when turning encryption on later does not
   guarantee physical erasure of old blocks (enabling it during first-time

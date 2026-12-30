@@ -820,8 +820,10 @@ fn a_set_time_passes(
     sovra.encrypt();
 
     shut(&mut sovra);
-    set(first + 2 * DAY + DAY / 4);
+    // Whoever is told why is told after what runs workflows noted when that began. The
+    // days pass only then.
     assert_eq!(sovra.refusal(WorkflowCommand::ListQuestions), why.words());
+    set(first + 2 * DAY + DAY / 4);
     sovra.says_nothing_of_a_workflow();
     assert_eq!(computer.world.done("chat.say"), 0);
 

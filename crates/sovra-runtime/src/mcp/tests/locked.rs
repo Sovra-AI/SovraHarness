@@ -54,7 +54,8 @@ async fn a_step_finds_its_app_once_a_sovra_that_started_locked_is_unlocked() {
         name: "Notes".into(),
         command: "sh".into(),
         args,
-        env: vec![("TEST_TOKEN".into(), "tea".into())],
+        // Private settings are kept with the passwords, which this Sovra has no place for.
+        env: Vec::new(),
         working_dir: None,
     });
     fixture
@@ -76,7 +77,7 @@ async fn a_step_finds_its_app_once_a_sovra_that_started_locked_is_unlocked() {
         .await;
     let look = |number| step(&id, "echo", EffectClass::Reads, number);
     let answered = ActionOutcome::Happened {
-        result: connected_result("echoed:tea"),
+        result: connected_result("echoed:"),
     };
     assert_eq!(runner(&fixture).carry_out(&look(1)).await, answered);
     fixture.runtime.stop().await;
