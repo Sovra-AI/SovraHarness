@@ -2,10 +2,11 @@
 //!
 //! Sovra can be locked, everybody can be signed out of it, and turning local
 //! encryption on or off moves the saved data from one form to another. While
-//! any of that is so, no run starts, goes on or is answered. The service that
-//! runs workflows asks here before it opens anything, holds an [`Inside`] for
-//! as long as it has something open, and lets go of everything it had when the
-//! door shuts.
+//! any of that is so, no workflow starts, goes on, is answered, changed or
+//! shown. Two parts keep workflows: the desk, with the workflows themselves,
+//! and the service that runs them. Both ask here before they open anything,
+//! hold an [`Inside`] for as long as they have something open, and let go of
+//! everything they had when the door shuts.
 //!
 //! **Going in is one step with the look at the door.** Whoever moves the saved
 //! data first shuts the door and then waits until nobody is inside
@@ -156,6 +157,19 @@ impl WorkflowDoor {
         }
     }
 
+    /// Goes in once it is known whether that is allowed, and waits until `by`
+    /// to know. Just after Sovra opened or was unlocked, the saved sign-in is
+    /// being read, and a person who asks then is not turned away.
+    pub(crate) async fn enter_once_known(
+        &self,
+        by: tokio::time::Instant,
+    ) -> Result<Inside, WhyWaiting> {
+        let mut state = self.state.subscribe();
+        let known = state.wait_for(|state| state.why_shut() != Some(WhyWaiting::StartingUp));
+        let _ = tokio::time::timeout_at(by, known).await;
+        self.try_enter()
+    }
+
     /// Returns once the door is shut.
     pub(crate) async fn shut(&self) {
         let mut state = self.state.subscribe();
@@ -250,6 +264,27 @@ mod tests {
         // A lock is said before anything else, and shuts it again.
         door.set_locked(true);
         assert_eq!(door.why_shut(), Some(WhyWaiting::Locked));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn who_asks_while_the_sign_in_is_read_waits_for_it_and_is_told_the_truth() {
+        let door = WorkflowDoor::new(None);
+        let by = tokio::time::Instant::now() + LONG;
+        let mut tasks = JoinSet::new();
+        tasks.spawn({
+            let door = door.clone();
+            async move { door.enter_once_known(by).await.map(|_| ()) }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        door.set_signed_out(true);
+        let told = tasks.join_next().await.unwrap().unwrap();
+        assert_eq!(told, Err(WhyWaiting::SignedOut));
+        // Nobody waits for ever for a sign-in that cannot be read.
+        let door = WorkflowDoor::new(None);
+        assert_eq!(
+            door.enter_once_known(by).await.map(|_| ()),
+            Err(WhyWaiting::StartingUp)
+        );
     }
 
     #[tokio::test(start_paused = true)]

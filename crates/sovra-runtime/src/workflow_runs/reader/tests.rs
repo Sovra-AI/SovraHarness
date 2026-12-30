@@ -438,6 +438,7 @@ impl Sovra {
             artifacts,
             None,
             crate::workflows::LiveActions::fixed(builtin_actions()),
+            WorkflowDoor::open(),
             crate::workflow_desk::DeskTells {
                 events: desk_says,
                 turned_off,

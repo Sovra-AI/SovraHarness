@@ -310,8 +310,8 @@ impl Sovra {
         }
     }
 
-    /// Everything a person can ask of a run is refused with `why`, and nothing
-    /// of any run is said.
+    /// Everything a person can ask of a workflow or a run is refused with
+    /// `why`, and nothing of any of them is said.
     fn refuses_everything(&mut self, why: &str, view: &WorkflowView, asked: Option<&QuestionRow>) {
         for command in [
             WorkflowCommand::RunNow {
@@ -351,6 +351,25 @@ impl Sovra {
             };
             assert_eq!(self.refusal(answer), why);
         }
+        for command in [
+            DeskCommand::List,
+            DeskCommand::Open {
+                id: view.id.clone(),
+            },
+            DeskCommand::CreateDraft {
+                request_id: 9,
+                title: "Another".into(),
+                description: String::new(),
+                by: Proposer::Helper,
+                chat: None,
+            },
+        ] {
+            match self.desk(command) {
+                DeskEvent::Failed { message, .. } => assert_eq!(message, why),
+                other => panic!("the desk says why instead: {other:?}"),
+            }
+        }
+        self.says_nothing_of_a_workflow();
         assert_eq!(self.runs.questions.len(), 0);
         assert!(self.runs.listed.is_none() && self.runs.watched.is_none());
     }
@@ -629,7 +648,7 @@ fn a_sovra_that_starts_signed_out_runs_nothing_before_somebody_signs_in() {
 
     let mut sovra = computer.scripted();
     sovra.is_told_that_nobody_is_signed_in();
-    clock_runs_on(&mut sovra);
+    sovra.says_nothing_of_a_workflow();
     assert_eq!(computer.world.calls("chat.say"), 0);
     sovra.sign_in();
     all_done(&sovra.see_through(&run));
@@ -736,7 +755,7 @@ fn a_set_time_passes(
     shut(&mut sovra);
     set(first + 2 * DAY + DAY / 4);
     assert_eq!(sovra.refusal(WorkflowCommand::ListQuestions), why.words());
-    clock_runs_on(&mut sovra);
+    sovra.says_nothing_of_a_workflow();
     assert_eq!(computer.world.done("chat.say"), 0);
 
     // One run makes up for them, as after a computer that slept.
@@ -758,6 +777,29 @@ fn a_set_time_passes(
     clock_runs_on(&mut sovra);
     assert_eq!(computer.world.done("chat.say"), 1);
     sovra.close();
+}
+
+impl Sovra {
+    /// Long enough for a run to go on or a time to come, and nobody hears of
+    /// either: not a screen, and not the bell, which a phone shows too.
+    fn says_nothing_of_a_workflow(&mut self) {
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            let heard = self.take(Duration::from_millis(100));
+            assert!(
+                !matches!(
+                    heard,
+                    Some(
+                        Event::Workflow(_)
+                            | Event::WorkflowDesk(_)
+                            | Event::WorkflowLine(_)
+                            | Event::Notifications(_)
+                    )
+                ),
+                "{heard:?}"
+            );
+        }
+    }
 }
 
 /// Long enough for whatever minds the set times to have looked at the clock

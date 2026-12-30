@@ -55,6 +55,10 @@ impl Actor {
         let Some(path) = self.offered_path() else {
             return;
         };
+        // What was not read yet is not written over.
+        if self.unread {
+            return;
+        }
         let file = OfferedFile {
             version: VERSION,
             services: self

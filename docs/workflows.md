@@ -440,8 +440,9 @@ where. Runs that were stopped stay stopped.
 
 ## When Sovra is locked or you sign out
 
-If you lock Sovra or sign out, every run waits. None starts, goes on or takes an answer. A step
-that is going gets about two seconds to finish.
+If you lock Sovra or sign out, every run waits. None starts, goes on or takes an answer. You
+also cannot see, change or make a workflow then, here or on your phone. A step that is going
+gets about two seconds to finish.
 
 After you unlock Sovra and sign in, each run goes on where it was. If a step was cut off in the middle,
 Sovra looks at what it had done first. When it cannot tell, it asks you. If you use a workflow

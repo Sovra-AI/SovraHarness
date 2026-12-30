@@ -420,7 +420,7 @@ Evidence: [vault core](../crates/sovra-core/src/vault.rs),
 [vault cipher and manifest](../crates/sovra-providers/src/vault.rs),
 [vault runtime](../crates/sovra-runtime/src/vault.rs),
 [encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs),
-[door for workflow runs](../crates/sovra-runtime/src/workflow_door.rs),
+[door to workflows and their runs](../crates/sovra-runtime/src/workflow_door.rs),
 [tests on the app's own wiring](../crates/sovra-app/tests/workflow_runs/locked.rs).
 
 Logging retains at most 14 daily files and defaults to info in release builds,

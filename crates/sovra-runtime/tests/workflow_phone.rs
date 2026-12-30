@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use sovra_core::auth::{AuthCommand, AuthEvent};
 use sovra_core::group::{ContentHash, DeviceId, PeerAddress, TransportError};
 use sovra_core::remote_control::workflows::{PhoneAnswer, PhoneAssumption};
 use sovra_core::remote_control::{
@@ -23,6 +24,7 @@ use sovra_core::remote_control::{
 use sovra_core::residency::{PresenceCommand, WindowState};
 use sovra_core::workflow_builder::{ASK_AGAIN, BUILD_IT, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, DeskEvent, PersonAt, Proposer, WorkflowView};
+use sovra_core::workflow_runs::WhyWaiting;
 use sovra_core::workflows::{
     ActionName, AskKind, AskStep, DefinitionHash, DoStep, Edit, Input, OnExpiry, RunId,
     SequenceRef, Slot, StartTime, Step, StepId, Template, Value as Given, When, Who, WorkflowId,
@@ -137,6 +139,15 @@ impl Computer {
     /// A computer with a scripted AI, workflows, and phone control. Its window
     /// has not said that it is open.
     async fn start() -> Self {
+        Self::start_kept_by(async |remote| Chat::start_beside(true, Some(remote)).await).await
+    }
+
+    /// The same, where people have accounts and can sign out.
+    async fn start_with_accounts() -> Self {
+        Self::start_kept_by(async |remote| Chat::start_with_accounts(Some(remote)).await).await
+    }
+
+    async fn start_kept_by(chat: impl AsyncFnOnce(RemoteConfig) -> Chat) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let folder = std::env::temp_dir().join(format!(
             "sovra-workflow-phone-{}-{}",
@@ -161,7 +172,7 @@ impl Computer {
             }),
         };
         Self {
-            chat: Chat::start_beside(true, Some(remote)).await,
+            chat: chat(remote).await,
             endpoints,
             folder,
         }
@@ -488,6 +499,134 @@ fn runs(view: &WorkflowView) -> DataQuery {
         limit: None,
         view: None,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Nobody is signed in
+// ---------------------------------------------------------------------------
+
+/// Whatever a phone asks about workflows is behind the same gate as the rest
+/// of Sovra: while nobody is signed in it is told that, and nothing else. A
+/// chat on the computer builds nothing either, and says why.
+#[tokio::test]
+async fn while_nobody_is_signed_in_neither_a_phone_nor_a_chat_reaches_a_workflow() {
+    let computer = Computer::start_with_accounts().await;
+    let auth = |command| computer.client().send(Command::Auth(command)).unwrap();
+    auth(AuthCommand::CreateAccount {
+        email: "sam@example.com".into(),
+        password: "a password of Sam's".into(),
+        full_name: "Sam".into(),
+    });
+    let signed_in = |event: &Event| matches!(event, Event::Auth(AuthEvent::SignedIn { .. }));
+    computer.chat.event(signed_in).await;
+    let view = computer
+        .workflow("Morning note", vec![ask("ask"), say("say")])
+        .await;
+    let mut phone = computer.phone().await;
+    let opened = DataQuery::Workflow {
+        id: view.id.as_str().into(),
+        view: None,
+    };
+    phone
+        .until(DataQuery::Workflows { view: None }, |page| {
+            page["runs"]["state"] == "ready"
+        })
+        .await;
+    let ran = phone.does(1, run_now(&view)).await;
+    assert_eq!(ran["outcome"], "done", "{ran}");
+    let run = ran["run"].as_str().unwrap().to_owned();
+    let asked = phone
+        .until(questions(), |page| {
+            page["questions"]
+                .as_array()
+                .is_some_and(|questions| !questions.is_empty())
+        })
+        .await;
+    let question = asked["questions"][0].clone();
+    let yes = || WorkflowOperation::Answer {
+        question: question["question"].as_str().unwrap().into(),
+        content: ContentHash::from_hex(question["content"].as_str().unwrap()).unwrap(),
+        answer: PhoneAnswer::Yes {},
+    };
+
+    auth(AuthCommand::SignOut);
+    computer
+        .chat
+        .event(|event| matches!(event, Event::Auth(AuthEvent::SignedOut)))
+        .await;
+    let of_the_run = DataQuery::WorkflowRun {
+        run: run.clone(),
+        view: None,
+    };
+    let refused = |response: RemoteResponse| {
+        let RemoteResponse::Error { code, message, .. } = &response else {
+            panic!("a workflow was reached: {response:?}")
+        };
+        assert_eq!(*code, ErrorCode::Disabled);
+        assert_eq!(message, "Sovra is locked on this computer.");
+    };
+    for query in [
+        DataQuery::Workflows { view: None },
+        opened.clone(),
+        questions(),
+        runs(&view),
+        of_the_run.clone(),
+    ] {
+        phone.sequence += 1;
+        refused(
+            phone
+                .call(RemoteOperation::Data {
+                    generation: phone.generation,
+                    session: phone.session,
+                    sequence: phone.sequence,
+                    query,
+                })
+                .await,
+        );
+    }
+    for (number, act) in [(2, run_now(&view)), (3, yes())] {
+        refused(phone.send(press(number), act).await);
+    }
+    let told = computer
+        .chat
+        .person_says(
+            "chat-1",
+            "Build me a workflow",
+            vec![Says::Call("workflow_create", json!({"name": "Mine"}))],
+        )
+        .await;
+    let words = WhyWaiting::SignedOut.words();
+    assert!(
+        told.iter().any(|told| told.to_string().contains(words)),
+        "the helper is told why: {told:?}"
+    );
+
+    // Signed in again, everything is as it was: the question waits, nothing
+    // that was pressed meanwhile has counted, and no second workflow is there.
+    auth(AuthCommand::SignIn {
+        email: "sam@example.com".into(),
+        password: "a password of Sam's".into(),
+    });
+    computer.chat.event(signed_in).await;
+    let mut phone = phone.comes_back().await;
+    let list = phone
+        .until(DataQuery::Workflows { view: None }, |page| {
+            page["runs"]["state"] == "ready"
+        })
+        .await;
+    assert_eq!(list["workflows"].as_array().unwrap().len(), 1, "{list}");
+    let still = phone
+        .until(questions(), |page| {
+            page["questions"]
+                .as_array()
+                .is_some_and(|questions| !questions.is_empty())
+        })
+        .await;
+    assert_eq!(still["questions"][0]["question"], question["question"]);
+    assert_eq!(phone.does(4, yes()).await["outcome"], "done");
+    phone
+        .until(of_the_run, |page| page["run"]["in_progress"] == false)
+        .await;
 }
 
 // ---------------------------------------------------------------------------

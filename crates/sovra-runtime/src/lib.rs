@@ -957,6 +957,7 @@ async fn serve(
         artifact_library.clone(),
         workflow_files,
         mcp.workflow_actions(),
+        workflow_door.clone(),
         workflow_desk::DeskTells {
             events: events.clone(),
             turned_off: workflow_turned_off,
@@ -1326,6 +1327,7 @@ async fn serve(
     let mut vault_runtime = {
         let auth_reload = auth.reloader();
         let chat_reload = chat_history.loader();
+        let apps_unlocked = mcp.unlocked();
         let control_unlock = memory_control.clone();
         let remote_lock = remote_control.clone_lock_notifier();
         let control_lock = memory_control.clone();
@@ -1334,6 +1336,7 @@ async fn serve(
             vault::VaultHooks {
                 on_unlock: Arc::new(move || {
                     control_unlock.invalidate_recall();
+                    apps_unlocked();
                     auth_reload();
                     chat_reload();
                 }),

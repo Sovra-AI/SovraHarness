@@ -16,7 +16,7 @@ use crate::workflows::WorkflowClock;
 
 /// [`FAKE_SERVER`] with a tool that says it only looks, and one that ends the program in
 /// the middle of its work.
-fn notes_program() -> String {
+pub(super) fn notes_program() -> String {
     let looks = FAKE_SERVER.replace(
         r#""name":"echo","#,
         r#""name":"echo","annotations":{"readOnlyHint":true},"#,
@@ -32,7 +32,7 @@ fn notes_program() -> String {
     program
 }
 
-fn step(service: &str, tool: &str, class: EffectClass, number: u8) -> ActionCall {
+pub(super) fn step(service: &str, tool: &str, class: EffectClass, number: u8) -> ActionCall {
     ActionCall {
         run: RunId::from("run-1"),
         workflow: WorkflowId::from("notes"),
@@ -50,7 +50,7 @@ fn step(service: &str, tool: &str, class: EffectClass, number: u8) -> ActionCall
     }
 }
 
-fn not_done(outcome: ActionOutcome) -> String {
+pub(super) fn not_done(outcome: ActionOutcome) -> String {
     match outcome {
         ActionOutcome::DidNotHappen { reason } => reason,
         other => panic!("it may not be done: {other:?}"),

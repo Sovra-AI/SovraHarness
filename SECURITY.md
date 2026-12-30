@@ -104,7 +104,7 @@ profile in the sidebar). See
   1 hour) flushes encrypted memory, unmounts the in-memory store, wipes the
   DEK, clears visible UI workspace state, pauses paired-phone remote control
   (`"Sovra is locked on this computer."`), makes
-  [workflow runs](#workflows) wait, and shows the Unlock screen.
+  [workflows](#workflows) wait, and shows the Unlock screen.
   Startup does not load workspace data or allow paired-phone remote control
   while locked or signed out.
 - **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
@@ -528,9 +528,10 @@ while Sovra was closed or locked, while nobody was signed in, or while the compu
 it starts once when Sovra is
 back. It does not start while everything is stopped, nor after you switched it off.
 
-**While Sovra is locked or nobody is signed in, workflow runs wait.** None starts, goes on,
-comes due or is answered. A step that is going gets about two seconds to finish and is then
-cut off. After you unlock Sovra and sign in, each run goes on from what it had written down. A
+**While Sovra is locked or nobody is signed in, workflows wait.** No run starts, goes on,
+comes due or is answered. No workflow is shown, changed or built either: not in the window, not
+in a chat, not on a paired phone and not in a notification. A step that is going gets about two
+seconds to finish and is then cut off. After you unlock Sovra and sign in, each run goes on from what it had written down. A
 step that was cut off is looked into first, and Sovra asks you when it cannot tell whether it
 was done. Locking never waits longer than about ten seconds for a workflow.
 

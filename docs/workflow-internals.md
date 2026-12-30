@@ -4556,9 +4556,10 @@ presses again.
 
 ### While Sovra is locked or nobody is signed in
 
-`workflow_door.rs` is the door to workflow runs. It is shut while Sovra is locked, while
-turning encryption on or off moves the saved data, and while this computer has accounts and
-nobody is signed in to one. `WorkspaceAccessGate` moves it, by the same rule as for phones.
+`workflow_door.rs` is the door to workflows and their runs. It is shut while Sovra is locked,
+while turning encryption on or off moves the saved data, and while this computer has accounts
+and nobody is signed in to one. `WorkspaceAccessGate` moves it, by the same rule as for phones.
+Two are behind it: the service that has the runs, and the desk that has the workflows.
 
 - **It is shut at first**, until the saved sign-in has been read. So nothing goes on for a
   moment in a Sovra that was closed after signing out. Unlocking begins there again.
@@ -4578,8 +4579,25 @@ nobody is signed in to one. `WorkspaceAccessGate` moves it, by the same rule as 
   then try again.", "Nobody is signed in to Sovra, so workflows wait. Sign in, then try
   again." or "Sovra is turning local encryption on or off, so workflows wait. Try again in a
   moment." (`WhyWaiting::words`). It is not done later either.
-- **The desk is not behind the door.** It reads and saves through memory, which refuses
-  everything while Sovra is locked.
+- **The desk goes in when it first reads, and out when the door shuts.** `load` is the one way
+  to anything that is saved of a workflow, and it goes in first. So a screen, a phone, the
+  helper in a chat and the runs get the same sentence. When the door shuts the desk forgets
+  every workflow, its name for `/workflow` included (`put_away`). What a person could take
+  back with **Undo** goes too, as when Sovra closes.
+- **What was asked before a lock is saved, and what was asked after it is not.** The desk hears
+  of the door a moment late, so `Letterbox` marks what is put in the queue once the door is
+  shut. What stood there before is done while the desk puts away.
+- **Just after opening or unlocking, the desk waits up to ten seconds** to learn whether anybody
+  is signed in. Whoever asks meanwhile waits with it and is not refused.
+- **The window forgets what it showed** when Sovra locks or nobody is signed in any more
+  (`Workspace::forget_workflows`), and asks for the list again afterwards. The service then
+  no longer tells it of the run and the list that were open.
+- **Phones, chat and the bell need no rule of their own.** A phone's request, a plan built in a
+  chat and a run started by its name all go through the desk or the service. A notice comes
+  from a run, and none goes on.
+- **Connected apps are read after unlocking.** A Sovra that starts locked cannot read which
+  services are connected. It tells nobody that there are none and saves nothing over the
+  list. Unlocking has it read (`McpRuntime::unlocked`).
 
 ### The commands
 
@@ -5179,8 +5197,11 @@ off.
   app's own `memory.rs`. A workflow runs after encryption was turned on, after a restart and
   an unlocking, and after it was turned off, and earlier runs are there each time. After a
   failed attempt what is saved can be used without a restart. While Sovra is locked or nobody
-  is signed in nothing is carried out or answered, also from the start. What the disk holds when a step is carried out is shown by
-  opening a copy of it.
+  is signed in nothing is carried out, answered, listed or made, and no screen and not the bell
+  hears of a workflow, also from the start. What the disk holds when a step is carried out is
+  shown by opening a copy of it.
+- **Phones and chat while nobody is signed in** (`tests/workflow_phone.rs`): a paired phone's
+  requests and the helper's tools reach no workflow, and do again after signing in.
 - **A question in a chat** (`tests/workflow_runs/in_a_chat.rs`): the question and its
   answer stand in the chat the run was started from, and a try writes in no chat.
   A second workflow is pointed at Sovra's own folder: its step is refused

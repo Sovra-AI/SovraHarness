@@ -352,7 +352,20 @@ impl Keeper {
             drop(inside);
             let Some(left) = shut else { return };
             waiting = left;
+            if self.window_forgets() {
+                waiting.watched = Watched::default();
+                waiting.listed = None;
+            }
             tracing::info!(why = ?self.door.why_shut(), "workflows wait");
+        }
+    }
+
+    /// Whether a window that showed a run does not any more. Whoever unlocks
+    /// Sovra or signs in next begins with nothing open.
+    fn window_forgets(&self) -> bool {
+        match self.door.why_shut() {
+            Some(WhyWaiting::Locked | WhyWaiting::SignedOut) => true,
+            Some(WhyWaiting::MovingData | WhyWaiting::StartingUp) | None => false,
         }
     }
 
@@ -400,7 +413,9 @@ impl Keeper {
         let why = self.why();
         match message {
             Message::Command { command, reply } => {
-                remember(&command, &mut waiting.watched, &mut waiting.listed);
+                if !self.window_forgets() {
+                    remember(&command, &mut waiting.watched, &mut waiting.listed);
+                }
                 let refusal = WorkflowEvent::Refused(command.refused(WhyNot::NotNow, why));
                 if let Some(reply) = reply {
                     let _ = reply.send(refusal.clone());
