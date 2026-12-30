@@ -130,6 +130,33 @@ fn step_state(state: StepState) -> &'static str {
     }
 }
 
+fn research_step(goal: &crate::ResearchGoal) -> Value {
+    let state = match goal.state {
+        ResearchGoalState::Failed => "Couldn’t finish",
+        other => other.lane_label(),
+    };
+    // Leave room for all seven steps within the shared activity allowance.
+    // A shortened URL could point at a different destination.
+    let mut remaining = 4096_usize;
+    let mut sources = Vec::new();
+    for source in &goal.sources {
+        if !crate::research::safe_source_url(&source.url) {
+            continue;
+        }
+        let link = json!({"title": label(&source.title), "url":source.url,"read":source.read});
+        if let Some(rest) = remaining.checked_sub(link.to_string().len() + 1) {
+            remaining = rest;
+            sources.push(link);
+        }
+    }
+    json!({
+        "title": bound_text(&goal.text, 500),
+        "state": state,
+        "detail": bound_text(&goal.note, 240),
+        "sources": sources
+    })
+}
+
 fn card(widget: &AgUiWidget) -> Option<Value> {
     let (title, status, rows) = match widget {
         AgUiWidget::TeamActivity(team) => (
@@ -154,18 +181,7 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
         AgUiWidget::ResearchBoard(board) => (
             board.title.as_str(),
             board.status.as_str(),
-            board
-                .goals
-                .iter()
-                .take(MAX_ROWS)
-                .map(|goal| {
-                    let state = match goal.state {
-                        ResearchGoalState::Failed => "Couldn’t finish",
-                        other => other.lane_label(),
-                    };
-                    row(&goal.text, state, &goal.note)
-                })
-                .collect(),
+            board.goals.iter().take(MAX_ROWS).map(research_step).collect(),
         ),
         AgUiWidget::WorkLog(work) => (
             "What Sovra is doing",
@@ -259,12 +275,41 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
         // The message's own words say all of it.
         | AgUiWidget::WorkflowRun(_) => return None,
     };
-    Some(json!({ "title": label(title), "status": label(status), "rows": rows }))
+    let mut card = json!({ "title": label(title), "status": label(status), "rows": rows });
+    if let AgUiWidget::ResearchBoard(board) = widget {
+        card["kind"] = "research".into();
+        card["phase"] = json!(board.phase);
+        card["finished"] = board.finished.into();
+    }
+    Some(card)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_research_exposes_only_source_metadata() {
+        let mut board = crate::ResearchBoard::planning("Compare heat pumps");
+        board.with_plan(
+            crate::parse_research_plan("- Check efficiency\n- Compare costs")
+                .into_iter()
+                .map(crate::ParsedResearchGoal::into_goal)
+                .collect(),
+        );
+        board.set("goal-1", ResearchGoalState::Working);
+        board.set_note("goal-1", "Searching the web…");
+        board.set("goal-0", ResearchGoalState::Done);
+        board.set_note("goal-0", "Efficiency varies with temperature.");
+        board.goals[0].record_source("Lab study", "https://example.test/study", true);
+        board.goals[0].record_source("Field trials", "https://example.test/trials", false);
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/research-inspect.json")).unwrap();
+        assert_eq!(
+            card(&AgUiWidget::ResearchBoard(board)).unwrap(),
+            fixture["live_team"]["activity_cards"][0]
+        );
+    }
 
     #[test]
     fn phone_fixture_carries_a_board_even_when_there_is_no_reply_text() {

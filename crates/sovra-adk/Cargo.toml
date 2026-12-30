@@ -33,7 +33,7 @@ tracing = { workspace = true }
 [dev-dependencies]
 # ADK wraps tool execution in `tokio::time::timeout`. Tests that drive the real
 # harness need a reactor. Library code in this crate does not depend on tokio.
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
