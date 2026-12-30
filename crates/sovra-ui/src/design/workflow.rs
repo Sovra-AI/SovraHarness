@@ -487,7 +487,7 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         name_least: rem(150.),
         canvas,
         surface,
-        raise: if dark { colour(0x25_21_32) } else { surface },
+        raise: if dark { colour(0x0025_2132) } else { surface },
         hover: colour(if dark { p.hover } else { p.side }),
         line: edge(0.09, 0.11),
         wire_ink: edge(0.17, 0.22),
