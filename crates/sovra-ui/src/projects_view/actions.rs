@@ -52,11 +52,16 @@ impl ProjectsView {
                 A::Saved => view.artifacts_now(&id, cx),
                 A::Recordings => view.recordings_now(&id, cx),
                 A::Card(number) => {
-                    let card = project.board.cards.iter().find(|card| card.id == number).cloned();
+                    let found = project
+                        .find_card(number)
+                        .map(|(board, card)| (board.id.clone(), card.clone()));
                     view.board_now(&id, cx);
+                    if let Some((board_id, _)) = &found {
+                        view.board.select_board(&id, board_id);
+                    }
                     if view.board.editing(&id) {
                         view.say("Finish or cancel your current card before editing another one.".into(), cx);
-                    } else if let Some(card) = card {
+                    } else if let Some((_, card)) = found {
                         if card.archived {
                             view.board.archived = true;
                             view.say("Restore this card before editing it.".into(), cx);

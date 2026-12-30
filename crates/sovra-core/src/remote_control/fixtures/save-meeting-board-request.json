@@ -1,0 +1,19 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "add_actions": true,
+      "board_id": "design",
+      "id": "visit-1",
+      "kind": "save_meeting",
+      "notes": "Measurements agreed.\nAction: Call Malik",
+      "project": "kitchen",
+      "revision": 0,
+      "title": "Site visit"
+    },
+    "sequence": 29,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

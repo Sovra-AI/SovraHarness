@@ -1727,6 +1727,10 @@ async fn serve(
             Command::Projects(command) => {
                 let live_before = match &command {
                     sovra_core::projects::ProjectCommand::Board { id, .. }
+                    | sovra_core::projects::ProjectCommand::CreateBoard { id, .. }
+                    | sovra_core::projects::ProjectCommand::RenameBoard { id, .. }
+                    | sovra_core::projects::ProjectCommand::DeleteBoard { id, .. }
+                    | sovra_core::projects::ProjectCommand::MoveCardToBoard { id, .. }
                     | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
                     | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
                         projects.project(id).await.and_then(|p| {

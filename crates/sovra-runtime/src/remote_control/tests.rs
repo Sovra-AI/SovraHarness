@@ -2231,6 +2231,7 @@ async fn paired_phone_meetings_respect_revisions_and_link_to_the_desktop_board()
         notes: "Action: Call Malik".into(),
         revision: 0,
         add_actions: true,
+        board_id: None,
     };
     let RemoteResponse::Result { value } = phone.call(data(2, write("Weekly"))).await else {
         panic!("save meeting")
@@ -2814,4 +2815,257 @@ async fn generation_mismatch_reports_stale_session_only_while_keep_on_is_active(
         }
     ));
     assert_eq!(MAX_CUT_OFF_RESTART, Duration::from_mins(2));
+}
+
+#[tokio::test]
+async fn paired_phone_can_manage_multiple_project_boards_and_target_meetings() {
+    use sovra_core::projects::{BoardColumn, ProjectCommand, ProjectEvent};
+    use sovra_core::remote_control::PhoneBoardAction;
+
+    let fixture = Fixture::new();
+    let (client, endpoints) = fixture.start();
+    state(&client).await;
+    send(&client, RemoteCommand::Start);
+    let invitation = state(&client).await.invitation.unwrap();
+    let endpoint = endpoints.recv().await.unwrap();
+    let phone = endpoint.phone(DeviceId([7; 32])).await;
+    assert_eq!(
+        phone
+            .call(RemoteOperation::Pair {
+                secret: invitation.secret,
+                name: "Boards".into()
+            })
+            .await,
+        RemoteResponse::Paired {}
+    );
+    state(&client).await;
+    let RemoteResponse::Ready {
+        generation,
+        session,
+        ..
+    } = phone.call(RemoteOperation::Hello {}).await
+    else {
+        panic!("ready")
+    };
+    state(&client).await;
+    let data = |sequence, query| RemoteOperation::Data {
+        generation,
+        session,
+        sequence,
+        query,
+    };
+    let events = client.events();
+    let changed = || async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Event::Projects(ProjectEvent::Changed(p)) = events.recv().await.unwrap() {
+                    return p;
+                }
+            }
+        })
+        .await
+        .unwrap()
+    };
+    client
+        .send(Command::Projects(ProjectCommand::Create {
+            id: "kitchen".into(),
+            name: "Kitchen".into(),
+            chat: None,
+        }))
+        .unwrap();
+    changed().await;
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            1,
+            DataQuery::ProjectBoards {
+                project: "kitchen".into(),
+            },
+        ))
+        .await
+    else {
+        panic!("initial boards")
+    };
+    assert_eq!(value["boards"].as_array().unwrap().len(), 1);
+    assert_eq!(value["boards"][0]["id"], "main");
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            2,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::CreateBoard {
+                    board_id: "design".into(),
+                    name: "Design".into(),
+                    color_index: 1,
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("create board")
+    };
+    assert_eq!(value["boards"].as_array().unwrap().len(), 2);
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            3,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::AddCard {
+                    board_id: "main".into(),
+                    revision: 0,
+                    title: "Call Malik".into(),
+                    details: "Ask about tiles".into(),
+                    column: BoardColumn::ToDo,
+                    reminder: None,
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("add card")
+    };
+    assert_eq!(value["boards"][0]["cards"][0]["id"], 1);
+    assert_eq!(value["boards"][0]["revision"], 1);
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            4,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::EditCard {
+                    board_id: "main".into(),
+                    revision: 1,
+                    card_id: 1,
+                    title: "Call Malik today".into(),
+                    details: "Confirm tile sample".into(),
+                    reminder: None,
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("edit card")
+    };
+    assert_eq!(value["boards"][0]["cards"][0]["title"], "Call Malik today");
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            5,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::MoveCard {
+                    board_id: "main".into(),
+                    revision: 2,
+                    card_id: 1,
+                    column: BoardColumn::InProgress,
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("move card column")
+    };
+    assert_eq!(value["boards"][0]["cards"][0]["column"], "in_progress");
+
+    assert!(matches!(
+        phone
+            .call(data(
+                6,
+                DataQuery::ProjectBoardMutate {
+                    project: "kitchen".into(),
+                    action: PhoneBoardAction::MoveCard {
+                        board_id: "main".into(),
+                        revision: 0,
+                        card_id: 1,
+                        column: BoardColumn::Done,
+                    },
+                },
+            ))
+            .await,
+        RemoteResponse::Error {
+            code: ErrorCode::StaleObservation,
+            ..
+        }
+    ));
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            7,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::MoveCardToBoard {
+                    from_board: "main".into(),
+                    revision: 3,
+                    card_id: 1,
+                    to_board: "design".into(),
+                    column: BoardColumn::Done,
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("move card to board")
+    };
+    assert_eq!(value["boards"][0]["cards"].as_array().unwrap().len(), 0);
+    assert_eq!(value["boards"][1]["cards"][0]["id"], 1);
+    assert_eq!(value["boards"][1]["cards"][0]["column"], "done");
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            8,
+            DataQuery::SaveMeeting {
+                project: "kitchen".into(),
+                id: "visit-1".into(),
+                revision: 0,
+                title: "Site visit".into(),
+                notes: "Action: Finalize lighting".into(),
+                add_actions: true,
+                board_id: Some("design".into()),
+            },
+        ))
+        .await
+    else {
+        panic!("save meeting to board")
+    };
+    assert_eq!(value["added"], 1);
+    assert_eq!(value["meeting"]["actions"][0]["board_id"], "design");
+    assert_eq!(value["meeting"]["actions"][0]["board_name"], "Design");
+    assert_eq!(value["boards"].as_array().unwrap().len(), 2);
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            9,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::RenameBoard {
+                    board_id: "design".into(),
+                    name: "Visual Design".into(),
+                    color_index: 2,
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("rename board")
+    };
+    assert_eq!(value["boards"][1]["name"], "Visual Design");
+
+    let RemoteResponse::Result { value } = phone
+        .call(data(
+            10,
+            DataQuery::ProjectBoardMutate {
+                project: "kitchen".into(),
+                action: PhoneBoardAction::DeleteBoard {
+                    board_id: "design".into(),
+                },
+            },
+        ))
+        .await
+    else {
+        panic!("delete board")
+    };
+    assert_eq!(value["boards"].as_array().unwrap().len(), 1);
+    stop(&client, &fixture).await;
 }

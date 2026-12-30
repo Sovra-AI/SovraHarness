@@ -10,6 +10,7 @@ pub mod activity;
 pub mod data;
 pub mod groups;
 mod observation;
+pub mod project_boards;
 mod session;
 mod state;
 pub use agents::AgentOperation;
@@ -19,6 +20,7 @@ pub use groups::{
     groups_overview,
 };
 pub use observation::observation_revision;
+pub use project_boards::{PhoneBoardAction, board_summaries, project_boards};
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod agents;
 pub mod folders;
