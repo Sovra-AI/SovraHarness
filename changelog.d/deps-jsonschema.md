@@ -1,0 +1,1 @@
+- **Updated `jsonschema` to `0.67.0`.**
