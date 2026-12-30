@@ -6,6 +6,8 @@
   at its edges.
 - **Menus are easier to scan.** The AI models, the skills under `/` and the options beside
   the message box start at the left, each name under the other. They were centred.
+- **The arrow keys work in a list that a button opened.** After **Mention a project**, chosen
+  with the keyboard, they did nothing until you typed a letter.
 - **The status line names the AI again.** It showed two dots.
 - **You can see which choice is selected.** The chosen button is now clearly violet, also
   in the light theme. When you share something with a group, a tick marks who gets it.
