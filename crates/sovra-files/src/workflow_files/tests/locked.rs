@@ -103,7 +103,7 @@ fn turning_encryption_on_and_off_takes_every_record_along() {
     assert!(can_be_read(&plain, "Quokka"));
     // Made a while ago, and one that an earlier Sovra did not finish writing.
     let [name] = desk.names(RECORDS).try_into().unwrap();
-    let long_ago = SystemTime::now() - Duration::from_secs(5 * 24 * 60 * 60);
+    let long_ago = SystemTime::now() - Duration::from_hours(5 * 24);
     fs::File::options()
         .write(true)
         .open(desk.path(RECORDS).join(&name))
@@ -114,7 +114,7 @@ fn turning_encryption_on_and_off_takes_every_record_along() {
 
     vault.unlock(Arc::new(Mask));
     files.migrate_vault(true).unwrap();
-    assert_eq!(desk.names(RECORDS), [name.clone()]);
+    assert_eq!(desk.names(RECORDS), [name.as_str()]);
     let records = on_the_disk(&desk);
     assert!(is_encrypted_blob(&records[0]) && !can_be_read(&records, "Quokka"));
     assert_eq!(happened(run(&files, &make)), made);
@@ -148,7 +148,9 @@ fn while_sovra_is_locked_a_step_changes_nothing_and_no_record_is_lost() {
     let another = make_folder_call(&desk, 2, "Numbat", "Inbox");
     match run(&files, &another) {
         ActionOutcome::DidNotHappen { .. } | ActionOutcome::CannotTell { .. } => {}
-        other => panic!("nothing can be written down, so nothing is done: {other:?}"),
+        done @ ActionOutcome::Happened { .. } => {
+            panic!("nothing can be written down, so nothing is done: {done:?}")
+        }
     }
     assert_eq!(desk.names("Inbox"), ["Quokka"]);
     // What happened before cannot be read now, which is not "never happened".

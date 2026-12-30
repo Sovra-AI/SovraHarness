@@ -1076,7 +1076,10 @@ fn nothing_a_workflow_keeps_can_be_read_with_encryption_on_and_all_of_it_comes_b
 
     // In all of that, nothing of it was said in the log.
     drop(logging);
-    assert!(!readable_in(logs.clone(), &["workflow run started"]).is_empty());
+    assert_ne!(
+        readable_in(logs.clone(), &["workflow run started"]),
+        NOWHERE
+    );
     assert_eq!(readable_in(logs, &SECRETS), NOWHERE);
 }
 

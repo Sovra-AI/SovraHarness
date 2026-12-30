@@ -95,7 +95,7 @@ async fn a_step_finds_its_app_once_a_sovra_that_started_locked_is_unlocked() {
     again.runtime.begin();
     let unlocked = again.runtime.unlocked();
     let why = not_done(runner(&again).carry_out(&look(2)).await);
-    assert!(!why.is_empty());
+    assert_ne!(why, "");
     // Asking for the list, or changing something in it, does not save an empty one.
     again.runtime.handle(McpCommand::Load);
     again.runtime.handle(McpCommand::Remove { id: id.clone() });

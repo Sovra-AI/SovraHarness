@@ -1196,16 +1196,7 @@ impl Service {
                 });
                 let (known, set_times) = watch::channel(BTreeMap::new());
                 self.set_times = set_times;
-                let times = SetTimes::new(
-                    self.parts.desk.clone(),
-                    self.parts.times.clone(),
-                    self.parts.clock.clone(),
-                    Arc::clone(&self.parts.held),
-                    self.settings,
-                    self.parts.events.clone(),
-                    self.messages.clone(),
-                    known,
-                );
+                let times = SetTimes::new(&self.parts, self.settings, self.messages.clone(), known);
                 self.starting_by_the_clock.spawn(times.keep());
                 self.marked.everything = true;
                 self.marked.every_workflow = true;

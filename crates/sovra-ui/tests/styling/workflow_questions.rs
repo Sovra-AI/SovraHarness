@@ -575,10 +575,10 @@ fn a_lock_takes_every_workflow_off_the_window_and_it_asks_again_afterwards(
     desk.shell.read_with(cx, |shell, _| {
         let workspace = shell.workspace();
         assert_eq!(workspace.route, ScreenRoute::Unlock);
-        assert!(workspace.workflow_desk.workflows.is_empty());
+        assert_eq!(workspace.workflow_desk.workflows.len(), 0);
         assert!(workspace.workflow_desk.open.is_none());
         assert!(workspace.workflow_beside.is_none());
-        assert!(workspace.workflow_runs.questions.is_empty());
+        assert_eq!(workspace.workflow_runs.questions.len(), 0);
         assert!(workspace.workflow_runs.set_times.is_empty());
         assert!(workspace.workflow_runs.latest.is_empty());
     });
@@ -1659,7 +1659,7 @@ fn an_answer_from_a_phone_is_the_phones(cx: &mut TestAppContext) {
     let sent: Vec<WorkflowCommand> = phone_sends(&desk, cx, "Yes")
         .into_iter()
         .filter_map(|command| match command {
-            sovra_core::Command::Workflow(command) => Some(command),
+            Command::Workflow(command) => Some(command),
             _ => None,
         })
         .collect();

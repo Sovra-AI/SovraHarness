@@ -32,6 +32,7 @@ use sovra_core::{Event, LocalZone, MemoryStore, Timestamp};
 use tokio::sync::{oneshot, watch};
 use tokio::time::Instant;
 
+use super::Parts;
 use super::reader::Message;
 use crate::workflow_desk::DeskReader;
 use crate::workflows::{DriverSettings, WorkflowClock};
@@ -220,22 +221,18 @@ pub(super) struct SetTimes {
 
 impl SetTimes {
     pub(super) fn new(
-        desk: DeskReader,
-        saved: SavedTimes,
-        clock: WorkflowClock,
-        held: Arc<HeldTimes>,
+        parts: &Parts,
         settings: DriverSettings,
-        events: Sender<Event>,
         service: Sender<Message>,
         known: watch::Sender<BTreeMap<WorkflowId, SetTimeRow>>,
     ) -> Self {
         Self {
-            desk,
-            saved,
-            clock,
-            held,
+            desk: parts.desk.clone(),
+            saved: parts.times.clone(),
+            clock: parts.clock.clone(),
+            held: Arc::clone(&parts.held),
             settings,
-            events,
+            events: parts.events.clone(),
             service,
             kept: BTreeMap::new(),
             unread: Unread::Everything,
