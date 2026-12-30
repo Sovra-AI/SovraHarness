@@ -1,5 +1,6 @@
-//! Workflows and local encryption: that it can be turned on and off with them,
-//! what waits while Sovra is locked, and what goes on afterwards.
+//! Workflows and who may use Sovra: that local encryption can be turned on and
+//! off with them, what waits while Sovra is locked or nobody is signed in, and
+//! what goes on afterwards.
 //!
 //! Sovra is started with the app's own ways to open its database
 //! (`src/memory.rs`), so that is what is tested here.
@@ -9,17 +10,21 @@ use std::sync::atomic::AtomicI64;
 
 use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::auth::{AuthCommand, AuthEvent};
-use sovra_core::vault::{AutoLockDuration, UnlockMode, VaultCommand, VaultEvent};
-use sovra_core::workflow_runs::WhyWaiting;
+use sovra_core::vault::{
+    AutoLockDuration, UnlockMode, VaultCommand, VaultEvent, is_encrypted_blob,
+};
+use sovra_core::workflow_runs::{STARTING_UP, WhyWaiting};
 use sovra_core::workflows::{NextStart, StartTime, When};
 use sovra_core::{LocalZone, SharedVaultCipher};
-use sovra_providers::vault::VaultManager;
+use sovra_providers::vault::{VaultManager, VaultMigrationState};
 use sovra_runtime::VaultConfig;
 use sovra_runtime::workflows::WorkflowClock;
 
 use super::*;
 
 const PASSPHRASE: &str = "a long enough passphrase";
+const EMAIL: &str = "somebody@example.com";
+const PASSWORD: &str = "a password of theirs";
 
 /// What this Sovra runs workflows with.
 enum Hands {
@@ -31,6 +36,10 @@ enum Hands {
     Watched(Arc<dyn Fn(&ActionCall) + Send + Sync>),
     /// The same, with a first step that does not end.
     Stuck,
+    /// The app's own, which work on this computer's disk. This is called each
+    /// time encryption is turned on or off, once memory is in its new form and
+    /// before the records of the file steps are, with whether it is turned on.
+    Real(Arc<dyn Fn(bool) + Send + Sync>),
 }
 
 struct Watching {
@@ -78,6 +87,32 @@ fn copy_folder(from: &Path, to: &Path) {
     }
 }
 
+fn readable_in(folder: PathBuf, words: &[&str]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            if words.iter().any(|word| holds(&bytes, word)) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+fn holds(bytes: &[u8], word: &str) -> bool {
+    let wide: Vec<u8> = word.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [word.as_bytes(), &wide]
+        .iter()
+        .any(|word| bytes.windows(word.len()).any(|part| part == *word))
+}
+
 fn turn_on() -> VaultCommand {
     VaultCommand::Enable {
         passphrase: PASSPHRASE.into(),
@@ -97,19 +132,35 @@ impl Computer {
             world: Arc::clone(&self.world),
             life: Life::long(),
         };
-        let runner: Option<Arc<dyn ActionRunner>> = match hands {
+        // As `main.rs` has them.
+        let files = Arc::new(
+            LocalWorkflowFiles::new(
+                data.join("workflow-records"),
+                vec![data.clone()],
+                None,
+                a_moment_ago(),
+            )
+            .with_vault(cipher.clone()),
+        );
+        let mut halfway: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(|_| {});
+        let actions = match hands {
             Hands::None => None,
-            Hands::Scripted => Some(Arc::new(runner)),
-            Hands::Watched(before) => Some(Arc::new(Watching {
+            Hands::Scripted => Some(WorkflowActions::Runner(Arc::new(runner))),
+            Hands::Watched(before) => Some(WorkflowActions::Runner(Arc::new(Watching {
                 before,
                 stuck: AtomicBool::new(false),
                 runner,
-            })),
-            Hands::Stuck => Some(Arc::new(Watching {
+            }))),
+            Hands::Stuck => Some(WorkflowActions::Runner(Arc::new(Watching {
                 before: Arc::new(|_| {}),
                 stuck: AtomicBool::new(true),
                 runner,
-            })),
+            }))),
+            Hands::Real(seen) => {
+                halfway = seen;
+                let files: Arc<dyn WorkflowFiles> = files.clone();
+                Some(WorkflowActions::BuiltIn { files })
+            }
         };
         let runs = memory.runs;
         let client = sovra_runtime::start_with_services(
@@ -117,10 +168,10 @@ impl Computer {
             AgentConfig::default(),
             RuntimeServices {
                 memory: Some(memory.open_plain),
-                workflows: runner.map(|runner| WorkflowServices {
+                workflows: actions.map(|actions| WorkflowServices {
                     clock,
                     store: runs,
-                    actions: WorkflowActions::Runner(runner),
+                    actions,
                     settings: DriverSettings {
                         longest_nap: Duration::from_millis(200),
                         retry_nap: Duration::from_millis(50),
@@ -141,7 +192,12 @@ impl Computer {
                     reopen_plaintext_memory: memory.reopen_plaintext,
                     migrate_memory_to_plaintext: memory.to_plaintext,
                     flush_encrypted_memory: memory.flush_encrypted,
-                    migrate_adapters: Arc::new(|_| Ok(())),
+                    migrate_adapters: Arc::new(move |encrypt| {
+                        halfway(encrypt);
+                        files
+                            .migrate_vault(encrypt)
+                            .map_err(|error| error.to_string())
+                    }),
                 }),
                 ..RuntimeServices::default()
             },
@@ -152,6 +208,16 @@ impl Computer {
 
     fn scripted(&self) -> Sovra {
         self.open(Hands::Scripted, None)
+    }
+
+    fn as_the_app_is(&self) -> Sovra {
+        self.open(Hands::Real(Arc::new(|_| {})), None)
+    }
+
+    /// The files under Sovra's folder that hold one of `words` as anybody
+    /// could read it, in either way a text is written down.
+    fn readable(&self, words: &[&str]) -> Vec<PathBuf> {
+        readable_in(self.sovras_folder(), words)
     }
 }
 
@@ -258,8 +324,57 @@ impl Sovra {
         })
     }
 
-    /// Everything a person can ask of a run is refused with `why`, and nothing
-    /// of any run is said.
+    fn auth(&self, command: AuthCommand) {
+        self.client.send(Command::Auth(command)).unwrap();
+    }
+
+    fn until_signed_in(&mut self) {
+        self.until("somebody to be signed in", |event, _| match event {
+            Event::Auth(AuthEvent::SignedIn { .. }) => Some(()),
+            Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+
+    fn makes_an_account(&mut self) {
+        self.auth(AuthCommand::CreateAccount {
+            email: EMAIL.into(),
+            password: PASSWORD.into(),
+            full_name: "Somebody".into(),
+        });
+        self.until_signed_in();
+    }
+
+    fn sign_in(&mut self) {
+        self.auth(AuthCommand::SignIn {
+            email: EMAIL.into(),
+            password: PASSWORD.into(),
+        });
+        self.until_signed_in();
+    }
+
+    fn sign_out(&mut self) {
+        self.auth(AuthCommand::SignOut);
+        self.until("them to be signed out", |event, _| {
+            matches!(event, Event::Auth(AuthEvent::SignedOut)).then_some(())
+        });
+        // As the window does: nothing it knew is kept.
+        self.runs = RunsState::default();
+    }
+
+    /// Who is signed in has been read, and it is nobody.
+    fn is_told_that_nobody_is_signed_in(&mut self) {
+        loop {
+            let why = self.refusal(WorkflowCommand::ListQuestions);
+            if why == WhyWaiting::SignedOut.words() {
+                return;
+            }
+            assert_eq!(why, STARTING_UP);
+        }
+    }
+
+    /// Everything a person can ask of a workflow or a run is refused with
+    /// `why`, and nothing of any of them is said.
     fn refuses_everything(&mut self, why: &str, view: &WorkflowView, asked: Option<&QuestionRow>) {
         for command in [
             WorkflowCommand::RunNow {
@@ -299,6 +414,25 @@ impl Sovra {
             };
             assert_eq!(self.refusal(answer), why);
         }
+        for command in [
+            DeskCommand::List,
+            DeskCommand::Open {
+                id: view.id.clone(),
+            },
+            DeskCommand::CreateDraft {
+                request_id: 9,
+                title: "Another".into(),
+                description: String::new(),
+                by: Proposer::Helper,
+                chat: None,
+            },
+        ] {
+            match self.desk(command) {
+                DeskEvent::Failed { message, .. } => assert_eq!(message, why),
+                other => panic!("the desk says why instead: {other:?}"),
+            }
+        }
+        self.says_nothing_of_a_workflow();
         assert_eq!(self.runs.questions.len(), 0);
         assert!(self.runs.listed.is_none() && self.runs.watched.is_none());
     }
@@ -319,17 +453,7 @@ fn encryption_is_turned_on_in_a_sovra_nobody_made_a_workflow_in() {
 fn encryption_is_turned_on_while_the_first_account_is_made() {
     let computer = Computer::new("encrypt-account");
     let mut sovra = computer.scripted();
-    let create = AuthCommand::CreateAccount {
-        email: "somebody@example.com".into(),
-        password: "a password of theirs".into(),
-        full_name: "Somebody".into(),
-    };
-    sovra.client.send(Command::Auth(create)).unwrap();
-    sovra.until("somebody to be signed in", |event, _| match event {
-        Event::Auth(AuthEvent::SignedIn { .. }) => Some(()),
-        Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
-        _ => None,
-    });
+    sovra.makes_an_account();
     sovra.encrypt();
     sovra.close();
 
@@ -523,8 +647,123 @@ fn a_sovra_that_starts_locked_runs_workflows_once_it_is_unlocked() {
     sovra.close();
 }
 
+/// Signing out stops workflows as a lock does, with local encryption and
+/// without.
+#[test]
+fn everything_waits_while_nobody_is_signed_in_and_a_run_goes_on_after_every_sign_in() {
+    for encrypted in [false, true] {
+        let computer = Computer::new(&format!("signed-out-{encrypted}"));
+        let mut sovra = computer.scripted();
+        let on = sovra.build();
+        // Nobody has an account yet, so nobody is signed out.
+        let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+            panic!("the run starts");
+        };
+        let mut asked = sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+        sovra.makes_an_account();
+        assert!(sovra.question(&run).is_some());
+        if encrypted {
+            sovra.encrypt();
+        }
+
+        for _ in 0..2 {
+            sovra.sign_out();
+            sovra.refuses_everything(WhyWaiting::SignedOut.words(), &on, Some(&asked));
+            assert_eq!(computer.world.done("note.save"), 0);
+            sovra.sign_in();
+            asked = sovra.until("the run to ask again", |_, sovra| sovra.question(&run));
+        }
+        if encrypted {
+            // A lock is what is said of the two, and unlocking alone does not
+            // sign anybody in.
+            sovra.sign_out();
+            sovra.lock();
+            sovra.refuses_everything(WhyWaiting::Locked.words(), &on, Some(&asked));
+            sovra.unlock();
+            sovra.is_told_that_nobody_is_signed_in();
+            sovra.sign_in();
+            sovra.until("the run to ask again", |_, sovra| sovra.question(&run));
+        }
+        all_done(&sovra.see_through(&run));
+        assert_eq!(computer.world.calls("note.save"), 1);
+        // Nothing that was pressed meanwhile is done afterwards.
+        assert_eq!(sovra.every_run(&on, 2).len(), 2);
+        sovra.close();
+    }
+}
+
+/// Nothing goes on for even a moment before Sovra has found out that nobody
+/// is signed in.
+#[test]
+fn a_sovra_that_starts_signed_out_runs_nothing_before_somebody_signs_in() {
+    let computer = Computer::new("starts-signed-out");
+    let mut sovra = computer.open(Hands::Stuck, None);
+    let on = sovra.build();
+    sovra.makes_an_account();
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    clock_runs_on(&mut sovra);
+    // It is in the middle of a step, which a new start looks into at once.
+    sovra.sign_out();
+    sovra.close();
+    assert_eq!(computer.world.calls("chat.say"), 0);
+
+    let mut sovra = computer.scripted();
+    sovra.is_told_that_nobody_is_signed_in();
+    sovra.says_nothing_of_a_workflow();
+    assert_eq!(computer.world.calls("chat.say"), 0);
+    sovra.sign_in();
+    all_done(&sovra.see_through(&run));
+    assert_eq!(computer.world.calls("note.save"), 1);
+    sovra.close();
+}
+
+/// Somebody who only visits, without an account, may use workflows too.
+#[test]
+fn a_guest_runs_workflows() {
+    let computer = Computer::new("guest");
+    let mut sovra = computer.scripted();
+    let on = sovra.build();
+    sovra.makes_an_account();
+    sovra.sign_out();
+    sovra.auth(AuthCommand::ContinueAsGuest);
+    sovra.until_signed_in();
+    sovra.runs_to_its_end(&on, "press-1");
+    sovra.close();
+}
+
 #[test]
 fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlocked() {
+    a_set_time_passes(
+        "time-passes-locked",
+        Sovra::lock,
+        Sovra::unlock,
+        WhyWaiting::Locked,
+        "Sovra was locked",
+    );
+}
+
+#[test]
+fn a_set_time_that_passes_while_nobody_is_signed_in_is_made_up_for_once_somebody_is() {
+    a_set_time_passes(
+        "time-passes-signed-out",
+        Sovra::sign_out,
+        Sovra::sign_in,
+        WhyWaiting::SignedOut,
+        "Nobody was signed in to Sovra",
+    );
+}
+
+/// The time of a workflow comes three times between `shut` and `open`, and
+/// afterwards the person is told `held` of them.
+fn a_set_time_passes(
+    name: &str,
+    shut: impl Fn(&mut Sovra),
+    open: impl Fn(&mut Sovra),
+    why: WhyWaiting,
+    held: &str,
+) {
     const DAY: i64 = 86_400_000;
     let on_by = Arc::new(AtomicI64::new(0));
     let now = {
@@ -537,7 +776,7 @@ fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlock
         on_by.fetch_add(to - now().0, Ordering::SeqCst);
     };
 
-    let computer = Computer::new("time-passes-locked");
+    let computer = Computer::new(name);
     let mut sovra = computer.open(Hands::Scripted, Some(clock));
     let made = sovra.make(
         "Every morning",
@@ -577,20 +816,17 @@ fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlock
         })
     };
     let first = next(&mut sovra, 0);
+    sovra.makes_an_account();
     sovra.encrypt();
 
-    // Its time comes three times, and nobody unlocks Sovra.
-    sovra.lock();
+    shut(&mut sovra);
     set(first + 2 * DAY + DAY / 4);
-    assert_eq!(
-        sovra.refusal(WorkflowCommand::ListQuestions),
-        WhyWaiting::Locked.words()
-    );
-    clock_runs_on(&mut sovra);
+    assert_eq!(sovra.refusal(WorkflowCommand::ListQuestions), why.words());
+    sovra.says_nothing_of_a_workflow();
     assert_eq!(computer.world.done("chat.say"), 0);
 
     // One run makes up for them, as after a computer that slept.
-    sovra.unlock();
+    open(&mut sovra);
     assert_eq!(next(&mut sovra, first), first + 3 * DAY);
     let give_up = Instant::now() + EVENT_WAIT;
     while computer.world.done("chat.say") == 0 {
@@ -600,14 +836,42 @@ fn a_set_time_that_passes_while_sovra_is_locked_is_made_up_for_once_it_is_unlock
     sovra.send(WorkflowCommand::ListRuns {
         workflow: view.id.clone(),
     });
-    let missed = sovra.until("what was missed to be told", |_, sovra| {
+    let (missed, started_by) = sovra.until("what was missed to be told", |_, sovra| {
         let listed = sovra.runs.listed.as_ref()?;
-        listed.not_run.first().cloned()
+        let run = listed.runs.iter().find(|run| !run.trial)?;
+        Some((listed.not_run.first()?.clone(), run.started_by.clone()?))
     });
     assert_eq!(missed.at.0, first + DAY);
+    let at_every_one = format!("{held}, at this time and at every one since ");
+    assert!(missed.why.starts_with(&at_every_one), "{}", missed.why);
+    let late = started_by.words_at(now(), &LocalZone::utc());
+    assert!(late.ends_with(&format!(" {held} then.")), "{late}");
     clock_runs_on(&mut sovra);
     assert_eq!(computer.world.done("chat.say"), 1);
     sovra.close();
+}
+
+impl Sovra {
+    /// Long enough for a run to go on or a time to come, and nobody hears of
+    /// either: not a screen, and not the bell, which a phone shows too.
+    fn says_nothing_of_a_workflow(&mut self) {
+        let until = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < until {
+            let heard = self.take(Duration::from_millis(100));
+            assert!(
+                !matches!(
+                    heard,
+                    Some(
+                        Event::Workflow(_)
+                            | Event::WorkflowDesk(_)
+                            | Event::WorkflowLine(_)
+                            | Event::Notifications(_)
+                    )
+                ),
+                "{heard:?}"
+            );
+        }
+    }
 }
 
 /// Long enough for whatever minds the set times to have looked at the clock
@@ -685,4 +949,176 @@ fn a_step_is_carried_out_only_once_its_entry_is_on_the_disk() {
         StartAnswer::AlreadyStarted { run }
     );
     sovra.close();
+}
+
+/// Words that nothing but these workflows hold: a title, the name of a folder,
+/// a question, and what is written down.
+const SECRETS: [&str; 5] = [
+    "Quokkaplan",
+    "Numbatnotiz",
+    "Bilbyfrage",
+    "Dunnartordner",
+    "Kowariwort",
+];
+
+/// Makes a folder of the person's, which leaves a record of it, asks, and then
+/// saves a note.
+fn secret_steps(documents: &str) -> Vec<Step> {
+    vec![
+        act(
+            "folder",
+            "files.make_folder",
+            &[("name", "Dunnartordner"), ("folder", documents)],
+        ),
+        Step::AskMeFirst(AskStep {
+            id: StepId::from("ask"),
+            question: Template::plain("Bilbyfrage 🦘?"),
+            answer: AskKind::Approval,
+            who: vec![Who::Me],
+            expires_after_ms: 10 * 60_000,
+            on_expiry: OnExpiry::Refuse,
+        }),
+        act(
+            "note",
+            "note.save",
+            &[("title", "Numbatnotiz"), ("text", "Kowariwort 你好")],
+        ),
+        act("line", "chat.say", &[("text", "Numbatnotiz is saved.")]),
+    ]
+}
+
+/// Nothing at all, as the search for something readable finds it.
+const NOWHERE: [PathBuf; 0] = [];
+
+#[test]
+fn nothing_a_workflow_keeps_can_be_read_with_encryption_on_and_all_of_it_comes_back() {
+    let computer = Computer::new("encrypted");
+    // As talkative as a development build has it.
+    let logs = computer.root.join("logs");
+    let logging = crate::logging::init(&logs).expect("no other test here has a log");
+    let documents = computer.documents();
+    let mut sovra = computer.as_the_app_is();
+    let on = sovra.build_of("Quokkaplan", secret_steps(documents.to_str().unwrap()));
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    // The search finds what there is to find while encryption is off: in the
+    // database, and in the record of the folder.
+    let before = computer.readable(&SECRETS);
+    for kept in ["memory", "workflow-records"] {
+        let kept = computer.sovras_folder().join(kept);
+        assert!(
+            before.iter().any(|path| path.starts_with(&kept)),
+            "{before:?}"
+        );
+    }
+
+    // Turned on in the middle of a run, which goes on afterwards.
+    sovra.runs = RunsState::default();
+    sovra.encrypt();
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+    all_done(&sovra.see_through(&run));
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+
+    // A second run writes everything while encryption is on, and is in the
+    // middle of it when Sovra is locked, closed, opened and unlocked.
+    let another = documents.join("another");
+    std::fs::create_dir_all(&another).unwrap();
+    let second = sovra.build_of("Quokkaplan zwei", secret_steps(another.to_str().unwrap()));
+    let StartAnswer::Started { run: going } = sovra.pressed(&second, "press-2") else {
+        panic!("the second run starts");
+    };
+    sovra.until("the second run to ask", |_, sovra| sovra.question(&going));
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+    sovra.lock();
+    sovra.close();
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+    let mut sovra = computer.as_the_app_is();
+    sovra.unlock();
+    sovra.until("the second run to ask again", |_, sovra| {
+        sovra.question(&going)
+    });
+
+    // Turned off in the middle of that run, which goes on, and does nothing
+    // again that it had done.
+    sovra.runs = RunsState::default();
+    sovra.decrypt();
+    let snapshot = computer.sovras_folder().join("memory").join("memory.sve1");
+    assert!(!snapshot.exists());
+    let records = computer.sovras_folder().join("workflow-records");
+    let records: Vec<Vec<u8>> = std::fs::read_dir(records)
+        .unwrap()
+        .map(|record| std::fs::read(record.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert!(!records.iter().any(|record| is_encrypted_blob(record)));
+    all_done(&sovra.see_through(&going));
+    assert!(another.join("Dunnartordner").is_dir());
+    sovra.close();
+
+    let mut sovra = computer.as_the_app_is();
+    for (view, run) in [(&on, &run), (&second, &going)] {
+        all_done(&sovra.see_through(run));
+        let DeskEvent::Opened { view: opened } = sovra.desk(DeskCommand::Open {
+            id: view.id.clone(),
+        }) else {
+            panic!("it is still there");
+        };
+        assert_eq!(opened.definition, view.definition);
+    }
+    let notes = sovra.library();
+    let notes = notes.iter().filter(|note| note.title == "Numbatnotiz");
+    assert_eq!(notes.count(), 2);
+    sovra.close();
+
+    // In all of that, nothing of it was said in the log.
+    drop(logging);
+    assert!(!readable_in(logs.clone(), &["workflow run started"]).is_empty());
+    assert_eq!(readable_in(logs, &SECRETS), NOWHERE);
+}
+
+#[test]
+fn a_stop_while_encryption_is_turned_on_or_off_is_made_good_at_the_next_unlocking() {
+    let computer = Computer::new("halfway");
+    let half = |encrypt: bool| {
+        let name = if encrypt { "half-on" } else { "half-off" };
+        computer.root.join(name)
+    };
+    // The power goes when memory has its new form and the records do not.
+    let look = {
+        let (from, on, off) = (computer.sovras_folder(), half(true), half(false));
+        move |encrypt: bool| copy_folder(&from, if encrypt { &on } else { &off })
+    };
+    let documents = computer.documents();
+    let mut sovra = computer.open(Hands::Real(Arc::new(look)), None);
+    let on = sovra.build_of("Quokkaplan", secret_steps(documents.to_str().unwrap()));
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    sovra.encrypt();
+    sovra.decrypt();
+    sovra.close();
+
+    for encrypt in [true, false] {
+        std::fs::remove_dir_all(computer.sovras_folder()).unwrap();
+        std::fs::rename(half(encrypt), computer.sovras_folder()).unwrap();
+        assert_ne!(computer.readable(&SECRETS), NOWHERE, "{encrypt}");
+        let mut sovra = computer.as_the_app_is();
+        sovra.unlock();
+        assert_eq!(computer.readable(&SECRETS), NOWHERE, "{encrypt}");
+        let state = VaultManager::new(computer.sovras_folder(), None)
+            .load_manifest()
+            .unwrap()
+            .unwrap()
+            .state;
+        assert_eq!(state, VaultMigrationState::Active);
+        all_done(&sovra.see_through(&run));
+        assert_eq!(computer.readable(&SECRETS), NOWHERE, "{encrypt}");
+        // It can be turned off afterwards, and everything is there.
+        sovra.decrypt();
+        sovra.still_has(&on, &[&run]);
+        sovra.close();
+    }
 }

@@ -55,6 +55,8 @@ sidebar, or run `/encryption`, `/security`, or `/local-encryption`):
   **Change password** updates an existing password.
 - **Sign out** ends the active session explicitly (replacing accidental
   one-click sidebar logout) and clears sensitive UI state from memory.
+  [Workflows](workflows.md#when-sovra-is-locked-or-you-sign-out) wait until
+  somebody signs in.
 
 The review follows creation, password verification, saved-profile selection,
 restart, sign-out, unreadable storage, failed writes and later storage recovery.
@@ -131,7 +133,7 @@ the **Lock Sovra** button in the sidebar, the `/lock` skill, or optional idle
 flushes encrypted memory to disk, unmounts the in-memory store, wipes the DEK
 from memory, clears visible UI workspace state, pauses paired-phone remote
 control (`"Sovra is locked on this computer."`), and shows the Unlock screen.
-[Workflows](workflows.md#when-sovra-is-locked) wait until you unlock Sovra, and
+[Workflows](workflows.md#when-sovra-is-locked-or-you-sign-out) wait until you unlock Sovra, and
 Sovra gives a step that is going about two seconds to finish before it locks.
 
 ### How encryption works
@@ -154,7 +156,9 @@ Sovra gives a step that is going about two seconds to finish before it locks.
   guarantee physical erasure of prior disk blocks; turning encryption on during
   first-time setup avoids writing plaintext first. When encryption cannot be
   turned on, Sovra says why, opens your data as it was and goes on without a
-  restart.
+  restart. If Sovra or the computer stops while encryption is being turned on or
+  off, encryption is on when you open Sovra again. Unlocking then encrypts
+  whatever was left readable. To turn it off, choose **Turn off encryption** again.
 
 ### What is encrypted and what stays outside
 
@@ -168,8 +172,10 @@ When local data encryption is enabled, Sovra encrypts:
   snapshots).
 - `code/` (`sessions.json`, conversation files, and `unfinished/` records).
 - `schedules.json`, `notifications/`, `models/connections.json`,
-  `connected-services/services.json`, `storage/places.json`,
-  `terminal/settings.json`, and `remote-control/phones.json`.
+  `connected-services/` (`services.json` and `services-offered.json`),
+  `storage/places.json`, `terminal/settings.json`, and
+  `remote-control/phones.json`.
+- `workflow-records/` (what the file steps of your workflows did).
 - `plugins/` (`plugins.json` and plugin workspace data) and `groups/`
   (`group*.json`).
 

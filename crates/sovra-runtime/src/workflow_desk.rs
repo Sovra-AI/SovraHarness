@@ -38,7 +38,9 @@ use sovra_core::workflow_desk::{
     starts_by_itself, turn_on_blockers, version_in_use, version_with_hash, view, widened_words,
 };
 use sovra_core::workflow_files::WorkflowFiles;
-use sovra_core::workflow_runs::{CHANGED_BEFORE_THE_RUN, NotYet, RunFacts, WhyNot, may_run_now};
+use sovra_core::workflow_runs::{
+    CHANGED_BEFORE_THE_RUN, NotYet, RunFacts, WhyNot, WhyWaiting, may_run_now,
+};
 use sovra_core::workflows::{
     ActionCatalogue, Applied, Definition, DefinitionHash, Edit, EditHistory, StepId, Widening,
     WorkflowError, WorkflowId, apply_edits, apply_reverse, check, connected_tool, widenings,
@@ -47,6 +49,7 @@ use sovra_core::{Event, MemoryStore, Timestamp};
 use tokio::sync::{Notify, oneshot};
 
 use crate::artifacts::ArtifactRuntime;
+use crate::workflow_door::{Inside, WorkflowDoor};
 use crate::workflows::{DefinitionSource, LiveActions};
 
 pub(crate) use shortcuts::ShortcutLink;
@@ -83,6 +86,9 @@ const APPS_WAIT: Duration = Duration::from_secs(10);
 const SETTLES_AFTER: Duration = Duration::from_secs(5);
 /// When it is tried again for a change that could not be saved as live.
 const SETTLES_AGAIN_AFTER: Duration = Duration::from_secs(60);
+/// How long the desk waits to learn whether anybody is signed in, just after
+/// Sovra opened or was unlocked, before it says that Sovra is still starting.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(10);
 /// How many versions of workflows the definition source keeps at hand.
 const VERSIONS_AT_HAND: usize = 64;
 
@@ -147,8 +153,47 @@ enum Message {
     },
 }
 
+/// What waits for the desk, and whether it was asked after the door had shut.
+///
+/// The desk finds out a moment later than the door. What a person did before
+/// the door shut is still saved then, and what is asked after it is not done.
+struct Letter {
+    message: Message,
+    too_late: bool,
+}
+
+/// The one way into the desk's queue.
+#[derive(Clone)]
+struct Letterbox {
+    letters: Sender<Letter>,
+    door: WorkflowDoor,
+}
+
+impl Letterbox {
+    fn letter(&self, message: Message) -> Letter {
+        let too_late = match self.door.why_shut() {
+            Some(WhyWaiting::Locked | WhyWaiting::SignedOut | WhyWaiting::MovingData) => true,
+            // It opens in a moment, or says why it does not.
+            Some(WhyWaiting::StartingUp) | None => false,
+        };
+        Letter { message, too_late }
+    }
+
+    /// Without waiting. `false` when there is no room.
+    fn try_send(&self, message: Message) -> bool {
+        self.letters.try_send(self.letter(message)).is_ok()
+    }
+
+    async fn send(&self, message: Message) -> Result<(), String> {
+        self.letters
+            .send(self.letter(message))
+            .await
+            .map_err(|_| DESK_CLOSED.to_owned())
+    }
+}
+
 pub(crate) struct WorkflowDesk {
-    messages: Sender<Message>,
+    messages: Letterbox,
     events: Sender<Event>,
     titles: WorkflowTitles,
     catalogue: DeskCatalogue,
@@ -310,6 +355,10 @@ impl WorkflowTitles {
         *self.now() = named.collect();
     }
 
+    fn forget(&self) {
+        self.now().clear();
+    }
+
     fn now(&self) -> MutexGuard<'_, BTreeMap<WorkflowId, Named>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -328,12 +377,14 @@ pub(crate) struct DeskTells {
 impl WorkflowDesk {
     /// `files` looks at this computer's folders for a person who picks one.
     /// It is the same port the runner of the built-in actions is built with.
-    /// `live` is what a workflow may use, as it is at any moment.
+    /// `live` is what a workflow may use, as it is at any moment. `door` is
+    /// shut while Sovra is locked or nobody is signed in.
     pub(crate) fn start(
         store: Option<Arc<dyn MemoryStore>>,
         artifacts: ArtifactRuntime,
         files: Option<Arc<dyn WorkflowFiles>>,
         live: LiveActions,
+        door: WorkflowDoor,
         tells: DeskTells,
         handle: &tokio::runtime::Handle,
     ) -> Self {
@@ -342,7 +393,11 @@ impl WorkflowDesk {
             turned_off,
             shortcuts,
         } = tells;
-        let (messages, inbox) = async_channel::bounded(QUEUE);
+        let (letters, inbox) = async_channel::bounded(QUEUE);
+        let messages = Letterbox {
+            letters,
+            door: door.clone(),
+        };
         let folders = Folders {
             files,
             events: events.clone(),
@@ -365,6 +420,10 @@ impl WorkflowDesk {
             live,
             catalogue: actions,
             shown_catalogue: catalogue.clone(),
+            door,
+            inside: None,
+            too_late: false,
+            known_by: None,
             entries: None,
             asked: Mutex::new(None),
             quiet: false,
@@ -403,7 +462,7 @@ impl WorkflowDesk {
             other => other,
         };
         let (id, request_id) = named_in(&command);
-        if self.messages.try_send(Message::Command(command)).is_err() {
+        if !self.messages.try_send(Message::Command(command)) {
             let _ = self.events.try_send(Event::WorkflowDesk(DeskEvent::Failed {
                 id,
                 request_id,
@@ -416,11 +475,7 @@ impl WorkflowDesk {
     /// Deletes a saved item for the Artifacts page: by the desk's rules when
     /// it is a workflow, and as the library always has when it is not.
     pub(crate) fn delete_artifact(&self, id: String) {
-        if self
-            .messages
-            .try_send(Message::DeleteArtifact { id })
-            .is_err()
-        {
+        if !self.messages.try_send(Message::DeleteArtifact { id }) {
             let _ = self
                 .events
                 .try_send(Event::Artifacts(ArtifactEvent::Error(BUSY.into())));
@@ -458,7 +513,7 @@ impl WorkflowDesk {
     /// Lets the change that is being saved finish, and what is queued behind
     /// it, then ends the worker.
     pub(crate) async fn stop(self) {
-        self.messages.close();
+        self.messages.letters.close();
         let mut task = self.task;
         if tokio::time::timeout(STOP_WAIT, &mut task).await.is_err() {
             tracing::warn!("workflow changes were still being saved when Sovra stopped");
@@ -475,7 +530,7 @@ impl WorkflowDesk {
 /// else, and the rest only read.
 #[derive(Clone)]
 pub(crate) struct DeskReader {
-    messages: Sender<Message>,
+    messages: Letterbox,
     catalogue: DeskCatalogue,
     titles: WorkflowTitles,
     deleted: Arc<Notify>,
@@ -494,10 +549,7 @@ impl DeskReader {
         message: impl FnOnce(oneshot::Sender<T>) -> Message,
     ) -> Result<T, String> {
         let (reply, answer) = oneshot::channel();
-        self.messages
-            .send(message(reply))
-            .await
-            .map_err(|_| DESK_CLOSED.to_owned())?;
+        self.messages.send(message(reply)).await?;
         answer.await.map_err(|_| DESK_CLOSED.to_owned())
     }
 
@@ -961,6 +1013,14 @@ struct Worker {
     /// list of actions is not trusted under another (see
     /// [`Self::follow_catalogue`]).
     catalogue: Arc<ActionCatalogue>,
+    door: WorkflowDoor,
+    /// Held for as long as anything of a workflow is kept here.
+    inside: Option<Inside>,
+    /// What is being answered was asked after the door had shut.
+    too_late: bool,
+    /// Until when the desk waits to learn whether anybody is signed in. All
+    /// that is asked meanwhile waits together, not one after the other.
+    known_by: Option<tokio::time::Instant>,
     /// `None` until the saved workflows have been read.
     entries: Option<BTreeMap<WorkflowId, Entry>>,
     /// Who inside Sovra is waiting to hear how the command being handled
@@ -996,14 +1056,18 @@ struct Worker {
 }
 
 impl Worker {
-    async fn run(mut self, inbox: Receiver<Message>) {
+    async fn run(mut self, inbox: Receiver<Letter>) {
         loop {
             let settles = self.settling.values().min().copied();
-            let message = tokio::select! {
-                message = inbox.recv() => match message {
-                    Ok(message) => message,
+            let letter = tokio::select! {
+                letter = inbox.recv() => match letter {
+                    Ok(letter) => letter,
                     Err(_) => return,
                 },
+                () = self.door.shut(), if self.inside.is_some() => {
+                    self.put_away(&inbox).await;
+                    continue;
+                }
                 () = self.shortcuts.others_taken() => {
                     self.names_in_doubt = true;
                     self.follow_the_list().await;
@@ -1022,63 +1086,87 @@ impl Worker {
                     continue;
                 }
             };
-            self.follow_the_list().await;
-            match message {
-                Message::Command(command) => self.answer(command).await,
-                Message::Asked {
-                    command,
-                    quiet,
-                    reply,
-                } => {
-                    *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
-                    // Only what reads may be quiet: a change the screens
-                    // were not told of would leave them showing what is no
-                    // longer so.
-                    self.quiet =
-                        quiet && matches!(command, DeskCommand::List | DeskCommand::Open { .. });
-                    self.answer(command).await;
-                    self.quiet = false;
-                    // A command that sent nothing leaves its asker to hear
-                    // that the desk had no answer, not to wait for the next
-                    // command's.
-                    self.asked
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take();
-                }
-                Message::DeleteArtifact { id } => self.delete_artifact(id).await,
-                Message::Standing { id, reply } => {
-                    let _ = reply.send(self.standing(&id).await);
-                }
-                Message::Version { id, hash, reply } => {
-                    let _ = reply.send(self.version(&id, hash).await);
-                }
-                Message::HomeChat { id, reply } => {
-                    let home = match self.load().await {
-                        Ok(()) => self.entry(&id).ok(),
-                        Err(_) => None,
-                    };
-                    let _ = reply.send(home.and_then(|entry| entry.record.home_chat.clone()));
-                }
-                Message::Pressed { press, reply } => {
-                    let _ = reply.send(self.pressed(press).await);
-                }
-                Message::OffAmong { ids, reply } => {
-                    let _ = reply.send(self.off_among(ids).await);
-                }
-                Message::DeletedAmong { ids, reply } => {
-                    let _ = reply.send(self.deleted_among(ids).await);
-                }
-                Message::WhichAreOn { reply } => {
-                    let _ = reply.send(self.which_are_on().await);
-                }
-                Message::Tried { id, tried, reply } => {
-                    let _ = reply.send(self.tried(&id, tried).await.map_err(Stop::words));
-                }
-            }
-            // Whatever was turned on, off, renamed or deleted has its answer by now.
-            self.name_shortcuts().await;
+            self.take(letter).await;
         }
+    }
+
+    /// The door has shut: does what was asked for before it did, and forgets
+    /// everything it knows of any workflow. It is read again when it is next
+    /// asked for and the door is open. What a person could take back with
+    /// **Undo** goes with it, as when Sovra closes.
+    async fn put_away(&mut self, inbox: &Receiver<Letter>) {
+        for _ in 0..inbox.len() {
+            let Ok(letter) = inbox.try_recv() else { break };
+            self.take(letter).await;
+        }
+        self.entries = None;
+        self.settling.clear();
+        self.read.clear();
+        self.titles.forget();
+        self.names_in_doubt = true;
+        self.inside = None;
+        tracing::info!(why = ?self.door.why_shut(), "workflows were put away");
+    }
+
+    async fn take(&mut self, letter: Letter) {
+        self.follow_the_list().await;
+        self.too_late = letter.too_late;
+        match letter.message {
+            Message::Command(command) => self.answer(command).await,
+            Message::Asked {
+                command,
+                quiet,
+                reply,
+            } => {
+                *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
+                // Only what reads may be quiet: a change the screens
+                // were not told of would leave them showing what is no
+                // longer so.
+                self.quiet =
+                    quiet && matches!(command, DeskCommand::List | DeskCommand::Open { .. });
+                self.answer(command).await;
+                self.quiet = false;
+                // A command that sent nothing leaves its asker to hear
+                // that the desk had no answer, not to wait for the next
+                // command's.
+                self.asked
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+            }
+            Message::DeleteArtifact { id } => self.delete_artifact(id).await,
+            Message::Standing { id, reply } => {
+                let _ = reply.send(self.standing(&id).await);
+            }
+            Message::Version { id, hash, reply } => {
+                let _ = reply.send(self.version(&id, hash).await);
+            }
+            Message::HomeChat { id, reply } => {
+                let home = match self.load().await {
+                    Ok(()) => self.entry(&id).ok(),
+                    Err(_) => None,
+                };
+                let _ = reply.send(home.and_then(|entry| entry.record.home_chat.clone()));
+            }
+            Message::Pressed { press, reply } => {
+                let _ = reply.send(self.pressed(press).await);
+            }
+            Message::OffAmong { ids, reply } => {
+                let _ = reply.send(self.off_among(ids).await);
+            }
+            Message::DeletedAmong { ids, reply } => {
+                let _ = reply.send(self.deleted_among(ids).await);
+            }
+            Message::WhichAreOn { reply } => {
+                let _ = reply.send(self.which_are_on().await);
+            }
+            Message::Tried { id, tried, reply } => {
+                let _ = reply.send(self.tried(&id, tried).await.map_err(Stop::words));
+            }
+        }
+        self.too_late = false;
+        // Whatever was turned on, off, renamed or deleted has its answer by now.
+        self.name_shortcuts().await;
     }
 
     /// Handles one command and says how it went.
@@ -1368,7 +1456,14 @@ impl Worker {
 
     /// Reads the saved workflows once. A failed read is tried again by the
     /// next command, so a store that was busy is not taken for an empty one.
+    ///
+    /// Nothing is read while the door is shut. This is the one way to anything
+    /// that is saved of a workflow, so whoever asks is told why instead: a
+    /// screen, a phone, the helper in a chat and whatever runs workflows.
     async fn load(&mut self) -> Result<(), Stop> {
+        self.go_in()
+            .await
+            .map_err(|why| Stop::failed(why.words()))?;
         if self.entries.is_some() {
             return Ok(());
         }
@@ -1436,6 +1531,26 @@ impl Worker {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    async fn go_in(&mut self) -> Result<(), WhyWaiting> {
+        if self.too_late
+            && let Some(why) = self.door.why_shut()
+        {
+            return Err(why);
+        }
+        if self.inside.is_none() {
+            let by = *self
+                .known_by
+                .get_or_insert_with(|| tokio::time::Instant::now() + SIGN_IN_WAIT);
+            let inside = self.door.enter_once_known(by).await;
+            // Whoever comes after a wait in vain is not kept waiting again.
+            if !matches!(inside, Err(WhyWaiting::StartingUp)) {
+                self.known_by = None;
+            }
+            self.inside = Some(inside?);
         }
         Ok(())
     }
@@ -2661,6 +2776,7 @@ mod tests {
     /// artifact library it keeps workflows in.
     struct Fixture {
         desk: WorkflowDesk,
+        door: WorkflowDoor,
         events: Receiver<Event>,
         artifacts: ArtifactRuntime,
         _folder: tempfile::TempDir,
@@ -2672,11 +2788,13 @@ mod tests {
             let (sender, events) = async_channel::unbounded();
             let artifacts = ArtifactRuntime::new(None, sender.clone(), folder.path().into(), None);
             let (turned_off, _nobody_listens) = async_channel::unbounded();
+            let door = WorkflowDoor::open();
             let desk = WorkflowDesk::start(
                 None,
                 artifacts.clone(),
                 None,
                 LiveActions::fixed(builtin_actions()),
+                door.clone(),
                 DeskTells {
                     events: sender,
                     turned_off,
@@ -2686,6 +2804,7 @@ mod tests {
             );
             Self {
                 desk,
+                door,
                 events,
                 artifacts,
                 _folder: folder,
@@ -2778,6 +2897,90 @@ mod tests {
             title: Some(title.to_owned()),
             description: None,
         }
+    }
+
+    /// What a person did just before Sovra was locked is saved, whatever
+    /// still waited in the queue. What is asked afterwards is refused with the
+    /// reason, by every way in, and nothing of any workflow is said.
+    #[tokio::test]
+    async fn the_desk_saves_what_came_before_a_lock_and_puts_everything_away() {
+        let fixture = Fixture::new();
+        let DeskEvent::Created { view, .. } = fixture
+            .person(DeskCommand::CreateDraft {
+                request_id: 1,
+                title: "Good morning".into(),
+                description: String::new(),
+                by: Proposer::Person,
+                chat: None,
+            })
+            .await
+        else {
+            panic!("a workflow is made");
+        };
+        let edit = |edits: Vec<Edit>| DeskCommand::ApplyEdits {
+            id: view.id.clone(),
+            edits,
+            by: Proposer::Person,
+            from: PersonAt::ThisComputer,
+        };
+        // Neither gives the desk a moment to look at the door in between.
+        for number in 0..5 {
+            fixture.desk.send(edit(vec![say(&format!("step{number}"))]));
+        }
+        fixture.door.set_locked(true);
+        fixture.desk.send(edit(vec![say("late")]));
+        let reader = fixture.desk.reader();
+        let locked = WhyWaiting::Locked.words();
+        assert_eq!(reader.standing(&view.id).await.unwrap_err(), locked);
+        assert_eq!(reader.which_are_on().await.unwrap_err(), locked);
+        assert_eq!(reader.home_chat(&view.id).await, None);
+        for answer in [reader.list().await, reader.read(&view.id).await] {
+            let HelperAnswer::Failed { message, .. } = answer else {
+                panic!("the helper is told why: {answer:?}");
+            };
+            assert_eq!(message, locked);
+        }
+        let by_phone = fixture.phone().carry_out(DeskCommand::List).await;
+        assert!(
+            matches!(&by_phone, DeskEvent::Failed { message, .. } if message == locked),
+            "{by_phone:?}"
+        );
+        // Nobody is inside any more, so the saved data can be moved.
+        assert!(fixture.door.clear(Duration::from_secs(10)).await);
+        assert_eq!(fixture.desk.titles().of(&view.id), None);
+
+        fixture.door.moved(true);
+        fixture.door.set_locked(false);
+        fixture.door.set_signed_out(false);
+        let answer = reader.read(&view.id).await;
+        let HelperAnswer::Opened { view: now } = answer else {
+            panic!("it is there again: {answer:?}");
+        };
+        assert_eq!(now.definition.outline().len(), 5);
+        assert!(!now.can_undo, "as after Sovra was closed");
+    }
+
+    /// Just after Sovra opened a person is not turned away while the saved
+    /// sign-in is read, and when it cannot be read they do not wait in turn.
+    #[tokio::test(start_paused = true)]
+    async fn who_asks_before_the_sign_in_was_read_waits_for_it_once() {
+        let fixture = Fixture::new();
+        // As a lock that has just been undone.
+        fixture.door.set_locked(true);
+        fixture.door.set_locked(false);
+        let from = tokio::time::Instant::now();
+        let reader = fixture.desk.reader();
+        let mut asking = tokio::task::JoinSet::new();
+        for _ in 0..5 {
+            let reader = reader.clone();
+            asking.spawn(async move { reader.which_are_on().await });
+        }
+        while let Some(told) = asking.join_next().await {
+            assert_eq!(told.unwrap().unwrap_err(), WhyWaiting::StartingUp.words());
+        }
+        assert!(from.elapsed() < SIGN_IN_WAIT + Duration::from_secs(1));
+        fixture.door.set_signed_out(false);
+        assert_eq!(reader.which_are_on().await.unwrap(), BTreeSet::new());
     }
 
     #[tokio::test]
@@ -3642,6 +3845,10 @@ mod tests {
             shortcuts: ShortcutLink::pair().1,
             read: BTreeMap::new(),
             names_in_doubt: true,
+            door: WorkflowDoor::open(),
+            inside: None,
+            too_late: false,
+            known_by: None,
             entries: Some(BTreeMap::from([(
                 id.clone(),
                 Entry {
@@ -3727,6 +3934,10 @@ mod tests {
             shortcuts: link,
             read: BTreeMap::new(),
             names_in_doubt: true,
+            door: WorkflowDoor::open(),
+            inside: None,
+            too_late: false,
+            known_by: None,
             entries: None,
         };
         let shown = |skills: &crate::skills::Shortcuts| -> Vec<String> {

@@ -3997,7 +3997,7 @@ runner around them at start-up (`serve` in `sovra-runtime/src/lib.rs`):
 ```rust
 // In sovra-app:
 let files: Arc<dyn WorkflowFiles> =
-    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, home, now));
+    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, home, now).with_vault(vault));
 // In the runtime, inside its tokio runtime:
 let runner: Arc<dyn ActionRunner> = Arc::new(
     BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
@@ -4008,6 +4008,12 @@ let runner: Arc<dyn ActionRunner> = Arc::new(
 
 - `records_folder` is a private folder of Sovra's own, the same one every
   time Sovra starts. The app uses `workflow-records` in its data folder.
+- `vault` is what encrypts the rest of Sovra's data. With local encryption on, a record is
+  encrypted and bound to the name of its file. While Sovra is locked no record can be read or
+  written, so a call changes nothing, and what happened before "cannot be told", which is not
+  "never happened". `migrate_vault` moves the records when encryption is turned on or off. It
+  waits up to ten seconds for calls that are going, and keeps each record's age, which decides
+  when it is cleared away.
 - `sovra_folders` are the folders Sovra keeps its own files in. The app gives
   its data folder, the usual one, and the one of the second development copy:
   whichever copy runs, it keeps out of the others.
@@ -4554,10 +4560,16 @@ or a workflow's runs that a screen asked to be shown while Sovra was starting
 up are remembered and shown then too. A change is not remembered: the person
 presses again.
 
-### While Sovra is locked
+### While Sovra is locked or nobody is signed in
 
-`workflow_door.rs` is the door to workflow runs. It is shut while Sovra is locked and while
-turning encryption on or off moves the saved data. `WorkspaceAccessGate` moves it.
+`workflow_door.rs` is the door to workflows and their runs. It is shut while Sovra is locked,
+while turning encryption on or off moves the saved data, and while this computer has accounts
+and nobody is signed in to one. `WorkspaceAccessGate` moves it, by the same rule as for phones.
+Two are behind it: the service that has the runs, and the desk that has the workflows.
+
+- **It is shut at first**, until the saved sign-in has been read. So nothing goes on for a
+  moment in a Sovra that was closed after signing out. Unlocking begins there again.
+- **A guest may use workflows.** So may everybody on a computer without an account.
 
 - **The service holds an `Inside` for as long as it has anything open.** Going in and
   looking at the door is one step. Whoever moves the data shuts the door and waits until
@@ -4570,10 +4582,28 @@ turning encryption on or off moves the saved data. `WorkspaceAccessGate` moves i
   back, open questions told, and a set time that has passed is one that was missed. Between
   the two it keeps which run and which list a screen shows, and no more.
 - **Whoever asks meanwhile is told why**: "Sovra is locked, so workflows wait. Unlock Sovra,
-  then try again." or "Sovra is turning local encryption on or off, so workflows wait. Try
-  again in a moment." (`WhyWaiting::words`).
-- **The desk is not behind the door.** It reads and saves through memory, which refuses
-  everything while Sovra is locked. Signing out does not shut the door.
+  then try again.", "Nobody is signed in to Sovra, so workflows wait. Sign in, then try
+  again." or "Sovra is turning local encryption on or off, so workflows wait. Try again in a
+  moment." (`WhyWaiting::words`). It is not done later either.
+- **The desk goes in when it first reads, and out when the door shuts.** `load` is the one way
+  to anything that is saved of a workflow, and it goes in first. So a screen, a phone, the
+  helper in a chat and the runs get the same sentence. When the door shuts the desk forgets
+  every workflow, its name for `/workflow` included (`put_away`). What a person could take
+  back with **Undo** goes too, as when Sovra closes.
+- **What was asked before a lock is saved, and what was asked after it is not.** The desk hears
+  of the door a moment late, so `Letterbox` marks what is put in the queue once the door is
+  shut. What stood there before is done while the desk puts away.
+- **Just after opening or unlocking, the desk waits up to ten seconds** to learn whether anybody
+  is signed in. Whoever asks meanwhile waits with it and is not refused.
+- **The window forgets what it showed** when Sovra locks or nobody is signed in any more
+  (`Workspace::forget_workflows`), and asks for the list again afterwards. The service then
+  no longer tells it of the run and the list that were open.
+- **Phones, chat and the bell need no rule of their own.** A phone's request, a plan built in a
+  chat and a run started by its name all go through the desk or the service. A notice comes
+  from a run, and none goes on.
+- **Connected apps are read after unlocking.** A Sovra that starts locked cannot read which
+  services are connected. It tells nobody that there are none and saves nothing over the
+  list. Unlocking has it read (`McpRuntime::unlocked`).
 
 ### The commands
 
@@ -5008,6 +5038,12 @@ flowchart LR
   missed. A time that passes while the one before it is being started, as when
   the computer goes to sleep at that moment, has a run of its own: the first
   one began before it.
+- **It says why it was missed.** A Sovra that was open keeps in memory when workflows had to
+  wait and for what (`HeldTimes`). A time in such a stretch says "Sovra was locked then." or
+  "Nobody was signed in to Sovra then.", on the run that makes up for it and in the list of
+  starts that did not happen (`HeldUp`). Of any other time Sovra knows only that it passed:
+  "Most likely Sovra was closed or the computer was asleep then." The reason is saved with
+  the time. One that an older Sovra saved has none and reads as before.
 - **A change of zone moves the times still to come.** A time that has come and
   is not dealt with keeps the moment it was written down with: its run may have
   started already.
@@ -5172,9 +5208,16 @@ off.
 - **Locking and encryption** (`tests/workflow_runs/locked.rs`): Sovra is started with the
   app's own `memory.rs`. A workflow runs after encryption was turned on, after a restart and
   an unlocking, and after it was turned off, and earlier runs are there each time. After a
-  failed attempt what is saved can be used without a restart. While Sovra is locked nothing
-  is carried out or answered. What the disk holds when a step is carried out is shown by
-  opening a copy of it.
+  failed attempt what is saved can be used without a restart. While Sovra is locked or nobody
+  is signed in nothing is carried out, answered, listed or made, and no screen and not the bell
+  hears of a workflow, also from the start. What the disk holds when a step is carried out is
+  shown by opening a copy of it.
+  With the app's own file actions, words that only the test's workflows hold are looked for in
+  every file under Sovra's folder and in its log: none is found while encryption is on. The
+  power goes while encryption is turned on, and off, with memory moved and the records not:
+  after the next unlocking nothing can be read, the run goes on and no file step is repeated.
+- **Phones and chat while nobody is signed in** (`tests/workflow_phone.rs`): a paired phone's
+  requests and the helper's tools reach no workflow, and do again after signing in.
 - **A question in a chat** (`tests/workflow_runs/in_a_chat.rs`): the question and its
   answer stand in the chat the run was started from, and a try writes in no chat.
   A second workflow is pointed at Sovra's own folder: its step is refused

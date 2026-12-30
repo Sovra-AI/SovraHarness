@@ -914,7 +914,10 @@ impl Supervisor {
                 from: from.clone(),
                 chat: chat.clone(),
             },
-            StartTrigger::AtATime { due_at } => StartedBy::AtATime { due_at: *due_at },
+            StartTrigger::AtATime { due_at, held } => StartedBy::AtATime {
+                due_at: *due_at,
+                held: *held,
+            },
         };
         let by_hand = match &started_by {
             StartedBy::ByHand { .. } => true,

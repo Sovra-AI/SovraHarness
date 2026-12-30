@@ -260,7 +260,10 @@ async fn a_stop_also_stops_the_run_that_a_set_time_was_starting() {
             assert!(!newest.needs_you, "it went on to its question");
             tokio::time::sleep(Duration::from_millis(5)).await;
         };
-        assert_eq!(newest.started_by, Some(StartedBy::AtATime { due_at }));
+        assert_eq!(
+            newest.started_by,
+            Some(StartedBy::AtATime { due_at, held: None })
+        );
         assert_eq!(newest.status, "You stopped it, from \"Sam's phone\".");
     }
 }

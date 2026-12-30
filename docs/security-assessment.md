@@ -389,30 +389,32 @@ When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
 disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
 their runs are in it, and an entry of a run is in that file before the run acts
-on it. While Sovra is locked no run starts, goes on or is answered: the service
-that runs workflows ends, lets go of the store and starts again after the next
-unlock (`WorkflowDoor`). Signing out alone does not stop workflow runs. In
+on it. While Sovra is locked or nobody is signed in, no run starts, goes on or is answered: the service
+that runs workflows ends, lets go of the store and starts again once somebody
+may use Sovra again (`WorkflowDoor`). In
 0.76.0 the store that runs kept made turning encryption on fail for every
 profile. A failed attempt opens memory unencrypted again. The new key is thrown
 away only once that has worked. Covered too are
 encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
 `unfinished/`, `schedules.json`, `notifications/`, `models/connections.json`,
-`connected-services/services.json`, `storage/places.json`,
+`connected-services/` (`services.json`, `services-offered.json`),
+`workflow-records/` (what workflows' file steps did: names of files and folders,
+and a mark of their content), `storage/places.json`,
 `terminal/settings.json`, `remote-control/phones.json`, `plugins/`, and
 `groups/` (each group record in `groups.db` is one sealed blob while
 encryption is on, the plain tables are removed, and the database file is
 rewritten so those names are not left in free space or the write-ahead log;
 if SQLite cannot be opened, the `group*.json` files are encrypted instead). Turning encryption
 on or off migrates covered stores atomically
-without a restart; on SSDs/copy-on-write filesystems, deleting prior plaintext
+without a restart. After a stop halfway, in either direction, the next unlocking
+encrypts what was left readable (`finish_migration`); turning encryption off is
+then asked for again. On SSDs/copy-on-write filesystems, deleting prior plaintext
 files after enabling encryption later does not guarantee physical erasure of
 old blocks. Public downloaded AI weights (`laya/`, `training/tune/models/`,
 `voice/installed/`, `screen-packages/`), external-process stores
 (`chrome-profile`, `local-databases/mysql`, `local-databases/sqlite`,
 `whatsapp/session.sqlite`, `file-index/`), training runs, project recordings,
-ephemeral IPC files (`running/`, `development-control/`, `bug-reports/`), the
-records of workflows' file steps (`workflow-records/`: names of files and
-folders, and a mark of their content), `connected-services/services-offered.json`,
+ephemeral IPC files (`running/`, `development-control/`, `bug-reports/`),
 `logs/`, and external project folders (`~/Sovra Projects`) stay outside `SVE1`.
 `sovra --code-headless` refuses to run against an encrypted profile, and local
 accounts still share one workspace profile per OS user.
@@ -420,7 +422,7 @@ Evidence: [vault core](../crates/sovra-core/src/vault.rs),
 [vault cipher and manifest](../crates/sovra-providers/src/vault.rs),
 [vault runtime](../crates/sovra-runtime/src/vault.rs),
 [encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs),
-[door for workflow runs](../crates/sovra-runtime/src/workflow_door.rs),
+[door to workflows and their runs](../crates/sovra-runtime/src/workflow_door.rs),
 [tests on the app's own wiring](../crates/sovra-app/tests/workflow_runs/locked.rs).
 
 Logging retains at most 14 daily files and defaults to info in release builds,

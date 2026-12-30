@@ -199,7 +199,7 @@ automatically on later launches. Any change to those asks again.
 - **What each service offered last** is kept beside it in `services-offered.json`
   (`sovra-runtime/src/mcp/offered.rs`). A paused or unreachable service still shows its
   tools, and a workflow that uses one still reads as a sentence. Nobody can call them
-  until the service answers again.
+  until the service answers again. Local encryption covers it as it does the list.
 - **The screen**:
   - a summary line ("3 working · 1 need you · 1 paused");
   - search across names, addresses and tool names once the list has more than four

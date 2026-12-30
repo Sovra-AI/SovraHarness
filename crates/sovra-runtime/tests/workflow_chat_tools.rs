@@ -142,13 +142,22 @@ impl Chat {
         // A workflow is tried before it is turned on, so the person in these
         // tests has something to try one with.
         let workflows = crate::workflow_desk::something_to_try_with();
-        Self::start_on(tools, remote_control, workflows, None).await
+        Self::start_on(tools, remote_control, workflows, None, None).await
+    }
+
+    /// [`Self::start_beside`], on a computer where people have accounts.
+    pub(crate) async fn start_with_accounts(
+        remote_control: Option<sovra_runtime::RemoteConfig>,
+    ) -> Self {
+        let workflows = crate::workflow_desk::something_to_try_with();
+        let accounts = crate::signup::nobody_yet();
+        Self::start_on(true, remote_control, workflows, None, Some(accounts)).await
     }
 
     /// [`Self::start`], on a computer where the helper may use the terminal.
     pub(crate) async fn start_with_terminal(terminal: sovra_runtime::TerminalConfig) -> Self {
         let workflows = crate::workflow_desk::something_to_try_with();
-        Self::start_on(true, None, workflows, Some(terminal)).await
+        Self::start_on(true, None, workflows, Some(terminal), None).await
     }
 
     /// [`Self::start`], with the test's own hands for the workflows' actions.
@@ -157,7 +166,7 @@ impl Chat {
     ) -> Self {
         let mut workflows = crate::workflow_desk::something_to_try_with();
         workflows.actions = sovra_runtime::WorkflowActions::Runner(hands);
-        Self::start_on(true, None, workflows, None).await
+        Self::start_on(true, None, workflows, None, None).await
     }
 
     async fn start_on(
@@ -165,6 +174,7 @@ impl Chat {
         remote_control: Option<sovra_runtime::RemoteConfig>,
         workflows: sovra_runtime::WorkflowServices,
         terminal: Option<sovra_runtime::TerminalConfig>,
+        accounts: Option<sovra_runtime::MemoryFactory>,
     ) -> Self {
         let script: Arc<Mutex<VecDeque<Says>>> = Arc::default();
         let scripted = Arc::clone(&script);
@@ -230,7 +240,7 @@ impl Chat {
             model: "wf-model".into(),
             wait: WAIT,
         };
-        Self::start_at(ai, script, remote_control, workflows, terminal).await
+        Self::start_at(ai, script, remote_control, workflows, terminal, accounts).await
     }
 
     /// A chat with a real AI on this computer, which answers at `url`.
@@ -263,7 +273,7 @@ impl Chat {
             model: model.into(),
             wait,
         };
-        Self::start_at(ai, Arc::default(), None, workflows, None).await
+        Self::start_at(ai, Arc::default(), None, workflows, None, None).await
     }
 
     async fn start_at(
@@ -272,6 +282,7 @@ impl Chat {
         remote_control: Option<sovra_runtime::RemoteConfig>,
         workflows: sovra_runtime::WorkflowServices,
         terminal: Option<sovra_runtime::TerminalConfig>,
+        accounts: Option<sovra_runtime::MemoryFactory>,
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let Ai {
@@ -309,6 +320,7 @@ impl Chat {
                 workflows: Some(workflows),
                 remote_control,
                 terminal,
+                memory: accounts,
                 ..sovra_runtime::RuntimeServices::default()
             },
         )

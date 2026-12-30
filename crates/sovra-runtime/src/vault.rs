@@ -145,6 +145,7 @@ impl WorkspaceAccessGate {
             .auth_signed_out
             .store(signed_out, Ordering::SeqCst);
         self.refresh();
+        self.workflows.set_signed_out(signed_out);
     }
 
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {
@@ -199,6 +200,16 @@ impl RuntimeFileTargets {
         if let Some(path) = mcp_catalogue {
             add_file(path.to_path_buf(), DOMAIN_MCP);
         }
+        // What each connected app offers is kept beside the list of them.
+        for folder in [
+            Some(data_dir.join("connected-services").as_path()),
+            mcp_catalogue.and_then(Path::parent),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            add_file(folder.join(crate::mcp::OFFERED_FILE), DOMAIN_MCP);
+        }
         add_file(data_dir.join("storage").join("places.json"), DOMAIN_STORAGE);
         if let Some(dir) = storage_dir {
             add_file(dir.join("places.json"), DOMAIN_STORAGE);
@@ -240,6 +251,44 @@ impl RuntimeFileTargets {
             migrate_code_dir(code_dir, cipher, encrypt)?;
         }
         Ok(())
+    }
+}
+
+/// Encrypts what a Sovra that stopped while it was turning encryption on or
+/// off left unencrypted. Gives back the manifest as it is then.
+///
+/// Encryption is on for as long as there is a manifest, whichever way it was
+/// going. So a stop while it was being turned off is made good in the same
+/// direction, as opening the memory does: the person turns it off again. What
+/// cannot be finished now is tried again at the next unlocking.
+async fn finish_migration(
+    config: &VaultConfig,
+    targets: &RuntimeFileTargets,
+    manifest: VaultManifest,
+) -> VaultManifest {
+    match manifest.state {
+        VaultMigrationState::Active => return manifest,
+        VaultMigrationState::MigratingToEncrypted | VaultMigrationState::MigratingToPlaintext => {}
+    }
+    let targets = targets.clone();
+    let cipher = config.cipher.clone();
+    let adapters = Arc::clone(&config.migrate_adapters);
+    let manager = config.manager.clone();
+    let finished = tokio::task::spawn_blocking(move || -> Result<VaultManifest, String> {
+        targets.migrate_all(&cipher, true)?;
+        adapters(true)?;
+        manager
+            .set_migration_state(VaultMigrationState::Active)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .unwrap_or_else(|_| Err("File encryption worker stopped unexpectedly.".to_owned()));
+    match finished {
+        Ok(updated) => updated,
+        Err(error) => {
+            tracing::warn!(%error, "could not finish encrypting local files; trying again at the next unlocking");
+            manifest
+        }
     }
 }
 
@@ -394,31 +443,13 @@ impl VaultRuntime {
                     None
                 };
 
-                if let Some((mut unlocked_manifest, cipher)) = keychain_unlocked {
+                if let Some((unlocked_manifest, cipher)) = keychain_unlocked {
                     config.cipher.unlock(cipher);
                     match open_checked(&config.open_encrypted_memory).await {
                         Ok(store) => {
                             let switchable = Arc::new(SwitchableMemoryStore::new(store));
-                            if unlocked_manifest.state == VaultMigrationState::MigratingToEncrypted
-                            {
-                                let resume_targets = targets.clone();
-                                let resume_cipher = config.cipher.clone();
-                                let resume_adapters = Arc::clone(&config.migrate_adapters);
-                                let resume_manager = config.manager.clone();
-                                if let Ok(Ok(updated)) = tokio::task::spawn_blocking(
-                                    move || -> Result<VaultManifest, String> {
-                                        resume_targets.migrate_all(&resume_cipher, true)?;
-                                        resume_adapters(true)?;
-                                        resume_manager
-                                            .set_migration_state(VaultMigrationState::Active)
-                                            .map_err(|e| e.to_string())
-                                    },
-                                )
-                                .await
-                                {
-                                    unlocked_manifest = updated;
-                                }
-                            }
+                            let unlocked_manifest =
+                                finish_migration(&config, &targets, unlocked_manifest).await;
                             gate.set_vault_locked(false);
                             let status =
                                 config.manager.status_from(Some(&unlocked_manifest), false);
@@ -1060,7 +1091,7 @@ impl Actor {
 
     async fn finish_unlock(
         &mut self,
-        mut manifest: VaultManifest,
+        manifest: VaultManifest,
         cipher: Arc<dyn sovra_core::vault::VaultCipher>,
         switchable: Arc<SwitchableMemoryStore>,
     ) {
@@ -1080,25 +1111,7 @@ impl Actor {
         };
         switchable.mount(store).await;
 
-        if manifest.state == VaultMigrationState::MigratingToEncrypted {
-            let targets = self.targets.clone();
-            let cipher_handle = config.cipher.clone();
-            let adapters = Arc::clone(&config.migrate_adapters);
-            let manager = config.manager.clone();
-            if let Ok(Ok(updated)) =
-                tokio::task::spawn_blocking(move || -> Result<VaultManifest, String> {
-                    targets.migrate_all(&cipher_handle, true)?;
-                    adapters(true)?;
-                    manager
-                        .set_migration_state(VaultMigrationState::Active)
-                        .map_err(|e| e.to_string())
-                })
-                .await
-            {
-                manifest = updated;
-            }
-        }
-
+        let manifest = finish_migration(config, &self.targets, manifest).await;
         self.manifest = Some(manifest);
         self.locked = false;
         self.startup_error = None;

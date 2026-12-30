@@ -175,6 +175,7 @@ mod tests {
             ArtifactRuntime::new(None, events.clone(), folder.path().into(), None),
             None,
             LiveActions::fixed(builtin_actions()),
+            crate::workflow_door::WorkflowDoor::open(),
             DeskTells {
                 events,
                 turned_off: async_channel::unbounded().0,

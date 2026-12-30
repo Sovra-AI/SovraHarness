@@ -290,13 +290,15 @@ fn main() -> anyhow::Result<ExitCode> {
     // the same on every start. Everything Sovra keeps is under the data
     // folder, the database included, and no workflow may be pointed there, nor
     // at the folders of the home folder that hold passwords and sign-ins.
-    let workflow_files: Arc<dyn sovra_core::workflow_files::WorkflowFiles> =
-        Arc::new(sovra_files::LocalWorkflowFiles::new(
+    let workflow_files = Arc::new(
+        sovra_files::LocalWorkflowFiles::new(
             data_dir.as_path().join("workflow-records"),
             data_of_every_profile(&dirs, &data_dir),
             directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf()),
             started_at(),
-        ));
+        )
+        .with_vault(vault_cipher.clone()),
+    );
     let model_repository = sovra_providers::ModelRepository::new(
         data_dir.as_path().join("models"),
         credential_store(&data_dir),
@@ -322,6 +324,7 @@ fn main() -> anyhow::Result<ExitCode> {
         let migrate_snapshots = Arc::clone(&project_files);
         let migrate_plugins = Arc::clone(&plugin_store);
         let migrate_groups = Arc::clone(&groups.migrate);
+        let migrate_workflow_files = Arc::clone(&workflow_files);
         let migrate_adapters: sovra_runtime::VaultMigrateAdaptersOp = Arc::new(move |encrypt| {
             migrate_models
                 .migrate_connections_vault(encrypt)
@@ -333,6 +336,9 @@ fn main() -> anyhow::Result<ExitCode> {
                 .migrate_snapshots_vault(encrypt)
                 .map_err(|error| error.to_string())?;
             migrate_plugins
+                .migrate_vault(encrypt)
+                .map_err(|error| error.to_string())?;
+            migrate_workflow_files
                 .migrate_vault(encrypt)
                 .map_err(|error| error.to_string())?;
             migrate_groups(encrypt)?;
