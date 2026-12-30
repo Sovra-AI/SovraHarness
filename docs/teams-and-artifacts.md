@@ -59,11 +59,23 @@ is unsure hands the chat back. A turn stays within three rounds and eight
 replies. A helper can pass without showing protocol text. Team replies retain
 their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 
-In **Artifacts**, use folders, favorites, search, and sorting to find saved work.
-Editing keeps versions. **← All saved work** and **Cancel** ask before
+**Artifacts** is a gallery. Each tile shows a little of what is inside: the first
+lines of a letter, the first rows of a table, what is ticked on a list, or the
+steps of a workflow. A web page, picture or diagram says that it opens in your
+browser. Press a tile to open it. The small speech bubble beside its name is
+**Show in chat**.
+
+An open item has one row of buttons under its name: what it is mainly for (such
+as **Edit**, **Open in browser** or **Open workflow**), **Copy**, **Show in chat**
+and **Save to my computer**. **…** holds **Delete**. Favorites, the folder,
+projects, sharing and **OK to train on** are in the details beside the item, or
+under it in a small window.
+
+Editing keeps versions. **All artifacts** and **Cancel** ask before
 discarding unsaved edits (**Keep editing** or **Discard changes**); a failed
 save keeps the draft. Written kinds can be marked **OK to train on**.
-Deletion is soft and asks for confirmation.
+Deletion is soft and asks for confirmation. Deleting a workflow is final, so it
+first says what goes with it.
 See the website section below for browser previews and build requirements.
 
 **Artifacts → Records → Decisions** keeps a company decision as its own record, with
@@ -76,8 +88,8 @@ Open **Artifacts → Library** in the main navigation. Use **All projects** to p
 or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
 to narrow the list. Categories appear when they contain items. Search by name,
 text or project. To look inside the files of a folder, use **Ask files** in its project.
-Use **Sort & filter** for more choices. Favorites, folders and document types
-apply to saved work. Play audio inline right on the computer (streaming WAV
+Use **Sort and filter** for the order, favorites, folders and document types.
+The last three apply to saved work. Play audio inline right on the computer (streaming WAV
 playback), press **Expand** to open a full-screen viewer (**Escape** or
 **Close** returns), or choose **Show in chat** on a recording, saved artifact,
 or project document to display it as a type-aware card in chat. On a paired

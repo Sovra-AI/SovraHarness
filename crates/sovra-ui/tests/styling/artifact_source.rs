@@ -1,4 +1,5 @@
-//! A web page on an artifact card stays inside the card as source lines.
+//! A tile shows a few real lines of code inside itself. A web page says what
+//! opening it does, instead of showing its code to somebody who cannot read it.
 
 #![allow(
     clippy::unwrap_used,
@@ -7,7 +8,7 @@
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Bounds, Pixels, TestAppContext, Window, px, size};
+use gpui_kit::{AppContext as _, TestAppContext, Window, px, size};
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource};
 use sovra_core::group::{
     DetailStatus, DeviceId, GroupEvent, GroupId, GroupState, MembershipBody, OpHash, PersonId,
@@ -18,6 +19,8 @@ use sovra_core::{Event, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+const PROGRAM: &str =
+    "fn main() {\n    let council = \"Cyber Council\";\n    println!(\"{council}\");\n}";
 const PAGE: &str = "<!DOCTYPE html> <html lang=\"en\"> <head> <meta charset=\"UTF-8\"> <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"> <title>Cyber Council</title></head></html>";
 
 struct AcceptAll;
@@ -137,6 +140,7 @@ fn code_artifact_cards_show_source_inside_the_card(cx: &mut TestAppContext) {
                 .unwrap();
             events
                 .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![
+                    saved("code", "Program", ArtifactKind::Code, PROGRAM, 3),
                     saved("page", "Website", ArtifactKind::Webpage, PAGE, 2),
                     saved(
                         "note",
@@ -154,27 +158,23 @@ fn code_artifact_cards_show_source_inside_the_card(cx: &mut TestAppContext) {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
                 window.render_frame(cx);
                 let where_ = format!("{width}×{height} at {scale}% {mode:?}");
-                let note = window.find(("artifact-blurb", 1usize));
+                let note = window.find(("artifact-blurb", 2usize));
                 let note_label = note.label().unwrap_or_default();
                 assert!(
                     note_label.contains("Remember the bins"),
                     "a note should stay a sentence at {where_}: {note_label}"
                 );
-                assert!(
-                    !note_label.contains("DOCTYPE"),
-                    "a note was drawn as source at {where_}"
+                assert_eq!(
+                    window.find(("artifact-blurb", 1usize)).label(),
+                    Some("Opens in your browser"),
+                    "a web page shows its code at {where_}"
                 );
-                let page = assert_source(
+                assert_source(
                     window,
                     ("artifact-card", 0usize),
                     ("artifact-blurb", 0usize),
                     ("artifact-open", 0usize),
                     &where_,
-                );
-                assert!(
-                    page.size.height > note.bounds().size.height * 2.,
-                    "the page should be several source lines at {where_}: {page:?} vs {:?}",
-                    note.bounds()
                 );
                 assert!(
                     window.try_find("shared-artifacts").is_none(),
@@ -194,17 +194,17 @@ fn assert_source(
     blurb_id: (&'static str, usize),
     open_id: (&'static str, usize),
     where_: &str,
-) -> Bounds<Pixels> {
+) {
     let card = window.find(card_id).bounds();
     let blurb = window.find(blurb_id);
     let label = blurb.label().unwrap_or_default();
     assert!(
-        label.contains("<!DOCTYPE html>") && label.contains("Cyber Council"),
-        "source dropped the page at {where_}: {label}"
+        label.contains("fn main") && label.contains("Cyber Council"),
+        "source dropped the program at {where_}: {label}"
     );
     assert!(
-        !label.contains("initial-scale=1\"> <title"),
-        "the page is still one smashed line at {where_}: {label}"
+        label.lines().count() > 2,
+        "the program is one smashed line at {where_}: {label}"
     );
     let bounds = blurb.bounds();
     assert!(
@@ -216,8 +216,7 @@ fn assert_source(
     );
     let open = window.find(open_id).bounds();
     assert!(
-        bounds.bottom() <= open.top() + px(1.),
-        "source covers Open at {where_}: source {bounds:?} open {open:?}"
+        bounds.top() >= open.top() - px(1.) && bounds.bottom() <= open.bottom() + px(1.),
+        "pressing the source does not open it at {where_}: source {bounds:?} open {open:?}"
     );
-    bounds
 }

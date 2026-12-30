@@ -12,6 +12,7 @@
 //! which shared one is decided by `sovra_core::group::sharing_state`.
 
 mod projects;
+pub(crate) mod tile;
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
@@ -30,7 +31,7 @@ use gpui_kit::{
 use sovra_core::artifacts::library::Section;
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactFilter, ArtifactKind,
-    ArtifactSort, ArtifactSource, KINDS, source_card_lines,
+    ArtifactSort, ArtifactSource, Glance, GlanceLine, KINDS, glance,
 };
 use sovra_core::group::{
     DetailStatus, GroupCommand, OpHash, SharedArtifact, SharingState, check_artifact, lineage_ids,
@@ -40,6 +41,7 @@ use sovra_core::workflows::{Definition, Sentence, WorkflowId, sentences};
 use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
+use crate::design::library::{LIBRARY, MOST_TILES, Tint};
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::workflow_panel::WorkflowApps;
@@ -61,15 +63,14 @@ pub(crate) fn kind_icon(kind: ArtifactKind) -> IconName {
     }
 }
 
-/// A library filter chip. Compact height, and one shared wrapping row, so the
-/// controls do not stack into full-width bars above the saved work.
+/// A small press in a panel of the library.
 fn library_control(
     id: impl Into<gpui_kit::ElementId>,
     label: impl Into<gpui_kit::SharedString>,
     cx: &gpui_kit::App,
 ) -> gpui_kit::component::button::Button {
     let height = design::tokens(cx).layout.compact_control_height;
-    design::button(id, label, cx).small().min_h(height)
+    design::calm_button(id, label, cx).small().min_h(height)
 }
 
 /// Bounds a reading label using the same limit as [`sovra_core::development::LabelBudget`].
@@ -83,15 +84,6 @@ fn bounded_reading(content: &str) -> String {
         }
         None => content.to_owned(),
     }
-}
-
-/// What a card shows under its caption. Source stays text; nothing is run.
-enum CardBlurb {
-    Sentence(String),
-    Source {
-        lines: Vec<String>,
-        language: String,
-    },
 }
 
 /// What a workflow's sentences are written with: the apps it can use, and the person's
@@ -130,60 +122,21 @@ fn workflow_sentences(
     ))
 }
 
-fn snippet(content: &str) -> String {
-    const LIMIT: usize = 160;
-    let mut out = String::new();
-    let mut taken = 0;
-    'words: for word in content.split_whitespace() {
-        if !out.is_empty() {
-            if taken == LIMIT {
-                break;
-            }
-            out.push(' ');
-            taken += 1;
-        }
-        for c in word.chars() {
-            if taken == LIMIT {
-                break 'words;
-            }
-            out.push(c);
-            taken += 1;
-        }
-    }
-    if content.chars().count() > taken && !out.is_empty() {
-        out.push('…');
-    }
-    out
-}
-
-/// `sentence` is only asked for when the card shows words, not source.
-fn card_blurb(
-    kind: ArtifactKind,
-    language: &str,
-    content: &str,
-    read_as: &ReadAs,
-    sentence: impl FnOnce() -> String,
-) -> CardBlurb {
-    if let Some(steps) = workflow_sentences(kind, content, read_as) {
-        let steps: Vec<String> = steps.into_iter().map(|step| step.text).collect();
-        return CardBlurb::Sentence(snippet(&steps.join(" ")));
-    }
-    if kind.previews_as_source() {
-        let lines = source_card_lines(content);
-        if !lines.is_empty() {
-            return CardBlurb::Source {
-                lines,
-                language: language.to_owned(),
-            };
-        }
-    }
-    CardBlurb::Sentence(sentence())
-}
-
-fn blurb_name(blurb: &CardBlurb) -> String {
-    match blurb {
-        CardBlurb::Sentence(sentence) => sentence.clone(),
-        CardBlurb::Source { lines, .. } => lines.join("\n"),
+/// What the picture of a saved piece shows. A workflow is its steps, as sentences.
+fn glance_of(artifact: &Artifact, read_as: &ReadAs) -> Glance {
+    const STEPS: usize = 5;
+    match workflow_sentences(artifact.kind, &artifact.content, read_as) {
+        Some(steps) if !steps.is_empty() => Glance::Words(
+            steps
+                .into_iter()
+                .take(STEPS)
+                .map(|step| GlanceLine {
+                    heading: false,
+                    text: step.text,
+                })
+                .collect(),
+        ),
+        _ => glance(artifact.kind, &artifact.title, &artifact.content),
     }
 }
 
@@ -257,16 +210,8 @@ fn reading_text(id: impl Into<gpui_kit::ElementId>, markdown: String) -> gpui_ki
         .w_full()
 }
 
-/// Source for an open piece, one line per row, coloured when the language is known.
-///
-/// A nested text view in this page never asks its code block to highlight, so
-/// the colours would not reach the screen. These runs are the highlight.
-pub(crate) fn coloured_source(
-    language: &str,
-    content: &str,
-    cx: &gpui_kit::App,
-) -> gpui_kit::AnyElement {
-    let t = design::tokens(cx);
+/// Code line by line, coloured when the language is known.
+fn source_rows(language: &str, content: &str, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
     let mono = cx.theme().mono_font_family.clone();
     let mono_size = cx.theme().mono_font_size;
     let ink = cx.theme().foreground;
@@ -278,42 +223,56 @@ pub(crate) fn coloured_source(
         cx.theme().highlight_theme.as_ref(),
     );
     let colored = styles.iter().any(|(_, style)| style.color.is_some());
-    let lines: Vec<&str> = content.split('\n').collect();
     let mut offset = 0usize;
-    let mut rows = Vec::with_capacity(lines.len());
-    for (index, line) in lines.iter().enumerate() {
-        let row = if colored {
-            source_line_row(line, offset, &styles, &mono, mono_size, ink)
-        } else {
-            div()
-                .w_full()
-                .min_w_0()
-                .overflow_hidden()
-                .font_family(mono.clone())
-                .text_size(mono_size)
-                .text_color(ink)
-                .whitespace_nowrap()
-                .child((*line).to_owned())
-        };
-        rows.push(row.min_h(t.space.medium));
-        offset += line.len();
-        if index + 1 != lines.len() {
-            offset += 1;
-        }
-    }
+    content
+        .split('\n')
+        .map(|line| {
+            let row = if colored {
+                source_line_row(line, offset, &styles, &mono, mono_size, ink)
+            } else {
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .font_family(mono.clone())
+                    .text_size(mono_size)
+                    .text_color(ink)
+                    .whitespace_nowrap()
+                    .child(line.to_owned())
+            };
+            offset += line.len() + 1;
+            row
+        })
+        .collect()
+}
+
+/// Source for an open piece, one line per row, coloured when the language is known.
+///
+/// A nested text view in this page never asks its code block to highlight, so
+/// the colours would not reach the screen. These runs are the highlight.
+pub(crate) fn coloured_source(
+    language: &str,
+    content: &str,
+    cx: &gpui_kit::App,
+) -> gpui_kit::AnyElement {
+    let t = design::tokens(cx);
     v_flex()
         .w_full()
         .min_w_0()
         .max_w_full()
         .overflow_hidden()
-        .p(t.space.small)
-        .rounded(t.chat.code_radius)
+        .p(t.space.medium)
+        .rounded(t.radius.panel)
         .bg(t.code_background)
-        .children(rows)
+        .children(
+            source_rows(language, content, cx)
+                .into_iter()
+                .map(|row| row.min_h(t.space.medium)),
+        )
         .into_any_element()
 }
 
-/// The open piece in its box, named with its own text.
+/// The open piece, named with its own text. Writing stands on the page itself.
 fn open_piece(
     id: &'static str,
     text_id: impl Into<gpui_kit::ElementId>,
@@ -323,7 +282,6 @@ fn open_piece(
     read_as: &ReadAs,
     cx: &gpui_kit::App,
 ) -> gpui_kit::AnyElement {
-    let t = design::tokens(cx);
     let steps = workflow_sentences(kind, content, read_as);
     let role = if steps.is_some() {
         gpui_kit::Role::List
@@ -350,8 +308,6 @@ fn open_piece(
         .aria_label(name)
         .w_full()
         .min_w_0()
-        .p(t.space.medium)
-        .sovra_surface(Surface::Subtle, cx)
         .sovra_text(TextRole::Reading, cx)
         .child(body)
         .into_any_element()
@@ -411,76 +367,6 @@ fn open_piece_body(
     }
 }
 
-fn render_card_blurb(
-    id: impl Into<gpui_kit::ElementId>,
-    blurb: &CardBlurb,
-    cx: &Context<ArtifactsView>,
-) -> gpui_kit::AnyElement {
-    let t = design::tokens(cx);
-    let name = blurb_name(blurb);
-    match blurb {
-        CardBlurb::Sentence(sentence) => div()
-            .id(id)
-            .test_support()
-            .aria_label(name)
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .sovra_text(TextRole::Body, cx)
-            .text_color(t.text_secondary)
-            .line_clamp(2)
-            .child(sentence.clone())
-            .into_any_element(),
-        CardBlurb::Source { lines, language } => {
-            let mono = cx.theme().mono_font_family.clone();
-            let mono_size = cx.theme().mono_font_size;
-            let ink = cx.theme().foreground;
-            let source = lines.join("\n");
-            let styles = crate::artifact_highlight::highlight_code(
-                language,
-                &source,
-                cx.theme().highlight_theme.as_ref(),
-            );
-            let colored = styles.iter().any(|(_, style)| style.color.is_some());
-            let mut offset = 0usize;
-            let mut rows = Vec::new();
-            for (index, line) in lines.iter().enumerate() {
-                let row = if colored {
-                    source_line_row(line, offset, &styles, &mono, mono_size, ink)
-                } else {
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .truncate()
-                        .font_family(mono.clone())
-                        .text_size(mono_size)
-                        .text_color(ink)
-                        .child(line.clone())
-                };
-                rows.push(row);
-                offset += line.len();
-                if index + 1 != lines.len() {
-                    offset += 1;
-                }
-            }
-            v_flex()
-                .id(id)
-                .test_support()
-                .aria_label(name)
-                .w_full()
-                .min_w_0()
-                .max_w_full()
-                .overflow_hidden()
-                .p(t.space.small)
-                .rounded(t.chat.code_radius)
-                .bg(t.code_background)
-                .children(rows)
-                .into_any_element()
-        }
-    }
-}
-
 /// What the page needs from this computer's group, copied small each render.
 struct GroupGlance {
     name: String,
@@ -519,6 +405,15 @@ struct PendingShare {
     space: sovra_core::group::Space,
     before: std::collections::BTreeSet<OpHash>,
     notice: String,
+}
+
+/// The menu behind **…** on the open piece.
+struct MoreMenu {
+    open: bool,
+    /// The button it opens at, and the page it keeps to.
+    at: design::Spot,
+    page: design::Spot,
+    focus: gpui_kit::FocusHandle,
 }
 
 pub(crate) struct ArtifactsView {
@@ -560,6 +455,10 @@ pub(crate) struct ArtifactsView {
     answer_wait: Option<Task<()>>,
     /// Which wait is the current one; an older timer that fires does nothing.
     answer_wait_round: u64,
+    /// How wide the page is, and how many tiles stand side by side in it.
+    room: design::WidthClass,
+    columns: usize,
+    more: MoreMenu,
     _search_events: Subscription,
 }
 
@@ -610,6 +509,14 @@ impl ArtifactsView {
             pending_withdraw: None,
             answer_wait: None,
             answer_wait_round: 0,
+            room: design::WidthClass::Compact,
+            columns: 2,
+            more: MoreMenu {
+                open: false,
+                at: design::Spot::default(),
+                page: design::Spot::default(),
+                focus: cx.focus_handle(),
+            },
             _search_events: search_events,
         }
     }
@@ -627,6 +534,7 @@ impl ArtifactsView {
         self.open = Some(id.to_owned());
         self.open_shared = None;
         self.editing = false;
+        self.close_more();
         self.confirm_delete = false;
         self.share_error = None;
         self.share_notice = None;
@@ -638,6 +546,7 @@ impl ArtifactsView {
         if self.confirm_edit_exit(EditExit::Shared(id), cx) {
             return;
         }
+        self.close_more();
         self.open = None;
         self.open_shared = Some(id);
         // A copy still being saved belongs to the piece that was open.
@@ -650,6 +559,15 @@ impl ArtifactsView {
         cx.notify();
     }
 
+    /// Closing the menu takes back a first press on **Delete** in it. A workflow
+    /// asks on the page instead, so its question stays.
+    fn close_more(&mut self) {
+        if self.more.open {
+            self.more.open = false;
+            self.confirm_delete = false;
+        }
+    }
+
     /// Opening or leaving a piece starts at the top, so the name is not left
     /// under a scroll position from the library.
     fn scroll_to_start(&self) {
@@ -660,6 +578,7 @@ impl ArtifactsView {
         if self.confirm_edit_exit(EditExit::Library, cx) {
             return;
         }
+        self.close_more();
         self.open = None;
         self.open_shared = None;
         self.editing = false;
@@ -1189,7 +1108,7 @@ impl ArtifactsView {
 }
 
 impl Render for ArtifactsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = design::tokens(cx);
         let (open, notice) = self
             .with_library(cx, |library| {
@@ -1209,6 +1128,9 @@ impl Render for ArtifactsView {
             .open_shared
             .and_then(|id| self.shared(&id, cx))
             .map(|(artifact, may_withdraw)| (Rc::new(artifact), may_withdraw));
+        let menu = open
+            .as_ref()
+            .and_then(|artifact| self.more_menu(artifact, window, cx));
         let body = match (open, shared) {
             (Some(artifact), _) => self.detail(&artifact, cx).into_any_element(),
             (None, Some((artifact, may_withdraw))) => self
@@ -1219,7 +1141,7 @@ impl Render for ArtifactsView {
                 self.list(data, cx).into_any_element()
             }
         };
-        v_flex()
+        let page = v_flex()
             .id("sovra-artifacts-view")
             .test_support()
             .role(gpui_kit::Role::ScrollView)
@@ -1246,8 +1168,18 @@ impl Render for ArtifactsView {
                             .text_color(t.text_secondary)
                             .child(notice)
                     }))
-                    .child(body),
-            )
+                    .child(body)
+                    .relative()
+                    .child(design::width_probe(cx, |view: &mut Self| &mut view.room)),
+            );
+        div()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(self.more.page.probe())
+            .child(page)
+            .children(menu)
     }
 }
 
@@ -1303,7 +1235,6 @@ impl ArtifactsView {
         );
         let matching = results.items.len();
         let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
-        let now = now();
         let (collections, kind_counts) = if let Some(scope_id) = self.projects.scope.as_deref() {
             let scoped = projects.book.get(scope_id);
             let mut cols = std::collections::BTreeMap::new();
@@ -1335,7 +1266,7 @@ impl ArtifactsView {
                 .enumerate()
                 .skip(page * PAGE_SIZE)
                 .take(PAGE_SIZE)
-                .map(|(index, entry)| projects::card(entry, index, now, &read_as, cx))
+                .map(|(index, entry)| projects::card(entry, index, &read_as, self.columns == 1, cx))
                 .collect(),
             matching,
             page,
@@ -1366,88 +1297,23 @@ impl ArtifactsView {
             total,
         } = data;
         let page_count = matching.div_ceil(PAGE_SIZE).max(1);
-        let mut filters = h_flex()
-            .id("artifact-folders")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .flex_wrap()
-            .items_center()
-            .gap(t.space.compact)
-            .child(
-                library_control("artifact-folder-all", "All folders", cx)
-                    .selected(self.filter.collection.is_none())
-                    .toggled(self.filter.collection.is_none())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.filter.collection = None;
-                        view.page = 0;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                library_control("artifact-favorites", "Favorites", cx)
-                    .selected(self.filter.favorites_only)
-                    .toggled(self.filter.favorites_only)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        let enabling = !view.filter.favorites_only;
-                        if enabling {
-                            view.projects.section = with_projects.then_some(Section::Saved);
-                        }
-                        view.filter.favorites_only = enabling;
-                        view.page = 0;
-                        cx.notify();
-                    })),
-            );
-        for (index, (folder, count)) in collections.into_iter().enumerate() {
-            let label = if folder.is_empty() {
-                "Unfiled"
-            } else {
-                &folder
-            };
-            let picked = self.filter.collection.as_ref() == Some(&folder);
-            filters = filters.child(
-                library_control(("artifact-folder", index), format!("{label} ({count})"), cx)
-                    .selected(picked)
-                    .toggled(picked)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.projects.section = with_projects.then_some(Section::Saved);
-                        view.filter.collection = Some(folder.clone());
-                        view.page = 0;
-                        cx.notify();
-                    })),
-            );
-        }
-        for (index, (sort, label)) in [
-            (ArtifactSort::Recent, "Recently updated"),
-            (ArtifactSort::Name, "Name A–Z"),
-            (ArtifactSort::Oldest, "Oldest first"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let picked = self.filter.sort == sort;
-            filters = filters.child(
-                library_control(("artifact-sort", index), label, cx)
-                    .selected(picked)
-                    .toggled(picked)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.filter.sort = sort;
-                        view.page = 0;
-                        cx.notify();
-                    })),
-            );
-        }
+        let panel = self
+            .projects
+            .filters
+            .then(|| self.filter_panel(collections, kind_counts, with_projects, total, cx));
         let paging = h_flex()
             .w_full()
             .min_w_0()
             .flex_wrap()
             .items_center()
+            .justify_center()
             .gap(t.space.small)
             .child(
-                design::button("artifact-page-previous", "Previous", cx)
+                design::calm_button("artifact-page-previous", "Previous", cx)
                     .disabled(page == 0)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.page = page.saturating_sub(1);
+                        view.scroll_to_start();
                         cx.notify();
                     })),
             )
@@ -1455,6 +1321,8 @@ impl ArtifactsView {
                 div()
                     .min_w_0()
                     .whitespace_normal()
+                    .sovra_text(TextRole::Detail, cx)
+                    .text_color(t.text_secondary)
                     .child(design::paragraph(format!(
                         "Page {} of {page_count} · {} results",
                         page + 1,
@@ -1462,51 +1330,14 @@ impl ArtifactsView {
                     ))),
             )
             .child(
-                design::button("artifact-page-next", "Next", cx)
+                design::calm_button("artifact-page-next", "Next", cx)
                     .disabled(page + 1 >= page_count)
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.page = page + 1;
+                        view.scroll_to_start();
                         cx.notify();
                     })),
             );
-        let kinds_label = if with_projects {
-            "All types".to_owned()
-        } else {
-            format!("All ({total})")
-        };
-        filters = filters.child(
-            library_control("artifact-kind-all", kinds_label, cx)
-                .selected(self.filter.kind.is_none())
-                .toggled(self.filter.kind.is_none())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.filter.kind = None;
-                    view.page = 0;
-                    cx.notify();
-                })),
-        );
-        for (kind, count) in kind_counts {
-            let index = KINDS
-                .iter()
-                .position(|info| info.kind == kind)
-                .unwrap_or_default();
-            let picked = self.filter.kind == Some(kind);
-            filters = filters.child(
-                library_control(
-                    ("artifact-kind", index),
-                    format!("{} ({count})", kind.info().plural),
-                    cx,
-                )
-                .icon(Icon::new(kind_icon(kind)))
-                .selected(picked)
-                .toggled(picked)
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.projects.section = with_projects.then_some(Section::Saved);
-                    view.filter.kind = Some(kind);
-                    view.page = 0;
-                    cx.notify();
-                })),
-            );
-        }
         // Exclusive Group Inbox: items shared in a group live inside Groups -> Shared
         // until explicitly saved here. Only show a subtle hint when in a group.
         let group_hint = self.group_summary(cx).map(|glance| {
@@ -1574,16 +1405,44 @@ impl ArtifactsView {
                 )
                 .into_any_element()
         } else {
-            h_flex()
-                .id("artifact-grid")
-                .test_support()
+            div()
+                .relative()
                 .w_full()
-                .flex_wrap()
-                .gap(t.space.medium)
-                .items_start()
-                .children(shown)
+                .min_w_0()
+                .child(
+                    div()
+                        .id("artifact-grid")
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .grid()
+                        .grid_cols(u16::try_from(self.columns).unwrap_or(1))
+                        .gap(t.space.large)
+                        .children(shown),
+                )
+                .child(design::columns_probe(
+                    cx,
+                    design::ColumnFit {
+                        min: LIBRARY.tile,
+                        gap: t.space.large,
+                        inset: gpui_kit::Rems::ZERO,
+                        most: MOST_TILES,
+                    },
+                    |view: &mut Self| &mut view.columns,
+                ))
                 .into_any_element()
         };
+        let search = (total > 0).then(|| {
+            div()
+                .min_w_0()
+                .prefer_width(LIBRARY.tile)
+                .max_w(t.layout.detail_width)
+                .child(
+                    Input::new(&self.search)
+                        .id("artifact-search")
+                        .aria_label("Search by name, text or project"),
+                )
+        });
         let tools = (total > 0).then(|| {
             v_flex()
                 .id("artifact-library-tools")
@@ -1591,36 +1450,34 @@ impl ArtifactsView {
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .max_w(t.layout.reading_width)
-                        .child(Input::new(&self.search).id("artifact-search").aria_label(
-                            if with_projects {
-                                "Search by name, text or project"
-                            } else {
-                                "Search your saved work"
-                            },
-                        )),
-                )
-                .when(with_projects, |tools| {
-                    tools.child(self.library_navigation(&project_names, &sections, cx))
-                })
-                .when(!with_projects || self.projects.filters, |tools| {
-                    tools.child(filters)
-                })
+                .child(self.library_navigation(&project_names, &sections, with_projects, total, cx))
+                .children(panel)
         });
         v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .child(library_header(cx))
+            .gap(t.space.medium)
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .sovra_text(TextRole::PageTitle, cx)
+                            .child(design::paragraph("Artifacts").id("page-title")),
+                    )
+                    .children(search),
+            )
             .children(tools)
             .children(recording_problem.map(|message| Self::recording_error(message, cx)))
             .children(group_hint)
-            .children((page_count > 1).then_some(paging))
             .child(content)
+            .children((page_count > 1).then_some(paging))
     }
 
     fn detail(&self, artifact: &Rc<Artifact>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1633,12 +1490,11 @@ impl ArtifactsView {
         };
         let when = format_relative_time(artifact.updated_at, now());
         // Pointer copies: every button below shares the one piece.
-        let copied = artifact.clone();
         let opened = artifact.clone();
-        let exported = artifact.clone();
         let edited = artifact.clone();
-        let present = artifact.clone();
         let id = artifact.id.clone();
+        let short = self.room == design::WidthClass::Compact;
+        let wide = self.room.fits_detail_pane();
         let group = self.group_summary(cx).filter(|glance| glance.can_share);
         let sharing = group.as_ref().and_then(|_| self.sharing(artifact, cx));
         let mut actions = h_flex()
@@ -1646,30 +1502,20 @@ impl ArtifactsView {
             .w_full()
             .min_w_0()
             .flex_wrap()
-            .gap(t.space.small)
-            .child(
-                design::button("artifact-copy", "Copy", cx)
-                    .icon(Icon::new(IconName::Copy))
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(copied.content.clone()));
-                    }),
-            )
-            .child(
-                design::button("artifact-save-copy", "Save to my computer", cx)
-                    .icon(Icon::new(IconName::Download))
-                    .on_click(cx.listener(move |view, _, _, cx| view.save_copy(&exported, cx))),
-            )
-            .child(
-                design::button("artifact-show-in-chat", "Show in chat", cx)
-                    .icon(Icon::new(IconName::MessageSquare))
-                    .accessibility_label(format!("Show {} in chat", present.title))
+            .gap(t.space.small);
+        if artifact.kind == ArtifactKind::Workflow {
+            // It is tried, changed and turned on in its own place, not here.
+            let workflow = WorkflowId::from(artifact.id.as_str());
+            actions = actions.child(
+                design::primary_button("artifact-open-workflow", "Open workflow", cx)
+                    .icon(Icon::new(kind_icon(ArtifactKind::Workflow)))
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        let item = crate::widgets::media_card::item_from_artifact(&present);
                         if let Some(shell) = view.shell.upgrade() {
-                            shell.update(cx, |shell, cx| shell.present_media_in_chat(item, cx));
+                            shell.update(cx, |shell, cx| shell.open_workflow(workflow.clone(), cx));
                         }
                     })),
             );
+        }
         if info.opens_in_browser && artifact.kind != ArtifactKind::Project {
             actions = actions.child(
                 design::primary_button("artifact-open-browser", "Open in browser", cx)
@@ -1727,7 +1573,7 @@ impl ArtifactsView {
         if artifact.kind == ArtifactKind::Webpage {
             let deploy_id = artifact.id.clone();
             actions = actions.child(
-                design::button("artifact-deploy", "Run website", cx).on_click(cx.listener(
+                design::calm_button("artifact-deploy", "Run website", cx).on_click(cx.listener(
                     move |_, _, _, cx| {
                         Self::send(
                             ArtifactCommand::Deploy {
@@ -1745,11 +1591,11 @@ impl ArtifactsView {
             let stop_id = artifact.id.clone();
             actions = actions
                 .child(
-                    design::button("artifact-website-open", "View website", cx)
+                    design::calm_button("artifact-website-open", "View website", cx)
                         .on_click(move |_, _, cx| cx.open_url(&url)),
                 )
                 .child(
-                    design::button("artifact-website-stop", "Stop website", cx).on_click(
+                    design::calm_button("artifact-website-stop", "Stop website", cx).on_click(
                         cx.listener(move |_, _, _, cx| {
                             Self::send(
                                 ArtifactCommand::StopDeployment {
@@ -1762,6 +1608,7 @@ impl ArtifactsView {
                 );
         }
         let mut share_status = None;
+        let mut share_buttons = None;
         if let (Some(group), Some(sharing)) = (group, sharing) {
             let label = match &sharing {
                 SharingState::NotShared => Some(format!("Share with {}", group.name)),
@@ -1786,167 +1633,119 @@ impl ArtifactsView {
                     new_version_of: version_of,
                 };
                 let name = group.name;
-                actions = actions
-                    .child(
-                        design::button("artifact-share-group", label, cx)
-                            .disabled(
-                                self.pending_share.is_some() || self.pending_withdraw.is_some(),
-                            )
-                            .icon(Icon::new(IconName::Users))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.share_with_group(&shared, version_of, None, &name, cx);
-                            })),
-                    )
-                    .child(
-                        design::button("artifact-share-sheet", "Share…", cx)
-                            .ghost()
-                            .accessibility_label("Choose group, circle, or person to share with")
-                            .disabled(
-                                self.pending_share.is_some() || self.pending_withdraw.is_some(),
-                            )
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                if let Some(shell) = view.shell.upgrade() {
-                                    let item = sheet_item.clone();
-                                    shell.update(cx, |shell, cx| {
-                                        shell.open_share_sheet(item, window, cx);
-                                    });
-                                }
-                            })),
-                    );
+                share_buttons = Some(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .child(
+                            design::calm_button("artifact-share-group", label, cx)
+                                .disabled(
+                                    self.pending_share.is_some() || self.pending_withdraw.is_some(),
+                                )
+                                .icon(Icon::new(IconName::Users))
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.share_with_group(&shared, version_of, None, &name, cx);
+                                })),
+                        )
+                        .child(
+                            design::button("artifact-share-sheet", "Share…", cx)
+                                .ghost()
+                                .accessibility_label(
+                                    "Choose group, circle, or person to share with",
+                                )
+                                .disabled(
+                                    self.pending_share.is_some() || self.pending_withdraw.is_some(),
+                                )
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    if let Some(shell) = view.shell.upgrade() {
+                                        let item = sheet_item.clone();
+                                        shell.update(cx, |shell, cx| {
+                                            shell.open_share_sheet(item, window, cx);
+                                        });
+                                    }
+                                })),
+                        ),
+                );
             }
         }
+        actions = Self::common_actions(actions, artifact, short, cx);
         // A screen is changed by saying what to change, beside the screen itself.
         // A workflow is changed on its own page, where every change is checked.
-        if !self.editing && !matches!(artifact.kind, ArtifactKind::Screen | ArtifactKind::Workflow)
-        {
-            actions = actions.child(
-                design::button("artifact-edit", "Edit", cx)
-                    .icon(Icon::new(IconName::Pencil))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.start_edit(&edited, window, cx);
-                    })),
-            );
+        if !matches!(artifact.kind, ArtifactKind::Screen | ArtifactKind::Workflow) {
+            // What the piece is mainly for stands out; for writing, that is this.
+            let edit = if info.opens_in_browser {
+                design::calm_button("artifact-edit", "Edit", cx)
+            } else {
+                design::primary_button("artifact-edit", "Edit", cx)
+            };
+            actions = actions.child(edit.icon(Icon::new(IconName::Pencil)).on_click(
+                cx.listener(move |view, _, window, cx| view.start_edit(&edited, window, cx)),
+            ));
         }
         // A workflow is deleted for good, with everything kept of it, so its
         // yes stands apart, as on its own page. Other things only leave this list.
         let asks_apart = self.confirm_delete && artifact.kind == ArtifactKind::Workflow;
-        let deletes = cx.listener(move |view: &mut Self, _: &ClickEvent, _, cx| {
-            if view.confirm_delete {
-                Self::send(ArtifactCommand::Delete { id: id.clone() }, cx);
-                view.open = None;
-                view.confirm_delete = false;
-            } else {
-                view.confirm_delete = true;
-            }
-            cx.notify();
-        });
-        actions = if asks_apart {
-            actions.children(crate::workflow_panel::parts::keep_or_delete(
-                "artifact-delete",
-                "artifact-delete-yes",
-                None,
-                cx.listener(|view, _, _, cx| {
-                    view.confirm_delete = false;
-                    cx.notify();
-                }),
-                deletes,
-                cx,
-            ))
-        } else {
-            actions.child(
-                design::button(
-                    "artifact-delete",
-                    if self.confirm_delete {
-                        "Click again to delete"
-                    } else {
-                        "Delete"
-                    },
-                    cx,
-                )
-                .ghost()
-                .on_click(deletes),
-            )
-        };
-        let organize = artifact.clone();
-        let favorite = artifact.clone();
-        let train_id = artifact.id.clone();
-        let folder_name = if artifact.collection.is_empty() {
-            "Unfiled"
-        } else {
-            &artifact.collection
-        };
-        let organization = v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .child(design::paragraph(format!("Folder: {folder_name}"))),
-            )
-            // Only written work can teach a model; pictures, pages and data
-            // do not get the switch at all.
-            .when(artifact.kind.trainable(), |column| {
-                column.child(
-                    crate::widgets::train_mark::checkbox("artifact-train-ok", artifact.train_ok)
-                        .on_click(cx.listener(move |_, checked, _, cx| {
-                            Self::send(
-                                ArtifactCommand::SetTrainOk {
-                                    id: train_id.clone(),
-                                    enabled: *checked,
-                                },
-                                cx,
-                            );
-                        })),
-                )
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        design::button(
-                            "artifact-favorite",
-                            if artifact.pinned {
-                                "Remove from favorites"
-                            } else {
-                                "Add to favorites"
-                            },
-                            cx,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            Self::send(
-                                ArtifactCommand::Organize {
-                                    id: favorite.id.clone(),
-                                    collection: favorite.collection.clone(),
-                                    pinned: !favorite.pinned,
-                                },
-                                cx,
-                            );
-                        })),
-                    )
-                    .child(div().w_full().min_w_0().max_w_full().child(
-                        Input::new(&self.folder).aria_label("Move to folder (blank for Unfiled)"),
-                    ))
-                    .child(
-                        design::button("artifact-move-folder", "Move to folder", cx).on_click(
-                            cx.listener(move |view, _, _, cx| {
-                                Self::send(
-                                    ArtifactCommand::Organize {
-                                        id: organize.id.clone(),
-                                        collection: view.folder.read(cx).value().to_string(),
-                                        pinned: organize.pinned,
-                                    },
-                                    cx,
-                                );
-                            }),
-                        ),
+        let delete_question = asks_apart.then(|| {
+            use crate::workflow_panel::{parts, words};
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(parts::said(
+                    "artifact-delete-history",
+                    format!(
+                        "{} {}",
+                        words::what_goes(&artifact.title),
+                        words::WHAT_STAYS
                     ),
-            );
+                    gpui_kit::Role::Note,
+                    parts::Tone::Plain,
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .children(parts::keep_or_delete(
+                            "artifact-delete",
+                            "artifact-delete-yes",
+                            None,
+                            cx.listener(|view, _, _, cx| {
+                                view.confirm_delete = false;
+                                cx.notify();
+                            }),
+                            cx.listener(move |view, _, _, cx| view.delete(&id, cx)),
+                            cx,
+                        )),
+                )
+        });
+        actions = actions.child(
+            div()
+                .relative()
+                .flex_shrink_0()
+                .child(self.more.at.probe())
+                .child(
+                    design::quiet_icon_button(
+                        "artifact-more",
+                        IconName::Ellipsis,
+                        "More you can do with this",
+                        cx,
+                    )
+                    .toggled(self.more.open)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        if view.more.open {
+                            view.close_more();
+                        } else {
+                            view.confirm_delete = false;
+                            view.more.open = true;
+                            view.more.focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    })),
+                ),
+        );
         let body = if self.editing {
             let edited = artifact.clone();
             v_flex()
@@ -2069,41 +1868,17 @@ impl ArtifactsView {
                 cx,
             )
         };
-        let explanation = if artifact.versions.is_empty() {
-            info.explanation.to_owned()
-        } else {
-            format!(
-                "{} Edited {} time{} — earlier versions are kept.",
-                info.explanation,
-                artifact.versions.len(),
-                if artifact.versions.len() == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            )
-        };
-        // It is tried, changed and turned on in its own place, not here.
-        let open_workflow = (artifact.kind == ArtifactKind::Workflow).then(|| {
-            let workflow = WorkflowId::from(artifact.id.as_str());
-            h_flex().w_full().min_w_0().child(
-                design::primary_button("artifact-open-workflow", "Open workflow", cx)
-                    .icon(Icon::new(kind_icon(ArtifactKind::Workflow)))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(shell) = view.shell.upgrade() {
-                            shell.update(cx, |shell, cx| shell.open_workflow(workflow.clone(), cx));
-                        }
-                    })),
-            )
-        });
-        // Name and writing lead. Actions and folder controls stay, below the preview,
-        // so a short window shows the piece before the button cluster.
+        let side = (!self.editing)
+            .then(|| self.side_details(artifact, share_buttons, share_status, wide, cx));
+        // Name, one row of actions and the writing lead. What is known about the
+        // piece stands beside it, or under it where there is no room.
         v_flex()
             .id("artifact-detail")
             .test_support()
             .w_full()
             .min_w_0()
-            .max_w(t.chat.column_width)
+            .when(!wide, |detail| detail.max_w(t.chat.column_width))
+            .mx_auto()
             .gap(t.space.small)
             .when(self.pending_exit.is_some(), |detail| {
                 detail.child(
@@ -2157,8 +1932,7 @@ impl ArtifactsView {
             })
             .child(
                 h_flex().w_full().min_w_0().child(
-                    design::button("artifact-back", "← All saved work", cx)
-                        .ghost()
+                    back("artifact-back", cx)
                         .disabled(self.pending_save.is_some())
                         .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
                 ),
@@ -2172,7 +1946,11 @@ impl ArtifactsView {
                     .gap(t.space.small)
                     .items_start()
                     .min_w_0()
-                    .child(Icon::new(kind_icon(artifact.kind)).text_color(cx.theme().primary))
+                    .child(tile::badge(
+                        kind_icon(artifact.kind),
+                        tile::tint_of(artifact.kind),
+                        cx,
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -2194,34 +1972,9 @@ impl ArtifactsView {
                         info.label
                     ))),
             )
-            // Above the steps: a long workflow would push it out of sight.
-            .children(open_workflow)
-            .when(!self.editing, |detail| detail.child(self.project_links(artifact,cx)))
-            .child(body)
-            .when(!self.editing, |detail| {
-                detail.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(design::paragraph(explanation)),
-                )
-            })
+            // Above the piece: a long one would push them out of sight.
             .when(!self.editing, |detail| detail.child(actions))
-            .children(
-                asks_apart.then(|| {
-                    use crate::workflow_panel::words;
-                    crate::workflow_panel::parts::said(
-                        "artifact-delete-history",
-                        format!("{} {}", words::what_goes(&artifact.title), words::WHAT_STAYS),
-                        gpui_kit::Role::Note,
-                        crate::workflow_panel::parts::Tone::Plain,
-                        cx,
-                    )
-                }),
-            )
+            .children(delete_question)
             .children(
                 self.build_status(&artifact.id, cx)
                     .map(|message| {
@@ -2232,8 +1985,317 @@ impl ArtifactsView {
                             .child(design::paragraph(message))
                     }),
             )
-            .children(self.share_feedback(share_status, cx))
-            .when(!self.editing, |detail| detail.child(organization))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .map(|parts| if wide { parts.flex_row().items_start() } else { parts.flex_col() })
+                    .gap(t.space.large)
+                    .pt(t.space.small)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .map(|main| if wide { main.flex_1() } else { main.w_full() })
+                            .child(div().w_full().max_w(t.chat.column_width).mx_auto().child(body)),
+                    )
+                    .children(side),
+            )
+    }
+
+    fn delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        Self::send(ArtifactCommand::Delete { id: id.to_owned() }, cx);
+        self.close_more();
+        self.open = None;
+        self.confirm_delete = false;
+        cx.notify();
+    }
+
+    /// What every saved piece can do. Where there is little room they are signs
+    /// whose words show on hover, so that they keep to one row.
+    fn common_actions(
+        actions: gpui_kit::Stateful<gpui_kit::Div>,
+        artifact: &Rc<Artifact>,
+        short: bool,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        let copied = artifact.clone();
+        let present = artifact.clone();
+        let exported = artifact.clone();
+        let action = |id: &'static str, words: &'static str, icon: IconName| {
+            design::calm_button(id, if short { "" } else { words }, cx)
+                .icon(Icon::new(icon))
+                .accessibility_label(words)
+                .when(short, |button| button.tooltip(words))
+        };
+        actions
+            .child(
+                action("artifact-copy", "Copy", IconName::Copy).on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.content.clone()));
+                }),
+            )
+            .child(
+                action(
+                    "artifact-show-in-chat",
+                    "Show in chat",
+                    IconName::MessageSquare,
+                )
+                .accessibility_label(format!("Show {} in chat", present.title))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let item = crate::widgets::media_card::item_from_artifact(&present);
+                    if let Some(shell) = view.shell.upgrade() {
+                        shell.update(cx, |shell, cx| shell.present_media_in_chat(item, cx));
+                    }
+                })),
+            )
+            .child(
+                action(
+                    "artifact-save-copy",
+                    "Save to my computer",
+                    IconName::Download,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| view.save_copy(&exported, cx))),
+            )
+    }
+
+    /// The menu behind **…**: what is rarely wanted.
+    fn more_menu(
+        &self,
+        artifact: &Rc<Artifact>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !self.more.open || self.editing {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let b = &t.board;
+        let rem = window.rem_size();
+        let id = artifact.id.clone();
+        let asks_on_page = artifact.kind == ArtifactKind::Workflow;
+        let words = if self.confirm_delete {
+            "Click again to delete"
+        } else {
+            "Delete"
+        };
+        let at = self.more.at.clone();
+        let menu = v_flex()
+            .id("artifact-more-menu")
+            .test_support()
+            .role(gpui_kit::Role::Menu)
+            .aria_label("More you can do with this")
+            .track_focus(&self.more.focus)
+            .tab_group()
+            .occlude()
+            .w(b.menu_width)
+            .p(t.space.compact)
+            .rounded(b.menu_radius)
+            .bg(b.raise)
+            .shadow(b.popup_shadow.clone())
+            .on_key_down(
+                cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    match event.keystroke.key.as_str() {
+                        "down" => window.focus_next(cx),
+                        "up" => window.focus_prev(cx),
+                        "escape" => {
+                            view.close_more();
+                            cx.notify();
+                        }
+                        _ => return,
+                    }
+                    cx.stop_propagation();
+                }),
+            )
+            .on_mouse_down_out(
+                cx.listener(move |view, event: &gpui_kit::MouseDownEvent, _, cx| {
+                    // A press on … closes it by itself.
+                    if !at
+                        .get()
+                        .is_some_and(|button| button.contains(&event.position))
+                    {
+                        view.close_more();
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                design::button("artifact-delete", words, cx)
+                    .ghost()
+                    .w_full()
+                    .justify_start()
+                    .role(gpui_kit::Role::MenuItem)
+                    .icon(Icon::new(IconName::Trash))
+                    .text_color(b.failed)
+                    // The second half of a double click is not an answer.
+                    .on_click(crate::workflow_panel::parts::pressed_once(cx.listener(
+                        move |view, _, _, cx| {
+                            if view.confirm_delete {
+                                view.delete(&id, cx);
+                                return;
+                            }
+                            if asks_on_page {
+                                view.close_more();
+                            }
+                            view.confirm_delete = true;
+                            cx.notify();
+                        },
+                    )))
+                    .map(design::in_sight),
+            );
+        Some(
+            design::popup(
+                &self.more.at,
+                &self.more.page,
+                design::PopupSide::Right,
+                t.space.compact.to_pixels(rem),
+                b.popup_margin.to_pixels(rem),
+                menu,
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// What is known about the open piece, and where it belongs.
+    fn side_details(
+        &self,
+        artifact: &Rc<Artifact>,
+        share_buttons: Option<gpui_kit::Div>,
+        share_status: Option<String>,
+        wide: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let t = design::tokens(cx);
+        let info = artifact.kind.info();
+        let organize = artifact.clone();
+        let favorite = artifact.clone();
+        let train_id = artifact.id.clone();
+        let folder_name = if artifact.collection.is_empty() {
+            "Unfiled"
+        } else {
+            &artifact.collection
+        };
+        let edits = match artifact.versions.len() {
+            0 => None,
+            1 => Some("Edited 1 time — earlier versions are kept.".to_owned()),
+            times => Some(format!("Edited {times} times — earlier versions are kept.")),
+        };
+        let folder = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(design::paragraph(folder_name.to_owned()))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(div().min_w_0().prefer_width(t.layout.filter_width).child(
+                        Input::new(&self.folder).aria_label("Move to folder (blank for Unfiled)"),
+                    ))
+                    .child(
+                        design::calm_button("artifact-move-folder", "Move to folder", cx).on_click(
+                            cx.listener(move |view, _, _, cx| {
+                                Self::send(
+                                    ArtifactCommand::Organize {
+                                        id: organize.id.clone(),
+                                        collection: view.folder.read(cx).value().to_string(),
+                                        pinned: organize.pinned,
+                                    },
+                                    cx,
+                                );
+                            }),
+                        ),
+                    ),
+            );
+        let feedback = self.share_feedback(share_status, cx);
+        let shares = share_buttons.is_some() || feedback.is_some();
+        v_flex()
+            .id("artifact-side")
+            .test_support()
+            .role(gpui_kit::Role::Group)
+            .aria_label("Details")
+            .min_w_0()
+            .map(|side| {
+                if wide {
+                    side.w(LIBRARY.side).flex_shrink_0()
+                } else {
+                    side.w_full()
+                }
+            })
+            .gap(t.space.medium)
+            .p(t.space.medium)
+            .rounded(t.radius.panel)
+            .bg(t.subtle)
+            .sovra_text(TextRole::Body, cx)
+            .child(
+                h_flex().w_full().min_w_0().child(
+                    design::calm_button(
+                        "artifact-favorite",
+                        if artifact.pinned {
+                            "Remove from favorites"
+                        } else {
+                            "Add to favorites"
+                        },
+                        cx,
+                    )
+                    .icon(Icon::new(IconName::Star))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        Self::send(
+                            ArtifactCommand::Organize {
+                                id: favorite.id.clone(),
+                                collection: favorite.collection.clone(),
+                                pinned: !favorite.pinned,
+                            },
+                            cx,
+                        );
+                    })),
+                ),
+            )
+            .child(side_part("Folder", folder, cx))
+            .children(
+                self.project_links(artifact, cx)
+                    .map(|links| side_part("Projects", links, cx)),
+            )
+            .children(shares.then(|| {
+                side_part(
+                    "Sharing",
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(t.space.small)
+                        .children(share_buttons)
+                        .children(feedback),
+                    cx,
+                )
+            }))
+            // Only written work can teach a model; pictures, pages and data
+            // do not get the switch at all.
+            .when(artifact.kind.trainable(), |side| {
+                side.child(
+                    crate::widgets::train_mark::checkbox("artifact-train-ok", artifact.train_ok)
+                        .on_click(cx.listener(move |_, checked, _, cx| {
+                            Self::send(
+                                ArtifactCommand::SetTrainOk {
+                                    id: train_id.clone(),
+                                    enabled: *checked,
+                                },
+                                cx,
+                            );
+                        })),
+                )
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
+                    .child(design::paragraph(info.explanation))
+                    .children(edits.map(design::paragraph)),
+            )
+            .into_any_element()
     }
 
     /// The line under the actions: an error, what just happened, or where it stands.
@@ -2318,7 +2380,7 @@ impl ArtifactsView {
             .flex_wrap()
             .gap(t.space.small)
             .child(
-                design::button("shared-artifact-copy", "Copy", cx)
+                design::calm_button("shared-artifact-copy", "Copy", cx)
                     .icon(Icon::new(IconName::Copy))
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(
@@ -2395,11 +2457,11 @@ impl ArtifactsView {
             .w_full()
             .min_w_0()
             .max_w(t.chat.column_width)
+            .mx_auto()
             .gap(t.space.small)
             .child(
                 h_flex().w_full().min_w_0().child(
-                    design::button("shared-artifact-back", "← All artifacts", cx)
-                        .ghost()
+                    back("shared-artifact-back", cx)
                         .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
                 ),
             )
@@ -2409,7 +2471,11 @@ impl ArtifactsView {
                     .gap(t.space.small)
                     .items_start()
                     .min_w_0()
-                    .child(Icon::new(kind_icon(artifact.kind)).text_color(cx.theme().primary))
+                    .child(tile::badge(
+                        kind_icon(artifact.kind),
+                        tile::tint_of(artifact.kind),
+                        cx,
+                    ))
                     .child(
                         div()
                             .min_w_0()
@@ -2448,9 +2514,13 @@ impl ArtifactsView {
     }
 }
 
-/// Title plus a short description. Caption size keeps the sentence to a couple
-/// of lines so the cards below it can share the first view.
-fn library_header(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
+/// The way back from an open piece.
+fn back(id: &'static str, cx: &gpui_kit::App) -> gpui_kit::component::button::Button {
+    design::quiet_button(id, Some(IconName::ArrowLeft), "All artifacts", None, cx)
+}
+
+/// One subject in the details beside an open piece.
+fn side_part(title: &'static str, what: impl IntoElement, cx: &gpui_kit::App) -> gpui_kit::Div {
     let t = design::tokens(cx);
     v_flex()
         .w_full()
@@ -2458,26 +2528,11 @@ fn library_header(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
         .gap(t.space.compact)
         .child(
             div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::PageTitle, cx)
-                .child(design::paragraph("Artifacts").id("page-title")),
-        )
-        .child(
-            div()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child(
-                    design::paragraph(
-                        "Find saved work, project documents, notes, meetings and recordings.",
-                    )
-                    .id("page-description"),
-                ),
+                .child(title),
         )
+        .child(what)
 }
 
 fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
@@ -2489,9 +2544,8 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
         .min_w_0()
         .max_w(t.layout.reading_width)
         .gap(t.space.small)
-        .p(t.space.large)
-        .sovra_surface(Surface::Subtle, cx)
-        .child(Icon::new(IconName::LibraryBig).text_color(cx.theme().primary))
+        .py(t.space.large)
+        .child(tile::badge(IconName::LibraryBig, Tint::Violet, cx))
         .child(
             div()
                 .w_full()
@@ -2527,11 +2581,10 @@ fn artifact_card(
     artifact: &Artifact,
     projects: &[&sovra_core::projects::Project],
     index: usize,
-    now: Timestamp,
     read_as: &ReadAs,
+    low: bool,
     cx: &Context<ArtifactsView>,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
+) -> gpui_kit::AnyElement {
     let id = artifact.id.clone();
     let details = artifact.id.clone();
     let present_item = crate::widgets::media_card::item_from_artifact(artifact);
@@ -2543,133 +2596,94 @@ fn artifact_card(
     } else {
         artifact.source.author.clone()
     };
-    let folder = if artifact.collection.is_empty() {
-        "Unfiled"
-    } else {
-        &artifact.collection
-    };
     let meta = format!(
         "{} · {made_by} · {}",
         artifact.kind.label(),
-        format_relative_time(artifact.updated_at, now)
+        format_relative_time(artifact.updated_at, now())
     );
-    let folder_meta = format!(
-        "{}{}{}",
-        if artifact.pinned { "Favorite · " } else { "" },
-        if artifact.train_ok && artifact.kind.trainable() {
-            "OK to train on · "
-        } else {
-            ""
-        },
-        folder
-    );
-    v_flex()
-        .id(("artifact-card", index))
-        .test_support()
-        .prefer_width(t.layout.card_min_width)
-        .max_w(t.layout.card_max_width)
-        .gap(t.space.small)
-        .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
-        .child(
-            h_flex()
-                .gap(t.space.small)
-                .items_center()
-                .min_w_0()
-                .child(Icon::new(kind_icon(artifact.kind)).text_color(cx.theme().primary))
-                .child(
-                    div()
-                        .id(("artifact-card-title", index))
-                        .test_support()
-                        .role(gpui_kit::Role::Note)
-                        .aria_label(artifact.title.clone())
-                        .min_w_0()
-                        .flex_1()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .text_ellipsis()
-                        .child(artifact.title.clone()),
-                ),
-        )
-        .child(
-            div()
-                .id(("artifact-card-meta", index))
-                .test_support()
-                .role(gpui_kit::Role::Note)
-                .aria_label(meta.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(meta),
-        )
-        .children(projects::project_caption(projects, index, cx))
-        .child(render_card_blurb(
-            ("artifact-blurb", index),
-            &card_blurb(
-                artifact.kind,
-                &artifact.language,
-                &artifact.content,
-                read_as,
-                || artifact.preview(),
-            ),
+    // Only what was chosen for this piece: that it is in no folder says nothing.
+    let marks: Vec<&str> = [
+        artifact.pinned.then_some("★ Favorite"),
+        (artifact.train_ok && artifact.kind.trainable()).then_some("OK to train on"),
+        (!artifact.collection.is_empty()).then_some(artifact.collection.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let mut words = vec![
+        tile::name(("artifact-card-title", index), &artifact.title, cx),
+        tile::caption(("artifact-card-meta", index), meta, cx),
+    ];
+    words.extend(projects::project_caption(projects, index, cx));
+    if !marks.is_empty() {
+        words.push(tile::caption(
+            ("artifact-card-folder", index),
+            marks.join(" · "),
             cx,
-        ))
-        .children(unkept.then(|| {
-            let text = "Not kept yet. Open it and press Keep, or it goes after 7 days.";
-            div()
-                .id(("artifact-unkept", index))
-                .test_support()
-                .role(gpui_kit::Role::Note)
-                .aria_label(text)
-                .sovra_text(TextRole::Caption, cx)
-                .child(text)
-        }))
-        .child(
-            div()
-                .id(("artifact-card-folder", index))
-                .test_support()
-                .role(gpui_kit::Role::Note)
-                .aria_label(folder_meta.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .child(folder_meta),
+        ));
+    }
+    if unkept {
+        words.push(tile::caption(
+            ("artifact-unkept", index),
+            "Not kept yet. Open it and press Keep, or it goes after 7 days.".into(),
+            cx,
+        ));
+    }
+    let mut quick = vec![
+        design::quiet_icon_button(
+            ("artifact-show-in-chat-card", index),
+            IconName::MessageSquare,
+            "Show in chat",
+            cx,
         )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap(t.space.compact)
-                .child(
-                    design::button(("artifact-open", index), "Open", cx)
-                        .small()
-                        .accessibility_label(format!("Open {}", artifact.title))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            // A screen is for using, so it opens live, not as a file.
-                            match view.shell.upgrade().filter(|_| is_screen) {
-                                Some(shell) => {
-                                    shell.update(cx, |shell, cx| shell.open_screen(&id, cx));
-                                }
-                                None => view.show(&id, cx),
-                            }
-                        })),
-                )
-                .child(
-                    design::button(("artifact-show-in-chat-card", index), "Show in chat", cx)
-                        .ghost()
-                        .small()
-                        .accessibility_label(format!("Show {} in chat", artifact.title))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            if let Some(shell) = view.shell.upgrade() {
-                                shell.update(cx, |shell, cx| {
-                                    shell.present_media_in_chat(present_item.clone(), cx);
-                                });
-                            }
-                        })),
-                )
-                .children(is_screen.then(|| {
-                    design::button(("artifact-details", index), "Details", cx)
-                        .ghost()
-                        .small()
-                        .accessibility_label(format!("Details of {}", artifact.title))
-                        .on_click(cx.listener(move |view, _, _, cx| view.show(&details, cx)))
-                })),
-        )
+        .accessibility_label(format!("Show {} in chat", artifact.title))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            if let Some(shell) = view.shell.upgrade() {
+                shell.update(cx, |shell, cx| {
+                    shell.present_media_in_chat(present_item.clone(), cx);
+                });
+            }
+        })),
+    ];
+    if is_screen {
+        quick.push(
+            design::quiet_icon_button(("artifact-details", index), IconName::Info, "Details", cx)
+                .accessibility_label(format!("Details of {}", artifact.title))
+                .on_click(cx.listener(move |view, _, _, cx| view.show(&details, cx))),
+        );
+    }
+    tile::tile(
+        tile::Tile {
+            ids: tile::TileIds {
+                tile: ("artifact-card", index).into(),
+                picture: ("artifact-blurb", index).into(),
+                open: ("artifact-open", index).into(),
+                words: ("artifact-card-words", index).into(),
+            },
+            picture: tile::Picture {
+                glance: &glance_of(artifact, read_as),
+                language: &artifact.language,
+                icon: kind_icon(artifact.kind),
+                tint: tile::tint_of(artifact.kind),
+            },
+            opens: format!("Open {}", artifact.title),
+            words,
+            quick,
+            low,
+        },
+        cx.listener(move |view, _, _, cx| {
+            // A screen is for using, so it opens live, not as a file.
+            match view.shell.upgrade().filter(|_| is_screen) {
+                Some(shell) => {
+                    shell.update(cx, |shell, cx| shell.open_screen(&id, cx));
+                }
+                None => view.show(&id, cx),
+            }
+        }),
+        cx,
+    )
+    .test_support()
+    .into_any_element()
 }
 
 #[cfg(test)]

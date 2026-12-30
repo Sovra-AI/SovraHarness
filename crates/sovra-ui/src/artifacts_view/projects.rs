@@ -1,5 +1,6 @@
 //! Project filters, navigation and deliberate grants from the personal library.
 use super::*;
+use crate::design::library::tab;
 use crate::remote_control_view::is_remote_input;
 use gpui_kit::{AnyElement, Role};
 use sovra_core::{
@@ -45,6 +46,8 @@ impl ArtifactsView {
         &self,
         names: &[(String, String)],
         counts: &BTreeMap<Section, usize>,
+        with_projects: bool,
+        total: usize,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -55,32 +58,21 @@ impl ArtifactsView {
                 .find(|(k, _)| k == id)
                 .map_or("Unavailable project", |(_, name)| name)
         });
-        let mut row = h_flex()
-            .w_full()
+        let shows_all = self.projects.section.is_none() && !self.has_file_filters();
+        let everything = if with_projects {
+            counts.values().sum::<usize>()
+        } else {
+            total
+        };
+        let mut tabs = h_flex()
+            .id("library-tabs")
+            .test_support()
             .min_w_0()
-            .gap(t.space.compact)
             .flex_wrap()
+            .gap(t.space.compact)
             .child(
-                library_control("library-scope", short(label), cx)
-                    .icon(IconName::FolderOpen)
-                    .accessibility_label(format!("Filter by project. {label}"))
-                    .tooltip(label.to_owned())
-                    .selected(self.projects.choose_scope || scope.is_some())
-                    .toggled(self.projects.choose_scope || scope.is_some())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.projects.choose_scope = !view.projects.choose_scope;
-                        cx.notify();
-                    })),
-            )
-            .child(
-                library_control(
-                    "library-all",
-                    format!("All ({})", counts.values().sum::<usize>()),
-                    cx,
-                )
-                .selected(self.projects.section.is_none() && !self.has_file_filters())
-                .toggled(self.projects.section.is_none() && !self.has_file_filters())
-                .on_click(cx.listener(|view, _, _, cx| view.section(None, cx))),
+                tab("library-all", format!("All ({everything})"), shows_all, cx)
+                    .on_click(cx.listener(|view, _, _, cx| view.section(None, cx))),
             );
         for (section, id) in [
             (Section::Recordings, "library-recordings"),
@@ -90,38 +82,68 @@ impl ArtifactsView {
             (Section::Saved, "library-saved"),
         ] {
             let count = counts.get(&section).copied().unwrap_or(0);
-            if count == 0 && self.projects.section != Some(section) {
+            if !with_projects || (count == 0 && self.projects.section != Some(section)) {
                 continue;
             }
-            row = row.child(
-                library_control(id, format!("{} ({count})", section.label()), cx)
-                    .selected(self.projects.section == Some(section))
-                    .toggled(self.projects.section == Some(section))
-                    .on_click(cx.listener(move |view, _, _, cx| view.section(Some(section), cx))),
+            tabs = tabs.child(
+                tab(
+                    id,
+                    format!("{} ({count})", section.label()),
+                    self.projects.section == Some(section),
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| view.section(Some(section), cx))),
             );
         }
-        row = row.child(
-            library_control(
-                "library-more",
-                if self.has_file_filters() {
-                    "Filters on"
-                } else {
-                    "Sort & filter"
-                },
-                cx,
-            )
-            .selected(self.projects.filters || self.has_file_filters())
-            .toggled(self.projects.filters || self.has_file_filters())
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.projects.filters = !view.projects.filters;
-                cx.notify();
-            })),
-        );
+        let choosing = self.projects.choose_scope || scope.is_some();
+        let sorting = self.projects.filters || self.has_file_filters();
+        let tools = h_flex()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.compact)
+            .children(with_projects.then(|| {
+                tab("library-scope", short(label), choosing, cx)
+                    .icon(IconName::FolderOpen)
+                    .accessibility_label(format!("Filter by project. {label}"))
+                    .tooltip(label.to_owned())
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.projects.choose_scope = !view.projects.choose_scope;
+                        view.projects.filters = false;
+                        cx.notify();
+                    }))
+            }))
+            .child(
+                tab(
+                    "library-more",
+                    if self.has_file_filters() {
+                        "Filters on"
+                    } else {
+                        "Sort and filter"
+                    },
+                    sorting,
+                    cx,
+                )
+                .icon(IconName::SlidersHorizontal)
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.projects.filters = !view.projects.filters;
+                    view.projects.choose_scope = false;
+                    cx.notify();
+                })),
+            );
         v_flex()
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .child(row)
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap(t.space.compact)
+                    .child(tabs)
+                    .child(tools),
+            )
             .when(self.projects.choose_scope, |panel| {
                 panel.child(
                     v_flex()
@@ -131,7 +153,11 @@ impl ArtifactsView {
                         .min_w_0()
                         .max_h(t.layout.composer_menu_max_height)
                         .overflow_y_scroll()
+                        .items_start()
                         .gap(t.space.compact)
+                        .p(t.space.medium)
+                        .rounded(t.radius.panel)
+                        .bg(t.subtle)
                         .child(
                             library_control("library-scope-all", "All projects", cx)
                                 .selected(scope.is_none())
@@ -149,6 +175,166 @@ impl ArtifactsView {
                         })),
                 )
             })
+            .into_any_element()
+    }
+
+    /// Everything that narrows or orders the list, behind **Sort and filter**.
+    pub(super) fn filter_panel(
+        &self,
+        collections: BTreeMap<String, usize>,
+        kind_counts: Vec<(ArtifactKind, usize)>,
+        with_projects: bool,
+        total: usize,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let group = |words: &'static str, choices: Vec<gpui_kit::component::button::Button>| {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(words),
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.compact)
+                        .children(choices),
+                )
+        };
+        // These are about saved work, so choosing one shows that part of the library.
+        let saved = with_projects.then_some(Section::Saved);
+        let sorts = [
+            (ArtifactSort::Recent, "Recently updated"),
+            (ArtifactSort::Name, "Name A–Z"),
+            (ArtifactSort::Oldest, "Oldest first"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (sort, label))| {
+            tab(
+                ("artifact-sort", index),
+                label,
+                self.filter.sort == sort,
+                cx,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.filter.sort = sort;
+                view.page = 0;
+                cx.notify();
+            }))
+        })
+        .collect();
+        let favorites = tab(
+            "artifact-favorites",
+            "Favorites",
+            self.filter.favorites_only,
+            cx,
+        )
+        .icon(IconName::Star)
+        .on_click(cx.listener(move |view, _, _, cx| {
+            let enabling = !view.filter.favorites_only;
+            if enabling {
+                view.projects.section = saved;
+            }
+            view.filter.favorites_only = enabling;
+            view.page = 0;
+            cx.notify();
+        }));
+        let mut folders = vec![
+            tab(
+                "artifact-folder-all",
+                "All folders",
+                self.filter.collection.is_none(),
+                cx,
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.filter.collection = None;
+                view.page = 0;
+                cx.notify();
+            })),
+        ];
+        folders.extend(
+            collections
+                .into_iter()
+                .enumerate()
+                .map(|(index, (folder, count))| {
+                    let label = if folder.is_empty() {
+                        "Unfiled"
+                    } else {
+                        &folder
+                    };
+                    tab(
+                        ("artifact-folder", index),
+                        format!("{label} ({count})"),
+                        self.filter.collection.as_ref() == Some(&folder),
+                        cx,
+                    )
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.projects.section = saved;
+                        view.filter.collection = Some(folder.clone());
+                        view.page = 0;
+                        cx.notify();
+                    }))
+                }),
+        );
+        let mut kinds = vec![
+            tab(
+                "artifact-kind-all",
+                if with_projects {
+                    "All types".to_owned()
+                } else {
+                    format!("All ({total})")
+                },
+                self.filter.kind.is_none(),
+                cx,
+            )
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.filter.kind = None;
+                view.page = 0;
+                cx.notify();
+            })),
+        ];
+        kinds.extend(kind_counts.into_iter().map(|(kind, count)| {
+            let index = KINDS
+                .iter()
+                .position(|info| info.kind == kind)
+                .unwrap_or_default();
+            tab(
+                ("artifact-kind", index),
+                format!("{} ({count})", kind.info().plural),
+                self.filter.kind == Some(kind),
+                cx,
+            )
+            .icon(Icon::new(kind_icon(kind)))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.projects.section = saved;
+                view.filter.kind = Some(kind);
+                view.page = 0;
+                cx.notify();
+            }))
+        }));
+        v_flex()
+            .id("artifact-folders")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Sort and filter")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .p(t.space.medium)
+            .rounded(t.radius.panel)
+            .bg(t.subtle)
+            .child(group("Sort by", sorts))
+            .child(group("Show only", vec![favorites]))
+            .child(group("Folder", folders))
+            .child(group("Type", kinds))
             .into_any_element()
     }
 
@@ -209,15 +395,13 @@ impl ArtifactsView {
             .send(Command::Projects(ProjectCommand::Recording(action)));
     }
 
-    pub(super) fn project_links(&self, a: &Artifact, cx: &Context<Self>) -> AnyElement {
-        let Some(shell) = self.shell.upgrade() else {
-            return div().into_any_element();
-        };
+    pub(super) fn project_links(&self, a: &Artifact, cx: &Context<Self>) -> Option<AnyElement> {
+        let shell = self.shell.upgrade()?;
         let state = &shell.read(cx).workspace().projects;
         let active = state.book.active();
         let t = design::tokens(cx);
         if active.is_empty() {
-            return div().into_any_element();
+            return None;
         }
         let linked = active
             .iter()
@@ -271,7 +455,7 @@ impl ArtifactsView {
         if self.projects.linking && can_link {
             let mut list=v_flex().id("artifact-link-picker").test_support().w_full().min_w_0()
                 .max_h(t.layout.composer_menu_max_height).overflow_y_scroll().gap(t.space.small)
-                .p(t.space.small).sovra_surface(Surface::Subtle,cx)
+
                 .child(design::paragraph("Choose a project. Its chats can use this item and future edits. Your other work stays private."));
             for (index, p) in active.iter().enumerate() {
                 let origin = p.chats.contains(&a.source.session_id);
@@ -362,7 +546,7 @@ impl ArtifactsView {
                     .test_support(),
             );
         }
-        body.into_any_element()
+        Some(body.into_any_element())
     }
 
     fn submit_link(&mut self, cx: &mut Context<Self>) {
@@ -513,43 +697,35 @@ pub(super) fn project_caption(
 pub(super) fn card(
     entry: Entry<'_>,
     index: usize,
-    now: Timestamp,
     read_as: &ReadAs,
+    low: bool,
     cx: &Context<ArtifactsView>,
 ) -> AnyElement {
-    let t = design::tokens(cx);
     if let Destination::Saved(a) = entry.destination {
-        return artifact_card(a, &entry.projects, index, now, read_as, cx).into_any_element();
+        return artifact_card(a, &entry.projects, index, read_as, low, cx);
     }
     let Some(project) = entry.projects.first() else {
         return div().into_any_element();
     };
     let id = project.id.clone();
     let title = entry.title.into_owned();
-    let open = library_control(("library-open", index), "Open", cx)
-        .accessibility_label(format!("Open {title} in {}", project.name));
-    let (icon, description, action, chat_item) = match entry.destination {
+    let look = match entry.destination {
         Destination::Saved(_) => unreachable!("saved work uses its original card"),
         Destination::Source(kind, source_index, path) => {
             let path = path.to_owned();
-            let (icon, label) = match kind {
-                SourceKind::Note => (IconName::StickyNote, "Project note"),
-                SourceKind::Folder => (IconName::FolderOpen, "Folder"),
-                SourceKind::File => (IconName::FileText, "Document"),
+            let (icon, says, sign) = match kind {
+                SourceKind::Note => (IconName::StickyNote, "Project note", "A note in a project"),
+                SourceKind::Folder => (IconName::FolderOpen, "Folder", "A folder on this computer"),
+                SourceKind::File => (IconName::FileText, "Document", "A file on this computer"),
             };
-            let media_item = project.sources.get(source_index).map(|src| {
-                crate::widgets::media_card::item_from_project_source(
-                    &project.id,
-                    project.revision,
-                    source_index,
-                    src,
-                    project.updated_at.0,
-                )
-            });
-            (
+            Look {
                 icon,
-                label.to_owned(),
-                open.on_click(cx.listener(move |view, _, _, cx| {
+                tint: Tint::Teal,
+                sign,
+                says: says.to_owned(),
+                opens: format!("Open {title} in {}", project.name),
+                open_id: "library-open",
+                open: Box::new(cx.listener(move |view, _, _, cx| {
                     if let Some(shell) = view.shell.upgrade() {
                         shell.update(cx, |shell, cx| {
                             shell.open_project(&id, cx);
@@ -557,116 +733,139 @@ pub(super) fn card(
                         });
                     }
                 })),
-                media_item,
-            )
+                in_chat: project.sources.get(source_index).map(|src| {
+                    crate::widgets::media_card::item_from_project_source(
+                        &project.id,
+                        project.revision,
+                        source_index,
+                        src,
+                        project.updated_at.0,
+                    )
+                }),
+            }
         }
         Destination::Meeting(meeting) => {
             let meeting = meeting.to_owned();
-            (
-                IconName::Calendar,
-                "Meeting notes".into(),
-                open.on_click(cx.listener(move |view, _, window, cx| {
+            Look {
+                icon: IconName::Calendar,
+                tint: Tint::Sky,
+                sign: "Notes from a meeting",
+                says: "Meeting notes".into(),
+                opens: format!("Open {title} in {}", project.name),
+                open_id: "library-open",
+                open: Box::new(cx.listener(move |view, _, window, cx| {
                     if let Some(shell) = view.shell.upgrade() {
                         shell.update(cx, |shell, cx| {
                             shell.open_artifact_meeting(&id, &meeting, window, cx);
                         });
                     }
                 })),
-                None,
-            )
+                in_chat: None,
+            }
         }
         Destination::Recording(recording) => {
-            let icon = match recording.source {
-                RecordingSource::Screen => IconName::Video,
-                RecordingSource::Microphone => IconName::Mic,
-                RecordingSource::System => IconName::Music,
-            };
             let name = recording.name.clone();
-            let media_item = Some(crate::widgets::media_card::item_from_recording(
-                recording,
-                &LocalZone::utc(),
-            ));
-            (
-                icon,
-                format!("{} · On this computer", recording.size_label()),
-                library_control(("library-play", index), "Play", cx)
-                    .accessibility_label(format!("Play {title} from {}", project.name))
-                    .tooltip("Open in your computer’s media player")
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.recording(
-                            RecordingCommand::Open {
-                                id: id.clone(),
-                                name: name.clone(),
-                            },
-                            cx,
-                        );
-                    })),
-                media_item,
-            )
+            Look {
+                icon: match recording.source {
+                    RecordingSource::Screen => IconName::Video,
+                    RecordingSource::Microphone => IconName::Mic,
+                    RecordingSource::System => IconName::Music,
+                },
+                tint: Tint::Pink,
+                sign: "Plays in your media player",
+                says: format!("{} · On this computer", recording.size_label()),
+                opens: format!("Play {title} from {}", project.name),
+                open_id: "library-play",
+                open: Box::new(cx.listener(move |view, _, _, cx| {
+                    view.recording(
+                        RecordingCommand::Open {
+                            id: id.clone(),
+                            name: name.clone(),
+                        },
+                        cx,
+                    );
+                })),
+                in_chat: Some(crate::widgets::media_card::item_from_recording(
+                    recording,
+                    &LocalZone::utc(),
+                )),
+            }
         }
     };
     let project_id = project.id.clone();
-    let show_in_chat_button = chat_item.map(|item| {
-        let item_title = item.title.clone();
-        library_control(("library-show-in-chat", index), "Show in chat", cx)
-            .ghost()
-            .accessibility_label(format!("Show {item_title} in chat"))
+    let mut quick = Vec::new();
+    if let Some(item) = look.in_chat {
+        quick.push(
+            design::quiet_icon_button(
+                ("library-show-in-chat", index),
+                IconName::MessageSquare,
+                "Show in chat",
+                cx,
+            )
+            .accessibility_label(format!("Show {} in chat", item.title))
             .on_click(cx.listener(move |view, _, _, cx| {
                 if let Some(shell) = view.shell.upgrade() {
                     shell.update(cx, |shell, cx| {
                         shell.present_media_in_chat(item.clone(), cx);
                     });
                 }
-            }))
-    });
-    v_flex()
-        .id(("library-item", index))
-        .test_support()
-        .role(Role::Group)
-        .aria_label(format!("{title} · {}", project.name))
-        .prefer_width(t.layout.card_min_width)
-        .max_w(t.layout.card_max_width)
-        .min_w_0()
-        .gap(t.space.small)
-        .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .gap(t.space.small)
-                .child(Icon::new(icon).text_color(cx.theme().primary))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(design::paragraph(title))
-                        .sovra_text(TextRole::SectionTitle, cx),
-                ),
+            })),
+        );
+    }
+    quick.push(
+        design::quiet_icon_button(
+            ("library-project-open", index),
+            IconName::FolderOpen,
+            "View project",
+            cx,
         )
-        .children(project_caption(&entry.projects, index, cx))
-        .child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(design::paragraph(description)),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_wrap()
-                .gap(t.space.compact)
-                .child(action)
-                .children(show_in_chat_button)
-                .child(
-                    library_control(("library-project-open", index), "View project", cx)
-                        .ghost()
-                        .accessibility_label(format!("View project {}", project.name))
-                        .on_click(
-                            cx.listener(move |view, _, _, cx| view.go_to_project(&project_id, cx)),
-                        ),
-                ),
-        )
-        .into_any_element()
+        .accessibility_label(format!("View project {}", project.name))
+        .on_click(cx.listener(move |view, _, _, cx| view.go_to_project(&project_id, cx))),
+    );
+    let mut words = vec![
+        tile::name(("library-item-title", index), &title, cx),
+        tile::caption(("library-item-meta", index), look.says, cx),
+    ];
+    words.extend(project_caption(&entry.projects, index, cx));
+    tile::tile(
+        tile::Tile {
+            ids: tile::TileIds {
+                tile: ("library-item", index).into(),
+                picture: ("library-item-picture", index).into(),
+                open: (look.open_id, index).into(),
+                words: ("library-item-words", index).into(),
+            },
+            picture: tile::Picture {
+                glance: &Glance::Sign(look.sign),
+                language: "",
+                icon: look.icon,
+                tint: look.tint,
+            },
+            opens: look.opens,
+            words,
+            quick,
+            low,
+        },
+        look.open,
+        cx,
+    )
+    .test_support()
+    .role(Role::Group)
+    .aria_label(format!("{title} · {}", project.name))
+    .into_any_element()
+}
+
+type Pressed = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
+
+/// How something that lives in a project is shown, and what opens it.
+struct Look {
+    icon: IconName,
+    tint: Tint,
+    /// What its picture says, as there is no text of it to show here.
+    sign: &'static str,
+    says: String,
+    opens: String,
+    open_id: &'static str,
+    open: Pressed,
+    in_chat: Option<sovra_core::chat_media::ChatMediaItem>,
 }

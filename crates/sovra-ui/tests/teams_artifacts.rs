@@ -1254,6 +1254,12 @@ fn saving_a_reply_and_browsing_the_library(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
         window.render_frame(cx);
         assert!(window.find(("artifact-card", 2usize)).visible());
+        assert!(
+            window.try_find(("artifact-kind", 3usize)).is_none(),
+            "the choices wait behind Sort and filter"
+        );
+        window.click("library-more", cx);
+        window.render_frame(cx);
         window.click(("artifact-kind", 3usize), cx);
         window.render_frame(cx);
         assert!(window.find(("artifact-card", 0usize)).visible());
@@ -1268,6 +1274,12 @@ fn saving_a_reply_and_browsing_the_library(cx: &mut TestAppContext) {
         assert!(window.find("artifact-detail").visible());
         assert!(window.find("artifact-open-browser").visible());
         window.click("artifact-open-browser", cx);
+        assert!(
+            window.try_find("artifact-delete").is_none(),
+            "Delete is one press further than the rest"
+        );
+        window.click("artifact-more", cx);
+        window.render_frame(cx);
         window.click("artifact-delete", cx);
         window.render_frame(cx);
         window.click("artifact-delete", cx);
@@ -1435,6 +1447,8 @@ fn no_results_can_clear_combined_filters_without_losing_saved_work(cx: &mut Test
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
         window.render_frame(cx);
+        window.click("library-more", cx);
+        window.render_frame(cx);
         window.click(("artifact-folder", 1usize), cx);
         window.click("artifact-favorites", cx);
         window.click(("artifact-kind", 0usize), cx);
@@ -1485,7 +1499,24 @@ fn large_library_pages_folders_and_favorites(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(!window.find_all(("artifact-card", 23usize)).is_empty());
         assert!(window.find_all(("artifact-card", 24usize)).is_empty());
+        // It is under the last row, where a person is after looking through them.
+        let below = window.find("artifact-page-next").bounds().bottom()
+            - window.find("sovra-artifacts-view").bounds().bottom();
+        if below > px(0.) {
+            window.scroll(
+                "sovra-artifacts-view",
+                ScrollDelta::Pixels(point(px(0.), -below - px(16.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
         window.click("artifact-page-next", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find(("artifact-card", 24usize)).visible(),
+            "the next page starts at its top"
+        );
+        window.click("library-more", cx);
         window.render_frame(cx);
         assert!(!window.find_all(("artifact-card", 24usize)).is_empty());
         assert!(window.find_all(("artifact-card", 0usize)).is_empty());
