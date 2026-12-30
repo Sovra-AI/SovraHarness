@@ -21,8 +21,9 @@ use sovra_core::workflow_builder::{BuildReply, PlanEvent, PlanId, PlanStanding};
 use sovra_core::workflow_desk::{DeskCommand, PersonAt, Proposer};
 use sovra_core::workflow_runs::WorkflowEvent;
 use sovra_core::workflows::{
-    AskKind, AskStep, Board, Comparison, Edit, IfStep, Input, NO, OnExpiry, Reference, SequenceRef,
-    Slot, Step, StepState, Template, Value, Who, YES, board, readable_answer,
+    AskKind, AskStep, Board, BuiltinAction, Comparison, Edit, IfStep, Input, NO, OnExpiry,
+    Reference, SequenceRef, Slot, Step, StepState, Template, Value, Who, YES, board,
+    readable_answer,
 };
 use sovra_core::{Command, Event, Timestamp};
 use sovra_ui::design;
@@ -32,7 +33,7 @@ use super::workflow_building::{
     step, there, wheel_over, zone,
 };
 use super::workflow_running::{asked, everything, hear, opened, page, row, watch};
-use super::workflow_sample::{family, largest, say};
+use super::workflow_sample::{act, family, largest, say, text};
 
 /// The least window, one with the pane beside the chat, and a wide one.
 const PLACES: [(f32, f32, u16); 3] = [(640., 420., 100), (1500., 940., 100), (2560., 1400., 100)];
@@ -981,6 +982,51 @@ fn the_two_ways_say_where_they_lead(cx: &mut TestAppContext) {
             );
             window.remove_window();
         });
+    }
+}
+
+/// Seen in the real window: "Reply warmly and say more. Looks at", and then nothing. What
+/// the AI looks at had no room left on the card.
+#[gpui_kit::test]
+fn a_card_shows_what_the_ai_looks_at_however_long_the_question_is(cx: &mut TestAppContext) {
+    let long = "Reply warmly, say more about it, and tell me what I could do next about all of it.";
+    for place in PLACES {
+        for asked in ["Reply warmly and say more.", long] {
+            let desk = desk(cx, place, ThemeMode::Dark);
+            let said = Input::From(Reference::new("reply", ["answer"]));
+            let first = [("question", text("Think of a greeting."))];
+            let then = [("question", text(asked)), ("text", said)];
+            let model = Model::new(
+                "w1",
+                "Morning summary",
+                &[
+                    add(0, act("reply", BuiltinAction::AiAnswer, &first)),
+                    add(1, act("more", BuiltinAction::AiAnswer, &then)),
+                ],
+            );
+            desk.open(cx, &model);
+            desk.with(cx, |window, cx| {
+                bring(window, card("more"), cx);
+                let context = format!("{place:?} {asked}");
+                let whole = window.find(card("more")).bounds();
+                let line = window.find("workflow-looks-at-more").bounds();
+                assert!(line.size.height > px(8.), "{context}");
+                assert!(
+                    line.top() >= whole.top()
+                        && line.bottom() <= whole.bottom()
+                        && line.left() >= whole.left()
+                        && line.right() <= whole.right(),
+                    "{context}: {line:?} in {whole:?}"
+                );
+                let says = label(window, card("more"));
+                assert!(says.contains(" Looks at the AI's answer."), "{says}");
+                assert!(
+                    !there(window, "workflow-looks-at-reply"),
+                    "it was given nothing to read"
+                );
+                window.remove_window();
+            });
+        }
     }
 }
 

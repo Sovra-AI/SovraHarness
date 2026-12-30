@@ -1193,6 +1193,14 @@ fn over_the_board_the_line_is_about_the_run_that_is_on_it(cx: &mut TestAppContex
         );
         assert!(!there(window, "workflow-answered-show"), "it is on screen");
     });
+    // It goes on, and the line stays until it is over: the cards say it all then.
+    hear(&desk, cx, stands(&model, row("r1", 100)));
+    desk.with(cx, |window, _| assert!(there(window, "workflow-answered")));
+    hear(&desk, cx, stands(&model, over("r1", "You said no.")));
+    desk.with(cx, |window, _| {
+        assert!(!there(window, "workflow-answered"));
+        assert!(there(window, "workflow-board"));
+    });
     // Another run takes its place.
     let next = watch(&model, "r2", false);
     hear(
