@@ -1,0 +1,21 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "action": {
+        "board_id": "design",
+        "card_id": 2,
+        "details": "Confirm island spacing with Alex",
+        "op": "edit_card",
+        "revision": 1,
+        "title": "Review final layout"
+      },
+      "kind": "project_board_mutate",
+      "project": "kitchen"
+    },
+    "sequence": 25,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

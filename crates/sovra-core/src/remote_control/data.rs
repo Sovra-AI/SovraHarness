@@ -24,6 +24,7 @@ use crate::{
 use super::WireError;
 pub use super::agents::agents;
 pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, groups_overview};
+pub use super::project_boards::{PhoneBoardAction, board_summaries, project_boards};
 
 /// Most items one reply carries. A phone pages for more.
 pub const MAX_PAGE: usize = 200;
@@ -135,6 +136,17 @@ pub enum DataQuery {
         title: String,
         notes: String,
         add_actions: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        board_id: Option<String>,
+    },
+    /// Read every kanban board and card for one active project.
+    ProjectBoards {
+        project: String,
+    },
+    /// Apply one validated multi-board kanban mutation for one active project.
+    ProjectBoardMutate {
+        project: String,
+        action: PhoneBoardAction,
     },
     Schedules {},
     Skills {},
@@ -248,6 +260,8 @@ impl DataQuery {
             | Self::Meetings { .. }
             | Self::Meeting { .. }
             | Self::SaveMeeting { .. }
+            | Self::ProjectBoards { .. }
+            | Self::ProjectBoardMutate { .. }
             | Self::Skills {}
             | Self::Groups {}
             | Self::ConnectorStatus { .. }
@@ -280,6 +294,9 @@ impl DataQuery {
         if let Self::GroupMutate { action } = self {
             action.validate()?;
         }
+        if let Self::ProjectBoardMutate { action, .. } = self {
+            action.validate()?;
+        }
         if let Self::GroupFileChunk { group, op, offset } = self
             && (crate::group::GroupId::from_hex(group).is_err()
                 || crate::group::OpHash::from_hex(op).is_err()
@@ -299,8 +316,18 @@ impl DataQuery {
         | Self::ProjectChats { project }
         | Self::LibraryLink { project, .. }
         | Self::Meeting { project, .. }
-        | Self::SaveMeeting { project, .. } = self
+        | Self::SaveMeeting { project, .. }
+        | Self::ProjectBoards { project }
+        | Self::ProjectBoardMutate { project, .. } = self
             && !crate::projects::valid_id(project)
+        {
+            return Err(WireError);
+        }
+        if let Self::SaveMeeting {
+            board_id: Some(board_id),
+            ..
+        } = self
+            && !crate::projects::valid_id(board_id)
         {
             return Err(WireError);
         }
@@ -449,6 +476,8 @@ impl DataQuery {
             | Self::Meetings { .. }
             | Self::Meeting { .. }
             | Self::SaveMeeting { .. }
+            | Self::ProjectBoards { .. }
+            | Self::ProjectBoardMutate { .. }
             | Self::Schedules {}
             | Self::Skills {}
             | Self::Groups {}
@@ -877,20 +906,22 @@ fn summary(m: &crate::projects::ProjectMeeting) -> Value {
     json!({"id":m.id,"title":m.title,"revision":m.revision,"created_at_ms":m.created_at.0,"updated_at_ms":m.updated_at.0,"action_count":m.actions.len()})
 }
 pub fn meetings(project: &crate::projects::Project) -> Value {
-    json!({"project":project.id,"name":project.name,"meetings":project.meetings.iter().map(summary).collect::<Vec<_>>()})
+    json!({"project":project.id,"name":project.name,"boards":board_summaries(project),"meetings":project.meetings.iter().map(summary).collect::<Vec<_>>()})
 }
 pub fn meeting(project: &crate::projects::Project, id: &str, added: usize) -> Option<Value> {
     let m = project.meeting(id)?;
     let mut item = summary(m);
     item["notes"] = json!(m.notes);
     let actions:Vec<_>=m.actions.iter().filter_map(|action|{
-        let card=project.board.cards.iter().find(|c|c.id==action.card_id)?;
-        let mut row=json!({"title":action.title,"card_id":card.id,"card_title":card.title,"column":card.column,"archived":card.archived});
+        let (board, card)=project.find_card(action.card_id)?;
+        let mut row=json!({"title":action.title,"card_id":card.id,"card_title":card.title,"column":card.column,"archived":card.archived,"board_id":board.id,"board_name":board.name});
         if let Some(time)=card.reminder{row["reminder"]=json!(time);}
         Some(row)
     }).collect();
     item["actions"] = Value::Array(actions);
-    Some(json!({"project":project.id,"meeting":item,"added":added}))
+    Some(
+        json!({"project":project.id,"boards":board_summaries(project),"meeting":item,"added":added}),
+    )
 }
 
 /// The same words the Schedules page shows for each task.

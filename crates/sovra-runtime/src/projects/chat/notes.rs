@@ -41,6 +41,7 @@ fn draft(m: &ProjectMeeting) -> MeetingDraft {
         title: m.title.clone(),
         notes: m.notes.clone(),
         add_actions: false,
+        board_id: None,
     }
 }
 
@@ -166,6 +167,7 @@ impl Shared {
                         title,
                         notes: text,
                         add_actions: false,
+                        board_id: None,
                     },
                     msg,
                 )
