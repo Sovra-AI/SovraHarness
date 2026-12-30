@@ -2138,10 +2138,7 @@ impl Shell {
                 cx.background_executor()
                     .timer(crate::welcome::FIRST_WORDS_WAIT)
                     .await;
-                let _ = shell.update(cx, |shell, cx| {
-                    shell.hello.stop_waiting();
-                    shell.refresh(cx);
-                });
+                let _ = shell.update(cx, Shell::stop_waiting_for_first_words);
             }),
             window_rems: design::window_room(window),
             composer_input,
@@ -6126,7 +6123,7 @@ pub(crate) fn logo(id: &'static str, size: gpui_kit::Rems) -> impl IntoElement {
         .aria_label("Sovra logo")
         .size(size)
         .flex_shrink_0()
-        .child(img(crate::assets::SOVRA_LOGO).size_full())
+        .child(img(crate::assets::logo(size)).size_full())
 }
 
 /// UI observations and relative history labels share the same wall-clock unit.
