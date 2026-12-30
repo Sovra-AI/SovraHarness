@@ -168,7 +168,7 @@ claims that a design system prescribes this exact palette or layout.
 
 | Evidence | Application in Sovra |
 | --- | --- |
-| [Cloudscape: generative AI chat](https://cloudscape.design/gen-ai/patterns/generative-ai-chat/) distinguishes authors, constrains dedicated chat bubbles and separates contextual actions. | Bare assistant prose, quiet right-aligned user bubbles and a stable reading column. Prompt starters fill an editable draft. Conversation actions are named icon buttons on the selected thread. |
+| [Cloudscape: generative AI chat](https://cloudscape.design/gen-ai/patterns/generative-ai-chat/) distinguishes authors, constrains dedicated chat bubbles and separates contextual actions. | Bare assistant prose, quiet right-aligned user bubbles and a stable reading column. Tips and starters fill an editable draft and never send it. Conversation actions are named icon buttons on the selected thread. |
 | [Cloudscape: generative AI loading states](https://cloudscape.design/gen-ai/patterns/generative-ai-loading-states/) separates processing from generation and pairs indicators with readable status. | Keep the existing thinking/elapsed state, incremental answer, stop action and visible queued-message count. No invented percentage progress. |
 | [Carbon for AI](https://carbondesignsystem.com/guidelines/carbon-for-ai/) treats explainability as part of the workflow and makes detail available on demand. | Reasoning, model attribution, routing details and advanced connection fields remain discoverable without dominating the answer or setup. |
 | [Nielsen Norman Group: progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/) places common actions first while retaining secondary functionality. | State-aware model setup, one-line setting descriptions, collapsed technical settings and selected-thread actions. |
@@ -197,8 +197,17 @@ claims that a design system prescribes this exact palette or layout.
   choices. The microphone stays visible as an icon; Voice controls appear in a
   bounded native popover. Popovers scroll at small sizes and restore focus when
   dismissed. Installation names each real stage while unpacking continues.
-- **Welcome:** a small brand mark, one clear greeting and four editable starters.
-  No dashboard statistics or decorative motion compete with the message box.
+- **Welcome:** Sovra speaks first. The bird says one thing it can really do in a
+  speech bubble, with **Try it**, which only fills the message box, and **Something
+  else**. Three quiet starters stand under it. When a session or a workflow waits for
+  the person, the bird says that first, with **Answer** and **Later**. The words, their
+  order and what is left out (a skill that is off, a phone that is already paired) are
+  `sovra_core::tips`; the view is `welcome.rs`. Nothing changes on a timer
+  ([WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html)): the
+  next tip comes when it is asked for and with each new chat. The bird hops once when it
+  says something else, and rests with reduced motion. The tips are written in English and
+  Arabic. Every other language keeps its own greeting and four starters rather than
+  showing English. Until an AI is connected the one missing step stands here instead.
 - **Pages:** `design::page_header` keeps title, description and spacing consistent.
   Wide task pages use a bounded content column. Form and catalog controls wrap at
   smaller widths instead of pushing actions outside the window.

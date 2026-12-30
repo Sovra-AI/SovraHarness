@@ -50,7 +50,7 @@ pub use styles::{
     text_button, title_button,
 };
 pub(crate) use styles::{
-    announced, filling_button, quiet_button, resting, says, sign, slash_pill,
+    announced, filling_button, quiet_button, resting, says, sign, slash_pill, speech_button,
     text_with_slash_pills, under_switch, whole_words, with_soft_corners,
 };
 pub use tokens::{

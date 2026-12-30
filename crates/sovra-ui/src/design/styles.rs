@@ -228,6 +228,38 @@ pub fn primary_button(
         .shadow(vec![t.button_shadow])
 }
 
+/// A button in the bubble Sovra speaks in: the one to press is filled, the other is words.
+pub(crate) fn speech_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    filled: bool,
+    cx: &App,
+) -> Button {
+    let t = tokens(cx);
+    let (ground, ink) = (t.speech, t.speech_foreground);
+    let look = ButtonCustomVariant::new(cx);
+    // The toolkit thins a colour of our own at rest, so the fill is given again.
+    if filled {
+        button(id, label, cx)
+            .custom(
+                look.color(ink)
+                    .foreground(ground)
+                    .hover(ink.blend(ground.alpha(0.12)))
+                    .active(ink.blend(ground.alpha(0.2))),
+            )
+            .bg(ink)
+    } else {
+        button(id, label, cx)
+            .custom(
+                look.color(ground)
+                    .foreground(ink)
+                    .hover(ground.blend(ink.alpha(0.1)))
+                    .active(ground.blend(ink.alpha(0.18))),
+            )
+            .bg(ground)
+    }
+}
+
 /// The skills shortcut, drawn as a book in a pill. Callers keep the `/` character
 /// in the accessible name; this only replaces the glyph people see.
 pub(crate) fn slash_pill(id: SharedString, cx: &App) -> impl IntoElement + use<> {

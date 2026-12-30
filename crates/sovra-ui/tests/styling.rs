@@ -102,6 +102,8 @@ mod training;
 mod unsent;
 #[path = "styling/voice.rs"]
 mod voice;
+#[path = "styling/welcome.rs"]
+mod welcome;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
 #[path = "styling/workflow_apps.rs"]

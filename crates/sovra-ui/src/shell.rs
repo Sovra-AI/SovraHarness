@@ -181,6 +181,8 @@ pub struct Shell {
     drawer_keys: crate::sidebar::NavKeyboard,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
+    /// What Sovra says in the empty chat.
+    pub(crate) hello: crate::welcome::Hello,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
     pub(crate) window_rems: (f32, f32),
     pub(crate) composer_input: Entity<TextareaState>,
@@ -1657,6 +1659,9 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        if matches!(&event, sovra_core::Event::ChatHistoryLoaded { .. }) {
+                            shell.hello.begin(shell.state.threads.len());
+                        }
                         // After the fold above, which kept the plan's card in
                         // its chat true: that chat is saved with it.
                         if let sovra_core::Event::WorkflowPlan(event) = &event {
@@ -2127,6 +2132,7 @@ impl Shell {
             nav_keys: crate::sidebar::NavKeyboard::new(cx),
             drawer_keys: crate::sidebar::NavKeyboard::new(cx),
             short_window: design::is_short_window(window),
+            hello: crate::welcome::Hello::default(),
             window_rems: design::window_room(window),
             composer_input,
             composer_area: cx.focus_handle(),
@@ -4128,6 +4134,7 @@ impl Shell {
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
+        self.hello.greet_anew();
         self.keep_text_draft(&previous, cx);
         let words = self.text_drafts.remove(&self.state.session_id);
         let words = words.map(|words| {
@@ -5183,7 +5190,6 @@ impl Render for Shell {
             self.history_overlay_open = false;
         }
         let theme = cx.theme();
-        let border = cx.theme().border;
         let muted_foreground = theme.muted_foreground;
         let t = design::tokens(cx);
         self.sync_window_title(window);
@@ -5368,8 +5374,6 @@ impl Render for Shell {
                     .justify_between()
                     .items_center()
                     .sovra_surface(Surface::Chrome, cx)
-                    .border_t_1()
-                    .border_color(border)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
                     // The installed version, quietly bottom left, for "which version do I have?".
@@ -5572,7 +5576,6 @@ impl Shell {
             ScreenRoute::Unlock | ScreenRoute::Login => crate::WINDOW_BRAND,
             ScreenRoute::MainWorkspace => self.state.active_tab.label_in(&self.state.language),
         };
-        let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
         let title = div()
             .id("title-bar-page")
@@ -5600,7 +5603,8 @@ impl Shell {
             // system's own close button.
             .on_close_window(|_, window, cx| crate::window_host::request_close(window, cx))
             .sovra_surface(Surface::Chrome, cx)
-            .border_color(border)
+            // Its tone tells it apart from the page, so it needs no line.
+            .border_color(gpui_kit::transparent_black())
             // The kit sizes the drag strip from its children's intrinsic widths.
             // Lay out the text only after the buttons have taken their space.
             .child(
