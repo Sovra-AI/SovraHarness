@@ -56,7 +56,7 @@ accounts, memory or connections.
 | --- | --- |
 | `vault.json` | Present only when opt-in local data encryption (`SVE1`) is enabled. Owner-only (`0600` on Unix / owner-only DACL on Windows) manifest holding Argon2id parameters, salt, wrapped DEK slots (passphrase, recovery key, and optional OS keychain), and unlock/auto-lock settings. |
 | `memory/` | Embedded memory database and persisted workspace records. Runs as a local SurrealKV directory by default; when opt-in local data encryption is enabled, runs in memory while unlocked and persists atomically as `memory/memory.sve1` with zero plaintext SurrealKV files on disk. Workflows and their runs are in it. |
-| `workflow-records/` | What a workflow's file steps did, one small file for each, so that none is done twice: names of files and folders, and a mark of their content (outside `SVE1` local encryption) |
+| `workflow-records/` | What a workflow's file steps did, one small file for each, so that none is done twice: names of files and folders, and a mark of their content (encrypted when local encryption is enabled) |
 | `models/` | Connection metadata and preferences (`connections.json`, encrypted when local encryption is enabled) and cached catalogs (`catalogs/`) |
 | `attachments/` | Managed chat attachments (encrypted when local encryption is enabled) |
 | `skills/` | Imported skill packages |
@@ -69,6 +69,7 @@ accounts, memory or connections.
 | `laya/` | Laya weights, downloaded only when you ask (public weights; outside `SVE1` local encryption) |
 | `whatsapp/` | WhatsApp session database, including pairing credentials (`whatsapp/session.sqlite`; managed outside `SVE1` local encryption) |
 | `connected-services/services.json` | Saved MCP service catalog (encrypted when local encryption is enabled) |
+| `connected-services/services-offered.json` | What each service offered last (encrypted when local encryption is enabled) |
 | `schedules.json` | Scheduled prompts, timed sends and run history (encrypted when local encryption is enabled) |
 | `groups/` | Group records (`group*.json`, encrypted when local encryption is enabled) and shared state; `groups/network.json` holds this computer's own relay, if one was chosen |
 | `training/` | Training runs (`run-<id>.train`, which include the chosen text, with chart notes beside them), a pointer to the latest run, `models/` holding every model trained here or received from the group, and `outlets.json` with the storage bucket and Ollama choices (never the bucket's secret key, which is in the credential store as `training-bucket-secret`). The `knowledge-set/` folder holds prepared marked text; `tune/` holds downloaded chat models, taught models and unfinished teaching text/checkpoints. Training files remain outside `SVE1` local encryption. Some temporary and explicitly removed files are deleted. See [Training: where files live](training.md#where-files-live). |

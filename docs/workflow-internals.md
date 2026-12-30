@@ -3997,7 +3997,7 @@ runner around them at start-up (`serve` in `sovra-runtime/src/lib.rs`):
 ```rust
 // In sovra-app:
 let files: Arc<dyn WorkflowFiles> =
-    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, home, now));
+    Arc::new(LocalWorkflowFiles::new(records_folder, sovra_folders, home, now).with_vault(vault));
 // In the runtime, inside its tokio runtime:
 let runner: Arc<dyn ActionRunner> = Arc::new(
     BuiltinActionRunner::new(notifications.poster(), chats.lines(), artifacts.clone(), files)
@@ -4008,6 +4008,12 @@ let runner: Arc<dyn ActionRunner> = Arc::new(
 
 - `records_folder` is a private folder of Sovra's own, the same one every
   time Sovra starts. The app uses `workflow-records` in its data folder.
+- `vault` is what encrypts the rest of Sovra's data. With local encryption on, a record is
+  encrypted and bound to the name of its file. While Sovra is locked no record can be read or
+  written, so a call changes nothing, and what happened before "cannot be told", which is not
+  "never happened". `migrate_vault` moves the records when encryption is turned on or off. It
+  waits up to ten seconds for calls that are going, and keeps each record's age, which decides
+  when it is cleared away.
 - `sovra_folders` are the folders Sovra keeps its own files in. The app gives
   its data folder, the usual one, and the one of the second development copy:
   whichever copy runs, it keeps out of the others.
@@ -5206,6 +5212,10 @@ off.
   is signed in nothing is carried out, answered, listed or made, and no screen and not the bell
   hears of a workflow, also from the start. What the disk holds when a step is carried out is
   shown by opening a copy of it.
+  With the app's own file actions, words that only the test's workflows hold are looked for in
+  every file under Sovra's folder and in its log: none is found while encryption is on. The
+  power goes while encryption is turned on, and off, with memory moved and the records not:
+  after the next unlocking nothing can be read, the run goes on and no file step is repeated.
 - **Phones and chat while nobody is signed in** (`tests/workflow_phone.rs`): a paired phone's
   requests and the helper's tools reach no workflow, and do again after signing in.
 - **A question in a chat** (`tests/workflow_runs/in_a_chat.rs`): the question and its

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use sovra_core::auth::{AuthCommand, AuthEvent, AuthField, AuthProvider, AuthRecords};
+use sovra_core::models::{ModelError, ModelSecret};
 use sovra_core::records::{RecordCommand, RecordEvent, RecordKind, RecordRow};
 use sovra_core::server::{ServerCommand, ServerStats};
 use sovra_core::vault::{
@@ -17,7 +18,8 @@ use sovra_core::{
     MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore,
     NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
 };
-use sovra_providers::vault::VaultManager;
+use sovra_providers::CredentialStore;
+use sovra_providers::vault::{VaultManager, VaultMigrationState};
 use sovra_runtime::{Client, JsonScheduleStore, RuntimeServices, TerminalConfig, VaultConfig};
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -1221,4 +1223,113 @@ fn a_new_key_is_kept_and_sovra_locked_when_memory_does_not_open_either_way() {
         )
         .then_some(())
     });
+}
+
+/// The computer's keychain, for as long as the test runs.
+#[derive(Default)]
+struct Keychain(Mutex<BTreeMap<String, ModelSecret>>);
+
+impl CredentialStore for Keychain {
+    fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
+        let kept = self.0.lock().expect("the keychain");
+        Ok(kept.get(id).cloned().unwrap_or_default())
+    }
+
+    fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
+        let mut kept = self.0.lock().expect("the keychain");
+        kept.insert(id.to_owned(), secret.clone());
+        Ok(())
+    }
+
+    fn delete(&self, id: &str) -> Result<(), ModelError> {
+        self.0.lock().expect("the keychain").remove(id);
+        Ok(())
+    }
+}
+
+/// Sovra stopped while it was turning encryption on, or off: some files are
+/// encrypted and some are not. Encryption is on, so the next unlocking
+/// encrypts what is left, whether a person or the keychain unlocks.
+#[test]
+fn a_stop_halfway_leaves_nothing_readable_after_the_next_unlocking() {
+    let halfway = [
+        VaultMigrationState::MigratingToEncrypted,
+        VaultMigrationState::MigratingToPlaintext,
+    ];
+    for (state, mode) in halfway.into_iter().flat_map(|state| {
+        [
+            (state, UnlockMode::PassphraseEveryLaunch),
+            (state, UnlockMode::OsKeychainAutoUnlock),
+        ]
+    }) {
+        let dir = tempfile::tempdir().expect("a folder of its own");
+        let data_dir = dir.path().to_path_buf();
+        let manager = VaultManager::new(data_dir.clone(), Some(Arc::new(Keychain::default())))
+            .with_kdf_params(19_456, 2, 1);
+        let (_, key, _) = manager
+            .create_vault(NEW_PASSPHRASE, mode, AutoLockDuration::Off, state)
+            .expect("a vault");
+        let services = data_dir.join("connected-services");
+        std::fs::create_dir_all(&services).expect("its folder");
+        let done = data_dir.join("schedules.json");
+        let left = [
+            services.join("services.json"),
+            services.join("services-offered.json"),
+        ];
+        let already = SharedVaultCipher::unlocked(key)
+            .encrypt_for("schedules", b"schedules.json", b"{\"schedules\":[]}")
+            .expect("it is encrypted");
+        std::fs::write(&done, &already).expect("written");
+        for path in &left {
+            std::fs::write(path, b"{\"said\":\"Quokka\"}").expect("written");
+        }
+
+        let store = || Arc::new(TestMemory::new()) as Arc<dyn MemoryStore>;
+        let opening = move || -> sovra_runtime::VaultMemoryOp {
+            Arc::new(move || Box::pin(async move { Ok(store()) }))
+        };
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut harness = Harness::start(RuntimeServices {
+            memory: Some(Box::new(move || Box::pin(async move { Ok(store()) }))),
+            vault: Some(VaultConfig {
+                data_dir: data_dir.clone(),
+                manager: manager.clone(),
+                cipher: SharedVaultCipher::plaintext(),
+                open_encrypted_memory: opening(),
+                migrate_memory_to_encrypted: opening(),
+                reopen_plaintext_memory: opening(),
+                migrate_memory_to_plaintext: opening(),
+                flush_encrypted_memory: Arc::new(|_| Box::pin(async { Ok(()) })),
+                migrate_adapters: Arc::new({
+                    let asked = Arc::clone(&asked);
+                    move |encrypt| {
+                        asked.lock().expect("what was asked").push(encrypt);
+                        Ok(())
+                    }
+                }),
+            }),
+            ..RuntimeServices::default()
+        });
+        harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+        if mode == UnlockMode::PassphraseEveryLaunch {
+            assert!(asked.lock().expect("what was asked").is_empty());
+            harness.send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+                passphrase: NEW_PASSPHRASE.into(),
+            }));
+            harness.wait_for(|e| match e {
+                Event::Vault(VaultEvent::Unlocked) => Some(()),
+                Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+                _ => None,
+            });
+        }
+        harness.shutdown();
+
+        for path in &left {
+            let kept = std::fs::read(path).expect("it is still there");
+            assert!(is_encrypted_blob(&kept), "{state:?}, {mode:?}: {path:?}");
+        }
+        assert_eq!(*asked.lock().expect("what was asked"), [true]);
+        let manifest = manager.load_manifest().expect("read").expect("it is on");
+        assert_eq!(manifest.state, VaultMigrationState::Active);
+    }
 }

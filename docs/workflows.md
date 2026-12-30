@@ -451,8 +451,7 @@ with a set time, choose an auto-lock time that suits it: Sovra does not count a 
 being there.
 
 If you [encrypt Sovra's data](login-and-server-alpha.md#opt-in-local-data-encryption), that
-covers your workflows and what their runs keep. A short record of each file step, with the
-names of the file and its folder, is not encrypted.
+covers your workflows, what their runs keep and the short record of each file step.
 
 ## On your phone
 

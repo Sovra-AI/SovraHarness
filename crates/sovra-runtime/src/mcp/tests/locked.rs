@@ -86,7 +86,7 @@ async fn a_step_finds_its_app_once_a_sovra_that_started_locked_is_unlocked() {
             .map(|name| std::fs::read(dir.join(name)).expect("it is kept"))
     };
     let before = kept();
-    assert!(is_encrypted_blob(&before[0]));
+    assert!(before.iter().all(|kept| is_encrypted_blob(kept)));
 
     // Started again, and locked.
     let vault = SharedVaultCipher::locked();

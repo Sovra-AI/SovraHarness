@@ -13,6 +13,7 @@ mod calls;
 mod database;
 mod endpoints;
 mod offered;
+pub(crate) use offered::FILE as OFFERED_FILE;
 mod pi_deployment;
 mod pi_discovery;
 mod pi_pairing;

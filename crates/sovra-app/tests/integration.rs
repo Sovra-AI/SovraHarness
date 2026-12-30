@@ -17,6 +17,9 @@ mod http;
 // start one that is wired as the real one is.
 #[path = "../src/memory.rs"]
 mod memory;
+// The app's own log, to see that nothing of a workflow is said in it.
+#[path = "../src/logging.rs"]
+mod logging;
 
 mod code_workspace;
 mod decision_records;

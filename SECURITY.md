@@ -110,15 +110,19 @@ profile in the sidebar). See
 - **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
   via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
   leaving zero plaintext SurrealKV files on disk while encrypted; workflows and
-  their runs are in it),
+  their runs are in it), the records of workflows' file steps
+  (`workflow-records/`: names of files and folders, and a mark of their content),
   `attachments/`, `code/snapshots/`, `code/` (`sessions.json`, conversation
   files and `unfinished/`), `schedules.json`, `notifications/`,
-  `models/connections.json`, `connected-services/services.json`,
+  `models/connections.json`, `connected-services/` (`services.json` and
+  `services-offered.json`, what each linked service offers),
   `storage/places.json`, `terminal/settings.json`, `remote-control/phones.json`,
   `plugins/` (`plugins.json` and plugin workspace data), and `groups/`
   (`groups.db` records, sealed while encryption is on, or `group*.json` if the
   database cannot be opened). Turning encryption on or off migrates these stores
-  atomically without a restart; on SSDs and copy-on-write filesystems,
+  atomically without a restart. If Sovra stops halfway, in either direction,
+  encryption stays on and the next unlocking encrypts what was left readable.
+  On SSDs and copy-on-write filesystems,
   deleting prior plaintext files when turning encryption on later does not
   guarantee physical erasure of old blocks (enabling it during first-time
   setup avoids writing plaintext first).
@@ -127,10 +131,7 @@ profile in the sidebar). See
   `screen-packages/`), external-process data (`chrome-profile`,
   `local-databases/mysql`, `local-databases/sqlite`, `whatsapp/session.sqlite`,
   `file-index/`), training runs and project recordings, ephemeral IPC files
-  (`running/`, `development-control/`, `bug-reports/`), the records of
-  workflows' file steps (`workflow-records/`: names of files and folders, and a
-  mark of their content), what each linked service offers
-  (`connected-services/services-offered.json`), application logs
+  (`running/`, `development-control/`, `bug-reports/`), application logs
   (`logs/`, directory tightened to `0700` on Unix; no universal
   secret-redaction filter), external project folders (`~/Sovra Projects`), and
   data sent to cloud AI models, connected services or Groups.
@@ -739,8 +740,9 @@ suggestion declined.
 
 **What is kept.** Every run, a test run too, keeps a history in Sovra's data folder. It holds
 what each step was given and gave back: file names, up to 128 KB of text from each file read,
-the words of questions, and your answers. It is not encrypted. Other programs running under
-your account can read it and change it.
+the words of questions, and your answers. It is encrypted only while you have
+[local encryption](#data-and-execution-boundaries) turned on. Without that, other programs running under your
+account can read it and change it.
 
 - Deleting a workflow deletes the history of all its runs. A run that is still going is
   stopped first.

@@ -10,11 +10,13 @@ use std::sync::atomic::AtomicI64;
 
 use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
 use sovra_core::auth::{AuthCommand, AuthEvent};
-use sovra_core::vault::{AutoLockDuration, UnlockMode, VaultCommand, VaultEvent};
+use sovra_core::vault::{
+    AutoLockDuration, UnlockMode, VaultCommand, VaultEvent, is_encrypted_blob,
+};
 use sovra_core::workflow_runs::{STARTING_UP, WhyWaiting};
 use sovra_core::workflows::{NextStart, StartTime, When};
 use sovra_core::{LocalZone, SharedVaultCipher};
-use sovra_providers::vault::VaultManager;
+use sovra_providers::vault::{VaultManager, VaultMigrationState};
 use sovra_runtime::VaultConfig;
 use sovra_runtime::workflows::WorkflowClock;
 
@@ -34,6 +36,10 @@ enum Hands {
     Watched(Arc<dyn Fn(&ActionCall) + Send + Sync>),
     /// The same, with a first step that does not end.
     Stuck,
+    /// The app's own, which work on this computer's disk. This is called each
+    /// time encryption is turned on or off, once memory is in its new form and
+    /// before the records of the file steps are, with whether it is turned on.
+    Real(Arc<dyn Fn(bool) + Send + Sync>),
 }
 
 struct Watching {
@@ -81,6 +87,32 @@ fn copy_folder(from: &Path, to: &Path) {
     }
 }
 
+fn readable_in(folder: PathBuf, words: &[&str]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut folders = vec![folder];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = std::fs::read(&path).unwrap();
+            if words.iter().any(|word| holds(&bytes, word)) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+fn holds(bytes: &[u8], word: &str) -> bool {
+    let wide: Vec<u8> = word.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    [word.as_bytes(), &wide]
+        .iter()
+        .any(|word| bytes.windows(word.len()).any(|part| part == *word))
+}
+
 fn turn_on() -> VaultCommand {
     VaultCommand::Enable {
         passphrase: PASSPHRASE.into(),
@@ -100,19 +132,35 @@ impl Computer {
             world: Arc::clone(&self.world),
             life: Life::long(),
         };
-        let runner: Option<Arc<dyn ActionRunner>> = match hands {
+        // As `main.rs` has them.
+        let files = Arc::new(
+            LocalWorkflowFiles::new(
+                data.join("workflow-records"),
+                vec![data.clone()],
+                None,
+                a_moment_ago(),
+            )
+            .with_vault(cipher.clone()),
+        );
+        let mut halfway: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(|_| {});
+        let actions = match hands {
             Hands::None => None,
-            Hands::Scripted => Some(Arc::new(runner)),
-            Hands::Watched(before) => Some(Arc::new(Watching {
+            Hands::Scripted => Some(WorkflowActions::Runner(Arc::new(runner))),
+            Hands::Watched(before) => Some(WorkflowActions::Runner(Arc::new(Watching {
                 before,
                 stuck: AtomicBool::new(false),
                 runner,
-            })),
-            Hands::Stuck => Some(Arc::new(Watching {
+            }))),
+            Hands::Stuck => Some(WorkflowActions::Runner(Arc::new(Watching {
                 before: Arc::new(|_| {}),
                 stuck: AtomicBool::new(true),
                 runner,
-            })),
+            }))),
+            Hands::Real(seen) => {
+                halfway = seen;
+                let files: Arc<dyn WorkflowFiles> = files.clone();
+                Some(WorkflowActions::BuiltIn { files })
+            }
         };
         let runs = memory.runs;
         let client = sovra_runtime::start_with_services(
@@ -120,10 +168,10 @@ impl Computer {
             AgentConfig::default(),
             RuntimeServices {
                 memory: Some(memory.open_plain),
-                workflows: runner.map(|runner| WorkflowServices {
+                workflows: actions.map(|actions| WorkflowServices {
                     clock,
                     store: runs,
-                    actions: WorkflowActions::Runner(runner),
+                    actions,
                     settings: DriverSettings {
                         longest_nap: Duration::from_millis(200),
                         retry_nap: Duration::from_millis(50),
@@ -144,7 +192,12 @@ impl Computer {
                     reopen_plaintext_memory: memory.reopen_plaintext,
                     migrate_memory_to_plaintext: memory.to_plaintext,
                     flush_encrypted_memory: memory.flush_encrypted,
-                    migrate_adapters: Arc::new(|_| Ok(())),
+                    migrate_adapters: Arc::new(move |encrypt| {
+                        halfway(encrypt);
+                        files
+                            .migrate_vault(encrypt)
+                            .map_err(|error| error.to_string())
+                    }),
                 }),
                 ..RuntimeServices::default()
             },
@@ -155,6 +208,16 @@ impl Computer {
 
     fn scripted(&self) -> Sovra {
         self.open(Hands::Scripted, None)
+    }
+
+    fn as_the_app_is(&self) -> Sovra {
+        self.open(Hands::Real(Arc::new(|_| {})), None)
+    }
+
+    /// The files under Sovra's folder that hold one of `words` as anybody
+    /// could read it, in either way a text is written down.
+    fn readable(&self, words: &[&str]) -> Vec<PathBuf> {
+        readable_in(self.sovras_folder(), words)
     }
 }
 
@@ -886,4 +949,176 @@ fn a_step_is_carried_out_only_once_its_entry_is_on_the_disk() {
         StartAnswer::AlreadyStarted { run }
     );
     sovra.close();
+}
+
+/// Words that nothing but these workflows hold: a title, the name of a folder,
+/// a question, and what is written down.
+const SECRETS: [&str; 5] = [
+    "Quokkaplan",
+    "Numbatnotiz",
+    "Bilbyfrage",
+    "Dunnartordner",
+    "Kowariwort",
+];
+
+/// Makes a folder of the person's, which leaves a record of it, asks, and then
+/// saves a note.
+fn secret_steps(documents: &str) -> Vec<Step> {
+    vec![
+        act(
+            "folder",
+            "files.make_folder",
+            &[("name", "Dunnartordner"), ("folder", documents)],
+        ),
+        Step::AskMeFirst(AskStep {
+            id: StepId::from("ask"),
+            question: Template::plain("Bilbyfrage 🦘?"),
+            answer: AskKind::Approval,
+            who: vec![Who::Me],
+            expires_after_ms: 10 * 60_000,
+            on_expiry: OnExpiry::Refuse,
+        }),
+        act(
+            "note",
+            "note.save",
+            &[("title", "Numbatnotiz"), ("text", "Kowariwort 你好")],
+        ),
+        act("line", "chat.say", &[("text", "Numbatnotiz is saved.")]),
+    ]
+}
+
+/// Nothing at all, as the search for something readable finds it.
+const NOWHERE: [PathBuf; 0] = [];
+
+#[test]
+fn nothing_a_workflow_keeps_can_be_read_with_encryption_on_and_all_of_it_comes_back() {
+    let computer = Computer::new("encrypted");
+    // As talkative as a development build has it.
+    let logs = computer.root.join("logs");
+    let logging = crate::logging::init(&logs).expect("no other test here has a log");
+    let documents = computer.documents();
+    let mut sovra = computer.as_the_app_is();
+    let on = sovra.build_of("Quokkaplan", secret_steps(documents.to_str().unwrap()));
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    // The search finds what there is to find while encryption is off: in the
+    // database, and in the record of the folder.
+    let before = computer.readable(&SECRETS);
+    for kept in ["memory", "workflow-records"] {
+        let kept = computer.sovras_folder().join(kept);
+        assert!(
+            before.iter().any(|path| path.starts_with(&kept)),
+            "{before:?}"
+        );
+    }
+
+    // Turned on in the middle of a run, which goes on afterwards.
+    sovra.runs = RunsState::default();
+    sovra.encrypt();
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+    all_done(&sovra.see_through(&run));
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+
+    // A second run writes everything while encryption is on, and is in the
+    // middle of it when Sovra is locked, closed, opened and unlocked.
+    let another = documents.join("another");
+    std::fs::create_dir_all(&another).unwrap();
+    let second = sovra.build_of("Quokkaplan zwei", secret_steps(another.to_str().unwrap()));
+    let StartAnswer::Started { run: going } = sovra.pressed(&second, "press-2") else {
+        panic!("the second run starts");
+    };
+    sovra.until("the second run to ask", |_, sovra| sovra.question(&going));
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+    sovra.lock();
+    sovra.close();
+    assert_eq!(computer.readable(&SECRETS), NOWHERE);
+    let mut sovra = computer.as_the_app_is();
+    sovra.unlock();
+    sovra.until("the second run to ask again", |_, sovra| {
+        sovra.question(&going)
+    });
+
+    // Turned off in the middle of that run, which goes on, and does nothing
+    // again that it had done.
+    sovra.runs = RunsState::default();
+    sovra.decrypt();
+    let snapshot = computer.sovras_folder().join("memory").join("memory.sve1");
+    assert!(!snapshot.exists());
+    let records = computer.sovras_folder().join("workflow-records");
+    let records: Vec<Vec<u8>> = std::fs::read_dir(records)
+        .unwrap()
+        .map(|record| std::fs::read(record.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(records.len(), 2);
+    assert!(!records.iter().any(|record| is_encrypted_blob(record)));
+    all_done(&sovra.see_through(&going));
+    assert!(another.join("Dunnartordner").is_dir());
+    sovra.close();
+
+    let mut sovra = computer.as_the_app_is();
+    for (view, run) in [(&on, &run), (&second, &going)] {
+        all_done(&sovra.see_through(run));
+        let DeskEvent::Opened { view: opened } = sovra.desk(DeskCommand::Open {
+            id: view.id.clone(),
+        }) else {
+            panic!("it is still there");
+        };
+        assert_eq!(opened.definition, view.definition);
+    }
+    let notes = sovra.library();
+    let notes = notes.iter().filter(|note| note.title == "Numbatnotiz");
+    assert_eq!(notes.count(), 2);
+    sovra.close();
+
+    // In all of that, nothing of it was said in the log.
+    drop(logging);
+    assert!(!readable_in(logs.clone(), &["workflow run started"]).is_empty());
+    assert_eq!(readable_in(logs, &SECRETS), NOWHERE);
+}
+
+#[test]
+fn a_stop_while_encryption_is_turned_on_or_off_is_made_good_at_the_next_unlocking() {
+    let computer = Computer::new("halfway");
+    let half = |encrypt: bool| {
+        let name = if encrypt { "half-on" } else { "half-off" };
+        computer.root.join(name)
+    };
+    // The power goes when memory has its new form and the records do not.
+    let look = {
+        let (from, on, off) = (computer.sovras_folder(), half(true), half(false));
+        move |encrypt: bool| copy_folder(&from, if encrypt { &on } else { &off })
+    };
+    let documents = computer.documents();
+    let mut sovra = computer.open(Hands::Real(Arc::new(look)), None);
+    let on = sovra.build_of("Quokkaplan", secret_steps(documents.to_str().unwrap()));
+    let StartAnswer::Started { run } = sovra.pressed(&on, "press-1") else {
+        panic!("the run starts");
+    };
+    sovra.until("the run to ask", |_, sovra| sovra.question(&run));
+    sovra.encrypt();
+    sovra.decrypt();
+    sovra.close();
+
+    for encrypt in [true, false] {
+        std::fs::remove_dir_all(computer.sovras_folder()).unwrap();
+        std::fs::rename(half(encrypt), computer.sovras_folder()).unwrap();
+        assert_ne!(computer.readable(&SECRETS), NOWHERE, "{encrypt}");
+        let mut sovra = computer.as_the_app_is();
+        sovra.unlock();
+        assert_eq!(computer.readable(&SECRETS), NOWHERE, "{encrypt}");
+        let state = VaultManager::new(computer.sovras_folder(), None)
+            .load_manifest()
+            .unwrap()
+            .unwrap()
+            .state;
+        assert_eq!(state, VaultMigrationState::Active);
+        all_done(&sovra.see_through(&run));
+        assert_eq!(computer.readable(&SECRETS), NOWHERE, "{encrypt}");
+        // It can be turned off afterwards, and everything is there.
+        sovra.decrypt();
+        sovra.still_has(&on, &[&run]);
+        sovra.close();
+    }
 }

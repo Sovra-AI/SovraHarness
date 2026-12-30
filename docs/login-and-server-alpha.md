@@ -156,7 +156,9 @@ Sovra gives a step that is going about two seconds to finish before it locks.
   guarantee physical erasure of prior disk blocks; turning encryption on during
   first-time setup avoids writing plaintext first. When encryption cannot be
   turned on, Sovra says why, opens your data as it was and goes on without a
-  restart.
+  restart. If Sovra or the computer stops while encryption is being turned on or
+  off, encryption is on when you open Sovra again. Unlocking then encrypts
+  whatever was left readable. To turn it off, choose **Turn off encryption** again.
 
 ### What is encrypted and what stays outside
 
@@ -170,8 +172,10 @@ When local data encryption is enabled, Sovra encrypts:
   snapshots).
 - `code/` (`sessions.json`, conversation files, and `unfinished/` records).
 - `schedules.json`, `notifications/`, `models/connections.json`,
-  `connected-services/services.json`, `storage/places.json`,
-  `terminal/settings.json`, and `remote-control/phones.json`.
+  `connected-services/` (`services.json` and `services-offered.json`),
+  `storage/places.json`, `terminal/settings.json`, and
+  `remote-control/phones.json`.
+- `workflow-records/` (what the file steps of your workflows did).
 - `plugins/` (`plugins.json` and plugin workspace data) and `groups/`
   (`group*.json`).
 
