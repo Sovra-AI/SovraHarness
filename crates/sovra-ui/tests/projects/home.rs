@@ -534,7 +534,7 @@ fn a_chat_that_was_moved_is_open_in_its_project(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_helper_opens_where_it_was_pressed(cx: &mut TestAppContext) {
-    let page = open(cx, 1280., 820., vec![kitchen()]);
+    let page = open(cx, 1280., 1600., vec![kitchen()]);
     page.events
         .send_blocking(Event::Teams(sovra_core::teams::TeamEvent::Loaded {
             members: sovra_core::teams::default_team(),

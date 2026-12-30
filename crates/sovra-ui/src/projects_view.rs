@@ -2195,9 +2195,11 @@ impl Render for ProjectsView {
         if closed || lost {
             self.focus = PageFocus::Wanted;
         }
+        // A menu gives the keyboard back to what had it. After a click that is
+        // the page, where nothing shows how to open the menu again.
         if let Some(button) = self.menu_closed.take()
-            && lost
             && !closed
+            && (lost || self.page_focus.is_focused(window))
         {
             self.focus = PageFocus::Kept;
             button.focus(window, cx);
