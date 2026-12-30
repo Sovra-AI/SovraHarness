@@ -20,7 +20,9 @@ Only the Sovra mark is imported as an image asset. It remains SVG, including its
 original radial gradient. `assets.rs` embeds it with `include_bytes!` and delegates
 other paths to the GPUI icon bundle. No asset fetches, runtime file paths, browser
 framework, CSS engine, external fonts or added runtime dependencies are required.
-Use `img(assets::SOVRA_LOGO)` with a named image wrapper; GPUI's `svg()` paints an
+Use `img(assets::logo(size))` with a named image wrapper, as `shell::logo` does. It draws
+the mark for the pixels it has on the screen; from the file itself the toolkit makes a
+picture of thousands of pixels and shrinks it, with jagged edges. GPUI's `svg()` paints an
 alpha mask and would discard the brand colours. Do not add raster/logo variants.
 
 ## Using the system
@@ -133,6 +135,10 @@ Streamed reply events wait one frame (8 ms) and then apply together, up to 1024
 queued events, instead of redrawing once per token.
 
 The pinned GPUI `ListState` owns variable-height virtualization and `FollowMode::Tail`.
+A saved conversation opens on a recent page of messages and loads earlier pages as
+the reader scrolls toward the start, so only loaded assistant messages retain a
+`TextViewState` while older messages wait until scrolled into view. Prepending an
+earlier page splices rows at the start so the reader keeps their place.
 It follows additions and Markdown remeasurement until the user scrolls up, keeps
 the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the

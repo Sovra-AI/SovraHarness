@@ -88,10 +88,6 @@ impl Hello {
     pub(crate) fn begin(&mut self, conversations: usize) {
         self.place.get_or_insert(conversations);
     }
-
-    pub(crate) fn stop_waiting(&mut self) {
-        self.waited = true;
-    }
 }
 
 impl Shell {
@@ -117,6 +113,15 @@ impl Shell {
             waited: self.hello.waited,
             ..Hello::default()
         };
+    }
+
+    /// The empty chat now says what it can. Everything is drawn again only where that is seen.
+    pub(crate) fn stop_waiting_for_first_words(&mut self, cx: &mut Context<Self>) {
+        let seen = self.state.active_tab == NavTab::Chat && !self.knows_what_to_say();
+        self.hello.waited = true;
+        if seen {
+            self.refresh(cx);
+        }
     }
 
     /// Whether Sovra knows what to say: the hour for the greeting, the saved chats for the

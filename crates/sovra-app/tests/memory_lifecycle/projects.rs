@@ -474,6 +474,7 @@ fn a_new_chat_knows_the_enabled_folder_even_when_no_words_match_the_question() {
     }
     driver.project(ProjectCommand::Board {
         id: "test".into(),
+        board_id: None,
         revision: 0,
         action: BoardAction::Add {
             title: "Phone florist".into(),
@@ -736,6 +737,7 @@ fn project_meeting_actions_persist_and_only_the_right_chat_gets_meeting_context(
         title: "Staff catch-up".into(),
         notes: "MEETINGONLY445\nTodo: Call Malik tomorrow at 9am".into(),
         add_actions: true,
+        board_id: None,
     };
     driver.send(Command::Projects(ProjectCommand::SaveMeeting {
         id: "test".into(),

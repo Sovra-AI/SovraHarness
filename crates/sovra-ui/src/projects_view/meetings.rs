@@ -49,6 +49,7 @@ struct Editor {
     title: Entity<InputState>,
     notes: Entity<TextareaState>,
     add_actions: bool,
+    board_id: Option<String>,
     pending: Option<String>,
     _events: [Subscription; 2],
 }
@@ -208,6 +209,7 @@ impl ProjectsView {
                 // A detected commitment is a suggestion until the person
                 // explicitly chooses to add cards for this save.
                 add_actions: false,
+                board_id: None,
                 pending: None,
                 _events: events,
             },
@@ -251,6 +253,7 @@ impl ProjectsView {
             title: editor.title.read(cx).value().trim().to_owned(),
             notes: editor.notes.read(cx).value().to_string(),
             add_actions: !copy && editor.add_actions,
+            board_id: editor.board_id.clone(),
         };
         let key = meeting.id.clone();
         let command = ProjectCommand::SaveMeeting {
@@ -590,6 +593,49 @@ impl ProjectsView {
                     .whitespace_normal()
                     .child(design::paragraph(format!("• {title}")))
             }))
+            .when(editor.add_actions && project.board_count() > 1, |panel| {
+                let selected_board = editor.board_id.as_deref().unwrap_or(&project.board.id);
+                let mut picker = h_flex()
+                    .id("meeting-board-picker")
+                    .test_support()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(t.text_secondary)
+                            .child("Add cards to:"),
+                    );
+                for (index, board) in project.boards().enumerate() {
+                    let chosen = board.id == selected_board;
+                    let pid = project.id.clone();
+                    let bid = board.id.clone();
+                    let tone =
+                        t.tiles.categories[board.color_index as usize % t.tiles.categories.len()];
+                    picker = picker.child(
+                        design::button(("meeting-board-choice", index), board.name.clone(), cx)
+                            .xsmall()
+                            .selected(chosen)
+                            .toggled(chosen)
+                            .child(
+                                div()
+                                    .w(t.space.small)
+                                    .h(t.space.small)
+                                    .rounded(t.radius.pill)
+                                    .bg(tone.foreground),
+                            )
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                if let Some(ed) = view.meetings.drafts.get_mut(&pid) {
+                                    ed.board_id = Some(bid.clone());
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+                panel.child(picker)
+            })
             .into_any_element()
     }
 
@@ -600,17 +646,17 @@ impl ProjectsView {
     ) -> AnyElement {
         let t = design::tokens(cx);
         let links = meeting.actions.iter().filter_map(|action| {
-            let card = project
-                .board
-                .cards
-                .iter()
-                .find(|card| card.id == action.card_id)?;
+            let (board, card) = project.find_card(action.card_id)?;
             let status = if card.archived {
                 "Archived"
             } else {
                 card.column.label()
             };
-            let mut text = format!("{status} · {}", card.title);
+            let mut text = if project.board_count() > 1 {
+                format!("{} · {status} · {}", board.name, card.title)
+            } else {
+                format!("{status} · {}", card.title)
+            };
             if !card.archived
                 && card.column != sovra_core::projects::BoardColumn::Done
                 && let Some(at) = card.reminder

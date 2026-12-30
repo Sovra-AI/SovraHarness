@@ -87,11 +87,17 @@ impl ProjectTool {
                     .and_then(|o| o.remove("revision"))
                     .and_then(|n| n.as_u64())
                     .ok_or("List the board first and use its board_revision.")?;
+                let board_id = args
+                    .as_object_mut()
+                    .and_then(|o| o.remove("board_id"))
+                    .and_then(|v| v.as_str().map(str::to_owned));
                 let action:BoardAction=serde_json::from_value(args).map_err(|_|"Choose add with a title or move with a card number, and specify the column.")?;
                 if !matches!(action, BoardAction::Add { .. } | BoardAction::Move { .. }) {
                     return Err("Chat can only add or move a card.".into());
                 }
-                self.project.change(revision, action).await
+                self.project
+                    .change(revision, board_id.as_deref(), action)
+                    .await
             }
         }
     }
@@ -132,7 +138,7 @@ impl Tool for ProjectTool {
                 json!({"type":"object","properties":{"id":{"type":"string"},"offset":offset},"required":["id"],"additionalProperties":false})
             }
             Operation::Change => {
-                json!({"type":"object","properties":{"revision":{"type":"integer","minimum":0},"action":{"type":"string","enum":["add","move"]},"column":{"type":"string","enum":["to_do","in_progress","done"]},"id":{"type":"integer","minimum":1},"title":{"type":"string","maxLength":120},"details":{"type":"string","maxLength":2000}},"required":["revision","action","column"],"additionalProperties":false})
+                json!({"type":"object","properties":{"revision":{"type":"integer","minimum":0},"board_id":{"type":"string"},"action":{"type":"string","enum":["add","move"]},"column":{"type":"string","enum":["to_do","in_progress","done"]},"id":{"type":"integer","minimum":1},"title":{"type":"string","maxLength":120},"details":{"type":"string","maxLength":2000}},"required":["revision","action","column"],"additionalProperties":false})
             }
         })
     }
@@ -223,7 +229,12 @@ mod tests {
             }
             Ok(json!({"offset":offset,"text":"saved"}))
         }
-        async fn change(&self, revision: u64, action: BoardAction) -> Result<Value, String> {
+        async fn change(
+            &self,
+            revision: u64,
+            _: Option<&str>,
+            action: BoardAction,
+        ) -> Result<Value, String> {
             if revision != 7 {
                 return Err("Stale".into());
             }

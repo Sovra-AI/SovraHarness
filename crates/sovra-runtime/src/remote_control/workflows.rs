@@ -346,6 +346,8 @@ impl PhoneWorkflows {
             | DataQuery::Meetings { .. }
             | DataQuery::Meeting { .. }
             | DataQuery::SaveMeeting { .. }
+            | DataQuery::ProjectBoards { .. }
+            | DataQuery::ProjectBoardMutate { .. }
             | DataQuery::Schedules {}
             | DataQuery::Skills {}
             | DataQuery::Groups {}

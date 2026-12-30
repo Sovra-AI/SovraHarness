@@ -1,0 +1,20 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "action": {
+        "archived": true,
+        "board_id": "design",
+        "card_id": 2,
+        "op": "archive_card",
+        "revision": 3
+      },
+      "kind": "project_board_mutate",
+      "project": "kitchen"
+    },
+    "sequence": 28,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

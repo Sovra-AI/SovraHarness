@@ -1,5 +1,12 @@
 {
   "project": "kitchen",
+  "boards": [
+    {
+      "id": "main",
+      "name": "Main board",
+      "color_index": 0
+    }
+  ],
   "meeting": {
     "id": "visit-1",
     "title": "Site visit",
@@ -14,7 +21,9 @@
         "card_id": 1,
         "card_title": "Call Malik",
         "column": "to_do",
-        "archived": false
+        "archived": false,
+        "board_id": "main",
+        "board_name": "Main board"
       }
     ]
   },

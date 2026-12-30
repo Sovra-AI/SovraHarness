@@ -347,6 +347,7 @@ pub(crate) fn apply_live_project_to_book(
             notes: truncate_bytes(&meeting.notes, sovra_core::projects::MAX_MEETING_NOTES),
             revision,
             add_actions: false,
+            board_id: None,
         };
         let _ = book.save_meeting_in_zone(local_id, draft, now, &crate::user_zone());
     }
