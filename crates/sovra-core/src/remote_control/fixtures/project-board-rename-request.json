@@ -1,0 +1,19 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "action": {
+        "board_id": "design",
+        "color_index": 2,
+        "name": "Visual Design",
+        "op": "rename_board"
+      },
+      "kind": "project_board_mutate",
+      "project": "kitchen"
+    },
+    "sequence": 22,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

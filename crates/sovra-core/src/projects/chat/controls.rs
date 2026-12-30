@@ -14,10 +14,10 @@ pub const PROJECT_HELP: &str = "\
 • `Show meeting Weekly` · `Add actions from meeting Weekly` · `Open meetings`\n\
 • `Record microphone` · `Record computer audio` · `Record screen` open recording options.\n\n\
 **Manage work**\n\
-• `Open agents` · `Bring up my board`\n\
-• `Show project status` · `Add todo to call Malik tomorrow at 9am` · `Show board`\n\
-• `Move card 1 to In progress` · `Set reminder for card 1 at 14:30` · `Mark card 1 done`\n\
-• `Rename card 1 to Check quote` · `Archive card 1` · `Restore card 1`\n\n\
+• `Open agents` · `Bring up my board` · `Show boards` · `Create board: Design`\n\
+• `Show project status` · `Add todo to call Malik tomorrow at 9am` · `Add todo to Design: Review layout`\n\
+• `Move card 1 to In progress` · `Move card #1 to board Design` · `Set reminder for card 1 at 14:30`\n\
+• `Mark card 1 done` · `Rename card 1 to Check quote` · `Archive card 1` · `Restore card 1`\n\n\
 **Manage the project**\n\
 • `Add files` · `Add folder` or paste a full path after it to review on this computer.\n\
 • `Show sources` · `Open file Plan.pdf` · `Turn off source Plan.pdf` · `Refresh source Plan.pdf`\n\

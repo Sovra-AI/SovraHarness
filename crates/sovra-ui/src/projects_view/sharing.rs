@@ -500,12 +500,7 @@ impl ProjectsView {
             "The copy includes instructions, your active notes and the names of active files and folders. Files, coding links and anything switched off stay here. Check the text for private details.",
             cx,
         ));
-        let cards = project
-            .board
-            .cards
-            .iter()
-            .filter(|card| !card.archived)
-            .count();
+        let cards = project.active_card_count();
         if cards > 0 {
             panel = panel.child(
                 Checkbox::new("project-share-board")

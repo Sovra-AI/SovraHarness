@@ -31,6 +31,7 @@ fn apply(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook, expected:
         commands,
         [ProjectCommand::Board {
             id: "kitchen".into(),
+            board_id: Some("main".into()),
             revision,
             action: expected.clone()
         }]
@@ -153,6 +154,7 @@ fn board_drafts_survive_escape_switching_projects_and_failed_saves(cx: &mut Test
         page.asked(),
         [ProjectCommand::Board {
             id: "kitchen".into(),
+            board_id: Some("main".into()),
             revision: 0,
             action: expected.clone()
         }]
@@ -331,4 +333,164 @@ fn reminders_reject_invalid_times_and_can_be_removed_without_moving_a_card(
     );
     assert!(!page.shows(cx, ("board-reminder-at", 1u64)));
     assert!(page.shows(cx, ("board-todo", 1u64)));
+}
+
+#[gpui_kit::test]
+fn create_switch_rename_move_cards_and_delete_multiple_boards(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    // Only one board initially -> Delete is hidden.
+    assert!(!page.shows(cx, "board-delete"));
+    // Create a second board via board form and Escape check.
+    page.click(cx, "board-new");
+    assert!(page.shows(cx, "board-form"));
+    press(&page, cx, "escape");
+    assert!(!page.shows(cx, "board-form"));
+    assert!(page.shows(cx, "project-board-panel"));
+
+    page.click(cx, "board-new");
+    page.type_text(cx, "board-name-input", "Design");
+    page.click(cx, ("board-color", 1usize));
+    page.click(cx, "board-form-save");
+    let cmds = page.asked();
+    assert_eq!(cmds.len(), 1);
+    let ProjectCommand::CreateBoard {
+        id,
+        board_id,
+        name,
+        color_index,
+    } = &cmds[0]
+    else {
+        panic!("expected CreateBoard, got {cmds:?}");
+    };
+    assert_eq!(name, "Design");
+    assert_eq!(*color_index, 1);
+    let design_id = board_id.clone();
+    let updated = book
+        .create_board(id, &design_id, name, *color_index, Timestamp(50))
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(updated)));
+    assert!(page.shows(cx, ("board-tab", 1usize)));
+    assert!(page.shows(cx, "board-delete"));
+
+    // Quick-add a card right into the In progress lane of Design.
+    page.click(cx, ("board-lane-add", 1usize));
+    assert!(page.shows(cx, "board-editor"));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.input("Sketch layout", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    page.click(cx, "board-save");
+    let add_cmds = page.asked();
+    let ProjectCommand::Board {
+        board_id: Some(target_bid),
+        action,
+        revision,
+        ..
+    } = &add_cmds[0]
+    else {
+        panic!("expected targeted Board command, got {add_cmds:?}");
+    };
+    assert_eq!(target_bid, &design_id);
+    let updated = book
+        .change_board_in(
+            "kitchen",
+            Some(target_bid),
+            *revision,
+            action.clone(),
+            Timestamp(51),
+        )
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(updated)));
+    assert!(page.shows(cx, ("board-card", 1u64)));
+    assert!(page.shows(cx, "board-progress-track"));
+
+    // Move card #1 from Design to Main board.
+    page.click(cx, ("board-card-move", 1u64));
+    page.click(cx, ("board-card-move-target", 100u64));
+    let move_cmds = page.asked();
+    let ProjectCommand::MoveCardToBoard {
+        from_board,
+        card_id,
+        to_board,
+        column,
+        revision,
+        ..
+    } = &move_cmds[0]
+    else {
+        panic!("expected MoveCardToBoard, got {move_cmds:?}");
+    };
+    assert_eq!(from_board, &design_id);
+    assert_eq!(*card_id, 1);
+    assert_eq!(to_board, "main");
+    assert_eq!(*column, BoardColumn::InProgress);
+    let updated = book
+        .move_card_to_board(
+            "kitchen",
+            from_board,
+            *revision,
+            *card_id,
+            to_board,
+            *column,
+            Timestamp(52),
+        )
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(updated)));
+    assert!(!page.shows(cx, ("board-card", 1u64)));
+
+    // Rename Design board.
+    page.click(cx, "board-rename");
+    page.type_text(cx, "board-name-input", " UI");
+    page.click(cx, "board-form-save");
+    let rename_cmds = page.asked();
+    let ProjectCommand::RenameBoard {
+        board_id: r_bid,
+        name: r_name,
+        color_index: r_color,
+        ..
+    } = &rename_cmds[0]
+    else {
+        panic!("expected RenameBoard, got {rename_cmds:?}");
+    };
+    let updated = book
+        .rename_board("kitchen", r_bid, r_name, *r_color, Timestamp(53))
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(updated)));
+
+    // Switch to Main board and verify card #1 is there.
+    page.click(cx, ("board-tab", 0usize));
+    assert!(page.shows(cx, ("board-card", 1u64)));
+
+    // Check Light theme and 200% zoom don't panic or break controls.
+    cx.update_window(page.window.into(), |_, window, cx| {
+        Theme::change(ThemeMode::Light, None, cx);
+        design::set_interface_scale(InterfaceScale::from_percent(200), cx);
+        window.render_frame(cx);
+        if window.try_find("project-inspector").is_none() {
+            window.click("project-tools", cx);
+            window.render_frame(cx);
+        }
+        assert!(window.find("board-switcher").visible());
+        assert!(window.find("board-header").visible());
+        Theme::change(ThemeMode::Dark, None, cx);
+        design::set_interface_scale(InterfaceScale::default(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    // Two-click delete confirmation on the extra board.
+    page.click(cx, ("board-tab", 1usize));
+    page.click(cx, "board-delete");
+    assert_eq!(page.asked().len(), 0);
+    page.click(cx, "board-delete");
+    let del_cmds = page.asked();
+    assert!(matches!(
+        del_cmds.as_slice(),
+        [ProjectCommand::DeleteBoard { id, board_id }] if id == "kitchen" && board_id == &design_id
+    ));
+    let updated = book
+        .delete_board("kitchen", &design_id, Timestamp(54))
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(updated)));
+    assert!(!page.shows(cx, "board-delete"));
 }

@@ -306,7 +306,7 @@ impl Inbox {
         let mut active = BTreeSet::new();
         let mut changes = Vec::new();
         for project in book.all().iter().filter(|p| p.is_active()) {
-            for card in &project.board.cards {
+            for (_, card) in project.all_cards() {
                 let Some(time) = card.reminder else { continue };
                 if card.archived || card.column == crate::projects::BoardColumn::Done {
                     continue;

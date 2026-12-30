@@ -37,6 +37,7 @@ pub struct MeetingDraft {
     pub title: String,
     pub notes: String,
     pub add_actions: bool,
+    pub board_id: Option<String>,
 }
 
 fn action_text(line: &str) -> Option<&str> {
@@ -157,19 +158,32 @@ impl ProjectBook {
             if draft.add_actions {
                 let new = project.pending_meeting_actions(&meeting.id, &meeting.notes);
                 if !new.is_empty() {
-                    let board = &mut project.board;
+                    let mut next_id = project.next_card_id()?;
+                    let target_board = draft.board_id.as_deref();
+                    let board = match target_board {
+                        None => &mut project.board,
+                        Some(bid) => project
+                            .board_by_id_mut(bid)
+                            .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
+                    };
                     for original in new {
                         let (task, reminder) = task_with_reminder(&original, now, zone)?;
                         let mut task = task.split_whitespace().collect::<Vec<_>>().join(" ");
                         if task.chars().count() > 120 {
                             task = task.chars().take(119).chain(['…']).collect();
                         }
-                        let card = board.preview(&BoardAction::SetTask {
-                            id: None,
-                            title: task,
-                            details: format!("Meeting: {title}"),
-                            column: BoardColumn::ToDo,
-                            reminder,
+                        let card = board.preview_with_next_id(
+                            &BoardAction::SetTask {
+                                id: None,
+                                title: task,
+                                details: format!("Meeting: {title}"),
+                                column: BoardColumn::ToDo,
+                                reminder,
+                            },
+                            next_id,
+                        )?;
+                        next_id = next_id.checked_add(1).ok_or_else(|| {
+                            ProjectError("This project has no more card numbers.".into())
                         })?;
                         meeting.actions.push(MeetingAction {
                             title: original,
@@ -201,6 +215,7 @@ mod tests {
             title: "Site visit".into(),
             notes: notes.into(),
             add_actions: true,
+            board_id: None,
         }
     }
     const NOW: Timestamp = Timestamp(1_800_000_000_000);
@@ -286,6 +301,7 @@ mod tests {
             title,
             notes,
             add_actions,
+            board_id,
         } = query
         else {
             panic!()
@@ -299,6 +315,7 @@ mod tests {
                     title,
                     notes,
                     add_actions,
+                    board_id,
                 },
                 NOW,
             )
@@ -323,5 +340,33 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn meeting_actions_can_target_an_extra_board_with_unique_card_ids() {
+        let mut book = ProjectBook::default();
+        book.create("kitchen", "Kitchen", NOW).unwrap();
+        book.create_board("kitchen", "design", "Design", 1, NOW)
+            .unwrap();
+        book.change_board(
+            "kitchen",
+            0,
+            BoardAction::Add {
+                title: "Existing".into(),
+                details: String::new(),
+                column: BoardColumn::ToDo,
+            },
+            NOW,
+        )
+        .unwrap();
+        let mut d = draft("Action: Review swatches");
+        d.board_id = Some("design".into());
+        let saved = book.save_meeting("kitchen", d, NOW).unwrap();
+        assert_eq!(saved.board.cards.len(), 1);
+        let design = saved.board_by_id("design").unwrap();
+        assert_eq!(design.cards.len(), 1);
+        assert_eq!(design.cards[0].id, 2);
+        assert_eq!(design.cards[0].title, "Review swatches");
+        assert_eq!(saved.meetings[0].actions[0].card_id, 2);
     }
 }

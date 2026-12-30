@@ -37,6 +37,7 @@ async fn project_knowledge_follows_rename_archive_and_deletion() {
         });
         send(ProjectCommand::Board {
             id: "kitchen".into(),
+            board_id: None,
             revision: 0,
             action: BoardAction::Add {
                 title: "Order tiles".into(),
@@ -71,6 +72,7 @@ async fn project_knowledge_follows_rename_archive_and_deletion() {
         }
         send(ProjectCommand::Board {
             id: "kitchen".into(),
+            board_id: None,
             revision: 1,
             action: BoardAction::Archive { id: 1 },
         });

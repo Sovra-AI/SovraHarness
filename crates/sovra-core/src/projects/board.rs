@@ -2,11 +2,24 @@
 //! revision protects an edit from racing a helper in another project chat.
 use serde::{Deserialize, Serialize};
 
-use super::{Project, ProjectBook, ProjectError, Timestamp, refuse};
+use super::{Project, ProjectBook, ProjectError, Timestamp, refuse, valid_id};
 
+pub const DEFAULT_BOARD_ID: &str = "main";
+pub const DEFAULT_BOARD_NAME: &str = "Main board";
+pub const MAX_BOARDS: usize = 20;
+pub const MAX_BOARD_NAME: usize = 60;
+pub const BOARD_COLOR_COUNT: u8 = 6;
 const MAX_CARDS: usize = 200;
 const MAX_TITLE: usize = 120;
 const MAX_DETAILS: usize = 2_000;
+
+fn default_board_id() -> String {
+    DEFAULT_BOARD_ID.to_owned()
+}
+
+fn default_board_name() -> String {
+    DEFAULT_BOARD_NAME.to_owned()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,10 +52,43 @@ pub struct BoardCard {
     pub archived: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ProjectBoard {
+    #[serde(default = "default_board_id")]
+    pub id: String,
+    #[serde(default = "default_board_name")]
+    pub name: String,
+    #[serde(default)]
+    pub color_index: u8,
+    #[serde(default)]
     pub revision: u64,
+    #[serde(default)]
     pub cards: Vec<BoardCard>,
+}
+
+impl Default for ProjectBoard {
+    fn default() -> Self {
+        Self {
+            id: default_board_id(),
+            name: default_board_name(),
+            color_index: 0,
+            revision: 0,
+            cards: Vec::new(),
+        }
+    }
+}
+
+pub fn board_name_valid(name: &str) -> Result<String, ProjectError> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(char::is_control)
+        || trimmed.chars().count() > MAX_BOARD_NAME
+    {
+        return refuse(format!(
+            "Give the board a one-line name of 1 to {MAX_BOARD_NAME} characters."
+        ));
+    }
+    Ok(trimmed.to_owned())
 }
 
 /// An action never selects a project. Callers must establish which project the
@@ -110,6 +156,22 @@ impl ProjectBoard {
 
     /// The exact card a successful save will return, without changing the board.
     pub fn preview(&self, action: &BoardAction) -> Result<BoardCard, ProjectError> {
+        let next_id = self
+            .cards
+            .iter()
+            .map(|c| c.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| ProjectError("This board has no more card numbers.".into()))?;
+        self.preview_with_next_id(action, next_id)
+    }
+
+    pub fn preview_with_next_id(
+        &self,
+        action: &BoardAction,
+        next_id: u64,
+    ) -> Result<BoardCard, ProjectError> {
         Ok(match *action {
             BoardAction::Add {
                 ref title,
@@ -118,20 +180,12 @@ impl ProjectBoard {
             } => {
                 if self.cards.len() >= MAX_CARDS {
                     return refuse(format!(
-                        "This board holds {MAX_CARDS} cards including archived ones. Reuse a card or start another project."
+                        "This board holds {MAX_CARDS} cards including archived ones. Reuse a card or create another board."
                     ));
                 }
                 let (title, details) = wording(title, details)?;
-                let id = self
-                    .cards
-                    .iter()
-                    .map(|c| c.id)
-                    .max()
-                    .unwrap_or(0)
-                    .checked_add(1)
-                    .ok_or_else(|| ProjectError("This board has no more card numbers.".into()))?;
                 BoardCard {
-                    id,
+                    id: next_id,
                     title,
                     details,
                     column,
@@ -173,7 +227,7 @@ impl ProjectBoard {
                 BoardCard {
                     column,
                     reminder,
-                    ..self.preview(&base)?
+                    ..self.preview_with_next_id(&base, next_id)?
                 }
             }
             BoardAction::Move { id, column } => BoardCard {
@@ -192,6 +246,61 @@ impl ProjectBoard {
     }
 }
 
+impl Project {
+    pub fn boards(&self) -> impl Iterator<Item = &ProjectBoard> {
+        std::iter::once(&self.board).chain(self.extra_boards.iter())
+    }
+
+    pub fn board_count(&self) -> usize {
+        1 + self.extra_boards.len()
+    }
+
+    pub fn board_by_id(&self, board_id: &str) -> Option<&ProjectBoard> {
+        if board_id.is_empty() || board_id == self.board.id {
+            Some(&self.board)
+        } else {
+            self.extra_boards.iter().find(|b| b.id == board_id)
+        }
+    }
+
+    pub(super) fn board_by_id_mut(&mut self, board_id: &str) -> Option<&mut ProjectBoard> {
+        if board_id.is_empty() || board_id == self.board.id {
+            Some(&mut self.board)
+        } else {
+            self.extra_boards.iter_mut().find(|b| b.id == board_id)
+        }
+    }
+
+    pub fn board_by_name(&self, name: &str) -> Vec<&ProjectBoard> {
+        let wanted = name.trim().to_lowercase();
+        self.boards()
+            .filter(|b| b.name.to_lowercase() == wanted)
+            .collect()
+    }
+
+    pub fn all_cards(&self) -> impl Iterator<Item = (&ProjectBoard, &BoardCard)> {
+        self.boards()
+            .flat_map(|board| board.cards.iter().map(move |card| (board, card)))
+    }
+
+    pub fn active_card_count(&self) -> usize {
+        self.all_cards().filter(|(_, c)| !c.archived).count()
+    }
+
+    pub fn find_card(&self, card_id: u64) -> Option<(&ProjectBoard, &BoardCard)> {
+        self.all_cards().find(|(_, c)| c.id == card_id)
+    }
+
+    pub(super) fn next_card_id(&self) -> Result<u64, ProjectError> {
+        self.all_cards()
+            .map(|(_, c)| c.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| ProjectError("This project has no more card numbers.".into()))
+    }
+}
+
 impl ProjectBook {
     pub fn change_board(
         &mut self,
@@ -200,12 +309,30 @@ impl ProjectBook {
         action: BoardAction,
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
+        self.change_board_in(id, None, revision, action, now)
+    }
+
+    pub fn change_board_in(
+        &mut self,
+        id: &str,
+        board_id: Option<&str>,
+        revision: u64,
+        action: BoardAction,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let board_id = board_id.map(str::to_owned);
         self.change(id, now, move |project| {
-            let board = &mut project.board;
+            let next_id = project.next_card_id()?;
+            let board = match board_id.as_deref() {
+                None => &mut project.board,
+                Some(bid) => project
+                    .board_by_id_mut(bid)
+                    .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
+            };
             if board.revision != revision {
                 return refuse("The board changed. Check the latest cards before trying again.");
             }
-            let card = board.preview(&action)?;
+            let card = board.preview_with_next_id(&action, next_id)?;
             if let Some(old) = board.cards.iter_mut().find(|old| old.id == card.id) {
                 if *old == card {
                     return Ok(());
@@ -215,6 +342,182 @@ impl ProjectBook {
                 board.cards.push(card);
             }
             board.revision = board
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| ProjectError("This board cannot be updated.".into()))?;
+            Ok(())
+        })
+    }
+
+    pub fn create_board(
+        &mut self,
+        id: &str,
+        board_id: &str,
+        name: &str,
+        color_index: u8,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let name = board_name_valid(name)?;
+        if !valid_id(board_id) {
+            return refuse("That board ID could not be used.");
+        }
+        let board_id = board_id.to_owned();
+        self.change(id, now, move |project| {
+            if project.board_count() >= MAX_BOARDS {
+                return refuse(format!("A project holds up to {MAX_BOARDS} boards."));
+            }
+            if project.boards().any(|b| b.id == board_id) {
+                return refuse("A board with that ID already exists.");
+            }
+            let lower = name.to_lowercase();
+            if project.boards().any(|b| b.name.to_lowercase() == lower) {
+                return refuse(format!("A board named “{name}” already exists."));
+            }
+            project.extra_boards.push(ProjectBoard {
+                id: board_id,
+                name,
+                color_index: color_index % BOARD_COLOR_COUNT,
+                revision: 0,
+                cards: Vec::new(),
+            });
+            Ok(())
+        })
+    }
+
+    pub fn rename_board(
+        &mut self,
+        id: &str,
+        board_id: &str,
+        name: &str,
+        color_index: u8,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let name = board_name_valid(name)?;
+        let board_id = board_id.to_owned();
+        self.change(id, now, move |project| {
+            if project.board_by_id(&board_id).is_none() {
+                return refuse("That board is no longer here.");
+            }
+            let lower = name.to_lowercase();
+            if project
+                .boards()
+                .any(|b| b.id != board_id && b.name.to_lowercase() == lower)
+            {
+                return refuse(format!("A board named “{name}” already exists."));
+            }
+            let color = color_index % BOARD_COLOR_COUNT;
+            let board = project
+                .board_by_id_mut(&board_id)
+                .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
+            if board.name == name && board.color_index == color {
+                return Ok(());
+            }
+            board.name = name;
+            board.color_index = color;
+            board.revision = board
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| ProjectError("This board cannot be updated.".into()))?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_board(
+        &mut self,
+        id: &str,
+        board_id: &str,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        let board_id = board_id.to_owned();
+        self.change(id, now, move |project| {
+            if project.board_count() <= 1 {
+                return refuse("A project keeps at least one board.");
+            }
+            if project.board.id == board_id {
+                project.board = project.extra_boards.remove(0);
+                return Ok(());
+            }
+            let Some(pos) = project.extra_boards.iter().position(|b| b.id == board_id) else {
+                return refuse("That board is no longer here.");
+            };
+            project.extra_boards.remove(pos);
+            Ok(())
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Explicit board move parameters match the command variant"
+    )]
+    pub fn move_card_to_board(
+        &mut self,
+        id: &str,
+        from_board_id: &str,
+        revision: u64,
+        card_id: u64,
+        to_board_id: &str,
+        column: BoardColumn,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        if from_board_id == to_board_id {
+            return self.change_board_in(
+                id,
+                Some(from_board_id),
+                revision,
+                BoardAction::Move {
+                    id: card_id,
+                    column,
+                },
+                now,
+            );
+        }
+        let from_id = from_board_id.to_owned();
+        let to_id = to_board_id.to_owned();
+        self.change(id, now, move |project| {
+            let from_exists = project.board_by_id(&from_id).is_some();
+            let to_exists = project.board_by_id(&to_id).is_some();
+            if !from_exists || !to_exists {
+                return refuse("That board is no longer here.");
+            }
+            let from = project
+                .board_by_id(&from_id)
+                .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
+            if from.revision != revision {
+                return refuse("The board changed. Check the latest cards before trying again.");
+            }
+            let card_pos = from
+                .cards
+                .iter()
+                .position(|c| c.id == card_id && !c.archived)
+                .ok_or_else(|| {
+                    ProjectError(
+                        "That card is no longer here. Check the board and try again.".into(),
+                    )
+                })?;
+            let to = project
+                .board_by_id(&to_id)
+                .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
+            if to.cards.len() >= MAX_CARDS {
+                return refuse(format!(
+                    "The destination board already holds {MAX_CARDS} cards including archived ones."
+                ));
+            }
+            let mut card = {
+                let from_mut = project
+                    .board_by_id_mut(&from_id)
+                    .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
+                from_mut.revision = from_mut
+                    .revision
+                    .checked_add(1)
+                    .ok_or_else(|| ProjectError("This board cannot be updated.".into()))?;
+                from_mut.cards.remove(card_pos)
+            };
+            card.column = column;
+            let to_mut = project
+                .board_by_id_mut(&to_id)
+                .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
+            to_mut.cards.push(card);
+            to_mut.revision = to_mut
                 .revision
                 .checked_add(1)
                 .ok_or_else(|| ProjectError("This board cannot be updated.".into()))?;
@@ -363,5 +666,84 @@ mod tests {
                 .is_err()
         );
         assert!(serde_json::from_str::<BoardAction>(r#"{"action":"delete","id":1}"#).is_err());
+    }
+
+    #[test]
+    fn multiple_boards_keep_global_card_ids_and_move_safely() {
+        let mut book = ProjectBook::default();
+        let original = book.create("a", "Kitchen", NOW).unwrap();
+        // Legacy board JSON without id/name/color_index/extra_boards still deserializes cleanly.
+        let mut legacy = serde_json::to_value(&original).unwrap();
+        legacy.as_object_mut().unwrap().remove("extra_boards");
+        let b = legacy["board"].as_object_mut().unwrap();
+        b.remove("id");
+        b.remove("name");
+        b.remove("color_index");
+        assert_eq!(Project::from_row(&legacy.to_string()).unwrap(), original);
+
+        // Create second and third boards.
+        let p = book.create_board("a", "design", "Design", 1, NOW).unwrap();
+        assert_eq!(p.board_count(), 2);
+        assert_eq!(p.extra_boards[0].color_index, 1);
+        assert!(book.create_board("a", "dup", "design", 2, NOW).is_err());
+        assert!(book.create_board("a", "design", "Other", 2, NOW).is_err());
+        assert!(book.create_board("a", "bad", "  ", 0, NOW).is_err());
+
+        // Card IDs stay globally unique across boards.
+        book.change_board("a", 0, add(), NOW).unwrap();
+        let p = book
+            .change_board_in("a", Some("design"), 0, add(), NOW)
+            .unwrap();
+        assert_eq!(p.board.cards[0].id, 1);
+        assert_eq!(p.board_by_id("design").unwrap().cards[0].id, 2);
+        assert_eq!(p.active_card_count(), 2);
+
+        // Rename & recolor wraps mod BOARD_COLOR_COUNT.
+        let p = book
+            .rename_board("a", "design", "Visual Design", 7, NOW)
+            .unwrap();
+        assert_eq!(p.board_by_id("design").unwrap().name, "Visual Design");
+        assert_eq!(p.board_by_id("design").unwrap().color_index, 1);
+        assert!(
+            book.rename_board("a", "design", "Main board", 0, NOW)
+                .is_err()
+        );
+
+        // Move card across boards preserving #id, rejecting stale revision.
+        assert!(
+            book.move_card_to_board("a", "main", 0, 1, "design", BoardColumn::InProgress, NOW)
+                .is_err()
+        );
+        let p = book
+            .move_card_to_board("a", "main", 1, 1, "design", BoardColumn::InProgress, NOW)
+            .unwrap();
+        assert_eq!(p.board.cards, []);
+        let moved = p
+            .board_by_id("design")
+            .unwrap()
+            .cards
+            .iter()
+            .find(|c| c.id == 1)
+            .unwrap();
+        assert_eq!(moved.column, BoardColumn::InProgress);
+
+        // Deleting primary board promotes the next board; last board cannot be deleted.
+        let p = book.delete_board("a", "main", NOW).unwrap();
+        assert_eq!(p.board_count(), 1);
+        assert_eq!(p.board.id, "design");
+        assert!(book.delete_board("a", "design", NOW).is_err());
+
+        // Respect MAX_BOARDS.
+        for i in 1..MAX_BOARDS {
+            book.create_board(
+                "a",
+                &format!("b{i}"),
+                &format!("Board {i}"),
+                u8::try_from(i).unwrap(),
+                NOW,
+            )
+            .unwrap();
+        }
+        assert!(book.create_board("a", "over", "One more", 0, NOW).is_err());
     }
 }
