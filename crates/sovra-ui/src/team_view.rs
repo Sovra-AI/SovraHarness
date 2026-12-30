@@ -1252,8 +1252,9 @@ pub(crate) fn composer_team_button(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let team = shell.state.room.is_team_chat();
-    let button = design::button(
+    let button = design::menu_row(
         "composer-team-mode",
+        Some(gpui_kit::assets::IconName::Users),
         if team {
             "Only Sovra in this chat"
         } else {
@@ -1261,11 +1262,6 @@ pub(crate) fn composer_team_button(
         },
         cx,
     )
-    .w_full()
-    .justify_start()
-    .icon(gpui_kit::component::Icon::new(
-        gpui_kit::assets::IconName::Users,
-    ))
     .selected(team)
     .accessibility_label(if team {
         "Helpers are in this chat. Click so only Sovra answers"

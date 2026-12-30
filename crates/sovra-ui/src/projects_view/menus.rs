@@ -20,11 +20,7 @@ fn item(
     cx: &Context<ProjectsView>,
 ) -> Button {
     let t = design::tokens(cx);
-    design::button(id, words, cx)
-        .ghost()
-        .w_full()
-        .justify_start()
-        .icon(icon)
+    design::menu_row(id, Some(icon), words, cx)
         .px(t.space.small)
         .min_h(t.layout.compact_control_height)
         .font_weight(FontWeight::NORMAL)
@@ -55,7 +51,7 @@ impl ProjectsView {
         if !compact {
             let shared = is_shared(shell, project, cx);
             bar.push(
-                self.share_button(shared, cx)
+                self.share_button(shared, false, cx)
                     .text_color(design::tokens(cx).text_secondary)
                     .into_any_element(),
             );
@@ -72,11 +68,17 @@ impl ProjectsView {
         bar
     }
 
-    fn share_button(&self, shared: bool, cx: &Context<Self>) -> Button {
+    fn share_button(&self, shared: bool, in_menu: bool, cx: &Context<Self>) -> Button {
         let open = self.panel == Panel::Share;
-        design::button("project-share", if shared { "Shared" } else { "Share" }, cx)
-            .ghost()
-            .icon(IconName::Users)
+        let words = if shared { "Shared" } else { "Share" };
+        let button = if in_menu {
+            item("project-share", IconName::Users, words, cx)
+        } else {
+            design::button("project-share", words, cx)
+                .ghost()
+                .icon(IconName::Users)
+        };
+        button
             .tooltip("Share this project with your group")
             .toggled(open)
             .on_click(cx.listener(|view, _, _, cx| {
@@ -289,14 +291,7 @@ impl ProjectsView {
         let roomy = self.wants_room();
         self.sheet("project-more-actions", "More for this project", cx)
             .when(place.compact, |menu| {
-                menu.child(design::in_sight(
-                    self.share_button(shared, cx)
-                        .w_full()
-                        .justify_start()
-                        .px(t.space.small)
-                        .min_h(t.layout.compact_control_height)
-                        .font_weight(FontWeight::NORMAL),
-                ))
+                menu.child(design::in_sight(self.share_button(shared, true, cx)))
             })
             .child(design::in_sight(
                 item("project-rename", IconName::Pencil, "Rename", cx).on_click(cx.listener(

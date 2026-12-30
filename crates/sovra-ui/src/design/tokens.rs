@@ -51,8 +51,6 @@ pub struct ChatTokens {
     pub code_radius: Pixels,
     pub action_idle_opacity: f32,
     pub welcome_width: Rems,
-    pub chip_border: Hsla,
-    pub chip_height: Rems,
 }
 
 /// Source accent ramp for charts/decorations. Text uses contrast-tested theme roles.
@@ -196,6 +194,8 @@ pub struct LayoutTokens {
     pub logo_medium: Rems,
     pub logo_hero: Rems,
     pub status_height: Rems,
+    /// The name of the AI in the status line. A long one is cut, so the bell stays in sight.
+    pub status_model_width: Rems,
     pub sidebar_width: Rems,
     /// The conversation beside the code editor where both fit.
     pub companion_width: Rems,
@@ -383,7 +383,6 @@ pub struct SovraTokens {
     pub elevated: Hsla,
     pub material_border: Hsla,
     pub material_border_strong: Hsla,
-    pub material_shadow: BoxShadow,
     pub elevated_shadow: BoxShadow,
     pub button_shadow: BoxShadow,
     pub button_shadow_hover: BoxShadow,
@@ -614,6 +613,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             logo_medium: rem(44.),
             logo_hero: rem(56.),
             status_height: rem(26.),
+            status_model_width: rem(160.),
             sidebar_width: rem(256.),
             companion_width: rem(416.),
             history_compact_width: rem(56.),
@@ -683,8 +683,6 @@ fn build_tokens(cx: &App) -> SovraTokens {
             code_radius: radius(6.),
             action_idle_opacity: 1.0,
             welcome_width: rem(720.),
-            chip_border: p.border,
-            chip_height: rem(36.),
         },
         graph: GraphTokens {
             height: rem(560.),
@@ -773,7 +771,6 @@ fn build_tokens(cx: &App) -> SovraTokens {
         } else {
             0.2
         }),
-        material_shadow: shadow(18., 44., -24., if dark { 0.72 } else { 0.2 }),
         elevated_shadow: shadow(30., 72., -30., if dark { 0.82 } else { 0.28 }),
         button_shadow: shadow(2., 6., -2., if dark { 0.3 } else { 0.12 }),
         button_shadow_hover: shadow(3., 8., -2., if dark { 0.4 } else { 0.16 }),

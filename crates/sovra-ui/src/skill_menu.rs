@@ -4,7 +4,7 @@
 mod projects;
 
 use gpui_kit::component::{
-    Selectable as _, button::ButtonVariants as _, input::InlineToken, v_flex,
+    Icon, Selectable as _, Sizable as _, button::ButtonVariants as _, input::InlineToken, v_flex,
 };
 use gpui_kit::{
     Context, Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -1162,9 +1162,15 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                             .ghost()
                             .selected(index == selected)
                             .w_full()
-                            .justify_start()
-                            .icon(gpui_kit::assets::IconName::Folder)
-                            .child(div().min_w_0().truncate().child(name.clone()))
+                            .child(
+                                design::row_line(cx)
+                                    .child(
+                                        Icon::new(gpui_kit::assets::IconName::Folder)
+                                            .small()
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(div().min_w_0().truncate().child(name.clone())),
+                            )
                             .accessibility_label(label.clone())
                             .tooltip(label)
                             .on_click(cx.listener(move |shell, _, window, cx| {
@@ -1190,14 +1196,16 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
                     .ghost()
                     .selected(index == selected)
                     .w_full()
-                    .justify_start()
-                    .child(crate::widgets::skill_pill::pill(
-                        ("menu-skill-pill", index),
-                        title,
-                        crate::skill_library::skill_icon(skill),
-                        cx,
-                    ))
-                    .child(format!("/{name}"))
+                    .child(
+                        design::row_line(cx)
+                            .child(crate::widgets::skill_pill::pill(
+                                ("menu-skill-pill", index),
+                                title,
+                                crate::skill_library::skill_icon(skill),
+                                cx,
+                            ))
+                            .child(format!("/{name}")),
+                    )
                     .accessibility_label(format!(
                         "/{}. {} {}",
                         name, description, skill.argument_hint

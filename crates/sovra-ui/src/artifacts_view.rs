@@ -1202,7 +1202,7 @@ impl Render for ArtifactsView {
                 }
             }))
             .child(design::follows_keyboard(&self.scroll, page))
-            .children(fades.then(|| design::scroll_edge(design::ScrollEnd::Top, cx)))
+            .children(fades.then(|| design::scroll_edge(design::ScrollEnd::Top, &self.scroll, cx)))
             .children(afloat)
             .children(over)
     }

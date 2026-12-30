@@ -74,9 +74,10 @@ theme globals.
 
 ## Native materials and controls
 
-Use the current palettes and tokens in `design/` as the source of truth. Material
-fills are precomposed against the canvas; the app does not use browser CSS or
-per-frame backdrop filters. Controls use system fonts, native keyboard behavior,
+Use the current palettes and tokens in `design/` as the source of truth. The fills of
+pages, cards and panels are precomposed against the canvas; only glass and the veil of a
+button let what is behind them through. The app does not use browser CSS or per-frame
+backdrop filters. Controls use system fonts, native keyboard behavior,
 visible focus, and labelled icon actions. The logo preserves its original SVG colors.
 
 Theme and token tests check contrast and scale behavior. Motion tokens honor
@@ -186,16 +187,20 @@ claims that a design system prescribes this exact palette or layout.
   keyboard.
 - **Glass:** `Surface::Glass` is for what floats over a page and for nothing else: the
   message box, menus, pop-ups, bars and notices. Menus and pop-ups get it from
-  `theme.popover`. It is a see-through tint with a light edge and a soft shadow. There is
-  no blur: GPUI can blur what is behind the whole window, not behind one panel. So the
-  tint is 92% solid, which keeps the smallest words on it at 4.5:1 over a white or a black
+  `theme.popover`. It is a tint with a light edge and a soft shadow. There is no blur:
+  GPUI can blur what is behind the whole window, not behind one panel, and words that show
+  through unblurred are read together with the ones on it. So the tint is 97% solid and
+  lets only a trace through. The smallest words on it keep 4.5:1 over a white or a black
   picture. Never put it on content such as cards, lists or an answer (use `Matte` or
   `Subtle`), and never on other glass. Apple's
   [Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
   page is the model.
-- **Edges of a scrolling page:** `design::scroll_edge` fades the words out under a bar or
-  the message box instead of cutting them off. Leave it out at the end the page is
-  scrolled to, or its last line would stay faint.
+- **Edges of a scrolling page:** `design::scroll_edge` fades the words of a list, or of a
+  page with a `ScrollHandle`, out under a bar or the message box instead of cutting them off.
+  It is not drawn at an end the page stands at, or its first or last line would stay faint.
+- **Rows of a menu:** `design::menu_row` starts at the start of the line. The toolkit
+  centres what a button holds, also in a wide one, so a row with more in it than a picture
+  and a name puts that in `design::row_line`.
 - **Buttons:** `design::button` is a pill in a veil of the text colour. It has no
   outline, also under the mouse, and shows on the page, on a card and in a panel alike,
   so do not add `.outline()`. The chosen one of several is violet. A veil lets what is

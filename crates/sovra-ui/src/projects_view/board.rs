@@ -915,10 +915,7 @@ impl ProjectsView {
         };
         let press = |key: &'static str, words: String, spoken: String, action: BoardAction| {
             let project = project.to_owned();
-            design::button((key, id), words, cx)
-                .ghost()
-                .w_full()
-                .justify_start()
+            design::menu_row((key, id), None, words, cx)
                 .px(t.space.small)
                 .min_h(t.layout.compact_control_height)
                 .font_weight(FontWeight::NORMAL)
@@ -940,10 +937,7 @@ impl ProjectsView {
             .w(t.layout.composer_menu_width)
             .gap(t.space.hair)
             .child(
-                design::button(("board-edit", id), "Edit", cx)
-                    .ghost()
-                    .w_full()
-                    .justify_start()
+                design::menu_row(("board-edit", id), None, "Edit", cx)
                     .px(t.space.small)
                     .min_h(t.layout.compact_control_height)
                     .font_weight(FontWeight::NORMAL)

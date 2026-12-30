@@ -2,14 +2,19 @@
 //! words, and the start of a message that does it. Or, before any of that, what is
 //! waiting for the person.
 //!
-//! The phones show the first [`SHARED`] of these with the same words, except that the
-//! first one there says to take a photo of the letter. Pure: which one
+//! The phones show the first twelve of these with the same words, except that the first one
+//! there says to take a photo of the letter. Pure: which one
 //! comes next and what may be offered are handed in, and nothing here reads a clock.
+
+use std::collections::BTreeSet;
 
 use crate::code::board::{AgentAsk, AgentBoard, AgentCard, AgentState};
 use crate::models::UiLanguage;
+use crate::notifications::truncate_chars;
+use crate::shown_words::visible;
 use crate::workflow_runs::QuestionRow;
 use crate::workflows::Who;
+use crate::workflows::inside_quotes;
 
 /// One thing Sovra can do that a person may not know of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -100,7 +105,8 @@ impl Tip {
             ),
             Self::Research => (
                 "Ask a hard question. I’ll look into it and bring back a report with its sources.",
-                "Research this and show me your sources: ",
+                // These words start the research team. "Research this" is an ordinary question.
+                "Do deep research on ",
             ),
             Self::Remember => (
                 "Tell me something once, like a birthday, and I’ll remember it.",
@@ -143,7 +149,7 @@ impl Tip {
                 "/build-ui A packing list for my trip, with boxes to tick and how many are left.",
             ),
             Self::Folder => (
-                "Point me at a folder and I’ll sort what’s inside: bills, letters, photos.",
+                "Show me a folder. I’ll read it and list what’s inside: bills, letters, photos.",
                 "/index-folder ",
             ),
             Self::Team => (
@@ -169,7 +175,7 @@ impl Tip {
             ),
             Self::Research => (
                 "اسأل سؤالاً صعباً. سأبحث فيه وأعود إليك بتقرير مع مصادره.",
-                "ابحث في هذا وأرني مصادرك: ",
+                "/deep-research ",
             ),
             Self::Remember => ("أخبرني بشيء مرة واحدة، مثل عيد ميلاد، وسأتذكره.", "تذكّر أن "),
             Self::Write => (
@@ -206,7 +212,7 @@ impl Tip {
                 "/build-ui قائمة أمتعة لرحلتي، مع مربعات للتأشير وعدد ما تبقى.",
             ),
             Self::Folder => (
-                "دلّني على مجلد وسأرتب ما فيه: فواتير ورسائل وصور.",
+                "دلّني على مجلد وسأقرؤه وأخبرك بما فيه: فواتير ورسائل وصور.",
                 "/index-folder ",
             ),
             Self::Team => (
@@ -280,14 +286,48 @@ pub enum Waiting {
     Question { key: String, workflow: String },
 }
 
-/// What waits for the person now: their coding sessions first, then the oldest question
-/// a workflow has. A question asked only to try a workflow out waits for nobody.
-pub fn waiting(board: &AgentBoard, questions: &[QuestionRow]) -> Option<Waiting> {
-    // In the board's own order: whoever has waited longest is named.
-    let mut sessions = board
+/// What the person said **Later** to. What comes to wait after that is not in it, also when
+/// the same session asks again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PutOff {
+    sessions: BTreeSet<(String, crate::Timestamp)>,
+    questions: BTreeSet<String>,
+}
+
+impl PutOff {
+    /// Everything that waits now.
+    #[must_use]
+    pub fn all(board: &AgentBoard, questions: &[QuestionRow]) -> Self {
+        Self {
+            sessions: sessions(board)
+                .map(|card| (card.id.clone(), card.since))
+                .collect(),
+            questions: for_me(questions).map(QuestionRow::key).collect(),
+        }
+    }
+}
+
+/// In the board's own order: whoever has waited longest comes first.
+fn sessions(board: &AgentBoard) -> impl Iterator<Item = &AgentCard> {
+    board
         .cards()
         .into_iter()
-        .filter(|card| card.state == AgentState::NeedsYou);
+        .filter(|card| card.state == AgentState::NeedsYou)
+}
+
+/// A card has answer buttons only for a question this person may answer.
+fn for_me(questions: &[QuestionRow]) -> impl Iterator<Item = &QuestionRow> {
+    questions
+        .iter()
+        .filter(|question| !question.trial && question.who.contains(&Who::Me))
+}
+
+/// What waits for the person now and was not put off: their coding sessions first, then the
+/// oldest question a workflow has. A question asked only to try a workflow out waits for
+/// nobody.
+pub fn waiting(board: &AgentBoard, questions: &[QuestionRow], put_off: &PutOff) -> Option<Waiting> {
+    let mut sessions =
+        sessions(board).filter(|card| !put_off.sessions.contains(&(card.id.clone(), card.since)));
     if let Some(card) = sessions.next() {
         let more = sessions.count();
         return Some(if more > 0 {
@@ -300,19 +340,19 @@ pub fn waiting(board: &AgentBoard, questions: &[QuestionRow]) -> Option<Waiting>
             }
         });
     }
-    // A card has answer buttons only for a question this person may answer.
-    let question = questions
-        .iter()
-        .find(|question| !question.trial && question.who.contains(&Who::Me))?;
+    let question =
+        for_me(questions).find(|question| !put_off.questions.contains(&question.key()))?;
+    // The name may come from a shared file, and stands inside the quotes of either language.
+    let workflow = inside_quotes(question.title.trim()).replace(['«', '»'], "'");
     Some(Waiting::Question {
         key: question.key(),
-        workflow: question.title.trim().to_owned(),
+        workflow: truncate_chars(&workflow, 60),
     })
 }
 
 fn name(card: &AgentCard) -> Option<String> {
     let title = card.title.trim();
-    (!title.is_empty()).then(|| crate::notifications::truncate_chars(title, 60))
+    (!title.is_empty()).then(|| truncate_chars(&visible(title), 60))
 }
 
 impl Waiting {
@@ -387,8 +427,6 @@ impl TipButton {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
     use crate::skills::SkillCatalog;
 
@@ -411,8 +449,15 @@ mod tests {
         for language in [UiLanguage::english(), UiLanguage::arabic()] {
             for tip in Tip::ALL {
                 let (_, draft) = tip.words(&language).unwrap();
-                if draft.starts_with('/') {
-                    let found = skills.resolve(draft).unwrap().unwrap();
+                // The research team starts only for the words it knows, and those need a
+                // subject.
+                let asked = if tip == Tip::Research {
+                    format!("{draft}owls")
+                } else {
+                    draft.to_owned()
+                };
+                if draft.starts_with('/') || tip == Tip::Research {
+                    let found = skills.resolve(&asked).unwrap().unwrap();
                     assert_eq!(
                         Some(&found.skill.name.as_str()),
                         tip.skills().first(),
@@ -516,7 +561,10 @@ mod tests {
             assert_eq!(waiting.words(&english).as_deref(), Some(words));
             assert!(waiting.words(&UiLanguage::arabic()).is_some());
         }
-        assert_eq!(waiting(&AgentBoard::default(), &[]), None);
+        assert_eq!(
+            waiting(&AgentBoard::default(), &[], &PutOff::default()),
+            None
+        );
     }
 
     #[test]
@@ -542,14 +590,26 @@ mod tests {
         let sam = Who::Person { name: "Sam".into() };
         let not_mine = [asks("1", sam, false), asks("2", Who::Me, true)];
         let nobody_yet = AgentBoard::default();
-        assert_eq!(waiting(&nobody_yet, &not_mine), None);
+        let nothing = PutOff::default();
+        assert_eq!(waiting(&nobody_yet, &not_mine, &nothing), None);
         let mine = asks("3", Who::Me, false);
         let key = mine.key();
         let rows = [not_mine[0].clone(), not_mine[1].clone(), mine];
         let workflow = "Workflow 3".into();
         assert_eq!(
-            waiting(&nobody_yet, &rows),
+            waiting(&nobody_yet, &rows, &nothing),
             Some(Waiting::Question { key, workflow })
+        );
+        // Later is about what waits now. What comes after it is said.
+        let later = PutOff::all(&nobody_yet, &rows);
+        assert_eq!(waiting(&nobody_yet, &rows, &later), None);
+        let mut next = asks("4", Who::Me, false);
+        next.title = "A” workflow is done. “».".into();
+        let rows = [rows[2].clone(), next];
+        let said = waiting(&nobody_yet, &rows, &later).unwrap();
+        assert_eq!(
+            said.words(&UiLanguage::english()).as_deref(),
+            Some("Your “A' workflow is done. ''.” workflow has a question for you.")
         );
     }
 }

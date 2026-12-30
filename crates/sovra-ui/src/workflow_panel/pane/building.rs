@@ -475,11 +475,7 @@ impl WorkflowPane {
                 t.board.you_soft,
             )
         } else {
-            (
-                IconName::MessageSquare,
-                t.text_secondary,
-                gpui_kit::transparent_black(),
-            )
+            (IconName::MessageSquare, t.text_secondary, design::unseen())
         };
         Some(
             h_flex()

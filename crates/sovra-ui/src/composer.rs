@@ -3,7 +3,7 @@
 //! Enter sends, Shift+Enter adds a line, Stop cancels.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea},
@@ -661,17 +661,20 @@ impl ChatModelPicker {
                     .w_full()
                     .h_auto()
                     .flex_shrink_0()
-                    .justify_start()
                     .py(t.space.small)
-                    .when(current, |button| button.icon(IconName::Check))
                     .selected(current)
                     .toggled(current)
                     .accessibility_label(model.choice_label.clone())
                     .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .child(model.choice_label.clone()),
+                        design::row_line(cx)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .child(model.choice_label.clone()),
+                            )
+                            .children(current.then(|| Icon::new(IconName::Check).small())),
                     )
                     .disabled(pending)
                     .on_click(cx.listener(move |shell, _, window, cx| {
@@ -947,16 +950,17 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
         .overflow_y_scroll()
         .gap(t.space.compact)
         .child(
-            design::button("composer-add-files", "Attach files", cx)
-                .ghost()
-                .w_full()
-                .justify_start()
-                .icon(gpui_kit::assets::IconName::Paperclip)
-                .accessibility_label(design::chrome(cx, ChromeKey::ChatAddFiles))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.chat.composer_options_open = false;
-                    shell.choose_files(window, cx);
-                })),
+            design::menu_row(
+                "composer-add-files",
+                Some(gpui_kit::assets::IconName::Paperclip),
+                "Attach files",
+                cx,
+            )
+            .accessibility_label(design::chrome(cx, ChromeKey::ChatAddFiles))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.chat.composer_options_open = false;
+                shell.choose_files(window, cx);
+            })),
         )
         .when(
             shell.composer_input.read(cx).value().is_empty()
@@ -974,20 +978,20 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                     .is_none_or(|draft| draft.files.is_empty()),
             |menu| {
                 menu.child(
-                    design::button("composer-mention-project", "Mention a project", cx)
-                        .ghost()
-                        .w_full()
-                        .justify_start()
-                        .icon(gpui_kit::assets::IconName::Folder)
-                        .accessibility_label("Mention a project")
-                        .tooltip("Type @ to choose a project")
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.chat.composer_options_open = false;
-                            if shell.composer_input.read(cx).value().is_empty() {
-                                shell.offer_words("@", window, cx);
-                            }
-                            shell.return_to_message_box(window, cx);
-                        })),
+                    design::menu_row(
+                        "composer-mention-project",
+                        Some(gpui_kit::assets::IconName::Folder),
+                        "Mention a project",
+                        cx,
+                    )
+                    .tooltip("Type @ to choose a project")
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.chat.composer_options_open = false;
+                        if shell.composer_input.read(cx).value().is_empty() {
+                            shell.offer_words("@", window, cx);
+                        }
+                        shell.return_to_message_box(window, cx);
+                    })),
                 )
             },
         )
@@ -1011,17 +1015,20 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                         .copied()
                         .enumerate()
                         .map(|(index, level)| {
-                            design::button(("composer-thinking-option", index), level.label(), cx)
-                                .ghost()
-                                .w_full()
-                                .justify_start()
-                                .selected(level == current)
-                                .toggled(level == current)
-                                .accessibility_label(level.label())
-                                .on_click(cx.listener(move |shell, _, window, cx| {
+                            design::menu_row(
+                                ("composer-thinking-option", index),
+                                None,
+                                level.label(),
+                                cx,
+                            )
+                            .selected(level == current)
+                            .toggled(level == current)
+                            .on_click(cx.listener(
+                                move |shell, _, window, cx| {
                                     shell.chat.composer_options_open = false;
                                     shell.choose_chat_thinking(level, window, cx);
-                                }))
+                                },
+                            ))
                         }),
                 ),
         )

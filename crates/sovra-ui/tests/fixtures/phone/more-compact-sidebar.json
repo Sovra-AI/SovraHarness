@@ -1,16 +1,6 @@
 {
   "elements": [
     {
-      "target": "d3170d306a4a59d5",
-      "visible": true,
-      "bounds": {
-        "x": 160.0,
-        "y": -339.5,
-        "width": 432.0,
-        "height": 474.0
-      }
-    },
-    {
       "target": "d2abf3774f7244a9",
       "visible": true,
       "bounds": {
@@ -26,7 +16,7 @@
       "bounds": {
         "x": 12.0,
         "y": 0.0,
-        "width": 367.0,
+        "width": 369.0,
         "height": 33.0
       }
     },
@@ -36,9 +26,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 379.0,
+        "x": 381.0,
         "y": 0.0,
-        "width": 201.0,
+        "width": 199.0,
         "height": 33.0
       }
     },
@@ -52,18 +42,6 @@
         "y": 0.0,
         "width": 44.0,
         "height": 33.0
-      }
-    },
-    {
-      "target": "e5a7807d57b1301f",
-      "label": "Something else",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 192.0,
-        "y": 30.5,
-        "width": 348.0,
-        "height": 72.0
       }
     },
     {
@@ -94,6 +72,17 @@
         "y": 34.0,
         "width": 528.0,
         "height": 334.0
+      }
+    },
+    {
+      "target": "6fc9768d3c49fcce",
+      "label": "Hello",
+      "visible": true,
+      "bounds": {
+        "x": 160.0,
+        "y": 34.0,
+        "width": 432.0,
+        "height": 43.0
       }
     },
     {
@@ -128,6 +117,16 @@
         "y": 42.0,
         "width": 44.0,
         "height": 245.0
+      }
+    },
+    {
+      "target": "d3170d306a4a59d5",
+      "visible": true,
+      "bounds": {
+        "x": 160.0,
+        "y": 93.0,
+        "width": 432.0,
+        "height": 474.5
       }
     },
     {
@@ -360,40 +359,6 @@
       }
     },
     {
-      "target": "6fc9768d3c49fcce",
-      "label": "Hello",
-      "visible": false,
-      "bounds": {
-        "x": 160.0,
-        "y": -398.5,
-        "width": 432.0,
-        "height": 43.0
-      }
-    },
-    {
-      "target": "d2f6b13541e3b79d",
-      "label": "Give me a letter or a contract and I’ll tell you what it says in plain words.",
-      "visible": false,
-      "bounds": {
-        "x": 192.0,
-        "y": -307.5,
-        "width": 368.0,
-        "height": 242.5
-      }
-    },
-    {
-      "target": "63bc863dbe9e7009",
-      "label": "Try it: Give me a letter or a contract and I’ll tell you what it says in plain words.",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 192.0,
-        "y": -49.0,
-        "width": 165.0,
-        "height": 71.5
-      }
-    },
-    {
       "target": "d59b07b0e5f96e9a",
       "visible": false,
       "bounds": {
@@ -416,15 +381,14 @@
       }
     },
     {
-      "target": "c9973929c12da289",
-      "label": "Plan my week",
-      "role": "Button",
+      "target": "d2f6b13541e3b79d",
+      "label": "Give me a letter or a contract and I’ll tell you what it says in plain words.",
       "visible": false,
       "bounds": {
-        "x": 160.0,
-        "y": 294.5,
-        "width": 314.0,
-        "height": 72.0
+        "x": 192.0,
+        "y": 125.0,
+        "width": 368.0,
+        "height": 242.5
       }
     },
     {
@@ -461,14 +425,14 @@
       }
     },
     {
-      "target": "04ac9f430f9aa738",
-      "label": "Write an email",
+      "target": "63bc863dbe9e7009",
+      "label": "Try it: Give me a letter or a contract and I’ll tell you what it says in plain words.",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 160.0,
-        "y": 374.5,
-        "width": 348.0,
+        "x": 192.0,
+        "y": 383.5,
+        "width": 165.0,
         "height": 72.0
       }
     },
@@ -496,18 +460,6 @@
       }
     },
     {
-      "target": "82e9c5918c762d92",
-      "label": "Sum up a document",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 160.0,
-        "y": 454.5,
-        "width": 398.0,
-        "height": 72.0
-      }
-    },
-    {
       "target": "ec53217cd0f8e5e8",
       "label": "Groups",
       "role": "Button",
@@ -518,6 +470,18 @@
         "y": 462.0,
         "width": 44.0,
         "height": 56.0
+      }
+    },
+    {
+      "target": "e5a7807d57b1301f",
+      "label": "Something else",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 192.0,
+        "y": 463.5,
+        "width": 348.0,
+        "height": 72.0
       }
     },
     {
@@ -577,6 +541,16 @@
       }
     },
     {
+      "target": "4282238050ace9f8",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 599.5,
+        "width": 112.0,
+        "height": 112.0
+      }
+    },
+    {
       "target": "8546e613f320fd3e",
       "label": "Skills",
       "role": "Button",
@@ -623,6 +597,18 @@
       }
     },
     {
+      "target": "c9973929c12da289",
+      "label": "Plan my week",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 727.5,
+        "width": 314.0,
+        "height": 72.0
+      }
+    },
+    {
       "target": "d09d5cf192a3d185",
       "label": "Models",
       "role": "Button",
@@ -643,6 +629,18 @@
         "y": 776.0,
         "width": 28.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "04ac9f430f9aa738",
+      "label": "Write an email",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 807.5,
+        "width": 348.0,
+        "height": 72.0
       }
     },
     {
@@ -679,6 +677,18 @@
         "y": 882.0,
         "width": 44.0,
         "height": 56.0
+      }
+    },
+    {
+      "target": "82e9c5918c762d92",
+      "label": "Sum up a document",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 887.5,
+        "width": 398.0,
+        "height": 72.0
       }
     },
     {
@@ -738,7 +748,7 @@
       }
     }
   ],
-  "total": 65,
+  "total": 66,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -825,6 +835,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "05ab68d9e1175ceb",
-  "view": "61f727ab77b587ec"
+  "revision": "9711e3e7a56dbbdc",
+  "view": "ea8f2d4a0977d5e5"
 }
