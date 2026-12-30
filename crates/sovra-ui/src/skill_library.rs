@@ -1334,7 +1334,7 @@ fn card(
         .min_w_0()
         .gap(t.space.small)
         .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
         .hover(|style| style.border_color(t.material_border_strong))
         .child(
             h_flex()

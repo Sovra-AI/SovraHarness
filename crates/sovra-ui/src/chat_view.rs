@@ -25,14 +25,13 @@ use gpui_kit::{
     StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription,
     TestSupportExt as _, WeakEntity, Window, div, list, px, relative,
 };
-use sovra_core::models::ChromeKey;
 use sovra_core::workflow_chat::{RunByName, are_of_two_runs, is_workflow_line, own_answer_in};
 use sovra_core::workflows::OwnAnswer;
 use sovra_core::{AgUiWidget, ChatMessage, MessageRole, ResponseModel, WorkspaceState};
 
 use crate::agui_widgets::render_agui_widget;
 use crate::composer::render_composer;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, ScrollEnd, SovraStyled as _, Surface, TextRole};
 use crate::markdown_segments::Segmenter;
 use crate::shell::{Shell, logo};
 
@@ -777,6 +776,8 @@ impl Render for Transcript {
 
 fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let top = chat.list.logical_scroll_top();
+    let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
     div()
         .id("chat-scroll-area")
         .role(Role::Log)
@@ -792,6 +793,10 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
             )
             .size_full(),
         )
+        .children(scrolled.then(|| design::scroll_edge(ScrollEnd::Top, cx)))
+        .children(
+            (!chat.list.is_following_tail()).then(|| design::scroll_edge(ScrollEnd::Bottom, cx)),
+        )
         .children((!chat.list.is_following_tail()).then(|| {
             h_flex()
                 .absolute()
@@ -800,11 +805,9 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
                 .justify_center()
                 .child(chat.covered.probe(&chat.list))
                 .child(
-                    design::button("chat-jump-latest", "Jump to latest", cx)
+                    design::floating_button("chat-jump-latest", "Jump to latest", cx)
                         .icon(IconName::ChevronDown)
                         .small()
-                        .sovra_surface(Surface::Glass, cx)
-                        .rounded(t.radius.pill)
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.chat.follow_latest();
                             shell.refresh(cx);
@@ -869,7 +872,7 @@ pub(crate) fn render_chat_column(
                 shell.drop_on_chat(paths.paths().to_vec(), cx);
             }),
         )
-        .children(welcome.then(|| render_welcome(state, cx)))
+        .children(welcome.then(|| crate::welcome::render(shell, cx)))
         .children(help.is_none().then(|| {
             let anew = shell.read_aloud || asks_anew;
             crate::shell::drawn_when_told(transcript, area, anew)
@@ -904,109 +907,13 @@ pub(crate) fn render_chat_column(
         .into_any_element()
 }
 
-/// Starters for people who don't know what to ask an AI yet.
-const STARTERS: [(ChromeKey, ChromeKey); 4] = [
-    (
-        ChromeKey::ChatStarterUnderstand,
-        ChromeKey::ChatStarterUnderstandDraft,
-    ),
-    (
-        ChromeKey::ChatStarterEmail,
-        ChromeKey::ChatStarterEmailDraft,
-    ),
-    (ChromeKey::ChatStarterPlan, ChromeKey::ChatStarterPlanDraft),
-    (
-        ChromeKey::ChatStarterSummarize,
-        ChromeKey::ChatStarterSummarizeDraft,
-    ),
-];
-
-/// `SovraSRX`'s welcome: greeting, one-line subtitle and starter chips that fill the
-/// composer (they never send on their own).
-fn render_welcome(state: &WorkspaceState, cx: &mut Context<Shell>) -> gpui_kit::AnyElement {
-    if let Some(project) = state.chat_project() {
-        return crate::projects_view::chat::welcome(project, cx);
-    }
-    let t = design::tokens(cx);
-    let guest = design::chrome(cx, ChromeKey::ChatWelcomeGuest);
-    let first_name = state
-        .user
-        .full_name
-        .split_whitespace()
-        .next()
-        .unwrap_or(guest);
-    let title = design::chrome(cx, ChromeKey::ChatWelcomeTitle).replace("{name}", first_name);
-    let subtitle = design::chrome(cx, ChromeKey::ChatWelcomeSubtitle);
-    let first_step = render_first_step(state, cx);
-    // Starter questions only help once an AI can answer them.
-    let starters = first_step.is_none();
-    let mut title_el = div()
-        .id("chat-welcome-title")
-        .test_support()
-        .aria_label(title.clone())
-        .sovra_text(TextRole::Display, cx)
-        .child(title);
-    let mut subtitle_el = div()
-        .id("chat-welcome-subtitle")
-        .test_support()
-        .aria_label(subtitle)
-        .sovra_text(TextRole::Body, cx)
-        .text_color(t.text_secondary)
-        .child(subtitle);
-    if design::is_rtl(cx) {
-        title_el = title_el.w_full().text_right();
-        subtitle_el = subtitle_el.w_full().text_right();
-    }
-    // Scrolls inside its pane in short windows, so the composer always fits.
-    h_flex()
-        .id("chat-welcome")
-        .w_full()
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .test_support()
-        .justify_center()
-        .child(
-            v_flex()
-                .w_full()
-                .my_auto()
-                .max_w(t.chat.welcome_width)
-                .gap(t.space.medium)
-                .children(starters.then(|| logo("chat-welcome-logo", t.layout.logo_hero)))
-                .child(title_el)
-                .children(starters.then_some(subtitle_el))
-                .children(first_step)
-                .children(starters.then(|| {
-                    h_flex()
-                        .flex_wrap()
-                        .gap(t.space.compact)
-                        .pt(t.space.small)
-                        .children(STARTERS.iter().enumerate().map(|(index, (label, draft))| {
-                            let draft = *draft;
-                            design::button(("chat-starter", index), design::chrome(cx, *label), cx)
-                                .ghost()
-                                .small()
-                                .min_h(t.chat.chip_height)
-                                .px(t.space.small)
-                                .rounded(t.radius.input)
-                                .border_1()
-                                .border_color(t.chat.chip_border)
-                                .on_click(cx.listener(move |shell, _, window, cx| {
-                                    shell.offer_words(design::chrome(cx, draft), window, cx);
-                                }))
-                        }))
-                })),
-        )
-        .into_any_element()
-}
-
 /// Whether a new person still has to connect an AI before Sovra can answer.
 pub(crate) fn needs_setup(state: &WorkspaceState) -> bool {
     state.models_loaded && !state.has_active_llm && !state.group_can_answer
 }
 
 /// The one thing to do next, in place of the starter chips, until an AI is ready.
-fn render_first_step(
+pub(crate) fn render_first_step(
     state: &WorkspaceState,
     cx: &mut Context<Shell>,
 ) -> Option<gpui_kit::AnyElement> {
@@ -2284,7 +2191,7 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{ScrollDelta, TestAppContext, point, px, size};
     use sovra_core::Event;
-    use sovra_core::models::{UiLanguage, chrome};
+    use sovra_core::models::{ChromeKey, UiLanguage, chrome};
     use sovra_runtime::Client;
 
     #[test]
@@ -2361,26 +2268,14 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("chat-welcome").visible());
-            let name = shell
-                .read(cx)
-                .state
-                .user
-                .full_name
-                .split_whitespace()
-                .next()
-                .unwrap_or(chrome(&UiLanguage::default(), ChromeKey::ChatWelcomeGuest));
-            let title =
-                chrome(&UiLanguage::default(), ChromeKey::ChatWelcomeTitle).replace("{name}", name);
-            assert_eq!(
-                window.find("chat-welcome-title").label(),
-                Some(title.as_str())
-            );
-            assert_eq!(
-                window.find("chat-welcome-subtitle").label(),
-                Some(chrome(
-                    &UiLanguage::default(),
-                    ChromeKey::ChatWelcomeSubtitle
-                ))
+            assert!(window.find("chat-welcome-tip").visible());
+            // The time zone is not known here, so the time of day is not guessed.
+            assert!(
+                window
+                    .find("chat-welcome-title")
+                    .label()
+                    .unwrap()
+                    .starts_with("Hello")
             );
             assert_eq!(
                 window.find("chat-welcome-help-hint").label(),

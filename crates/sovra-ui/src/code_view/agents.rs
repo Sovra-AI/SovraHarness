@@ -898,7 +898,7 @@ impl CodeView {
     }
 
     /// **All projects**: every agent shows, each under its project's name.
-    pub(super) fn show_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.panes.focus = None;

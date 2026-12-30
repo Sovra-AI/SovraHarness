@@ -1133,7 +1133,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
             .track_scroll(&shell.skill_menu.scroll)
             .p(t.space.compact)
             .gap(t.space.hair)
-            .sovra_surface(design::Surface::Elevated, cx)
+            .sovra_surface(design::Surface::Glass, cx)
             .children((projects.is_none() && matches.is_empty()).then(|| {
                 div()
                     .p(t.space.small)

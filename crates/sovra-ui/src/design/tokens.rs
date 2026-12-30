@@ -374,7 +374,10 @@ pub struct SovraTokens {
     pub text_secondary: Hsla,
     pub canvas: Hsla,
     pub chrome: Hsla,
+    /// What floats over a page: a see-through tint. Not for the page's own content.
     pub glass: Hsla,
+    pub glass_edge: Hsla,
+    pub glass_shadow: BoxShadow,
     pub subtle: Hsla,
     pub matte: Hsla,
     pub elevated: Hsla,
@@ -450,6 +453,13 @@ fn build_tokens(cx: &App) -> SovraTokens {
     let p = palette::palette(cx.theme().mode);
     let dark = cx.theme().is_dark();
     let canvas = colour(p.canvas);
+    let glass = palette::glass(cx.theme().mode);
+    // Light caught on the edge of the dark glass, a hint of shade round the white one.
+    let glass_edge = if dark {
+        colour(WHITE).alpha(0.14)
+    } else {
+        colour(0x4c_1d_95).alpha(0.1)
+    };
     let root = cx.theme().font_size / px(super::responsive::BASE_FONT_SIZE);
     let radius = |reference_px: f32| px(reference_px * root);
     let layer = |opacity| canvas.blend(colour(WHITE).alpha(opacity));
@@ -649,9 +659,9 @@ fn build_tokens(cx: &App) -> SovraTokens {
             thinking_rule: colour(VIOLET_LIGHT).alpha(0.3),
             thinking_max_height: rem(240.),
             terminal_output_max_height: rem(320.),
-            composer_background: colour(p.surface),
-            // The box is told apart by its tone. The line shows only with the focus.
-            composer_border: colour(p.surface),
+            composer_background: glass,
+            // The box has the edge of all glass. The violet line shows only with the focus.
+            composer_border: glass_edge,
             composer_focus_border: colour(VIOLET).alpha(0.6),
             composer_focus_glow: BoxShadow {
                 color: colour(VIOLET).alpha(0.2),
@@ -745,10 +755,10 @@ fn build_tokens(cx: &App) -> SovraTokens {
         },
         text_secondary: colour(p.secondary_text),
         canvas,
-        // Precompose glass on the canvas: stable contrast, no backdrop sampling
-        // or platform-specific vibrancy, including remote/low-power desktops.
         chrome: colour(p.side),
-        glass: colour(p.surface),
+        glass,
+        glass_edge,
+        glass_shadow: shadow(10., 30., -12., if dark { 0.55 } else { 0.18 }),
         // Halfway to `matte`: it has no outline, so its tone has to be seen.
         subtle: colour(if dark { 0x19_16_21 } else { 0xf6_f3_fc }),
         matte: colour(p.surface),

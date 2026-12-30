@@ -75,6 +75,7 @@ pub mod teams;
 pub mod terminal;
 pub mod text_search;
 mod time_zone;
+pub mod tips;
 mod tool_calls;
 pub mod training;
 pub mod updates;

@@ -337,6 +337,12 @@ impl LocalTime {
         }
     }
 
+    /// The hour on the wall, 0 to 23.
+    #[must_use]
+    pub fn hour(&self) -> u8 {
+        self.hour
+    }
+
     fn local_ms(self) -> i64 {
         self.days * DAY_MS + i64::from(self.hour) * HOUR_MS + i64::from(self.minute) * MINUTE_MS
     }

@@ -381,7 +381,7 @@ pub(crate) fn card(
         .min_w_0()
         .gap(t.space.small)
         .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
         .child(
             h_flex()
                 .id(("workflow-card-text", index))
