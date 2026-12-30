@@ -66,6 +66,26 @@ pub(crate) fn clear_of_bar(high: Rems) -> impl IntoElement {
     .size_full()
 }
 
+/// Brings what has just come up into sight, such as the question a press led
+/// to, also after a click. Place it as the last child of a `relative()` element
+/// in an area that follows the keyboard. It asks once for each `id`.
+pub(crate) fn comes_into_sight(id: impl Into<ElementId>) -> impl IntoElement {
+    let id = id.into();
+    canvas(
+        move |drawn, window, cx| {
+            let asked = window.use_keyed_state(id, cx, |_, _| false);
+            if !asked.update(cx, |asked, _| std::mem::replace(asked, true)) {
+                window.request_autoscroll(drawn);
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 /// Plain words that choose what is listed. The chosen one has a soft ground.
 pub(crate) fn tab(
     id: impl Into<ElementId>,

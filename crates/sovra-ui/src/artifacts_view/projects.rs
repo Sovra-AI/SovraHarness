@@ -1,8 +1,8 @@
 //! Project filters, navigation and deliberate grants from the personal library.
 use super::*;
-use crate::design::library::tab;
+use crate::design::library::{comes_into_sight, tab};
 use crate::remote_control_view::is_remote_input;
-use gpui_kit::{AnyElement, Role};
+use gpui_kit::{AnyElement, Role, ScrollHandle};
 use sovra_core::{
     artifacts::library::{Destination, Entry},
     projects::{Project, ProjectCommand, RecordingCommand, RecordingSource, SourceKind},
@@ -16,6 +16,8 @@ pub(super) struct Browser {
     pub(super) filters: bool,
     choose_scope: bool,
     linking: bool,
+    /// Where the list of projects to link to is scrolled to.
+    links: ScrollHandle,
     pending: Option<Link>,
     problem: Option<String>,
 }
@@ -353,6 +355,7 @@ impl ArtifactsView {
         self.filter.collection = None;
         self.filter.favorites_only = false;
         self.page = 0;
+        self.past_notice(cx);
         cx.notify();
     }
 
@@ -449,6 +452,7 @@ impl ArtifactsView {
                 .disabled(sending)
                 .on_click(cx.listener(|view, _, _, cx| {
                     let open = !view.projects.linking;
+                    view.past_notice(cx);
                     view.projects.clear_link();
                     view.projects.linking = open;
                     cx.notify();
@@ -458,6 +462,7 @@ impl ArtifactsView {
         let mut body = v_flex().w_full().min_w_0().gap(t.space.compact).child(bar);
         if self.projects.linking && can_link {
             let mut list=v_flex().id("artifact-link-picker").test_support().w_full().min_w_0()
+                .relative()
                 .max_h(t.layout.composer_menu_max_height).overflow_y_scroll().gap(t.space.small)
 
                 .child(design::paragraph("Choose a project. Its chats can use this item and future edits. Your other work stays private."));
@@ -516,30 +521,54 @@ impl ArtifactsView {
                     } else {
                         "Add to project"
                     };
-                    list = list.child(design::paragraph(explanation)).child(
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .gap(t.space.small)
+                    let question = v_flex()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .flex_shrink_0()
+                        .gap(t.space.small)
+                        .child(design::paragraph(explanation));
+                    list = list.child(
+                        question
                             .child(
-                                design::primary_button("artifact-link-confirm", confirm, cx)
-                                    .disabled(sending)
-                                    .accessibility_label(format!("{confirm} · {name}"))
-                                    .on_click(cx.listener(|view, _, _, cx| view.submit_link(cx))),
+                                h_flex()
+                                    .w_full()
+                                    .flex_wrap()
+                                    .gap(t.space.small)
+                                    .child(
+                                        design::primary_button(
+                                            "artifact-link-confirm",
+                                            confirm,
+                                            cx,
+                                        )
+                                        .disabled(sending)
+                                        .accessibility_label(format!("{confirm} · {name}"))
+                                        .on_click(
+                                            cx.listener(|view, _, _, cx| view.submit_link(cx)),
+                                        ),
+                                    )
+                                    .child(
+                                        library_control("artifact-link-cancel", "Cancel", cx)
+                                            .disabled(sending)
+                                            .on_click(cx.listener(|view, _, _, cx| {
+                                                view.projects.pending = None;
+                                                view.projects.problem = None;
+                                                cx.notify();
+                                            })),
+                                    ),
                             )
-                            .child(
-                                library_control("artifact-link-cancel", "Cancel", cx)
-                                    .disabled(sending)
-                                    .on_click(cx.listener(|view, _, _, cx| {
-                                        view.projects.pending = None;
-                                        view.projects.problem = None;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(comes_into_sight(("artifact-link-question", index))),
                     );
                 }
             }
-            body = body.child(list);
+            body = body.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_w_0()
+                    .child(design::scrolls_before_its_page(&self.projects.links, list))
+                    .child(comes_into_sight("artifact-link-list")),
+            );
         }
         if let Some(message) = &self.projects.problem {
             body = body.child(
