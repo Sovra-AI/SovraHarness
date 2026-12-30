@@ -27,7 +27,7 @@ pub(crate) struct Picture<'a> {
 impl Picture<'_> {
     fn draw(&self, id: ElementId, group: SharedString, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
-        let (ground, ink, sign) = (cx.theme().popover, cx.theme().foreground, t.text_secondary);
+        let (ground, ink, sign) = (t.matte, cx.theme().foreground, t.text_secondary);
         let lifted = design::library::lifted(ground, ink);
         let line = || div().w_full().min_w_0().truncate();
         let body = match self.glance {
@@ -237,6 +237,6 @@ pub(crate) fn badge(icon: IconName, cx: &App) -> Div {
         .items_center()
         .justify_center()
         .rounded(b.tile_radius)
-        .bg(cx.theme().popover)
+        .bg(t.matte)
         .child(Icon::new(icon).size(b.icon).text_color(t.text_secondary))
 }
