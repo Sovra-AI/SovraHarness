@@ -129,7 +129,7 @@ fn what_a_button_put_there_gives_way_to_the_phones_next_message(cx: &mut TestApp
 
     // A second button takes along what the first one put there: still nobody's words.
     let mut desk = Desk::open(cx, 1280., 900.);
-    desk.press(cx, "Button", "Draft an email");
+    desk.press(cx, "Button", "Write an email");
     let starter = held(&desk, cx, "Message Sovra");
     assert_ne!(starter, "");
     let put = try_in_chat(&mut desk, cx, SKILL);

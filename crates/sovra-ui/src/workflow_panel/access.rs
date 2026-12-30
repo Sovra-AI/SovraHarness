@@ -39,8 +39,6 @@ pub(crate) fn app_mark(name: &str, cx: &App) -> AnyElement {
         .items_center()
         .justify_center()
         .rounded(t.radius.small)
-        .border_1()
-        .border_color(cx.theme().border)
         .sovra_surface(Surface::Subtle, cx)
         .sovra_text(TextRole::Caption, cx)
         .font_weight(gpui_kit::FontWeight::MEDIUM)

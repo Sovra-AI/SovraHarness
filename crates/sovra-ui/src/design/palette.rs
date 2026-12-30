@@ -91,6 +91,18 @@ fn alpha(value: Hsla) -> SharedString {
     value.to_hex().into()
 }
 
+/// The tint of glass: what floats over a page, such as a menu or the message box. GPUI
+/// can't blur what is behind a panel, so the tint is as see-through as the smallest words
+/// on it allow over a white or a black picture (`styling::look` proves it).
+pub(super) fn glass(mode: ThemeMode) -> Hsla {
+    colour(if mode.is_dark() {
+        palette(mode).surface
+    } else {
+        WHITE
+    })
+    .alpha(0.92)
+}
+
 pub(super) fn config(mode: ThemeMode) -> ThemeConfigColors {
     let p = palette(mode);
     let active = colour(VIOLET).alpha(if mode.is_dark() { 0.24 } else { 0.10 });
@@ -114,17 +126,22 @@ pub(super) fn config(mode: ThemeMode) -> ThemeConfigColors {
     };
     config.button = Some(veil(0.10, 0.07));
     config.button_hover = Some(veil(0.17, 0.12));
-    config.button_active = Some(alpha(active));
+    // The chosen one of several buttons. It has no outline or tick to tell it apart, so
+    // the violet has to be seen beside the veil. A chosen row holds small text as well.
+    let chosen = |dark: f32, light: f32| {
+        alpha(colour(VIOLET).alpha(if mode.is_dark() { dark } else { light }))
+    };
+    config.button_active = Some(chosen(0.42, 0.26));
     config.button_foreground = Some(hex(p.text));
     config.secondary = Some(hex(p.hover));
     config.secondary_hover = Some(hex(p.surface));
-    config.secondary_active = Some(alpha(active));
+    config.secondary_active = Some(chosen(0.34, 0.18));
     config.secondary_foreground = Some(hex(p.text));
     config.accent = Some(hex(p.hover));
     config.accent_foreground = Some(hex(p.text));
     config.muted = Some(hex(p.hover));
     config.muted_foreground = Some(hex(p.muted_text));
-    config.popover = Some(hex(p.surface));
+    config.popover = Some(alpha(glass(mode)));
     config.popover_foreground = Some(hex(p.text));
     config.accordion = Some(hex(p.surface));
     config.group_box = Some(hex(p.surface));

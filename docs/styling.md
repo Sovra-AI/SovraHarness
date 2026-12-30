@@ -168,7 +168,7 @@ claims that a design system prescribes this exact palette or layout.
 
 | Evidence | Application in Sovra |
 | --- | --- |
-| [Cloudscape: generative AI chat](https://cloudscape.design/gen-ai/patterns/generative-ai-chat/) distinguishes authors, constrains dedicated chat bubbles and separates contextual actions. | Bare assistant prose, quiet right-aligned user bubbles and a stable reading column. Prompt starters fill an editable draft. Conversation actions are named icon buttons on the selected thread. |
+| [Cloudscape: generative AI chat](https://cloudscape.design/gen-ai/patterns/generative-ai-chat/) distinguishes authors, constrains dedicated chat bubbles and separates contextual actions. | Bare assistant prose, quiet right-aligned user bubbles and a stable reading column. Tips and starters fill an editable draft and never send it. Conversation actions are named icon buttons on the selected thread. |
 | [Cloudscape: generative AI loading states](https://cloudscape.design/gen-ai/patterns/generative-ai-loading-states/) separates processing from generation and pairs indicators with readable status. | Keep the existing thinking/elapsed state, incremental answer, stop action and visible queued-message count. No invented percentage progress. |
 | [Carbon for AI](https://carbondesignsystem.com/guidelines/carbon-for-ai/) treats explainability as part of the workflow and makes detail available on demand. | Reasoning, model attribution, routing details and advanced connection fields remain discoverable without dominating the answer or setup. |
 | [Nielsen Norman Group: progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/) places common actions first while retaining secondary functionality. | State-aware model setup, one-line setting descriptions, collapsed technical settings and selected-thread actions. |
@@ -177,12 +177,30 @@ claims that a design system prescribes this exact palette or layout.
 ### Component intent
 
 - **Surfaces:** a tone tells a surface apart, never an outline. `Surface::Matte`,
-  `Subtle`, `Glass` and `Elevated` keep a one-pixel transparent border in the layout, so
-  a page can colour it to say "selected" or "wrong" without anything moving. Floating
-  material adds a shadow. Fields that hold text keep their visible boundary at 3:1.
+  `Subtle` and `Elevated` keep a one-pixel transparent border in the layout, so a page
+  can colour it to say "selected" or "wrong" without anything moving, before or after
+  the call to `sovra_surface`. Panels on top of a page add a shadow.
+- **Boxes to type in:** a box on a page or in a panel keeps a visible edge at 3:1
+  (`theme.input`). The two message boxes, in Chat and Code, are glass instead and are told
+  apart by their edge, shadow, hint and buttons; a violet line shows while they have the
+  keyboard.
+- **Glass:** `Surface::Glass` is for what floats over a page and for nothing else: the
+  message box, menus, pop-ups, bars and notices. Menus and pop-ups get it from
+  `theme.popover`. It is a see-through tint with a light edge and a soft shadow. There is
+  no blur: GPUI can blur what is behind the whole window, not behind one panel. So the
+  tint is 92% solid, which keeps the smallest words on it at 4.5:1 over a white or a black
+  picture. Never put it on content such as cards, lists or an answer (use `Matte` or
+  `Subtle`), and never on other glass. Apple's
+  [Materials](https://developer.apple.com/design/human-interface-guidelines/materials)
+  page is the model.
+- **Edges of a scrolling page:** `design::scroll_edge` fades the words out under a bar or
+  the message box instead of cutting them off. Leave it out at the end the page is
+  scrolled to, or its last line would stay faint.
 - **Buttons:** `design::button` is a pill in a veil of the text colour. It has no
-  outline and shows on the page, on a card and in a panel alike, so do not add
-  `.outline()`. `primary_button` is for the one thing to press.
+  outline, also under the mouse, and shows on the page, on a card and in a panel alike,
+  so do not add `.outline()`. The chosen one of several is violet. A veil lets what is
+  behind it show, so a button that floats over text is a `floating_button`.
+  `primary_button` is for the one thing to press.
 - **Shapes:** buttons are pills (18px, half a control), cards 20px, big panels and the
   speech bubble 28px. A speech bubble has one small corner, at whoever speaks.
 - **`speech`:** `t.speech` and `t.speech_foreground` stand behind what Sovra itself says
@@ -191,14 +209,23 @@ claims that a design system prescribes this exact palette or layout.
   rows have consistent icon/text alignment and comfortable targets. At narrow
   widths, the existing icon rail preserves content space.
 - **Conversation:** reading comes first. Neutral user bubbles replace repeated
-  gradients; the brand remains in the avatar. The composer is a 26px rounded
-  surface told apart by its tone. Its violet line shows only while it has the keyboard.
+  gradients; the brand remains in the avatar. The composer is a 26px rounded piece of
+  glass, and the conversation fades out above it.
 - **Chat composer:** a compact **+** menu holds attachments, helpers and thinking
   choices. The microphone stays visible as an icon; Voice controls appear in a
   bounded native popover. Popovers scroll at small sizes and restore focus when
   dismissed. Installation names each real stage while unpacking continues.
-- **Welcome:** a small brand mark, one clear greeting and four editable starters.
-  No dashboard statistics or decorative motion compete with the message box.
+- **Welcome:** Sovra speaks first. The bird says one thing it can really do in a
+  speech bubble, with **Try it**, which only fills the message box, and **Something
+  else**. Three quiet starters stand under it. When a session or a workflow waits for
+  the person, the bird says that first, with **Answer** and **Later**. The words, their
+  order and what is left out (a skill that is off, a question for someone else) are
+  `sovra_core::tips`; the view is `welcome.rs`. Nothing changes on a timer
+  ([WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html)): the
+  next tip comes when it is asked for and with each new chat. The bird hops once when it
+  says something else, and rests with reduced motion. The tips are written in English and
+  Arabic. Every other language keeps its own greeting and four starters rather than
+  showing English. Until an AI is connected the one missing step stands here instead.
 - **Pages:** `design::page_header` keeps title, description and spacing consistent.
   Wide task pages use a bounded content column. Form and catalog controls wrap at
   smaller widths instead of pushing actions outside the window.
