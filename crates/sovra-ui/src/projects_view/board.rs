@@ -32,7 +32,7 @@ use super::{
 };
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
-use crate::widgets::record_fields::{input, textarea};
+use crate::widgets::record_fields::{input, now, textarea};
 
 /// The colours a board can have, in the order the phones use.
 const COLOURS: [&str; BOARD_COLOR_COUNT as usize] =
@@ -635,6 +635,8 @@ impl ProjectsView {
             self.say("Couldn’t update the board. Try again.".into(), cx);
             return false;
         }
+        // What was said about the last try is not about this one.
+        self.quiet(cx);
         cx.notify();
         true
     }
@@ -745,6 +747,7 @@ impl ProjectsView {
                         design::calm_button("board-cancel", "Cancel", cx).on_click(cx.listener(
                             move |view, _, _, cx| {
                                 view.board.drafts.remove(&cancel_id);
+                                view.quiet(cx);
                                 cx.notify();
                             },
                         )),
@@ -822,6 +825,7 @@ impl ProjectsView {
         if form.board.is_some() && (&name, colour) == (&form.was.0, form.was.1) {
             self.board.form = None;
             self.focus = PageFocus::Wanted;
+            self.quiet(cx);
             cx.notify();
             return;
         }
@@ -838,8 +842,12 @@ impl ProjectsView {
             };
             (board, command)
         } else {
-            let fresh = shell.update(cx, |shell, _| shell.state.fresh_project_id());
-            let board = format!("board-{fresh}");
+            let Some(board) = (shell.read(cx).state.projects.opened())
+                .filter(|open| open.id == project)
+                .map(|open| open.fresh_board_id(now()))
+            else {
+                return;
+            };
             let command = ProjectCommand::CreateBoard {
                 id,
                 board_id: board.clone(),
@@ -963,7 +971,9 @@ impl ProjectsView {
     fn board_switcher(project: &Project, active: &ProjectBoard, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let tabs = project.boards().enumerate().map(|(index, board)| {
-            let count = board.cards.iter().filter(|card| !card.archived).count();
+            let count = (board.cards.iter())
+                .filter(|card| !card.archived && card.column != BoardColumn::Done)
+                .count();
             let (id, key) = (project.id.clone(), board.id.clone());
             design::in_sight(
                 board_choice(("board-tab", index), board, board.id == active.id, cx)
@@ -1058,15 +1068,24 @@ impl ProjectsView {
         };
         self.sheet("board-choices-sheet", "More for these tasks".into(), cx)
             .child(design::in_sight(design::resting(
-                menus::item("board-new", IconName::Plus, "New board", cx)
-                    .tooltip(if full {
-                        format!("A project can have up to {MAX_BOARDS} boards")
+                menus::item(
+                    "board-new",
+                    IconName::Plus,
+                    if full {
+                        format!("New board (up to {MAX_BOARDS})")
                     } else {
-                        "Keep some tasks apart from the others".to_owned()
-                    })
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.name_board(true, window, cx);
-                    })),
+                        "New board".to_owned()
+                    },
+                    cx,
+                )
+                .tooltip(if full {
+                    format!("A project can have up to {MAX_BOARDS} boards")
+                } else {
+                    "Keep some tasks apart from the others".to_owned()
+                })
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.name_board(true, window, cx);
+                })),
                 full,
                 cx,
             )))
@@ -1331,7 +1350,7 @@ impl ProjectsView {
         let name = div()
             .id(("board-card-title", id))
             .test_support()
-            .aria_label(format!("Card {id} · {title} · {}", card.column.label()))
+            .aria_label(format!("Task {id} · {title} · {}", card.column.label()))
             .w_full()
             .min_w_0()
             .whitespace_normal()

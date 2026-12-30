@@ -532,7 +532,7 @@ impl Shared {
         // Words a person wrote are moved aside, not erased. Hidden folders are not read.
         let _ = tokio::task::spawn_blocking(move || {
             let home = source.path.parent()?;
-            let aside = home.join(".removed");
+            let aside = home.join(sovra_core::file_index::REMOVED_FOLDER);
             crate::private_storage::private_directory(&aside).ok()?;
             let name = source.path.file_name()?.to_string_lossy().into_owned();
             let kept = free_path(&aside, &name).ok()?;

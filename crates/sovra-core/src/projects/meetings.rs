@@ -183,7 +183,7 @@ impl ProjectBook {
                             next_id,
                         )?;
                         next_id = next_id.checked_add(1).ok_or_else(|| {
-                            ProjectError("This project has no more card numbers.".into())
+                            ProjectError("This project has no more task numbers.".into())
                         })?;
                         meeting.actions.push(MeetingAction {
                             title: original,
@@ -264,6 +264,34 @@ mod tests {
             Project::from_row(&updated.row().unwrap().record_json).unwrap(),
             updated
         );
+    }
+    /// Regression: the next task got the number of the deleted one, and the meeting
+    /// said that it was its own.
+    #[test]
+    fn a_meeting_forgets_the_tasks_that_went_with_their_board() {
+        let mut book = ProjectBook::default();
+        book.create("kitchen", "Kitchen", NOW).unwrap();
+        book.create_board("kitchen", "design", "Design", 1, NOW)
+            .unwrap();
+        let mut d = draft("Action: Rent chairs");
+        d.board_id = Some("design".into());
+        let saved = book.save_meeting("kitchen", d, NOW).unwrap();
+        assert_eq!(saved.meetings[0].actions[0].card_id, 1);
+        let left = book.delete_board("kitchen", "design", NOW).unwrap();
+        assert_eq!(left.meetings[0].actions, []);
+        assert_eq!(
+            left.pending_meeting_actions("visit-1", "Action: Rent chairs"),
+            ["Rent chairs"],
+            "the line can become a task again"
+        );
+        let other = BoardAction::Add {
+            title: "Something else".into(),
+            details: String::new(),
+            column: BoardColumn::ToDo,
+        };
+        let project = book.change_board("kitchen", 0, other, NOW).unwrap();
+        assert_eq!(project.board.cards[0].id, 1);
+        assert_eq!(project.meetings[0].actions, []);
     }
     #[test]
     fn meetings_preserve_notes_on_opt_out_and_roll_back_all_cards_on_failure() {

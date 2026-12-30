@@ -457,7 +457,7 @@ impl Session {
                 .max()
                 .unwrap_or(0)
                 .checked_add(1)
-                .ok_or_else(|| ProjectError("This project has no more card numbers.".into()))?;
+                .ok_or_else(|| ProjectError("This project has no more task numbers.".into()))?;
             let target = match board_id {
                 None => &p.board,
                 Some(bid) => p

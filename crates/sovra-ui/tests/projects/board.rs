@@ -480,9 +480,13 @@ fn reading_a_task_leaves_nothing_unfinished_and_a_changed_one_is_kept(cx: &mut T
 
 /// The project with a second board, made as a person makes it.
 fn second_board(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook) -> String {
+    new_board(page, cx, book, "Design")
+}
+
+fn new_board(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook, called: &str) -> String {
     page.click(cx, "board-choices");
     page.click(cx, "board-new");
-    page.type_text(cx, "board-name", "Design");
+    page.type_text(cx, "board-name", called);
     page.click(cx, ("board-colour", 3usize));
     page.click(cx, "board-form-save");
     let asked = page.asked();
@@ -497,10 +501,10 @@ fn second_board(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook) ->
     else {
         panic!("expected a new board, got {asked:?}");
     };
-    assert_eq!((id.as_str(), name.as_str()), ("kitchen", "Design"));
+    assert_eq!((id.as_str(), name.as_str()), ("kitchen", called));
     let next = book
         .create_board(id, board_id, name, 3, Timestamp(50))
-        .expect("the name is free");
+        .expect("the board is a new one");
     page.tell(cx, ProjectEvent::Changed(Box::new(next)));
     board_id.clone()
 }
@@ -640,6 +644,30 @@ fn tasks_can_be_kept_on_several_boards(cx: &mut TestAppContext) {
     assert!(page.shows(cx, ("board-card", 1u64)));
 }
 
+/// Regression: a second new board had the ID of the first one and was always refused.
+#[gpui_kit::test]
+fn a_project_can_have_as_many_boards_as_it_may(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    let mut made = std::collections::BTreeSet::new();
+    for number in 1..sovra_core::projects::MAX_BOARDS {
+        assert!(made.insert(new_board(&page, cx, &mut book, &format!("Board {number}"))));
+    }
+    // The menu says why there can be no more.
+    page.click(cx, "board-choices");
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find("board-new")
+                .label()
+                .is_some_and(|label| label.contains("up to 20"))
+        );
+    })
+    .unwrap();
+    page.click(cx, "board-new");
+    assert!(!page.shows(cx, "board-form"));
+}
+
 #[gpui_kit::test]
 fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
     let (page, mut book) = show(cx);
@@ -663,9 +691,12 @@ fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
         },
     );
     assert!(page.shows(cx, "projects-notice"));
-    page.click(cx, "projects-notice-close");
     page.type_text(cx, "board-name", " two");
     page.click(cx, "board-form-save");
+    assert!(
+        !page.shows(cx, "projects-notice"),
+        "the message was about the other name"
+    );
     assert_eq!(page.asked(), [rename("Design work two")]);
     let next = book
         .rename_board("kitchen", &design, "Design work two", 3, Timestamp(60))
@@ -673,6 +704,15 @@ fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
     page.tell(cx, ProjectEvent::Changed(Box::new(next)));
     assert!(!page.shows(cx, "board-form"));
     assert!(page.shows(cx, "board-switcher"));
+
+    // A message about a name goes with the form, too.
+    page.click(cx, "board-choices");
+    page.click(cx, "board-new");
+    page.type_text(cx, "board-name", &"w".repeat(70));
+    page.click(cx, "board-form-save");
+    assert!(page.shows(cx, "projects-notice"));
+    page.click(cx, "board-form-cancel");
+    assert!(!page.shows(cx, "projects-notice"));
 }
 
 #[gpui_kit::test]

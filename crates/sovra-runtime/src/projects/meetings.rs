@@ -295,7 +295,7 @@ impl Pending {
                     .and_then(|b| b.cards.iter().find(|c| c.id == card_id && !c.archived))
                     .map(|c| c.column)
                     .ok_or_else(|| {
-                        "That card is no longer here. Check the board and try again.".to_owned()
+                        "That task is no longer here. Check the board and try again.".to_owned()
                     })?;
                 next.change_board_in(
                     id,

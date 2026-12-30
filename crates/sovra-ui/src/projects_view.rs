@@ -906,6 +906,18 @@ impl ProjectsView {
         }
     }
 
+    /// Puts the message away once what it speaks of was tried again, or dropped.
+    fn quiet(&self, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.upgrade()
+            && shell.read(cx).state.projects.notice.is_some()
+        {
+            shell.update(cx, |shell, cx| {
+                shell.state.projects.notice = None;
+                shell.refresh(cx);
+            });
+        }
+    }
+
     /// Whether a press on a row that then goes away should count.
     fn row_press(&mut self) -> bool {
         let now = std::time::Instant::now();
@@ -1057,6 +1069,7 @@ impl ProjectsView {
     fn step_back(&mut self, cx: &mut Context<Self>) {
         if self.panel == Panel::Board && self.board.close_form(self.seen.as_deref()) {
             self.focus = PageFocus::Wanted;
+            self.quiet(cx);
             cx.notify();
             return;
         }
@@ -2204,10 +2217,18 @@ impl Render for ProjectsView {
             self.focus = PageFocus::Wanted;
         }
         // A menu gives the keyboard back to what had it. After a click that is
-        // the page, where nothing shows how to open the menu again.
+        // the page, where nothing shows how to open the menu again, or the button
+        // of the menu before this one.
+        let menus = [
+            &self.add_focus,
+            &self.more_focus,
+            &self.card_focus,
+            &self.board_focus,
+        ];
+        let on_a_menu = menus.iter().any(|button| button.is_focused(window));
         if let Some(button) = self.menu_closed.take()
             && !closed
-            && (lost || self.page_focus.is_focused(window))
+            && (lost || on_a_menu || self.page_focus.is_focused(window))
         {
             self.focus = PageFocus::Kept;
             button.focus(window, cx);

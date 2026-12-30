@@ -1152,6 +1152,10 @@ pub fn validate_relative_path(path: &str) -> Result<(), IndexError> {
     Ok(())
 }
 
+/// Where a project keeps the files and notes a person removed from it, inside its own
+/// folder. Leaving it out is no gap in what was read.
+pub const REMOVED_FOLDER: &str = ".removed";
+
 /// Deliberately conservative defaults: generated content and hidden credentials
 /// are never traversed just because their parent directory was selected.
 pub fn excluded_name(name: &str) -> bool {

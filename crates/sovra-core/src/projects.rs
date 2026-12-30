@@ -1039,8 +1039,8 @@ impl ProjectsState {
                 if self.open.as_ref() == Some(id) {
                     self.notice = Some(match added {
                         0 => "Meeting saved.".into(),
-                        1 => "Meeting saved. One card added to To do.".into(),
-                        n => format!("Meeting saved. {n} cards added to To do."),
+                        1 => "Meeting saved. One task added to To do.".into(),
+                        n => format!("Meeting saved. {n} tasks added to To do."),
                     });
                 }
             }

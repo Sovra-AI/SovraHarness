@@ -212,7 +212,7 @@ impl Session {
                         .unwrap_or(0)
                         .checked_add(1)
                         .ok_or_else(|| {
-                            ProjectError("This project has no more card numbers.".into())
+                            ProjectError("This project has no more task numbers.".into())
                         })?;
                     let b = p
                         .board_by_id(&target_id)
@@ -231,7 +231,7 @@ impl Session {
                 self.shared
                     .report_change(Some(&project.id), Ok(changes))
                     .await;
-                let card = added_card.ok_or_else(|| "Couldn’t add that card.".to_owned())?;
+                let card = added_card.ok_or_else(|| "Couldn’t add that task.".to_owned())?;
                 let when = reminder.map_or_else(String::new, |t| {
                     format!(
                         " I’ll remind you on {} ({}).",
@@ -239,17 +239,13 @@ impl Session {
                         zone.label(now)
                     )
                 });
-                return self
-                    .checked(
-                        project,
-                        format!(
-                            "Added #{} {} to **To do** on **{}**.{when}",
-                            card.id,
-                            literal(&card.title),
-                            literal(&target_name)
-                        ),
-                    )
-                    .await;
+                // The project was checked while the task was saved, and is a newer one now.
+                return Ok(format!(
+                    "Added #{} {} to **To do** on **{}**.{when}",
+                    card.id,
+                    literal(&card.title),
+                    literal(&target_name)
+                ));
             }
             OperationRequest::Archived => list(
                 project
@@ -387,6 +383,17 @@ mod tests {
                 ("Restore card 1", "To do"),
                 ("Complete task 1", "Done"),
                 ("Show card 1", "Check width"),
+                ("Create board: Design", "Design"),
+                ("Create board: Launch", "Launch"),
+                (
+                    "Add todo to Design: Review layout",
+                    "Added #2 `Review layout`",
+                ),
+                (
+                    "Add todo to Launch: Send invites",
+                    "Added #3 `Send invites`",
+                ),
+                ("Show board Design", "Review layout"),
                 ("Show sources", "No sources"),
                 ("List coding projects", "No coding"),
             ] {
@@ -410,6 +417,7 @@ mod tests {
                 assert!(answer.contains(expected), "{prompt}: {answer:?}");
             }
             assert_eq!(project.board.cards.len(), 1);
+            assert_eq!(project.all_cards().count(), 3, "each was added once");
             assert_eq!(project.name, "Kitchen work");
             assert_eq!(project.board.cards[0].title, "Order tiles");
         })

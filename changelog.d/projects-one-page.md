@@ -34,5 +34,18 @@
 - **What you write outlives its board.** If a board is deleted while you write a task on
   it, for example from a phone, your words stay and can be saved on another board. A
   board name that is taken stays in its box, so you can change it.
+- **More than one new board.** A project took one new board from its page and refused
+  every other one, whatever its name. It takes up to 20 now, and the menu says so when it
+  is full.
+- **`Add todo to Design: Review layout` says what it did.** The task was added, but the
+  answer said that the project had changed and to ask again, which added it twice.
+- **A meeting only names its own tasks.** After a board was deleted, a new task could get
+  the number of a deleted one, and the meeting that had made that one showed the new one.
+- **What you removed is no longer a problem to look at.** Files and notes you took out of a
+  project no longer count as unread in **Show files** and on the Knowledge page. On the
+  knowledge map a project's own folder is called "Files in Kitchen refit" instead of a
+  long ID.
+- A message about a name that could not be used goes away when you try another one or
+  cancel. After one menu and then another, Enter opens the one you closed last.
 - Tasks are called tasks everywhere in a project, no longer cards in one place and tasks
   in the next. Typed commands such as `Add a card: Compare quotes` still work.

@@ -370,7 +370,7 @@ impl ProjectEdit {
             Self::Rename(name) => return book.rename(key, name, now),
             Self::Description(about) => return book.set_about(key, about, now),
             Self::CreateBoard(name) => {
-                let board_id = format!("board-{}-{}", now.0, project.board_count());
+                let board_id = project.fresh_board_id(now);
                 let color_index = u8::try_from(
                     project.board_count() % usize::from(crate::projects::BOARD_COLOR_COUNT),
                 )

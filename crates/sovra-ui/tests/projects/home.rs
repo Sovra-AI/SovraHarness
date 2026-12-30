@@ -314,6 +314,21 @@ fn a_menu_says_that_it_paints_outside_the_page(cx: &mut TestAppContext) {
     assert!(!page.shows(cx, "board-menu-popup"));
     press(&page, cx, "enter");
     open_popup(cx, "board-menu-popup");
+    press(&page, cx, "escape");
+
+    // One menu after the other: Enter opens the one that was closed last.
+    page.click(cx, "project-more");
+    press(&page, cx, "escape");
+    page.click(cx, ("board-more", 1u64));
+    press(&page, cx, "escape");
+    press(&page, cx, "enter");
+    open_popup(cx, "board-menu-popup");
+    assert!(!page.shows(cx, "project-menu-popup"));
+    press(&page, cx, "escape");
+    page.click(cx, "board-choices");
+    press(&page, cx, "escape");
+    press(&page, cx, "enter");
+    open_popup(cx, "board-choices-popup");
 }
 
 #[gpui_kit::test]

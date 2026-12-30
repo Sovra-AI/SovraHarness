@@ -301,6 +301,12 @@ impl MapPage {
     pub fn project_root(&mut self, book: &ProjectBook, root: &Path, index_id: &str) {
         let root_key = format!("root:{index_id}");
         for project in book.all().iter().filter(|p| p.is_active()) {
+            // The name of this folder is an ID that Sovra made.
+            if project.home.as_deref() == Some(root)
+                && let Some(folder) = self.nodes.get_mut(&root_key)
+            {
+                folder.label = format!("Files in {}", project.name);
+            }
             for (i, source) in project.sources.iter().enumerate() {
                 if source.on && source.index_path(project) == Some(root) {
                     let source_key = format!("project:{}:source:{i}", project.id);
@@ -499,6 +505,7 @@ mod tests {
         bare.node(Layer::Files, "root:idx".into(), "copies", "");
         bare.project_root(&book, Path::new("copies"), "idx");
         assert!(bare.links.is_empty());
+        assert_eq!(bare.nodes["root:idx"].label, "Files in Kitchen");
         book.delete("kitchen", Timestamp(5)).unwrap();
         assert!(
             book.file_projects(Path::new("copies"), "Budget.txt")
