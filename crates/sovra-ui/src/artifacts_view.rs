@@ -564,6 +564,13 @@ impl ArtifactsView {
         cx.notify();
     }
 
+    /// What happened last is said until the person goes on to something else.
+    fn past_notice(&self, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |shell, _| shell.state.artifacts.notice = None);
+        }
+    }
+
     /// Closing the menu takes back a first press on **Delete** in it. A workflow
     /// asks on the page instead, so its question stays.
     fn close_more(&mut self) {
@@ -1152,8 +1159,6 @@ impl Render for ArtifactsView {
             Some(_) => (bar.map(|bar| Self::afloat(bar, cx)), None),
             None => (None, bar),
         };
-        // What runs on past the bar fades out over it. At its start nothing does.
-        let fades = floats.is_some() && self.scroll.offset().y < gpui_kit::Pixels::ZERO;
         let page = v_flex()
             .id("sovra-artifacts-view")
             .test_support()
@@ -1202,7 +1207,8 @@ impl Render for ArtifactsView {
                 }
             }))
             .child(design::follows_keyboard(&self.scroll, page))
-            .children(fades.then(|| design::scroll_edge(design::ScrollEnd::Top, &self.scroll, cx)))
+            // What runs on past the bar fades out over it.
+            .children(floats.map(|_| design::scroll_edge(design::ScrollEnd::Top, &self.scroll, cx)))
             .children(afloat)
             .children(over)
     }
@@ -1921,7 +1927,10 @@ impl ArtifactsView {
         let bar = Self::glass_bar(
             back("artifact-back", cx)
                 .disabled(self.pending_save.is_some())
-                .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.past_notice(cx);
+                    view.back_to_library(cx);
+                })),
             div()
                 .min_w_0()
                 .max_w_full()
@@ -2168,12 +2177,8 @@ impl ArtifactsView {
                 }),
             )
             .child(
-                design::button("artifact-delete", words, cx)
-                    .ghost()
-                    .w_full()
-                    .justify_start()
+                design::menu_row("artifact-delete", Some(IconName::Trash), words, cx)
                     .role(gpui_kit::Role::MenuItem)
-                    .icon(Icon::new(IconName::Trash))
                     .text_color(b.failed)
                     // The second half of a double click is not an answer.
                     .on_click(crate::workflow_panel::parts::pressed_once(cx.listener(
@@ -2441,7 +2446,10 @@ impl ArtifactsView {
             Some(local) => actions.child(
                 design::primary_button("shared-artifact-open-copy", "Open my copy", cx)
                     .icon(Icon::new(IconName::FileText))
-                    .on_click(cx.listener(move |view, _, _, cx| view.show(&local, cx))),
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.past_notice(cx);
+                        view.show(&local, cx);
+                    })),
             ),
             None => actions.child(
                 design::primary_button("shared-artifact-keep", "Keep a copy", cx)
@@ -2501,8 +2509,10 @@ impl ArtifactsView {
             cx,
         );
         let bar = Self::glass_bar(
-            back("shared-artifact-back", cx)
-                .on_click(cx.listener(|view, _, _, cx| view.back_to_library(cx))),
+            back("shared-artifact-back", cx).on_click(cx.listener(|view, _, _, cx| {
+                view.past_notice(cx);
+                view.back_to_library(cx);
+            })),
             actions,
             cx,
         );
@@ -2695,7 +2705,10 @@ fn artifact_card(
         quick.push(
             design::quiet_icon_button(("artifact-details", index), IconName::Info, "Details", cx)
                 .accessibility_label(format!("Details of {}", artifact.title))
-                .on_click(cx.listener(move |view, _, _, cx| view.show(&details, cx))),
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.past_notice(cx);
+                    view.show(&details, cx);
+                })),
         );
     }
     tile::tile(
@@ -2717,11 +2730,11 @@ fn artifact_card(
         },
         cx.listener(move |view, _, _, cx| {
             // A screen is for using, so it opens live, not as a file.
-            match view.shell.upgrade().filter(|_| is_screen) {
-                Some(shell) => {
-                    shell.update(cx, |shell, cx| shell.open_screen(&id, cx));
-                }
-                None => view.show(&id, cx),
+            if let Some(shell) = view.shell.upgrade().filter(|_| is_screen) {
+                shell.update(cx, |shell, cx| shell.open_screen(&id, cx));
+            } else {
+                view.past_notice(cx);
+                view.show(&id, cx);
             }
         }),
         cx,

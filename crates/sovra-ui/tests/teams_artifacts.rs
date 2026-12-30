@@ -2157,6 +2157,114 @@ fn artifact_link_confirm_cancel_and_remove(cx: &mut TestAppContext) {
     }
 }
 
+/// The question a press leads to comes up lower down, and has to be seen.
+#[gpui_kit::test]
+fn the_question_about_a_project_comes_into_sight(cx: &mut TestAppContext) {
+    use sovra_core::projects::{ProjectBook, ProjectEvent};
+    for (width, height) in [(1280., 794.), (1500., 1050.), (640., 420.)] {
+        let (window, shell, _commands, events) = open(cx, width, height);
+        let projects = (0..8)
+            .map(|n| {
+                ProjectBook::default()
+                    .create(&format!("p{n}"), &format!("Kitchen {n}"), Timestamp(10 + n))
+                    .unwrap()
+            })
+            .collect();
+        events
+            .send_blocking(Event::Projects(ProjectEvent::Loaded(projects)))
+            .unwrap();
+        let words = "A line of the plan.\n\n".repeat(60);
+        events
+            .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+                "plan",
+                ArtifactKind::Document,
+                &words,
+                1,
+            )])))
+            .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(NavTab::Artifacts, cx);
+                shell.open_artifact("plan", cx);
+            });
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            let bring =
+                |window: &mut gpui_kit::Window, id: gpui_kit::ElementId, cx: &mut gpui_kit::App| {
+                    let page = window.find("sovra-artifacts-view").bounds();
+                    let by = page.center().y - window.find(id).bounds().center().y;
+                    window.scroll(
+                        "sovra-artifacts-view",
+                        ScrollDelta::Pixels(point(px(0.), by)),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                };
+            bring(window, "artifact-link-project".into(), cx);
+            window.click("artifact-link-project", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            window.click(("artifact-link-choice", 0usize), cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            let page = window.find("sovra-artifacts-view").bounds();
+            for id in ["artifact-link-confirm", "artifact-link-cancel"] {
+                let button = window.find(id);
+                assert!(button.visible(), "{id} at {width}×{height}");
+                assert!(
+                    button.bounds().top() >= page.top()
+                        && button.bounds().bottom() <= page.bottom(),
+                    "{id} at {width}×{height}: {:?} is outside {page:?}",
+                    button.bounds()
+                );
+            }
+            window.click("artifact-link-cancel", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("artifact-link-confirm").is_none());
+        })
+        .unwrap();
+    }
+}
+
+/// What was said about the last thing goes when the person does the next one.
+#[gpui_kit::test]
+fn a_notice_goes_when_the_person_goes_on(cx: &mut TestAppContext) {
+    let (window, shell, _commands, events) = open(cx, 1280., 794.);
+    let piece = artifact("plan", ArtifactKind::Checklist, "List", 1);
+    let saved = |events: &async_channel::Sender<Event>| {
+        events
+            .send_blocking(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                piece.clone(),
+            ))))
+            .unwrap();
+    };
+    saved(&events);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+        window.render_frame(cx);
+        assert!(window.find("artifacts-notice").visible());
+        window.click(("artifact-open", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifacts-notice").is_none());
+    })
+    .unwrap();
+    saved(&events);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("artifacts-notice").visible());
+        window.click("artifact-back", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifacts-notice").is_none());
+    })
+    .unwrap();
+}
+
 #[gpui_kit::test]
 fn artifact_link_review_dismisses_if_concurrent_change_flips_state(cx: &mut TestAppContext) {
     use sovra_core::projects::{ProjectBook, ProjectEvent};

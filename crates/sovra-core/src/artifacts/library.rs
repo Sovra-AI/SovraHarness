@@ -252,6 +252,8 @@ impl ArtifactLibrary {
         for a in artifacts {
             results.total += 1;
             if !need_saved_maps {
+                // Its tab and the number on it stay while another one is chosen.
+                *results.counts.entry(Section::Saved).or_default() += 1;
                 continue;
             }
             let mut projects = linked.remove(a.id.as_str()).unwrap_or_default();
@@ -312,6 +314,50 @@ mod tests {
         artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource},
         projects::{ProjectSource, RecordingSource},
     };
+
+    #[test]
+    fn every_kind_is_counted_whichever_one_is_chosen() {
+        let mut state = ProjectsState::default();
+        let mut project = state.book.create("one", "Station", Timestamp(1)).unwrap();
+        project.sources.push(ProjectSource {
+            path: "Plan.pdf".into(),
+            kind: SourceKind::File,
+            on: true,
+            shared: false,
+        });
+        state.book.put(project);
+        let library = ArtifactLibrary {
+            artifacts: vec![Artifact::from_draft(
+                "id".into(),
+                ArtifactDraft {
+                    title: "Schedule".into(),
+                    kind: ArtifactKind::Document,
+                    language: String::new(),
+                    content: "Monday".into(),
+                    source: ArtifactSource::default(),
+                },
+                Timestamp(3),
+            )],
+            ..Default::default()
+        };
+        let counts = |section| {
+            let filter = ArtifactFilter::default();
+            library
+                .browse(&state, None, section, &filter, &LocalZone::utc())
+                .counts
+        };
+        let all = counts(None);
+        assert_eq!(all.get(&Section::Saved), Some(&1));
+        for section in [
+            Section::Recordings,
+            Section::Files,
+            Section::Notes,
+            Section::Meetings,
+            Section::Saved,
+        ] {
+            assert_eq!(counts(Some(section)), all, "{section:?}");
+        }
+    }
 
     #[test]
     fn projects_reference_one_original_and_media_stays_local() {

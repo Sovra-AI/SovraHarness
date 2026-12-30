@@ -242,9 +242,10 @@ mod tests {
 
     #[test]
     fn a_table_shows_its_first_columns_and_rows() {
+        use std::fmt::Write as _;
         let mut text = "| A | B | C | D |\n|---|---|---|---|\n".to_owned();
         for row in 0..40 {
-            text.push_str(&format!("| {row} | b | c | d |\n"));
+            writeln!(text, "| {row} | b | c | d |").expect("writing to a string never fails");
         }
         let Glance::Table { headers, rows } = glance(ArtifactKind::Table, "T", &text) else {
             panic!("a table is a table");
