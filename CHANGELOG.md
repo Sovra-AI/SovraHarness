@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.77.0] — 2026-12-30
+
+- **Create multiple kanban boards inside a project.** Organize work into separate named, colour-coded boards (up to 20 per project) with completion progress bars, quick-add `+` buttons on each column, card movement across boards, target-board selection in **Meetings**, and chat commands like `Create board: Design`, `Show boards`, `Add todo to Design: Review layout`, and `Move card #1 to board Design`. Paired phones can also read and manage boards via the `project_boards` and `project_board_mutate` remote-control queries, and choose a target board in `save_meeting`.
+
 ## [0.76.2] — 2026-12-30
 
 - **Older messages load as you move up.** Opening a saved conversation shows a recent page of messages, and scrolling toward the start loads earlier pages until the first message. Messages outside the loaded pages are not all built at once.
@@ -6740,7 +6744,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.77.0...HEAD
+[0.77.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.2...v0.77.0
 [0.76.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.1...v0.76.2
 [0.76.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.0...v0.76.1
 [0.76.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.75.5...v0.76.0
