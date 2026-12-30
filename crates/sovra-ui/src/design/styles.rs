@@ -43,6 +43,8 @@ pub enum TextRole {
     Caption,
     /// What a page is about, over its one field.
     Hero,
+    /// What Sovra itself says in an empty chat.
+    Speech,
     /// The name of the one thing a pane is about.
     Title,
     /// The name of a step, of a workflow in a list and of a choice.
@@ -68,22 +70,25 @@ pub trait SovraStyled: Styled + Sized {
             Surface::NavActive => t.nav_active_background,
         };
         let element = self.bg(background).text_color(cx.theme().foreground);
+        // A tone tells a surface apart, never an outline. The hairline stays in the
+        // layout, unseen, for a page that colours it to say "selected" or "wrong".
+        let element = match surface {
+            Surface::Canvas | Surface::Chrome | Surface::NavActive => element,
+            _ => element
+                .border_1()
+                .border_color(gpui_kit::transparent_black()),
+        };
         match surface {
             Surface::Canvas | Surface::Chrome => element,
-            Surface::Subtle | Surface::UserBubble | Surface::Matte | Surface::HeroBanner => element
-                .rounded(t.radius.card)
-                .border_1()
-                .border_color(t.material_border),
             Surface::NavActive => element.rounded(t.radius.input),
+            Surface::Subtle | Surface::UserBubble | Surface::Matte | Surface::HeroBanner => {
+                element.rounded(t.radius.card)
+            }
             Surface::Glass => element
                 .rounded(t.radius.card)
-                .border_1()
-                .border_color(t.material_border)
                 .shadow(vec![t.material_shadow]),
             Surface::Elevated => element
                 .rounded(t.radius.panel)
-                .border_1()
-                .border_color(t.material_border_strong)
                 .shadow(vec![t.elevated_shadow]),
         }
     }
@@ -98,6 +103,7 @@ pub trait SovraStyled: Styled + Sized {
             TextRole::Reading => (1.0, 1.7, FontWeight::NORMAL),
             TextRole::Caption => (0.75, 1.5, FontWeight::NORMAL),
             TextRole::Hero => (2.0625, 1.2, FontWeight::SEMIBOLD),
+            TextRole::Speech => (1.75, 1.28, FontWeight::MEDIUM),
             TextRole::Title => (1.125, 1.35, FontWeight::SEMIBOLD),
             TextRole::Item => (1.0, 1.35, FontWeight::MEDIUM),
             TextRole::Detail => (0.84375, 1.45, FontWeight::NORMAL),
@@ -144,6 +150,8 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App
     button
         .cursor_pointer()
         .rounded(t.radius.button)
+        // The toolkit draws its field outline around a plain button; the tone is enough.
+        .border_color(gpui_kit::transparent_black())
         .min_h(t.layout.control_height)
         .max_w_full()
         .min_w_0()

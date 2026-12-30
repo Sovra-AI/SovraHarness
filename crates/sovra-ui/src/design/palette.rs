@@ -18,6 +18,11 @@ pub(super) struct Palette {
     pub canvas: u32,
     pub surface: u32,
     pub hover: u32,
+    /// Behind navigation: the quietest tone, so the page stands forward.
+    pub side: u32,
+    /// Behind what Sovra itself says in an empty chat, and nothing else.
+    pub speech: u32,
+    pub speech_text: u32,
     pub text: u32,
     pub secondary_text: u32,
     pub muted_text: u32,
@@ -33,35 +38,42 @@ pub(super) struct Palette {
 pub(super) fn palette(mode: ThemeMode) -> Palette {
     match mode {
         ThemeMode::Dark => Palette {
-            canvas: 0x0011_1216,
-            surface: 0x1b_1c_22,
-            hover: 0x26_27_30,
-            text: 0xef_f0_f5,
-            secondary_text: 0xb5_b6_c3,
-            muted_text: 0xa0_a2_b2,
-            link: LILAC,
+            canvas: 0x13_11_18,
+            surface: 0x1e_1b_28,
+            hover: 0x2a_26_38,
+            side: 0x0e_0c_13,
+            speech: 0x34_21_5e,
+            speech_text: 0xf5_ef_ff,
+            text: 0xf1_ef_f7,
+            secondary_text: 0xbb_b7_cb,
+            muted_text: 0xa9_a5_ba,
+            link: 0xc9_a8_f7,
             border: colour(WHITE).alpha(0.12),
             // Decorative hairlines are not sufficient to identify an input.
-            control_border: 0x7d_7f_91,
-            danger: 0xef_44_44,
+            control_border: 0x82_7d_95,
+            danger: 0xf2_66_66,
             success: 0x22_c5_5e,
             warning: 0xf5_9e_0b,
             status_ink: BLACK,
         },
         ThemeMode::Light => Palette {
-            canvas: 0xfc_fc_fe,
-            surface: WHITE,
-            hover: 0xef_ef_f5,
-            text: 0x22_23_2c,
-            secondary_text: 0x59_5b_6b,
+            canvas: 0xfb_fa_fe,
+            surface: 0xf0_ed_f9,
+            hover: 0xe6_e1_f4,
+            side: 0xf3_f0_fb,
+            speech: 0xe4_d7_fd,
+            speech_text: 0x26_13_4d,
+            text: 0x21_1d_2e,
+            secondary_text: 0x5b_56_6b,
             // Source 50%-alpha purple fails body-text contrast. Use opaque ink.
-            muted_text: 0x66_68_78,
+            muted_text: 0x62_5d_73,
             link: VIOLET_DEEP,
             border: colour(VIOLET).alpha(0.1),
-            control_border: 0x86_87_98,
-            danger: 0xdc_26_26,
-            success: 0x15_80_3d,
-            warning: 0xb4_53_09,
+            control_border: 0x7d_78_91,
+            // Read as words on the tinted surface, not only on the canvas.
+            danger: 0xb9_1c_1c,
+            success: 0x14_6c_33,
+            warning: 0x9a_43_08,
             status_ink: WHITE,
         },
     }
@@ -95,8 +107,13 @@ pub(super) fn config(mode: ThemeMode) -> ThemeConfigColors {
     config.button_primary_hover =
         Some(format!("linear-gradient(102deg, #{VIOLET_DEEP:06x}, #{INDIGO_FILL:06x})").into());
     config.button_primary_active = Some(hex(VIOLET_DEEP));
-    config.button = Some(hex(p.surface));
-    config.button_hover = Some(hex(p.hover));
+    // A veil of the text colour, not a tone of its own: buttons stand on the page, on
+    // cards and in panels, and have no outline that would tell them apart there.
+    let veil = |dark: f32, light: f32| {
+        alpha(colour(p.text).alpha(if mode.is_dark() { dark } else { light }))
+    };
+    config.button = Some(veil(0.10, 0.07));
+    config.button_hover = Some(veil(0.17, 0.12));
     config.button_active = Some(alpha(active));
     config.button_foreground = Some(hex(p.text));
     config.secondary = Some(hex(p.hover));
@@ -134,7 +151,7 @@ pub(super) fn config(mode: ThemeMode) -> ThemeConfigColors {
     config.switch_thumb = Some(hex(WHITE));
     config.description_list_label = Some(hex(p.hover));
     config.description_list_label_foreground = Some(hex(p.secondary_text));
-    config.sidebar = Some(hex(p.surface));
+    config.sidebar = Some(hex(p.side));
     config.sidebar_foreground = Some(hex(p.text));
     config.sidebar_border = Some(alpha(p.border));
     config.sidebar_accent = Some(hex(p.hover));
@@ -176,9 +193,9 @@ pub(super) fn config(mode: ThemeMode) -> ThemeConfigColors {
     config.table_foot = Some(hex(p.surface));
     config.table_foot_foreground = Some(hex(p.secondary_text));
     config.table_row_border = Some(alpha(p.border));
-    config.title_bar = Some(hex(p.surface));
+    config.title_bar = Some(hex(p.side));
     config.title_bar_border = Some(alpha(p.border));
-    config.status_bar = Some(hex(p.surface));
+    config.status_bar = Some(hex(p.side));
     config.status_bar_border = Some(alpha(p.border));
     config.danger = Some(hex(p.danger));
     config.danger_hover = Some(hex(p.danger));
