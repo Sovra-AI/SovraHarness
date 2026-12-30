@@ -2214,7 +2214,12 @@ fn the_question_about_a_project_comes_into_sight(cx: &mut TestAppContext) {
             let page = window.find("sovra-artifacts-view").bounds();
             for id in ["artifact-link-confirm", "artifact-link-cancel"] {
                 let button = window.find(id);
-                assert!(button.visible(), "{id} at {width}×{height}");
+                assert!(
+                    button.visible(),
+                    "{id} at {width}×{height}: {:?} in the list {:?} in {page:?}",
+                    button.bounds(),
+                    window.find("artifact-link-picker").bounds()
+                );
                 assert!(
                     button.bounds().top() >= page.top()
                         && button.bounds().bottom() <= page.bottom(),

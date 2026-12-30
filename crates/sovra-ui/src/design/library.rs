@@ -5,10 +5,11 @@ use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ElementId, Hsla, IntoElement, Rems, SharedString, Styled as _, canvas, point,
+    App, Bounds, ElementId, Hsla, IntoElement, Pixels, Rems, ScrollHandle, SharedString,
+    Styled as _, canvas, point,
 };
 
-use super::{TextRole, button, styles::SovraStyled as _, tokens};
+use super::{TextRole, button, scroll_by, styles::SovraStyled as _, tokens};
 
 /// Sizes only the gallery uses.
 #[derive(Debug, Clone, Copy)]
@@ -67,18 +68,35 @@ pub(crate) fn clear_of_bar(high: Rems) -> impl IntoElement {
 }
 
 /// Brings what has just come up into sight, such as the question a press led
-/// to, also after a click. Place it as the last child of a `relative()` element
-/// in an area that follows the keyboard. It asks once for each `id`.
-pub(crate) fn comes_into_sight(id: impl Into<ElementId>) -> impl IntoElement {
+/// to. What follows the keyboard leaves a click alone, so this moves the areas
+/// around it by itself, given from the inside out. Place it as the last child
+/// of a `relative()` element. It does so once for each `id`.
+pub(crate) fn comes_into_sight<I: Into<ElementId>, const N: usize>(
+    id: I,
+    around: [&ScrollHandle; N],
+) -> impl IntoElement + use<I, N> {
     let id = id.into();
+    let around = around.map(Clone::clone);
     canvas(
-        move |drawn, window, cx| {
-            let asked = window.use_keyed_state(id, cx, |_, _| false);
-            if !asked.update(cx, |asked, _| std::mem::replace(asked, true)) {
-                window.request_autoscroll(drawn);
+        |_, _, _| {},
+        // Painted, so every area around it knows its place and its length.
+        move |mut drawn, (), window, cx| {
+            let came = window.use_keyed_state(id, cx, |_, _| false);
+            if came.update(cx, |came, _| std::mem::replace(came, true)) {
+                return;
             }
+            for area in &around {
+                let open = area.bounds();
+                let by = if drawn.top() < open.top() || drawn.size.height > open.size.height {
+                    open.top() - drawn.top()
+                } else {
+                    (open.bottom() - drawn.bottom()).min(Pixels::ZERO)
+                };
+                drawn.origin.y += scroll_by(area, by);
+            }
+            // What was drawn moves in the next frame, and nothing else asks for one.
+            window.on_next_frame(|window, _| window.refresh());
         },
-        |_, (), _, _| {},
     )
     .absolute()
     .top_0()

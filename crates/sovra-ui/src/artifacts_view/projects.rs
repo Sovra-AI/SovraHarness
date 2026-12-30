@@ -557,7 +557,10 @@ impl ArtifactsView {
                                             })),
                                     ),
                             )
-                            .child(comes_into_sight(("artifact-link-question", index))),
+                            .child(comes_into_sight(
+                                ("artifact-link-question", index),
+                                [&self.projects.links, &self.scroll],
+                            )),
                     );
                 }
             }
@@ -567,7 +570,7 @@ impl ArtifactsView {
                     .w_full()
                     .min_w_0()
                     .child(design::scrolls_before_its_page(&self.projects.links, list))
-                    .child(comes_into_sight("artifact-link-list")),
+                    .child(comes_into_sight("artifact-link-list", [&self.scroll])),
             );
         }
         if let Some(message) = &self.projects.problem {
