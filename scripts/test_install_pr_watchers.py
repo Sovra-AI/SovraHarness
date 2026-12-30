@@ -39,6 +39,23 @@ class InstallTest(unittest.TestCase):
         installer.install(self.home)
         self.check_clients()
 
+    def test_release_only_preserves_clients_and_other_skills(self):
+        installer.install(self.home, release_only=True)
+        for base in (".agents/skills", *installer.CLIENTS):
+            self.assertEqual([p.name for p in (self.home / base).iterdir()], ["sovra-release"])
+        installer.install(self.home)
+        codex = self.home / ".codex/skills/sovra-release"
+        extra = codex / "local-note"
+        extra.write_text("preserve")
+        writer = self.skills / "create-pr/SKILL.md"
+        writer.write_text("unchanged")
+        installer.install(self.home, release_only=True)
+        self.assertEqual(extra.read_text(), "preserve")
+        self.assertEqual(writer.read_text(), "unchanged")
+        for base in (".agents/skills", *installer.CLIENTS):
+            self.assertEqual((self.home / base / "sovra-release/SKILL.md").read_bytes(),
+                             (installer.ROOT / ".agents/skills/sovra-release/SKILL.md").read_bytes())
+
     def test_windows_account_without_symlinks(self):
         with patch.object(Path, "symlink_to", side_effect=PermissionError):
             installer.install(self.home)

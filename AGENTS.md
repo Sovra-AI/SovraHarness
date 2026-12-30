@@ -30,11 +30,59 @@ settings. Remove owned one-off exports, screenshots, recordings, temporary
 app data and disposable build outputs once no longer needed. Retain evidence
 required for review or diagnosis and any files needed to resume paused work.
 
-Keep reusable Cargo targets, Gradle caches, Xcode DerivedData, simulators'
-base images, dependency downloads, models and shared sessions. Never run a
-blanket clean or remove a directory of uncertain ownership. Preserve watcher
-state, user files, worktrees and branches under repository rules. Verify cleanup,
+Keep the shared caches other sessions use: the primary checkout's `target/`,
+`~/.cargo`, Gradle caches, Xcode DerivedData, simulators' base images,
+dependency downloads, models and shared sessions. Never run a blanket clean or
+remove a directory of uncertain ownership. Preserve watcher state, user files
+and other sessions' worktrees and branches. Your own task worktree, its
+`target/` and its local branch go once the work is on `main` or in an open PR:
+see [Clean up after the PR opens](#clean-up-after-the-pr-opens). Verify cleanup,
 check available memory and disk, and report remaining PR-only resources and why.
+
+## Clean up after the PR opens
+
+**Every finished change ends up on `main` or in an open, numbered PR.** This
+includes SovraSite version updates. Never leave finished work only in a local
+worktree or branch. Open a PR with `cargo xtask pr` unless the user asked you
+to push to `main` or to keep the work local.
+
+As soon as the PR is open, or the work is on `main`, remove everything the task
+left on this computer. Do it in this order:
+
+1. **Prove GitHub has the work.** `git status --short` prints nothing, and the
+   local commit is on GitHub: `git rev-parse HEAD` equals the PR's `headRefOid`
+   from `gh pr view NUMBER --json headRefOid`, or
+   `git merge-base --is-ancestor HEAD origin/main` succeeds after a fetch. If a
+   check fails, stop and report it. Do not clean.
+2. **Stop what the task started:** its `cargo xtask dev` copies, Development MCP
+   bridges, servers and background jobs.
+3. **Remove the worktree** from the primary checkout:
+   `git -C <primary checkout> worktree remove -- <task worktree>`. Its `target/`
+   build cache goes with it. Never add `--force`. If Git refuses, stop and
+   report the files it names.
+4. **Delete the local branch** from the primary checkout: `git branch -d` when
+   it is on `main`, otherwise `git branch -D` only because step 1 proved GitHub
+   has the same commit. Leave the branch on GitHub; the PR needs it.
+5. **Delete the task's other build output and scratch files:** a private
+   `CARGO_TARGET_DIR`, temporary build folders, `SOVRA_DATA_DIR` test data,
+   screenshots and exports. Keep the shared caches listed above.
+6. **Check it worked:** the folder is gone, `git worktree list` and
+   `git branch --list <branch>` no longer show it, and none of the task's
+   processes are running.
+
+When every step passed, end the final message with this exact line:
+
+```text
+ALL CLEAN AND SAFE TO DELETE
+```
+
+If any step failed or something had to stay, say what remains and why, and do
+not print that line. Work that is not finished, such as failing checks or a
+paused task, keeps its worktree until it is finished.
+
+To change the PR later, for example after review, fetch it into a new worktree:
+`git fetch origin <branch> && git worktree add -b <branch> ../SovraHarness-<task> origin/<branch>`.
+It needs a fresh build. Clean up again once the update is pushed.
 
 ## Product philosophy: effortless for people with no technical knowledge
 
@@ -115,10 +163,11 @@ A different branch in the primary checkout is not sufficient isolation.
    Do not copy credentials or ignored local configuration into a worktree.
    Run builds and checks from the worktree; worktrees do not isolate app data,
    ports or shared build caches. Use the separate development slots described below.
-7. At handoff, report the worktree path, branch (or detached HEAD), changes and
-   checks. Keep it available for review; do not silently merge into `main` or
-   remove the worktree. Changes to these rules reach other checkouts only when
-   those checkouts include the revision containing them.
+7. At handoff, report the branch, changes, checks and the PR number or `main`
+   commit. Then remove the worktree, its build output and the local branch as
+   [Clean up after the PR opens](#clean-up-after-the-pr-opens) describes. Do
+   not silently merge into `main`. Changes to these rules reach other checkouts
+   only when those checkouts include the revision containing them.
 
 Read-only investigation may inspect other checkouts. All shared engineering
 policy belongs in this file and nested `AGENTS.md` files. Tool-specific entry
@@ -136,7 +185,9 @@ Look through every worktree and every local branch of this repository. That
 skill is the only procedure. Remove a local checkout only when its pull request
 is merged, or every commit is already on the base branch, and it has no
 uncommitted work. Leave the checkout you are in, the primary checkout, `main`,
-open pull requests, and anything with uncommitted work. Do not remove a
+open pull requests, and anything with uncommitted work. Your own task's
+checkout is not part of this sweep: remove it as soon as its PR opens, by
+[Clean up after the PR opens](#clean-up-after-the-pr-opens). Do not remove a
 worktree or branch from memory, from `git branch --merged` alone, or to free a
 path for the task you are on. Point 6 above still forbids clearing unrelated
 work to make room. Do not start that cleanup during an unrelated task.
@@ -160,7 +211,7 @@ work to make room. Do not start that cleanup during an unrelated task.
 | Speed benchmarks        | `cargo bench -p sovra-core --bench search` (before/after any optimisation; `docs/performance.md`) |
 | Release build + package | `cargo xtask dist`          |
 | Is a release due?       | `cargo xtask release-status` |
-| Prepare a source version | `cargo xtask release` (version, lockfile, README, changelog; then commit and push) |
+| Prepare and check a source version | `scripts/pr-ci prepare-version LEVEL` after reviewing the release preview; runs release, check-release and check-docs under one queue reservation |
 | Built-in search model   | `cargo xtask fetch-embedder` (pinned + SHA-256 checked; `dev`, `run`, `ci` and `dist` do it first, once per checkout) |
 
 ## Desktop dependency
@@ -224,7 +275,7 @@ Sovra from source for now.
 - **Gitmoji commits:** Every commit message must start with a relevant gitmoji (e.g. `✨ feat(routing): …`, `🐛 fix(ui): …`, `📝 docs: …`).
 - **Mandatory changelog entry:** Every commit that adds, changes, fixes, or removes functionality **must** add its entry as part of the commit: a new `changelog.d/<topic>.md` file ([format](changelog.d/README.md); it never conflicts with other pull requests), or an edit under `## [Unreleased]` in `CHANGELOG.md`. Keep `README.md` in sync when user-facing capabilities or workflows change. Never push a commit to `main` without a changelog entry.
 - **Docs stay true to the code:** The same change updates every guide that describes the behavior, and deletes sentences that describe what the code no longer does. Follow [keep-docs-current](.agents/skills/keep-docs-current/SKILL.md). A changelog line alone is not enough.
-- **Pull requests when requested:** use `cargo xtask pr`; it refuses a branch without a changelog entry (`--skip-changelog` for docs-only changes), pushes, and opens the pull request. A pull request is ready once both local steps above have passed.
+- **Every finished change gets a pull request** unless the user asked to push it to `main` or keep it local, then the task cleans up after itself ([Clean up after the PR opens](#clean-up-after-the-pr-opens)). Use `cargo xtask pr`; it refuses a branch without a changelog entry (`--skip-changelog` for docs-only changes), pushes, and opens the pull request. A pull request is ready once both local steps above have passed.
 - **Number every pull request:** The title starts with its GitHub number, for example `#96 🔒 fix(security): …`, as soon as the pull request exists. `gh pr create` prints the number; set the title with `gh pr edit` before you report the link. A local branch or worktree is not a pull request. It does not appear on GitHub until it is pushed and a numbered pull request is opened.
 - **Source builds on `main`:** Binary installers and update feeds are paused. Push tested source to `main`; users build Sovra from this repository. Every batch pushed to `main` gets one version chosen by the MAJOR/MINOR/PATCH rules below. `cargo xtask release` updates `Cargo.toml`, `Cargo.lock`, `README.md` and `CHANGELOG.md` together. The README source version and package version must agree. Never bump a version by hand.
 - **The version is recorded by `cargo xtask release`.** When and how:
@@ -288,10 +339,13 @@ are the source users build. Every agent owns keeping the source version and chan
 - **One command, its own commit.** In the task worktree, first commit feature changes and
   their changelog notes, then complete local tests through the harness built-in MCP server.
   Prepare the version and recheck the exact version candidate before pushing:
-  1. `cargo xtask release` (`--dry-run` to look first). Choose the level from the rules
-     above: patch, minor, or major. It updates the README source version too.
-  2. `cargo xtask check-release`, `cargo xtask check-docs`, and `cargo xtask ci` on
-     this exact candidate. For a pretested desktop PR follow the handoff above.
+  1. Run `scripts/pr-ci release LEVEL --dry-run` to review the version and
+     choose patch, minor, or major. In a task worktree run
+     `scripts/pr-ci prepare-version LEVEL` once. It updates the version,
+     lockfile, README and changelog, then runs check-release and check-docs
+     under one queue reservation. On Windows use `py -3 scripts/pr-ci`.
+  2. Run `cargo xtask ci` on this exact candidate for new work or changed
+     code. For a pretested desktop PR follow the handoff above.
   3. `git add Cargo.toml Cargo.lock README.md CHANGELOG.md changelog.d`
   4. `git commit -m "🔖 release: SovraHarness X.Y.Z"`
   5. `git push origin HEAD:main` (a fast-forward; never force). This pushes source only;

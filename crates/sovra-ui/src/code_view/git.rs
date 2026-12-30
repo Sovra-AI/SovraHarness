@@ -12,10 +12,12 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, WeakEntity, Window, div,
+    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, WeakEntity,
+    Window, div,
 };
 use sovra_core::{
     Command,
@@ -62,6 +64,9 @@ pub(crate) struct GitPanel {
     /// failed commit keeps its message so it can be tried again).
     clear_message: bool,
     branch: Entity<InputState>,
+    /// The area around the box of the open form, for when the box itself is no safe place for
+    /// the keyboard.
+    box_area: FocusHandle,
     /// A try this panel started: the session, the line of work it left and the
     /// try's name, so **Go back to the saved work** is offered in plain sight.
     tried: Option<(String, String, String)>,
@@ -106,6 +111,7 @@ impl GitPanel {
             message,
             clear_message: false,
             branch,
+            box_area: cx.focus_handle(),
             tried: None,
             _subscriptions: subscriptions,
         }
@@ -211,10 +217,38 @@ impl GitPanel {
         }
     }
 
-    fn toggle(&mut self, form: Form, cx: &mut Context<Self>) {
-        self.form = (self.form != Some(form)).then_some(form);
+    /// Opens the form, with the keyboard in its box, or puts it away again. The box still has
+    /// the words of a form that was put away, and a person may press Enter twice. So with words
+    /// in it the area around it gets the keyboard then: Enter there sends nothing.
+    fn toggle(&mut self, form: Form, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_remove = false;
         cx.notify();
+        if self.form == Some(form) {
+            // The keyboard stays on the button.
+            self.form = None;
+            return;
+        }
+        self.form = Some(form);
+        let input = self.input(form).read(cx);
+        let waiting = !input.value().trim().is_empty();
+        let field = input.focus_handle(cx);
+        let by_key = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).keyboard.by_key());
+        if waiting && by_key {
+            self.box_area.focus(window, cx);
+        } else {
+            field.focus(window, cx);
+        }
+    }
+
+    /// The box of a form.
+    fn input(&self, form: Form) -> &Entity<InputState> {
+        match form {
+            Form::Commit => &self.message,
+            Form::Try | Form::Branch | Form::Worktree => &self.branch,
+        }
     }
 
     /// Sends the open form. `create` picks between creating and switching a branch.
@@ -442,10 +476,7 @@ impl GitPanel {
                 "Nothing new to save yet"
             })
             .on_click(cx.listener(|panel, _, window, cx| {
-                panel.toggle(Form::Commit, cx);
-                panel
-                    .message
-                    .update(cx, |input, cx| input.focus(window, cx));
+                panel.toggle(Form::Commit, window, cx);
             }));
         let save = if can_save {
             save.primary()
@@ -465,8 +496,7 @@ impl GitPanel {
                     .selected(self.form == Some(Form::Try))
                     .tooltip("Create a new branch in this folder for everyone working here")
                     .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.toggle(Form::Try, cx);
-                        panel.branch.update(cx, |input, cx| input.focus(window, cx));
+                        panel.toggle(Form::Try, window, cx);
                     })),
             )
             .into_any_element()
@@ -488,8 +518,7 @@ impl GitPanel {
                     .selected(self.form == Some(Form::Branch))
                     .tooltip("Create a branch here, or switch to one that exists")
                     .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.toggle(Form::Branch, cx);
-                        panel.branch.update(cx, |input, cx| input.focus(window, cx));
+                        panel.toggle(Form::Branch, window, cx);
                     })),
             )
             .child(
@@ -499,8 +528,7 @@ impl GitPanel {
                     .selected(self.form == Some(Form::Worktree))
                     .tooltip("A new session in its own copy of the project, on a new branch")
                     .on_click(cx.listener(|panel, _, window, cx| {
-                        panel.toggle(Form::Worktree, cx);
-                        panel.branch.update(cx, |input, cx| input.focus(window, cx));
+                        panel.toggle(Form::Worktree, window, cx);
                     })),
             )
             .children(removable.then(|| {
@@ -527,31 +555,31 @@ impl GitPanel {
             .into_any_element()
     }
 
-    fn form(&self, form: Form, cx: &mut Context<Self>) -> AnyElement {
+    fn form(&self, form: Form, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let (input, hint) = match form {
+        let (field, area, label, hint) = match form {
             Form::Commit => (
-                Input::new(&self.message)
-                    .id("code-git-message")
-                    .aria_label("What changed, in a few words"),
+                "code-git-message",
+                "code-git-message-area",
+                "What changed, in a few words",
                 "Saves every changed file in this project as a checkpoint you can come back to.",
             ),
             Form::Try => (
-                Input::new(&self.branch)
-                    .id("code-git-try-name")
-                    .aria_label("Name for this try"),
+                "code-git-try-name",
+                "code-git-try-area",
+                "Name for this try",
                 more::TRY_HINT,
             ),
             Form::Branch => (
-                Input::new(&self.branch)
-                    .id("code-git-branch-name")
-                    .aria_label("Branch name"),
+                "code-git-branch-name",
+                "code-git-branch-area",
+                "Branch name",
                 "Create a branch from here, or switch to an existing one.",
             ),
             Form::Worktree => (
-                Input::new(&self.branch)
-                    .id("code-git-worktree-name")
-                    .aria_label("New worktree branch name"),
+                "code-git-worktree-name",
+                "code-git-worktree-area",
+                "New worktree branch name",
                 "Creates the branch in its own folder under .sovra/worktrees and opens a session there, so this session's files stay untouched.",
             ),
         };
@@ -586,7 +614,23 @@ impl GitPanel {
             .w_full()
             .min_w_0()
             .gap(t.space.small)
-            .child(input.w_full())
+            .child(
+                div()
+                    .id(area)
+                    .test_support()
+                    .map(|this| {
+                        let name = self.box_area.is_focused(window).then_some(label);
+                        crate::keyboard::around_box(this, &self.box_area, name, self.input(form))
+                    })
+                    .w_full()
+                    .min_w_0()
+                    .child(
+                        Input::new(self.input(form))
+                            .id(field)
+                            .aria_label(label)
+                            .w_full(),
+                    ),
+            )
             .child(
                 div()
                     .whitespace_normal()
@@ -688,7 +732,7 @@ impl Render for GitPanel {
                     .child(Self::branch_line(status, cx))
                     .child(self.advanced_actions(cx));
                 if let Some(form @ (Form::Branch | Form::Worktree)) = self.form {
-                    strip = strip.child(self.form(form, cx));
+                    strip = strip.child(self.form(form, window, cx));
                 }
                 if self.confirm_remove {
                     strip = strip.child(Self::remove_prompt(cx));
@@ -741,7 +785,7 @@ impl Render for GitPanel {
                     strip = strip.child(Self::files(status, cx));
                 }
                 if let Some(form @ (Form::Commit | Form::Try)) = self.form {
-                    strip = strip.child(self.form(form, cx));
+                    strip = strip.child(self.form(form, window, cx));
                 }
                 if status.conflicted() {
                     strip = strip.child(

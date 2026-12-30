@@ -1,16 +1,20 @@
 //! The main window's root view: title bar (when the app draws one), Login, the workspace, and status bar.
 
 mod project_chat;
+mod project_reader;
+mod studio;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, TitleBar, WindowExt as _, h_flex,
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
+    button::ButtonVariants as _,
+    h_flex,
     input::{InputEvent, InputState, TextareaState},
     v_flex,
 };
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TestSupportExt as _, Window,
-    div, img,
+    StatefulInteractiveElement as _, StyleRefinement, Styled as _, Subscription, Task,
+    TestSupportExt as _, Window, div, img,
 };
 use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
@@ -23,9 +27,11 @@ use crate::RuntimeClient;
 use crate::chat_view::{ChatPresentation, render_chat_column};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
-use crate::login::render_login_screen;
+use crate::login::{LoginInputs, render_login_screen};
+use crate::remote_control_view::PhoneHears;
 use crate::schedules_view::render_schedules_view;
 use crate::sidebar::{SidebarChrome, render_sidebar};
+use crate::unlock::{UnlockUi, render_recovery_key_modal, render_unlock_screen};
 
 /// How long the UI waits to coalesce streamed tokens into one update.
 const FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
@@ -66,18 +72,44 @@ impl PendingDelete {
     }
 }
 
-/// Whether `event` only adds words to a reply that is being written: the
-/// conversation changes, and nothing in the sidebar or the rest of the window.
-fn streams_reply_words(event: &sovra_core::Event) -> bool {
-    matches!(
-        event,
-        sovra_core::Event::AgentChunk { .. }
-            | sovra_core::Event::AgentThinkingChunk { .. }
-            | sovra_core::Event::AgUi {
-                event: sovra_core::AgUiEvent::TextMessageContent { .. },
-                ..
-            }
-    )
+/// What an event changes in the window. Later ones include the earlier ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Redraw {
+    /// Nothing the shell draws: another page shows it, or the open page redraws
+    /// itself.
+    Nothing,
+    /// Words of a reply still being written change the conversation, and nothing in
+    /// the sidebar or the rest of the window.
+    Conversation,
+    Everything,
+}
+
+/// What `event` changes while the page `open` is in front. Only what arrives many
+/// times a second while something works is told apart; when in doubt, everything.
+fn redraw(event: &sovra_core::Event, open: NavTab) -> Redraw {
+    use sovra_core::{Event, code::CodeEvent, file_index::IndexEvent};
+    match event {
+        Event::AgentChunk { .. }
+        | Event::AgentThinkingChunk { .. }
+        | Event::AgUi {
+            event: sovra_core::AgUiEvent::TextMessageContent { .. },
+            ..
+        } => Redraw::Conversation,
+        // `CodeView::observed` and `TrainingView::apply` redraw their own page.
+        Event::Code(CodeEvent::Delta { .. } | CodeEvent::Preparing { .. }) | Event::Training(_) => {
+            Redraw::Nothing
+        }
+        // The pages that show folders and how far each one is.
+        Event::FileIndex(IndexEvent::Progress(_))
+            if !matches!(
+                open,
+                NavTab::Knowledge | NavTab::Projects | NavTab::Artifacts
+            ) =>
+        {
+            Redraw::Nothing
+        }
+        _ => Redraw::Everything,
+    }
 }
 
 /// Whether a sign-in address handed over by a connected service may be opened in
@@ -138,25 +170,45 @@ pub struct Shell {
     pub(crate) chat: ChatPresentation,
     pub(crate) preparation: crate::project_prep::PreparationView,
     focus_handle: FocusHandle,
+    pub(crate) keyboard: crate::keyboard::KeyboardPlace,
     history_compact: bool,
     history_overlay_open: bool,
-    pub(crate) inspector_docked: bool,
+    /// The pane beside the chat: which one shows, docked or over the chat.
+    pub(crate) side: crate::side_pane::SideSlot,
+    /// Keeps the sidebar entry that holds the keyboard in view: one for the
+    /// docked sidebar, one for the drawer that opens over the rail.
+    nav_keys: crate::sidebar::NavKeyboard,
+    drawer_keys: crate::sidebar::NavKeyboard,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
     pub(crate) window_rems: (f32, f32),
-    code_panel_open: bool,
     pub(crate) composer_input: Entity<TextareaState>,
+    /// The area around the message box, for when the box itself is no safe place for
+    /// the keyboard. It is no tab stop, and Tab goes on from it to the box.
+    pub(crate) composer_area: FocusHandle,
+    /// That area has the keyboard.
+    pub(crate) before_message_box: bool,
     /// What was typed but not sent in conversations other than the open one, so
     /// starting or opening another chat never throws words away.
     text_drafts: std::collections::HashMap<String, String>,
     /// Text to put into the message box on the next frame (a restored draft).
     pub(crate) pending_composer_text: Option<String>,
+    /// What a press on a phone put into each chat's message box. Nobody typed it.
+    pub(crate) phone_words: crate::phone_words::PhoneWords,
+    /// What the message waits for that was sent last, when it waits.
+    message_waits: Option<sovra_core::MessageWaits>,
+    /// What was said of the last request that was taken ([`Self::say_taken`]).
+    taken: Option<String>,
+    /// The chat whose unsent message stays in the box while a button's action runs.
+    pub(crate) draft_stays: Option<String>,
     /// Lets a first "delete" click expire if it is not followed by a second.
     delete_confirm_timer: Option<Task<()>>,
     _rename_events: Subscription,
     /// Once a draft has been started, don't restart its introductory animation.
     pub(crate) started_chat_drafts: std::collections::HashSet<String>,
+    /// The message box held text when it last changed.
+    writing: bool,
     pub(crate) skills: sovra_core::skills::SkillCatalog,
     pub(crate) skill_menu: crate::skill_menu::MenuState,
     pub(crate) phone_install: crate::phone_install_view::PhoneInstallUi,
@@ -166,6 +218,24 @@ pub struct Shell {
     pub(crate) skill_library: crate::skill_library::SkillLibrary,
     pub(crate) plugins: crate::plugin_browser::PluginBrowser,
     pub(crate) screen: crate::screen_pane::ScreenPane,
+    pub(crate) workflows: crate::workflows_view::WorkflowsPage,
+    /// The workflow open beside the chat (`workflow_panel/pane.rs`).
+    pub(crate) workflow_pane: Entity<crate::workflow_panel::pane::WorkflowPane>,
+    /// Everything a workflow can use, Sovra's own and what the connected apps can do.
+    pub(crate) workflow_apps: std::rc::Rc<crate::workflow_panel::WorkflowApps>,
+    /// Which workflows use each connected app, for its card under Connections.
+    pub(crate) app_uses: crate::workflow_panel::used_by::AppUses,
+    /// The questions workflows wait on (`workflow_panel/questions.rs`).
+    pub(crate) workflow_questions: Entity<crate::workflow_panel::questions::Questions>,
+    pub(crate) share_sheet: crate::group_share_sheet::GroupShareSheet,
+    pub(crate) media_lightbox: Option<crate::media_lightbox::MediaLightbox>,
+    pub(crate) media_playback: sovra_core::media_playback::MediaPlaybackState,
+    pub(crate) media_preview_cache:
+        std::collections::HashMap<String, sovra_core::media_playback::LoadedMediaPreview>,
+    pub(crate) media_inline_requests: std::collections::HashMap<String, String>,
+    pub(crate) media_inline_images:
+        std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>,
+    pub(crate) media_preview_seq: u64,
     pub(crate) voice: crate::voice_view::VoiceUi,
     pub(crate) notifications_ui: crate::notifications_view::NotificationsUi,
     pub(crate) knowledge_map: crate::knowledge_map::MapView,
@@ -173,7 +243,7 @@ pub struct Shell {
     pub(crate) file_index: crate::file_index_view::FileIndexView,
     pub(crate) memory_view: Entity<crate::memory_view::MemoryView>,
     history_search_input: Entity<InputState>,
-    rename_thread_input: Entity<InputState>,
+    pub(crate) rename_thread_input: Entity<InputState>,
     schedule_name_input: Entity<InputState>,
     schedule_cadence_input: Entity<InputState>,
     schedule_prompt_input: Entity<InputState>,
@@ -185,13 +255,33 @@ pub struct Shell {
     schedule_timeline_range: TimelineRange,
     advanced_signin: Entity<crate::advanced_signin::AdvancedSignIn>,
     advanced_signin_open: bool,
+    /// True when Advanced sign-in was opened from inside a signed-in workspace,
+    /// so Back returns directly to the workspace without flashing local sign-in.
+    advanced_signin_return_workspace: bool,
+    pub(crate) unlock: UnlockUi,
+    /// True once post-unlock, post-auth workspace data loads have been dispatched.
+    workspace_loaded: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
+    pub(crate) login_add_password: bool,
     login_email_input: Entity<InputState>,
     login_password_input: Entity<InputState>,
-    /// Enter in the password box uses the same sign-in as the button.
-    _login_password_events: Subscription,
+    login_confirm_password_input: Entity<InputState>,
+    pub(crate) login_encrypt_enabled: bool,
+    pub(crate) login_encrypt_unlock_mode: sovra_core::vault::UnlockMode,
+    login_encrypt_passphrase_input: Entity<InputState>,
+    login_encrypt_confirm_input: Entity<InputState>,
+    /// Queued local encryption setup triggered immediately after `CreateAccount` signs in.
+    pending_setup_encryption: Option<(String, sovra_core::vault::UnlockMode)>,
+    vault_enabling_from_setup: bool,
+    /// Auth field to focus on the next frame after an `AuthEvent::Failed`.
+    pending_focus_auth_field: Option<sovra_core::auth::AuthField>,
+    /// Focus the primary field once on arriving at `ScreenRoute::Login`.
+    pending_focus_login: bool,
+    /// Enter and live change subscriptions for the login and setup fields.
+    _login_input_events: Vec<Subscription>,
     pub(crate) knowledge_times_open: bool,
+    pub(crate) knowledge_more_open: bool,
     pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
     pub(crate) pattern_place: crate::knowledge_view::PatternPlace,
     pub(crate) pattern_offer: Option<String>,
@@ -220,16 +310,18 @@ pub struct Shell {
     /// Exact text of Message on `WhatsApp`, until that review appears in chat.
     pub(crate) people_open_review: Option<String>,
     pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
-    models: Entity<crate::ModelsView>,
+    pub(crate) models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
-    team_view: Entity<crate::team_view::TeamView>,
+    pub(crate) team_view: Entity<crate::team_view::TeamView>,
     training_view: Entity<crate::training_view::TrainingView>,
     pub(crate) code_view: Entity<crate::code_view::CodeView>,
     artifacts_view: Entity<crate::artifacts_view::ArtifactsView>,
     decisions_view: Entity<crate::decisions_view::DecisionsView>,
+    studio: studio::Studio,
     projects_view: Entity<crate::projects_view::ProjectsView>,
-    /// The list of what a project chat can use is open above the message box.
-    pub(crate) project_uses_open: bool,
+    /// The workflow beside this chat that the person's messages are not about: they
+    /// took the mark off (`workflow_panel/about.rs`).
+    pub(crate) not_about: Option<(String, sovra_core::workflows::WorkflowId)>,
     /// The project a file was last dropped into from its chat. What came of
     /// it is said in that chat, and nowhere else.
     pub(crate) project_drop: Option<String>,
@@ -248,6 +340,9 @@ pub struct Shell {
     /// redraws the conversation, not every conversation row beside it.
     pub(crate) sidebar: Entity<crate::sidebar::Sidebar>,
     _sidebar_changes: [Subscription; 2],
+    _workflow_pane_changes: [Subscription; 3],
+    /// A program that reads the screen out is connected, as of this frame.
+    pub(crate) read_aloud: bool,
     /// Redraws once a second while a turn runs, for the elapsed timer.
     turn_ticker: Option<Task<()>>,
     /// Last title handed to the OS, so it is only sent when the page changes.
@@ -266,11 +361,13 @@ pub struct Shell {
     _models_events: Subscription,
     _models_navigation: Subscription,
     _pi_navigation: Subscription,
+    _share_sheet_request: Subscription,
     _models_tour: Subscription,
     _connection_navigation: Subscription,
     _show_local_ai: Subscription,
     _show_models: Subscription,
     _open_groups: Subscription,
+    _open_workflow: Subscription,
     _install_phone: Subscription,
     _team_ask: Subscription,
     _try_asking: Subscription,
@@ -293,6 +390,8 @@ impl Shell {
         // has been clicked. The shell itself stays outside the tab order.
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
+        // Before the pages, so that one that knows a better place has the last word.
+        let keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         let composer_placeholder = design::chrome(cx, ChromeKey::ChatComposerPlaceholder);
         let login_name_placeholder = design::chrome(cx, ChromeKey::LoginNamePlaceholder);
         let login_email_placeholder = design::chrome(cx, ChromeKey::LoginEmailPlaceholder);
@@ -310,15 +409,27 @@ impl Shell {
                 InputEvent::PressEnter {
                     secondary: false,
                     shift: false,
-                } => shell.submit_composer(window, cx),
+                } => shell.enter_in_message_box(window, cx),
                 InputEvent::Change => {
-                    if !shell.composer_input.read(cx).value().is_empty() {
+                    let held = shell.composer_input.read(cx).value();
+                    // Until a restored draft is drawn, the box holds another chat's text.
+                    if shell.pending_composer_text.is_none() {
+                        shell.phone_words.changed(&shell.state.session_id, &held);
+                    }
+                    let writing = !held.is_empty();
+                    if writing {
                         shell
                             .started_chat_drafts
                             .insert(shell.state.session_id.clone());
                     }
+                    if writing && !std::mem::replace(&mut shell.writing, writing) {
+                        shell.get_local_ai_ready(cx);
+                    }
+                    shell.writing = writing;
+                    // The box draws the window again as it changes. What stands beside
+                    // the chat says nothing about the message being written, so it is
+                    // not told, and stays as it is for each letter.
                     shell.composer_changed(window, cx);
-                    cx.notify();
                 }
                 InputEvent::Focus | InputEvent::Blur => {
                     shell.chat.composer_focused = matches!(event, InputEvent::Focus);
@@ -363,6 +474,7 @@ impl Shell {
             InputState::new(window, cx).placeholder("Give me a short briefing of what's on today")
         });
         let advanced_signin = cx.new(|cx| crate::advanced_signin::AdvancedSignIn::new(window, cx));
+        let unlock = UnlockUi::new(window, cx);
         let login_name_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(login_name_placeholder));
         let login_email_input =
@@ -372,8 +484,23 @@ impl Shell {
                 .placeholder(login_password_placeholder)
                 .masked(true)
         });
-        let login_password_events =
-            cx.subscribe_in(&login_password_input, window, |shell, _, event, _, cx| {
+        let login_confirm_password_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Confirm password")
+                .masked(true)
+        });
+        let login_encrypt_passphrase_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Encryption passphrase (15+ characters)")
+                .masked(true)
+        });
+        let login_encrypt_confirm_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Confirm encryption passphrase")
+                .masked(true)
+        });
+        let login_input_events = vec![
+            cx.subscribe_in(&login_name_input, window, |shell, _, event, window, cx| {
                 if matches!(
                     event,
                     InputEvent::PressEnter {
@@ -381,9 +508,122 @@ impl Shell {
                         shift: false,
                     }
                 ) {
-                    shell.submit_login(cx);
+                    shell.submit_login_in(window, cx);
                 }
-            });
+            }),
+            cx.subscribe_in(&login_email_input, window, |shell, _, event, window, cx| {
+                if matches!(
+                    event,
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    }
+                ) {
+                    let creating = shell
+                        .state
+                        .auth
+                        .creating_account(shell.login_create_account);
+                    if !creating && shell.login_password_input.read(cx).value().is_empty() {
+                        shell
+                            .login_password_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .focus(window, cx);
+                    } else {
+                        shell.submit_login_in(window, cx);
+                    }
+                }
+            }),
+            cx.subscribe_in(
+                &login_password_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => {
+                        let creating = shell
+                            .state
+                            .auth
+                            .creating_account(shell.login_create_account);
+                        if creating
+                            && !shell.login_password_input.read(cx).value().is_empty()
+                            && shell
+                                .login_confirm_password_input
+                                .read(cx)
+                                .value()
+                                .is_empty()
+                        {
+                            shell
+                                .login_confirm_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            shell.submit_login_in(window, cx);
+                        }
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &login_confirm_password_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => shell.submit_login_in(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &login_encrypt_passphrase_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => {
+                        if !shell
+                            .login_encrypt_passphrase_input
+                            .read(cx)
+                            .value()
+                            .is_empty()
+                            && shell
+                                .login_encrypt_confirm_input
+                                .read(cx)
+                                .value()
+                                .is_empty()
+                        {
+                            shell
+                                .login_encrypt_confirm_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        } else {
+                            shell.submit_login_in(window, cx);
+                        }
+                    }
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+            cx.subscribe_in(
+                &login_encrypt_confirm_input,
+                window,
+                |shell, _, event, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } => shell.submit_login_in(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+        ];
         let people_message_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Write a message"));
         let people_search_input =
@@ -416,11 +656,7 @@ impl Shell {
             window,
             |shell, _, _: &crate::models_view::GoToChat, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
             },
         );
         let pi_navigation = cx.subscribe_in(
@@ -452,17 +688,26 @@ impl Shell {
                 }));
                 shell.persist_active_thread(cx);
                 shell.refresh(cx);
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
             },
         );
         let open_groups = cx.subscribe(
             &models,
             |shell, _, _: &crate::models_view::OpenGroups, cx| {
                 shell.select_tab(NavTab::Groups, cx);
+            },
+        );
+        let open_workflow = cx.subscribe(
+            &models,
+            |shell, _, open: &crate::models_view::OpenWorkflow, cx| {
+                shell.open_workflow(open.0.clone(), cx);
+            },
+        );
+        let share_sheet_request = cx.subscribe_in(
+            &models,
+            window,
+            |shell, _, req: &crate::models_view::OpenShareSheet, window, cx| {
+                shell.open_share_sheet(req.0.clone(), window, cx);
             },
         );
         let install_phone = cx.subscribe(
@@ -517,6 +762,7 @@ impl Shell {
                     event,
                     sovra_core::Event::AgentChunk { .. }
                         | sovra_core::Event::AgentThinkingChunk { .. }
+                        | sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta { .. })
                 ) {
                     cx.background_executor().timer(FRAME_BUDGET).await;
                 }
@@ -547,6 +793,20 @@ impl Shell {
                         ) if previous_session == session_id => {
                             previous_text.push_str(text);
                             *previous_elapsed = *elapsed_ms;
+                        }
+                        (
+                            sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta {
+                                session_id,
+                                thinking,
+                                text,
+                            }),
+                            Some(sovra_core::Event::Code(sovra_core::code::CodeEvent::Delta {
+                                session_id: previous_session,
+                                thinking: previous_thinking,
+                                text: previous_text,
+                            })),
+                        ) if previous_session == session_id && previous_thinking == thinking => {
+                            previous_text.push_str(text);
                         }
                         _ => batch.push(event),
                     }
@@ -625,9 +885,12 @@ impl Shell {
                         )
                     )
                 });
-                // Words of a reply still being written change the conversation
-                // and nothing else the window shows.
-                let only_streamed_words = batch.iter().all(streams_reply_words);
+                let clear_unlock_inputs = batch.iter().any(|event| {
+                    matches!(
+                        event,
+                        sovra_core::Event::Vault(sovra_core::VaultEvent::Unlocked)
+                    )
+                });
                 let mut return_from_google = false;
                 let applied = this.update(cx, |shell, cx| {
                     // The meter updates ten times a second. A standalone recording snapshot
@@ -639,18 +902,34 @@ impl Shell {
                         cx.notify();
                         return;
                     }
+                    let mut changed = batch
+                        .iter()
+                        .map(|event| redraw(event, shell.state.active_tab))
+                        .max()
+                        .unwrap_or(Redraw::Everything);
                     // The first words of a conversation take the welcome block
                     // away, which the shell draws. (The code panel reads code
                     // cards, and those arrive as their own events.)
-                    let only_streamed_words =
-                        only_streamed_words && !shell.state.messages.is_empty();
+                    if changed == Redraw::Conversation && shell.state.messages.is_empty() {
+                        changed = Redraw::Everything;
+                    }
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
+                    let mut prefetch_media = false;
                     for event in batch {
                         if let sovra_core::Event::Voice(event) = &event {
                             shell.observe_voice(event, cx);
                         }
                         shell.observe_knowledge_map(&event, cx);
+                        if let sovra_core::Event::MapTileLoaded { coord, png } = &event
+                            && shell
+                                .chat
+                                .maps
+                                .borrow_mut()
+                                .on_tile_loaded(*coord, png.clone())
+                        {
+                            cx.notify();
+                        }
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell
@@ -800,6 +1079,7 @@ impl Shell {
                             {
                                 shell.skill_library.notice.clone_from(message);
                                 shell.skill_menu.notice = Some(message.clone());
+                                shell.knowledge_more_open = true;
                                 shell.pattern_offer.clone_from(offer);
                                 shell.pattern_place =
                                     if message == sovra_core::mining::NOTHING_FOUND {
@@ -809,6 +1089,11 @@ impl Shell {
                                     } else {
                                         crate::knowledge_view::PatternPlace::Found(message.clone())
                                     };
+                            } else if let sovra_core::skills::SkillEvent::Workflows(workflows) =
+                                event
+                            {
+                                // Whatever Skills says at the moment is about something else.
+                                shell.skills.set_workflows(workflows.clone());
                             } else {
                                 shell.skill_library.notice = match shell.skills.apply(event) {
                                     Ok(issues) => issues.join("\n"),
@@ -924,6 +1209,7 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Mcp(event) = &event {
+                            shell.apps_heard(event, cx);
                             if let sovra_core::mcp::McpEvent::OpenSignIn { url, .. } = event {
                                 // The address comes from a service: only a secure
                                 // page, or one on this computer, is ever opened.
@@ -990,18 +1276,25 @@ impl Shell {
                                     .retain(|id| services.service(id).is_some());
                                 cx.notify();
                             });
+                            shell.workflow_apps_follow(cx);
                         }
                         if matches!(
                             event,
-                            sovra_core::Event::AgentCompleted { .. }
+                            sovra_core::Event::AgentResponseStarted { .. }
+                                | sovra_core::Event::AgentCompleted { .. }
                                 | sovra_core::Event::AgentError { .. }
                                 | sovra_core::Event::AgUiSurface { .. }
                                 | sovra_core::Event::ChatTitleGenerated { .. }
                                 | sovra_core::Event::Memory(
                                     sovra_core::MemoryEvent::SourceSaved { .. }
                                 )
+                                // Each step, too: it is what a person goes by when Sovra is
+                                // closed before the reply is finished.
                                 | sovra_core::Event::AgUi {
-                                    event: sovra_core::AgUiEvent::TextMessageEnd { .. }
+                                    event: sovra_core::AgUiEvent::ActivitySnapshot {
+                                        activity: sovra_core::LiveActivity::Work(_),
+                                        ..
+                                    } | sovra_core::AgUiEvent::TextMessageEnd { .. }
                                         | sovra_core::AgUiEvent::RunFinished { .. }
                                         | sovra_core::AgUiEvent::RunError { .. },
                                     ..
@@ -1063,8 +1356,32 @@ impl Shell {
                         if let sovra_core::Event::Artifacts(
                             sovra_core::artifacts::ArtifactEvent::Deployed { url, .. },
                         ) = &event
+                            && !crate::remote_control_view::is_remote_input(cx)
                         {
                             cx.open_url(url);
+                        }
+                        if let sovra_core::Event::MediaPlayback(
+                            sovra_core::media_playback::MediaPlaybackEvent::State(playback_state),
+                        ) = &event
+                        {
+                            shell.media_playback = playback_state.clone();
+                        }
+                        if let sovra_core::Event::MediaPreviewLoaded { request_id, result } =
+                            &event
+                        {
+                            shell.handle_media_preview_loaded(request_id, result.clone(), cx);
+                        }
+                        if matches!(&event, sovra_core::Event::ChatHistoryLoaded { .. })
+                            || matches!(
+                                &event,
+                                sovra_core::Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(item),
+                                } if *session_id == shell.state.session_id
+                                    && item.media_kind == sovra_core::chat_media::ChatMediaKind::Image
+                            )
+                        {
+                            prefetch_media = true;
                         }
                         // The chat helper read the message and understood the person
                         // wants to make software: take them to Code's Start page, as
@@ -1075,7 +1392,7 @@ impl Shell {
                             widget: sovra_core::AgUiWidget::CodeOffer(offer),
                         } = &event
                             && *session_id == shell.state.session_id
-                            && shell.state.active_tab == NavTab::Chat
+                            && shell.state.showing_chat()
                         {
                             let chat_pi = shell.chat_pi_reference();
                             shell.route_project(offer.project(), chat_pi.as_ref(), cx);
@@ -1183,25 +1500,46 @@ impl Shell {
                             });
                         }
                         if matches!(event, sovra_core::Event::Ready { .. }) {
-                            // The roster and library feed chat (@mentions, Saved).
+                            // Gate startup: check local vault & sign-in first.
+                            // Workspace data loads wait until unlocked and signed in.
                             let client = &cx.global::<RuntimeClient>().0;
-                            let _ =
-                                client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
-                            let _ = client.send(Command::Projects(
-                                sovra_core::projects::ProjectCommand::Load,
-                            ));
-                            let _ = client.send(Command::Artifacts(
-                                sovra_core::artifacts::ArtifactCommand::Load,
-                            ));
-                            let _ = client.send(Command::Connections(
-                                sovra_core::connections::ConnectionCommand::Load,
-                            ));
-                            let _ = client.send(Command::Mcp(sovra_core::mcp::McpCommand::Load));
-                            // Restores a saved session or gates the app behind Login.
+                            let _ = client.send(Command::Vault(sovra_core::VaultCommand::Load));
                             let _ = client.send(Command::Auth(sovra_core::AuthCommand::Load));
-                            let _ = client.send(Command::Schedule(ScheduleCommand::Load));
-                            let _ =
-                                client.send(Command::Group(sovra_core::group::GroupCommand::Load));
+                        }
+                        if let sovra_core::Event::Vault(vault_event) = &event {
+                            shell.models.update(cx, |models, cx| {
+                                models.security_settings.update(cx, |view, cx| {
+                                    view.observed_vault(vault_event, cx);
+                                });
+                            });
+                            match vault_event {
+                                sovra_core::VaultEvent::Locked => {
+                                    shell.workspace_loaded = false;
+                                    shell.notifications_ui.open = false;
+                                    shell.history_overlay_open = false;
+                                    shell.unlock.pending_focus_passphrase = true;
+                                    shell.close_plugin_workspace();
+                                }
+                                sovra_core::VaultEvent::RecoveryKeyReady { .. } => {
+                                    shell.unlock.recovery_saved_checked = false;
+                                    shell.unlock.recovery_copied = false;
+                                }
+                                sovra_core::VaultEvent::Unlocked => {
+                                    shell.unlock.local_error = None;
+                                    shell.unlock.recovery_mode = false;
+                                }
+                                sovra_core::VaultEvent::Status(status) => {
+                                    if status.locked {
+                                        shell.unlock.pending_focus_passphrase = true;
+                                    }
+                                }
+                                sovra_core::VaultEvent::Failed { .. } => {
+                                    if shell.state.route == ScreenRoute::Unlock {
+                                        shell.unlock.pending_focus_passphrase =
+                                            !shell.unlock.recovery_mode;
+                                    }
+                                }
+                            }
                         }
                         // The Groups tab renders this computer's group and its knowledge.
                         // The pages that only read a group event see it here;
@@ -1209,6 +1547,7 @@ impl Shell {
                         // this pass, so its notes and roster are not copied.
                         if let sovra_core::Event::Group(event) = &event {
                             shell.chat.share.apply(event);
+                            shell.share_sheet.apply_group_event(event);
                             shell
                                 .projects_view
                                 .update(cx, |view, cx| view.group_event(event, cx));
@@ -1231,11 +1570,46 @@ impl Shell {
                             });
                         }
                         if let sovra_core::Event::Auth(auth_event) = &event {
+                            shell.models.update(cx, |models, cx| {
+                                models.security_settings.update(cx, |view, cx| {
+                                    view.observed_auth(auth_event, cx);
+                                });
+                            });
                             match auth_event {
                                 sovra_core::AuthEvent::SignedIn { .. } => {
                                     return_from_google = matches!(shell.state.auth.phase, sovra_core::AuthPhase::WaitingForGoogle { .. });
+                                    shell.advanced_signin_open = false;
+                                    shell.advanced_signin_return_workspace = false;
+                                    shell.login_create_account = false;
+                                    shell.login_add_password = false;
+                                    if let Some((passphrase, unlock_mode)) =
+                                        shell.pending_setup_encryption.take()
+                                    {
+                                        shell.login_encrypt_enabled = false;
+                                        shell.vault_enabling_from_setup = true;
+                                        let _ = cx.global::<RuntimeClient>().0.send(
+                                            Command::Vault(sovra_core::VaultCommand::Enable {
+                                                passphrase,
+                                                unlock_mode,
+                                                auto_lock:
+                                                    sovra_core::vault::AutoLockDuration::Off,
+                                            }),
+                                        );
+                                    }
                                 }
-                                sovra_core::AuthEvent::SignedOut => return_from_google = false,
+                                sovra_core::AuthEvent::SignedOut => {
+                                    return_from_google = false;
+                                    shell.advanced_signin_open = false;
+                                    shell.advanced_signin_return_workspace = false;
+                                    shell.workspace_loaded = false;
+                                    shell.login_add_password = false;
+                                    shell.pending_setup_encryption = None;
+                                    shell.vault_enabling_from_setup = false;
+                                }
+                                sovra_core::AuthEvent::Failed { field, .. } => {
+                                    shell.pending_setup_encryption = None;
+                                    shell.pending_focus_auth_field = Some(*field);
+                                }
                                 _ => {}
                             }
                             let form_visible = shell.state.route == ScreenRoute::Login && shell.advanced_signin_open;
@@ -1261,6 +1635,7 @@ impl Shell {
                             shell.state.code.clock = crate::notifications_view::now();
                         }
                         if let sovra_core::Event::Projects(event) = &event {
+                            shell.artifacts_view.update(cx, |view,cx| view.project_event(event,cx));
                             // A confirmation belongs to one take. Timer ticks keep it
                             // armed, but stopping or starting a take must clear it.
                             if let sovra_core::projects::ProjectEvent::Recording(status) = event
@@ -1269,8 +1644,9 @@ impl Shell {
                             {
                                 shell.forget_pending_delete(cx);
                             }
-                            shell.projects_view.update(cx, |view, cx| view.meeting_event(event, cx));
+                            shell.projects_view.update(cx, |view, cx| {view.meeting_event(event, cx); view.reader_event(event, cx);});
                         }
+                        let was_login = shell.state.route == ScreenRoute::Login;
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
                                 event
@@ -1281,13 +1657,51 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        // After the fold above, which kept the plan's card in
+                        // its chat true: that chat is saved with it.
+                        if let sovra_core::Event::WorkflowPlan(event) = &event {
+                            threads_to_persist.insert(event.session_id.clone());
+                            shell.workflow_plan_event(event, cx);
+                        }
+                        // After the fold above: the page and the pane read the
+                        // desk's state with this event already in it.
+                        if let sovra_core::Event::WorkflowDesk(event) = &event {
+                            shell.workflow_desk_event(event, cx);
+                        }
+                        shell.app_uses_follow(&event, cx);
+                        if let sovra_core::Event::Workflow(event) = &event {
+                            shell.workflow_run_event(event, cx);
+                        }
+                        if !was_login && shell.state.route == ScreenRoute::Login {
+                            shell.pending_focus_login = true;
+                        }
+                        if let sovra_core::Event::Vault(vault_event) = &event
+                            && matches!(
+                                vault_event,
+                                sovra_core::VaultEvent::RecoveryKeyReady { .. }
+                                    | sovra_core::VaultEvent::Failed { .. }
+                            )
+                        {
+                            let setup_failed = shell.vault_enabling_from_setup
+                                && matches!(vault_event, sovra_core::VaultEvent::Failed { .. });
+                            shell.vault_enabling_from_setup = false;
+                            if setup_failed {
+                                shell.maybe_load_workspace_data(cx);
+                                shell.open_security_settings(None, cx);
+                            }
+                        }
+                        if matches!(&event, sovra_core::Event::Auth(_) | sovra_core::Event::Vault(_))
+                            && !shell.vault_enabling_from_setup
+                        {
+                            shell.maybe_load_workspace_data(cx);
+                        }
                         if matches!(&event, sovra_core::Event::Auth(_)) {
                             shell.models.update(cx, |models, cx| {
                                 models.google.sign_in_email.clone_from(&shell.state.google.sign_in_email);
                                 cx.notify();
                             });
                         }
-                        if matches!(&event, sovra_core::Event::Auth(_))
+                        if matches!(&event, sovra_core::Event::Auth(_) | sovra_core::Event::Vault(_))
                             && shell.state.route != ScreenRoute::MainWorkspace
                         {
                             shell.close_plugin_workspace();
@@ -1341,26 +1755,60 @@ impl Shell {
                         // every shared note and the whole roster, and every
                         // reader above only borrowed it.
                         if let sovra_core::Event::Group(event) = event {
-                            let can_answer = shell.models.update(cx, |models, cx| {
+                            let (can_answer, unread) = shell.models.update(cx, |models, cx| {
                                 models.apply_group_event(*event, cx);
-                                models.groups.group.is_some() && models.groups.work.use_group
+                                let can_answer = models
+                                    .groups
+                                    .memberships
+                                    .iter()
+                                    .any(|m| m.can_borrow_ai)
+                                    || (models.groups.group.is_some()
+                                        && models.groups.work.use_group);
+                                let unread: usize =
+                                    models.groups.memberships.iter().map(|m| m.new).sum();
+                                (can_answer, unread)
                             });
                             shell.state.group_can_answer = can_answer;
+                            shell.state.group_unread = unread;
                             let groups = shell.models.read(cx).groups.groups_to_share_with();
                             shell.chat.share.set_groups(groups);
                         }
                     }
-                    let persisted = !threads_to_persist.is_empty();
+                    // A line about a workflow is kept in the chat its name was sent
+                    // in, and news of its run is asked for once.
+                    threads_to_persist.extend(shell.state.take_chats_with_workflow_news());
+                    let runs = shell.state.take_runs_to_follow();
+                    if !runs.is_empty() {
+                        let _ = cx
+                            .global::<RuntimeClient>()
+                            .0
+                            .send(Command::FollowWorkflowRuns { runs });
+                    }
+                    if !threads_to_persist.is_empty() {
+                        changed = Redraw::Everything;
+                    }
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
                     }
-                    if only_streamed_words && !persisted {
+                    if prefetch_media {
+                        shell.prefetch_inline_media_images(cx);
+                    }
+                    match changed {
+                        Redraw::Nothing => {}
                         // About a hundred of these arrive a second while a reply
                         // is written: the conversation is redrawn, the cached
-                        // sidebar beside it is not built again.
-                        shell.refresh_transcript(cx);
-                    } else {
-                        shell.refresh(cx);
+                        // sidebar and workflow pane beside it are not built again.
+                        Redraw::Conversation => {
+                            shell.refresh_transcript(cx);
+                            // A pane over the chat has the last words of it.
+                            if shell.side.covers_chat()
+                                && shell.workflow_pane.read(cx).repeats_the_chat()
+                            {
+                                let pane = shell.workflow_pane.entity_id();
+                                design::redraw_with_spinners(pane, cx);
+                            }
+                        }
+                        Redraw::Everything => shell.refresh(cx),
                     }
                 });
                 if applied.is_err() {
@@ -1397,19 +1845,27 @@ impl Shell {
                             window.activate_window();
                         }
                         if let Some(shell) = this.upgrade() {
-                            shell
-                                .read(cx)
-                                .login_password_input
-                                .clone()
-                                .update(cx, |input, cx| {
-                                    input.set_value("", window, cx);
-                                });
+                            shell.update(cx, |shell, cx| {
+                                shell.clear_login_secrets(window, cx);
+                            });
                         }
                     });
                     if cleared.is_err() {
                         // Only a window can change a text box: the next one does,
                         // before it is drawn.
                         let _ = this.update(cx, |shell, _| shell.forget_password = true);
+                    }
+                }
+                if clear_unlock_inputs {
+                    let cleared = shown_in.update(cx, |_, window, cx| {
+                        if let Some(shell) = this.upgrade() {
+                            shell.update(cx, |shell, cx| {
+                                shell.unlock.clear_inputs(window, cx);
+                            });
+                        }
+                    });
+                    if cleared.is_err() {
+                        let _ = this.update(cx, |shell, _| shell.unlock.pending_clear = true);
                     }
                 }
                 if quit_to_install {
@@ -1531,6 +1987,11 @@ impl Shell {
             }
         });
         let shell_handle = cx.entity().downgrade();
+        models.update(cx, |models, cx| {
+            models.security_settings.update(cx, |view, _| {
+                view.set_shell(shell_handle.clone());
+            });
+        });
         // The sidebar is a cached view: it is built again only when told to.
         // Anything that says the shell or the Models page changed tells it;
         // the one thing that does not is a batch of streamed words, which
@@ -1558,6 +2019,34 @@ impl Shell {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::projects_view::ProjectsView::new(shell, window, cx))
         };
+        let workflow_pane = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| {
+                crate::workflow_panel::pane::WorkflowPane::new(shell, session_namespace, window, cx)
+            })
+        };
+        let chat = ChatPresentation::new(window, cx);
+        let workflow_questions = {
+            let shell = shell_handle.clone();
+            let chat = chat.list.clone();
+            cx.new(|cx| crate::workflow_panel::questions::Questions::new(shell, chat, cx))
+        };
+        // Like the sidebar, the pane is built when it is told of a change. It says how the
+        // chat, the workflow and its runs stand, which AI answers here, and what is asked.
+        let workflow_pane_changes = [
+            cx.observe_self({
+                let pane = workflow_pane.clone();
+                move |_, cx| pane.update(cx, |_, cx| cx.notify())
+            }),
+            cx.observe(&models, {
+                let pane = workflow_pane.clone();
+                move |_, _, cx| pane.update(cx, |_, cx| cx.notify())
+            }),
+            cx.observe(&workflow_questions, {
+                let pane = workflow_pane.clone();
+                move |_, _, cx| pane.update(cx, |_, cx| cx.notify())
+            }),
+        ];
         let decisions_view = {
             let shell = shell_handle.clone();
             cx.new(|cx| crate::decisions_view::DecisionsView::new(shell, window, cx))
@@ -1593,7 +2082,7 @@ impl Shell {
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell.fill_composer_draft(&ask.prompt, window, cx);
+                shell.offer_words(&ask.prompt, window, cx);
             },
         );
         let try_asking = cx.subscribe_in(
@@ -1601,7 +2090,7 @@ impl Shell {
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
-                shell.fill_composer_draft(&ask.prompt, window, cx);
+                shell.offer_words(&ask.prompt, window, cx);
             },
         );
         let team_ask = cx.subscribe_in(
@@ -1615,32 +2104,43 @@ impl Shell {
             state: WorkspaceState::new_at(session_namespace, wall_time()),
             file_picker: None,
             next_attachment_id: 0,
-            chat: ChatPresentation::new(cx),
+            chat,
             preparation: crate::project_prep::PreparationView::default(),
             _composer_events: composer_events,
             _history_search_events: history_search_events,
             _models_events: models_events,
             _models_navigation: models_navigation,
             _pi_navigation: pi_navigation,
+            _share_sheet_request: share_sheet_request,
             _models_tour: models_tour,
             _connection_navigation: connection_navigation,
             _show_local_ai: show_local_ai,
             _show_models: show_models,
             _open_groups: open_groups,
+            _open_workflow: open_workflow,
             _install_phone: install_phone,
             focus_handle,
+            keyboard,
             history_compact: Self::sidebar_rail(window),
             history_overlay_open: false,
-            inspector_docked: design::WidthClass::of_window(window).fits_side_pane(),
+            side: crate::side_pane::SideSlot::new(design::WidthClass::of_window(window), cx),
+            nav_keys: crate::sidebar::NavKeyboard::new(cx),
+            drawer_keys: crate::sidebar::NavKeyboard::new(cx),
             short_window: design::is_short_window(window),
             window_rems: design::window_room(window),
-            code_panel_open: true,
             composer_input,
+            composer_area: cx.focus_handle(),
+            before_message_box: false,
             text_drafts: std::collections::HashMap::new(),
             pending_composer_text: None,
+            phone_words: crate::phone_words::PhoneWords::default(),
+            message_waits: None,
+            taken: None,
+            draft_stays: None,
             delete_confirm_timer: None,
             _rename_events: rename_events,
             started_chat_drafts: std::collections::HashSet::new(),
+            writing: false,
             skills: sovra_core::skills::SkillCatalog::default(),
             skill_menu: crate::skill_menu::MenuState::default(),
             phone_install: crate::phone_install_view::PhoneInstallUi::default(),
@@ -1648,8 +2148,20 @@ impl Shell {
             skill_library,
             plugins,
             screen: crate::screen_pane::ScreenPane::default(),
+            workflows: crate::workflows_view::WorkflowsPage::new(window, cx),
+            workflow_pane,
+            workflow_apps: std::rc::Rc::default(),
+            app_uses: crate::workflow_panel::used_by::AppUses::default(),
+            workflow_questions,
+            share_sheet: crate::group_share_sheet::GroupShareSheet::new(window, cx),
+            media_lightbox: None,
+            media_playback: sovra_core::media_playback::MediaPlaybackState::Idle,
+            media_preview_cache: std::collections::HashMap::new(),
+            media_inline_requests: std::collections::HashMap::new(),
+            media_inline_images: std::collections::HashMap::new(),
+            media_preview_seq: 0,
             voice: crate::voice_view::VoiceUi::default(),
-            notifications_ui: crate::notifications_view::NotificationsUi::default(),
+            notifications_ui: crate::notifications_view::NotificationsUi::new(cx),
             knowledge_map: crate::knowledge_map::MapView::new(window, cx),
             explorer,
             file_index,
@@ -1667,12 +2179,26 @@ impl Shell {
             schedule_timeline_range: TimelineRange::Hours24,
             advanced_signin,
             advanced_signin_open: false,
+            advanced_signin_return_workspace: false,
+            unlock,
+            workspace_loaded: false,
             login_name_input,
             login_create_account: false,
+            login_add_password: false,
             login_email_input,
             login_password_input,
-            _login_password_events: login_password_events,
+            login_confirm_password_input,
+            login_encrypt_enabled: false,
+            login_encrypt_unlock_mode: sovra_core::vault::UnlockMode::PassphraseEveryLaunch,
+            login_encrypt_passphrase_input,
+            login_encrypt_confirm_input,
+            pending_setup_encryption: None,
+            vault_enabling_from_setup: false,
+            pending_focus_auth_field: None,
+            pending_focus_login: false,
+            _login_input_events: login_input_events,
             knowledge_times_open: false,
+            knowledge_more_open: false,
             knowledge_open: std::collections::BTreeSet::new(),
             pattern_place: crate::knowledge_view::PatternPlace::Empty,
             pattern_offer: None,
@@ -1701,8 +2227,9 @@ impl Shell {
             team_view,
             artifacts_view,
             decisions_view,
+            studio: studio::Studio::default(),
             projects_view,
-            project_uses_open: false,
+            not_about: None,
             project_drop: None,
             records_view,
             saved_page: SavedPage::Work,
@@ -1720,6 +2247,8 @@ impl Shell {
             transcript: cx.new(|_| crate::chat_view::Transcript::new(shell_handle)),
             sidebar,
             _sidebar_changes: sidebar_changes,
+            _workflow_pane_changes: workflow_pane_changes,
+            read_aloud: false,
             _events: task,
         }
     }
@@ -1736,11 +2265,14 @@ impl Shell {
         self.window_title.clear();
         // Root's Tab bindings need a focus path, as in `new`.
         self.focus_handle.focus(window, cx);
+        self.keyboard = crate::keyboard::KeyboardPlace::new(window, cx);
         // The old window went without telling the box it lost the keyboard.
         self.chat.composer_focused = false;
         if std::mem::take(&mut self.forget_password) {
-            self.login_password_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.clear_login_secrets(window, cx);
+        }
+        if self.unlock.pending_clear {
+            self.unlock.clear_inputs(window, cx);
         }
         crate::window_bound::rebind(window, cx);
         self.code_view
@@ -1755,6 +2287,11 @@ impl Shell {
         }
     }
 
+    /// What takes the keyboard when no smaller area can.
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+
     /// The window is about to go and this shell stays. Everything that lives inside
     /// that window, or makes no sense without one, ends here. May run twice.
     pub(crate) fn window_closing(&mut self, cx: &mut Context<Self>) {
@@ -1764,7 +2301,8 @@ impl Shell {
         if let Some(id) = self.take_screen(cx) {
             self.open_again.push(WebPage::Screen(id));
         }
-        self.code_view.update(cx, |view, _| view.window_closing());
+        self.code_view
+            .update(cx, |view, cx| view.window_closing(cx));
         self.notifications_ui.open = false;
         self.history_overlay_open = false;
         // Nobody can see that the microphone is on, or stop a voice, without a window.
@@ -1809,7 +2347,8 @@ impl Shell {
             | NavTab::Skills
             | NavTab::Plugins
             | NavTab::Groups
-            | NavTab::Training => {}
+            | NavTab::Training
+            | NavTab::Workflows => {}
         }
         cx.notify();
     }
@@ -1826,9 +2365,12 @@ impl Shell {
             &self.state,
             &self.skills,
             connections_summary.as_deref(),
-            &self.history_search_input,
-            &self.rename_thread_input,
+            &crate::sidebar::HistoryInputs {
+                search: &self.history_search_input,
+                rename: &self.rename_thread_input,
+            },
             SidebarChrome::from_flags(self.history_compact || self.state.history_collapsed, short),
+            &self.nav_keys,
             cx,
         )
         .into_any_element()
@@ -1850,6 +2392,26 @@ impl Shell {
     /// The connections and their models, for naming the model an agent runs on.
     pub(crate) fn models_state<'a>(&self, cx: &'a App) -> &'a sovra_core::models::ModelsState {
         &self.models.read(cx).state
+    }
+
+    /// Has an AI on this computer loaded while the person writes. It takes seconds
+    /// to read one from disk, and they would otherwise wait for it after sending.
+    fn get_local_ai_ready(&self, cx: &App) {
+        let models = self.models_state(cx);
+        let local = models.preferences.active.as_ref().is_some_and(|active| {
+            models.connections.iter().any(|connection| {
+                connection.id == active.connection_id
+                    && connection.kind == sovra_core::models::ProviderKind::Ollama
+            })
+        });
+        if local
+            && let Err(error) = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::Models(sovra_core::models::ModelCommand::GetReady))
+        {
+            tracing::debug!(%error, "the AI on this computer was not loaded in advance");
+        }
     }
 
     pub fn workspace(&self) -> &WorkspaceState {
@@ -1892,9 +2454,10 @@ impl Shell {
         &self.people_message_input
     }
 
-    pub(crate) fn show_code_panel(&mut self, show: bool, cx: &mut Context<Self>) {
-        self.code_panel_open = show;
-        cx.notify();
+    /// Puts the keyboard on the window as a whole, so Tab starts from the first
+    /// control of the page in front.
+    pub(crate) fn focus_shell(&self, window: &mut Window, cx: &mut App) {
+        self.focus_handle.focus(window, cx);
     }
 
     /// Opens Code with a fresh project for a board (a `code::DEVICE_MODELS` id) at
@@ -1916,8 +2479,10 @@ impl Shell {
     /// Puts words that belong to the open Code project (`/goal pause`) in its box,
     /// ready to send there. New work goes through [`Self::route_to_code`] instead.
     pub(crate) fn continue_in_code(&mut self, prompt: String, cx: &mut Context<Self>) {
+        // The words of a shortcut typed in chat are still in its box here.
+        let by_phone = self.free_for_a_phone(cx);
         self.code_view
-            .update(cx, |view, cx| view.prefill(prompt, cx));
+            .update(cx, |view, cx| view.prefill(prompt, by_phone, cx));
         self.select_tab(NavTab::Code, cx);
     }
 
@@ -2141,20 +2706,26 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_tab(NavTab::Chat, cx);
+        if self.state.showing_chat() && self.state.chat_project().is_some() {
+            self.choose_project_helpers(ask, window, cx);
+            return;
+        }
+        self.open_regular_chat(window, cx);
         if let Some(room) = &ask.room {
             self.state.open_distinct_room(room.clone());
         } else if let Some(id) = &ask.member {
-            self.fill_composer_draft(&format!("@{id} "), window, cx);
+            // What is typed already is for them, too, unless it is for somebody else.
+            let typed = self.draft_in_the_box(cx);
+            let takes_along =
+                !self.nobody_typed_the_draft(cx) && !typed.trim_start().starts_with(['@', '/']);
+            let typed = if takes_along { typed.trim_start() } else { "" };
+            self.offer_words(&format!("@{id} {typed}"), window, cx);
         } else {
             // A new helper chat. The conversation already open keeps its transcript.
             self.state
                 .open_distinct_room(sovra_core::teams::TeamRoom::all_helpers());
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
     }
 
@@ -2187,11 +2758,26 @@ impl Shell {
         // Native buttons preserve mouse focus. Release the old page's input so
         // Tab reaches controls on the newly opened page.
         self.focus_handle.focus(window, cx);
+        if tab == NavTab::Chat && self.state.chat_project().is_some() {
+            self.return_to_regular_chat(window, cx);
+            return;
+        }
         if tab == NavTab::Projects {
             self.press_projects(window, cx);
         }
         self.history_overlay_open = false;
         self.select_tab(tab, cx);
+    }
+
+    /// Opens the unified [`crate::group_share_sheet::GroupShareSheet`] overlay for `item`.
+    pub(crate) fn open_share_sheet(
+        &mut self,
+        item: crate::group_share_sheet::ShareItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let groups = self.models.read(cx).groups.groups_to_share_with();
+        self.share_sheet.open_with(item, &groups, window, cx);
     }
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
@@ -2217,10 +2803,14 @@ impl Shell {
             self.memory_view
                 .update(cx, crate::memory_view::MemoryView::load);
         }
+        if tab == NavTab::Workflows {
+            self.list_workflows(cx);
+        }
         self.models.update(cx, |models, cx| {
             models.remote_only = false;
             models.bug_reports_open = false;
             models.closing_open = false;
+            models.security_open = false;
             models.groups_page = tab == NavTab::Groups;
             if tab == NavTab::Connections {
                 // Opening the tab shows the catalogue. A setup already in
@@ -2297,6 +2887,24 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// Opens the page of the connected apps, under Connections. What is open beside the
+    /// chat stays as it is.
+    pub(crate) fn open_connected_services(&mut self, cx: &mut Context<Self>) {
+        self.state.select_tab(NavTab::Connections);
+        self.models.update(cx, |models, cx| {
+            models.groups_page = false;
+            models.settings_open = false;
+            models.home_open = false;
+            models.connections_page = true;
+            models.open_kind = Some(sovra_core::CatalogueKind::WebAddress);
+            models.connection_form = None;
+            models.form_subscriptions.clear();
+            models.manual_form = None;
+            cx.notify();
+        });
+        self.refresh(cx);
+    }
+
     /// Leaves Connections and opens the on-this-computer download in Models.
     pub(crate) fn show_local_ai(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // `select_tab(Models)` opens the model home and would close the download.
@@ -2347,21 +2955,177 @@ impl Shell {
         self.refresh(cx);
     }
 
+    pub(crate) fn open_security_settings(
+        &mut self,
+        prompt: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(NavTab::Settings, cx);
+        self.models.update(cx, |models, cx| {
+            models.security_open = true;
+            models.security_settings.update(cx, |view, cx| {
+                view.prompt_notice = prompt;
+                cx.notify();
+            });
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn lock_vault(&mut self, cx: &mut Context<Self>) {
+        self.cancel_preparation(cx);
+        self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
+        self.voice.open = false;
+        self.workspace_loaded = false;
+        self.close_plugin_workspace();
+        self.send_vault_command(sovra_core::VaultCommand::Lock, cx);
+    }
+
+    fn maybe_load_workspace_data(&mut self, cx: &mut Context<Self>) {
+        if self.workspace_loaded || self.state.vault.locked || !self.state.auth.is_signed_in() {
+            return;
+        }
+        self.workspace_loaded = true;
+        let client = &cx.global::<RuntimeClient>().0;
+        let _ = client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
+        let _ = client.send(Command::Projects(
+            sovra_core::projects::ProjectCommand::Load,
+        ));
+        let _ = client.send(Command::Artifacts(
+            sovra_core::artifacts::ArtifactCommand::Load,
+        ));
+        let _ = client.send(Command::Connections(
+            sovra_core::connections::ConnectionCommand::Load,
+        ));
+        let _ = client.send(Command::Mcp(sovra_core::mcp::McpCommand::Load));
+        let _ = client.send(Command::Schedule(ScheduleCommand::Load));
+        let _ = client.send(Command::Group(sovra_core::group::GroupCommand::Load));
+    }
+
+    fn clear_login_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for input in [
+            &self.login_password_input,
+            &self.login_confirm_password_input,
+            &self.login_encrypt_passphrase_input,
+            &self.login_encrypt_confirm_input,
+        ] {
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+    }
+
     pub(crate) fn open_advanced_signin(&mut self, cx: &mut Context<Self>) {
         self.advanced_signin.update(cx, |view, _| view.opened());
+        self.advanced_signin_return_workspace =
+            self.state.route == ScreenRoute::MainWorkspace && self.state.auth.is_signed_in();
         self.advanced_signin_open = true;
         self.state.route = ScreenRoute::Login;
         self.refresh(cx);
     }
 
     pub fn submit_login(&mut self, cx: &mut Context<Self>) {
+        self.submit_login_inner(None, cx);
+    }
+
+    pub(crate) fn submit_login_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_login_inner(Some(window), cx);
+    }
+
+    fn submit_login_inner(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         if self.state.auth.busy() {
             return;
         }
         let email = self.login_email_input.read(cx).value().to_string();
         let password = self.login_password_input.read(cx).value().to_string();
+        let confirm_password = self
+            .login_confirm_password_input
+            .read(cx)
+            .value()
+            .to_string();
         let full_name = self.login_name_input.read(cx).value().to_string();
         let creating = self.state.auth.creating_account(self.login_create_account);
+        self.pending_setup_encryption = None;
+        if creating {
+            if !password.is_empty() && password != confirm_password {
+                self.state.auth.error = Some((
+                    sovra_core::auth::AuthField::Password,
+                    "Those two passwords don't match. Check for typos and try again.".into(),
+                ));
+                if let Some(window) = window {
+                    self.login_confirm_password_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .focus(window, cx);
+                }
+                self.refresh(cx);
+                return;
+            }
+            if self.login_encrypt_enabled && !self.state.vault.enabled {
+                let passphrase = if password.is_empty() {
+                    let enc = self
+                        .login_encrypt_passphrase_input
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    let enc_confirm = self
+                        .login_encrypt_confirm_input
+                        .read(cx)
+                        .value()
+                        .to_string();
+                    let strength = sovra_core::auth::password_strength(&enc);
+                    if !strength.accepted() {
+                        self.state.auth.error = Some((
+                            sovra_core::auth::AuthField::General,
+                            strength.label().into(),
+                        ));
+                        if let Some(window) = window {
+                            self.login_encrypt_passphrase_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        }
+                        self.refresh(cx);
+                        return;
+                    }
+                    if enc != enc_confirm {
+                        self.state.auth.error = Some((
+                            sovra_core::auth::AuthField::General,
+                            "Those two encryption passphrases don't match. Check for typos and try again.".into(),
+                        ));
+                        if let Some(window) = window {
+                            self.login_encrypt_confirm_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        }
+                        self.refresh(cx);
+                        return;
+                    }
+                    enc
+                } else {
+                    let strength = sovra_core::auth::password_strength(&password);
+                    if !strength.accepted() {
+                        self.state.auth.error = Some((
+                            sovra_core::auth::AuthField::Password,
+                            strength.label().into(),
+                        ));
+                        if let Some(window) = window {
+                            self.login_password_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                        }
+                        self.refresh(cx);
+                        return;
+                    }
+                    password.clone()
+                };
+                let unlock_mode = if self.state.vault.keychain_available {
+                    self.login_encrypt_unlock_mode
+                } else {
+                    sovra_core::vault::UnlockMode::PassphraseEveryLaunch
+                };
+                self.pending_setup_encryption = Some((passphrase, unlock_mode));
+            }
+        }
         let command = if creating {
             sovra_core::AuthCommand::CreateAccount {
                 email,
@@ -2376,6 +3140,7 @@ impl Shell {
 
     pub(crate) fn continue_local_profile(&mut self, account_id: String, cx: &mut Context<Self>) {
         self.login_create_account = false;
+        self.login_add_password = false;
         self.submit_auth(
             sovra_core::AuthCommand::ContinueLocalProfile { account_id },
             cx,
@@ -2389,19 +3154,60 @@ impl Shell {
         self.submit_auth(sovra_core::AuthCommand::ContinueAsGuest, cx);
     }
 
+    pub(crate) fn toggle_login_add_password(
+        &mut self,
+        checked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.login_add_password = checked;
+        if checked {
+            self.login_email_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        } else {
+            for input in [
+                &self.login_email_input,
+                &self.login_password_input,
+                &self.login_confirm_password_input,
+            ] {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn focus_login_primary(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let creating = self.state.auth.creating_account(self.login_create_account);
+        let target = if creating {
+            &self.login_name_input
+        } else {
+            &self.login_email_input
+        };
+        target.read(cx).focus_handle(cx).focus(window, cx);
+    }
+
     pub(crate) fn switch_login_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.auth.busy() {
             return;
         }
         self.login_create_account = !self.login_create_account;
+        self.login_add_password = false;
+        self.login_encrypt_enabled = false;
+        self.pending_setup_encryption = None;
         self.state.auth.error = None;
         for input in [
             &self.login_name_input,
             &self.login_email_input,
             &self.login_password_input,
+            &self.login_confirm_password_input,
+            &self.login_encrypt_passphrase_input,
+            &self.login_encrypt_confirm_input,
         ] {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
+        self.focus_login_primary(window, cx);
         cx.notify();
     }
 
@@ -2460,12 +3266,28 @@ impl Shell {
         self.voice_command(sovra_core::voice::VoiceCommand::Stop, cx);
         self.voice.open = false;
         self.login_create_account = false;
+        self.login_add_password = false;
+        self.login_encrypt_enabled = false;
+        self.pending_setup_encryption = None;
+        self.vault_enabling_from_setup = false;
+        self.pending_focus_login = true;
+        self.advanced_signin_open = false;
+        self.advanced_signin_return_workspace = false;
+        self.workspace_loaded = false;
         let _ = cx
             .global::<RuntimeClient>()
             .0
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
         self.close_plugin_workspace();
+        // The next person to sign in does not read what this one asked for,
+        // or find this one's workflow open beside their chat.
+        self.workflows.forget();
+        self.chat.plan_edits.clear();
+        self.close_workflow(cx);
+        self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
+        self.workflow_questions
+            .update(cx, |questions, _| questions.forget());
         self.refresh(cx);
     }
 
@@ -2497,11 +3319,19 @@ impl Shell {
                 cx.notify();
                 return;
             }
+            if self.state.active_tab == NavTab::Projects
+                && self.state.chat_project().is_some_and(|p| p.id != id)
+            {
+                self.skill_menu.notice = Some("This chat belongs to another project. Open Chat to choose a different one. Your message is still here.".into());
+                cx.notify();
+                return;
+            }
+            let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
                 self.clear_composer(window, cx);
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
-                    self.fill_composer_draft(&text, window, cx);
+                    self.put_words(&text, free, window, cx);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -2510,7 +3340,8 @@ impl Shell {
                 }
                 let draft = self.composer_input.read(cx).value().to_string();
                 if !draft.is_empty() && !question.is_empty() {
-                    self.fill_composer_draft(&format!("{draft}\n{question}"), window, cx);
+                    let free = free && self.nobody_typed_the_draft(cx);
+                    self.put_words(&format!("{draft}\n{question}"), free, window, cx);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -2522,7 +3353,7 @@ impl Shell {
                     return;
                 }
             }
-            self.fill_composer_draft(question, window, cx);
+            self.put_words(question, free, window, cx);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -2546,6 +3377,9 @@ impl Shell {
             && self.state.is_project_document_request(invocation.arguments)
         {
             text = invocation.arguments.into();
+        }
+        if self.submit_workflow(&text, window, cx) || self.show_named_workflow(&text, window, cx) {
+            return;
         }
         // Pressing Enter on an empty box while a skill's help card is open triggers
         // its primary action (or in-chat connector setup), giving full keyboard access
@@ -2634,6 +3468,9 @@ impl Shell {
                 return;
             }
         }
+        if !self.link_project_draft(cx) {
+            return;
+        }
         if self
             .state
             .file_drafts
@@ -2684,11 +3521,13 @@ impl Shell {
             return;
         }
         // Building or changing code happens beside the files, so Code takes it.
+        // Words about a workflow, or about the plan for one, stay in its chat.
         let coding_enabled = self
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
         if self.state.room == sovra_core::teams::TeamRoom::Ordinary
+            && !self.state.talks_about_a_workflow()
             && !self.state.is_local_project_request(&text)
             && !self.state.is_project_document_request(&text)
         {
@@ -2941,6 +3780,10 @@ impl Shell {
 
     pub(crate) fn clear_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skill_menu = crate::skill_menu::MenuState::default();
+        if self.box_is_left_alone() {
+            return;
+        }
+        self.phone_words.forget(&self.state.session_id);
         self.composer_input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
@@ -2954,12 +3797,154 @@ impl Shell {
         let owned = draft.to_owned();
         let end = owned.len();
         self.skill_menu = crate::skill_menu::MenuState::default();
+        // They take the place of a draft of this chat that was still to be drawn, too.
+        // The next frame would put it back over them.
+        self.pending_composer_text = None;
         self.composer_input.update(cx, |input, cx| {
             input.replace_all(owned, window, cx);
             input.set_selected_range(end..end, cx);
         });
         self.annotate_skill(window, cx);
         self.refresh(cx);
+    }
+
+    /// Writes the message in the box anew: a shortcut or a project's name in it was
+    /// completed, or a shortcut was carried out and only its words are left.
+    /// [`Self::offer_words`] is for words that have nothing to do with it.
+    pub(crate) fn rewrite_words(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.box_is_left_alone() {
+            return;
+        }
+        let free = self.free_for_a_phone(cx);
+        self.put_words(words, free, window, cx);
+    }
+
+    /// Fills the message box, and says whether nobody at the computer typed the words.
+    pub(crate) fn put_words(
+        &mut self,
+        words: &str,
+        free: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.fill_composer_draft(words, window, cx);
+        self.phone_words.put(&self.state.session_id, words, free);
+    }
+
+    /// Whether a phone pressed just now and nobody typed what the message box holds.
+    pub(crate) fn free_for_a_phone(&self, cx: &App) -> bool {
+        crate::remote_control_view::is_remote_input(cx) && self.nobody_typed_the_draft(cx)
+    }
+
+    /// Whether the open chat's message box is empty, or holds what a press on a phone
+    /// put there and nobody has touched since.
+    pub(crate) fn nobody_typed_the_draft(&self, cx: &App) -> bool {
+        let live = self.composer_input.read(cx).value();
+        let held = self.pending_composer_text.as_deref().unwrap_or(&live);
+        self.phone_words.free(&self.state.session_id, held)
+    }
+
+    /// Populate and submit the Chat composer for an atomic phone request.
+    /// Dismisses autocomplete so bare `/skill` or `@project` text submits directly
+    /// instead of only inserting a suggestion chip.
+    pub(crate) fn submit_phone_chat(
+        &mut self,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (String, Option<PhoneHears>) {
+        // Whatever Sovra leaves of the message in the box is the phone's, unless the
+        // very same words were typed here before.
+        let free = self.nobody_typed_the_draft(cx);
+        // The message takes the place of a draft that was still to be drawn, too.
+        self.pending_composer_text = None;
+        self.put_words(text, free, window, cx);
+        self.skill_menu.dismissed = true;
+        self.skill_menu.notice = None;
+        let asked_in = self.state.session_id.clone();
+        let held = self.state.messages.len() + self.state.queued_prompts.len();
+        self.message_waits = None;
+        self.taken = None;
+        self.submit_composer(window, cx);
+        let waits = self.message_waits.take();
+        let said: Vec<String> = (self.taken.take().into_iter())
+            .chain(waits.map(|waits| waits.words().to_owned()))
+            .collect();
+        let hears = if said.is_empty() {
+            let notice = self.skill_menu.notice.clone();
+            notice
+                .or_else(|| self.left_unsent(&asked_in, held, cx))
+                .map(PhoneHears::NotTaken)
+        } else {
+            // It was taken, so it is never said that it was not.
+            Some(PhoneHears::Told(said.join(" ")))
+        };
+        (self.state.session_id.clone(), hears)
+    }
+
+    /// Says beside the message box what Sovra does about a request it has taken. A phone
+    /// that sent it hears the same, and not that it has to send it again. Why something
+    /// did not happen is put into `skill_menu.notice` alone.
+    pub(crate) fn say_taken(&mut self, words: impl Into<String>, cx: &mut Context<Self>) {
+        let words = words.into();
+        self.skill_menu.notice = Some(words.clone());
+        self.taken = Some(words.clone());
+        // A phone's words were put into the box a moment ago. The window hears of that
+        // only after this, and clears what stood there about older words. So it is said
+        // once more: a phone app that does not know `told` shows what stands here.
+        let (shell, chat) = (cx.weak_entity(), self.state.session_id.clone());
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.state.session_id == chat && shell.skill_menu.notice.is_none() {
+                    shell.skill_menu.notice = Some(words);
+                    cx.notify();
+                }
+            });
+        });
+        cx.notify();
+    }
+
+    /// What a phone is told when words of its message still wait here and nothing
+    /// else said so. It keeps the message then, so nothing of it is lost.
+    fn left_unsent(&self, asked_in: &str, said: usize, cx: &App) -> Option<String> {
+        let live = self.composer_input.read(cx).value();
+        let left = if self.state.session_id != asked_in {
+            self.text_drafts.get(asked_in).map_or("", String::as_str)
+        } else if self.state.messages.len() + self.state.queued_prompts.len() > said {
+            return None;
+        } else {
+            self.pending_composer_text.as_deref().unwrap_or(&live)
+        };
+        if left.trim().is_empty() || !self.phone_words.free(asked_in, left) {
+            return None;
+        }
+        let code = (self.state.active_tab == NavTab::Code)
+            .then(|| self.code_view.read(cx).words_to_send())
+            .flatten();
+        // Somebody is writing there: Code asks them, and the phone hears why.
+        if let Some(words) = code
+            && let Some(open) = self.state.code.active_session()
+            && self.code_view.read(cx).would_replace_draft(open, words, cx)
+        {
+            return Some(
+                "Nothing was sent. Send or clear the draft in Code on your computer first.".into(),
+            );
+        }
+        Some(match code {
+            Some(words) => format!(
+                "Nothing was sent yet. “{}” is in the message box on Code. Open Code and send it there.",
+                crate::phone_words::quoted(words)
+            ),
+            None => format!(
+                "Nothing was sent. “{}” is still in the message box on your computer. Finish it and send it there.",
+                crate::phone_words::quoted(left)
+            ),
+        })
     }
 
     fn say_enabled(&self) -> bool {
@@ -3067,26 +4052,32 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let typed = self.composer_input.read(cx).value().to_string();
+        let typed = self.draft_in_the_box(cx);
         if typed.trim().is_empty() {
-            self.fill_composer_draft(command, window, cx);
+            self.offer_words(command, window, cx);
         } else if !typed.trim_start().starts_with('/') {
             let draft = format!("{}{}", command, typed.trim_start());
-            self.fill_composer_draft(&draft, window, cx);
+            self.offer_words(&draft, window, cx);
         }
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
     }
 
     pub fn send_prompt_text(&mut self, prompt: &str, _window: &mut Window, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         if !prompt.trim().is_empty() {
+            if !self.link_project_draft(cx) {
+                return;
+            }
             self.chat.follow_latest();
         }
+        self.message_waits = None;
         if let Some(dispatched) = self.state.submit_prompt(prompt) {
             self.dispatch_runtime_prompt(&dispatched, cx);
+        } else if !prompt.trim().is_empty() {
+            self.message_waits = self.state.last_message_waits();
+            if self.state.points_at_the_plan() {
+                self.chat.show_waiting_plan(&self.state);
+            }
         }
         self.persist_active_thread(cx);
         self.refresh(cx);
@@ -3102,21 +4093,47 @@ impl Shell {
     ) {
         self.start_new_chat(window, cx);
         let text = format!("/build-ui {description}");
+        let waits = description.trim().is_empty();
+        let free = waits && self.free_for_a_phone(cx);
+        self.phone_words.put(&self.state.session_id, &text, free);
         self.composer_input
             .update(cx, |input, cx| input.set_value(text, window, cx));
-        if !description.trim().is_empty() {
+        if !waits {
             self.submit_composer(window, cx);
         }
     }
 
     pub fn start_new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_chat(window, cx);
+    }
+
+    /// An empty chat for a button that is about something else than New chat. What was
+    /// typed in it before and not sent is still there.
+    pub(crate) fn open_empty_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((words, free)) = self.begin_chat(window, cx) {
+            self.phone_words.put(&self.state.session_id, &words, free);
+            self.pending_composer_text = Some(words);
+        }
+    }
+
+    /// Starts a new chat with an empty message box. Core may use an empty chat again:
+    /// gives back what was typed in it, and whether nobody at the computer typed it.
+    fn begin_chat(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, bool)> {
         self.cancel_preparation(cx);
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
         self.keep_text_draft(&previous, cx);
-        self.text_drafts.remove(&self.state.session_id);
+        let words = self.text_drafts.remove(&self.state.session_id);
+        let words = words.map(|words| {
+            let free = self.phone_words.free(&self.state.session_id, &words);
+            (words, free)
+        });
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
         // Core may reuse an empty thread; New chat still starts a fresh introduction.
@@ -3126,11 +4143,9 @@ impl Shell {
         // The chat screen is selected before focus, so the message box exists
         // to receive the next keystroke from any page or field.
         self.select_tab(NavTab::Chat, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
+        words
     }
 
     /// Tells the runtime which conversation is on screen whenever that changes, by any
@@ -3163,37 +4178,46 @@ impl Shell {
         project_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
+        self.remember_regular_chat();
         let previous = self.state.session_id.clone();
         let Some(thread) = self.state.start_project_chat(project_id) else {
-            return;
+            return false;
         };
         // The runtime must know the chat is in the project before its first
         // message arrives, and commands are handled in the order they are sent.
-        self.project_command(
+        let sent = self.project_command(
             sovra_core::projects::ProjectCommand::AddChat {
                 id: project_id.to_owned(),
                 session_id: thread.id.clone(),
             },
             cx,
         );
+        self.state.projects.open = Some(project_id.to_owned());
+        self.select_tab(NavTab::Projects, cx);
+        if self.state.session_id == previous {
+            // The empty chat is the one that is open already. Its message is in the box.
+            self.return_to_message_box(window, cx);
+            self.refresh(cx);
+            return sent;
+        }
         self.keep_text_draft(&previous, cx);
         let draft = self.text_drafts.remove(&thread.id).unwrap_or_default();
+        let free = self.phone_words.free(&thread.id, &draft);
         self.pending_composer_text = None;
         self.forget_pending_delete(cx);
         self.persist_thread(&previous, cx);
         self.clear_composer(window, cx);
         if !draft.is_empty() {
             self.fill_composer_draft(&draft, window, cx);
+            self.phone_words.put(&thread.id, &draft, free);
         }
-        self.select_tab(NavTab::Chat, cx);
-        self.composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.chat.follow_latest();
+        self.return_to_message_box(window, cx);
         self.refresh(cx);
+        sent
     }
 
     fn project_command(
@@ -3215,6 +4239,7 @@ impl Shell {
 
     /// Shows one project's page.
     pub(crate) fn show_project(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.studio.reset_panel();
         self.state.projects.open = Some(id.to_owned());
         self.state.projects.notice = None;
         self.project_drop = None;
@@ -3238,18 +4263,7 @@ impl Shell {
         self.projects_view
             .update(cx, crate::projects_view::ProjectsView::settle);
         self.show_project(id, cx);
-    }
-
-    pub(crate) fn open_chat_board(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self
-            .state
-            .chat_project()
-            .filter(|p| p.is_active())
-            .map(|p| p.id.clone())
-        else {
-            return;
-        };
-        self.open_project_board(&id, cx);
+        self.reveal_project_tools(cx);
     }
 
     pub(crate) fn open_project_board(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -3294,6 +4308,7 @@ impl Shell {
     pub(crate) fn close_project(&mut self, cx: &mut Context<Self>) {
         self.state.projects.open = None;
         self.state.projects.notice = None;
+        self.studio.reset_panel();
         self.project_drop = None;
         self.forget_pending_delete(cx);
         self.refresh(cx);
@@ -3468,6 +4483,16 @@ impl Shell {
         let previous = self.state.session_id.clone();
         self.forget_pending_delete(cx);
         if self.state.select_thread(session_id) {
+            if let Some(id) = self
+                .state
+                .chat_project()
+                .filter(|p| p.is_active())
+                .map(|p| p.id.clone())
+            {
+                self.state.active_tab = NavTab::Projects;
+                self.state.projects.open = Some(id);
+                self.studio.reset_panel();
+            }
             self.chat_model_picker = None;
             // Each conversation keeps its own unsent words.
             if previous != self.state.session_id {
@@ -3486,8 +4511,21 @@ impl Shell {
             }
             self.history_overlay_open = false;
             self.chat.follow_latest();
+            self.prefetch_inline_media_images(cx);
         }
         self.refresh(cx);
+    }
+
+    /// The unsent text of a conversation that is not the open one.
+    #[cfg(test)]
+    pub(crate) fn draft_of(&self, session_id: &str) -> Option<&str> {
+        self.text_drafts.get(session_id).map(String::as_str)
+    }
+
+    /// The unsent text of a conversation that was left has gone somewhere else.
+    pub(crate) fn forget_draft_of(&mut self, session_id: &str) {
+        self.text_drafts.remove(session_id);
+        self.phone_words.forget(session_id);
     }
 
     /// Remembers the unsent text of `session_id` (the conversation being left).
@@ -3500,6 +4538,7 @@ impl Shell {
             .pending_composer_text
             .take()
             .unwrap_or_else(|| self.composer_input.read(cx).value().to_string());
+        self.phone_words.changed(session_id, &text);
         if text.trim().is_empty() {
             self.text_drafts.remove(session_id);
         } else {
@@ -3528,7 +4567,7 @@ impl Shell {
         false
     }
 
-    fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn forget_pending_delete(&mut self, cx: &mut Context<Self>) {
         self.delete_confirm_timer = None;
         if cx
             .try_global::<PendingDelete>()
@@ -3643,7 +4682,7 @@ impl Shell {
     pub fn delete_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         self.state.observe_time(wall_time());
         let owned = session_id.to_owned();
-        self.text_drafts.remove(&owned);
+        self.forget_draft_of(&owned);
         if self.state.delete_thread(&owned) {
             let _ = cx
                 .global::<RuntimeClient>()
@@ -3670,7 +4709,11 @@ impl Shell {
         let reply = thread
             .messages
             .iter()
-            .find(|m| m.role == sovra_core::MessageRole::Assistant && !m.text.trim().is_empty())
+            .find(|m| {
+                m.role == sovra_core::MessageRole::Assistant
+                    && !sovra_core::workflow_chat::is_workflow_line(m)
+                    && !m.text.trim().is_empty()
+            })
             .map_or_else(String::new, |m| m.text.clone());
         let _ = cx
             .global::<RuntimeClient>()
@@ -3923,29 +4966,47 @@ impl Shell {
         self.refresh(cx);
     }
 
+    fn apply_tour_step_view(&mut self, step: sovra_core::TourStep, cx: &mut Context<Self>) {
+        self.select_tab(step.target_tab(), cx);
+        if step == sovra_core::TourStep::PrivacyAndSecurity {
+            self.models.update(cx, |models, cx| {
+                models.security_open = true;
+                models.remote_only = false;
+                models.closing_open = false;
+                cx.notify();
+            });
+        }
+    }
+
     pub fn start_system_tour(&mut self, cx: &mut Context<Self>) {
         let step = self.state.start_tour();
-        self.select_tab(step.target_tab(), cx);
+        self.apply_tour_step_view(step, cx);
+    }
+
+    pub(crate) fn jump_to_system_tour_step(
+        &mut self,
+        step: sovra_core::TourStep,
+        cx: &mut Context<Self>,
+    ) {
+        self.state.jump_to_tour_step(step);
+        self.apply_tour_step_view(step, cx);
     }
 
     pub fn next_system_tour_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(next) = self.state.next_tour_step() {
-            self.select_tab(next.target_tab(), cx);
+            self.apply_tour_step_view(next, cx);
         } else {
             let _ = cx.global::<RuntimeClient>().0.send(Command::Models(
                 sovra_core::models::ModelCommand::SetOnboardingCompleted { completed: true },
             ));
             self.select_tab(NavTab::Chat, cx);
-            self.composer_input
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.return_to_message_box(window, cx);
         }
     }
 
     pub fn prev_system_tour_step(&mut self, cx: &mut Context<Self>) {
         if let Some(prev) = self.state.prev_tour_step() {
-            self.select_tab(prev.target_tab(), cx);
+            self.apply_tour_step_view(prev, cx);
         }
     }
 
@@ -4066,8 +5127,14 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
+        self.sync_studio(cx);
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
+        self.state.workflow_beside = self.workflow_beside(cx);
+        self.list_for_plan_cards(cx);
+        self.follow_builds(cx);
         if let Some(text) = self.pending_composer_text.take() {
             let end = text.len();
             self.skill_menu = crate::skill_menu::MenuState::default();
@@ -4078,18 +5145,22 @@ impl Render for Shell {
             self.annotate_skill(window, cx);
         }
         let compact = Self::sidebar_rail(window);
-        self.sync_screen(
-            !(self.state.route != ScreenRoute::MainWorkspace
-                || self.notifications_ui.open
-                || window.has_active_dialog(cx)
-                || window.has_active_sheet(cx)
-                || (self.history_compact && self.history_overlay_open)),
-            cx,
-        );
+        // A native page covers anything Sovra draws over it.
+        let uncovered = !(self.state.route != ScreenRoute::MainWorkspace
+            || self.media_lightbox.is_some()
+            || self.notifications_ui.open
+            || window.has_active_dialog(cx)
+            || window.has_active_sheet(cx)
+            || (self.history_compact && self.history_overlay_open));
+        self.sync_screen(uncovered, cx);
+        let in_code = uncovered && self.state.active_tab == NavTab::Code;
+        self.code_view
+            .update(cx, |code, cx| code.uncover_live(in_code, cx));
         if let Some((_, workspace)) = &self.plugins.workspace {
             let visible = !(self.state.route != ScreenRoute::MainWorkspace
                 || self.state.active_tab != NavTab::Plugins
                 || self.plugins.workspace_confirmation_open()
+                || self.media_lightbox.is_some()
                 // A native page covers anything Sovra draws over it.
                 || self.notifications_ui.open
                 || window.has_active_dialog(cx)
@@ -4097,9 +5168,16 @@ impl Render for Shell {
                 || (self.history_compact && self.history_overlay_open));
             workspace.update(cx, |workspace, _| workspace.set_visible(visible));
         }
-        self.inspector_docked = design::WidthClass::of_window(window).fits_side_pane();
+        self.side.fit(
+            design::WidthClass::of_window(window),
+            design::has_room_beside_a_whole_chat(window, cx),
+        );
+        self.nav_keys.follow(self.state.active_tab, window);
+        self.drawer_keys.follow(self.state.active_tab, window);
         self.short_window = design::is_short_window(window);
+        self.read_aloud = window.is_a11y_active();
         self.window_rems = design::window_room(window);
+        self.before_message_box = self.composer_area.is_focused(window);
         if self.history_compact != compact {
             self.history_compact = compact;
             self.history_overlay_open = false;
@@ -4110,62 +5188,103 @@ impl Render for Shell {
         let t = design::tokens(cx);
         self.sync_window_title(window);
         self.sync_chrome_placeholders(window, cx);
+        self.begin_side_pane();
+        if let Some(field) = self.pending_focus_auth_field.take()
+            && self.state.route == ScreenRoute::Login
+            && !self.advanced_signin_open
+        {
+            self.pending_focus_login = false;
+            match field {
+                sovra_core::auth::AuthField::FullName => self
+                    .login_name_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx),
+                sovra_core::auth::AuthField::Email => self
+                    .login_email_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx),
+                sovra_core::auth::AuthField::Password => self
+                    .login_password_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx),
+                sovra_core::auth::AuthField::General => {}
+            }
+        } else if self.state.route == ScreenRoute::Login
+            && !self.advanced_signin_open
+            && std::mem::take(&mut self.pending_focus_login)
+        {
+            self.focus_login_primary(window, cx);
+        }
+        if self.state.route == ScreenRoute::Unlock
+            && std::mem::take(&mut self.unlock.pending_focus_passphrase)
+        {
+            self.unlock.focus_passphrase(window, cx);
+        }
+        let in_workspace = self.state.route == ScreenRoute::MainWorkspace
+            && self.state.vault.pending_recovery_key.is_none()
+            && !self.vault_enabling_from_setup;
         let body_view = self.render_body(cx);
+        self.follow_side_pane(window, cx);
         let crash = &self.state.github.bug_reports;
-        let actions = crash
-            .pending
-            .as_ref()
-            .filter(|_| {
-                matches!(
-                    crash.banner,
-                    BugReportBanner::Review | BugReportBanner::Sending
-                )
-            })
-            .map(|report| {
-                let primary = if crash.banner == BugReportBanner::Sending {
-                    design::button("crash-report-sending", "Checking GitHub…", cx).disabled(true)
-                } else if matches!(
-                    self.state.github.state,
-                    sovra_core::github::GitHubState::Connected(_)
-                ) && report.fingerprint().is_some()
-                    && crash.notice.is_none()
-                {
-                    let report = report.clone();
-                    design::button("crash-report-post", "Post public crash report", cx).on_click(
-                        move |_, _, cx| {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
-                                    sovra_core::github::GitHubCommand::PostBugReport(
-                                        report.clone(),
-                                    ),
-                                ));
-                            }
-                        },
+        let actions = in_workspace.then_some(crash).and_then(|crash| {
+            crash
+                .pending
+                .as_ref()
+                .filter(|_| {
+                    matches!(
+                        crash.banner,
+                        BugReportBanner::Review | BugReportBanner::Sending
                     )
-                } else {
-                    let draft = report.draft_url();
-                    design::button("crash-report-review", "Review saved crash on GitHub", cx)
-                        .on_click(move |_, _, cx| {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                cx.open_url(&draft);
-                            }
-                        })
-                };
-                (primary, "Discard saved crash")
-            })
-            .or_else(|| {
-                let url = (crash.banner == BugReportBanner::Posted)
-                    .then(|| crash.issue_url())
-                    .flatten()?;
-                let button =
-                    design::button("crash-report-result", "View crash report on GitHub", cx)
-                        .on_click(move |_, _, cx| {
-                            if !crate::remote_control_view::is_remote_input(cx) {
-                                cx.open_url(&url);
-                            }
-                        });
-                Some((button, "Hide crash report"))
-            });
+                })
+                .map(|report| {
+                    let primary = if crash.banner == BugReportBanner::Sending {
+                        design::button("crash-report-sending", "Checking GitHub…", cx)
+                            .disabled(true)
+                    } else if matches!(
+                        self.state.github.state,
+                        sovra_core::github::GitHubState::Connected(_)
+                    ) && report.fingerprint().is_some()
+                        && crash.notice.is_none()
+                    {
+                        let report = report.clone();
+                        design::button("crash-report-post", "Post public crash report", cx)
+                            .on_click(move |_, _, cx| {
+                                if !crate::remote_control_view::is_remote_input(cx) {
+                                    let _ = cx.global::<RuntimeClient>().0.send(Command::GitHub(
+                                        sovra_core::github::GitHubCommand::PostBugReport(
+                                            report.clone(),
+                                        ),
+                                    ));
+                                }
+                            })
+                    } else {
+                        let draft = report.draft_url();
+                        design::button("crash-report-review", "Review saved crash on GitHub", cx)
+                            .on_click(move |_, _, cx| {
+                                if !crate::remote_control_view::is_remote_input(cx) {
+                                    cx.open_url(&draft);
+                                }
+                            })
+                    };
+                    (primary, "Discard saved crash")
+                })
+                .or_else(|| {
+                    let url = (crash.banner == BugReportBanner::Posted)
+                        .then(|| crash.issue_url())
+                        .flatten()?;
+                    let button =
+                        design::button("crash-report-result", "View crash report on GitHub", cx)
+                            .on_click(move |_, _, cx| {
+                                if !crate::remote_control_view::is_remote_input(cx) {
+                                    cx.open_url(&url);
+                                }
+                            });
+                    Some((button, "Hide crash report"))
+                })
+        });
         let crash_notice = actions.map(|(primary, dismiss)| {
             h_flex()
                 .w_full()
@@ -4188,11 +5307,11 @@ impl Render for Shell {
         });
         let title_bar = (Self::app_owns_titlebar(window)
             || self.state.development.enabled
-            || self.state.remote_control.generation.is_some())
+            || (in_workspace && self.state.remote_control.generation.is_some()))
         .then(|| self.render_title_bar(window, cx));
         // Linux windows framed by the system have no bar of ours: the bell and the
         // update pill move to the bottom right instead, so they are always there.
-        let has_bottom_status_controls = title_bar.is_none();
+        let has_bottom_status_controls = title_bar.is_none() && in_workspace;
         let status_bell = has_bottom_status_controls.then(|| {
             let pill = crate::notifications_view::update_pill(self, cx);
             let bell =
@@ -4201,8 +5320,13 @@ impl Render for Shell {
         });
         v_flex()
             .id("sovra-shell")
+            // What a screen reader says when the keyboard is on the page itself.
+            .role(Role::Group)
+            .aria_label(self.state.active_tab.label())
             .track_focus(&self.focus_handle)
             .tab_stop(false)
+            .capture_any_mouse_down(cx.listener(|shell, _, _, _| shell.keyboard.mouse_pressed()))
+            .capture_key_up(cx.listener(|shell, _, _, _| shell.keyboard.key_let_go()))
             .size_full()
             // After a key press the interface library treats nothing as under
             // the pointer until the mouse moves, and a file dragged in from
@@ -4227,7 +5351,11 @@ impl Render for Shell {
             .sovra_text(TextRole::Body, cx)
             .child(crate::app_menu::wheel_zoom())
             .children(title_bar)
-            .children(crate::projects_view::recording_banner(self, cx))
+            .children(
+                in_workspace
+                    .then(|| crate::projects_view::recording_banner(self, cx))
+                    .flatten(),
+            )
             .children(crash_notice)
             .child(body_view)
             .child(
@@ -4259,16 +5387,21 @@ impl Render for Shell {
                             .child(env!("CARGO_PKG_VERSION")),
                     )
                     // What the open Code project has used, as OpenCode's status shows.
-                    .children(self.code_usage(cx).map(|usage| {
-                        div()
-                            .id("status-usage")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(format!("Used so far: {usage}"))
-                            .min_w_0()
-                            .truncate()
-                            .child(usage)
-                    }))
+                    .children(
+                        in_workspace
+                            .then(|| self.code_usage(cx))
+                            .flatten()
+                            .map(|usage| {
+                                div()
+                                    .id("status-usage")
+                                    .test_support()
+                                    .role(Role::Status)
+                                    .aria_label(format!("Used so far: {usage}"))
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(usage)
+                            }),
+                    )
                     // Keep the model label short so notification controls remain visible
                     // beside it at large text sizes.
                     .child({
@@ -4297,7 +5430,7 @@ impl Render for Shell {
                                 // beside them is what gives up width.
                                 div().flex_shrink_0().child(item)
                             }))
-                            .child(
+                            .children(in_workspace.then(|| {
                                 div()
                                     .id("status-model")
                                     .test_support()
@@ -4322,8 +5455,8 @@ impl Render for Shell {
                                     .on_click(cx.listener(|shell, _, _, cx| {
                                         shell.choose_status_model(cx);
                                     }))
-                                    .child(model),
-                            )
+                                    .child(model)
+                            }))
                     }),
             )
     }
@@ -4433,8 +5566,10 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let in_workspace = self.state.route == ScreenRoute::MainWorkspace
+            && self.state.vault.pending_recovery_key.is_none();
         let page = match self.state.route {
-            ScreenRoute::Login => crate::WINDOW_BRAND,
+            ScreenRoute::Unlock | ScreenRoute::Login => crate::WINDOW_BRAND,
             ScreenRoute::MainWorkspace => self.state.active_tab.label_in(&self.state.language),
         };
         let border = cx.theme().border;
@@ -4476,30 +5611,33 @@ impl Shell {
                     .h_full()
                     .child(v_flex().absolute().inset_0().justify_center().child(title)),
             )
-            .children(self.state.remote_control.generation.is_some().then(|| {
-                let label = if narrow {
-                    "Phone on"
-                } else {
-                    "Phone control on"
-                };
-                design::title_button("remote-control-badge", label, cx)
-                    .accessibility_label("Phone control is on. Open phone controls")
-                    .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
-            }))
+            .children(
+                (in_workspace && self.state.remote_control.generation.is_some()).then(|| {
+                    let label = if narrow {
+                        "Phone on"
+                    } else {
+                        "Phone control on"
+                    };
+                    design::title_button("remote-control-badge", label, cx)
+                        .accessibility_label("Phone control is on. Open phone controls")
+                        .on_click(cx.listener(|shell, _, _, cx| shell.open_remote_control(cx)))
+                }),
+            )
             .children(
                 self.state
                     .development
                     .enabled
                     .then(|| crate::development_launch::badge(narrow, cx)),
             )
-            .children(crate::notifications_view::update_pill(self, cx))
+            .children(
+                in_workspace
+                    .then(|| crate::notifications_view::update_pill(self, cx))
+                    .flatten(),
+            )
             // Far right, where people look for it in other apps.
-            .child(crate::notifications_view::bell(
-                self,
-                gpui_kit::Anchor::TopRight,
-                true,
-                cx,
-            ))
+            .children(in_workspace.then(|| {
+                crate::notifications_view::bell(self, gpui_kit::Anchor::TopRight, true, cx)
+            }))
     }
 
     /// The shell is the window's root, so it alone sizes top-level panes from the
@@ -4540,47 +5678,135 @@ impl Shell {
         }));
     }
 
+    fn render_vault_setup_progress(cx: &Context<Self>) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
+        v_flex()
+            .id("vault-setup-screen")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .items_center()
+            .justify_center()
+            .overflow_y_scroll()
+            .p(t.space.large)
+            .child(
+                v_flex()
+                    .id("vault-setup-progress")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label("Setting up your local encryption…")
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .my_auto()
+                    .max_w(t.layout.dialog_width)
+                    .sovra_surface(Surface::Glass, cx)
+                    .items_center()
+                    .gap(t.space.small)
+                    .p(t.space.large)
+                    .child(
+                        gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Lock)
+                            .size(t.layout.icon_medium)
+                            .text_color(cx.theme().link),
+                    )
+                    .child(
+                        div()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child("Setting up your local encryption…"),
+                    )
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(t.text_secondary)
+                            .child(design::paragraph(
+                                "Encrypting your saved data on this computer. This takes just a moment.",
+                            )),
+                    ),
+            )
+    }
+
     fn render_body(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         self.ensure_turn_ticker(cx);
         // Count from the same phases the Connections page paints, including MCP
         // and AI links that workspace state does not store.
         let connections_summary = self.models.read(cx).connection_nav_summary();
+        if let Some(recovery_key) = self.state.vault.pending_recovery_key.clone() {
+            return render_recovery_key_modal(
+                &recovery_key,
+                self.unlock.recovery_saved_checked,
+                self.unlock.recovery_copied,
+                cx,
+            )
+            .into_any_element();
+        }
+        if self.vault_enabling_from_setup {
+            return Self::render_vault_setup_progress(cx).into_any_element();
+        }
         match self.state.route {
-            ScreenRoute::Login if self.advanced_signin_open => v_flex()
-                .id("advanced-sign-in-screen")
-                .test_support()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_y_scroll()
-                .items_center()
-                .p(t.space.large)
-                .gap(t.space.medium)
-                .child(
-                    design::button("advanced-back", "Back to local sign-in", cx).on_click(
-                        cx.listener(|shell, _, _, cx| {
-                            let _ = cx
-                                .global::<RuntimeClient>()
-                                .0
-                                .send(Command::Auth(sovra_core::AuthCommand::CancelAdvancedSignIn));
-                            shell.advanced_signin_open = false;
-                            shell.refresh(cx);
-                        }),
-                    ),
-                )
-                .child(self.advanced_signin.clone())
-                .into_any_element(),
+            ScreenRoute::Unlock => {
+                render_unlock_screen(&self.unlock, &self.state.vault.clone(), cx).into_any_element()
+            }
+            ScreenRoute::Login if self.advanced_signin_open => {
+                let return_to_workspace =
+                    self.advanced_signin_return_workspace && self.state.auth.is_signed_in();
+                let back_label = if return_to_workspace {
+                    "Back to Sovra"
+                } else {
+                    "Back to local sign-in"
+                };
+                v_flex()
+                    .id("advanced-sign-in-screen")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .items_center()
+                    .p(t.space.large)
+                    .gap(t.space.medium)
+                    .child(
+                        design::button("advanced-back", back_label, cx).on_click(cx.listener(
+                            move |shell, _, _, cx| {
+                                let _ = cx.global::<RuntimeClient>().0.send(Command::Auth(
+                                    sovra_core::AuthCommand::CancelAdvancedSignIn,
+                                ));
+                                shell.advanced_signin_open = false;
+                                let go_workspace = shell.advanced_signin_return_workspace
+                                    && shell.state.auth.is_signed_in();
+                                shell.advanced_signin_return_workspace = false;
+                                if go_workspace {
+                                    shell.state.route = ScreenRoute::MainWorkspace;
+                                }
+                                shell.refresh(cx);
+                            },
+                        )),
+                    )
+                    .child(self.advanced_signin.clone())
+                    .into_any_element()
+            }
             ScreenRoute::Login => render_login_screen(
-                &self.login_name_input,
-                &self.login_email_input,
-                &self.login_password_input,
+                &LoginInputs {
+                    name: &self.login_name_input,
+                    add_password: self.login_add_password,
+                    email: &self.login_email_input,
+                    password: &self.login_password_input,
+                    confirm_password: &self.login_confirm_password_input,
+                    encrypt_enabled: self.login_encrypt_enabled,
+                    encrypt_unlock_mode: self.login_encrypt_unlock_mode,
+                    encrypt_passphrase: &self.login_encrypt_passphrase_input,
+                    encrypt_confirm: &self.login_encrypt_confirm_input,
+                },
                 &self.state.auth.clone(),
+                &self.state.vault.clone(),
                 self.state.auth.creating_account(self.login_create_account),
                 cx,
             )
             .into_any_element(),
             ScreenRoute::MainWorkspace => {
+                // One pane at most sits beside the chat; `side_pane.rs` says which and how.
+                // Before the page: a project's tools make room for it.
+                let pane = self.side_pane(cx);
                 let center = match self.state.active_tab {
                     NavTab::Models | NavTab::Settings | NavTab::Connections | NavTab::Groups => {
                         div()
@@ -4590,8 +5816,18 @@ impl Shell {
                             .child(self.models.clone())
                             .into_any_element()
                     }
-                    NavTab::Code => self.code_view.clone().into_any_element(),
-                    NavTab::Projects => self.projects_view.clone().into_any_element(),
+                    // The workspace row centers its children. Without a full height the
+                    // Code page is only as tall as its text and a picture in it is
+                    // clipped off both ends. Chat already takes the full height.
+                    NavTab::Code => div()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(self.code_view.clone())
+                        .into_any_element(),
+                    NavTab::Projects => self.render_studio(cx),
                     NavTab::Training => self.training_view.clone().into_any_element(),
                     NavTab::Schedules => render_schedules_view(
                         &self.state,
@@ -4642,6 +5878,7 @@ impl Shell {
                         .into_any_element(),
                     NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
+                    NavTab::Workflows => crate::workflows_view::render(self, cx).into_any_element(),
                     NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
                     NavTab::Team => div()
                         .flex_1()
@@ -4661,7 +5898,7 @@ impl Shell {
                                     .gap(t.space.small)
                                     .p(t.space.small)
                                     .child(
-                                        design::button("saved-work-artifacts", "Saved work", cx)
+                                        design::button("saved-work-artifacts", "Library", cx)
                                             .selected(self.saved_page == SavedPage::Work)
                                             .toggled(self.saved_page == SavedPage::Work)
                                             .on_click(cx.listener(|shell, _, _, cx| {
@@ -4720,91 +5957,116 @@ impl Shell {
                     .w_full()
                     .overflow_hidden();
                 if self.state.active_tab == NavTab::Knowledge && self.knowledge_map.open {
-                    return body.child(center).into_any_element();
+                    return body
+                        .child(center)
+                        .children(crate::media_lightbox::render(self, cx))
+                        .into_any_element();
                 }
                 if design::is_rtl(cx) {
                     body = body.flex_row_reverse();
                 }
+                let center = if self.side.chat_keeps_its_width() {
+                    h_flex()
+                        .flex_1()
+                        .min_w(t.layout.reading_width)
+                        .min_h_0()
+                        .h_full()
+                        .child(center)
+                        .into_any_element()
+                } else {
+                    center
+                };
+                // What a pane covers is not drawn. Under it, it would still take the
+                // Tab key and be read out, though nobody can see it.
+                let uncovered = !self.side.covers_chat();
+                let drawer = uncovered && self.history_compact && self.history_overlay_open;
                 body = body
-                    .child(
-                        self.sidebar
-                            .clone()
-                            .cached(crate::sidebar::Sidebar::area(sidebar_collapsed, cx)),
-                    )
-                    .child(center)
+                    .children(uncovered.then(|| {
+                        drawn_when_told(
+                            &self.sidebar,
+                            crate::sidebar::Sidebar::area(sidebar_collapsed, cx),
+                            self.read_aloud,
+                        )
+                    }))
+                    .children(uncovered.then_some(center))
                     // Pressing anywhere beside the drawer puts it away. A plugin page
                     // steps aside for the drawer, so a stuck one would hide the page.
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
+                    .children(drawer.then(|| {
+                        div()
+                            .id("sidebar-drawer-backdrop")
+                            .test_support()
+                            .absolute()
+                            .inset_0()
+                            .occlude()
+                            .on_click(cx.listener(|shell, _, _, cx| {
+                                shell.history_overlay_open = false;
+                                shell.refresh(cx);
+                            }))
+                    }))
+                    .children(drawer.then(|| {
+                        let mut overlay = div().absolute().top_0().h_full().occlude();
+                        overlay = if design::is_rtl(cx) {
+                            overlay.right_0()
+                        } else {
+                            overlay.left_0()
+                        };
+                        overlay.child(render_sidebar(
+                            &self.state,
+                            &self.skills,
+                            connections_summary.as_deref(),
+                            &crate::sidebar::HistoryInputs {
+                                search: &self.history_search_input,
+                                rename: &self.rename_thread_input,
+                            },
+                            // A drawer scrolls as one list so conversation history
+                            // cannot squeeze its navigation out of a small window.
+                            SidebarChrome::Short,
+                            &self.drawer_keys,
+                            cx,
+                        ))
+                    }));
+                let share_groups = self
+                    .share_sheet
+                    .is_open()
+                    .then(|| self.models.read(cx).groups.groups_to_share_with());
+                let share_overlay = share_groups
+                    .as_deref()
+                    .and_then(|groups| self.share_sheet.render(groups, cx));
+                body = body.children(pane);
+                let share_toast = self.share_sheet.toast.clone().map(|message| {
+                    let t = design::tokens(cx);
+                    h_flex()
+                        .id("share-sheet-toast")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(message.clone())
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .gap(t.space.small)
+                        .px(t.space.medium)
+                        .py(t.space.compact)
+                        .sovra_surface(Surface::Subtle, cx)
+                        .border_b_1()
+                        .border_color(cx.theme().success)
+                        .child(
                             div()
-                                .id("sidebar-drawer-backdrop")
-                                .test_support()
-                                .absolute()
-                                .inset_0()
-                                .occlude()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(cx.theme().success)
+                                .child(format!("✓ {message}")),
+                        )
+                        .child(
+                            design::button("share-sheet-toast-dismiss", "Dismiss", cx)
+                                .ghost()
+                                .xsmall()
                                 .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.history_overlay_open = false;
-                                    shell.refresh(cx);
-                                }))
-                        }),
-                    )
-                    .children(
-                        (self.history_compact && self.history_overlay_open).then(|| {
-                            let mut overlay = div().absolute().top_0().h_full().occlude();
-                            overlay = if design::is_rtl(cx) {
-                                overlay.right_0()
-                            } else {
-                                overlay.left_0()
-                            };
-                            overlay.child(render_sidebar(
-                                &self.state,
-                                &self.skills,
-                                connections_summary.as_deref(),
-                                &self.history_search_input,
-                                &self.rename_thread_input,
-                                // A drawer scrolls as one list so conversation history
-                                // cannot squeeze its navigation out of a small window.
-                                SidebarChrome::Short,
-                                cx,
-                            ))
-                        }),
-                    );
-                let screen = self.render_screen(cx);
-                let screen_open = screen.is_some();
-                if let Some(screen) = screen {
-                    body = if self.inspector_docked && !self.screen_full() {
-                        body.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .border_l_1()
-                                .border_color(cx.theme().border)
-                                .child(screen),
+                                    shell.share_sheet.toast = None;
+                                    cx.notify();
+                                })),
                         )
-                    } else {
-                        body.child(div().absolute().inset_0().occlude().child(screen))
-                    };
-                }
-                if self.state.active_tab == NavTab::Chat
-                    && !screen_open
-                    && self.code_panel_open
-                    && let Some(panel) = crate::code_panel::render(&self.state, cx)
-                {
-                    body = if self.inspector_docked {
-                        body.child(
-                            div()
-                                .w(design::tokens(cx).layout.inspector_width)
-                                .max_w(design::tokens(cx).layout.inspector_width)
-                                .h_full()
-                                .flex_shrink_0()
-                                .child(panel),
-                        )
-                    } else {
-                        body.child(div().absolute().inset_0().occlude().child(panel))
-                    };
-                }
+                });
                 v_flex()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -4814,10 +6076,32 @@ impl Shell {
                         self.history_compact,
                         cx,
                     ))
+                    .children(share_toast)
                     .child(body)
+                    .children(share_overlay)
+                    .children(crate::media_lightbox::render(self, cx))
                     .into_any_element()
             }
         }
+    }
+}
+
+/// `view`, which fills `area` and keeps its looks until it is told that it changed.
+///
+/// What is kept is only its picture. A program that reads the screen out is told in each
+/// frame what is there, and what was not drawn in that frame is not among it, so with one
+/// of those connected the view is drawn every time.
+pub(crate) fn drawn_when_told<V: Render>(
+    view: &Entity<V>,
+    area: StyleRefinement,
+    read_aloud: bool,
+) -> gpui_kit::AnyElement {
+    if read_aloud {
+        let mut around = div();
+        *around.style() = area;
+        around.child(view.clone()).into_any_element()
+    } else {
+        view.clone().cached(area).into_any_element()
     }
 }
 

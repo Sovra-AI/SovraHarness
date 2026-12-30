@@ -1,0 +1,115 @@
+{
+  "overall": {
+    "questions": 1,
+    "running": 1,
+    "stopped": {
+      "stop": "run-stop-1",
+      "words": "Every workflow is stopped. You stopped them, from \"Sam's phone\"."
+    }
+  },
+  "runs": {
+    "state": "ready",
+    "words": null
+  },
+  "view": "35207efac7dec19c",
+  "workflows": [
+    {
+      "changed_at_ms": 1765350000000,
+      "changes_not_in_use": false,
+      "id": "b",
+      "last_run": {
+        "ended_at_ms": null,
+        "in_progress": true,
+        "run": "run-7c21",
+        "simulated": false,
+        "started_at_ms": 1765350000000,
+        "words": "Waiting for an answer."
+      },
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "next": null,
+      "on": true,
+      "problem": null,
+      "questions": 1,
+      "running": 1,
+      "suggestions": 0
+    },
+    {
+      "changed_at_ms": 1765350005000,
+      "changes_not_in_use": false,
+      "id": "a",
+      "last_run": {
+        "ended_at_ms": 1765350004000,
+        "in_progress": false,
+        "run": "run-1",
+        "simulated": true,
+        "started_at_ms": 1765350000000,
+        "words": "Finished. Nothing was changed."
+      },
+      "name": {
+        "quoted": "Morning summary"
+      },
+      "next": {
+        "kind": "try",
+        "words": "Ready to try"
+      },
+      "on": false,
+      "problem": null,
+      "questions": 0,
+      "running": 0,
+      "suggestions": 0
+    },
+    {
+      "changed_at_ms": 1765350004000,
+      "changes_not_in_use": true,
+      "id": "c",
+      "last_run": null,
+      "name": {
+        "quoted": "Water the plants"
+      },
+      "next": {
+        "kind": "turn_on",
+        "words": "Ready to turn on"
+      },
+      "on": true,
+      "problem": null,
+      "questions": 0,
+      "running": 0,
+      "suggestions": 0
+    },
+    {
+      "changed_at_ms": 1765350003000,
+      "changes_not_in_use": false,
+      "id": "d",
+      "last_run": null,
+      "name": {
+        "quoted": "Tell me about the washing"
+      },
+      "next": {
+        "kind": "finish",
+        "words": "Not ready yet"
+      },
+      "on": false,
+      "problem": null,
+      "questions": 0,
+      "running": 0,
+      "suggestions": 1
+    },
+    {
+      "changed_at_ms": 1765350001000,
+      "changes_not_in_use": false,
+      "id": "e",
+      "last_run": null,
+      "name": {
+        "quoted": "An old one"
+      },
+      "next": null,
+      "on": true,
+      "problem": "Sovra cannot read this workflow's file.",
+      "questions": 0,
+      "running": 0,
+      "suggestions": 0
+    }
+  ]
+}

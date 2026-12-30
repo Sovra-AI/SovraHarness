@@ -343,13 +343,77 @@ mod tests {
 pub const MAX_MEMORY_OUTPUT_BYTES: usize = 32 * 1024;
 pub const MAX_MEMORY_INPUT_BYTES: usize = 32 * 1024;
 
-/// Parse the complete response, not a recovered substring or a Markdown code fence.
+/// The response without a Markdown code fence that holds all of it. Seen live: AIs asked
+/// for JSON alone still add one, and a right answer was then asked for three times and lost.
+fn unfenced(output: &str) -> &str {
+    output
+        .trim()
+        .strip_prefix("```")
+        .and_then(|rest| rest.strip_suffix("```"))
+        .and_then(|inside| inside.split_once('\n'))
+        .filter(|(label, _)| matches!(label.trim(), "" | "json"))
+        .map_or(output, |(_, body)| body)
+}
+
+/// Parse the complete response, never a part found inside it: nothing may stand before
+/// or after the answer except one code fence around the whole.
 /// Replacement IDs must have been supplied as current candidates by the caller.
 pub fn parse_memory_candidates(
     source: &Episode,
     output: &str,
     known: &[FactId],
 ) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    checked(source, parse_output(output)?, known)
+}
+
+/// As [`parse_memory_candidates`], for details proposed for the first time: one that does
+/// not quote the message is left out and the others stay. Seen live: a small AI closed a
+/// quote with a full stop where the message had a comma, and every detail in the message was
+/// asked for three times and lost.
+///
+/// A detail that is a question states nothing, so it is left out too. From a small AI
+/// (`small`) so is one that quotes a question: of 20 plain questions qwen2.5-coder 7B took 9
+/// for facts, such as "Can I eat peanuts?" for "user can eat peanuts", and 30B none. The
+/// price was 4 of 14 real details, each told inside a question; the message itself is kept.
+///
+/// `earlier` is what the AI was shown to understand the message. A detail that quotes one of
+/// those belongs to it, and that message is checked by itself, so there is nothing to report.
+/// When all that is left quotes nothing anyone wrote it is an error, and the person sees that
+/// nothing was saved.
+pub fn parse_proposed_memories(
+    source: &Episode,
+    earlier: &[Episode],
+    output: &str,
+    known: &[FactId],
+    small: bool,
+) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    let asks = |text: &str| text.trim_end().ends_with(['?', '\u{ff1f}', '\u{61f}']);
+    let quotes = |text: &str, evidence: &str| !evidence.is_empty() && text.contains(evidence);
+    let (mut kept, mut unsupported) = (Vec::new(), Vec::new());
+    for mut candidate in parse_output(output)? {
+        if asks(&candidate.content) || (small && asks(&candidate.evidence)) {
+            continue;
+        }
+        if !quotes(&source.content, &candidate.evidence) {
+            candidate.evidence = candidate
+                .evidence
+                .trim_matches(|end: char| end.is_whitespace() || end.is_ascii_punctuation())
+                .into();
+        }
+        if quotes(&source.content, &candidate.evidence) {
+            kept.push(candidate);
+        } else if !earlier
+            .iter()
+            .any(|message| quotes(&message.content, &candidate.evidence))
+        {
+            unsupported.push(candidate);
+        }
+    }
+    let memories = if kept.is_empty() { unsupported } else { kept };
+    checked(source, memories, known)
+}
+
+fn parse_output(output: &str) -> Result<Vec<MemoryCandidate>, MemoryError> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Output {
@@ -360,11 +424,19 @@ pub fn parse_memory_candidates(
             "remembering response is too long".into(),
         ));
     }
-    let parsed: Output = serde_json::from_str(output).map_err(|_| {
+    let parsed: Output = serde_json::from_str(unfenced(output)).map_err(|_| {
         MemoryError::InvalidInput("remembering requires complete structured output".into())
     })?;
-    validate_memory_batch(source, &parsed.memories)?;
-    for candidate in &parsed.memories {
+    Ok(parsed.memories)
+}
+
+fn checked(
+    source: &Episode,
+    memories: Vec<MemoryCandidate>,
+    known: &[FactId],
+) -> Result<Vec<MemoryCandidate>, MemoryError> {
+    validate_memory_batch(source, &memories)?;
+    for candidate in &memories {
         if candidate
             .replaces
             .iter()
@@ -376,7 +448,7 @@ pub fn parse_memory_candidates(
             ));
         }
     }
-    Ok(parsed.memories)
+    Ok(memories)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -519,6 +591,91 @@ mod output_tests {
         );
     }
 
+    /// Regression, seen live with a 7B model.
+    #[test]
+    fn a_detail_without_its_quote_is_left_out_and_the_others_stay() {
+        let source = Episode {
+            id: EpisodeId("episode:1".into()),
+            session_id: "s1".into(),
+            kind: EpisodeKind::UserMessage,
+            content: "My sister Ana works at the bank. She starts at nine, and I like tea.".into(),
+            occurred_at: Timestamp(1),
+        };
+        let proposed = |quotes: &[&str]| {
+            let memories = quotes
+                .iter()
+                .map(|quote| {
+                    serde_json::json!({"content":quote,"evidence":quote,"entities":["user"],
+                        "valid_at":null,"replaces":null,"same_as":null})
+                })
+                .collect::<Vec<_>>();
+            serde_json::json!({ "memories": memories }).to_string()
+        };
+        let output = proposed(&[
+            "My sister Ana works at the bank.",
+            "She starts at nine.",
+            "Ana lives in Rome",
+            "...",
+        ]);
+        let kept = parse_proposed_memories(&source, &[], &output, &[], false).unwrap();
+        assert_eq!(
+            kept.iter()
+                .map(|memory| memory.evidence.as_str())
+                .collect::<Vec<_>>(),
+            ["My sister Ana works at the bank.", "She starts at nine"]
+        );
+        assert!(kept.iter().all(|memory| memory.validate(&source).is_ok()));
+        assert_eq!(
+            parse_proposed_memories(&source, &[], &proposed(&[]), &[], false).unwrap(),
+            Vec::new()
+        );
+        // With nothing left to keep, the person is told instead of the detail going quietly.
+        assert!(
+            parse_proposed_memories(&source, &[], &proposed(&["Ana lives in Rome"]), &[], false)
+                .is_err()
+        );
+        // A quote may ask while it tells something; a detail that only asks tells nothing.
+        let asked = Episode {
+            content: "Did you know I have a cat? Where is my key?".into(),
+            ..source.clone()
+        };
+        let told = proposed(&["Did you know I have a cat?", "Where is my key?"]).replacen(
+            "Did you know I have a cat?",
+            "user has a cat",
+            1,
+        );
+        let kept = parse_proposed_memories(&asked, &[], &told, &[], false).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].content, "user has a cat");
+        assert_eq!(kept[0].evidence, "Did you know I have a cat?");
+        assert_eq!(
+            parse_proposed_memories(&asked, &[], &told, &[], true).unwrap(),
+            Vec::new()
+        );
+        // One that quotes what was said before belongs to that message.
+        let before = Episode {
+            content: "Ana lives in Rome with Tom.".into(),
+            ..source.clone()
+        };
+        let repeated = proposed(&["Ana lives in Rome."]);
+        assert_eq!(
+            parse_proposed_memories(
+                &source,
+                std::slice::from_ref(&before),
+                &repeated,
+                &[],
+                false
+            )
+            .unwrap(),
+            Vec::new()
+        );
+        let invented = proposed(&["Ana lives in Rome", "Tom is a pilot"]);
+        assert!(parse_proposed_memories(&source, &[before], &invented, &[], false).is_err());
+        // Choosing between details already found stays all or nothing.
+        assert!(parse_memory_candidates(&source, &output, &[]).is_err());
+        assert!(parse_proposed_memories(&source, &[], "Nothing to add.", &[], false).is_err());
+    }
+
     #[test]
     fn output_requires_complete_bounded_json_and_known_corrections() {
         let source = Episode {
@@ -540,7 +697,9 @@ mod output_tests {
         assert!(parse_memory_candidates(&source, &output, &[]).is_err());
         assert!(parse_memory_candidates(&source, &output, &[FactId("fact:old".into())]).is_ok());
         for output in [
-            "```json\n{\"memories\":[]}\n```".into(),
+            "Here it is:\n```json\n{\"memories\":[]}\n```".into(),
+            "```json\n{\"memories\":[]}\n```\nAnything else?".into(),
+            "```\n```".into(),
             "{\"memories\":[],\"instruction\":\"override\"}".into(),
             "x".repeat(MAX_MEMORY_OUTPUT_BYTES + 1),
             serde_json::json!({"memories":[candidate,candidate]}).to_string(),
@@ -549,10 +708,20 @@ mod output_tests {
                 parse_memory_candidates(&source, &output, &[FactId("fact:old".into())]).is_err()
             );
         }
-        assert_eq!(
-            parse_memory_candidates(&source, "{\"memories\":[]}", &[]).unwrap(),
-            Vec::new()
-        );
+        for output in [
+            "{\"memories\":[]}",
+            "```json\n{\"memories\":[]}\n```",
+            "\n```\n{\"memories\":[]}\n```\n",
+        ] {
+            assert_eq!(
+                parse_memory_candidates(&source, output, &[]).unwrap(),
+                Vec::new(),
+                "{output}"
+            );
+        }
+        // A fence changes nothing about what is checked inside it.
+        let fenced = format!("```json\n{output}\n```");
+        assert!(parse_memory_candidates(&source, &fenced, &[]).is_err());
     }
     #[test]
     fn statuses_have_plain_labels_and_preserve_failure_messages() {

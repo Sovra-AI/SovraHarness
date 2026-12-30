@@ -45,16 +45,29 @@ WhatsApp.
    that place immediately. Coding-page skills, such as a goal or a code review, open
    Code instead of filling a shortcut. **Build a website or get help with code** fills
    an ordinary sentence.
+
+   A message you typed and did not send is never written over. **Try in chat** puts
+   the shortcut in front of it. An example cannot be combined with it, so Sovra
+   keeps your message, names the example in a line over the box and lets you choose
+   **Keep my message** or **Replace it**. Escape keeps it, and so does writing on.
+   The box in Code asks the same way. In a small window, something open that covers
+   the chat, such as a workflow, is put away so that you see the box. Buttons
+   that only open a page leave the box alone. From a paired phone the button changes
+   nothing and says that a draft waits on the computer.
 3. You can also type `/` in the message box. Use Tab to complete a shortcut,
    then type your request. Press Enter on the full shortcut alone to see help.
+
+Workflows that you have run or switched on stand in a group of their own, **Your
+workflows**, each marked **Workflow** with its name in quotes. **Run** starts it, and so
+does its shortcut. See [Run it by its name](workflows.md#run-it-by-its-name).
 
 Press **New Chat** or send `/new` and choose **Start fresh chat**.
 The cursor goes to the empty message box. Send `/help` and choose
 **Browse all skills**. Every new chat also shows an animated reminder
 to try `/help`, even before you connect an AI. That
 shortcut is drawn as a book icon in a pill.
-The reminder stops when you start a draft; reduced-motion settings show the
-complete reminder without animation.
+The reminder types `/help` three times and then stands still. It also goes when you
+start a draft; reduced-motion settings show the complete reminder without animation.
 
 An explicit shortcut selects a procedure before model execution. Some actions,
 such as opening a page, do not need a model call. Model procedures keep your
@@ -228,9 +241,28 @@ interrupted, or cancelled scan. **Pause updates** stops automatic updates;
 cancelling a scan also pauses them. **Remove**, then **Remove index**, revokes
 indexed retrieval and deletes that folder's index and saved quotations without
 changing the original files. Sovra says the folder is being removed until it
-leaves the list. Re-adding a folder does not restore old revoked access
-references. A cancelled or incomplete scan does not mark all unvisited files
-as deleted.
+leaves the list. The relationships Sovra read from the folder by itself are out of
+sight at once and deleted while it runs. Relationships you accepted keep their
+quotation in the index but are no longer shown, because their source is gone.
+Re-adding a folder does not restore old revoked access references.
+
+A file that is gone leaves the search at the next scan, and its history stays. This also
+works when some folders could not be read: what Sovra read from those before is kept, and
+everything else is brought up to date. A cancelled scan takes nothing out. On Linux, files of
+a disk that is not connected are kept until it is back, and the **Scan report** names the disk.
+
+On Linux, a folder can contain other drives and parts of the system. Sovra reads
+ordinary disks inside it, and leaves these out:
+
+- network drives, connected services such as a mounted cloud drive, and temporary storage
+- read-only app and disc images
+- the system's own view of running programs and devices (`/proc`, `/sys`), which holds no
+  saved files and can show passwords
+
+The **Scan report** names each one. Add a network drive or an image as its own folder to
+include it. The system's own view can't be added. If an earlier version of Sovra stored
+files from it, they are deleted while Sovra runs, and the scan report says so. On macOS
+and Windows no drive is left out for this reason.
 
 Folder settings control document-reading budgets and optional meaning search.
 For supported formats, partial-reading warnings, saved-text navigation, and
@@ -260,7 +292,8 @@ For progress and classification, see [File understanding](file-ontology.md).
   whose wording or file path contains some text. Each finding carries the path,
   line and a passage reference, and the helper reads that passage before giving
   an exact value. Every chat turn with connected folders tells the model these
-  tools exist. Delegated helpers get them with the other read-only file tools;
+  tools exist. With no folder connected to the chat, no folder is searched and only
+  `list_indexed_folders` is offered, so the helper can say that one can be connected. Delegated helpers get them with the other read-only file tools;
   they never get `propose_file_knowledge`. When no passage matches a
   question's wording, the turn instead carries up to six findings whose
   wording or file path contains one of its first three distinctive words.
@@ -268,7 +301,8 @@ For progress and classification, see [File understanding](file-ontology.md).
   more distinctive words that matches nothing is retried with any of them,
   ranked so passages with more of the words come first. Every timestamp in a
   file tool result also has a `<name>_utc` copy in plain UTC.
-- Matching passages are inserted just before the latest question, for every AI. One that
+- Matching passages are inserted just before the latest question. An AI under 20 billion
+  parameters gets them before the conversation instead, which it follows better. One that
   cannot use tools gets the passages alone and is told it cannot search further. For Ollama,
   OpenAI-compatible servers and OpenRouter, Sovra then sends one leading system
   message and turns any later system entry into a user-role note. Some servers
@@ -338,6 +372,12 @@ and future questions to that destination. The supported transports are Ollama
 `/api/embed` and compatible `/embeddings`; requests may incur costs. Editing the
 service destination requires choosing again. Adding a folder never authorizes
 sending its bulk contents to an external search service.
+
+When every passage is prepared, Sovra rests until a scan or a settings change says
+there may be more; it also looks once a minute, which costs a few milliseconds. A
+folder is counted once after its files changed, in parts of about 0.2 seconds. If
+counting it takes longer than a second, the next count waits 20 times as long, so
+the number shown for a very large, busy folder can be some minutes old.
 
 Lexical search remains available independently. Vector search checks current
 versions and grants, scans eligible vectors within its bounded deadline, and does

@@ -2,7 +2,10 @@
 //! earlier output, and typing, at the minimum window, a wide one and 200% text,
 //! in both themes.
 
-use super::code_workspace::{deliver, open_more};
+#[path = "code_console/page.rs"]
+mod page;
+
+use super::code_workspace::deliver;
 use super::knowledge_profile::settle;
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
@@ -35,32 +38,40 @@ fn take(commands: &async_channel::Receiver<sovra_core::Command>, at: &str) -> Co
         .unwrap_or_else(|| panic!("{at}: no terminal command among {seen:?}"))
 }
 
-/// Scrolls the strip until the middle of the terminal, where clicks and the wheel
-/// land, is in view: at the smallest window the terminal is taller than its strip.
+/// Scrolls the page until the middle of the terminal, where clicks and the wheel
+/// land, is in view: the smallest window is too short for the session and its
+/// terminal together.
 fn aim(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     for _ in 0..200 {
         window.render_frame(cx);
-        let strip = window.find("code-strip-scroll").bounds();
+        let area = window.find(AREA).bounds();
         let middle = window.find("code-console").bounds().center().y;
-        if middle < strip.top() {
-            let up = strip.top() - middle + px(4.);
-            window.scroll(
-                "code-strip-scroll",
-                ScrollDelta::Pixels(point(px(0.), up)),
-                cx,
-            );
-        } else if middle > strip.bottom() {
-            let down = middle - strip.bottom() + px(4.);
-            window.scroll(
-                "code-strip-scroll",
-                ScrollDelta::Pixels(point(px(0.), -down)),
-                cx,
-            );
+        let missing = if middle < area.top() {
+            area.top() - middle + px(4.)
+        } else if middle > area.bottom() {
+            area.bottom() - middle - px(4.)
         } else {
             return;
-        }
+        };
+        window.scroll(AREA, ScrollDelta::Pixels(point(px(0.), missing)), cx);
     }
     panic!("the terminal could not be brought into view");
+}
+
+/// Everything under the top bar: the session, and its terminal at the bottom.
+const AREA: &str = "code-session-area";
+
+/// The rows and columns the page last asked the shell to have.
+fn asked(commands: &async_channel::Receiver<sovra_core::Command>) -> Option<(u16, u16)> {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            sovra_core::Command::Code(
+                CodeCommand::ConsoleOpen { rows, cols, .. }
+                | CodeCommand::ConsoleResize { rows, cols, .. },
+            ) => Some((rows, cols)),
+            _ => None,
+        })
+        .last()
 }
 
 fn session() -> CodeSessionSummary {
@@ -88,13 +99,51 @@ fn session() -> CodeSessionSummary {
 /// A full screen with colours on it: a test run's green and red, a status bar, and
 /// a line as long as the terminal is wide.
 fn screen(history: u32, scrolled: u32) -> ConsoleScreen {
+    screen_of(PANE_ROWS, history, scrolled)
+}
+
+/// Delivers the screen `make` gives for the rows this page has room for, as a shell
+/// does once it is told them, and returns those rows.
+fn fill(
+    window: gpui_kit::AnyWindowHandle,
+    commands: &async_channel::Receiver<sovra_core::Command>,
+    events: &async_channel::Sender<sovra_core::Event>,
+    make: impl Fn(u16) -> ConsoleScreen,
+    cx: &mut TestAppContext,
+) -> u16 {
+    let mut rows = PANE_ROWS;
+    while commands.try_recv().is_ok() {}
+    for _ in 0..3 {
+        deliver(
+            events,
+            CodeEvent::Console {
+                session_id: "t".into(),
+                console: 1,
+                screen: Some(make(rows)),
+            },
+            cx,
+        );
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+        })
+        .expect("the window is open");
+        settle(cx);
+        if let Some((told, _)) = asked(commands) {
+            rows = told;
+        }
+    }
+    rows
+}
+
+fn screen_of(rows_shown: u16, history: u32, scrolled: u32) -> ConsoleScreen {
     let plain = ConsoleStyle::default();
     let ink = |index| ConsoleStyle {
         fg: ConsoleColor::Indexed(index),
         ..plain
     };
-    let mut rows = vec![String::new(); usize::from(PANE_ROWS)];
-    let mut styles = vec![Vec::new(); usize::from(PANE_ROWS)];
+    let mut rows = vec![String::new(); usize::from(rows_shown)];
+    let mut styles = vec![Vec::new(); usize::from(rows_shown)];
     rows[0] = "ok    garden::beds".into();
     styles[0] = vec![ConsoleRun {
         chars: 2,
@@ -118,15 +167,16 @@ fn screen(history: u32, scrolled: u32) -> ConsoleScreen {
             ..plain
         },
     }];
-    rows[usize::from(PANE_ROWS) - 1] = "$ ".into();
+    rows[usize::from(rows_shown) - 1] = "$ ".into();
     ConsoleScreen {
         rows,
         styles,
         history,
         scrolled,
-        cursor: (scrolled == 0).then_some((PANE_ROWS - 1, 2)),
+        cursor: (scrolled == 0).then_some((rows_shown - 1, 2)),
         cols: 120,
         title: String::new(),
+        shell: String::new(),
         application_cursor: false,
         bracketed_paste: false,
         ended: None,
@@ -168,19 +218,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
             deliver(&events, CodeEvent::Opened(session()), cx);
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                // A narrow bar keeps Terminal under More.
-                if window.try_find("code-console-open").is_some() {
-                    window.click("code-console-open", cx);
-                } else {
-                    open_more(window, cx);
-                    super::code_workspace::reveal(
-                        window,
-                        "code-strip-scroll",
-                        "code-more-console",
-                        cx,
-                    );
-                    window.click("code-more-console", cx);
-                }
+                window.click("code-terminal-tab", cx);
             })
             .unwrap();
             settle(cx);
@@ -188,13 +226,11 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 matches!(take(&commands, &at), CodeCommand::ConsoleOpen { .. }),
                 "{at}: the terminal was asked for"
             );
-            deliver(
+            let rows = fill(
+                window.into(),
+                &commands,
                 &events,
-                CodeEvent::Console {
-                    session_id: "t".into(),
-                    console: 1,
-                    screen: Some(screen(40, 0)),
-                },
+                |rows| screen_of(rows, 40, 0),
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
@@ -226,7 +262,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 CodeCommand::ConsoleScroll {
                     session_id: "t".into(),
                     console: 1,
-                    lines: i32::from(PANE_ROWS) - 1
+                    lines: i32::from(rows) - 1
                 }
             );
             deliver(
@@ -234,18 +270,12 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 CodeEvent::Console {
                     session_id: "t".into(),
                     console: 1,
-                    screen: Some(screen(40, 19)),
+                    screen: Some(screen_of(rows, 40, 19)),
                 },
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
-                window.render_frame(cx);
-                super::code_workspace::reveal(
-                    window,
-                    "code-strip-scroll",
-                    "code-console-newest",
-                    cx,
-                );
+                super::code_workspace::reveal(window, AREA, "code-console-newest", cx);
                 let note = window.find("code-console-earlier").bounds();
                 let panel = window.find("code-console-panel").bounds();
                 assert!(
@@ -270,7 +300,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
             let whole = cx
                 .update_window(window.into(), |_, window, cx| {
                     aim(window, cx);
-                    let strip = window.find("code-strip-scroll").bounds();
+                    let strip = window.find(AREA).bounds();
                     let terminal = window.find("code-console").bounds();
                     let whole =
                         terminal.top() >= strip.top() && terminal.bottom() <= strip.bottom();
@@ -308,7 +338,7 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
             );
             // Another terminal for the same agent, and back to the first.
             cx.update_window(window.into(), |_, window, cx| {
-                super::code_workspace::reveal(window, "code-strip-scroll", "code-console-add", cx);
+                super::code_workspace::reveal(window, AREA, "code-console-add", cx);
                 assert!(
                     window.try_find("code-console-tabs").is_none(),
                     "{at}: one terminal needs no buttons to choose it"
@@ -322,10 +352,9 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
             };
             assert_eq!(console, 2, "{at}");
             // It is as wide as the box was measured to be, not a fixed guess.
-            // The page's column is capped, so a wide window does not mean a very wide
-            // terminal; a narrow one means a narrow terminal.
+            // It has the width of the page: a narrow window means a narrow terminal.
             assert!(
-                (20..=140).contains(&cols) && (width > 700. || cols < 80),
+                (20..=400).contains(&cols) && (width > 700. || cols < 80),
                 "{at}: {cols} columns"
             );
             deliver(
@@ -333,12 +362,12 @@ fn the_terminal_shows_colours_and_earlier_output_at_every_size(cx: &mut TestAppC
                 CodeEvent::Console {
                     session_id: "t".into(),
                     console: 2,
-                    screen: Some(screen(0, 0)),
+                    screen: Some(screen_of(rows, 0, 0)),
                 },
                 cx,
             );
             cx.update_window(window.into(), |_, window, cx| {
-                super::code_workspace::reveal(window, "code-strip-scroll", "code-console-tabs", cx);
+                super::code_workspace::reveal(window, AREA, "code-console-tabs", cx);
                 let tabs = window.find("code-console-tabs").bounds();
                 let panel = window.find("code-console-panel").bounds();
                 assert!(
@@ -455,7 +484,7 @@ fn the_terminal_opens_by_its_shortcut_and_from_its_skills_card(cx: &mut TestAppC
             );
             assert!(
                 window.try_find("code-console-panel").is_some(),
-                "{shortcut} shows the terminal"
+                "{shortcut} shows the terminal under the session"
             );
         })
         .unwrap();
@@ -536,12 +565,10 @@ fn the_terminal_shortcut_says_what_to_do_when_no_project_is_open(cx: &mut TestAp
             window.try_find("code-console-panel").is_none(),
             "no terminal without a folder to start it in"
         );
-        let said = window
-            .try_find("code-error")
-            .map(|notice| notice.label().map(ToString::to_string).unwrap_or_default());
+        assert!(window.find("code-terminal-new-project").visible());
         assert_eq!(
-            said.as_deref(),
-            Some("Open a project first. The terminal starts in that project's folder."),
+            window.find("code-terminal-empty").label(),
+            Some("Open a project to use the terminal in its folder."),
             "the page says what to do"
         );
     })
@@ -555,7 +582,7 @@ fn function_keys_editor_arrows_and_a_marked_paste_reach_the_shell(cx: &mut TestA
     let (window, _shell, commands, events) = desk(cx, false);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("code-console-open", cx);
+        window.click("code-terminal-tab", cx);
     })
     .unwrap();
     settle(cx);
@@ -604,27 +631,23 @@ fn text_dragged_over_in_the_terminal_is_selected_and_copied(cx: &mut TestAppCont
     let (window, _shell, commands, events) = desk(cx, false);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("code-console-open", cx);
+        window.click("code-terminal-tab", cx);
     })
     .unwrap();
     settle(cx);
-    let mut shown = screen(0, 0);
-    shown.rows[9] = "alpha beta".into();
-    shown.rows[10] = "gamma".into();
-    deliver(
-        &events,
-        CodeEvent::Console {
-            session_id: "t".into(),
-            console: 1,
-            screen: Some(shown.clone()),
-        },
-        cx,
-    );
+    let words = |rows| {
+        let mut shown = screen_of(rows, 0, 0);
+        shown.rows[4] = "alpha beta".into();
+        shown.rows[5] = "gamma".into();
+        shown
+    };
+    let rows = fill(window, &commands, &events, words, cx);
+    let mut shown = words(rows);
     // The middle of a row, by its number, at the box's left edge or its right:
     // a point in the box's own margin counts as the nearest character.
     let spot = |window: &gpui_kit::Window, row: f32, right: bool| {
         let bounds = window.find("code-console").bounds();
-        let line = bounds.size.height / f32::from(PANE_ROWS);
+        let line = bounds.size.height / f32::from(rows);
         point(
             if right {
                 bounds.right() - px(1.)
@@ -644,7 +667,7 @@ fn text_dragged_over_in_the_terminal_is_selected_and_copied(cx: &mut TestAppCont
         window.click("code-console", cx);
         window.render_frame(cx);
         assert!(window.try_find("code-console-selected").is_none());
-        let (from, to) = (spot(window, 9., false), spot(window, 10., true));
+        let (from, to) = (spot(window, 4., false), spot(window, 5., true));
         window.drag(from, to, cx);
         window.render_frame(cx);
         assert!(
@@ -686,7 +709,7 @@ fn text_dragged_over_in_the_terminal_is_selected_and_copied(cx: &mut TestAppCont
     // The button copies too, for someone who does not know the shortcut.
     cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("old".into())));
     cx.update_window(window, |_, window, cx| {
-        let (from, to) = (spot(window, 10., false), spot(window, 10., true));
+        let (from, to) = (spot(window, 5., false), spot(window, 5., true));
         window.drag(from, to, cx);
         window.render_frame(cx);
         window.click("code-console-copy", cx);
@@ -700,7 +723,7 @@ fn text_dragged_over_in_the_terminal_is_selected_and_copied(cx: &mut TestAppCont
     .unwrap();
     settle(cx);
     // New output moves the words: the selection of the old screen ends.
-    shown.rows[11] = "delta".into();
+    shown.rows[6] = "delta".into();
     deliver(
         &events,
         CodeEvent::Console {
@@ -714,6 +737,190 @@ fn text_dragged_over_in_the_terminal_is_selected_and_copied(cx: &mut TestAppCont
         window.render_frame(cx);
         window.render_frame(cx);
         assert!(window.try_find("code-console-selected").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn the_terminal_stands_under_the_session_at_every_size(cx: &mut TestAppContext) {
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (1280., 820., 100),
+        (2560., 1440., 100),
+        (1280., 820., 200),
+        (640., 420., 200),
+    ] {
+        let (window, _shell, commands, events) = desk_of(cx, false, (width, height));
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(scale), cx));
+        let at = format!("{width}x{height} at {scale}%");
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("code-terminal-tab", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        settle(cx);
+        fill(window, &commands, &events, |rows| screen_of(rows, 0, 0), cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let area = window.find(AREA).bounds();
+            let box_ = window.find("code-composer").bounds();
+            let panel = window.find("code-console-panel").bounds();
+            assert!(
+                box_.bottom() <= panel.top() + px(1.),
+                "{at}: under the message box, never over it: {box_:?}, {panel:?}"
+            );
+            assert!(
+                panel.size.width >= area.size.width - px(2.),
+                "{at}: across the whole page"
+            );
+            assert!(
+                window.find("code-workspace-scroll").visible(),
+                "{at}: the conversation stays"
+            );
+            if scale == 100 {
+                assert!(
+                    panel.bottom() <= area.bottom() + px(1.),
+                    "{at}: both fit without scrolling"
+                );
+                let send = window.find("code-send").bounds();
+                assert!(
+                    send.top() >= box_.top() && send.bottom() <= box_.bottom(),
+                    "{at}: Send stays in view: {send:?} in {box_:?}"
+                );
+            }
+            // Down to the last row, where the prompt is.
+            aim(window, cx);
+            window.scroll(AREA, ScrollDelta::Pixels(point(px(0.), px(-10_000.))), cx);
+            window.render_frame(cx);
+            let area = window.find(AREA).bounds();
+            let terminal = window.find("code-console").bounds();
+            assert!(
+                terminal.bottom() <= area.bottom() + px(1.),
+                "{at}: the prompt row can be reached: {terminal:?} in {area:?}"
+            );
+            // Hidden and shown again, the shell is not asked to start twice.
+            window.click("code-terminal-tab", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("code-console-panel").is_none(), "{at}");
+        })
+        .unwrap();
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        settle(cx);
+    }
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(100), cx));
+}
+
+/// However long the draft and however tall the terminal, **Send** is above it.
+#[gpui_kit::test]
+fn a_long_draft_keeps_send_above_a_tall_terminal(cx: &mut TestAppContext) {
+    for (width, height) in [(640., 420.), (1280., 820.), (1700., 1000.), (2560., 1440.)] {
+        let (window, _shell, _commands, _events) = desk_of(cx, false, (width, height));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("code-draft", cx);
+            for _ in 0..12 {
+                window.input("one more line of the request", cx);
+                window.press("shift-enter", cx);
+            }
+            window.click("code-terminal-tab", cx);
+            window.render_frame(cx);
+        })
+        .unwrap();
+        settle(cx);
+        for (moved, dragged) in [(0., false), (-120., false), (-900., false), (0., true)] {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                if moved != 0. {
+                    let grip = window.find("code-edge-terminal").bounds().center();
+                    window.drag(grip, point(grip.x, grip.y + px(moved)), cx);
+                }
+                if dragged {
+                    let edge = window.find("code-composer-resize").bounds().center();
+                    window.drag(edge, point(edge.x, edge.y - px(400.)), cx);
+                }
+            })
+            .unwrap();
+            settle(cx);
+            cx.update_window(window, |_, window, cx| {
+                // The box follows the room measured in the frame before.
+                window.render_frame(cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                let at = format!("{width}x{height}, moved {moved}, box dragged {dragged}");
+                let box_ = window.find("code-composer").bounds();
+                let send = window.find("code-send").bounds();
+                let panel = window.find("code-console-panel").bounds();
+                assert!(
+                    send.top() >= box_.top() && send.bottom() <= box_.bottom(),
+                    "{at}: Send is in view: {send:?} in {box_:?}"
+                );
+                assert!(
+                    box_.bottom() <= panel.top() + px(1.),
+                    "{at}: above the terminal: {box_:?}, {panel:?}"
+                );
+            })
+            .unwrap();
+        }
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .unwrap();
+        settle(cx);
+    }
+}
+
+#[gpui_kit::test]
+fn dragging_the_terminals_edge_gives_the_shell_more_rows(cx: &mut TestAppContext) {
+    let (window, _shell, commands, events) = desk(cx, false);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("code-terminal-tab", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+    let before = fill(window, &commands, &events, |rows| screen_of(rows, 0, 0), cx);
+    let tall = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let tall = window.find("code-console-panel").bounds().size.height;
+            let grip = window.find("code-edge-terminal").bounds().center();
+            window.drag(grip, point(grip.x, grip.y - px(120.)), cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            tall
+        })
+        .unwrap();
+    settle(cx);
+    let saved: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    assert!(
+        saved.iter().any(|command| matches!(
+            command,
+            sovra_core::Command::Models(sovra_core::models::ModelCommand::SetCodePanes { .. })
+        )),
+        "the size is kept"
+    );
+    let rows = saved
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            sovra_core::Command::Code(CodeCommand::ConsoleResize { rows, .. }) => Some(*rows),
+            _ => None,
+        })
+        .expect("the shell is told its new rows");
+    assert!(rows > before + 3, "{before} rows became {rows}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let now = window.find("code-console-panel").bounds().size.height;
+        assert!(
+            (now - tall - px(120.)).abs() < px(3.),
+            "{tall:?} became {now:?}"
+        );
+        // A double click goes back to the usual size.
+        window.double_click("code-edge-terminal", cx);
+        window.render_frame(cx);
+        assert!((window.find("code-console-panel").bounds().size.height - tall).abs() < px(3.));
     })
     .unwrap();
 }

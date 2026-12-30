@@ -122,7 +122,7 @@ impl CatalogueGroup {
             Self::Chat => "Chat apps",
             Self::Accounts => "Your accounts",
             Self::Storage => "Files and storage",
-            Self::Tools => "Extra tools",
+            Self::Tools => "Other apps and extra tools",
         }
     }
 
@@ -132,7 +132,7 @@ impl CatalogueGroup {
             Self::Chat => "Talk to Sovra from your phone.",
             Self::Accounts => "Let Sovra help with your email, calendar, documents and code.",
             Self::Storage => "Databases on your computer, online buckets and file servers.",
-            Self::Tools => "Add-on tools that give Sovra new skills.",
+            Self::Tools => "Let Sovra and your workflows use them.",
         }
     }
 
@@ -232,9 +232,9 @@ pub const KINDS: [KindCopy; 10] = [
     },
     KindCopy {
         kind: CatalogueKind::WebAddress,
-        title: "MCP servers",
-        sentence: "Plug extra tools into Sovra, like reading your files, checking a calendar or searching a database.",
-        action: "Add MCP server",
+        title: "Apps and MCP servers",
+        sentence: "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
+        action: "Connect an app",
     },
 ];
 

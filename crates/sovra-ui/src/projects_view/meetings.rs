@@ -66,7 +66,7 @@ pub(super) fn count(n: usize) -> String {
     }
 }
 
-fn date(zone: &LocalZone, at: Timestamp) -> String {
+pub(super) fn date(zone: &LocalZone, at: Timestamp) -> String {
     let stamp = zone.rfc3339(at);
     let clock = stamp
         .split_once('T')
@@ -126,6 +126,8 @@ impl ProjectsView {
             format!("Meetings ({})", project.meetings.len())
         };
         design::button("project-meetings", label, cx)
+            .small()
+            .ghost()
             .icon(IconName::Calendar)
             .selected(self.panel == Panel::Meetings)
             .toggled(self.panel == Panel::Meetings)
@@ -162,8 +164,6 @@ impl ProjectsView {
             state.fresh_project_id(),
             self.meetings.next
         );
-        let add_actions =
-            original.is_none_or(|m| project.pending_meeting_actions(&m.id, &m.notes).is_empty());
         let revision = original.map_or(0, |m| m.revision);
         let existing = original.map(|m| (m.title.clone(), m.notes.clone()));
         let title = input("", window, cx);
@@ -205,7 +205,9 @@ impl ProjectsView {
                 copy_id,
                 title,
                 notes,
-                add_actions,
+                // A detected commitment is a suggestion until the person
+                // explicitly chooses to add cards for this save.
+                add_actions: false,
                 pending: None,
                 _events: events,
             },
@@ -309,7 +311,11 @@ impl ProjectsView {
                 ),
         );
         if project.meetings.is_empty() {
-            panel = panel.child(caption("meetings-empty","Try “Create meeting: Weekly” above, or choose New meeting to write notes. Start a line with “Action:” to make a board task.",cx));
+            panel = panel.child(caption(
+                "meetings-empty",
+                "Choose New meeting or type “Create meeting: Weekly” in chat. Start a line with “Action:” to suggest a task. You choose which meetings add cards.",
+                cx,
+            ));
         }
         if full {
             panel = panel.child(caption("meetings-full",format!("This project has reached its limit of {MAX_MEETINGS} meetings. You can still edit them."),cx));
@@ -573,19 +579,17 @@ impl ProjectsView {
                             .child(design::paragraph(label)),
                     ),
             )
-            .when(editor.add_actions, |list| {
-                list.children(actions.iter().enumerate().map(|(index, title)| {
-                    div()
-                        .id(("meeting-preview", index))
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(title.clone())
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .child(design::paragraph(format!("• {title}")))
-                }))
-            })
+            .children(actions.iter().enumerate().map(|(index, title)| {
+                div()
+                    .id(("meeting-preview", index))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(title.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .child(design::paragraph(format!("• {title}")))
+            }))
             .into_any_element()
     }
 

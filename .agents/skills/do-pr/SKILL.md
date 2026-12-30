@@ -28,14 +28,18 @@ Build only a linked desktop revision needed by the mobile change.
    owner-tested tree, proceed to landing without CI, MCP or mobile checks.
    If integration changes code, verify the combined candidate once with
    `scripts/pr-ci` and live MCP. Credit pre-PR testing to the owner.
-   Apply the source version and site rules in AGENTS.md. For a generated
-   version-only follow-up, `scripts/pr-ci version-checks` runs both required
-   checks in one queue slot with a separate tools cache. Never use it in
-   place of CI or MCP for changed code.
+   Apply the source version and site rules in AGENTS.md. If the version is
+   outstanding, review `scripts/pr-ci release LEVEL --dry-run`, then queue
+   `scripts/pr-ci prepare-version LEVEL` once in the task worktree. Use
+   patch, minor or major for LEVEL. This generates the version and runs
+   check-release and check-docs in one slot. For an already generated
+   version needing checks, use `scripts/pr-ci version-checks` alone.
+   Stop on failure. Changed code still needs CI and MCP.
 3. Recheck the reviewed revisions before landing. Reassess changed code.
    Respect branch protections and required approvals. Merge only when
    authorized, using the reviewed head as the expected commit. Never force.
 4. Verify the merge on the fetched base, sync a clean local main by fast-forward
    only, and report the PR, revision, checks, elapsed time and blockers.
    Follow PR resource cleanup in AGENTS.md on every exit. Remove owned
-   PR-only scratch files, preserve reusable caches and verify cleanup.
+   PR-only scratch files and any worktree you created for this PR, with its
+   build output. Preserve shared caches and verify cleanup.

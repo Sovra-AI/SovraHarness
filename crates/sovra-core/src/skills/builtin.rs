@@ -6,6 +6,13 @@ use super::{Skill, SkillAction, SkillKind};
 use crate::group::GroupPage;
 use crate::records::{RecordKind, RecordPage};
 
+/// The one example of a task for a workflow: on the Workflows page, on the
+/// skill's card and in its help, and in the message box's hint. It names a task
+/// Sovra can build, try and run today. The workflow it describes is written out
+/// in `workflow_desk/example_tests.rs`, so an example nobody can build fails there.
+pub const WORKFLOW_EXAMPLE: &str =
+    "Every weekday at nine, count the files in my Invoices folder and tell me how many there are.";
+
 /// Plain-English presentation metadata for a [`Skill`] on the Skills page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCardCopy {
@@ -31,6 +38,7 @@ impl Skill {
             "project-git" => "Review and merge project branches",
             "coding-sessions" => "See all your coding sessions",
             "code-terminal" => "Type commands in your project yourself",
+            "see-it-running" => "See your app or website while it runs",
             "new-session" => "Start another coding session",
             "tell-sessions" => "Message several coding sessions",
             "code-fork" => "Try another idea in a copy",
@@ -56,9 +64,12 @@ impl Skill {
             "try-first" => "Choose which helper to try first",
             "what-to-teach" => "See what is ready to teach",
             "schedules" => "One-time and repeating tasks that run on their own",
+            "workflows" => "Automate a task",
             "agents" => "Use a cheap AI for easy questions and a strong one for hard ones",
             "development" => "Test Sovra while developing",
             "report-bug" => "Report a problem with Sovra",
+            "lock" => "Lock Sovra now",
+            "encryption" => "Encrypt Sovra's local data & account security",
             "settings" => "Appearance, server sign-in & settings",
             "team" => "Chat with one helper or a chosen group",
             "build-ui" => "Build a screen of your own",
@@ -83,7 +94,9 @@ impl Skill {
             "correct-note" => "Fix a note your group shared",
             "own-relay" => "Use your own relay for your group",
             "add-computer" => "Add another computer to my group",
-            "share-helper" => "Share a helper, skill or schedule with your group",
+            "share-helper" => "Share a helper with your group",
+            "share-skill" => "Share a skill with your group",
+            "share-schedule" => "Share a schedule with your group",
             "share-ai" => "Let a free computer in your group do the answering",
             "share-history" => "See everything this computer shared",
             "departments" => "Keep each department's knowledge to itself",
@@ -164,8 +177,9 @@ impl Skill {
             "code-review" => ("Look over the changes I made to my garden club website today and tell me if anything is broken.".into(), "/code-review".into()),
             "code-agent" => ("Let the careful reviewer my project describes do the work on my garden club website.".into(), "/code-agent".into()),
             "project-git" => ("Show me who is working on each branch and help me review a merge.".into(), "/project-git".into()),
-            "coding-sessions" => ("Show me all the helpers working on my garden club website side by side, so I can watch them and answer the one that is waiting for me.".into(), "/coding-sessions".into()),
+            "coding-sessions" => ("Show my coding sessions by provider so I can check the subagents working on the garden club site and answer requests.".into(), "/coding-sessions".into()),
             "code-terminal" => ("Open a command line in my garden club website's folder so I can start the website on my computer and watch what it prints.".into(), "/code-terminal".into()),
+            "see-it-running" => ("Show me my garden club website while it runs, next to our conversation, so I can see each change.".into(), "/see-it-running".into()),
             "new-session" => ("Have another helper make my garden club website easier to read on phones while the first one adds the photo page.".into(), "/new-session Make my garden club website easier to read on phones.".into()),
             "tell-sessions" => ("Tell all the helpers working on my garden club website that the opening times moved to their own page, so none of them changes the old one.".into(), "/tell-sessions The opening times moved to their own page. Please don't change the old one.".into()),
             "code-fork" => ("Copy this conversation so I can try a bolder design for my garden club website without losing the first one.".into(), "/code-fork".into()),
@@ -183,7 +197,7 @@ impl Skill {
                     .to_owned(),
                 "/files ".to_owned(),
             ),
-            "explore-knowledge" => ("Open the knowledge map and follow a connection, or find a measurement across your folders, statements and saved tables.".into(),"/explore-knowledge".into()),
+            "explore-knowledge" => ("Find a project meeting, board task or measurement and follow its connections to the original sources.".into(),"/explore-knowledge".into()),
             "index-folder" => (
                 "Pick a folder and watch Sovra read it: you'll see how far along it is, about how long is left, and what it finds — photos, letters, bills — sorted into everyday groups like Money, Health and Travel."
                     .to_owned(),
@@ -198,7 +212,7 @@ impl Skill {
             "project-meeting" => ("Create a meeting called Weekly and keep the first decision.".into(), "/project-meeting Weekly: The quote is approved.".into()),
             "project-help" => ("Show what I can do in this project.".into(), "/project-help".into()),
             "record" => ("Review microphone recording options for this project.".into(), "/record microphone".into()),
-            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
+            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
             "projects" => (
                 "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
@@ -234,6 +248,10 @@ impl Skill {
             "schedules" => (
                 "Opens Schedules so you can set a one-time or repeating task in plain words (in 1 minute, just once, or every morning at 6:15), including a WhatsApp or Telegram text that goes out at that time, different messages that take turns each run, a set number of messages spaced apart (ten notes, one every 10 minutes), a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.".to_owned(),
                 "/schedules ".to_owned(),
+            ),
+            "workflows" => (
+                WORKFLOW_EXAMPLE.to_owned(),
+                format!("/workflows {WORKFLOW_EXAMPLE}"),
             ),
             "agents" => (
                 "Open Models, turn on Choose an AI by how hard the question is under Your chat AI, pick a strong AI that thinks hard for complex questions, then try: Think hard: plan a week of dinners for a family of four on a budget.".to_owned(),
@@ -275,6 +293,14 @@ impl Skill {
                 "Sovra closed while I was writing. Help me tell the Sovra team what happened.".to_owned(),
                 "/report-bug".to_owned(),
             ),
+            "lock" => (
+                "Lock Sovra right away so no one at this computer can read my encrypted chats or files without unlocking.".to_owned(),
+                "/lock".to_owned(),
+            ),
+            "encryption" => (
+                "Turn on AES-256 local data encryption, save a recovery key, change my passphrase, or manage my local account.".to_owned(),
+                "/encryption".to_owned(),
+            ),
             "settings" => (
                 "Opens Settings for appearance, text size, personal instructions, and optional Alpha server sign-in for an enterprise stats plugin."
                     .to_owned(),
@@ -313,7 +339,7 @@ impl Skill {
                 "/record-language".to_owned(),
             ),
             "artifacts" => (
-                "Opens your saved documents, checklists, tables, code and website projects. Use folders, favorites, search and sorting to find your work.".to_owned(),
+                "Find project files, notes, meetings, recordings and saved replies. Open a saved reply and choose Add to project to reuse it.".to_owned(),
                 "/artifacts ".to_owned(),
             ),
             "install-plugin" => (
@@ -349,8 +375,16 @@ impl Skill {
                 "/share-history ".to_owned(),
             ),
             "share-helper" => (
-                "Opens your team. On a helper you made, press Share with my group; you can do the same for a skill or a schedule. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
+                "Opens your team. On a helper you made, press Share with my group. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
                 "/share-helper ".to_owned(),
+            ),
+            "share-skill" => (
+                "Opens Skills. On a skill you made, press Share with my group. Others read the instructions first and choose to add their own copy; tool permissions always stay local.".to_owned(),
+                "/share-skill ".to_owned(),
+            ),
+            "share-schedule" => (
+                "Opens Schedules. On a schedule you made, press Share with my group. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.".to_owned(),
+                "/share-schedule ".to_owned(),
             ),
             "add-computer" => (
                 "Opens Groups → Invite someone. On a computer already in the group, press More ways to invite…, then “Show six numbers for my other computer”. On the new one, choose Join a group, then type the six numbers, then check both screens show the same four pictures and press They match.".to_owned(),
@@ -629,14 +663,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "record",
             "Record a project meeting",
-            "Review recording options for your microphone, computer audio or screen. Availability depends on your computer. Get everyone’s permission before you confirm and start.",
+            "Review recording options for your microphone, computer audio or screen. Recordings appear in Artifacts and your project. Get everyone’s permission before you confirm and start.",
             SkillAction::ProjectRecord,
             &["project-record"],
         ),
         action(
             "projects",
             "Projects",
-            "Keep chats, files, notes and saved work together. Ask for answers with document references. Open Board to track tasks or type “Show board” and “Move card 1 to Done” in a project chat. Link a coding project with Add. Share lets you choose a group and review a copy. From regular chat, try @project Kitchen refit: What files are in this project?",
+            "Keep chats, notes and saved work together. Try “Bring up my board”, “Add an agent” or “Add this folder” followed by its full path. Use Add to link a coding project and Share to review a group copy. In regular chat try @project Kitchen refit: What files are in this project?",
             SkillAction::Projects,
             &["new-project", "my-projects"],
         ),
@@ -685,14 +719,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "project-git",
             "Review and merge project branches",
-            "See the branches, worktrees and helpers in your project. Check what will change, give a helper instructions, merge finished work or pull updates. You decide when to apply changes.",
+            "See which sessions use each branch or folder. Explore recent commits and changed files. Review a merge or pull updates, with a chance to check the destination before anything changes.",
             SkillAction::CodeGit,
             &["code-git"],
         ),
         action(
             "coding-sessions",
             "See all your coding sessions",
-            "Open your coding sessions, see which helpers are working together, read recent messages and reply where supported. Switch projects or review a request from the bell.",
+            "Choose a provider such as Codex, Claude Code or OpenRouter. Open a main session to see its subagents, read messages and reply where supported. Give any session your own name so you can find it again. Search across providers or follow a request from the bell.",
             SkillAction::CodeAgents,
             &[
                 "all-sessions",
@@ -705,9 +739,16 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "code-terminal",
             "Open a terminal in your project",
-            "Open Code's Terminal: your own command line, already in the project folder of the session you have open. Run the tests, start the website on your computer or look at a log without leaving Sovra. It shows colours, keeps earlier output to scroll back through, and a session can have up to four.",
+            "Open your computer’s terminal in a project folder or a session’s own copy. In a session it opens at the bottom, under the conversation. Check the shell and starting folder, run tests or start a website, and switch between terminals without stopping your work.",
             SkillAction::CodeTerminal,
             &["project-terminal", "code-shell"],
+        ),
+        action(
+            "see-it-running",
+            "See your project running",
+            "Opens a pane beside the conversation where your app or website shows while it runs. It says exactly what will be started, and nothing starts until you press Start. Try it as wide as a phone, open it in your browser, or stop it there.",
+            SkillAction::CodeLive,
+            &["live-output", "run-project", "preview-project"],
         ),
         action(
             "new-session",
@@ -766,7 +807,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "index-folder",
             "Index folders",
-            "Let Sovra read folders on your computer so you can ask about them. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
+            "Choose a folder to read. Inside a project, review the folder for that project. It shows what it's finding as it goes and sorts everything into plain groups like photos, bills and letters.",
             SkillAction::IndexFolder,
             &["index-file-system", "index-files"],
         ),
@@ -815,7 +856,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "explore-knowledge",
             "Explore your connected sources",
-            "Open one map of your local knowledge, follow connections back to their sources, or search for matching wording and measurements.",
+            "Explore your project meetings, tasks, saved details and connected files together. Follow links back to their sources or search for matching words and measurements.",
             SkillAction::ExploreKnowledge,
             &[],
         ),
@@ -860,6 +901,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             "Open one-time and repeating tasks that run on their own, including a WhatsApp or Telegram text, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time.",
             SkillAction::Schedules,
             &[],
+        ),
+        action(
+            "workflows",
+            "Automate a task",
+            "Describe a task you want done the same way every time, like counting the files in a folder every weekday at nine, or checking your Notion every Monday for tasks due this week. Sovra's helper builds it for you and tells you what it does. When an app like Notion has to be connected first, you see a short plan with a button for that. You can also build a workflow by hand, step by step, on the Workflows page. Press Run to start it, or turn on one that has a start time. Sovra asks you once about anything new it may do. After that it also stands on Skills, and runs when you send its name in chat.",
+            SkillAction::Workflows,
+            &["workflow", "automate"],
         ),
         action(
             "agents",
@@ -907,7 +955,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "remote-control",
             "Use Sovra from your phone",
-            "Name or rename this computer and pair your phone. Tap the name on your phone to add another computer or switch between them. Each stays paired until you choose Disconnect.",
+            "Name this computer and pair your phone to send messages in Chat or Code. Tap its name on the phone to add or switch computers. Each stays paired until you choose Disconnect.",
             SkillAction::RemoteControl,
             &[],
         ),
@@ -926,6 +974,20 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["advanced-sign-in"],
         ),
         action(
+            "lock",
+            "Lock Sovra",
+            "Lock Sovra and wipe the local encryption key from memory until you unlock it again.",
+            SkillAction::LockSovra,
+            &["lock-sovra"],
+        ),
+        action(
+            "encryption",
+            "Local data encryption & account security",
+            "Turn local AES-256 encryption on or off, manage your passphrase, recovery key, auto-lock timer, and local account.",
+            SkillAction::SecuritySettings,
+            &["security", "local-encryption"],
+        ),
+        action(
             "report-bug",
             "Report a problem with Sovra",
             "Open Bug reports to describe a problem or choose whether Sovra can share crash details automatically.",
@@ -942,14 +1004,14 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "team",
             "Chat with one helper or a chosen group",
-            "Opens a new chat with your helpers and leaves this conversation as it is. A question can ask one helper or several, and the same helper can answer two parts at once. Ask everyone when you want the whole group.",
+            "Choose helpers for the current project chat, or start a separate helper conversation in regular Chat. A question can ask one helper or several, and the same helper can answer two parts at once. Ask everyone when you want the whole group.",
             SkillAction::TeamChat,
             &["ask-team"],
         ),
         action(
             "artifacts",
             "Artifacts",
-            "Find saved documents, code and website projects using folders, favorites, search and sorting.",
+            "Search saved work, documents, meeting notes and recordings by project. In a project chat, try “Show artifacts” or “Show recordings”.",
             SkillAction::Artifacts,
             &["saved-work"],
         ),
@@ -1054,9 +1116,23 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "share-helper",
             "Share a helper",
-            "Share a helper, skill or schedule you made with your group. Each person reads it and chooses to use their own copy; tools are never shared, and schedules only run on the computer that adds them.",
-            SkillAction::Agents,
-            &["share-skill", "share-schedule"],
+            "Share a helper you made with your group. Each person reads it and chooses to use their own copy; tools are never shared.",
+            SkillAction::TeamChat,
+            &[],
+        ),
+        action(
+            "share-skill",
+            "Share a skill",
+            "Share a skill you made with your group. Each person reads its instructions and chooses whether to add their own copy; tools are never shared.",
+            SkillAction::Skills,
+            &[],
+        ),
+        action(
+            "share-schedule",
+            "Share a schedule",
+            "Share a schedule you made with your group. Each person reads it and chooses to add it to their own schedules; schedules only run on the computer that adds them.",
+            SkillAction::Schedules,
+            &[],
         ),
         action(
             "add-computer",
@@ -1515,6 +1591,7 @@ fn action(
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         "tell-sessions" => "What the sessions should know",
+        "workflows" => "What you want done, in your own words",
         "bring-in" | "update-copy" => {
             "The session's number, like 2 (blank for the one you have open)"
         }

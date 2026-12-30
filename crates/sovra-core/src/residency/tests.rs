@@ -6,6 +6,8 @@ use crate::group::DeviceId;
 use crate::remote_control::RemoteState;
 use crate::training::TrainingEvent;
 use crate::training::tune::{DownloadStatus, ModelDownload, ModelKey, TuneRunState};
+use crate::workflow_runs::{EverythingStopped, RunsStanding, SetTimeRow};
+use crate::workflows::{NextStart, RunId, Who, WorkflowId};
 
 fn session(id: &str) -> CodeSessionSummary {
     serde_json::from_value(serde_json::json!({
@@ -134,16 +136,11 @@ fn each_reason_alone_keeps_sovra_and_none_lets_it_quit() {
             "Training",
             false,
         ),
-        (
-            one(|r| r.phone_access = true),
-            "Phone access is on.",
-            "Phone access",
-            false,
-        ),
     ] {
         assert!(residency.stays(), "{residency:?}");
         assert_eq!(residency.sentence(), sentence);
         assert_eq!(residency.will_stop(), [stops]);
+        assert_eq!(residency.will_go_on(), [] as [String; 0]);
         assert_eq!(residency.interrupts_agents(), agents);
     }
     let several = Residency {
@@ -387,15 +384,166 @@ fn an_update_asks_about_work_but_not_about_phone_access_alone() {
         phone_access: true,
         ..Residency::default()
     };
-    assert_eq!(phone.update_stops(), [] as [String; 0]);
-    assert_eq!(phone.will_stop(), ["Phone access"]);
+    assert!(phone.stays());
+    assert_eq!(phone.sentence(), "Phone access is on.");
+    assert!(!phone.interrupts_agents());
+    assert_eq!(phone.will_stop(), [] as [String; 0]);
+    assert_eq!(phone.will_go_on(), ["Phone access"]);
     let both = Residency {
         working: 2,
         ..phone
     };
-    assert_eq!(both.update_stops(), ["2 sessions that are working"]);
+    assert_eq!(both.will_stop(), ["2 sessions that are working"]);
+    assert_eq!(both.will_go_on(), ["Phone access"]);
     assert_eq!(
         both.closed_notice(),
         "2 sessions are working and phone access is on. Open Sovra to see it or to stop it."
+    );
+}
+
+fn workflows(tracker: &mut Tracker, in_progress: usize, needs_you: usize) -> Option<Residency> {
+    tracker.observe(&Event::Workflow(WorkflowEvent::Standing(RunsStanding {
+        in_progress,
+        needs_you,
+        questions: needs_you,
+        everything_stopped: None,
+    })))
+}
+
+#[test]
+fn a_workflow_run_in_progress_or_waiting_for_an_answer_keeps_sovra() {
+    let mut tracker = Tracker::default();
+    assert_eq!(workflows(&mut tracker, 0, 0), None, "nothing runs");
+    assert!(!tracker.now().stays());
+
+    let running = workflows(&mut tracker, 1, 0).expect("a run started");
+    assert!(running.stays());
+    assert_eq!((running.workflows, running.workflow_questions), (1, 0));
+    assert_eq!(running.sentence(), "1 workflow is running.");
+    // Quitting does not end it, and neither does an update.
+    assert_eq!(running.will_stop(), [] as [String; 0]);
+    assert_eq!(running.will_go_on(), ["1 workflow that is running"]);
+    assert!(!running.interrupts_agents());
+
+    // The same run now waits for the person: counted once, as a question.
+    let asking = workflows(&mut tracker, 1, 1).expect("it asked");
+    assert_eq!((asking.workflows, asking.workflow_questions), (0, 1));
+    assert_eq!(asking.sentence(), "1 workflow needs you.");
+    assert_eq!(
+        asking.keep_question().0,
+        "Keep Sovra running?",
+        "no session is interrupted"
+    );
+
+    let many = workflows(&mut tracker, 5, 2).expect("more started");
+    assert_eq!(
+        many.sentence(),
+        "3 workflows are running and 2 workflows need you."
+    );
+    assert_eq!(
+        many.will_go_on(),
+        ["3 workflows that are running", "2 workflows that need you"]
+    );
+    assert_eq!(many.will_stop(), [] as [String; 0]);
+
+    assert_eq!(
+        workflows(&mut tracker, 5, 2),
+        None,
+        "the same counts are no news"
+    );
+    let done = workflows(&mut tracker, 0, 0).expect("everything ended");
+    assert!(!done.stays());
+}
+
+fn set_times(tracker: &mut Tracker, next: &[NextStart]) -> Option<Residency> {
+    let rows = next
+        .iter()
+        .enumerate()
+        .map(|(at, next)| {
+            let row = SetTimeRow {
+                next: *next,
+                not_started: None,
+            };
+            (WorkflowId::from(format!("w-{at}").as_str()), row)
+        })
+        .collect();
+    tracker.observe(&Event::Workflow(WorkflowEvent::SetTimes { rows }))
+}
+
+#[test]
+fn a_workflow_that_starts_at_a_set_time_keeps_sovra_until_its_last_time_is_over() {
+    let mut tracker = Tracker::default();
+    let next = NextStart::At(crate::Timestamp(1));
+    let one = set_times(&mut tracker, &[next]).expect("one was turned on");
+    assert!(one.stays());
+    assert_eq!(one.sentence(), "1 workflow starts at a set time.");
+    assert_eq!(one.will_stop(), [] as [String; 0]);
+    assert_eq!(
+        one.will_go_on(),
+        ["1 workflow starts at a set time. A start that is missed meanwhile is made up for once."]
+    );
+    assert!(!one.interrupts_agents(), "an update may restart Sovra");
+    assert_eq!(one.keep_question().0, "Keep Sovra running?");
+
+    // One that starts in a moment is still to come. Those that are over are not.
+    let due = NextStart::Due(crate::Timestamp(1));
+    let rows = [next, due, NextStart::Over, NextStart::Passed];
+    let two = set_times(&mut tracker, &rows).expect("three more");
+    assert_eq!(two.set_times, 2);
+    assert_eq!(two.sentence(), "2 workflows start at a set time.");
+    assert_eq!(
+        two.will_go_on(),
+        ["2 workflows start at a set time. A start that is missed meanwhile is made up for once."]
+    );
+
+    let over = set_times(&mut tracker, &[NextStart::Over, NextStart::Passed]);
+    assert!(!over.expect("the last time is over").stays());
+}
+
+#[test]
+fn while_everything_is_stopped_no_set_time_keeps_sovra() {
+    let mut tracker = Tracker::default();
+    set_times(&mut tracker, &[NextStart::At(crate::Timestamp(1))]).expect("one is on");
+    let mut standing = |stopped: Option<EverythingStopped>| {
+        tracker
+            .observe(&Event::Workflow(WorkflowEvent::Standing(RunsStanding {
+                everything_stopped: stopped,
+                ..RunsStanding::default()
+            })))
+            .expect("that changes what stays")
+    };
+    assert!(
+        !standing(Some(EverythingStopped {
+            stop: RunId::from("stop"),
+            by: Who::Me,
+            from: None,
+        }))
+        .stays()
+    );
+    assert_eq!(standing(None).set_times, 1, "workflows may run again");
+}
+
+#[test]
+fn other_workflow_events_are_not_counted() {
+    let mut tracker = Tracker::default();
+    assert_eq!(
+        tracker.observe(&Event::Workflow(WorkflowEvent::Resumed)),
+        None
+    );
+    assert_eq!(
+        tracker.observe(&Event::Workflow(WorkflowEvent::Questions {
+            questions: Vec::new(),
+            more: 0
+        })),
+        None
+    );
+}
+
+#[test]
+fn an_older_sovra_that_says_nothing_of_workflows_reads_as_none_running() {
+    let old: Residency = serde_json::from_str(r#"{"working":1}"#).unwrap();
+    assert_eq!(
+        (old.workflows, old.workflow_questions, old.set_times),
+        (0, 0, 0)
     );
 }

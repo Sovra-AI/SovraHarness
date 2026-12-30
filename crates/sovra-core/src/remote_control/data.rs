@@ -4,6 +4,8 @@
 //! on screen, the chat list vanishes when the sidebar folds, a page shows only while it
 //! is open. These replies do not depend on the window at all. Pure; the runtime fetches.
 
+pub mod library;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -21,12 +23,16 @@ use crate::{
 
 use super::WireError;
 pub use super::agents::agents;
+pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, groups_overview};
 
 /// Most items one reply carries. A phone pages for more.
 pub const MAX_PAGE: usize = 200;
 /// Items per reply when the phone names no limit.
 pub const DEFAULT_PAGE: usize = 50;
+/// Raw byte chunk size for `DataQuery::Media` (base64 JSON stays well under 8 MiB).
+pub const MEDIA_CHUNK_BYTES: usize = 512 * 1024;
 const MAX_CHAT_ID_BYTES: usize = 128;
+const MAX_MEDIA_ID_BYTES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -70,6 +76,50 @@ pub enum DataQuery {
         id: String,
         offset: usize,
     },
+    /// Stream bounded binary chunks for a recording, artifact, project source,
+    /// or chat attachment so the phone plays/views it locally without touching
+    /// the computer's speakers or browser.
+    Media {
+        source_kind: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope_id: Option<String>,
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version_ms: Option<i64>,
+        #[serde(default)]
+        offset: usize,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        thumbnail: bool,
+    },
+    ProjectChats {
+        project: String,
+    },
+    Library {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        #[serde(default)]
+        offset: usize,
+    },
+    LibraryItem {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<String>,
+        item_kind: String,
+        id: String,
+        updated_at_ms: i64,
+        #[serde(default)]
+        offset: usize,
+    },
+    LibraryLink {
+        project: String,
+        id: String,
+        revision: u64,
+        updated_at_ms: i64,
+        linked: bool,
+    },
     MeetingProjects {},
     Meetings {
         project: String,
@@ -101,6 +151,28 @@ pub enum DataQuery {
         connector: String,
         skill: String,
     },
+    /// Summary of every group this computer belongs to, reachability, and unread counts.
+    GroupsOverview {},
+    /// Unified feed, roster, circles, pending invites and AI toggles for one group.
+    GroupDetail {
+        group: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        filter: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<usize>,
+    },
+    /// Validated phone mutation against Sovra Groups.
+    GroupMutate {
+        action: PhoneGroupAction,
+    },
+    /// Download one decrypted chunk of a shared group file.
+    GroupFileChunk {
+        group: String,
+        op: String,
+        offset: u64,
+    },
     /// Every coding agent on this computer, what needs the person first.
     Agents {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,6 +189,46 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<usize>,
     },
+    /// Every workflow as a row, and how their runs stand overall. In each of these,
+    /// `view` names the answer the phone holds already.
+    Workflows {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One workflow as it is now.
+    Workflow {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One page of a workflow's runs and tries, the newest first.
+    WorkflowRuns {
+        id: String,
+        /// The `next` of the page before this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One run or try, step by step.
+    WorkflowRun {
+        run: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// Every open question of every workflow.
+    WorkflowQuestions {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
+    /// One open question, whole.
+    WorkflowQuestion {
+        question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<String>,
+    },
 }
 
 impl DataQuery {
@@ -125,8 +237,13 @@ impl DataQuery {
             Self::Chats { limit }
             | Self::Messages { limit, .. }
             | Self::Agents { limit }
-            | Self::Notifications { limit } => *limit,
+            | Self::Notifications { limit }
+            | Self::GroupDetail { limit, .. } => *limit,
             Self::Schedules {}
+            | Self::ProjectChats { .. }
+            | Self::Library { .. }
+            | Self::LibraryItem { .. }
+            | Self::LibraryLink { .. }
             | Self::MeetingProjects {}
             | Self::Meetings { .. }
             | Self::Meeting { .. }
@@ -135,13 +252,52 @@ impl DataQuery {
             | Self::Groups {}
             | Self::ConnectorStatus { .. }
             | Self::InstallConnector { .. }
+            | Self::GroupsOverview {}
+            | Self::GroupMutate { .. }
+            | Self::GroupFileChunk { .. }
             | Self::Outputs { .. }
             | Self::Output { .. }
             | Self::Attachment { .. }
+            | Self::Media { .. }
             | Self::Folders { .. }
-            | Self::Approval { .. } => None,
+            | Self::Approval { .. }
+            // A page of runs has a bound of its own, below.
+            | Self::Workflows { .. }
+            | Self::Workflow { .. }
+            | Self::WorkflowRuns { .. }
+            | Self::WorkflowRun { .. }
+            | Self::WorkflowQuestions { .. }
+            | Self::WorkflowQuestion { .. } => None,
         };
+        self.names_workflows_soundly()?;
+        library::validate(self)?;
+        if let Self::GroupDetail { group, filter, .. } = self
+            && (crate::group::GroupId::from_hex(group).is_err()
+                || super::groups::parse_filter(filter.as_deref()).is_none())
+        {
+            return Err(WireError);
+        }
+        if let Self::GroupMutate { action } = self {
+            action.validate()?;
+        }
+        if let Self::GroupFileChunk { group, op, offset } = self
+            && (crate::group::GroupId::from_hex(group).is_err()
+                || crate::group::OpHash::from_hex(op).is_err()
+                || *offset > crate::group::MAX_SHARED_FILE_BYTES)
+        {
+            return Err(WireError);
+        }
         if let Self::Meetings { project }
+        | Self::Library {
+            project: Some(project),
+            ..
+        }
+        | Self::LibraryItem {
+            project: Some(project),
+            ..
+        }
+        | Self::ProjectChats { project }
+        | Self::LibraryLink { project, .. }
         | Self::Meeting { project, .. }
         | Self::SaveMeeting { project, .. } = self
             && !crate::projects::valid_id(project)
@@ -169,10 +325,50 @@ impl DataQuery {
         {
             return Err(WireError);
         }
-        if let Self::Output { id, .. } | Self::Attachment { id, .. } = self
+        if let Self::Output { id, .. }
+        | Self::LibraryItem { id, .. }
+        | Self::LibraryLink { id, .. }
+        | Self::Attachment { id, .. } = self
             && (id.is_empty() || id.len() > MAX_CHAT_ID_BYTES || id.chars().any(char::is_control))
         {
             return Err(WireError);
+        }
+        if let Self::Media {
+            source_kind,
+            scope_id,
+            id,
+            ..
+        } = self
+        {
+            if !matches!(
+                source_kind.as_str(),
+                "recording" | "artifact" | "project_source" | "attachment"
+            ) {
+                return Err(WireError);
+            }
+            if id.is_empty() || id.len() > MAX_MEDIA_ID_BYTES || id.chars().any(char::is_control) {
+                return Err(WireError);
+            }
+            if let Some(scope) = scope_id
+                && (scope.is_empty()
+                    || scope.len() > MAX_CHAT_ID_BYTES
+                    || scope.chars().any(char::is_control))
+            {
+                return Err(WireError);
+            }
+            let needs_scope = matches!(
+                source_kind.as_str(),
+                "recording" | "project_source" | "attachment"
+            );
+            if needs_scope && scope_id.is_none() {
+                return Err(WireError);
+            }
+            if matches!(source_kind.as_str(), "recording" | "project_source")
+                && let Some(scope) = scope_id
+                && !crate::projects::valid_id(scope)
+            {
+                return Err(WireError);
+            }
         }
         if let Self::Messages { chat, .. }
         | Self::Outputs { chat }
@@ -210,6 +406,63 @@ impl DataQuery {
             return Err(WireError);
         }
         Ok(())
+    }
+
+    /// Whether what a workflow read names, and holds already, can be names at all.
+    fn names_workflows_soundly(&self) -> Result<(), WireError> {
+        let named = super::workflows::is_name;
+        let sound = match self {
+            Self::Workflows { view } | Self::WorkflowQuestions { view } => {
+                view.as_deref().is_none_or(named)
+            }
+            Self::Workflow { id: name, view }
+            | Self::WorkflowRun { run: name, view }
+            | Self::WorkflowQuestion {
+                question: name,
+                view,
+            } => named(name) && view.as_deref().is_none_or(named),
+            Self::WorkflowRuns {
+                id,
+                after,
+                limit,
+                view,
+            } => {
+                named(id)
+                    && view.as_deref().is_none_or(named)
+                    && after.as_deref().is_none_or(named)
+                    && limit.is_none_or(|limit| {
+                        (1..=crate::workflow_runs::MAX_RUNS_SHOWN).contains(&limit)
+                    })
+            }
+            Self::Chats { .. }
+            | Self::ProjectChats { .. }
+            | Self::Library { .. }
+            | Self::LibraryItem { .. }
+            | Self::LibraryLink { .. }
+            | Self::Media { .. }
+            | Self::Messages { .. }
+            | Self::Approval { .. }
+            | Self::Outputs { .. }
+            | Self::Output { .. }
+            | Self::Attachment { .. }
+            | Self::MeetingProjects {}
+            | Self::Meetings { .. }
+            | Self::Meeting { .. }
+            | Self::SaveMeeting { .. }
+            | Self::Schedules {}
+            | Self::Skills {}
+            | Self::Groups {}
+            | Self::GroupsOverview {}
+            | Self::GroupDetail { .. }
+            | Self::GroupMutate { .. }
+            | Self::GroupFileChunk { .. }
+            | Self::ConnectorStatus { .. }
+            | Self::InstallConnector { .. }
+            | Self::Agents { .. }
+            | Self::Folders { .. }
+            | Self::Notifications { .. } => true,
+        };
+        if sound { Ok(()) } else { Err(WireError) }
     }
 
     fn page(limit: Option<usize>) -> usize {
@@ -257,6 +510,97 @@ pub fn attachment_refs(files: &[crate::files::Attachment]) -> Vec<Value> {
     files
         .iter()
         .map(|f| json!({"id":f.id,"name":f.name,"mime":f.mime_type}))
+        .collect()
+}
+
+/// Project inline `MediaItem` and `ArtifactSaved` widgets into the phone wire shape.
+pub fn media_items_for_phone(message: &crate::agui::ChatMessage) -> Vec<Value> {
+    message
+        .widgets
+        .iter()
+        .filter_map(|widget| {
+            let item = match widget {
+                crate::agui::AgUiWidget::MediaItem(item) => std::borrow::Cow::Borrowed(item),
+                crate::agui::AgUiWidget::ArtifactSaved {
+                    artifact_id,
+                    title,
+                    artifact_kind,
+                } => {
+                    std::borrow::Cow::Owned(crate::chat_media::ChatMediaItem::from_artifact_saved(
+                        artifact_id.clone(),
+                        title.clone(),
+                        *artifact_kind,
+                    ))
+                }
+                _ => return None,
+            };
+            let source = match &item.source {
+                crate::chat_media::ChatMediaSource::Recording {
+                    project_id,
+                    name,
+                    recorded_at_ms,
+                } => json!({
+                    "type": "recording",
+                    "project_id": project_id,
+                    "name": name,
+                    "recorded_at_ms": recorded_at_ms,
+                }),
+                crate::chat_media::ChatMediaSource::Artifact {
+                    artifact_id,
+                    artifact_kind,
+                    updated_at_ms,
+                } => {
+                    let mut obj = json!({
+                        "type": "artifact",
+                        "artifact_id": artifact_id,
+                        "artifact_kind": artifact_kind,
+                    });
+                    if let Some(ms) = updated_at_ms {
+                        obj["updated_at_ms"] = json!(ms);
+                    }
+                    obj
+                }
+                crate::chat_media::ChatMediaSource::ProjectSource {
+                    project_id,
+                    source_id,
+                    updated_at_ms,
+                } => json!({
+                    "type": "project_source",
+                    "project_id": project_id,
+                    "source_id": source_id,
+                    "updated_at_ms": updated_at_ms,
+                }),
+                crate::chat_media::ChatMediaSource::Attachment {
+                    chat_id,
+                    attachment_id,
+                } => json!({
+                    "type": "attachment",
+                    "chat_id": chat_id,
+                    "attachment_id": attachment_id,
+                }),
+            };
+            let mut row = json!({
+                "id": item.id,
+                "title": item.title,
+                "file_name": item.file_name,
+                "mime": item.mime_type,
+                "media_kind": item.media_kind,
+                "source": source,
+            });
+            if let Some(size) = item.size_bytes {
+                row["size_bytes"] = json!(size);
+            }
+            if let Some(duration) = item.duration_ms {
+                row["duration_ms"] = json!(duration);
+            }
+            if let Some(lang) = &item.language {
+                row["language"] = json!(lang);
+            }
+            if let Some(preview) = &item.preview_text {
+                row["preview_text"] = json!(preview);
+            }
+            Some(row)
+        })
         .collect()
 }
 
@@ -318,6 +662,14 @@ pub fn messages(
             if !cards.is_empty() {
                 row["activity_cards"] = cards.into();
             }
+            let media = media_items_for_phone(message);
+            if !media.is_empty() {
+                row["media_items"] = media.into();
+            }
+            let places = activity.places(message);
+            if !places.is_empty() {
+                row["places"] = places.into();
+            }
             if let Some(speaker) = &message.speaker {
                 row["speaker"] = json!({"name": speaker.name, "role": speaker.role});
             }
@@ -335,21 +687,27 @@ pub fn messages(
     })
 }
 
-/// The message, with the screen form written out: a phone has no form to press.
-fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
+/// The message, with the screen form and the plan for a workflow written out: a
+/// phone has neither to press.
+pub(super) fn text_for_phone(message: &crate::agui::ChatMessage) -> std::borrow::Cow<'_, str> {
     let mut text = if message.role == MessageRole::Assistant {
         crate::hide_memory_citation_tokens(&message.text)
     } else {
         std::borrow::Cow::Borrowed(message.text.as_str())
     };
     for widget in &message.widgets {
-        if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
-            let text = text.to_mut();
-            if !text.is_empty() {
-                text.push_str("\n\n");
-            }
-            text.push_str(&form.in_words());
+        let words = if let crate::agui::AgUiWidget::ScreenQuestions(form) = widget {
+            form.in_words()
+        } else if let crate::agui::AgUiWidget::WorkflowPlan(card) = widget {
+            card.in_words()
+        } else {
+            continue;
+        };
+        let text = text.to_mut();
+        if !text.is_empty() {
+            text.push_str("\n\n");
         }
+        text.push_str(&words);
     }
     text
 }
@@ -368,7 +726,7 @@ pub fn notifications(
         .iter()
         .take(DataQuery::page(limit))
         .map(|item| {
-            json!({
+            let mut row = json!({
                 "key": item.key,
                 "kind": item.kind,
                 "priority": item.priority,
@@ -381,7 +739,11 @@ pub fn notifications(
                     "label": action.label(),
                     "detail": action,
                 })),
-            })
+            });
+            if let Some(question) = crate::notifications::workflow_question_of(&item.key) {
+                row["question"] = question.into();
+            }
+            row
         })
         .collect();
     json!({
@@ -689,6 +1051,26 @@ mod tests {
         let text = page["messages"][1]["text"].as_str().unwrap();
         assert!(text.starts_with("A few questions."));
         assert!(text.contains("- What first? Overdue / This week"));
+
+        // The plan for a workflow, with where to press Build it.
+        let plan = crate::workflow_builder::Plan::checked(
+            &["Look".into(), "Count".into(), "Tell you".into()],
+            &["Invoices are PDF files".into()],
+        )
+        .unwrap();
+        let last = asked.messages.last_mut().unwrap();
+        last.text = "The plan is on the card.".into();
+        last.widgets = vec![AgUiWidget::WorkflowPlan(
+            crate::workflow_builder::PlanCard::new(
+                crate::workflow_builder::PlanId::new("plan-1"),
+                plan,
+            ),
+        )];
+        let page = messages(&asked, None, None, &[]);
+        let text = page["messages"][1]["text"].as_str().unwrap();
+        assert!(text.starts_with("The plan is on the card.\n\nHere is the plan:\n1. Look\n"));
+        assert!(text.contains("- Invoices are PDF files"));
+        assert!(text.contains("Press Build it on this plan in Sovra on your computer."));
     }
 
     #[test]
@@ -1199,5 +1581,156 @@ mod tests {
         let value = skills(&[off, on]);
         assert_eq!(value["skills"].as_array().unwrap().len(), 1);
         assert_eq!(value["skills"][0]["name"], "on");
+    }
+
+    #[test]
+    fn media_query_validates_and_matches_wire_fixtures() {
+        let req_fixture: Value =
+            serde_json::from_str(include_str!("fixtures/media-request.json")).unwrap();
+        let query: DataQuery =
+            serde_json::from_value(req_fixture["operation"]["query"].clone()).unwrap();
+        query.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(&query).unwrap(),
+            req_fixture["operation"]["query"]
+        );
+
+        let resp_fixture: Value =
+            serde_json::from_str(include_str!("fixtures/media-response.json")).unwrap();
+        assert_eq!(resp_fixture["source_kind"], "recording");
+        assert_eq!(resp_fixture["media_kind"], "audio");
+        assert_eq!(resp_fixture["mime"], "audio/wav");
+
+        for bad in [
+            json!({"kind":"media","source_kind":"recording","id":"x","offset":0}),
+            json!({"kind":"media","source_kind":"project_source","scope_id":"../bad","id":"s","offset":0}),
+            json!({"kind":"media","source_kind":"attachment","id":"a","offset":0}),
+            json!({"kind":"media","source_kind":"disk","id":"/etc/passwd","offset":0}),
+            json!({"kind":"media","source_kind":"artifact","id":"","offset":0}),
+        ] {
+            assert!(
+                serde_json::from_value::<DataQuery>(bad)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn messages_include_media_items_for_inline_and_saved_artifacts() {
+        let mut message = ChatMessage {
+            id: "msg-1".into(),
+            role: MessageRole::Assistant,
+            author: "Sovra".into(),
+            timestamp: "18:00".into(),
+            text: "Here is your recording and quarterly report.".into(),
+            source: None,
+            occurred_at: Some(Timestamp(1_798_220_000_000)),
+            widgets: vec![
+                crate::agui::AgUiWidget::MediaItem(crate::chat_media::ChatMediaItem {
+                    id: "rec-1".into(),
+                    title: "Computer audio · 2026-12-25 · 17:59:58".into(),
+                    file_name: "2026-12-25T17-59-58.000 UTC - Computer audio.wav".into(),
+                    mime_type: "audio/wav".into(),
+                    media_kind: crate::chat_media::ChatMediaKind::Audio,
+                    size_bytes: Some(125_952),
+                    duration_ms: Some(42_000),
+                    language: None,
+                    preview_text: None,
+                    source: crate::chat_media::ChatMediaSource::Recording {
+                        project_id: "kitchen".into(),
+                        name: "2026-12-25T17-59-58.000 UTC - Computer audio.wav".into(),
+                        recorded_at_ms: 1_798_219_998_000,
+                    },
+                }),
+                crate::agui::AgUiWidget::ArtifactSaved {
+                    artifact_id: "art-1".into(),
+                    title: "Quarterly Report".into(),
+                    artifact_kind: crate::artifacts::ArtifactKind::Document,
+                },
+            ],
+            attachments: vec![],
+            model: None,
+            thinking: String::new(),
+            thinking_ms: None,
+            speaker: None,
+        };
+        let thread = ChatThread {
+            id: "chat-42".into(),
+            title: "Kitchen planning".into(),
+            kind: ConversationKind::Chat,
+            schedule_id: None,
+            pinned: false,
+            created_at: Timestamp(1),
+            updated_at: Timestamp(1_798_220_000_000),
+            last_message_preview: String::new(),
+            messages: vec![message.clone()],
+            deleted_at: None,
+            room: crate::teams::TeamRoom::default(),
+        };
+        let rendered = messages(&thread, None, None, &[]);
+        let items = rendered["messages"][0]["media_items"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["media_kind"], "audio");
+        assert_eq!(items[0]["source"]["type"], "recording");
+        assert_eq!(items[1]["media_kind"], "document");
+        assert_eq!(items[1]["source"]["type"], "artifact");
+
+        // Messages without media omit the field to stay backwards-compatible.
+        message.widgets.clear();
+        let plain = ChatThread {
+            messages: vec![message],
+            ..thread
+        };
+        assert!(
+            messages(&plain, None, None, &[])["messages"][0]
+                .get("media_items")
+                .is_none()
+        );
+
+        // Fixtures parse cleanly.
+        assert!(
+            serde_json::from_str::<Value>(include_str!("fixtures/chat-media-inspect.json"))
+                .unwrap()
+                .is_object()
+        );
+        assert!(
+            serde_json::from_str::<Value>(include_str!("fixtures/messages-media-response.json"))
+                .unwrap()
+                .is_object()
+        );
+    }
+
+    #[test]
+    fn messages_include_places_when_present() {
+        use crate::agui::{AgUiWidget, ChatMessage, MapPlace, UiComponent};
+        let mut thread = ChatThread::new("places-chat", Timestamp(1));
+        thread.messages.push(ChatMessage::assistant(
+            "places-msg-1",
+            "Here are nearby branches.",
+            "Just now",
+            vec![AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![UiComponent::Places {
+                    places: vec![MapPlace {
+                        name: "Jumeirah Park".into(),
+                        area: "Dubai".into(),
+                        description: "Open 24/7.".into(),
+                        latitude_micro: crate::latitude_micro(25.0422),
+                        longitude_micro: crate::longitude_micro(55.1494),
+                    }],
+                }],
+            }],
+        ));
+        let payload = messages(&thread, None, None, &[]);
+        let places = payload["messages"][0]["places"]
+            .as_array()
+            .expect("places array");
+        assert_eq!(places.len(), 1);
+        assert_eq!(places[0]["name"], "Jumeirah Park");
+        assert_eq!(places[0]["latitude"], json!(25.0422));
+        assert_eq!(places[0]["longitude"], json!(55.1494));
     }
 }

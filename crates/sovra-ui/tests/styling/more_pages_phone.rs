@@ -1,13 +1,15 @@
 //! Every non-Chat sidebar tab observed and navigated through a paired phone's request path.
 //!
-//! Covers all 13 options reachable from the mobile **More** menu (`Projects`, `Code`,
-//! `Skills`, `Plugins`, `Team`, `Artifacts`, `Schedules`, `Groups`, `Models`, `Training`,
-//! `Knowledge`, `Connections`, `Settings`), verifying:
+//! Covers all 14 options reachable from the mobile **More** menu (`Projects`, `Code`,
+//! `Skills`, `Plugins`, `Team`, `Artifacts`, `Schedules`, `Workflows`, `Groups`, `Models`,
+//! `Training`, `Knowledge`, `Connections`, `Settings`), verifying:
 //! - Canonical `active_tab`, `active_tab_title`, and complete `nav_tabs` metadata.
 //! - Every page's primary scroller exposes `Role::ScrollView` with an accessible label.
 //! - `Sidebar navigation` exposes `Role::ScrollView` on both docked and short/collapsed windows.
 //! - `Models` holds **Your chat AI** and **Browse all models**; the sidebar, and so
 //!   the **More** menu, has no separate page for the chat AI.
+//! - `Workflows` asks what Sovra should do, has examples to begin with, and offers to
+//!   build one step by step.
 //! - Interactive controls (including `Team` member cards, `Schedules` rows, `Skills` cards,
 //!   and `Artifacts` tabs) stay visible, distinct, and tappable on phones.
 //! - Remote-only OS file pickers (`Training -> Use a text file`, `Knowledge -> Add folders`,
@@ -32,7 +34,7 @@ use sovra_core::{
 };
 use sovra_ui::design;
 
-const EXPECTED_TABS: [&str; 14] = [
+const EXPECTED_TABS: [&str; 15] = [
     "Chat",
     "Projects",
     "Code",
@@ -41,6 +43,7 @@ const EXPECTED_TABS: [&str; 14] = [
     "Team",
     "Artifacts",
     "Schedules",
+    "Workflows",
     "Groups",
     "Models",
     "Training",
@@ -158,6 +161,7 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                 logical_cores: 8,
                 memory_total_bytes: 16 * 1024 * 1024 * 1024,
                 memory_available_bytes: 8 * 1024 * 1024 * 1024,
+                gpu_memory_bytes: 0,
                 engine: TrainingEngineKind::Cpu,
                 engine_name: "Built-in processor engine".into(),
                 gpus: Vec::new(),
@@ -184,13 +188,14 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         names(&initial)
     );
 
-    let pages: [(&str, &str, Option<&str>); 12] = [
+    let pages: [(&str, &str, Option<&str>); 13] = [
         ("Projects", "Projects", Some("more-projects")),
         ("Skills", "Skills", Some("more-skills")),
         ("Plugins", "Plugins", Some("more-plugins")),
         ("Team", "Team", Some("more-team")),
         ("Artifacts", "Artifacts", Some("more-artifacts")),
         ("Schedules", "Schedules", Some("more-schedules")),
+        ("Workflows", "Workflows", Some("more-workflows")),
         ("Groups", "Groups", Some("more-groups")),
         ("Models", "Models", Some("more-models")),
         ("Training", "Training", Some("more-training")),
@@ -236,6 +241,35 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
                     names(&view)
                 );
             }
+        }
+        if tab == "Workflows" {
+            // What a phone reads and can press on the first-use page. It names
+            // no workflow, because there is none.
+            let invoices = "File my invoices: Every evening at 18:00, look for a new invoice in \
+                            my Downloads folder and ask me before you move it into my Invoices \
+                            folder.";
+            for (role, label) in [
+                ("Heading", "What should Sovra do for you?"),
+                (
+                    "Note",
+                    "Say it like you would to a friend. Sovra builds it, you press Run.",
+                ),
+                ("Button", invoices),
+                ("Button", "Build it"),
+                ("Button", "Build one yourself, step by step"),
+            ] {
+                assert!(
+                    anywhere(&view, role, label).is_some(),
+                    "Workflows has no {role} {label:?}: {}",
+                    names(&view)
+                );
+            }
+            // An example puts its words into the field, to be changed or sent. What is
+            // typed is never reported.
+            let filled = desk.press(cx, "Button", invoices);
+            assert_eq!(filled["active_tab"], "Workflows");
+            let back = open_tab(&mut desk, cx, tab);
+            assert_navigation(&back, tab);
         }
         if tab == "Team" {
             assert!(
@@ -285,8 +319,8 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
         }
         if tab == "Artifacts" {
             assert!(
-                found(&view, "Button", "Saved work").is_some_and(|el| el["checked"] == true),
-                "Saved work tab should expose checked state"
+                found(&view, "Button", "Library").is_some_and(|el| el["checked"] == true),
+                "Library tab should expose checked state"
             );
             let records = desk.press(cx, "Button", "Records");
             assert!(
@@ -309,7 +343,11 @@ fn every_more_page_exposes_metadata_and_scrollable_content(cx: &mut TestAppConte
 fn desktop_only_actions_tell_the_phone_where_to_finish(cx: &mut TestAppContext) {
     let mut desk = Desk::open(cx, 1280., 2600.);
     for (tab, button, message) in [
-        ("Chat", "Sign out", "Sign out directly on your computer."),
+        (
+            "Settings",
+            "Sign out",
+            "Sign out directly on your computer.",
+        ),
         (
             "Settings",
             "Copy connection command",

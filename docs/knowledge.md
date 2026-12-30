@@ -1,27 +1,38 @@
 # Reviewing what Sovra knows
 
 Open **Knowledge** and use **Search your knowledge** to find information across
-files, saved personal details, and saved work. Folder search combines matching
-words with meaning search. By default that uses the helper built into Sovra, on
-this computer, so no service setup is needed. Word matches still work while
-meaning search is preparing, and if you turn it off on a folder under **Files**.
-**Add folders** is beside search, with a short folder-status summary.
-Results show the source and a short excerpt. **Show connections and analysis**
-opens the optional evidence map and measurements. Below search, **Files** shows
-folder activity, **Relationships & categories** shows how things in your files
-connect and what kind each file is, **About you** opens saved personal details, and **People** lists
-contacts. **Guide** explains how Sovra remembers. Expand the sections you need
-together. **Overview** folds them and returns to search. You can reopen the
-last search results there.
+files, projects, saved personal details and saved work. Folder search combines matching
+words with meaning search. Meaning search returns the best matching passage per
+document so one long file does not crowd out other matches. By default that uses
+the helper built into Sovra, on this computer, so no service setup is needed. Word
+matches still work while meaning search is preparing, and if you turn it off on a
+folder under **Files**. **Add folders** is beside search, with a short
+folder-status summary. Results show the source and a short excerpt. **Show
+connections and analysis** opens the optional evidence map and measurements. Below
+search, **Files** shows folder activity. Secondary tools sit behind **More in
+Knowledge** (closed by default): **What has happened**, **Relationships &
+categories** (how things in your files connect and what kind each file is, plus
+the optional knowledge map), **About you** (saved personal details), **People**
+(contacts), and **Guide** (how Sovra remembers). Expand the sections you need
+together. **Overview** folds **More in Knowledge** and every open section back up
+and returns to search. You can reopen the last search results there.
 
-This page shows everything you have, including what was said in your
-[projects](projects.md). Chats see less: a project's files and what was said in it are
-used only in that project's chats.
+To find a decision in a [project](projects.md), try a phrase from the meeting
+notes or a task on the board. Search includes up to six matching project
+descriptions, meetings and active cards. **Read source wording** shows the
+record, and **Open project** takes you back to that project. Files and notes
+are searchable after scanning. A folder connected separately in **Knowledge**
+stays available under that separate permission.
+
+This is your own view. Looking across projects here keeps their chat permissions
+in place. Opening the map or reading a project result does not copy the project
+into personal memory, training data or a group. If sources change, search again
+to see the latest wording.
 
 ## What has happened
 
-**What has happened** is on this page, under search and apart from **Files**
-and **About you**. It looks at steps you and your plugins have already taken
+**What has happened** is under **More in Knowledge** on this page, apart from
+**Files** and **About you**. It looks at steps you and your plugins have already taken
 during this run of Sovra. The note on the section reads: **These are
 suggestions, not saved facts and not new skills. Nothing is taught to a model,
 and nothing leaves this computer.** Quitting Sovra clears this history. The next
@@ -128,8 +139,14 @@ leaves matching words only, and it stays off until you choose again.
 ## Open the knowledge map
 
 Choose **Knowledge → Relationships & categories → Open knowledge map**. The map opens without a search. Each connected folder shows how many files the last scan found, with counts for its file kinds and life areas. Finding totals sit on their own points. Beside **Knowledge map**, a line reads how many **points drawn** and **connections drawn** are in the current view. In a narrow window that line is inside **Filters**. The graph fills the workspace. Open **Search and filters** (**Filters** in a
-narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People** and **Group knowledge** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
+narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People**, **Group knowledge** and **Projects** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
 the regular workspace. In a narrow window the visible label is **Back**; its name is still **Back to Knowledge**.
+
+**Projects** starts on. Select a project to see its chats, enabled notes and
+files, linked folders, linked artifacts, meetings and active tasks. Follow the links from a meeting
+to the cards it created or from a conversation to its saved work and personal
+details. **Open project** returns to the workspace. When you put a project away,
+its points disappear from this collection. Restore it to bring them back.
 
 Select a point and choose **Draw connected records** to add its next page to the
 same drawing. **Draw more across collections** adds a page from each enabled collection
@@ -138,7 +155,7 @@ and folder. **Stop adding pages** halts that while it is still running.
 **Find on map** steps through drawn points matching your words. Pressing Enter in that box adds matching sources instead, the same as **Add search results**. Select a saved relationship to follow its subject, object and
 cited passage. A **mentions topic** link means two records use the same label.
 **Add search results** can bring matching excerpts and equivalent readings from
-files, saved details and artifacts onto the map. Each source keeps its own identity.
+files, projects, saved details and artifacts onto the map. Each source keeps its own identity.
 
 Scroll up over the graph to zoom in at the pointer, or scroll down to zoom out.
 **Ctrl+wheel** changes the size of the whole interface. In the memory graph,
@@ -227,7 +244,7 @@ Previously indexed folders catch up from their saved passages.
 | Files sorted, connections, kinds of things, other findings | Those counts from the latest local read, then **Your files are**, **Parts of life they cover**, and **Things they mention**. |
 | Suggestions waiting for you | Relationships a helper proposed. Read the file's wording, then **Save these** or **Don't save**. Only shown when there are some. |
 | Relationships | Each saved relationship as a short sentence, such as *Basil grown by Anna*, with the kinds of things it joins and how Sovra knows it. Search by a word, or choose **All** or a relationship type found in your files. Open one to see its facts, **Everything about** either side, and **Where it came from**, where **Read** opens the saved passage. Tick **Show changed files** or **Show replaced ones** to see older relationships. |
-| More that Sovra noticed | Measurements, dates and times, tables, word forms and other findings, one kind at a time. **Source** shows the passage beside a finding (**Hide source** closes it) and **Show more** pages through the rest. |
+| More that Sovra noticed | Measurements, dates and times, tables, shapes in pictures and other findings, one kind at a time. A search matches other forms of a word by itself, so word forms are not listed. **Source** shows the passage beside a finding (**Hide source** closes it) and **Show more** pages through the rest. |
 | What Sovra can recognise | Folded by default: every relationship type (choose one to filter), kinds of things, kinds of files and parts of life. A type a file defined for itself shows the kinds it joins, such as *grown by (Product → Grower)*. |
 
 Under **About you**, **Your knowledge map** shows the saved details on this page and how they connect. Choose a detail, then **Explore this detail**, to read its story. The coloured filters are **Same subject**, **Same message**, **Earlier version**, and **From a chat**. **Focus on these

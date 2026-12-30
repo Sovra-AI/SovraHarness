@@ -7,8 +7,8 @@ Two features that work together:
 
 - **Teams:** a group of AI helpers, each with a different speciality, who answer
   together in chat.
-- **Artifacts:** a library of everything the user kept from chats — documents,
-  checklists, tables, code, diagrams, web pages, pictures, data and notes.
+- **Artifacts** brings work saved from chats together with project files,
+  folders, notes, meetings and local recordings.
 
 Both run inside the single desktop binary, on whichever AI the user picked in Models,
 and are designed for someone with no technical experience.
@@ -70,19 +70,68 @@ See the website section below for browser previews and build requirements.
 criteria, cited wording, a second person's acceptance and retained versions.
 Chat replies also offer **Record a decision**. See [Decision records](decisions.md).
 
+## Organize project work
+
+Open **Artifacts → Library** in the main navigation. Use **All projects** to pick one,
+or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
+to narrow the list. Categories appear when they contain items. Search by name,
+text or project. To look inside the files of a folder, use **Ask files** in its project.
+Use **Sort & filter** for more choices. Favorites, folders and document types
+apply to saved work. Play audio inline right on the computer (streaming WAV
+playback), press **Expand** to open a full-screen viewer (**Escape** or
+**Close** returns), or choose **Show in chat** on a recording, saved artifact,
+or project document to display it as a type-aware card in chat. On a paired
+phone, playing a recording or viewing a file fetches encrypted chunks over the
+paired connection and plays or displays it locally on the phone. With tools
+enabled, agents can use `list_viewable_items` (recording metadata only, never
+raw audio bytes) and `show_in_chat` to present authorized items inline in chat
+on both desktop and paired phones.
+
+A reply saved in a project chat appears in that project automatically.
+To use a saved document in another project, open it here, choose **Add to project**
+or **Manage projects**, then **Add** by the project name. Review and confirm.
+Its chats can now use this document, including future edits. There is one
+original and one version history. The original chat stays where it was.
+Linking does not send a copy to a group.
+
+To disconnect it, choose **Manage projects → Remove link** and confirm.
+The original and previous chat replies stay in place. Work saved in a
+project chat stays associated with that chat. For attached files, notes
+and folders, manage access from the project itself. Turning off a source
+removes it from this list. A folder appears once, with its contents available
+through the project.
+
 ## Places, pictures and charts in replies
 
-A reply can show named places on a map, a picture, or a bar or line chart.
-Ask in ordinary words, such as “Show these places on a map” or “Compare these
-three monthly totals.” A place without known coordinates stays in the list;
-choosing a place sends its name as your next message. A chart displays the
-numbers supplied to it, so check their source before relying on the comparison.
+A reply can show named places on an interactive OpenStreetMap map, a picture, or
+a bar or line chart. Ask in ordinary words, such as “Show these places on a map”
+or “Compare these three monthly totals.”
 
-Pictures use inline image data or an existing local file. This display tool
-does not fetch web image addresses or generate new images. If a picture cannot
-be shown, its accessible name remains visible. These native reply components
-are separate from executable [plugin workspaces](plugin-workspaces.md) and
-saved HTML previews. Ordinary explanations can remain plain text.
+Located places appear as numbered pins inside a Web Mercator map. Drag to pan
+around, scroll or pinch (or double-click) to zoom anchored to the pointer, or
+use the `+` / `−` buttons. A **Fit** reset button appears whenever the map is
+zoomed or panned and snaps back to framing all located places. Maps also include
+**Open in Maps** links, automatic dark-mode styling, and visible
+`© OpenStreetMap contributors` attribution. Clicking a pin selects it and opens
+its detail bar. A place without valid coordinates stays in the list with its
+name, area, and description (and when no place has coordinates, no empty map box
+is drawn). Choosing a place name sends only that visible name as your next
+message. Map tiles are cached locally for 7 days inside Sovra’s data directory.
+Paired Android and iOS apps show the same places with native interactive maps
+(drag to pan and pinch to zoom); see
+[Remote control](remote-control.md#activity-in-phone-chat).
+
+A chart displays the numbers supplied to it, so check their source before
+relying on the comparison.
+
+Pictures use inline image data; `render_image` rejects arbitrary local
+filesystem paths. This display tool does not fetch web image addresses or
+generate new images. If a picture cannot be shown, its accessible name remains
+visible. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser. These native reply components are separate from executable
+[plugin workspaces](plugin-workspaces.md). Ordinary explanations can remain
+plain text.
 
 The tool definitions are in [native_components.rs](../crates/sovra-adk/src/native_components.rs)
 and rendering is in [native_surface.rs](../crates/sovra-ui/src/native_surface.rs).
@@ -151,11 +200,13 @@ The compiler lists every `match` that needs the new variant.
 - **One obvious action per place.**
   - The Team page leads with the helpers. **Ask my team** and **Start a group chat** stay on the page. Chat, on/off, edit, remove, and group pick are on the opened helper.
   - Each reply has **Save**.
-  - Each artifact has **Copy**, **Save to my computer** and, for web pages, diagrams
+  - Each saved chat artifact has **Copy**, **Save to my computer** and, for web pages, diagrams
     and pictures, **Open in browser**.
 - **Never lose work.**
   - Editing an artifact keeps the old content as a version.
   - Deleting is soft in the store and needs a second click ("Click again to delete").
+    For a workflow, which cannot come back, **Yes, delete it** is a button of its
+    own beside **Keep it**.
   - Built-in helpers are switched off rather than deleted, and **Restore original**
     brings back their settings, including how they sound and where they step back.
   - A saved team gains any missing shipped helper. It does not overwrite an edit
@@ -210,8 +261,10 @@ Visible fenced code streams as `ACTIVITY_SNAPSHOT` with activity type `sovra.cod
 The native source panel displays up to 32,768 characters, and never executes the
 source. Saved content is not truncated to that preview limit. It can offer
 **Continue in Code**, **Open saved work**, **Open in browser** and **Run
-website**. Wide windows dock the panel; narrow windows show it over chat with
-**Back to chat**.
+website**. Wide windows dock the panel; narrow windows show it over chat.
+**Back to chat** puts it away in either, and **Show code** on the reply opens
+it again. A screen open beside the same chat takes the place first; the panel
+returns when the screen is closed.
 
 After saving, ask to run the website, use **Run website** in the panel or Artifacts,
 or try the **Run your website on this computer** skill. `deploy_artifact` uses a

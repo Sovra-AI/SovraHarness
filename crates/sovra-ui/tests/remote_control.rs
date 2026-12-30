@@ -35,6 +35,33 @@ pub(super) fn request(
     revision: Option<&str>,
     request: UiRequest,
 ) -> Result<serde_json::Value, RemoteFailure> {
+    observe_request(cx, events, commands, revision, request, |_| {})
+}
+
+/// [`request`], and everything else the window asked of Sovra before it answered.
+fn request_and_the_rest(
+    cx: &mut TestAppContext,
+    events: &async_channel::Sender<Event>,
+    commands: &async_channel::Receiver<Command>,
+    revision: Option<&str>,
+    request: UiRequest,
+) -> (Result<serde_json::Value, RemoteFailure>, Vec<Command>) {
+    let mut rest = Vec::new();
+    let answer = observe_request(cx, events, commands, revision, request, |command| {
+        rest.push(command);
+    });
+    (answer, rest)
+}
+
+/// [`request`], with a look at each other thing the window asks of Sovra as it does.
+fn observe_request(
+    cx: &mut TestAppContext,
+    events: &async_channel::Sender<Event>,
+    commands: &async_channel::Receiver<Command>,
+    revision: Option<&str>,
+    request: UiRequest,
+    mut observe: impl FnMut(Command),
+) -> Result<serde_json::Value, RemoteFailure> {
     deliver(
         cx,
         events,
@@ -49,12 +76,30 @@ pub(super) fn request(
         },
     );
     loop {
-        if let Command::RemoteControl(RemoteCommand::UiReply { result, .. }) =
-            commands.try_recv().expect("reply")
-        {
-            return result;
+        match commands.try_recv().expect("reply") {
+            Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => return result,
+            command => observe(command),
         }
     }
+}
+
+/// What a phone reads of the chat that was saved last: its messages, with every plan as
+/// a card that waits for an answer.
+fn read_by_a_phone(saved: &[Command]) -> serde_json::Value {
+    use sovra_core::remote_control::{data, workflow_pages::add_plans};
+    use sovra_core::workflow_builder::PlanStanding;
+
+    let thread = saved
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            Command::SaveChatThread { thread } => Some(thread),
+            _ => None,
+        })
+        .expect("the chat is saved, and a phone reads what is saved");
+    let mut page = data::messages(thread, None, None, &[]);
+    add_plans(&mut page, thread, |_| Some(PlanStanding::Waiting));
+    page
 }
 
 fn active() -> RemoteState {
@@ -244,6 +289,22 @@ fn phone_photo_targets_the_open_chat_and_appears_in_the_draft(cx: &mut TestAppCo
     );
     let chat = view["chat_session"].as_str().unwrap();
     request(cx, &events, &commands, revision, photo(chat)).unwrap();
+    let draft = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(draft["attachment_notice"], "Getting attachments ready…");
+    // A text-only send must not submit a file the phone didn't request.
+    let error = request(
+        cx,
+        &events,
+        &commands,
+        draft["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(chat.into()),
+            text: "Only these words".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
     let draft = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
     assert_eq!(draft["attachment_notice"], "Getting attachments ready…");
     assert!(
@@ -865,4 +926,902 @@ fn phone_bare_skill_commands_open_desktop_pages_while_local_bare_commands_show_h
         assert!(window.find("chat-skill-help").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn phone_project_chats_keep_their_drafts_and_send_to_the_observed_project(cx: &mut TestAppContext) {
+    use sovra_core::projects::{ProjectBook, ProjectCommand, ProjectEvent};
+    use sovra_core::{NavTab, Timestamp};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let mut book = ProjectBook::default();
+    book.create("kitchen", "Kitchen refit", Timestamp(1))
+        .unwrap();
+    book.create("garden", "Garden", Timestamp(1)).unwrap();
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(book.all().to_vec())))
+        .unwrap();
+    pair(cx, &events);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("Desktop draft", window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let inspect = |cx: &mut TestAppContext| {
+        request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap()
+    };
+    let open = |project: &str, chat: Option<&str>| UiRequest::OpenProjectChat {
+        project: project.into(),
+        chat: chat.map(str::to_owned),
+    };
+    let send = |chat: Option<&str>| UiRequest::SendChat {
+        chat: chat.map(str::to_owned),
+        text: "How much paint do we need?".into(),
+        expect_attachments: false,
+    };
+    let first = inspect(cx);
+    let original = first["chat_session"].as_str().unwrap();
+    assert!(first.get("chat_project").is_none());
+    assert_eq!(
+        request(cx, &events, &commands, Some("old"), open("kitchen", None))
+            .unwrap_err()
+            .code,
+        ErrorCode::StaleObservation
+    );
+    for bad in [open("missing", None), open("kitchen", Some(original))] {
+        assert_eq!(
+            request(cx, &events, &commands, first["revision"].as_str(), bad)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidRequest
+        );
+    }
+    let mut linked = None;
+    let opened = observe_request(
+        cx,
+        &events,
+        &commands,
+        first["revision"].as_str(),
+        open("kitchen", None),
+        |cmd| {
+            if let Command::Projects(ProjectCommand::AddChat { id, session_id }) = cmd {
+                assert_eq!(id, "kitchen");
+                linked = Some(session_id);
+            }
+        },
+    )
+    .unwrap();
+    let chat = opened["chat_session"].as_str().unwrap();
+    assert_ne!(chat, original);
+    assert_eq!(linked.as_deref(), Some(chat));
+    assert_eq!(opened["project"], "kitchen");
+    let view = inspect(cx);
+    assert_eq!(view["chat_session"], chat);
+    assert_eq!(view["chat_project"], "kitchen");
+    assert_eq!(view["chat_project_name"], "Kitchen refit");
+    assert_eq!(view["active_tab"], NavTab::Projects.label());
+    assert_eq!(view["photo_input"], true);
+    for bad in [open("garden", Some(chat)), send(Some(original)), send(None)] {
+        assert_eq!(
+            request(cx, &events, &commands, view["revision"].as_str(), bad)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidRequest
+        );
+    }
+    let mut sent = false;
+    let reply = observe_request(
+        cx,
+        &events,
+        &commands,
+        view["revision"].as_str(),
+        send(Some(chat)),
+        |cmd| {
+            if let Command::RunPrompt {
+                session_id,
+                prompt,
+                context,
+            } = cmd
+            {
+                assert_eq!(session_id, chat);
+                assert_eq!(prompt, "How much paint do we need?");
+                assert_eq!(context.unwrap().expected_project(), Some("kitchen"));
+                sent = true;
+            }
+        },
+    )
+    .unwrap();
+    assert!(sent);
+    assert_eq!(reply["chat_session"], chat);
+    let generating = inspect(cx);
+    assert_eq!(generating["chat_project"], "kitchen");
+    assert_eq!(generating["chat_project_name"], "Kitchen refit");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("composer-stop-btn").visible());
+        crate::nav::click_in_sidebar(window, "nav-chat", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("Desktop draft")
+        );
+    })
+    .unwrap();
+    let regular = inspect(cx);
+    assert_eq!(regular["chat_session"], original);
+    assert!(regular.get("chat_project").is_none());
+    request(
+        cx,
+        &events,
+        &commands,
+        regular["revision"].as_str(),
+        open("kitchen", Some(chat)),
+    )
+    .unwrap();
+    let resumed = inspect(cx);
+    assert_eq!(resumed["chat_session"], chat);
+    assert_eq!(resumed["chat_project"], "kitchen");
+    assert!(
+        resumed["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["label"] == "How much paint do we need?" && e["message_id"].is_string())
+    );
+}
+
+#[gpui_kit::test]
+fn paired_phone_cannot_confirm_a_local_folder_or_start_a_project_recording(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::projects::{ProjectBook, ProjectCommand, ProjectEvent};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1600.), px(1000.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let project = ProjectBook::default()
+        .create("kitchen", "Kitchen refit", sovra_core::Timestamp(1))
+        .unwrap();
+    events
+        .send_blocking(Event::Projects(ProjectEvent::Loaded(vec![project])))
+        .unwrap();
+    pair(cx, &events);
+    let inspect = |cx: &mut TestAppContext| {
+        request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap()
+    };
+    let phone_press = |cx: &mut TestAppContext, view: &serde_json::Value, label: &str| {
+        let target = view["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["visible"] == true && e["label"] == label)
+            .unwrap_or_else(|| panic!("missing {label}"))["target"]
+            .as_str()
+            .unwrap();
+        let check = |command| {
+            assert!(!matches!(
+                command,
+                Command::Projects(ProjectCommand::AddPaths { .. } | ProjectCommand::Recording(_))
+            ));
+        };
+        observe_request(
+            cx,
+            &events,
+            &commands,
+            view["revision"].as_str(),
+            UiRequest::Click {
+                target: target.into(),
+            },
+            check,
+        )
+        .unwrap();
+        while let Ok(command) = commands.try_recv() {
+            check(command);
+        }
+    };
+    let path = if cfg!(windows) {
+        r"C:\Users\Ann\Reports"
+    } else {
+        "/home/Ann/Reports"
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft(
+                &format!("@project Kitchen refit: add this folder {path}"),
+                window,
+                cx,
+            );
+            shell.submit_composer(window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let review = inspect(cx);
+    phone_press(cx, &review, "Add to this project");
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("project-source-confirm").visible());
+        window.click("project-source-cancel", cx);
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+    let view = inspect(cx);
+    request(
+        cx,
+        &events,
+        &commands,
+        view["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(view["chat_session"].as_str().unwrap().into()),
+            text: "Record screen".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    let options = inspect(cx);
+    phone_press(cx, &options, "Start recording · Screen");
+}
+
+#[gpui_kit::test]
+fn atomic_send_chat_submits_multiline_and_bare_skill_with_guards(cx: &mut TestAppContext) {
+    use sovra_core::NavTab;
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let chat_id = snapshot["chat_session"].as_str().unwrap().to_owned();
+
+    // Stale revision is rejected.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some("stale"),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "Hello".into(),
+                expect_attachments: false,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::StaleObservation
+    );
+
+    // Wrong chat session id is rejected.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some("other-chat".into()),
+                text: "Hello".into(),
+                expect_attachments: false,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // Expecting attachments with none staged is rejected.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "See photo".into(),
+                expect_attachments: true,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    // A phone's snapshot never includes what someone is typing on the computer.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("Unsent on the computer", window, cx);
+        });
+    })
+    .unwrap();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let conflict = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "A different message".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::InvalidRequest);
+    assert!(conflict.message.contains("draft"));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message Sovra").value(),
+            Some("Unsent on the computer")
+        );
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
+    // Multi-line message submits in one round-trip with no notice.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let reply = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "Line one\nLine two".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(reply["delivered"], true);
+    assert_eq!(reply["chat_session"], chat_id);
+    assert!(reply.get("notice").is_none());
+    cx.update(|cx| {
+        assert!(
+            shell
+                .read(cx)
+                .workspace()
+                .messages
+                .iter()
+                .any(|message| message.text == "Line one\nLine two")
+        );
+    });
+
+    // An invalid @project mention returns delivered: true with a refusal notice.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let missing = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some(chat_id.clone()),
+            text: "@project Missing: hello".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(missing["delivered"], true);
+    assert!(missing["notice"].as_str().is_some_and(|n| !n.is_empty()));
+    // The person clears the refused message before the next request.
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
+    // A phone cannot run /remote-control to change phone access settings.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let remote_reply = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: None,
+            text: "/remote-control".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(remote_reply["delivered"], true);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat));
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.fill_composer_draft("", window, cx));
+    })
+    .unwrap();
+
+    // A bare /skill allowed from a phone runs immediately instead of only staging a chip.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let skill_reply = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: None,
+            text: "/projects".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(skill_reply["delivered"], true);
+    assert!(skill_reply.get("notice").is_none());
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Projects));
+
+    // Return to Chat, leave for Settings locally, and verify PhoneNavigation guards SendChat.
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::nav::click_in_sidebar(window, "nav-chat", cx);
+        window.render_frame(cx);
+        crate::nav::click_in_sidebar(window, "nav-settings", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    // Neither a mismatched chat nor an attachment check may consume the
+    // navigation guard protecting the computer's newly opened Settings page.
+    let wrong_chat = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some("another-chat".into()),
+            text: "Still on Settings".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(wrong_chat.code, ErrorCode::InvalidRequest);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings));
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "With file".into(),
+                expect_attachments: true,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+    // First normal SendChat is declined by PhoneNavigation guard; second switches back.
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendChat {
+                chat: Some(chat_id.clone()),
+                text: "Come back".into(),
+                expect_attachments: false,
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings));
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    let second = request(
+        cx,
+        &events,
+        &commands,
+        Some(&rev),
+        UiRequest::SendChat {
+            chat: Some(chat_id),
+            text: "Come back".into(),
+            expect_attachments: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(second["delivered"], true);
+    cx.update(|cx| {
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert!(
+            shell
+                .read(cx)
+                .workspace()
+                .queued_prompts
+                .iter()
+                .any(|prompt| prompt == "Come back")
+        );
+    });
+}
+
+/// A phone asks for a workflow in one message. It goes to Sovra's helper in the chat the
+/// answer names, as if it was typed there: the person sees their words in that chat at
+/// once, and then the helper's plan as a card. The page's own way into Chat, pressed here
+/// at the computer, leaves the shortcut waiting in the message box, which is a draft like
+/// any other: a message sent over it is refused in words. The shortcut sent alone opens
+/// the page. Pressed on the phone it is no draft, which `styling/phone_words.rs` goes
+/// through.
+#[gpui_kit::test]
+fn a_phone_asks_for_a_workflow_in_one_message(cx: &mut TestAppContext) {
+    use sovra_core::workflow_builder::{Plan, PlanCard, PlanId};
+    use sovra_core::{AgUiWidget, NavTab};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    deliver(cx, &events, RemoteEvent::State(active()));
+    let send = |cx: &mut TestAppContext, text: &str| {
+        let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+        request_and_the_rest(
+            cx,
+            &events,
+            &commands,
+            snapshot["revision"].as_str(),
+            UiRequest::SendChat {
+                chat: None,
+                text: text.into(),
+                expect_attachments: false,
+            },
+        )
+    };
+
+    let wanted = "Every Monday, read the sales report and tell me what changed";
+    let asked = format!("/workflows {wanted}");
+    let (reply, meanwhile) = send(cx, &asked);
+    let reply = reply.unwrap();
+    let chat = reply["chat_session"].as_str().unwrap().to_owned();
+    assert_eq!(
+        reply,
+        serde_json::json!({"delivered": true, "chat_session": chat})
+    );
+    // The helper is asked, once and in that chat.
+    let prompts: Vec<(&str, &str)> = meanwhile
+        .iter()
+        .filter_map(|command| match command {
+            Command::RunPrompt {
+                session_id, prompt, ..
+            } => Some((session_id.as_str(), prompt.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts, [(chat.as_str(), asked.as_str())]);
+    // The person's own words are there to be read before anything answers.
+    let page = read_by_a_phone(&meanwhile);
+    assert_eq!(page["chat"], chat);
+    assert_eq!(page["messages"][0]["from"], "you");
+    assert_eq!(page["messages"][0]["text"], asked);
+
+    // The helper answers with a plan, and the phone has it as a card.
+    let plan = Plan::checked(
+        &[
+            "Read the sales report",
+            "Compare it",
+            "Tell you what changed",
+        ]
+        .map(str::to_owned),
+        &["The report is a file".to_owned()],
+    )
+    .unwrap();
+    for event in [
+        Event::AgUiSurface {
+            session_id: chat.clone(),
+            widget: AgUiWidget::WorkflowPlan(PlanCard::new(PlanId::new("plan-1"), plan)),
+        },
+        Event::AgentCompleted {
+            session_id: chat.clone(),
+        },
+    ] {
+        events.send_blocking(event).unwrap();
+        cx.executor().advance_clock(Duration::from_millis(16));
+        cx.run_until_parked();
+    }
+    let saved: Vec<Command> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+    let page = read_by_a_phone(&saved);
+    let answers: Vec<&serde_json::Value> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| !message["workflow_plans"].is_null())
+        .collect();
+    assert_eq!(answers.len(), 1, "{page}");
+    let card = &answers[0]["workflow_plans"]["plans"][0];
+    assert_eq!(card["plan"], "plan-1");
+    assert_eq!(card["can_answer"], true);
+    assert_eq!(
+        card["lines"][2],
+        serde_json::json!({"quoted": "Tell you what changed"})
+    );
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert_eq!(shell.read(cx).workspace().session_id, chat);
+        // Somebody at the computer has begun to describe one more.
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("/workflows ", window, cx);
+        });
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    let refused = send(cx, "Every Friday, tidy my downloads").0.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::InvalidRequest);
+    assert!(refused.message.contains("draft"), "{}", refused.message);
+    let reply = send(cx, "/workflows ").0.unwrap();
+    assert_eq!(reply["delivered"], true);
+    cx.update(|cx| assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Workflows));
+}
+
+#[gpui_kit::test]
+fn atomic_send_code_submits_to_active_session_and_rejects_mismatch(cx: &mut TestAppContext) {
+    use sovra_core::code::{CodeCommand, CodeEvent, CodeSessionSummary, PermissionMode};
+
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let _window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+    });
+    deliver(cx, &events, RemoteEvent::State(active()));
+
+    // Without an open code session, SendCode is refused.
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendCode {
+                session: None,
+                text: "Run tests".into(),
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    let after = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(after["active_tab"], snapshot["active_tab"]);
+
+    let session = CodeSessionSummary {
+        feature: None,
+        last_active: None,
+        number: None,
+        thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+        id: "code-1".into(),
+        title: "Demo".into(),
+        folder: "/tmp/demo".into(),
+        mode: PermissionMode::Manual,
+        model: None,
+        draft: String::new(),
+        archived: false,
+        device: None,
+        language: None,
+        worktree_root: None,
+        project: None,
+        engine: None,
+        agent: None,
+    };
+    let with_draft = CodeSessionSummary {
+        id: "code-draft".into(),
+        draft: "Work in progress".into(),
+        ..session.clone()
+    };
+    events
+        .send_blocking(Event::Code(CodeEvent::Loaded {
+            sessions: vec![session.clone(), with_draft.clone()],
+            sandboxed: false,
+        }))
+        .unwrap();
+    events
+        .send_blocking(Event::Code(CodeEvent::Opened(with_draft)))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let conflict = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendCode {
+            session: Some("code-draft".into()),
+            text: "A different message".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(conflict.code, ErrorCode::InvalidRequest);
+    assert!(conflict.message.contains("draft"));
+    let after = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    assert_eq!(after["active_tab"], snapshot["active_tab"]);
+
+    events
+        .send_blocking(Event::Code(CodeEvent::Opened(session)))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let rev = snapshot["revision"].as_str().unwrap().to_owned();
+    assert_eq!(
+        request(
+            cx,
+            &events,
+            &commands,
+            Some(&rev),
+            UiRequest::SendCode {
+                session: Some("wrong-code".into()),
+                text: "Run tests".into(),
+            }
+        )
+        .unwrap_err()
+        .code,
+        ErrorCode::InvalidRequest
+    );
+
+    while commands.try_recv().is_ok() {}
+    deliver(
+        cx,
+        &events,
+        RemoteEvent::UiRequest {
+            generation: ID,
+            phone: ID,
+            session: ID,
+            request_id: 2,
+            revision: Some(rev),
+            request: UiRequest::SendCode {
+                session: Some("code-1".into()),
+                text: "Run the test suite".into(),
+            },
+            deadline: Instant::now() + Duration::from_secs(3),
+        },
+    );
+    let mut sent = Vec::new();
+    let mut reply = None;
+    while let Ok(command) = commands.try_recv() {
+        if let Command::RemoteControl(RemoteCommand::UiReply { result, .. }) = command {
+            reply = Some(result.unwrap());
+            break;
+        }
+        sent.push(command);
+    }
+    let reply = reply.expect("SendCode reply");
+    assert_eq!(reply["delivered"], true);
+    assert_eq!(reply["code_session"], "code-1");
+    assert!(reply.get("notice").is_none());
+    assert!(
+        sent.contains(&Command::Code(CodeCommand::Send {
+            session_id: "code-1".into(),
+            prompt: "Run the test suite".into(),
+        })),
+        "expected CodeCommand::Send, saw {sent:?}"
+    );
+
+    events
+        .send_blocking(Event::Code(CodeEvent::Attached {
+            session_id: "code-1".into(),
+            items: vec![sovra_core::code::attach::AttachedItem {
+                id: 1,
+                name: "local-notes.txt".into(),
+                picture: false,
+                bytes: 12,
+            }],
+        }))
+        .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    let snapshot = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let error = request(
+        cx,
+        &events,
+        &commands,
+        snapshot["revision"].as_str(),
+        UiRequest::SendCode {
+            session: Some("code-1".into()),
+            text: "Just text".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(error.message.contains("attachments"));
+}
+
+#[gpui_kit::test]
+fn inspect_exposes_places_for_paired_phones(cx: &mut TestAppContext) {
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(900.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("shell");
+    pair(cx, &events);
+    let session_id = shell.read_with(cx, |shell, _| shell.workspace().session_id.clone());
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id,
+            widget: sovra_core::AgUiWidget::Components {
+                surface_id: "places".into(),
+                version: 1,
+                components: vec![sovra_core::UiComponent::Places {
+                    places: vec![
+                        sovra_core::MapPlace {
+                            name: "The Warehouse Gym – Jumeirah Park".into(),
+                            area: "Jumeirah Park".into(),
+                            description: "Pavilion branch, about 10–15 minutes from JBR.".into(),
+                            latitude_micro: sovra_core::latitude_micro(25.0422),
+                            longitude_micro: sovra_core::longitude_micro(55.1494),
+                        },
+                        sovra_core::MapPlace {
+                            name: "Boat Avenue".into(),
+                            area: "Cherngtalay".into(),
+                            description: "Local shops and cafés.".into(),
+                            latitude_micro: None,
+                            longitude_micro: None,
+                        },
+                    ],
+                }],
+            },
+        })
+        .expect("surface event");
+    cx.executor().advance_clock(Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    let observed = request(cx, &events, &commands, None, UiRequest::Inspect {}).unwrap();
+    let row = observed["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|element| element["places"].is_array())
+        .expect("message element carries places for phones");
+    let places = row["places"].as_array().unwrap();
+    assert_eq!(places.len(), 2);
+    assert_eq!(places[0]["name"], "The Warehouse Gym – Jumeirah Park");
+    assert_eq!(places[0]["area"], "Jumeirah Park");
+    assert_eq!(places[0]["latitude"], 25.0422);
+    assert_eq!(places[0]["longitude"], 55.1494);
+    assert_eq!(places[1]["name"], "Boat Avenue");
+    assert!(places[1].get("latitude").is_none());
+    assert!(places[1].get("longitude").is_none());
 }

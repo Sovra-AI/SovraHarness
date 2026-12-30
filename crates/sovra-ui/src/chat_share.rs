@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, button::ButtonVariants as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
@@ -43,7 +44,9 @@ impl ChatShare {
     /// Follows how a share ended.
     pub(crate) fn apply(&mut self, event: &GroupEvent) {
         match event {
-            GroupEvent::Shared { group, group_name } => {
+            GroupEvent::Shared {
+                group, group_name, ..
+            } => {
                 // The events name the group but not what was shared, so the
                 // oldest message waiting on that group is the one answered.
                 // A share from another page to another group changes nothing.
@@ -116,6 +119,7 @@ impl ChatShare {
                 shell.share_message_with_group(group, &message, cx);
             })
         };
+        let sheet_message = message.to_owned();
         let mut row = match self.groups.as_slice() {
             [only] => row.child(
                 design::button(
@@ -128,7 +132,8 @@ impl ChatShare {
                 .px(t.space.compact)
                 .accessibility_label(format!("Share this with your group {}", only.name))
                 .tooltip("Everyone in the group gets it, and their Sovra can use it")
-                .on_click(send(only.group)),
+                .on_click(send(only.group))
+                .map(design::in_sight),
             ),
             groups => {
                 let choosing = self.choosing.as_deref() == Some(message);
@@ -147,7 +152,8 @@ impl ChatShare {
                                 Some(toggled.clone())
                             };
                             cx.notify();
-                        })),
+                        }))
+                        .map(design::in_sight),
                 );
                 if choosing {
                     row.children(groups.iter().enumerate().map(|(place, group)| {
@@ -159,12 +165,35 @@ impl ChatShare {
                         .xsmall()
                         .accessibility_label(format!("Share this with {}", group.name))
                         .on_click(send(group.group))
+                        .map(design::in_sight)
                     }))
                 } else {
                     row
                 }
             }
         };
+        row = row.child(
+            design::button(("share-message-sheet", index), "Share…", cx)
+                .ghost()
+                .xsmall()
+                .px(t.space.compact)
+                .accessibility_label("Choose group, circle, or person to share this message with")
+                .on_click(cx.listener(move |shell: &mut Shell, _, window, cx| {
+                    if let Some(text) =
+                        crate::chat_view::message_words(&shell.state, &sheet_message)
+                    {
+                        shell.open_share_sheet(
+                            crate::group_share_sheet::ShareItem::ChatMessage {
+                                message_id: sheet_message.clone(),
+                                text,
+                                as_document: false,
+                            },
+                            window,
+                            cx,
+                        );
+                    }
+                })),
+        );
         if let Some((failed, _, why)) = &self.failed
             && failed == message
         {
@@ -253,6 +282,7 @@ mod tests {
         GroupEvent::Shared {
             group,
             group_name: name.to_owned(),
+            request_id: None,
         }
     }
 

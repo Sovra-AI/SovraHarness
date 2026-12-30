@@ -455,12 +455,16 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
 
-        // The footer names its immediate action instead of promising an account menu.
+        // The footer opens Account & security where Sign out is explicit.
         assert_eq!(
             window.find("sidebar-user-profile").label(),
-            Some("Sign out")
+            Some("Account & security")
         );
         window.click("sidebar-user-profile", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert!(window.find("settings-account-security").visible());
+        window.click("settings-sign-out-btn", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().route, ScreenRoute::Login);
         assert!(window.find("sovra-login-screen").visible());
@@ -1809,7 +1813,14 @@ fn a_newcomer_is_walked_through_sovra_after_first_signing_in(cx: &mut TestAppCon
         assert!(window.find("sovra-tour-coach-bar").visible());
         assert_eq!(
             window.find("tour-step-count").label(),
-            Some(format!("Guided tour · Step 1 of {}", TourStep::COUNT).as_str())
+            Some(
+                format!(
+                    "Guided tour · Step 1 of {} · {}",
+                    TourStep::COUNT,
+                    TourStep::Welcome.chapter()
+                )
+                .as_str()
+            )
         );
         assert!(window.find("tour-step-explanation").visible());
         assert!(window.try_find("tour-prev-btn").is_none());
@@ -2021,6 +2032,83 @@ fn every_tour_step_fits_the_smallest_window_with_double_text(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn every_tour_step_fits_a_wide_monitor(cx: &mut TestAppContext) {
     assert_tour_fits(cx, 2560., 1440., 100, gpui_kit::component::ThemeMode::Dark);
+}
+
+#[gpui_kit::test]
+fn tour_progress_jump_opens_privacy_and_security_and_make_it_yours_offers_phone_pairing(
+    cx: &mut TestAppContext,
+) {
+    use sovra_core::TourStep;
+
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    sign_in_newcomer(cx, &events);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::Welcome)
+        );
+
+        // Clicking segment 15 jumps straight to Step 16 (PrivacyAndSecurity),
+        // switches to Settings, and opens Account & security automatically.
+        window.click(("tour-progress-step", 15usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::PrivacyAndSecurity)
+        );
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert_eq!(
+            window.find("tour-step-count").label(),
+            Some("Guided tour · Step 16 of 17 · Privacy & yours")
+        );
+        assert!(window.find("settings-account-security").visible());
+        assert_eq!(
+            window.find("tour-step-tip").label(),
+            TourStep::PrivacyAndSecurity.try_this()
+        );
+        assert!(
+            window
+                .find("tour-step-tip")
+                .label()
+                .is_some_and(|label| !label.is_empty()),
+            "tour-step-tip must expose a non-empty aria_label for inspection"
+        );
+
+        // Advancing to Step 16 (MakeItYours) returns to main Settings and offers Pair a phone.
+        window.click("tour-next-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::MakeItYours)
+        );
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Settings);
+        assert!(window.try_find("settings-account-security").is_none());
+        assert!(window.find("tour-pair-phone-btn").visible());
+        assert_eq!(
+            window.find("tour-step-tip").label(),
+            TourStep::MakeItYours.try_this()
+        );
+
+        // Clicking Pair a phone opens phone controls without closing the tour.
+        window.click("tour-pair-phone-btn", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).workspace().tour_step,
+            Some(TourStep::MakeItYours)
+        );
+        assert!(window.find("sovra-tour-coach-bar").visible());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -2467,13 +2555,13 @@ fn reopening_a_saved_chat_sends_bounded_role_preserving_context(cx: &mut TestApp
     };
     assert_eq!(prompt, "What did we choose?");
     assert_eq!(context.messages().len(), 2);
-    assert_eq!(context.messages()[0].role, sovra_core::MessageRole::User);
-    assert_eq!(context.messages()[0].text, "I am making a garden app");
+    assert_eq!(context.messages()[0].speaker, sovra_core::SaidBy::Person);
+    assert_eq!(context.messages()[0].text(), "I am making a garden app");
     assert_eq!(
-        context.messages()[1].role,
-        sovra_core::MessageRole::Assistant
+        context.messages()[1].speaker,
+        sovra_core::SaidBy::Helper(None)
     );
-    assert_eq!(context.messages()[1].text, "We chose Rust");
+    assert_eq!(context.messages()[1].text(), "We chose Rust");
 }
 
 #[gpui_kit::test]
@@ -2915,13 +3003,13 @@ fn background_completion_saves_and_dispatches_the_originating_chat(cx: &mut Test
         context
             .messages()
             .iter()
-            .any(|message| message.text == "First half, second half.")
+            .any(|message| message.text() == "First half, second half.")
     );
     assert!(
         context
             .messages()
             .iter()
-            .all(|message| !message.text.contains("Second context"))
+            .all(|message| !message.text().contains("Second context"))
     );
     shell.read_with(cx, |shell, _| {
         assert_eq!(shell.workspace().session_id, second);
@@ -3200,14 +3288,10 @@ fn a_one_off_is_not_refused_by_a_guessed_time_zone(cx: &mut TestAppContext) {
 
 /// Once the runtime has said which time zone this computer is in, the form
 /// checks a one-off against that zone, not against UTC.
-#[gpui_kit::test]
-fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestAppContext) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|time| i64::try_from(time.as_millis()).unwrap())
-        .unwrap();
-    // Find a zone and a time whose answer differs from UTC's and will not
-    // change while the test runs, whatever the time of day.
+/// A zone, by its minutes from UTC, and a time today that is ahead there and over in UTC,
+/// or the other way round, with whether it is ahead there. None of it changes while a test
+/// runs.
+fn disagrees_with_utc(now: i64) -> (i32, String, bool) {
     let accepted = |phrase: &str, at: i64, offset: i32| {
         sovra_core::parse_cadence(
             phrase,
@@ -3216,24 +3300,47 @@ fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestA
         )
         .is_ok()
     };
-    let (offset, phrase, here) = (-12 * 60..=14 * 60)
-        .step_by(30)
-        .flat_map(|offset| {
-            (0..48).map(move |half| {
-                (
-                    offset,
-                    format!("today at {}:{:02}", half / 2, half % 2 * 30),
-                )
-            })
+    // Shortly before midnight in UTC every answer there is about to change. Then it only
+    // has to hold for as long as the test takes.
+    [600_000, 60_000, 10_000]
+        .into_iter()
+        .find_map(|holds| {
+            (-12 * 60..=14 * 60)
+                .step_by(30)
+                .flat_map(|offset| {
+                    (0..48).map(move |half| {
+                        (
+                            offset,
+                            format!("today at {}:{:02}", half / 2, half % 2 * 30),
+                        )
+                    })
+                })
+                .find_map(|(offset, phrase)| {
+                    let here = accepted(&phrase, now, offset);
+                    let utc = accepted(&phrase, now, 0);
+                    let settled = here == accepted(&phrase, now + holds, offset)
+                        && utc == accepted(&phrase, now + holds, 0);
+                    (settled && here != utc).then_some((offset, phrase, here))
+                })
         })
-        .find_map(|(offset, phrase)| {
-            let here = accepted(&phrase, now, offset);
-            let utc = accepted(&phrase, now, 0);
-            let settled = here == accepted(&phrase, now + 600_000, offset)
-                && utc == accepted(&phrase, now + 600_000, 0);
-            (settled && here != utc).then_some((offset, phrase, here))
-        })
-        .expect("some zone disagrees with UTC about today");
+        .expect("some zone disagrees with UTC about today")
+}
+
+#[test]
+fn some_zone_disagrees_with_utc_at_any_time_of_the_day() {
+    let midnight = 1_782_518_400_000;
+    for minute in (0..24 * 60).step_by(7).chain(23 * 60 + 45..24 * 60) {
+        disagrees_with_utc(midnight + minute * 60_000);
+    }
+}
+
+#[gpui_kit::test]
+fn the_form_checks_a_one_off_in_the_time_zone_the_runtime_reports(cx: &mut TestAppContext) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|time| i64::try_from(time.as_millis()).unwrap())
+        .unwrap();
+    let (offset, phrase, here) = disagrees_with_utc(now);
 
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| sovra_ui::init(client, cx));

@@ -26,6 +26,8 @@ pub(crate) use meetings::Meetings;
 use meetings::Write;
 mod chat;
 mod files;
+pub(crate) mod phone;
+pub(crate) mod reader;
 #[cfg(test)]
 mod tests;
 
@@ -398,10 +400,7 @@ impl Shared {
                 }
                 let home = self.home(id)?;
                 let title = if title.trim().is_empty() {
-                    text.split_whitespace()
-                        .take(6)
-                        .collect::<Vec<_>>()
-                        .join(" ")
+                    sovra_core::projects::note_title(&text)
                 } else {
                     title
                 };
@@ -613,6 +612,8 @@ impl Shared {
         let (mut saved, mut spoken) = (Vec::new(), Vec::new());
         if let Some(store) = &self.services.store {
             if with_saved {
+                // A personal link grants this project's chats read access only.
+                // Group snapshots may include work created in the project's chats.
                 saved = store
                     .list_artifacts()
                     .await
@@ -928,12 +929,14 @@ impl ProjectsRuntime {
             shared.gate.publish(None);
         }
         let saver = handle.spawn(keep_saved(shared.clone(), queue));
+        let mut jobs = tokio::task::JoinSet::new();
+        let recorder = recording::Recorder::new(shared.clone(), &mut jobs, handle);
         Self {
             shared,
             saves,
-            recorder: recording::Recorder::default(),
+            recorder,
             saver,
-            jobs: tokio::task::JoinSet::new(),
+            jobs,
             handle: handle.clone(),
         }
     }
@@ -949,17 +952,81 @@ impl ProjectsRuntime {
                 .say(ProjectEvent::Loaded(book.all().to_vec()))
                 .await;
         }
+        self.recorder.refresh();
+    }
+
+    /// Returns a snapshot of project `id` if loaded.
+    pub(crate) async fn project(&self, id: &str) -> Option<Project> {
+        self.shared.gate.book().await.ok()?.get(id).cloned()
+    }
+
+    /// Materializes a folded [`sovra_core::group::LiveProjectState`] into the local
+    /// [`ProjectBook`] while keeping local-only fields untouched.
+    pub(crate) async fn join_live(
+        &self,
+        group: sovra_core::group::GroupId,
+        live: &sovra_core::group::LiveProjectState,
+    ) -> Result<Project, String> {
+        let local_id = crate::projects_sync::local_project_id(&group, &live.project_uid);
+        let markdown = crate::projects_sync::live_project_summary_markdown(live);
+        let fp = fingerprint(markdown.as_bytes());
+        let shared = self.shared.clone();
+        let home = shared.home(&local_id)?;
+        let note_path = home.join(note_file_name(&format!("Live - {}", live.name)));
+        let md_owned = markdown.clone();
+        let path_owned = note_path.clone();
+        tokio::task::spawn_blocking(move || std::fs::write(&path_owned, md_owned))
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| reason(&error))?;
+        let live_owned = live.clone();
+        let now = crate::now();
+        let _in_order = shared.telling.lock().await;
+        let changed = shared.apply(|book| {
+            let applied = crate::projects_sync::apply_live_project_to_book(
+                book,
+                &local_id,
+                &live_owned,
+                &home,
+                &note_path,
+                fp,
+                now,
+            )?;
+            Ok(vec![applied])
+        })?;
+        let Some(project) = changed.into_iter().next() else {
+            return shared
+                .gate
+                .book()
+                .await?
+                .get(&local_id)
+                .cloned()
+                .ok_or_else(|| "Project was not saved.".to_owned());
+        };
+        shared
+            .say(ProjectEvent::Changed(Box::new(project.clone())))
+            .await;
+        if let Some(index) = &shared.services.index_commands {
+            let _ = index.send(IndexCommand::AddRoot { path: home }).await;
+        }
+        Ok(project)
     }
 
     /// Returns once the change holds for everything that runs after it.
-    pub(crate) async fn handle(&mut self, command: ProjectCommand) {
+    pub(crate) async fn handle(
+        &mut self,
+        command: ProjectCommand,
+        artifacts: &crate::artifacts::ArtifactRuntime,
+    ) {
         while self.jobs.try_join_next().is_some() {}
         if command == ProjectCommand::Load {
             return self.load().await;
         }
         if !matches!(
             &command,
-            ProjectCommand::SaveMeeting { .. } | ProjectCommand::Recording(_)
+            ProjectCommand::SaveMeeting { .. }
+                | ProjectCommand::Recording(_)
+                | ProjectCommand::ReadSource { .. }
         ) && let Err(message) = self.shared.gate.book().await
         {
             return self.shared.failed(None, message).await;
@@ -986,6 +1053,49 @@ impl ProjectsRuntime {
                 shared
                     .run(Some(&id), |book| Ok(vec![book.rename(&id, &name, now)?]))
                     .await;
+            }
+            ProjectCommand::SetArtifactLink {
+                id,
+                artifact_id,
+                linked,
+            } => {
+                // Load the artifact library before acquiring the project write
+                // lock so an unloaded or busy library never causes a lock error.
+                let held = artifacts.library().await;
+                let Some(library) = held.as_ref() else {
+                    shared
+                        .failed(
+                            Some(&id),
+                            "Artifacts couldn’t be opened on this computer.".into(),
+                        )
+                        .await;
+                    return;
+                };
+                // A retry may already have succeeded. Acknowledge it without
+                // queuing another write or leaving the confirmation pending.
+                let _in_order = shared.telling.lock().await;
+                let mut result = shared.apply(|book| {
+                    Ok(vec![
+                        crate::artifacts::ArtifactRuntime::set_project_link_in(
+                            library,
+                            book,
+                            &id,
+                            &artifact_id,
+                            linked,
+                            None,
+                            now,
+                        )?,
+                    ])
+                });
+                drop(held);
+                if let Ok(changed) = &mut result
+                    && changed.is_empty()
+                    && let Some(current) = shared.gate.current()
+                    && let Some(project) = current.get(&id)
+                {
+                    changed.push(project.clone());
+                }
+                shared.report_change(Some(&id), result).await;
             }
             ProjectCommand::SetCodeLink { id, folder, linked } => {
                 shared
@@ -1034,6 +1144,27 @@ impl ProjectsRuntime {
                     })
                     .await;
             }
+            ProjectCommand::ReadSource {
+                id,
+                path,
+                request,
+                page,
+            } => {
+                self.jobs.spawn_on(
+                    async move {
+                        let result = shared.read_source(&id, &path, *page).await.map(Box::new);
+                        shared
+                            .say(ProjectEvent::SourceRead {
+                                id,
+                                path,
+                                request,
+                                result,
+                            })
+                            .await;
+                    },
+                    &self.handle,
+                );
+            }
             ProjectCommand::RefreshSource { id, path } => {
                 self.jobs.spawn_on(
                     async move {
@@ -1076,14 +1207,17 @@ impl ProjectsRuntime {
                     .await;
             }
             ProjectCommand::Delete { id } => {
+                self.recorder.cancel_for(&id);
                 shared
                     .run(Some(&id), |book| Ok(vec![book.delete(&id, now)?]))
                     .await;
+                self.recorder.refresh();
             }
             ProjectCommand::Restore { id } => {
                 shared
                     .run(Some(&id), |book| Ok(vec![book.restore(&id, now)?]))
                     .await;
+                self.recorder.refresh();
             }
             ProjectCommand::AddPaths { id, paths } => {
                 self.jobs

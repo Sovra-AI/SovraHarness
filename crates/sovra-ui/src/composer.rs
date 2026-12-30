@@ -11,8 +11,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, AppContext as _, ClipboardEntry, Context, Entity,
-    ExternalPaths, Focusable as _, InteractiveElement as _, IntoElement, MouseButton,
+    AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity, ExternalPaths,
+    Focusable as _, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     ParentElement as _, Role, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
@@ -64,18 +64,25 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         .as_ref()
         .filter(|(_, range)| draft[range.end..].trim().is_empty())
         .and_then(|(skill, _)| skill.placeholder());
+    let for_a_skill = leading.is_some();
     let selected_skill = leading.map(|(skill, range)| {
-        (
-            range,
-            skill.title.clone(),
-            crate::skill_library::skill_icon(skill),
-        )
+        let title = if state.chat_project().is_some()
+            && skill.builtin
+            && draft[range.clone()].eq_ignore_ascii_case("/agents")
+        {
+            "Project agents".to_string()
+        } else {
+            skill.title.clone()
+        };
+        (range, title, crate::skill_library::skill_icon(skill))
     });
     // A short window gives this padding to the conversation. The review
     // actions have to fit in that pane, and the message box was taking it.
     let short = shell.short_window;
+    let asking = shell.unsent_question(cx);
     let mut bar = h_flex()
         .id("sovra-composer-bar")
+        .test_support()
         .drag_over::<ExternalPaths>(|style, _, _, cx| {
             style
                 .bg(cx.theme().tokens.drop_target)
@@ -196,7 +203,8 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 })
                 .flatten(),
         )
-        .child(model_controls)
+        // A short window has room for the question or for these, and the question waits.
+        .children((!short || asking.is_none()).then_some(model_controls))
         .children(shell.skill_menu.notice.as_deref().or(hint).map(|notice| {
             div()
                 .id("skill-command-notice")
@@ -207,7 +215,13 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .sovra_text(TextRole::Caption, cx)
                 .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))
+        .children(asking)
         .children(crate::projects_view::composer_strip(shell, cx))
+        .children(
+            (!has_files)
+                .then(|| crate::workflow_panel::about_strip(shell, for_a_skill, cx))
+                .flatten(),
+        )
         .children((!state.queued_prompts.is_empty()).then(|| {
             div()
                 .id("composer-queue-strip")
@@ -330,6 +344,14 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                     v_flex()
                         .id("chat-composer-input")
                         .test_support()
+                        .map(|area| {
+                            crate::keyboard::around_box(
+                                area,
+                                &shell.composer_area,
+                                shell.before_message_box.then_some("Your message"),
+                                composer_input,
+                            )
+                        })
                         .flex_1()
                         .min_w_0()
                         .py(t.space.compact)
@@ -422,11 +444,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|shell, _, window, cx| {
-                                        shell
-                                            .composer_input
-                                            .read(cx)
-                                            .focus_handle(cx)
-                                            .focus(window, cx);
+                                        shell.focus_message_box(window, cx);
                                     }),
                                 )
                                 .child(placeholder)
@@ -446,6 +464,66 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .child(send),
         )
         .children(render_hint(shell, has_files, cx))
+}
+
+impl Shell {
+    /// Opens the list of models over the chat.
+    pub(crate) fn choose_chat_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chat_model_picker = Some(ChatModelPicker::new(window, cx));
+        cx.notify();
+    }
+
+    /// For a press on the box itself, or beside its words. Everything else goes through
+    /// [`Self::return_to_message_box`].
+    pub(crate) fn focus_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+    }
+
+    /// Whether Enter in the message box does something now: words or files are sent,
+    /// and an open help card starts what it is about.
+    fn enter_acts_in_message_box(&self, cx: &App) -> bool {
+        !self.draft_in_the_box(cx).trim().is_empty()
+            || self.skill_menu.help.is_some()
+            || self
+                .state
+                .file_drafts
+                .get(&self.state.session_id)
+                .is_some_and(|draft| !draft.files.is_empty())
+    }
+
+    /// Gives the chat the keyboard after something else had it: a pane, another page, a
+    /// button beside the box. A person who pressed that with Enter may press Enter twice,
+    /// and must not send a message they are still writing. So the area around the box gets
+    /// it then. A box that has it already keeps it: what was typed there is answered there.
+    pub(crate) fn return_to_message_box(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let there = self
+            .composer_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
+        if !there && self.keyboard.by_key() && self.enter_acts_in_message_box(cx) {
+            self.composer_area.focus(window, cx);
+        } else {
+            self.focus_message_box(window, cx);
+        }
+    }
+
+    /// Enter in the message box, also while a menu stands over it. One press does one
+    /// thing: when it put words into the box, holding it a little long does not send them.
+    pub(crate) fn enter_in_message_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.keyboard.enter_is_held() {
+            return;
+        }
+        let before = self.composer_input.read(cx).value();
+        self.submit_composer(window, cx);
+        let now = self.composer_input.read(cx).value();
+        if now != before && !now.is_empty() {
+            self.keyboard.enter_put_words();
+        }
+    }
 }
 
 fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -468,10 +546,7 @@ fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEleme
                 .min_h(t.layout.compact_control_height)
                 .px(t.space.small)
         })
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.chat_model_picker = Some(ChatModelPicker::new(window, cx));
-            cx.notify();
-        }))
+        .on_click(cx.listener(|shell, _, window, cx| shell.choose_chat_model(window, cx)))
 }
 
 /// Own the search only while choosing. The draft and the transcript stay in
@@ -507,11 +582,7 @@ impl ChatModelPicker {
 
     fn close(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
         shell.chat_model_picker = None;
-        shell
-            .composer_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        shell.return_to_message_box(window, cx);
         cx.notify();
     }
 
@@ -637,14 +708,12 @@ impl ChatModelPicker {
             .mx_auto()
             .p(t.space.small)
             .gap(t.space.small)
-            .capture_key_down(
-                cx.listener(|shell, event: &gpui_kit::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        Self::close(shell, window, cx);
-                    }
-                }),
-            )
+            .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    Self::close(shell, window, cx);
+                }
+            }))
             .child(
                 h_flex()
                     .w_full()
@@ -710,8 +779,10 @@ fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<An
             .outbound_messages
             .iter()
             .any(|message| message.session_id == state.session_id)
-        || state.terminal.calls_for(&state.session_id).next().is_some();
-    if shell.short_window && conversation && !has_files {
+        || state.terminal.calls_for(&state.session_id).next().is_some()
+        // What a workflow asks is a line of the conversation, also of an empty one.
+        || shell.asks_in_chat(cx).is_some();
+    if (shell.short_window && conversation || state.chat_project().is_some()) && !has_files {
         return None;
     }
     if state.messages.is_empty()
@@ -752,16 +823,13 @@ fn render_hint(shell: &Shell, has_files: bool, cx: &Context<Shell>) -> Option<An
     )
 }
 
-/// The typed letters change every 0.4 s; ten checks a second is plenty.
-const HELP_HINT_FPS: f32 = 10.;
-
 fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement + use<> {
     let hint = design::chrome(cx, ChromeKey::ChatWelcomeHelpHint);
     let motion = design::tokens(cx).motion;
     let label = div()
         .id("chat-welcome-help-hint")
         .test_support()
-        // Keep the complete instruction available to screen readers throughout the loop.
+        // Keep the complete instruction available to screen readers while it is typed.
         .aria_label(hint)
         .relative()
         .w_full()
@@ -787,18 +855,14 @@ fn render_help_hint(session_id: &str, cx: &Context<Shell>) -> impl IntoElement +
                 .relative()
                 .child(div().opacity(0.).child("help▏"))
                 .child(
-                    div().absolute().top_0().left_0().with_animation(
-                        gpui_kit::SharedString::from(format!("help-hint-{session_id}")),
-                        // The composer is drawn inside `Shell::render`, so an animation
-                        // here redraws the whole window each time it advances. Unthrottled
-                        // that is every display frame while the app sits idle, for a hint
-                        // with six pictures in four seconds. Keep any animation placed in
-                        // a Shell-rendered function throttled like this one.
-                        Animation::new(motion.help_hint)
-                            .repeat()
-                            .with_max_fps(HELP_HINT_FPS),
-                        move |text, progress| text.child(design::help_hint_command(progress)),
-                    ),
+                    // The composer is drawn inside `Shell::render`, so whatever moves here
+                    // redraws the whole window each time it changes: `TypedHelp` asks for
+                    // that only when its next letter is due, and it ends.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .child(design::TypedHelp::new(format!("help-hint-{session_id}"))),
                 ),
         );
     label
@@ -917,13 +981,9 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.chat.composer_options_open = false;
                             if shell.composer_input.read(cx).value().is_empty() {
-                                shell.fill_composer_draft("@", window, cx);
+                                shell.offer_words("@", window, cx);
                             }
-                            shell
-                                .composer_input
-                                .read(cx)
-                                .focus_handle(cx)
-                                .focus(window, cx);
+                            shell.return_to_message_box(window, cx);
                         })),
                 )
             },

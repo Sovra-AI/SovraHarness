@@ -1286,6 +1286,13 @@ fn ollama_installed_models_and_download_panel_fit_minimum_window(cx: &mut TestAp
         assert!(window.find(("model-row", 0usize)).visible());
         window.click("ollama-toggle-download", cx);
         assert!(window.find("ollama-download-back").visible());
+        // The live library sits above the typed-name row, so a short window
+        // scrolls that row into view instead of clipping the Download button.
+        window.scroll(
+            "ollama-download-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            cx,
+        );
         assert!(window.find("ollama-pull").visible());
         window.click("ollama-download-back", cx);
         assert!(window.find(("model-row", 0usize)).visible());
@@ -1833,6 +1840,8 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
         );
         window.click("sidebar-user-profile", cx);
         window.render_frame(cx);
+        window.click("settings-sign-out-btn", cx);
+        window.render_frame(cx);
         assert!(window.find("sovra-login-screen").visible());
         assert_eq!(
             window.find("login-welcome-title").label(),
@@ -2115,6 +2124,8 @@ fn default_chrome_is_english_and_choosing_another_language_updates_labels(cx: &m
             chrome(&UiLanguage::english(), ChromeKey::LoginPasswordPlaceholder)
         );
         window.click("sidebar-user-profile", cx);
+        window.render_frame(cx);
+        window.click("settings-sign-out-btn", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("login-submit-btn").label(),

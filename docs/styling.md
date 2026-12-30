@@ -137,6 +137,10 @@ the reading position during further updates, and resumes at the bottom or via
 Jump to latest. Sending a new message also resumes following. This uses the
 native list's layout/scroll state rather than estimated text heights or timers.
 
+Make every GPUI `List` with `design::list_state`. A list measures only the rows it
+draws, and its wheel cannot go past what is measured, so with nothing measured
+beyond its edges it stops for good where a row ends right at an edge.
+
 In Code, More and the terminal take at most half the room left above the message box.
 
 Code remembers a separate reading position for each agent. Other logs follow the same rule through
@@ -243,6 +247,184 @@ unrelated controls reparse streamed Markdown. Validate native pixels as well as
 headless layout, focus and protocol tests.
 
 
+## Workflow picture
+
+`workflow_panel::BoardView` (`workflow_panel/board.rs`) draws a workflow as cards one under the
+other, joined by a line with a **+** on it. There is one picture of a workflow and no other view of
+it: a step is opened, filled in, added, moved and watched in the same place. The Workflow pane owns
+the board (see [The Workflow pane](#the-workflow-pane)).
+
+What is on it is decided in the core. `sovra_core::workflows::board` turns a definition into a
+`Board`: cards with their kind, a short title and one plain line, the places a step can come to, and
+the two paths under a card. It has no sizes and no positions. The view lays it out with ordinary
+flex elements and reports what a person did as `BoardEvent`s. It never changes a workflow itself.
+
+Its sizes and colours are `tokens.board` (`design/workflow.rs`). Everything else comes from the
+theme and the shared tokens.
+
+- **One answer to "can this be changed?".** `BoardView::may_change` is asked by everything that is
+  drawn and by everything that is pressed. A **+** is there and works, or it is not there and the
+  line under the name says why. The board can be changed while a card is open, while the helper
+  writes and while the workflow runs. It cannot be changed while an older run, or a change that
+  waits for **Keep** or **Undo**, is on it.
+- **A + is easier to press than it looks.** It is 1.5rem to look at and 2.75rem to press
+  (`plus`, `plus_hit`). Pressing it clears whatever was open or marked, opens the step list there
+  and stays filled in. Pressing it again closes the list.
+- **A sign on purple is white, whatever is done with it.** The **+**, **Run** beside a workflow in the
+  list and the arrow down long words are quiet until they are pointed at. Under the mouse they fill
+  with `accent_fill` and while they are pressed with `accent_deep`, and the sign is `action_ink` on
+  both. A round button like that is a `design::filling_button`, and the sign in anything else that
+  fills is a `design::sign`. An `Icon` does not do: it takes its colour while the window is laid out,
+  and what lies under the mouse is only known when it is painted. Purple words, and a purple sign on
+  `accent_soft`, are `theme.link`. `accent` is for lines and rings.
+- **A double click is one press.** What opens something and what lies where that opens takes only
+  the first press of a double click (`parts::pressed_once`), and a press outside of a popup closes it
+  only when it is a first one too. Without that a double click opens and closes at once, and it looks
+  as if nothing happened.
+- **A colour for each kind, and never colour alone.** `tokens.board.kinds` has a tone for what talks,
+  asks a person, asks the AI, works with files, uses an app, chooses a path, starts it and stops it.
+  `workflow_panel/look.rs` is the one place that gives a kind its icon and its tone, for the board,
+  the step list, the chat and the Workflows page. An app has a tile with its first letter: Sovra
+  ships no logos of others. The words on a card always say what its colour says.
+- **A value from an earlier step is a chip** in the tone of that step's kind, with its name in plain
+  words.
+- **What is left to fill in is said on the card** in amber words, and the card can be opened there.
+- **Two paths** stand side by side where each has room for a card, and one under the other with a line
+  down the side where not. Every fork decides that for the room it has itself. The first card after
+  both starts where they meet.
+- **A card opens in place** and has its fields in it, at most `card_open_width` wide. Everything
+  that is seldom needed is under **More**.
+- **A run is on the same cards.** A card that is being done has a ring in the accent colour, one
+  that waits for the person an amber one and the words "Your turn", and one that is done a tick. A
+  path that was not taken fades to `faded`. What a step gave is written on its card. It
+  comes from `sovra_core::workflows::readable_answer`, which makes a table, a few named lines or a
+  sentence of it. The raw answer of an app is under **Details** only, in a box with the app's name.
+- **One stop for the Tab key.** The arrow keys go from card to card and left and right into a path.
+  Enter opens a card, **A** adds after it, **M** moves it (arrow keys choose the place, Enter puts it
+  there), Delete takes it away and Escape ends one thing at a time. The card the keyboard is on is
+  told to a screen reader as the one that has it (`aria_active_descendant`), and it is brought into
+  sight.
+- **A card is carried by its first line.** After `drag_slop` it follows the pointer, the places it can
+  go to show, and the nearest one is lit. Escape puts it back. What cannot take it is not offered.
+  An open card has **Move up** and **Move down** under **More** as well.
+- **Taking a card away asks nothing.** A line at the foot says what went, with **Undo**.
+- **Only the rows in sight are built.** The board is a GPUI `list` with a row for each card of the
+  first level, so the largest workflow (200 steps) scrolls freely. A row that has to come into sight
+  is asked for with `BoardView::show_step`.
+- **Nothing on the board moves by itself.** The ring of a card that is being done is still, so there is
+  nothing for `cx.reduce_motion()` to stop.
+
+`tests/styling/workflow_board.rs` checks this at the minimum window, beside the chat, in a 2560px
+window and at 200% text: the **+** with the events a mouse makes in every state a board can be in, a
+double click, the keyboard alone, carrying a card, every card in both themes, and 200 steps. The
+contrast of every tone is checked beside the tokens, and `tests/styling/workflow_signs.rs` reads the
+colours that were painted: every round sign keeps 4.5:1 at rest, under the mouse, while it is pressed,
+with the keyboard on it and while its list is open. `workflow_panel/redraws.rs` counts how often
+anything is built.
+
+### The step list and an open card
+
+`workflow_panel::StepEditor` is what is in the list at a **+** and in an open card. The board draws it
+where it belongs. It is given the workflow, reports what a person did as `StepEditorEvent`s carrying
+checked edits, and changes nothing itself.
+
+- **The step list is a popup at the + that was pressed** (`design::popup`). It is
+  over the + or under it, whichever has room, and always wholly inside the pane. It starts with a
+  search field, has Sovra's own steps in groups, then the connected apps with what each can do, and
+  ends with **Ask Sovra to add …** and **Connect an app**. What an app may not do stays in the list
+  with the reason and the way to allow it.
+- **What an app says is never said by Sovra.** The name of an app and what it calls the things it
+  does are cut and cleaned in one place (`connected_app_name`, `connected_tool_words`). What it says
+  about them stands in quotes that nothing in it can end (`apps::quoted`).
+- **Typing saves.** A text box saves a moment after the last key, on Enter and when it is left. Words
+  that cannot be saved stay in the box, with the reason under it.
+- **Close drops nothing without asking.** Closing a card saves what is in its boxes first. Text that
+  cannot be saved is asked about once, naming the box and its step: **Keep editing** or **Leave it**.
+  The pane's own **Close** goes the same way (`StepEditor::request_leave`). Text in a workflow another
+  one takes the place of is set aside and is there again when that workflow is shown again
+  (`set_aside`, `take_up`).
+- **Each change is answered in turn.** The desk answers changes in the order they were sent, and the
+  editor keeps them in that order with the field each was made in. The pane says which event answers
+  one (`change_made`, `show_refusal`), and gives it a change by Sovra's helper or by Undo as news
+  (`set_workflow`), so neither is taken for the other. The next change is built on the workflow with
+  the changes before it already made, because a question, an **If** and a **Wait** are replaced whole.
+- **What is typed wins over what arrives.** A box a person has typed in keeps their words when the
+  workflow changes under it, and the line under it says what it holds now.
+- **A folder is chosen, not typed.** **Choose a folder…** asks the pane for the computer's own folder
+  window (`StepEditorEvent::PickFolder`). Only when that window cannot open, or the press came from a
+  paired phone, does the editor show a box to type the whole location in
+  (`StepEditor::folder_window_failed`). Either way the pane asks the desk where the folder really is
+  (`DeskCommand::ResolveFolder`) and gives the step that location.
+
+`tests/styling/workflow_step_editor.rs` checks every kind of step and every field at the minimum
+window, a 2560px window and 200% text, that each field reports the exact edit a person meant, and
+that nothing typed is lost. `workflow_filling_in.rs` checks the file and folder windows, a press from a
+phone, a save that fails, a change by the helper meanwhile, and putting a workflow away with words that
+are not saved.
+
+### The Workflow pane
+
+`workflow_panel/pane.rs` is the pane a workflow opens in, beside the chat. It reads the open workflow
+from the desk's state (`WorkspaceState.workflow_desk`) and keeps no copy of it: what a person does is
+sent as a desk command, and the pane draws again from the event that answers.
+
+Opened from the Workflows page, a workflow has the chat it was built in or last run from beside it.
+Named in a chat, it opens beside that chat. Like a screen, it shows only for the chat it was opened
+beside.
+
+- **From top to bottom:** the header, a question that waits, what has to be said now, the board, and the
+  bar for a change that waits. A question, and what is said under it, take at most six tenths of the
+  height each. In a pane with hardly room for one step they may take the room of the board.
+- **What decides something is always in sight.** The answers of a question in the pane, **Keep** and
+  **Undo**, **Make it live** and the answers under **Run** stay at the bottom, and the words over them
+  scroll (`parts::over_buttons`, `pane/to_read.rs`). While some of the words were never on screen, a
+  round arrow lies over their end and leads down them, and the button that says yes rests. The one that
+  says no never does. The pane shows one question at a time, with a way to the next. In a chat a
+  question is one line of it, and scrolls with it.
+- **Said once where there is little room.** In a pane that is low and narrow (`WorkflowPane::is_tight`)
+  a question has neither the workflow's name nor its time to answer: the header right above it says
+  both ("Until tomorrow at 9:01").
+- **One main button.** **Run** is **Stop** while a run goes. A workflow that starts by itself has a
+  switch beside it, and no other workflow does. Everything else is under ⋯: Undo, Redo, a test run,
+  past runs, earlier versions, what it is allowed to do, a copy and Delete. In a pane under 22rem the
+  buttons beside the name are signs alone (`beside_the_name`), so the header stays one row.
+- **A question is the last line of the chat its run talks in** (`Row::Questions`), right under what was
+  said last. In the pane it stands only where the pane covers that chat. What the person answered is
+  drawn as their own bubble at the right. It stays a line of the workflow, which
+  `sovra_core::workflow_chat::own_answer_in` reads the answer out of, and no AI is sent it as a message.
+  An answer that is handed to an app has a line right above the answers that says which
+  (`QuestionRow.answer_goes_to`).
+- **One line says how it stands** (`pane/status.rs`): what needs the person, then a run that goes, then
+  what is left to fill in, then how the last run ended and when, then the next start, then "Ready". Where
+  the line is about something to do, it is a button that leads there.
+- **What is new is asked once, under the button.** Run, the switch and **Make it live** show the
+  sentences of `NewToAgree` in a small dialog at the button. A yes counts for what was read: the press
+  sends the hash of the workflow the dialog was opened with, and when it is another by then nothing is
+  sent and a line says to look again.
+- **Sheets open inside the pane.** Past runs, earlier versions, what it is allowed to do and Delete take
+  the place of the board. Each has a heading and **Close**, takes the keyboard when it opens, and closes
+  with Escape, which hands the keyboard back to the pane. Delete asks twice, and **Keep it** stands
+  where **Delete** was.
+- **A change by Sovra's helper is on the board** with the word "New" or "Changed". One that lets the
+  workflow do more waits for **Keep** or **Undo** in a bar that says what more. Any other is
+  made at once, and a line at the foot says so, with **Undo**.
+- **Reasons are sentences, in view.** A change the editor asked for is refused beside the field it was
+  made in. Any other refusal is said over the board. Each is announced and stays until the next change.
+- **A workflow's own words are never drawn as they are.** Names, questions, messages and choices may be
+  written by a model or come in a shared file. `sovra_core::shown_words::visible` writes a line break as ↵ and a character
+  that does not show as "[hidden character]". The helpers that draw a line (`parts::words`, `said`,
+  `signed`, `tag`) go through it. Anything drawn another way calls `parts::shown`. The box of a question
+  and an answer of several lines on a card are the only places with real lines (`visible_lines`): they
+  have an edge beside every line, and tell who only hears them how many there are. A sheet is drawn from the fields of what it shows, never by
+  splitting text.
+- **Reading widths are capped.** Sheets, questions and bars keep to `layout.reading_width` in a pane made
+  full size on a large monitor.
+
+`tests/styling/workflow_building.rs`, `workflow_running.rs`, `workflow_runs.rs`, `workflow_watch.rs` and
+`workflow_questions.rs` check the pane at the minimum window, a 2560px window and 200% text in both
+themes: nothing runs past its sides, no two header controls overlap, Tab reaches every control, and each
+press sends exactly the command it stands for.
+
 ## Responsive layout
 
 The rules for agents are in root `AGENTS.md` →
@@ -284,6 +466,12 @@ history and the profile together. Above that threshold the page list and
 history can scroll independently. The drawer always uses the short layout.
 This decision is independent of the chat box's 20rem window threshold.
 
+The page list is longer than its room in the default window, so its last
+entries are reached by scrolling. Tab reaches every entry in every form, and
+the list scrolls the least it can to show the entry that holds the keyboard
+(`NavKeyboard` in `sidebar.rs`), in the full list, the short list, the icon
+rail and the drawer.
+
 Use these checks when reviewing a layout change. The web guidance supplies
 test cases for the native app, not a claim of browser conformance.
 
@@ -293,6 +481,44 @@ test cases for the native app, not a claim of browser conformance.
 | Chat, Team, Skills, Groups and Your chat AI on Models | Keep a draft, resize, then reach the action beside it. Check the child bounds against the padded column. | [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html) and [text resizing](https://www.w3.org/WAI/WCAG22/Understanding/resize-text.html) cover narrow layouts and intermediate sizes. |
 | Connections, Models, Plugins, Training and Schedules | Check loading, errors and retry with long names. Tab to the last action and check it is visible above fixed controls. | [W3C focus visibility around fixed content](https://www.w3.org/WAI/WCAG22/Understanding/focus-not-obscured-minimum.html) and [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html). |
 | Knowledge, Code and saved work | Keep diagrams, terminal output and source scrolling locally. Check the surrounding text and commands still fit when details undock. | [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) describe moving controls and changing pane arrangements. |
+
+### The pane beside the chat
+
+One pane at most sits beside the chat: a screen an AI made, a workflow, or the
+code a reply is writing. `crates/sovra-ui/src/side_pane.rs` owns that slot, so
+no pane has docking rules of its own.
+
+- **Which pane.** Of the panes that are open and have something to show for the
+  chat on screen, the one the person asked for last shows: opening a workflow
+  puts it in front of a screen, and opening a screen puts it in front of the
+  workflow. The other has the slot back when the one in front is closed. A
+  pane that opens by itself (the code panel, when a reply writes code) never
+  takes the slot from one the person opened. Among panes nobody asked for,
+  the order is the one in `SidePane`: a screen, a workflow, the code panel.
+- **Where it sits.** The shell tells the slot the window's width class each
+  frame. Large or wider, the pane sits beside the chat: a screen and a
+  workflow share the room evenly with it, and the code panel takes
+  `layout.inspector_width`. Below Large the pane covers the chat. **Full
+  size** makes a docked pane cover the chat and **Show the chat** puts it
+  back.
+- **What it covers is not drawn.** While a pane covers the chat, the chat and the
+  sidebar are left out of the window, so neither the Tab key nor a screen reader
+  goes under it. Closed, or beside the chat again, everything is reached as before.
+- **The keyboard.** A pane the person opened, or one that covers the chat,
+  takes the keyboard, and Tab goes on to its controls. A pane that opens by
+  itself beside the chat leaves the keyboard in the message box, so a sentence
+  being typed is not cut off. **Close** and **Back to chat** give the keyboard
+  back to the message box. Pressed with a key while words or files wait in the
+  box, they give it to the area around the box instead
+  (`Shell::return_to_message_box`): a second Enter would send a message the
+  person is still writing. The next Tab is on the box. The area is called “Your
+  message” only while it has the keyboard, because a phone reads every name on
+  the page. Escape puts no pane away.
+- **A new pane** is one name in the `side_panes!` list and one render function
+  that returns a `SidePaneView`. It measures its own width with
+  `design::width_probe`, as the screen pane does. A pane with keys of its own
+  (the workflow's Undo and Escape) takes the keyboard from the slot when the
+  slot holds it (`SideSlot::holds_keyboard_itself`).
 
 ### Patterns
 
@@ -320,6 +546,73 @@ impl Render for MyView {
 
 A missing size is a new semantic token in `design/tokens.rs`, never a literal in a view.
 
+### The keyboard in an area that scrolls
+
+Use this wherever a page, a pane or a list scrolls and holds controls. The Tab
+key goes to a control below the edge as well, and without this nobody sees where
+the keyboard is.
+
+```rust,ignore
+div()
+    .id("my-page")
+    .overflow_y_scroll()
+    .child(
+        v_flex()
+            .child(design::button("save", "Save", cx).on_click(..).map(design::in_sight))
+            .child(div().id("sound").child(Switch::new("sound-on")).map(design::group_in_sight))
+            .child(v_flex().child(label).child(Input::new(&self.name)).child(design::label_in_sight())),
+    )
+    // The last word on the area. It sets `track_scroll` as well.
+    .map(|page| design::follows_keyboard(&self.scroll, page))
+```
+
+- `design::follows_keyboard` lets the area follow. It moves only when the keyboard has just come
+  to something that is not wholly in sight, by as little as shows it, and never for a click or
+  the wheel. It moves at once, with and without `cx.reduce_motion()`. An area inside another one
+  has a line of its own, and what it cannot show it asks of the area around it.
+- `design::scrolls_before_its_page` is the same for a short list with a height of its own inside
+  a page that scrolls. The wheel moves the list first and the page once the list is at its end.
+  GPUI alone moves both at once.
+- A GPUI `List` follows the keyboard by itself. Where it lies in an area that scrolls, wrap it in
+  `design::list_beside_others`, or it forgets what the controls beside it asked for.
+- Where something lies over the lower edge of a GPUI `List`, or the list keeps to its end, as in a
+  conversation, `design::row_follows_keyboard` is the last child of each row instead. What lies
+  over the list tells it with `Covered::probe` how much it takes away. **Jump to latest** does.
+- `design::in_sight` is for a button, and `design::group_in_sight` for whatever holds another kind
+  of control. A text box needs neither: GPUI lets it ask by itself.
+- `design::label_in_sight` keeps the words over a field in sight with it, where both fit.
+- `design::mark_in_sight` is for a picture or a list that holds the keyboard as a whole and moves a
+  mark with the arrow keys. It says where the marked part is.
+
+### When the control with the keyboard goes away
+
+Many buttons are gone once they are pressed: **Dismiss**, **Turn on**, an answer. `keyboard.rs`
+looks after this for the whole window. The area around the button gets the keyboard, never the
+button beside it, so a second Enter sets nothing off. The next Tab goes on from where the button
+was. A view does two things for it:
+
+- An area whose buttons go away tracks a focus handle that is no tab stop, and has an `id`, a role
+  and a name. A screen reader then says the name, for example “Notifications”.
+- Items that take each other’s place, such as the next question where the last one was, are each
+  inside an element with an `id` made from what the item is, not from its place in the list. With
+  the place alone the next item’s button counts as the one that was just pressed, keeps the
+  keyboard, and a second Enter presses it. The rule in short: a row whose button removes it needs
+  an identity of its own.
+
+A message box is no safe place either: Enter there sends. After a press of Enter or Space it
+gets the keyboard only while Enter in it does nothing. With words in it, the area around it gets
+the keyboard. Tab goes on to the box, and so does a letter: somebody who types on is heard.
+`keyboard::around_box` makes that area. `Shell::return_to_message_box` decides who gets it for the
+chat, and every place that goes to the box by itself uses it: a pane that closes, another page, a
+button beside the box. A new one joins the list in `crates/sovra-ui/src/keyboard/tests.rs`. The
+lists under `/` and `@` are worked from the box alone. And Enter that put words into the box,
+such as a line of such a list, does not send them while it stays down:
+`Shell::enter_in_message_box`.
+The box of **New session** in Code starts a session on Enter. It follows the same rule:
+`CodeView::keyboard_to_prompt`. So do the forms of Code that save a checkpoint, or start or change a
+branch: `GitPanel::toggle`. They keep their words when they are put away. Any box that keeps words
+and does something with them on Enter needs this, and a place in that same file of tests.
+
 ### Verification
 
 `crates/sovra-ui/tests/styling.rs` covers:
@@ -332,6 +625,10 @@ A missing size is a new semantic token in `design/tokens.rs`, never a literal in
   where that layout is checked;
 - zoom collapsing the sidebar to a rail and surviving a light/dark switch;
 - unit tests for the width classes and the window fitting.
+
+The tests in `crates/sovra-ui/src/side_pane.rs` cover the pane beside the chat:
+one pane at a time, beside the chat from 75rem and over it below, and the
+keyboard going into a pane and back to the message box.
 
 Headless tests do not prove GPU pixel fidelity. Also look at a real window at a
 small size, on a large monitor and at a 1.0 or 2.0 scale factor.

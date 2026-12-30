@@ -28,6 +28,7 @@ pub(crate) enum PatternPlace {
 
 impl Shell {
     pub(crate) fn look_for_patterns(&mut self, query: &str, cx: &mut Context<Self>) {
+        self.knowledge_more_open = true;
         self.pattern_added = None;
         self.dispatch_pattern(
             SkillCommand::Discover {
@@ -38,6 +39,7 @@ impl Shell {
     }
 
     pub(crate) fn confirm_offered_helper(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.knowledge_more_open = true;
         // Skills Try and `/confirm-helper` arrive with no extra words. They add
         // the same helper the Knowledge button is showing.
         let typed = name.trim();
@@ -78,19 +80,20 @@ impl Shell {
     }
 
     fn dispatch_pattern(&mut self, command: SkillCommand, cx: &mut Context<Self>) {
+        self.knowledge_more_open = true;
         let sent = cx
             .global::<RuntimeClient>()
             .0
             .send(Command::Skills(command));
-        let notice = if sent.is_ok() {
+        if sent.is_ok() {
             self.pattern_place = PatternPlace::Looking;
-            LOOKING
+            LOOKING.clone_into(&mut self.skill_library.notice);
+            self.say_taken(LOOKING, cx);
         } else {
             self.pattern_place = PatternPlace::Unavailable;
-            COULD_NOT_LOOK
-        };
-        notice.clone_into(&mut self.skill_library.notice);
-        self.skill_menu.notice = Some(notice.to_owned());
+            COULD_NOT_LOOK.clone_into(&mut self.skill_library.notice);
+            self.skill_menu.notice = Some(COULD_NOT_LOOK.to_owned());
+        }
         cx.notify();
     }
 

@@ -122,31 +122,32 @@ async fn a_page_that_meets_a_setting_still_being_applied_is_looked_at_again() {
     };
     commits(1).await;
     // Storage says remembering is off while the worker still believes it is on,
-    // and there is a new saved detail to prepare.
-    store.enabled.store(false, Ordering::SeqCst);
-    // A page the worker began while remembering was still on may be part way
-    // through: on a busy computer it would prepare the new detail and count as a
-    // commit made while off. Wait until the worker has asked again, or has
-    // plainly finished, before adding the detail.
+    // and there is a new saved detail to prepare. The setting itself is not
+    // touched: the runtime applies it again once a model is chosen, which on a
+    // busy computer comes only now and would turn it back on.
+    store.behind.store(true, Ordering::SeqCst);
     let asked = store.policy_reads.load(Ordering::SeqCst);
-    let _ = tokio::time::timeout(Duration::from_secs(2), async {
-        while store.policy_reads.load(Ordering::SeqCst) == asked {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await;
     let mut coffee = store.facts.lock().unwrap()[0].clone();
     coffee.id = FactId("fact:coffee".into());
     coffee.content = "User drinks coffee in the morning".into();
     store.facts.lock().unwrap().push(coffee);
-    tokio::time::sleep(Duration::from_millis(2500)).await;
+    // The worker asks storage only when there is something to prepare. That it
+    // asks again shows that the look before is over.
+    let committed = || store.vector_commits.load(Ordering::SeqCst);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while store.policy_reads.load(Ordering::SeqCst) < asked + 2 && committed() == 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
     assert_eq!(
-        store.vector_commits.load(Ordering::SeqCst),
+        committed(),
         1,
         "nothing is prepared while storage says remembering is off"
     );
     // Storage catches up: the detail is prepared without anyone choosing again.
-    store.enabled.store(true, Ordering::SeqCst);
+    store.behind.store(false, Ordering::SeqCst);
     commits(2).await;
     assert_eq!(store.configuration_calls.load(Ordering::SeqCst), 1);
     stop(client).await;

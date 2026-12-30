@@ -64,8 +64,15 @@ reads the result ("the observation"), and repeats until it can answer. Models
 do this through native function calling. Sovra does not parse
 "Thought: / Action:" scripts. If the whole reply is one JSON call, or one
 `<tool_call>` block, naming a tool that was offered, that text becomes the
-call. ADK (`adk-agent`'s `LlmAgent`) runs the loop. The rules and the progress
-log are pure, in `sovra-core/src/work.rs`.
+call. A `<tool_call>` at the end of a reply with nothing in it, or cut off half
+way, is left out (`before_an_empty_call`). Words about such a tag stay. ADK
+(`adk-agent`'s `LlmAgent`) runs the loop. The rules and the progress log are
+pure, in `sovra-core/src/work.rs`.
+
+What the model says before a tool call and after it is one reply. The words after
+the call begin a paragraph of their own, also where the model writes no break
+(`ClosingReply::break_before`). The screen, the saved chat and the phone get the
+same text.
 
 ```mermaid
 flowchart LR
@@ -151,6 +158,24 @@ meant for live, replaceable progress.
   through 6 steps with 2 helpers in 14s", or "Stopped after …" when the turn
   ended early. A snapshot keeps at most 60 steps and counts older ones, so
   long turns stay small in memory and in saved chats.
+- **A reply that only looked at, planned, made or changed workflows shows no log.** The
+  plan and the picture of the workflow show it step by step. The log is there all the
+  same when the reply was stopped or cut off, or when the last thing it did to a
+  workflow did not work.
+- **What did not work is said.** A step whose tool reported an error is not
+  one of those worked through: "Worked through 5 steps in 14s · 1 didn’t
+  work", with a warning sign. The green check is only for work in which every
+  step worked, because it stands above the words of an AI that may claim more
+  than it did. In the list such a step has a mark of its own and says
+  "Didn't work". Older failed steps that are only counted stay counted as
+  failed.
+- **The record is always closed.** **Stop**, a failure, and opening Sovra again
+  after it was closed in the middle of a reply all end it. A step they end in the
+  middle of has no finish time and reads "Not finished", never "Didn't work":
+  nobody can tell whether it did its work. The chat is saved at each step, so
+  that the record says what was done. A snapshot that was on its way when the
+  person pressed **Stop** is not taken in, and neither are words. When nothing of
+  the reply had come yet, a note in the chat says that it was stopped.
 
 ## Teams: a kanban board, members side by side
 

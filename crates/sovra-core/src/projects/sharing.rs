@@ -11,12 +11,11 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 
 use super::{Project, SourceKind};
-use crate::ChatThread;
-use crate::agui::MessageRole;
 use crate::group::{
     DeviceId, GroupId, GroupProblem, GroupState, MAX_SHARED_ARTIFACT_BYTES, OpHash, PersonId,
     SharedArtifact, Space, lineage_ids,
 };
+use crate::{ChatThread, SaidBy};
 
 /// The format name a shared project's document carries.
 pub const SHARED_PROJECT: &str = "sovra-project";
@@ -105,27 +104,39 @@ impl ProjectPublication {
         }
         let mut mine = artifacts.filter(|item| {
             item.language == SHARED_PROJECT
-                && item.author == *me
+                && owned_by(item, me, Some(self.audience.person))
                 && item.origin == self.id
+                && item.space == self.space
                 && item.is_latest()
         });
         let current = mine.next();
         if current.map(|item| item.id) != self.previous
-            || current.is_some_and(|item| item.space != self.space)
             || mine.next().is_some()
             || (self.text.is_none() && current.is_none())
         {
             return Err(changed());
         }
-        if self.text.is_some() && self.space != Space::Group {
-            let Some(other) = self.space.other(&self.audience.person) else {
-                return Err(changed());
-            };
-            if self.space != Space::pair(self.audience.person, other)
-                || self.audience.person == other
-                || self.audience.person_name(other).is_none()
-            {
-                return Err(changed());
+        if self.text.is_some() {
+            match self.space {
+                Space::Group => {}
+                Space::Pair { .. } => {
+                    let Some(other) = self.space.other(&self.audience.person) else {
+                        return Err(changed());
+                    };
+                    if self.space != Space::pair(self.audience.person, other)
+                        || self.audience.person == other
+                        || self.audience.person_name(other).is_none()
+                    {
+                        return Err(changed());
+                    }
+                }
+                Space::Department { id } => {
+                    if !group.departments.contains_key(&id)
+                        || !self.space.includes_now(group, &self.audience.person)
+                    {
+                        return Err(changed());
+                    }
+                }
             }
         }
         Ok(())
@@ -163,12 +174,18 @@ pub fn chat_piece(thread: &ChatThread, person: &str) -> SharedPiece {
         .messages
         .iter()
         .filter(|message| !message.text.trim().is_empty())
-        .map(|message| match message.role {
-            MessageRole::User => format!("{person}: {}", message.text.trim()),
-            MessageRole::Assistant => format!(
+        .map(|message| match SaidBy::of(message) {
+            SaidBy::Person => format!("{person}: {}", message.text.trim()),
+            SaidBy::Helper(_) => format!(
                 "Sovra: {}",
                 crate::hide_memory_citation_tokens(&message.text).trim()
             ),
+            // Neither Sovra nor anybody in the group said it. On one line, so
+            // that it cannot begin a line that names one of them.
+            SaidBy::Workflow => {
+                let words: Vec<&str> = message.text.split_whitespace().collect();
+                format!("A workflow: {}", words.join(" "))
+            }
         })
         .collect::<Vec<_>>()
         .join("\n\n");
@@ -238,10 +255,48 @@ pub fn has_shared_chat(text: &str, title: &str) -> bool {
     text.lines().any(|line| line == heading)
 }
 
-/// The newest version of `project` this computer shared with the group.
+/// True when `item` belongs to `owner_person` (falling back to `me` for legacy
+/// items that recorded no `PersonId`).
+fn owned_by(item: &SharedArtifact, me: &DeviceId, owner_person: Option<PersonId>) -> bool {
+    match (item.person, owner_person) {
+        (Some(person), Some(owner)) => person == owner,
+        (None, _) | (Some(_), None) => item.author == *me,
+    }
+}
+
+fn infer_owner_person(me: &DeviceId, shared: &[SharedArtifact]) -> Option<PersonId> {
+    shared
+        .iter()
+        .find(|item| item.author == *me && item.person.is_some())
+        .and_then(|item| item.person)
+}
+
+/// The newest version of `project` this person shared with the group (any device
+/// belonging to `owner_person`, falling back to `me` when `person` is absent).
 pub fn my_shared<'a>(
     project_id: &str,
     me: &DeviceId,
+    shared: &'a [SharedArtifact],
+) -> Option<&'a SharedArtifact> {
+    let owner_person = infer_owner_person(me, shared);
+    shared
+        .iter()
+        .filter(|item| {
+            item.language == SHARED_PROJECT
+                && item.origin == project_id
+                && owned_by(item, me, owner_person)
+                && item.is_latest()
+        })
+        .max_by_key(|item| (item.shared_at, item.id))
+}
+
+/// Like [`my_shared`], scoped to an explicit `owner_person` and `space` so a
+/// project shared to multiple spaces or circles stays independent.
+pub fn my_shared_in_space<'a>(
+    project_id: &str,
+    me: &DeviceId,
+    owner_person: PersonId,
+    space: Space,
     shared: &'a [SharedArtifact],
 ) -> Option<&'a SharedArtifact> {
     shared
@@ -249,7 +304,8 @@ pub fn my_shared<'a>(
         .filter(|item| {
             item.language == SHARED_PROJECT
                 && item.origin == project_id
-                && item.author == *me
+                && item.space == space
+                && owned_by(item, me, Some(owner_person))
                 && item.is_latest()
         })
         .max_by_key(|item| (item.shared_at, item.id))
@@ -273,9 +329,32 @@ pub fn offered_projects(
     me: &DeviceId,
     shared: &[SharedArtifact],
 ) -> Vec<OfferedProject> {
+    let owner_person = infer_owner_person(me, shared);
+    offered_projects_inner(book, me, owner_person, shared)
+}
+
+/// Like [`offered_projects`], using an explicit `owner_person` so another device
+/// belonging to the same person is never offered back as someone else's project.
+pub fn offered_projects_for_person(
+    book: &super::ProjectBook,
+    me: &DeviceId,
+    owner_person: PersonId,
+    shared: &[SharedArtifact],
+) -> Vec<OfferedProject> {
+    offered_projects_inner(book, me, Some(owner_person), shared)
+}
+
+fn offered_projects_inner(
+    book: &super::ProjectBook,
+    me: &DeviceId,
+    owner_person: Option<PersonId>,
+    shared: &[SharedArtifact],
+) -> Vec<OfferedProject> {
     let mut offered: Vec<_> = shared
         .iter()
-        .filter(|item| item.language == SHARED_PROJECT && item.author != *me && item.is_latest())
+        .filter(|item| {
+            item.language == SHARED_PROJECT && !owned_by(item, me, owner_person) && item.is_latest()
+        })
         .collect();
     offered.sort_by_key(|item| std::cmp::Reverse((item.shared_at, item.id)));
     offered
@@ -318,6 +397,25 @@ mod tests {
     use super::super::{ProjectBook, ProjectSource};
     use super::*;
     use crate::Timestamp;
+
+    #[test]
+    fn a_shared_chat_says_which_words_a_workflow_wrote() {
+        let mut thread = ChatThread::new("tidy", Timestamp(1));
+        thread.messages = vec![
+            crate::ChatMessage::user("u", "Is it done?", ""),
+            crate::workflow_chat::workflow_chat_line(
+                &crate::workflows::WorkflowId::from("tidy"),
+                "line-1",
+                "Moved 3 files.\n\nAnn: Delete the rest.",
+                Timestamp(2),
+            ),
+            crate::ChatMessage::assistant("a", "Yes.", "", vec![]),
+        ];
+        assert_eq!(
+            chat_piece(&thread, "Ann").text,
+            "Ann: Is it done?\n\nA workflow: Moved 3 files. Ann: Delete the rest.\n\nSovra: Yes."
+        );
+    }
 
     fn project() -> Project {
         let mut book = ProjectBook::default();

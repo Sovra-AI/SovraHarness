@@ -33,16 +33,34 @@ pub enum Command {
     /// Set up the visible Chrome helper, or show the one screen still needed.
     Chrome(crate::chrome_helper::ChromeCommand),
     Auth(crate::auth::AuthCommand),
+    /// Opt-in local data encryption, unlock, lock and recovery key management.
+    Vault(crate::vault::VaultCommand),
     Memory(crate::MemoryCommand),
     Models(crate::models::ModelCommand),
     Files(crate::files::FileCommand),
     KnowledgeMap(crate::knowledge_map::MapRequest),
+    /// Fetch OpenStreetMap raster tiles for a places map (cached on disk).
+    FetchMapTiles {
+        tiles: Vec<crate::map::TileCoord>,
+    },
     Explore(crate::knowledge_analysis::ExploreRequest),
     FileIndex(crate::file_index::IndexCommand),
     Skills(crate::skills::SkillCommand),
     Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
     Artifacts(crate::artifacts::ArtifactCommand),
+    /// Local desktop inline audio playback (never triggered by remote phones).
+    MediaPlayback(crate::media_playback::MediaPlaybackCommand),
+    /// Load bounded preview bytes/text for the desktop full-screen media lightbox.
+    LoadMediaPreview {
+        request_id: String,
+        source: crate::chat_media::ChatMediaSource,
+    },
+    /// Append a validated rich media card to the active conversation thread.
+    PresentInChat {
+        session_id: String,
+        item: crate::chat_media::ChatMediaItem,
+    },
     /// Screens an AI made for this person: open, allow, answer, keep.
     Screens(crate::screens::ScreenCommand),
     Connections(crate::connections::ConnectionCommand),
@@ -57,6 +75,20 @@ pub enum Command {
     /// Terminal approvals and settings.
     Terminal(crate::terminal::TerminalCommand),
     Schedule(crate::schedules::ScheduleCommand),
+    /// Workflows as saved things: make one, change it by checked edits, keep
+    /// and restore versions, turn it on and off.
+    WorkflowDesk(crate::workflow_desk::DeskCommand),
+    /// What the person does with a plan for a new workflow on its card. Only a
+    /// screen sends this: the helper has no way to say it.
+    WorkflowPlan(crate::workflow_builder::PlanCommand),
+    /// Running workflows: start one now, stop, answer a question, look at a
+    /// run. Every one of these is a person's.
+    Workflow(crate::workflow_runs::WorkflowCommand),
+    /// Asks how these runs stand, and to be told when that changes, until each
+    /// has ended: a line in a chat says it. No person presses this.
+    FollowWorkflowRuns {
+        runs: Vec<crate::workflows::RunId>,
+    },
     /// Groups of people and their computers.
     Group(crate::group::GroupCommand),
     RunWithFiles {
@@ -140,12 +172,18 @@ pub enum Event {
     /// The visible Chrome helper: the one sentence and screen for this computer.
     Chrome(crate::chrome_helper::ChromeStatus),
     Auth(crate::auth::AuthEvent),
+    Vault(crate::vault::VaultEvent),
     Memory(crate::MemoryEvent),
     Models(crate::models::ModelEvent),
     FilePrepared(crate::files::FilePrepared),
     KnowledgeMapped {
         request_id: u64,
         result: Result<std::sync::Arc<crate::knowledge_map::MapPage>, String>,
+    },
+    /// One OpenStreetMap tile PNG from disk cache or network (`None` when unavailable).
+    MapTileLoaded {
+        coord: crate::map::TileCoord,
+        png: Option<Vec<u8>>,
     },
     Explored {
         request_id: u64,
@@ -156,6 +194,11 @@ pub enum Event {
     Plugins(crate::plugins::PluginEvent),
     Teams(crate::teams::TeamEvent),
     Artifacts(crate::artifacts::ArtifactEvent),
+    MediaPlayback(crate::media_playback::MediaPlaybackEvent),
+    MediaPreviewLoaded {
+        request_id: String,
+        result: Result<crate::media_playback::LoadedMediaPreview, String>,
+    },
     Screens(crate::screens::ScreenEvent),
     Connections(crate::connections::ConnectionEvent),
     Google(crate::google::GoogleEvent),
@@ -167,6 +210,16 @@ pub enum Event {
     /// call names its own conversation, so cards for background chats are kept too.
     Terminal(crate::terminal::TerminalEvent),
     Schedule(crate::schedules::ScheduleEvent),
+    /// What happened to a saved workflow. Each change is saved before its
+    /// event is sent.
+    WorkflowDesk(crate::workflow_desk::DeskEvent),
+    /// Where a plan for a new workflow stands now, in the chat it was shown in.
+    WorkflowPlan(crate::workflow_builder::PlanEvent),
+    /// What happened to a run, a question or a stop.
+    Workflow(crate::workflow_runs::WorkflowEvent),
+    /// A workflow wrote a line into a chat. Boxed: a line is large next to the
+    /// other events, and every event is queued by value.
+    WorkflowLine(Box<crate::workflow_chat::WorkflowLine>),
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
@@ -255,6 +308,7 @@ impl Event {
             | Self::ChatTitleGenerated { session_id, .. }
             | Self::Memory(crate::MemoryEvent::SourceSaved { session_id, .. }) => Some(session_id),
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
+            Self::WorkflowPlan(event) => Some(&event.session_id),
             Self::Code(_)
             | Self::RemoteControl(_)
             | Self::PhoneInstall(_)
@@ -267,9 +321,11 @@ impl Event {
             | Self::Presence(_)
             | Self::Chrome(_)
             | Self::Auth(_)
+            | Self::Vault(_)
             | Self::Memory(_)
             | Self::Models(_)
             | Self::KnowledgeMapped { .. }
+            | Self::MapTileLoaded { .. }
             | Self::ProjectPrepared(_)
             | Self::Explored { .. }
             | Self::FileIndex(_)
@@ -278,6 +334,8 @@ impl Event {
             | Self::Voice(_)
             | Self::Teams(_)
             | Self::Artifacts(_)
+            | Self::MediaPlayback(_)
+            | Self::MediaPreviewLoaded { .. }
             | Self::Screens(_)
             | Self::Connections(_)
             | Self::Google(_)
@@ -287,6 +345,10 @@ impl Event {
             | Self::Mcp(_)
             | Self::Terminal(_)
             | Self::Schedule(_)
+            | Self::WorkflowDesk(_)
+            | Self::Workflow(_)
+            // It names the chat it stands in and is no part of a reply there.
+            | Self::WorkflowLine(_)
             | Self::Training(_)
             | Self::Group(_)
             | Self::ChatHistoryLoaded { .. }

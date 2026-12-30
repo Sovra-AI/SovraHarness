@@ -4,6 +4,8 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
+use sovra_core::residency::Residency;
+
 use super::{PresenceError, Running, show, status, stop};
 
 pub const CONTROL_USAGE: &str = "Usage: sovra --status [--json] | --show | --stop-agents [--yes]\n\
@@ -85,15 +87,7 @@ pub fn run_control(
         ControlRequest::Show if copy.stopping => writeln!(out, "{}", copy.line())?,
         ControlRequest::Show => writeln!(out, "Sovra's window is open.")?,
         ControlRequest::StopAgents { yes } => {
-            let stops = copy.running.will_stop();
-            if stops.is_empty() {
-                writeln!(out, "Nothing is running. Sovra itself will quit.")?;
-            } else {
-                writeln!(out, "Sovra will quit, and this will stop:")?;
-                for line in stops {
-                    writeln!(out, "  - {line}")?;
-                }
-            }
+            write!(out, "{}", quitting_words(&copy.running))?;
             if !yes {
                 let Some(answers) = answers else {
                     writeln!(
@@ -102,7 +96,7 @@ pub fn run_control(
                     )?;
                     return Ok(USAGE);
                 };
-                write!(out, "Stop everything and quit Sovra? [y/N] ")?;
+                write!(out, "Quit Sovra? [y/N] ")?;
                 out.flush()?;
                 let mut answer = String::new();
                 answers.read_line(&mut answer)?;
@@ -125,4 +119,32 @@ pub fn run_control(
 fn failed(error: &PresenceError, out: &mut dyn Write) -> std::io::Result<u8> {
     writeln!(out, "{error}")?;
     Ok(SILENT)
+}
+
+/// What quitting does to what is running: what stops, and what goes on when
+/// Sovra is opened again.
+pub(super) fn quitting_words(running: &Residency) -> String {
+    if !running.stays() {
+        return "Nothing is running. Sovra itself will quit.\n".to_owned();
+    }
+    let mut words = "Sovra will quit.\n".to_owned();
+    for (title, lines) in [
+        ("This will stop:", running.will_stop()),
+        (
+            "This goes on when Sovra is opened again:",
+            running.will_go_on(),
+        ),
+    ] {
+        if lines.is_empty() {
+            continue;
+        }
+        words.push_str(title);
+        words.push('\n');
+        for line in lines {
+            words.push_str("  - ");
+            words.push_str(&line);
+            words.push('\n');
+        }
+    }
+    words
 }

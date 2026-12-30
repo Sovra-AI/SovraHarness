@@ -45,6 +45,9 @@ chat** is the primary action.
 closes it without changing your selection. A choice stays pending until the runtime
 confirms it. Switching starts fresh provider history, explained beside the choice.
 Until a chat AI is ready, the same place shows the next setup step instead.
+In a narrow window, Models tightens the spacing in the setup steps and uses
+more compact recommendation cards to keep **Use this model** and **Go to chat**
+within reach.
 
 Under the chat AI are **How long your chat AI thinks** and **Choose an AI by how
 hard the question is** ([Your chat AI](#your-chat-ai)). While setup is unfinished
@@ -88,10 +91,12 @@ virtualized rather than rendering hundreds of rows at once.
 persists the choice. A missing credential opens its connection settings. Models
 advertised exclusively for images, video, embeddings, transcription or other
 non-chat outputs remain browsable but cannot be selected as the chat assistant.
-Batch-only variants (IDs ending in `:batch`) also remain browsable under **Other
-specialist tools**, but cannot be recommended or selected for live chat, file
-reading or summaries. A saved batch choice asks you to choose a model without
-`:batch`; Sovra does not silently switch to a differently priced model.
+Batch-only variants (IDs ending in `:batch`) and models whose advertised context
+window is under 2,048 tokens (such as tiny text-continuation models added from
+**Training**) also remain browsable under **Other specialist tools**, but cannot
+be recommended or selected for live chat, file reading or summaries. A saved
+batch choice asks you to choose a model without `:batch`; Sovra does not
+silently switch to a differently priced model.
 The catalog is not an image/video generation interface. Servers that do not
 advertise capabilities can be tried explicitly; the server ultimately determines
 what the model supports. Switching models starts fresh provider history.
@@ -231,9 +236,10 @@ API references, and version-specific ports and setup requirements.
 
 ### If your internet drops during a reply
 
-Chat shows **Sovra is thinking…** while waiting for the first result, even if
-Sovra needs several attempts. If the connection drops after work has appeared,
-you’ll see **Reconnecting…**. Leave the conversation running. You can switch
+Chat shows **Sovra is thinking…** while waiting for the first result. When two
+attempts have brought no answer, it says **No answer yet. Trying again…** and how
+long it has been. If the connection drops after work has appeared, you’ll see
+**Reconnecting…**. Leave the conversation running. You can switch
 chats or press **Stop** to cancel. A paired phone shows the conversation running
 on your computer. If you see “OpenRouter request failed before the server returned
 a response”, the computer lost contact with the AI service before receiving
@@ -252,6 +258,13 @@ computer reports no route to the service, cannot resolve its name, or loses
 the OpenRouter connection before the response headers arrive, Sovra tries
 for up to an hour with pauses of at most 30 seconds. Check the key or
 account if the service refuses access or reports insufficient credit.
+
+When Sovra gives up, or the reply breaks off, the chat says so in a paragraph of
+its own: the AI stopped before it was finished, or didn’t answer, and your message
+is kept. Try again, or choose another model. The words after **From the AI’s
+service** are the service’s own message, for whoever helps you. A refused key, a
+reply that needs more credit than you have and a lost OpenRouter connection are
+explained instead.
 
 The AI can be working before any words appear. In ordinary chat, each attempt allows 30 seconds
 to connect and normally ten minutes between reads. For streaming OpenRouter
@@ -283,6 +296,20 @@ forwarding. Environment keys `OPENROUTER_API_KEY` and `OLLAMA_API_KEY` apply onl
 their built-in connection identity, protocol and default URL. A saved key takes
 precedence; clearing it can reveal the environment fallback.
 
+### If Sovra is closed during a reply
+
+A reply does not go on while Sovra is closed, and Sovra does not ask again by
+itself when you open it. If the AI had begun, the chat says so: Sovra was closed
+before the reply was finished, or no answer was saved. A step that Sovra was closed
+in the middle of reads **Not finished**, and the list of steps is open. The step may
+have done its work or not. The AI gets the words of the chat with your next message,
+and not those steps. So read them first, then say what is left to do. When the reply
+was building a [workflow](workflows.md#say-what-you-want), what was made is kept. Open the
+workflow and say in the chat beside it what is missing.
+The steps read the same when you press **Stop** in the middle of one. Sovra saves the chat at each
+step, so words written after the last one are not kept. Leaving a chat and coming
+back to it stops nothing.
+
 ## Ollama
 
 Install Ollama once. For a selected local HTTP loopback connection, Sovra checks
@@ -293,15 +320,27 @@ reverse-proxy paths remain externally managed. Existing services stay running
 when Sovra quits; servers started by Sovra belong to its runtime.
 
 Discovery uses `/api/tags` and bounded
-`/api/show` requests for context, model family, parameter size, quantization and
-capabilities. Advertised maximum context can exceed the server's configured
-runtime context. A detail lookup failure does not hide an installed model.
+`/api/show` requests for context (including any Modelfile `num_ctx` limit), model
+family, parameter size, quantization and capabilities. Advertised maximum context
+can still exceed a server's runtime environment limit. A detail lookup failure
+does not hide an installed model, and capabilities already listed by `/api/tags`
+are kept if `/api/show` omits them.
 
-In the Ollama tab, select a server and enter an exact model tag to download.
-Downloads occur on that server and can be several GB. Progress streams into the
-Models view; successful completion refreshes its catalog. Cancel closes the
-download connection. Ollama may keep partial layers for a later retry. Editing
-or removing the destination also cancels its in-flight download.
+Direct Anthropic connections advertise tool calling alongside any capabilities
+returned by `/v1/models`. OpenAI-compatible discovery reads advertised context and
+output limits from common fields (`context_length`, `max_model_len`,
+`loaded_context_length`, `max_context_length`, `meta.n_ctx_train`,
+`max_output_tokens`, and `max_completion_tokens`).
+
+In the Ollama tab, select a server and click **Download a model** to browse the
+live [`ollama.com/library`](https://ollama.com/library) catalog filtered to your
+computer's memory and graphics memory (with **Refresh library** to update and a
+cached copy for offline use), or enter an exact model tag below. Sizes already
+installed on that server are marked **Installed**. Downloads occur on that
+server and can be several GB. Progress streams into the Models view; successful
+completion refreshes its catalog. Cancel closes the download connection. Ollama
+may keep partial layers for a later retry. Editing or removing the destination
+also cancels its in-flight download.
 
 ## Storage and implementation
 

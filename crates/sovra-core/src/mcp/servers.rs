@@ -938,7 +938,7 @@ impl McpState {
                 }
             }
         }
-        lines.push("Ask for what you need in chat. Manage servers and tool access in Connections → MCP servers. Add another with /connect-service.".into());
+        lines.push("Ask for what you need in chat. Manage servers and tool access in Connections → Apps and MCP servers. Add another with /connect-service.".into());
         lines.join("\n")
     }
 

@@ -9,14 +9,12 @@
 //! extracted text, so everything in flight (readers, channel, batch) stays under one cap.
 
 use std::io::{Read as _, Seek as _, SeekFrom};
-use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use cap_std::fs::Metadata;
-use rusqlite::{Connection, OpenFlags, OptionalExtension as _, params};
+use rusqlite::Connection;
 use sovra_core::file_index::{
     DocumentBudget, ExtractionState, IndexError, IndexedRoot, NoticeKind, ScanCancellation,
     ScanCancellationWatch, ScanObserver,
@@ -50,7 +48,7 @@ pub(super) fn work(
     // the writer, which re-checks before saving.
     let db = context
         .has_previous_files
-        .then(|| open_reader(&context.database).ok())
+        .then(|| super::known::open_reader(&context.database).ok())
         .flatten();
     loop {
         if shared.stopped() {
@@ -76,15 +74,6 @@ pub(super) fn work(
     }
 }
 
-fn open_reader(path: &Path) -> rusqlite::Result<Connection> {
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    Ok(db)
-}
-
 /// `None` means the scan stopped mid-file: nothing is reported, the old version stays.
 fn read(
     context: &ReadContext,
@@ -93,20 +82,6 @@ fn read(
     job: Job,
     work: &super::activity::ActiveFile<'_>,
 ) -> Option<Outcome> {
-    if let Some((digest, previous)) =
-        db.and_then(|db| unchanged(context, db, &job.path, &job.metadata))
-    {
-        return Some(Outcome::Read(Box::new(ReadFile {
-            name: job.name,
-            path: job.path,
-            metadata: job.metadata,
-            content_hash: digest,
-            previous: Some(previous),
-            prepared: None,
-            bytes: None,
-            _reservation: None,
-        })));
-    }
     // Legacy single-byte text can triple when decoded to UTF-8, so large *text* goes to
     // the streaming reader (on the writer) before the attachment decoder's budget applies.
     // Large PDFs, office files, media and archives stay here, in parallel.
@@ -129,6 +104,7 @@ fn read(
             note,
             notice: NoticeKind::Unreadable,
             tally: Tally::Skipped,
+            undecoded: false,
         });
     }
     let path = job.path.clone();
@@ -137,75 +113,16 @@ fn read(
         Ok(read) => read.map(|read| Outcome::Read(Box::new(read))),
         // Cancellation is not a failed read: keep the previous version.
         Err(_) if shared.stopped() => None,
-        Err(error) => Some(Outcome::Metadata {
+        Err(refused) => Some(Outcome::Metadata {
             path,
             metadata,
             state: ExtractionState::Failed,
-            note: error.to_string(),
+            note: refused.error.to_string(),
             notice: NoticeKind::Failed,
             tally: Tally::Failed,
+            undecoded: refused.undecoded,
         }),
     }
-}
-
-/// The saved digest when a file provably has not changed since it was last read, so it
-/// need not be read again (the incremental check git, Baloo and Spotlight rely on).
-///
-/// Same path, filesystem identity, size and modification second, a non-failed reading by
-/// the current extractor with the folder's current document budget — and, as git's
-/// "racy timestamp" guard, a modification second strictly before the last observation, so
-/// an edit made in the same second as the previous scan is never missed.
-fn unchanged(
-    context: &ReadContext,
-    db: &Connection,
-    path: &str,
-    before: &Metadata,
-) -> Option<(String, super::KnownVersion)> {
-    let modified = before
-        .modified()
-        .ok()
-        .and_then(|t| t.into_std().duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|t| i64::try_from(t.as_secs()).ok())?;
-    let size = i64::try_from(before.len()).ok()?;
-    let (file_id, version, digest, mime, revision): (String, String, String, String, String) = db
-        .prepare_cached(
-            "SELECT f.id, f.current_version, v.digest, v.mime, v.extractor_revision FROM index_files f
-             JOIN index_versions v ON v.id = f.current_version
-             WHERE f.root_id=?1 AND f.path=?2 AND f.identity=?3 AND f.available=1
-               AND f.byte_size=?4 AND f.modified=?5 AND f.observed>?5
-               AND f.extraction<>'failed'",
-        )
-        .ok()?
-        .query_row(
-            params![
-                context.root_id,
-                path,
-                identity(before),
-                size,
-                modified
-            ],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )
-        .optional()
-        .ok()
-        .flatten()?;
-    // Attachment decoders depend on the folder budget. Streamed text has its
-    // own revision and indexes the whole source for every document budget.
-    let expected = match revision.as_str() {
-        crate::index::history::EXTRACTOR_REVISION => {
-            super::version_id(context.budget, &file_id, &digest)
-        }
-        super::stream_text::REVISION => super::stream_text::version_id(&file_id, &digest),
-        _ => return None,
-    };
-    (expected == version).then_some((
-        digest,
-        super::KnownVersion {
-            file_id,
-            version,
-            mime,
-        },
-    ))
 }
 
 /// Lets extractors notice a writer failure as well as the person pressing Stop, so a
@@ -246,26 +163,43 @@ fn looks_like_text(job: &mut Job) -> bool {
         || crate::detection::formatted_text(&mime, &prefix)
 }
 
+/// Why a file was not read.
+struct Refused {
+    error: IndexError,
+    /// The whole file was read, and its contents are what stood in the way.
+    undecoded: bool,
+}
+
+impl From<IndexError> for Refused {
+    fn from(error: IndexError) -> Self {
+        Self {
+            error,
+            undecoded: false,
+        }
+    }
+}
+
 fn read_and_prepare(
     context: &ReadContext,
     shared: &Shared<'_>,
     db: Option<&Connection>,
     job: Job,
     work: &super::activity::ActiveFile<'_>,
-) -> Result<Option<ReadFile>, IndexError> {
+) -> Result<Option<ReadFile>, Refused> {
     let Job {
         mut file,
         name,
         path,
         metadata: before,
     } = job;
-    let source_limit = context.budget.source_bytes();
     let Some(mut reservation) = shared.reserve(before.len()) else {
         return Ok(None);
     };
     let mut bytes = Vec::new();
     let mut buffer = vec![0_u8; 64 * 1024];
-    let mut reader = file.by_ref().take(source_limit + 1);
+    // One byte more than the size shows whether that size is true. The size was checked
+    // against the folder's document budget before the file was sent here.
+    let mut reader = file.by_ref().take(before.len() + 1);
     loop {
         if shared.stopped() {
             return Ok(None);
@@ -278,15 +212,11 @@ fn read_and_prepare(
         bytes.extend_from_slice(&buffer[..count]);
         shared.bytes_read.fetch_add(count as u64, Relaxed);
     }
-    let after = file.metadata().map_err(|e| io_error(&e))?;
-    if bytes.len() as u64 > source_limit
-        || before.len() != after.len()
-        || before.modified().ok() != after.modified().ok()
-    {
-        return Err(IndexError(
-            "The file changed while being read. Refresh the folder to retry.".into(),
-        ));
-    }
+    super::whole(
+        bytes.len(),
+        &before,
+        &file.metadata().map_err(|e| io_error(&e))?,
+    )?;
     let content_hash = digest(&bytes);
     let physical = identity(&before);
     // A reader-side lookup failure (busy database, checkpoint) only costs an extraction;
@@ -322,13 +252,18 @@ fn read_and_prepare(
     } else {
         work.phase(super::ScanPhase::Extracting);
         let label = file_id.as_deref().unwrap_or(&path);
-        Some(super::prepare(
+        let prepared = super::prepare(
             label,
             &name,
             &bytes,
             context.budget,
             Some(&StopAware(shared)),
-        )?)
+        )
+        .map_err(|error| Refused {
+            error,
+            undecoded: true,
+        })?;
+        Some(prepared)
     };
     // Extractors may return partial output when cancelled; never let it replace a version.
     if shared.stopped() {
@@ -344,7 +279,6 @@ fn read_and_prepare(
         path,
         metadata: before,
         content_hash,
-        previous: None,
         // Only kept when extraction was skipped, so the writer can extract after all if
         // its authoritative view disagrees that this version is already saved.
         bytes: prepared.is_none().then_some(bytes),
@@ -488,5 +422,46 @@ mod tests {
         );
         drop((first, second));
         assert_eq!(*shared.budget.lock().expect("lock"), 100);
+    }
+
+    /// The kernel's version line: harmless, and made up when it is opened, so its size
+    /// is stated as zero.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_whose_size_is_not_true_is_refused_after_one_byte() {
+        let dir = cap_std::fs::Dir::open_ambient_dir("/proc", cap_std::ambient_authority())
+            .expect("the kernel's folder");
+        let file = dir.open("version").expect("a kernel file");
+        let metadata = file.metadata().expect("its metadata");
+        assert_eq!(metadata.len(), 0);
+        let observer = Observer;
+        let shared = Shared::new(&observer, ByteBudget::new(100));
+        let context = ReadContext {
+            root_id: "root".into(),
+            root_path: "/nowhere".into(),
+            generation: 1,
+            budget: DocumentBudget::default(),
+            database: "/nowhere".into(),
+            has_previous_files: false,
+        };
+        let root = crate::index::tests::plain_root("root", "/nowhere");
+        let live = super::super::activity::Live::new(&observer, &root, 1);
+        let work = live.working(1, super::super::ScanPhase::Reading, Some("version"));
+        let job = Job {
+            file,
+            name: "version".into(),
+            path: "version".into(),
+            metadata,
+        };
+        let Err(refused) = read_and_prepare(&context, &shared, None, job, &work) else {
+            panic!("a made-up file must not be read");
+        };
+        assert!(!refused.undecoded);
+        assert!(
+            refused.error.0.contains("its size states"),
+            "{}",
+            refused.error
+        );
+        assert_eq!(shared.bytes_read.load(Relaxed), 1);
     }
 }

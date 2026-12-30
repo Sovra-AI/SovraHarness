@@ -22,14 +22,34 @@ fn knowledge_keeps_search_collections_and_their_evidence_on_one_page(cx: &mut Te
         nav::click_in_sidebar(window, "nav-knowledge", cx);
         window.render_frame(cx);
         assert!(window.find("explore-query").visible());
+        assert!(window.try_find("knowledge-files").is_some());
+        assert!(window.try_find("knowledge-more-toggle").is_some());
         for id in [
-            "knowledge-files",
+            "knowledge-what-happened",
             "knowledge-relationships",
             "knowledge-memories",
             "knowledge-people",
             "knowledge-help",
         ] {
-            assert!(window.try_find(id).is_some());
+            assert!(
+                window.try_find(id).is_none(),
+                "{id} starts tucked under More in Knowledge"
+            );
+        }
+        knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+        window.click("knowledge-more-toggle", cx);
+        window.render_frame(cx);
+        for id in [
+            "knowledge-what-happened",
+            "knowledge-relationships",
+            "knowledge-memories",
+            "knowledge-people",
+            "knowledge-help",
+        ] {
+            assert!(
+                window.try_find(id).is_some(),
+                "{id} appears after opening More in Knowledge"
+            );
         }
         assert!(window.try_find("file-index-panel").is_none());
         for id in [
@@ -74,6 +94,8 @@ fn knowledge_keeps_search_collections_and_their_evidence_on_one_page(cx: &mut Te
         window.render_frame(cx);
         assert!(window.find("explore-query").visible());
         assert!(window.try_find("file-index-panel").is_none());
+        assert!(window.try_find("knowledge-more-toggle").is_some());
+        assert!(window.try_find("knowledge-relationships").is_none());
     })
     .unwrap();
 }
@@ -115,6 +137,9 @@ fn knowledge_sections_stay_reachable_at_minimum_wide_and_double_text_sizes(
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
                 assert!(window.try_find("knowledge-auto-status").is_none());
+                assert!(window.try_find("knowledge-relationships").is_none());
+                knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 knowledge_support::reveal(window, "knowledge-relationships", cx);
                 window.click("knowledge-relationships", cx);
                 knowledge_support::reveal(window, "knowledge-auto-status", cx);
@@ -132,6 +157,10 @@ fn knowledge_sections_stay_reachable_at_minimum_wide_and_double_text_sizes(
                     ("knowledge-people", "people-empty"),
                     ("knowledge-help", "knowledge-intro"),
                 ] {
+                    if section != "knowledge-files" {
+                        knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+                        window.click("knowledge-more-toggle", cx);
+                    }
                     knowledge_support::reveal(window, section, cx);
                     window.click(section, cx);
                     knowledge_support::reveal(window, content, cx);
@@ -206,6 +235,8 @@ fn memory_search_consent_discloses_destination_and_fits_each_layout(cx: &mut Tes
             cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
+                knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 knowledge_support::reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);
@@ -321,6 +352,8 @@ fn the_built_in_search_helper_is_offered_first_and_shown_while_in_use(cx: &mut T
                 };
             let request_id = cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
+                knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 knowledge_support::reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);
@@ -425,6 +458,8 @@ fn knowledge_tab_shows_the_memory_story_not_the_chat(cx: &mut TestAppContext) {
         window.render_frame(cx);
         nav::click_in_sidebar(window, "nav-knowledge", cx);
         window.render_frame(cx);
+        knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+        window.click("knowledge-more-toggle", cx);
         knowledge_support::reveal(window, "knowledge-help", cx);
         window.click("knowledge-help", cx);
         window.render_frame(cx);
@@ -687,6 +722,10 @@ fn live_memory_status_and_service_disclosure_fit_all_layouts(cx: &mut TestAppCon
                     shell.update(cx, |shell, cx| shell.select_tab(NavTab::Knowledge, cx));
                     window.render_frame(cx);
                     if window.try_find("conversation-memory-status").is_none() {
+                        if window.try_find("knowledge-memories").is_none() {
+                            knowledge_support::reveal(window, "knowledge-more-toggle", cx);
+                            window.click("knowledge-more-toggle", cx);
+                        }
                         knowledge_support::reveal(window, "knowledge-memories", cx);
                         window.click("knowledge-memories", cx);
                     }

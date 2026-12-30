@@ -694,12 +694,16 @@ impl CodeView {
                 || active.clone(),
                 |file| readout::file_text(&active, &file.text),
             );
+        // One line. A wrapped bar was taller than the editor, so the picture was
+        // laid out under the page. The file name shrinks; the switches stay.
         let mut row = h_flex()
             .id("code-file-tabs")
             .test_support()
             .w_full()
             .min_w_0()
-            .flex_wrap()
+            .flex_nowrap()
+            .flex_shrink_0()
+            .overflow_hidden()
             .items_center()
             .gap(t.space.compact)
             .px(t.space.small)
@@ -721,19 +725,22 @@ impl CodeView {
             let sid = session.id.clone();
             let target = path.clone();
             row = row.child(
-                design::button(tab_id, label, cx)
-                    .ghost()
-                    .selected(selected)
-                    .toggled(selected)
-                    .tooltip(if unsaved {
-                        format!("{path} (not saved)")
-                    } else {
-                        path.clone()
-                    })
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.open_file(&sid, &target, cx);
-                        cx.notify();
-                    })),
+                div().min_w_0().flex_shrink_1().overflow_hidden().child(
+                    design::button(tab_id, label, cx)
+                        .ghost()
+                        .selected(selected)
+                        .toggled(selected)
+                        .max_w_full()
+                        .tooltip(if unsaved {
+                            format!("{path} (not saved)")
+                        } else {
+                            path.clone()
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.open_file(&sid, &target, cx);
+                            cx.notify();
+                        })),
+                ),
             );
             if selected {
                 let close_id: SharedString = format!("code-file-tab-close-{path}").into();
@@ -842,9 +849,12 @@ impl CodeView {
                 .test_support()
                 .role(Role::Group)
                 .aria_label(readout::VIEWER)
-                .size_full()
+                .flex_1()
+                .w_full()
+                .h_full()
                 .min_w_0()
                 .min_h_0()
+                .overflow_hidden()
                 .child(row)
                 .children(save_error.map(|message| {
                     div()
@@ -924,12 +934,13 @@ impl CodeView {
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .overflow_hidden()
                         .p(t.space.medium)
                         .bg(t.code_background)
                         .child(
                             img(Arc::new(Image::from_bytes(ImageFormat::Svg, bytes)))
                                 .w_full()
+                                .h_full()
                                 .max_h(t.diff.drawing_max_height),
                         )
                 } else {

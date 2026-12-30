@@ -7,6 +7,7 @@ use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig};
 use gpui_kit::{
     App, Bounds, Context, IntoElement, Pixels, Size, Styled as _, WeakEntity, Window, canvas, size,
 };
+use sovra_core::code::panes::PER_REM;
 use sovra_core::models::InterfaceScale;
 
 use super::tokens;
@@ -120,6 +121,70 @@ pub fn width_probe<V: 'static>(
     })
 }
 
+/// How wide the element it is placed in is, in whole rems, for what lays its
+/// parts out by the room there is and not by a class of width.
+pub(crate) fn room_probe<V: 'static>(
+    view: &Context<V>,
+    room: fn(&mut V) -> &mut u16,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, room, |size, window| whole_rems(size.width, window))
+}
+
+/// How high it is, in whole rems.
+pub(crate) fn height_probe<V: 'static>(
+    view: &Context<V>,
+    height: fn(&mut V) -> &mut u16,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, height, |size, window| whole_rems(size.height, window))
+}
+
+fn whole_rems(length: Pixels, window: &Window) -> u16 {
+    let rems = (length / window.rem_size()).floor().clamp(0., 1_000.);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a whole number from 0 to 1000"
+    )]
+    let rems = rems as u16;
+    rems
+}
+
+/// Tells where the element it is placed in is drawn, each time it is.
+pub(crate) fn drawn_probe(drawn: impl FnOnce(Bounds<Pixels>) + 'static) -> impl IntoElement {
+    canvas(move |at, _, _| drawn(at), |_, (), _, _| {})
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+}
+
+/// A size in points as the page uses it, so it follows the text size.
+pub fn from_points(points: u16) -> gpui_kit::Rems {
+    gpui_kit::Rems(f32::from(points) / f32::from(PER_REM))
+}
+
+/// Measures the element it is placed in, like [`width_probe`], and stores the room
+/// it has across and down in points, a sixteenth of a rem, so the size follows the
+/// text size like everything else.
+pub fn room_points_probe<V: 'static>(
+    view: &Context<V>,
+    room: fn(&mut V) -> &mut Option<(u16, u16)>,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, room, |size, window| {
+        let points = |length: Pixels| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a pane is never negative, and the value is clamped first"
+            )]
+            let points = (length / window.rem_size() * f32::from(PER_REM))
+                .floor()
+                .clamp(0., f32::from(u16::MAX)) as u16;
+            points
+        };
+        Some((points(size.width), points(size.height)))
+    })
+}
 /// Below 30rem the history minimum (12.5rem), header, profile and spacing
 /// leave too little space for several complete navigation rows.
 pub(crate) fn sidebar_height_probe<V: 'static>(
@@ -129,6 +194,36 @@ pub(crate) fn sidebar_height_probe<V: 'static>(
     pane_probe(view, short, |size, window| {
         size.height / window.rem_size() < 30.
     })
+}
+
+/// Whether a pane is so low that its title and what it says share one line,
+/// and what it shows gets the rest.
+pub(crate) fn low_pane_probe<V: 'static>(
+    view: &Context<V>,
+    low: fn(&mut V) -> &mut bool,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, low, |size, window| {
+        size.height / window.rem_size() < 30.
+    })
+}
+
+/// Whether a pane is so narrow that the buttons beside its title are signs alone, so
+/// that all of it stays one row.
+pub(crate) fn narrow_pane_probe<V: 'static>(
+    view: &Context<V>,
+    narrow: fn(&mut V) -> &mut bool,
+) -> impl IntoElement + use<V> {
+    pane_probe(view, narrow, |size, window| {
+        size.width / window.rem_size() < 22.
+    })
+}
+
+/// Whether the window has room for the sidebar, a chat at its full reading
+/// width and as much again beside it. Only the shell reads the window.
+pub(crate) fn has_room_beside_a_whole_chat(window: &Window, cx: &App) -> bool {
+    let layout = tokens(cx).layout;
+    let (width, _) = window_room(window);
+    width >= layout.sidebar_width.0 + layout.reading_width.0 * 2.
 }
 
 fn pane_probe<V: 'static, T: Eq + 'static>(

@@ -41,8 +41,15 @@ pub(crate) struct GoToPiChat {
 }
 impl gpui_kit::EventEmitter<GoToPiChat> for ModelsView {}
 
+/// The shell opens a workflow that uses a connected app.
+pub(crate) struct OpenWorkflow(pub(crate) sovra_core::workflows::WorkflowId);
+impl gpui_kit::EventEmitter<OpenWorkflow> for ModelsView {}
+
 pub(crate) struct GoToChat;
 impl gpui_kit::EventEmitter<GoToChat> for ModelsView {}
+
+pub(crate) struct OpenShareSheet(pub(crate) crate::group_share_sheet::ShareItem);
+impl gpui_kit::EventEmitter<OpenShareSheet> for ModelsView {}
 
 pub(crate) struct StartSystemTour;
 impl gpui_kit::EventEmitter<StartSystemTour> for ModelsView {}
@@ -72,6 +79,7 @@ impl gpui_kit::EventEmitter<OpenGroups> for ModelsView {}
     reason = "independent view flags; a state enum would be artificial"
 )]
 pub struct ModelsView {
+    pub(crate) security_settings: Entity<crate::security_settings::SecuritySettings>,
     pub(crate) server_settings: Entity<crate::server_settings::ServerSettings>,
     pub(crate) state: ModelsState,
     pub(crate) home_open: bool,
@@ -107,6 +115,8 @@ pub struct ModelsView {
     pub(crate) bug_reports_open: bool,
     /// Settings shows only what closing Sovra does, as `/keep-working` opens it.
     pub(crate) closing_open: bool,
+    /// Settings shows Account & security directly (from sidebar profile or `/encryption`).
+    pub(crate) security_open: bool,
     /// The Connections tab is showing this view.
     pub(crate) connections_page: bool,
     /// The Groups tab is showing this view (it owns the group state and form).
@@ -168,6 +178,10 @@ pub struct ModelsView {
     pub(crate) delete_confirmation: Option<String>,
     pub(crate) download_name: Entity<InputState>,
     pub(crate) download_connection: Entity<Selector>,
+    pub(crate) library_search: Entity<InputState>,
+    pub(crate) library_only_fits: bool,
+    pub(crate) library_chat_only: bool,
+    pub(crate) library_shown: usize,
     pub(crate) compare: Vec<ModelKey>,
     pub(crate) compare_open: bool,
     pub(crate) connections: sovra_core::connections::ConnectionsState,
@@ -275,6 +289,10 @@ impl ModelsView {
         let download_name = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Model name from ollama.com, e.g. qwen3:8b")
         });
+        let library_search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("Search Ollama models (e.g. qwen3, gemma4, llama3, deepseek)…")
+        });
         let always_context_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(
                 "e.g. Explain things simply without technical jargon. Use short bullet points.",
@@ -317,6 +335,16 @@ impl ModelsView {
                     view.read_filters(cx);
                 }
             }),
+            cx.subscribe_in(
+                &library_search,
+                window,
+                |view, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        view.library_shown = 12;
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &change_search,
                 window,
@@ -365,7 +393,10 @@ impl ModelsView {
                 |view, _, _: &SelectEvent<SearchableVec<Choice>>, _, cx| view.read_filters(cx),
             ));
         }
+        let security_settings =
+            cx.new(|cx| crate::security_settings::SecuritySettings::new(window, cx));
         Self {
+            security_settings,
             server_settings: cx.new(|cx| crate::server_settings::ServerSettings::new(window, cx)),
             state: ModelsState::default(),
             home_open: true,
@@ -399,6 +430,7 @@ impl ModelsView {
             settings_open: false,
             bug_reports_open: false,
             closing_open: false,
+            security_open: false,
             connections_page: false,
             groups_page: false,
             open_kind: None,
@@ -431,6 +463,10 @@ impl ModelsView {
             delete_confirmation: None,
             download_name,
             download_connection,
+            library_search,
+            library_only_fits: true,
+            library_chat_only: true,
+            library_shown: 12,
             compare: Vec::new(),
             compare_open: false,
             connections: sovra_core::connections::ConnectionsState::default(),
@@ -1123,6 +1159,21 @@ impl ModelsView {
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(GoToChat))),
                 );
             }
+        } else {
+            let can_borrow = self.groups.memberships.iter().any(|g| g.can_borrow_ai);
+            actions = actions.child(
+                design::button(
+                    "models-borrow-group-ai",
+                    if can_borrow {
+                        "Borrow an AI from a group"
+                    } else {
+                        "Join a group to borrow an AI"
+                    },
+                    cx,
+                )
+                .small()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenGroups))),
+            );
         }
         actions = actions.child(
             design::button("models-open-settings", "AI Keys & Settings", cx)
@@ -1507,6 +1558,15 @@ impl ModelsView {
         self.reset_filters(window, cx);
     }
 
+    pub(crate) fn ensure_ollama_library(&mut self, cx: &mut Context<Self>) {
+        if !self.state.ollama_library.loading
+            && self.state.ollama_library.models.is_empty()
+            && self.state.ollama_library.error.is_none()
+        {
+            self.send(ModelCommand::RefreshOllamaLibrary, cx);
+        }
+    }
+
     fn row(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let key = self.rows[index].clone();
@@ -1544,18 +1604,32 @@ impl ModelsView {
             format!("   ·   {}", capability_tags.join(" · "))
         };
         let kind = model.kind();
+        let fit_suffix = if connection_obj.is_some_and(|c| c.kind == ProviderKind::Ollama)
+            && let Some(hw) = self.state.hardware.as_ref()
+        {
+            let fit = sovra_core::models::installed_model_fit(model, hw);
+            if fit == sovra_core::models::HardwareFit::Unknown {
+                String::new()
+            } else {
+                format!("   ·   {}", fit.label())
+            }
+        } else {
+            String::new()
+        };
         let metrics = if kind == ModelKind::Chat {
             format!(
-                "Chat   ·   Memory {}   ·   {}{}",
+                "Chat   ·   Memory {}   ·   {}{}{}",
                 compact_count(model.context_length),
                 price_summary(model),
+                fit_suffix,
                 capabilities_str,
             )
         } else {
             format!(
-                "{}   ·   Not for chat   ·   {}",
+                "{}   ·   Not for chat   ·   {}{}",
                 kind.tag(),
-                price_summary(model)
+                price_summary(model),
+                fit_suffix,
             )
         };
         let badge_text = if active {
@@ -1714,14 +1788,32 @@ impl ModelsView {
             .gap(t.space.small)
             .child(self.filters(cx));
         if self.filter.scope == CatalogScope::Ollama {
-            content = content.child(
-                design::button("ollama-toggle-download", "Download a model", cx).on_click(
-                    cx.listener(|view, _, _, cx| {
-                        view.download_open = !view.download_open;
-                        cx.notify();
-                    }),
-                ),
-            );
+            let mut download_bar = h_flex()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    design::button("ollama-toggle-download", "Download a model", cx).on_click(
+                        cx.listener(|view, _, _, cx| {
+                            view.download_open = !view.download_open;
+                            if view.download_open {
+                                view.ensure_ollama_library(cx);
+                            }
+                            cx.notify();
+                        }),
+                    ),
+                );
+            if let Some(hw) = &self.state.hardware {
+                let summary = hw.local_model_summary();
+                download_bar = download_bar.child(
+                    caption(summary.clone(), cx)
+                        .id("ollama-tab-hardware-summary")
+                        .test_support()
+                        .aria_label(summary),
+                );
+            }
+            content = content.child(download_bar);
             if self.download_open {
                 content = content.child(self.render_download(cx));
             } else if let Some(progress) = &self.state.pull_progress {
@@ -1938,7 +2030,7 @@ impl ModelsView {
             return page
                 .child(
                     v_flex()
-                        .id("ollama-download-panel")
+                        .id("ollama-download-scroll")
                         .test_support()
                         .flex_1()
                         .min_h_0()

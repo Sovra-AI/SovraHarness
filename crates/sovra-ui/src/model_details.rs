@@ -169,6 +169,19 @@ impl ModelsView {
             .child(labelled_detail_line("model-details-output", "Longest reply (tokens)", compact_count(model.max_output_tokens), cx))
             .child(labelled_detail_line("model-details-inputs", "Understands", list_or_unknown(&model.input_modalities), cx))
             .child(labelled_detail_line("model-details-outputs", "Creates", list_or_unknown(&model.output_modalities), cx));
+        if connection.is_some_and(|c| c.kind == ProviderKind::Ollama)
+            && let Some(hw) = self.state.hardware.as_ref()
+        {
+            let fit = sovra_core::models::installed_model_fit(model, hw);
+            if fit != sovra_core::models::HardwareFit::Unknown {
+                panel = panel.child(labelled_detail_line(
+                    "model-details-pc-fit",
+                    "Runs on this PC",
+                    fit.label(),
+                    cx,
+                ));
+            }
+        }
         if model.output_modalities.is_empty() {
             panel = panel.child(caption("This service doesn't say what the model can do. It will be checked when you send a message.",cx));
         }

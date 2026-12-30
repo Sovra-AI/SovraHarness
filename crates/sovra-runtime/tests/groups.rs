@@ -511,6 +511,7 @@ impl Computer {
                     helper_model: helper,
                     more: Some(more.clone()),
                     network: None,
+                    blobs_dir: None,
                 }),
                 training,
                 ..RuntimeServices::default()
@@ -1110,6 +1111,8 @@ async fn shared_artifacts_reach_a_new_member_in_rounds_and_edits_become_new_vers
             new_version_of: None,
             local_id: String::new(),
             with: None,
+            space: None,
+            request_id: None,
         });
         mum.artifacts(|artifacts| artifacts.len() == n + 1).await;
     }
@@ -1121,6 +1124,8 @@ async fn shared_artifacts_reach_a_new_member_in_rounds_and_edits_become_new_vers
         new_version_of: None,
         local_id: String::new(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let list = mum
         .artifacts(|artifacts| artifacts.len() == 21)
@@ -1158,6 +1163,8 @@ async fn shared_artifacts_reach_a_new_member_in_rounds_and_edits_become_new_vers
         new_version_of: Some(list.id),
         local_id: String::new(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let seen = mum
         .artifacts(|artifacts| artifacts.iter().any(|a| a.content.contains("bread")))
@@ -1180,6 +1187,8 @@ async fn shared_artifacts_reach_a_new_member_in_rounds_and_edits_become_new_vers
         new_version_of: None,
         local_id: String::new(),
         with: None,
+        space: None,
+        request_id: None,
     });
     mum.wait(|event| matches!(event, GroupEvent::Problem(_)).then_some(()))
         .await;
@@ -1321,11 +1330,13 @@ async fn a_key_id_handed_out_twice_with_different_keys_hides_nothing() {
             prev: None,
             deps: Vec::new(),
             at: sovra_core::Timestamp(0),
+            membership_heads: Vec::new(),
+            payload_hash: None,
             body: KnowledgeBody::KeyGrant {
                 key,
                 grants: vec![(
                     dad_device,
-                    Bytes(cipher.seal_for(&dad_device, &other).expect("seals")),
+                    Bytes::from(cipher.seal_for(&dad_device, &other).expect("seals")),
                 )],
             },
         });
@@ -1345,9 +1356,11 @@ async fn a_key_id_handed_out_twice_with_different_keys_hides_nothing() {
             prev: Some(grant.hash()),
             deps: Vec::new(),
             at: sovra_core::Timestamp(1),
+            membership_heads: Vec::new(),
+            payload_hash: None,
             body: KnowledgeBody::Sealed {
                 key,
-                ciphertext: Bytes(cipher.encrypt(&other, &aad, &note).expect("encrypts")),
+                ciphertext: Bytes::from(cipher.encrypt(&other, &aad, &note).expect("encrypts")),
             },
         });
         record.knowledge.push(grant);
@@ -1795,6 +1808,8 @@ async fn a_shared_helper_and_schedule_reach_others_as_templates_to_copy() {
             personality: None,
         },
         with: None,
+        space: None,
+        request_id: None,
     });
     mum.send(GroupCommand::ShareTemplate {
         template: sovra_core::group::Template::Schedule {
@@ -1803,6 +1818,8 @@ async fn a_shared_helper_and_schedule_reach_others_as_templates_to_copy() {
             prompt: "Remind us to put the bins out.".into(),
         },
         with: None,
+        space: None,
+        request_id: None,
     });
     let templates = dad
         .wait(|event| match event {
@@ -2192,6 +2209,8 @@ async fn failed_shares_are_not_visible_or_saved_by_a_later_retry() {
             new_version_of: None,
             local_id: String::new(),
             with: None,
+            space: None,
+            request_id: None,
         },
     ];
     for command in &commands {
@@ -2937,9 +2956,13 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
     let mut changed_worker = good.clone();
     changed_worker.lease.worker = DeviceId([9; 32]);
     let mut short = good.clone();
-    short.pseudo_gradient.0.pop();
+    let mut short_bytes = short.pseudo_gradient.0.to_vec();
+    short_bytes.pop();
+    short.pseudo_gradient = sovra_core::group::Bytes::from(short_bytes);
     let mut non_finite = good.clone();
-    non_finite.pseudo_gradient.0[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    let mut nf_bytes = non_finite.pseudo_gradient.0.to_vec();
+    nf_bytes[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+    non_finite.pseudo_gradient = sovra_core::group::Bytes::from(nf_bytes);
     let mut wrong_tokens = good.clone();
     wrong_tokens.tokens = wrong_tokens.tokens.saturating_add(1);
     let mut changed_model = good.clone();
@@ -3623,6 +3646,86 @@ async fn a_document_on_its_way_is_not_sent_again_by_a_catch_up() {
     );
 }
 
+/// Dad's computer asks for what it is missing at the very moment Mum's saves something new
+/// for him. What Mum's sends by itself is on its way from the moment anyone can see it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_catch_up_that_waits_while_something_is_shared_is_not_handed_it_too() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 95).await;
+    mum.send(invite("Dad"));
+    let link = mum.link().await;
+    let dad = Computer::start(&net, 96);
+    dad.send(GroupCommand::Join {
+        link,
+        computer_name: "Desktop".into(),
+    });
+    let family = dad.roster(|state| state.people.len() == 2).await;
+    mum.roster(|state| state.people.len() == 2).await;
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("mum listening");
+    let offered = {
+        let (group, dad) = (family.group, dad.device);
+        move || {
+            let handler = handler.clone();
+            async move {
+                let request = PeerRequest::Sync {
+                    group,
+                    membership: BTreeSet::new(),
+                    knowledge: BTreeSet::new(),
+                    from: PeerAddress {
+                        device: dad,
+                        relay: None,
+                        addrs: vec!["loopback".into()],
+                    },
+                };
+                match handler.handle(dad, request).await {
+                    PeerResponse::Synced { knowledge, .. } => knowledge.len(),
+                    other => panic!("unexpected answer: {other:?}"),
+                }
+            }
+        }
+    };
+    let before = offered().await;
+
+    // Nothing Mum's computer sends arrives, so all of it stays on its way.
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    *net.slow_pushes.lock().expect("not poisoned") = Some(gate.clone());
+    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut asking = tokio::task::JoinSet::new();
+    for _ in 0..3 {
+        let (offered, done) = (offered.clone(), done.clone());
+        asking.spawn(async move {
+            let mut most = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                most = most.max(offered().await);
+            }
+            most
+        });
+    }
+    for note in ["The first letter", "The second letter", "The third letter"] {
+        mum.send(GroupCommand::Share {
+            text: note.into(),
+            about: Vec::new(),
+            with: None,
+        });
+        mum.knowledge(|details| has(details, note)).await;
+    }
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    for most in asking.join_all().await {
+        assert_eq!(most, before, "a second copy was handed out");
+    }
+
+    // They arrive once, and are there.
+    gate.add_permits(64);
+    dad.knowledge(|details| has(details, "The third letter"))
+        .await;
+}
+
 // ---- several groups on one computer ------------------------------------------
 
 impl Computer {
@@ -3672,6 +3775,13 @@ fn scripted_memberships(name: &str) -> GroupEvent {
         you: "Mum".into(),
         shown: true,
         new: 0,
+        role: Role::Admin,
+        can_share: true,
+        can_borrow_ai: false,
+        online_peers: 0,
+        total_peers: 0,
+        circles: Vec::new(),
+        others: Vec::new(),
     }])
 }
 
@@ -3799,7 +3909,9 @@ async fn a_computer_can_be_in_several_groups_and_keeps_them_apart() {
     });
     let told = dad
         .wait(|event| match event {
-            GroupEvent::Shared { group, group_name } if group == work => Some(group_name),
+            GroupEvent::Shared {
+                group, group_name, ..
+            } if group == work => Some(group_name),
             _ => None,
         })
         .await;
@@ -4138,6 +4250,7 @@ fn start_flaky(
                 helper_model: None,
                 more: None,
                 network,
+                blobs_dir: None,
             }),
             ..RuntimeServices::default()
         },
@@ -4589,4 +4702,179 @@ async fn missing_discovery_offers_an_explicit_link_instead_of_a_useless_code() {
     assert_eq!(*net.pairing.lock().expect("not poisoned"), BTreeMap::new());
     mum.send(invite("Dad"));
     assert!(mum.link().await.starts_with("sovra://join/"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn circle_addition_and_role_promotion_grant_historical_keys() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 161).await;
+    mum.send(invite_as("Sam", Role::Contributor));
+    let sam = joined(&net, 162, mum.link().await, 2).await;
+    let roster = mum.roster(|r| r.admits(&sam.device)).await;
+    let sam_person = roster.owner_of(&sam.device).unwrap().person;
+    let mum_person = roster.owner_of(&mum.device).unwrap().person;
+
+    // Mum shares a note before promoting Sam from Contributor to Member.
+    mum.send(GroupCommand::Share {
+        text: "Earlier family note".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|details| has(details, "Earlier family note"))
+        .await;
+
+    // Promote Sam -> Member: Mum issues historical KeyGrants so Sam reads it.
+    mum.send(GroupCommand::ChangeRole {
+        person: sam_person,
+        role: Role::Member,
+    });
+    sam.knowledge(|details| has(details, "Earlier family note"))
+        .await;
+
+    // Create a circle without Sam, share inside it, then add Sam.
+    let slug = sovra_core::swarm::department::DepartmentId::new("legal").expect("slug");
+    mum.send(GroupCommand::SetDepartment {
+        slug: slug.clone(),
+        name: "Legal".into(),
+        members: [mum_person].into_iter().collect(),
+    });
+    let dept_id = mum
+        .roster(|r| r.departments.values().any(|d| d.slug == slug))
+        .await
+        .departments
+        .iter()
+        .find(|(_, d)| d.slug == slug)
+        .map(|(id, _)| *id)
+        .expect("dept id");
+    mum.send(GroupCommand::ShareInDepartment {
+        department: dept_id,
+        text: "Historical circle note".into(),
+        about: Vec::new(),
+    });
+    mum.knowledge(|details| has(details, "Historical circle note"))
+        .await;
+    mum.send(GroupCommand::SetDepartment {
+        slug,
+        name: "Legal".into(),
+        members: [mum_person, sam_person].into_iter().collect(),
+    });
+    sam.knowledge(|details| has(details, "Historical circle note"))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn contributor_note_reaches_admin_across_sync() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 165).await;
+    mum.send(invite_as("Sam", Role::Contributor));
+    let sam = joined(&net, 166, mum.link().await, 2).await;
+    mum.roster(|r| r.admits(&sam.device)).await;
+
+    sam.send(GroupCommand::Share {
+        text: "Field report from contributor".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.send(GroupCommand::CheckNow);
+    mum.knowledge(|details| has(details, "Field report from contributor"))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_file_transfers_chunks_and_erase_removes_it() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 168).await;
+    mum.send(invite("Dad"));
+    let dad = joined(&net, 169, mum.link().await, 2).await;
+    mum.roster(|r| r.admits(&dad.device)).await;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let src = tmp.path().join("notes.bin");
+    let payload: Vec<u8> = (0u32..(300 * 1024))
+        .map(|i| u8::try_from(i % 251).expect("fits in u8"))
+        .collect();
+    std::fs::write(&src, &payload).expect("write");
+
+    mum.send(GroupCommand::ShareFile {
+        path: src.to_string_lossy().into_owned(),
+        file_name: "notes.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        caption: "Binary backup".into(),
+        space: sovra_core::group::Space::Group,
+        request_id: Some(sovra_core::group::ShareRequestId(77)),
+    });
+    mum.wait(|event| match event {
+        GroupEvent::Shared {
+            request_id: Some(sovra_core::group::ShareRequestId(77)),
+            ..
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+    let file_id = dad
+        .wait(|event| match event {
+            GroupEvent::Files(files) if !files.is_empty() => Some(files[0].id),
+            _ => None,
+        })
+        .await;
+    let out = tmp.path().join("saved-notes.bin");
+    dad.send(GroupCommand::SaveFileLocally {
+        id: file_id,
+        target_path: Some(out.to_string_lossy().into_owned()),
+    });
+    dad.wait(|event| match event {
+        GroupEvent::FileProgress { id, percent: 100 } if id == file_id => Some(()),
+        _ => None,
+    })
+    .await;
+    assert_eq!(std::fs::read(&out).expect("read saved"), payload);
+
+    mum.send(GroupCommand::Erase { detail: file_id });
+    dad.wait(|event| match event {
+        GroupEvent::Files(files)
+            if files
+                .iter()
+                .any(|f| f.id == file_id && matches!(f.status, DetailStatus::Redacted)) =>
+        {
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_group_audit_does_not_fork_across_two_groups() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 171).await;
+    mum.send(GroupCommand::Share {
+        text: "Family note".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|d| has(d, "Family note")).await;
+    mum.send(GroupCommand::Create {
+        name: "Work".into(),
+        your_name: "Alice".into(),
+        computer_name: "Laptop".into(),
+    });
+    let work = mum.roster(|r| r.name == "Work").await;
+    mum.send(GroupCommand::Share {
+        text: "Work note".into(),
+        about: Vec::new(),
+        with: None,
+    });
+    mum.knowledge(|d| has(d, "Work note")).await;
+    let summary = mum
+        .wait(|event| match event {
+            GroupEvent::Audit(summary) if summary.checked => Some(summary),
+            _ => None,
+        })
+        .await;
+    assert!(
+        summary.forked.is_empty(),
+        "audit forked: {:?}",
+        summary.forked
+    );
+    assert_eq!(work.name, "Work");
 }

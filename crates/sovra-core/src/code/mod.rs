@@ -33,12 +33,14 @@ mod headless;
 pub mod held;
 pub mod inbox;
 pub mod integration;
+pub mod live_output;
 pub mod mention;
 mod mode;
 mod model_shown;
 mod models;
 pub mod more;
 mod output;
+pub mod panes;
 pub mod patch;
 mod path;
 mod permissions;
@@ -65,6 +67,7 @@ pub mod visible;
 pub mod webfetch;
 
 pub use agents::{CodeAgent, default_rules, session_rules};
+pub(crate) use catastrophe::secret_name;
 pub use catastrophe::{Catastrophe, catastrophe};
 pub use checkpoints::{Before, Checkpoint, CheckpointLog, RestoreFile};
 pub use commands::{
@@ -91,7 +94,7 @@ pub use git::{
     configured_worktree_folder, parse_name_status, sovra_worktree, valid_branch_name,
     valid_commit_message, valid_review_base, valid_worktree_root, worktree_folder,
 };
-pub use glob::PathPattern;
+pub use glob::{PathPattern, fuzzy_file_score};
 pub use headless::{
     HEADLESS_FLAG, HEADLESS_USAGE, HeadlessRequest, HeadlessStep, MAX_ATTACHED_FILE_BYTES,
     attach_files, continue_session, event_session, headless_line, headless_step,
@@ -341,6 +344,8 @@ pub struct AgentStart {
     pub folder: String,
     /// What it should do, sent as its first request.
     pub prompt: String,
+    /// What the person wants to call it; without one its request names it.
+    pub name: Option<String>,
     /// Who does the work; `None` is Sovra's own helper.
     pub engine: Option<String>,
     pub mode: PermissionMode,
@@ -354,6 +359,24 @@ pub struct AgentStart {
     /// `prompt` is its own part. An empty id joins the feature with the same goal
     /// in this project, or starts a new one ([`feature::joins`]).
     pub feature: Option<feature::Feature>,
+}
+
+impl AgentStart {
+    /// What the session is called from the start: the person's name for it, else a
+    /// short title made from its request, or from the goal its request sets. Another
+    /// company's tool has no goals, so there the words count as they were typed.
+    pub fn title(&self) -> String {
+        self.name
+            .as_deref()
+            .and_then(normalize_session_title)
+            .unwrap_or_else(|| {
+                if self.engine.is_none() {
+                    goal::start_title(&self.prompt)
+                } else {
+                    board::title_for(&self.prompt)
+                }
+            })
+    }
 }
 
 /// Requests from the Code tab to the runtime.
@@ -568,8 +591,9 @@ pub enum CodeCommand {
         session_id: String,
         base: Option<String>,
     },
-    /// Starts (or shows again) one of the agent's terminals: the person's own shell
-    /// in the project folder. `console` is its number ([`console::FIRST`] for the
+    /// Opens the person's shell in a session's working folder or, with a
+    /// [`console::project_key`] in `session_id`, directly in a project folder.
+    /// `console` is its number ([`console::FIRST`] for the
     /// first; [`console::next_number`] for another). Answers with
     /// [`CodeEvent::Console`], or an error at the limits ([`console::may_open`]).
     ConsoleOpen {
@@ -727,6 +751,11 @@ pub enum CodeCommand {
         agent: String,
         text: terminal_agents::Message,
     },
+    /// Keeps the person's own name for a session of another program.
+    NameTerminalSession {
+        agent: String,
+        name: terminal_agents::Name,
+    },
     TerminalSetup {
         provider: terminal_agents::Provider,
         enable: bool,
@@ -844,6 +873,10 @@ pub enum CodeCommand {
     Run {
         session_id: String,
     },
+    /// Starts or stops a web project by itself and shows its page beside the
+    /// conversation. Answers with [`CodeEvent::LiveOutput`], or an error when
+    /// nothing was started.
+    Live(live_output::LiveCommand),
     /// Saves an explicit editor edit without overwriting a newer file on disk.
     SaveFile {
         session_id: String,
@@ -868,6 +901,9 @@ pub enum CodeCommand {
 /// Runtime notifications for the Code tab. Mutations acknowledge durable saves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodeEvent {
+    /// Number of retained delegations per saved session, available before
+    /// opening the full conversations or reading their recent messages.
+    SubagentCounts(BTreeMap<String, usize>),
     /// Which project is in front and which were taken off the list, as saved.
     Projects(projects::ProjectChoice),
     TerminalAgents(std::sync::Arc<terminal_agents::Snapshot>),
@@ -1043,7 +1079,7 @@ pub enum CodeEvent {
         session_id: String,
         agent: Option<String>,
     },
-    /// What one of the agent's terminals shows now. A shell that ended by itself
+    /// What a terminal shows now. A shell that ended by itself
     /// sends a last screen with `ended` set; `None` once the terminal is closed,
     /// its agent is archived or Sovra stops.
     Console {
@@ -1051,6 +1087,15 @@ pub enum CodeEvent {
         console: u32,
         screen: Option<console::ConsoleScreen>,
     },
+    /// What Run would start by itself, and how the session's page is doing. Always
+    /// the whole of it.
+    LiveOutput {
+        session_id: String,
+        live: live_output::LiveOutput,
+    },
+    /// A paired phone asked for work here, so nobody may be sitting at the window: a
+    /// page that starts now does not open by itself.
+    AskedByPhone,
     /// The services the project's `opencode.json` lists under `mcp.servers`, for the
     /// person to add under Connections.
     SuggestedServices {
@@ -1313,6 +1358,8 @@ pub struct CodeState {
     pub instructions: BTreeMap<String, Vec<ProjectInstruction>>,
     pub draft_errors: BTreeMap<String, String>,
     pub transcripts: Transcripts,
+    /// Sparse. Provider and session lists never scan transcripts while rendering.
+    pub subagent_counts: BTreeMap<String, usize>,
     pub goals: BTreeMap<String, goal::GoalState>,
     pub git: BTreeMap<String, SessionGit>,
     pub git_map: Option<std::sync::Arc<git_map::Report>>,
@@ -1346,8 +1393,10 @@ pub struct CodeState {
     pub redo: std::collections::BTreeSet<String>,
     /// What each session's next request carries.
     pub attached: BTreeMap<String, Vec<attach::AttachedItem>>,
-    /// Each session's terminal, while it is open.
+    /// Open terminals by session, project or sign-in key, then by number.
     pub consoles: BTreeMap<String, BTreeMap<u32, console::ConsoleScreen>>,
+    /// What Run starts by itself and the page it opened, per session.
+    pub live: BTreeMap<String, live_output::LiveOutput>,
     /// Services each session's project suggests.
     pub suggested_services: BTreeMap<String, Vec<SuggestedService>>,
     /// Each session's last review: what it was compared with, the files, and how
@@ -1486,12 +1535,28 @@ impl CodeState {
         self.board.in_project(self.shown_project().as_deref())
     }
 
+    fn count_subagents(&mut self, session_id: &str) {
+        let Some(transcript) = self.transcripts.get(session_id) else {
+            return;
+        };
+        let count = transcript.subagents().count();
+        if count == 0 {
+            self.subagent_counts.remove(session_id);
+        } else {
+            self.subagent_counts.insert(session_id.to_owned(), count);
+        }
+    }
+
     pub fn apply(&mut self, event: &CodeEvent) {
         self.board.apply(event, self.clock);
         match event {
+            CodeEvent::SubagentCounts(counts) => self.subagent_counts.clone_from(counts),
             CodeEvent::Projects(choice) => self.projects = choice.clone(),
             CodeEvent::GitMap(report) => {
                 if self.git_map.as_ref().is_none_or(|current| current.request <= report.request) {
+                    if let Ok(Some(repo)) = &report.result {
+                        self.board.refresh_checkout_labels(&report.project, repo);
+                    }
                     self.git_map = Some(report.clone());
                 }
             }
@@ -1646,10 +1711,15 @@ impl CodeState {
                 screen,
             } => match screen {
                 Some(screen) => {
-                    self.consoles
+                    let previous = self.consoles
                         .entry(session_id.clone())
                         .or_default()
                         .insert(*console, screen.clone());
+                    // A successful retry dismisses the launch error. Subsequent
+                    // frames arrive in the background and must leave errors alone.
+                    if previous.is_none() {
+                        self.error = None;
+                    }
                 }
                 None => {
                     if let Some(open) = self.consoles.get_mut(session_id) {
@@ -1660,6 +1730,18 @@ impl CodeState {
                     }
                 }
             },
+            CodeEvent::LiveOutput { session_id, live } => {
+                let pressed = |live: &live_output::LiveOutput| {
+                    let run = live.run.as_ref()?;
+                    (run.started_by == live_output::StartedBy::Sovra).then_some(run.number)
+                };
+                let before = self.live.insert(session_id.clone(), live.clone());
+                // A start that went through answers the one that was refused.
+                let started = pressed(live);
+                if started.is_some() && started != before.as_ref().and_then(pressed) {
+                    self.error = None;
+                }
+            }
             CodeEvent::SuggestedServices {
                 session_id,
                 services,
@@ -1770,6 +1852,7 @@ impl CodeState {
                 self.slash_commands.remove(session_id);
                 self.questions.remove(session_id);
                 self.files.remove(session_id);
+                self.live.remove(session_id);
                 if self.active.as_deref() == Some(session_id.as_str()) {
                     self.active = self.first_open_here().or_else(|| self.first_open());
                 }
@@ -1783,6 +1866,7 @@ impl CodeState {
                 self.tails.insert(session_id.clone(), tail);
                 self.transcripts
                     .insert(session_id.clone(), transcript.clone());
+                self.count_subagents(session_id);
                 self.questions.remove(session_id);
             }
             CodeEvent::Peeked {
@@ -1811,6 +1895,7 @@ impl CodeState {
                     self.tails
                         .insert(session_id.clone(), tail::LiveTail::from_transcript(&merged));
                     self.transcripts.insert(session_id.clone(), merged);
+                    self.count_subagents(session_id);
                 }
                 let tail = self.tail(session_id);
                 tail.restored = true;
@@ -1842,9 +1927,11 @@ impl CodeState {
                 tail.restored = true;
                 tail.note(NOTE, false);
             }
+            // Only what the window shows by itself depends on a phone asking.
+            CodeEvent::AskedByPhone
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
-            CodeEvent::TerminalAgents(_)
+            | CodeEvent::TerminalAgents(_)
             | CodeEvent::Integration(_)
             | CodeEvent::SessionIdle { .. }
             | CodeEvent::FolderSuggested { .. }
@@ -1895,6 +1982,9 @@ impl CodeState {
             CodeEvent::Call { session_id, call } => {
                 self.transcript(session_id).call(call);
                 self.tail(session_id).call(call);
+                if call.kind == CallKind::Subagent {
+                    self.count_subagents(session_id);
+                }
             }
             CodeEvent::Todos { session_id, items } => {
                 self.transcript(session_id).todos.clone_from(items);
@@ -1908,6 +1998,10 @@ impl CodeState {
                 self.questions.remove(session_id);
                 self.transcript(session_id).end(error.as_deref(), *undoable);
                 self.tail(session_id).ended(error.as_deref());
+                // An old subagent can fall out of the bounded transcript.
+                if self.subagent_counts.contains_key(session_id) {
+                    self.count_subagents(session_id);
+                }
             }
             CodeEvent::Undone { session_id, files } => self.transcript(session_id).undone(*files),
             CodeEvent::Notice { session_id, text } => {

@@ -725,9 +725,9 @@ fn folder_card(
     }
     let monitoring = match monitor.map(|status| status.mode) {
         Some(MonitorMode::Native) => {
-            "Automatic updates · native notifications and checks every 15 minutes"
+            "Automatic updates · changes are noticed as they happen, with regular checks"
         }
-        Some(MonitorMode::Periodic) => "Automatic updates · checks every 15 minutes",
+        Some(MonitorMode::Periodic) => "Automatic updates · regular checks",
         None if root.auto_refresh => "Starting automatic updates…",
         Some(MonitorMode::Paused) | None => "Automatic updates paused",
     };

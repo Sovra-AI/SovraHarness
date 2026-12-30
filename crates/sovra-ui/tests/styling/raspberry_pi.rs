@@ -101,7 +101,7 @@ fn leaving_pi_setup_keeps_other_service_connections_available(cx: &mut TestAppCo
                 window.render_frame(cx);
                 assert_eq!(
                     window.find("mcp-connect-section-title").label(),
-                    Some("MCP servers")
+                    Some("Apps and MCP servers")
                 );
                 reveal(window, "mcp-mode-web", cx);
                 assert!(window.find("mcp-mode-web").visible());

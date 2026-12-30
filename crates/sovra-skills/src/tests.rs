@@ -797,3 +797,110 @@ fn a_plugin_folder_on_this_computer_is_packaged_like_its_github_copy() {
         .unwrap_err();
     assert!(missing.0.contains("can't open that folder"), "{missing:?}");
 }
+
+struct XorPluginCipher(u8);
+
+impl sovra_core::VaultCipher for XorPluginCipher {
+    fn encrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let mut out = sovra_core::vault::SVE1_MAGIC.to_vec();
+        let tag = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        out.push(tag);
+        out.extend(plaintext.iter().map(|b| b ^ tag ^ self.0));
+        Ok(out)
+    }
+
+    fn decrypt(
+        &self,
+        domain: &str,
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>, sovra_core::VaultError> {
+        let rest = ciphertext
+            .strip_prefix(sovra_core::vault::SVE1_MAGIC)
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let (&tag, body) = rest
+            .split_first()
+            .ok_or(sovra_core::VaultError::InvalidCiphertext)?;
+        let expected = domain
+            .bytes()
+            .chain(aad.iter().copied())
+            .fold(self.0, |acc, b| acc.wrapping_add(b).rotate_left(1));
+        if tag != expected {
+            return Err(sovra_core::VaultError::InvalidCiphertext);
+        }
+        Ok(body.iter().map(|b| b ^ tag ^ self.0).collect())
+    }
+}
+
+#[test]
+fn plugin_store_encrypts_library_and_workspace_data_and_migrates() {
+    use sovra_core::plugins::{PluginLibrary, PluginStore as _, workspace_data_file};
+    let fixture = Fixture::new();
+    let vault = sovra_core::SharedVaultCipher::unlocked(std::sync::Arc::new(XorPluginCipher(0x73)));
+    let store = LocalPluginStore::new(fixture.0.clone()).with_vault(vault.clone());
+    let plain_store = LocalPluginStore::new(fixture.0.clone());
+
+    let library = PluginLibrary::default();
+    store.save(&library).unwrap();
+    let id = "io.github.example.secretboard";
+    let saved = store
+        .save_workspace_data(id, 1, 0, serde_json::json!({"note": "secret-plugin-value"}))
+        .unwrap();
+
+    // Both files on disk are SVE1 envelopes without plaintext substrings.
+    let lib_path = fixture.0.join("plugins.json");
+    let ws_path = fixture.0.join(workspace_data_file(id, 1).unwrap());
+    let lib_raw = fs::read(&lib_path).unwrap();
+    let ws_raw = fs::read(&ws_path).unwrap();
+    assert!(sovra_core::vault::is_encrypted_blob(&lib_raw));
+    assert!(sovra_core::vault::is_encrypted_blob(&ws_raw));
+    assert!(
+        !ws_raw
+            .windows("secret-plugin-value".len())
+            .any(|w| w == b"secret-plugin-value")
+    );
+
+    assert_eq!(store.load().unwrap(), library);
+    assert_eq!(store.workspace_data(id, 1).unwrap(), saved);
+
+    // Locked vault fails closed.
+    vault.lock();
+    assert!(store.load().is_err());
+    assert!(store.workspace_data(id, 1).is_err());
+    assert!(store.save(&library).is_err());
+    assert!(store.migrate_vault(false).is_err());
+    // Plaintext store refuses encrypted blobs.
+    assert!(plain_store.load().is_err());
+    assert!(plain_store.workspace_data(id, 1).is_err());
+
+    // Unlock and migrate back to plaintext.
+    vault.unlock(std::sync::Arc::new(XorPluginCipher(0x73)));
+    store.migrate_vault(false).unwrap();
+    assert!(!sovra_core::vault::is_encrypted_blob(
+        &fs::read(&lib_path).unwrap()
+    ));
+    assert!(!sovra_core::vault::is_encrypted_blob(
+        &fs::read(&ws_path).unwrap()
+    ));
+    assert_eq!(plain_store.load().unwrap(), library);
+    assert_eq!(plain_store.workspace_data(id, 1).unwrap(), saved);
+
+    // Migrate forward to encrypted again (idempotent).
+    store.migrate_vault(true).unwrap();
+    store.migrate_vault(true).unwrap();
+    assert!(sovra_core::vault::is_encrypted_blob(
+        &fs::read(&lib_path).unwrap()
+    ));
+    assert!(sovra_core::vault::is_encrypted_blob(
+        &fs::read(&ws_path).unwrap()
+    ));
+    assert_eq!(store.workspace_data(id, 1).unwrap(), saved);
+}

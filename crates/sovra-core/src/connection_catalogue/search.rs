@@ -6,6 +6,7 @@
 //! links under it, so a search finds the card that does the job.
 
 use super::{CatalogueCard, CatalogueKind, ConnectionCatalogue, UPCOMING, UpcomingCopy};
+use crate::mcp::KNOWN_APPS;
 
 impl CatalogueKind {
     /// Everyday words, product names and nicknames that lead to this card. Never
@@ -146,6 +147,9 @@ pub struct CatalogueMatch {
     /// The person's own link that matched, such as "Family photos", when the
     /// card's own words did not. Shown so they know why the card is there.
     pub because_of: Option<String>,
+    /// The app that was looked for by name and can be connected under this card, such as
+    /// "Notion". Shown for the same reason.
+    pub app: Option<&'static str>,
 }
 
 impl ConnectionCatalogue {
@@ -190,10 +194,23 @@ fn card_match(card: &CatalogueCard, words: &[String]) -> Option<CatalogueMatch> 
     for keyword in card.kind.keywords() {
         own_words.extend(words_of(keyword));
     }
+    let mut app = None;
+    if card.kind == CatalogueKind::WebAddress {
+        // A person looks for Notion, and not for what Sovra reaches it through.
+        app = KNOWN_APPS.iter().map(|known| known.name).find(|name| {
+            let name = words_of(name);
+            !words.is_empty() && words.iter().all(|word| finds(&name, word))
+        });
+        for known in KNOWN_APPS {
+            own_words.extend(words_of(known.name));
+            own_words.extend(words_of(known.about));
+        }
+    }
     if words.iter().all(|word| finds(&own_words, word)) {
         return Some(CatalogueMatch {
             kind: card.kind,
             because_of: None,
+            app,
         });
     }
     // A name the person gave counts together with the card's own words, so
@@ -207,6 +224,7 @@ fn card_match(card: &CatalogueCard, words: &[String]) -> Option<CatalogueMatch> 
         (named && all).then(|| CatalogueMatch {
             kind: card.kind,
             because_of: Some(name.clone()),
+            app: None,
         })
     })
 }
@@ -256,6 +274,26 @@ mod tests {
             kinds(&catalogue, "phone"),
             [CatalogueKind::WhatsApp, CatalogueKind::Telegram]
         );
+    }
+
+    /// Regression, seen live: "Notion" found nothing on the page it is connected on.
+    #[test]
+    fn an_app_that_can_be_connected_is_found_by_its_name() {
+        let catalogue = ConnectionCatalogue::fresh();
+        for known in KNOWN_APPS {
+            let found = catalogue.search(known.name);
+            let card = found
+                .iter()
+                .find(|found| found.kind == CatalogueKind::WebAddress)
+                .unwrap_or_else(|| panic!("{} is found", known.name));
+            assert_eq!(card.app, Some(known.name));
+        }
+        // While it is typed, and by what it is for, without the name of one app.
+        assert_eq!(catalogue.search("noti")[0].app, Some("Notion"));
+        let found = catalogue.search("to-do lists");
+        assert_eq!(found[0].kind, CatalogueKind::WebAddress);
+        assert_eq!(found[0].app, None);
+        assert!(catalogue.search("").iter().all(|found| found.app.is_none()));
     }
 
     #[test]
@@ -311,6 +349,7 @@ mod tests {
             [CatalogueMatch {
                 kind: CatalogueKind::Storage,
                 because_of: Some("Family pictures".into()),
+                app: None,
             }]
         );
         // A name and the card's own words together.

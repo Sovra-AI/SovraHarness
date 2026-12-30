@@ -9,7 +9,7 @@ use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 
 #[derive(Clone)]
-pub(crate) struct Meetings(Arc<Shared>);
+pub(crate) struct Meetings(pub(super) Arc<Shared>);
 
 pub(super) enum Write {
     Project(Box<Project>),
@@ -24,6 +24,10 @@ pub(super) struct Pending {
 }
 
 enum Edit {
+    Link {
+        link: super::phone::Link,
+        reply: oneshot::Sender<Result<u64, String>>,
+    },
     Meeting {
         draft: MeetingDraft,
         reply: oneshot::Sender<Result<(Project, usize), String>>,
@@ -43,8 +47,92 @@ impl ProjectsRuntime {
 }
 
 impl Meetings {
+    #[cfg(test)]
+    pub(crate) fn for_test(root: &std::path::Path, book: ProjectBook) -> Self {
+        let (commands, _) = async_channel::unbounded();
+        let (events, _) = async_channel::unbounded();
+        let (saves, _) = async_channel::unbounded();
+        let gate = super::ProjectGate::default();
+        gate.set(book);
+        Self(Arc::new(Shared {
+            gate,
+            services: super::Services {
+                store: None,
+                index: None,
+                index_commands: None,
+                commands,
+                directory: Some(root.to_owned()),
+            },
+            events,
+            saves,
+            writing: std::sync::Mutex::new(()),
+            telling: Arc::new(tokio::sync::Mutex::new(())),
+            asked: std::sync::atomic::AtomicBool::new(true),
+        }))
+    }
+
+    pub(crate) async fn link(
+        &self,
+        project: String,
+        link: super::phone::Link,
+    ) -> Result<u64, String> {
+        self.0
+            .enqueue(project, |reply| Edit::Link { link, reply })
+            .await
+    }
+
     pub(crate) async fn book(&self) -> Result<Arc<ProjectBook>, String> {
         self.0.gate.book().await
+    }
+
+    pub(crate) fn directory(&self) -> Option<std::path::PathBuf> {
+        self.0.services.directory.clone()
+    }
+
+    pub(crate) async fn note_text(
+        &self,
+        project: &Project,
+        source: &sovra_core::projects::ProjectSource,
+    ) -> Result<String, String> {
+        self.0.note_text(project, source).await
+    }
+
+    pub(crate) async fn list_recordings(
+        &self,
+        only_project: Option<&str>,
+    ) -> Result<(Vec<sovra_core::projects::SavedRecording>, Option<String>), String> {
+        let book = self.book().await?;
+        let Some(root) = self.directory() else {
+            return Ok((Vec::new(), None));
+        };
+        let scope = only_project.map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            super::recording::library::scan_scoped(&root, &book, scope.as_deref())
+        })
+        .await
+        .map_err(|_| "Could not list recordings right now.".to_owned())
+    }
+
+    pub(crate) fn open_recording(
+        &self,
+        project_id: &str,
+        name: &str,
+    ) -> Result<
+        (
+            std::fs::File,
+            sovra_core::projects::RecordingSource,
+            u64,
+            std::path::PathBuf,
+        ),
+        String,
+    > {
+        let root = self
+            .0
+            .services
+            .directory
+            .as_deref()
+            .ok_or("Recordings are unavailable on this computer.")?;
+        super::recording::library::open_media_file(root, project_id, name)
     }
 
     pub(crate) async fn save(
@@ -92,7 +180,7 @@ impl Shared {
             .map_err(|_| NOT_OPEN.to_owned())?;
         tokio::time::timeout(std::time::Duration::from_secs(8), answer)
             .await
-            .map_err(|_| "Saving took too long. Check the project before trying again.".to_owned())?
+            .map_err(|_| super::phone::OUTCOME_UNKNOWN.to_owned())?
             .map_err(|_| CHANGED_ELSEWHERE.to_owned())?
     }
 }
@@ -105,6 +193,9 @@ impl Pending {
             return;
         };
         match self.edit {
+            Edit::Link { link, reply } => {
+                let _ = reply.send(link.apply(shared, &self.project).await);
+            }
             Edit::Meeting { draft, reply } => {
                 let result = Self::persist(shared, &self.project, draft).await;
                 let _ = reply.send(result);

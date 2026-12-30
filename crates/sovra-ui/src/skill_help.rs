@@ -1,7 +1,7 @@
 //! In-chat help is transient. It never becomes a saved turn or model context.
 use gpui_kit::component::{Sizable as _, button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
-    Context, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Role,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::{
@@ -17,7 +17,9 @@ use crate::{
 
 impl Shell {
     pub(crate) fn show_skill_help(&mut self, name: String, cx: &mut Context<Self>) {
-        self.select_tab(NavTab::Chat, cx);
+        if !self.state.showing_chat() {
+            self.select_tab(NavTab::Chat, cx);
+        }
         self.skill_menu.help = Some(name);
         cx.notify();
     }
@@ -150,6 +152,8 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::Settings | SkillAction::Closing | SkillAction::ReportBug => "Open Settings",
         SkillAction::Help => "Browse all skills",
         SkillAction::Schedules => "Open Schedules",
+        SkillAction::Workflows => "Open Workflows",
+        SkillAction::Skills => "Open Skills",
         SkillAction::Agents => "Open your chat AI",
         SkillAction::Artifacts => "Open Artifacts",
         SkillAction::Knowledge | SkillAction::ExploreKnowledge => "Open Knowledge",
@@ -158,6 +162,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::CodeAgents => "Open Sessions",
         SkillAction::CodeGit => "Open Git",
         SkillAction::CodeTerminal => "Open terminal",
+        SkillAction::CodeLive => "See it running",
         SkillAction::CodeCarryOn => "Carry on",
         SkillAction::CodeNewAgent => "New session",
         SkillAction::CodeTellAgents => "Message several sessions",
@@ -165,6 +170,8 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::TeamChat => "Start team chat",
         SkillAction::ListMcpServers => "Show MCP servers",
         SkillAction::AdvancedSignIn => "Open sign-in",
+        SkillAction::LockSovra => "Lock Sovra",
+        SkillAction::SecuritySettings => "Open Account & security",
         SkillAction::RemoteControl => "Open phone pairing",
         SkillAction::Dictate => "Start recording",
         SkillAction::ReadAloud => "Read aloud",
@@ -231,7 +238,17 @@ pub(crate) fn render(
         && let SkillKind::Action(action) = skill.kind
         && connector.as_ref().is_none_or(|c| c.ready)
     {
-        Some((action, primary_action_label(action)))
+        let label = if shell.state.showing_chat() && shell.state.chat_project().is_some() {
+            match action {
+                SkillAction::TeamChat => "Choose project agents",
+                SkillAction::IndexFolder => "Add folder to project",
+                SkillAction::Artifacts => "Open saved work",
+                _ => primary_action_label(action),
+            }
+        } else {
+            primary_action_label(action)
+        };
+        Some((action, label))
     } else {
         None
     };
@@ -258,7 +275,7 @@ pub(crate) fn render(
             header_actions.child(open_button.small().accessibility_label(label).on_click(
                 cx.listener(move |shell, _, window, cx| {
                     shell.skill_menu.help = None;
-                    shell.run_skill_action(action, "", window, cx);
+                    shell.press_skill_action(action, "", window, cx);
                 }),
             ));
     }
@@ -269,11 +286,7 @@ pub(crate) fn render(
             .accessibility_label("Close skill help")
             .on_click(cx.listener(|shell, _, window, cx| {
                 shell.skill_menu.help = None;
-                shell
-                    .composer_input
-                    .read(cx)
-                    .focus_handle(cx)
-                    .focus(window, cx);
+                shell.return_to_message_box(window, cx);
                 cx.notify();
             })),
     );
@@ -437,18 +450,14 @@ pub(crate) fn render(
                                 && let SkillKind::Action(action) = invocation.skill.kind
                             {
                                 let args = invocation.arguments.to_owned();
-                                shell.run_skill_action(action, &args, window, cx);
+                                shell.press_skill_action(action, &args, window, cx);
                             } else {
                                 let mut staged = draft.clone();
                                 if !staged.contains(char::is_whitespace) {
                                     staged.push(' ');
                                 }
-                                shell.fill_composer_draft(&staged, window, cx);
-                                shell
-                                    .composer_input
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .focus(window, cx);
+                                shell.offer_words(&staged, window, cx);
+                                shell.return_to_message_box(window, cx);
                             }
                         })),
                 ),

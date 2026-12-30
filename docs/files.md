@@ -210,8 +210,11 @@ A later edit of the file does not replace that saved wording. See
 [Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read).
 Browsing and the scan report replace the folder list until **Back to folders**.
 Folder settings show up to three of the saved notice examples and **Open full scan
-report**. A folder card says whether automatic updates use native notifications
-plus a check every 15 minutes, or only that check. **Pause updates** and **Resume
+report**. A folder card says whether changes are noticed as they happen, with regular
+checks besides, or found only by the checks. A check comes every 15 minutes. A folder that
+takes long to look through is checked less often: after ten times as long as the last scan
+took, at most two hours. After a change it is looked through again at the earliest after 30 seconds, or four
+times as long as the last scan took, at most 15 minutes. **Pause updates** and **Resume
 updates** change that preference; **Cancel** during a scan also pauses it.
 Folder summaries also flag notices while settings are closed. A completed scan
 with saved notices, skips or failures says to review notices and points to Scan
@@ -288,6 +291,11 @@ separate from source text. Indexed documents with usable text and a reported
 problem have **Partial text** status. Documents inside archives share this path;
 unread archive media, inspection-only members and first-stream-only BZip2 reads
 also disclose the limitation. The full scan report includes a partial-read category.
+A note is at most 2 KB. When the warnings do not fit, each kind of problem is named
+once, with how many parts it affects and the first three names. The index saves the
+note with the file's version; the catalogue, history and scan report refer to it.
+Longer notes from earlier versions of Sovra are shortened in the background, except
+those that belong to a saved summary, which would otherwise count as out of date.
 Warnings survive reopening and version reuse; a repaired source becomes a new
 representation, retaining the old observation in history. This does not detect
 omissions a codec fails to report, nor does absence of warnings prove that images,
@@ -325,8 +333,17 @@ use a staging directory and atomic rename. Unix directories/files are owner-only
 (0700/0600). Original file paths are not persisted in chat messages. Prepared
 content can be loaded again even after the original is moved or removed.
 
-Removing a composer attachment deletes its managed copy. Sent attachments are
-retained for saved chat history; soft-deleting a chat does not delete evidence.
+Removing a composer attachment deletes its managed copy. Sent attachments
+appear inline in chat messages as type-aware cards (audio, video, image, PDF,
+document, code, table, webpage, diagram, screen, or file) with an **Expand**
+full-screen viewer (**Escape** or **Close** returns). Paired phones fetch
+bounded 512 KiB chunks over the authenticated, end-to-end encrypted Iroh
+connection (`DataQuery::Media`) to view or play them locally on the phone;
+remote input never opens desktop speakers, media players, or browser windows.
+Sent attachments are retained for saved chat history; soft-deleting a chat
+does not delete evidence, though `DataQuery::Media` excludes soft-deleted
+chats. Project recordings stay separate from chat attachments and remain
+excluded from search indexes, AI audio uploads or context, and group sharing.
 Abandoned drafts are not restored across process restarts and may leave managed
 copies. No attachment content is copied into application logs or used to generate
 conversation titles. Text-only follow-ups use the latest file-bearing turn.

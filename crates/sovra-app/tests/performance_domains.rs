@@ -74,7 +74,7 @@ fn domain_scaling_measurements() {
     for messages in [100, 1_000, 10_000, 100_000] {
         let history: Vec<_> = (0..messages)
             .map(|_| TranscriptLine {
-                speaker: "User".into(),
+                speaker: sovra_core::SaidBy::Person,
                 text: "Synthetic context evidence. ".repeat(20),
                 source: None,
             })

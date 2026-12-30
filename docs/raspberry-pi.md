@@ -7,7 +7,7 @@ see [Starting from a board](code-tab.md#starting-from-a-board). That panel's opt
 every Pico). The Code helper then gets that profile's pin guide. **Not sure** uses the
 Pi 5 guide for a Pi computer and the Pico 2 guide for a Pico. **Board pins** in Code
 always draws that family map, even after another profile is chosen. To chat with a Pi and its
-pins instead, open **Connections → MCP servers → Raspberry Pi** and choose your model. For a Pi computer, Sovra searches
+pins instead, open **Connections → Apps and MCP servers → Raspberry Pi** and choose your model. For a Pi computer, Sovra searches
 the local network for eight seconds; choose your computer name from the results
 or enter it yourself, add your account and password once, then press **Connect and chat**.
 **Find my Pi** repeats the search. Other computers can appear too: discovery is

@@ -3,6 +3,7 @@ pub(crate) mod connectors;
 mod folders;
 mod storage;
 mod worker;
+pub(crate) mod workflows;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::{
@@ -10,9 +11,10 @@ use sovra_core::{
     group::{DeviceId, PeerAddress},
     remote_control::{
         AccessError, DataQuery, ErrorCode, InvitationSecret, MAX_PAGE, MAX_REQUEST_BYTES,
-        MAX_RESPONSE_BYTES, PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, RemoteAccess,
-        RemoteCommand, RemoteConnection, RemoteEndpoint, RemoteEvent, RemoteOperation,
-        RemoteRequest, RemoteResponse, RemoteState, SessionGuard, data,
+        MAX_RESPONSE_BYTES, PAIRING_LIFETIME_MS, PROTOCOL_VERSION, PairingTicket, Press,
+        RemoteAccess, RemoteCommand, RemoteConnection, RemoteEndpoint, RemoteEvent,
+        RemoteOperation, RemoteRequest, RemoteResponse, RemoteState, SessionGuard,
+        WORKFLOWS_FEATURE, WorkflowOperation, data,
     },
     skills::SkillCatalog,
 };
@@ -97,6 +99,9 @@ impl std::fmt::Debug for RemoteConfig {
 }
 
 pub(super) const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Binding endpoints waits for keychain access, preserved-port retries and initial
+/// relay probing (`RELAY_WAIT`), which can exceed `IO_TIMEOUT`.
+const BIND_TIMEOUT: Duration = Duration::from_secs(15);
 /// The QUIC sender learns when the entire reply was acknowledged, not how much
 /// reached the phone in between. Allow about 10 KiB/s and a short interruption,
 /// but bound the time a stalled reader can hold a connection.
@@ -109,12 +114,14 @@ pub(super) fn reply_deadline(response: &RemoteResponse) -> Duration {
     let extra_ms = bytes.saturating_mul(100_000) / (1024 * 1024);
     (Duration::from_secs(15) + Duration::from_millis(extra_ms)).min(Duration::from_mins(3))
 }
+/// How long an incoming connection may stay silent before its first request succeeds.
+pub(super) const PRE_HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a connected phone may stay silent before its place is given up. Long
 /// enough for a pause in use; the transport's keep-alives hold the path through
 /// carrier NATs meanwhile, so coming back needs no new relay handshake.
 pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 /// Phone connections served at once.
-const MAX_CONNECTIONS: usize = 16;
+const MAX_CONNECTIONS: usize = 32;
 const UI_TIMEOUT: Duration = Duration::from_secs(3);
 /// Record reads a phone may have open at once, and how long one may take: a store
 /// read on a busy disk, not the UI thread, so it gets a little longer.
@@ -128,6 +135,9 @@ type AgentRequest = (
     Option<(String, Option<String>)>,
     Sender<sovra_core::code::CodeCommand>,
 );
+
+/// An admitted request about workflows: who does it, for which phone, and what.
+type WorkflowRequest = (workflows::PhoneWorkflows, String, Press, WorkflowOperation);
 
 /// Reads the current schedule book and the person's zone from the schedules runtime.
 pub(crate) type ScheduleReader = Arc<
@@ -145,6 +155,7 @@ pub(crate) type OpenChat = Arc<std::sync::Mutex<Option<String>>>;
 pub(crate) struct RemoteData {
     pub(crate) meetings: Option<crate::projects::Meetings>,
     pub(crate) groups: Option<tokio::sync::watch::Receiver<String>>,
+    pub(crate) groups_runtime: Option<crate::groups::GroupRuntime>,
     pub(crate) files: Option<Arc<dyn sovra_core::files::FileStore>>,
     pub(crate) artifacts: Option<crate::artifacts::ArtifactRuntime>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
@@ -166,6 +177,15 @@ pub(crate) struct RemoteData {
     /// Waiting terminal cards. `None` when this session has no terminal.
     pub(crate) approvals: Option<crate::terminal::PhoneBridge>,
     pub(crate) connectors: Option<connectors::ConnectorHub>,
+    /// Workflows, their runs and their questions. While this is there a phone is told
+    /// so when it says Hello.
+    pub(crate) workflows: Option<workflows::PhoneWorkflows>,
+    /// Shared local-encryption cipher protecting `phones.json`.
+    pub(crate) vault: sovra_core::SharedVaultCipher,
+    /// Set to `true` whenever local encryption is locked or the user is signed out.
+    pub(crate) workspace_locked_or_signed_out: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) live_attachments: crate::chat_media::LiveChatAttachments,
+    pub(crate) playback: Option<Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
 }
 
 impl RemoteData {
@@ -175,6 +195,7 @@ impl RemoteData {
         Self {
             meetings: None,
             groups: None,
+            groups_runtime: None,
             memory: None,
             files: None,
             artifacts: None,
@@ -189,10 +210,20 @@ impl RemoteData {
             approvals: None,
             messaging: None,
             connectors: None,
+            workflows: None,
+            vault: sovra_core::SharedVaultCipher::plaintext(),
+            workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            live_attachments: crate::chat_media::LiveChatAttachments::default(),
+            playback: None,
         }
     }
 
     async fn answer(self, query: DataQuery) -> RemoteResponse {
+        if let Some(workflows) = &self.workflows
+            && let Some(answered) = workflows.read(&query).await
+        {
+            return answered;
+        }
         let memory = self.memory.as_ref();
         let threads = |limit: usize| async move {
             match memory {
@@ -204,6 +235,90 @@ impl RemoteData {
             }
         };
         let value = match query {
+            DataQuery::ProjectChats { project } => {
+                let Some(service) = self.meetings else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Projects on the computer first.",
+                    );
+                };
+                let open = self
+                    .open_chat
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone();
+                service.chats(&project, open.as_deref()).await
+            }
+            DataQuery::Library {
+                project,
+                filter,
+                query,
+                offset,
+            } => {
+                let (Some(service), Some(artifacts)) = (self.meetings, self.artifacts) else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Artifacts on the computer first.",
+                    );
+                };
+                service
+                    .library(
+                        &artifacts,
+                        data::library::Page {
+                            project: project.as_deref(),
+                            filter: filter.as_deref(),
+                            query: query.as_deref().unwrap_or_default(),
+                            offset,
+                        },
+                    )
+                    .await
+            }
+            DataQuery::LibraryItem {
+                project,
+                item_kind,
+                id,
+                updated_at_ms,
+                offset,
+            } => {
+                let (Some(service), Some(artifacts)) = (self.meetings, self.artifacts) else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Artifacts on the computer first.",
+                    );
+                };
+                service
+                    .library_item(
+                        &artifacts,
+                        project.as_deref(),
+                        &item_kind,
+                        &id,
+                        updated_at_ms,
+                        offset,
+                    )
+                    .await
+            }
+            DataQuery::LibraryLink {
+                project,
+                id,
+                revision,
+                updated_at_ms,
+                linked,
+            } => {
+                let (Some(service), Some(artifacts)) = (self.meetings, self.artifacts) else {
+                    return failure(
+                        ErrorCode::StorageUnavailable,
+                        "Open Artifacts on the computer first.",
+                    );
+                };
+                let link = crate::projects::phone::Link {
+                    artifacts,
+                    id: id.clone(),
+                    revision,
+                    updated_at_ms,
+                    linked,
+                };
+                service.link(project.clone(),link).await.map(|revision|serde_json::json!({"project":project,"id":id,"linked":linked,"revision":revision}))
+            }
             DataQuery::MeetingProjects {} => {
                 let Some(service) = self.meetings else {
                     return failure(
@@ -272,9 +387,28 @@ impl RemoteData {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone();
-                threads(MAX_PAGE)
-                    .await
-                    .map(|threads| data::chats(&threads, limit, open.as_deref()))
+                let book = match self.meetings {
+                    Some(service) => match service.book().await {
+                        Ok(book) => Some(book),
+                        Err(message) => return failure(ErrorCode::StorageUnavailable, &message),
+                    },
+                    None => None,
+                };
+                threads(MAX_PAGE).await.map(|threads| {
+                    let mut value = data::chats(&threads, limit, open.as_deref());
+                    if let (Some(book), Some(rows)) = (book, value["chats"].as_array_mut()) {
+                        for row in rows {
+                            if let Some(project) = row["id"]
+                                .as_str()
+                                .and_then(|id| book.of_chat(id))
+                                .filter(|p| p.is_active())
+                            {
+                                row["project"] = project.id.clone().into();
+                            }
+                        }
+                    }
+                    value
+                })
             }
             DataQuery::Messages {
                 chat,
@@ -295,6 +429,9 @@ impl RemoteData {
                             .map(crate::terminal::PhoneBridge::waiting)
                             .unwrap_or_default();
                         let mut page = data::messages(&thread, before, limit, &calls);
+                        if let Some(workflows) = &self.workflows {
+                            workflows.add_plans(&mut page, &thread);
+                        }
                         if let Some(messaging) = self.messaging
                             && let Some(cards) = page["approvals"].as_array_mut()
                         {
@@ -397,6 +534,34 @@ impl RemoteData {
                 chunk.map(|(name, bytes, more)| serde_json::json!({"id":id,"name":name,"offset":offset,
                     "next":more.then_some(offset + bytes.len()),"data":base64::engine::general_purpose::STANDARD.encode(bytes)}))
             }
+            DataQuery::Media {
+                source_kind,
+                scope_id,
+                id,
+                version_ms,
+                offset,
+                thumbnail,
+            } => {
+                match answer_media_query(
+                    &source_kind,
+                    scope_id.as_deref(),
+                    &id,
+                    version_ms,
+                    offset,
+                    thumbnail,
+                    self.meetings.as_ref(),
+                    self.artifacts.as_ref(),
+                    memory,
+                    self.files.as_ref(),
+                    Some(&self.live_attachments),
+                    self.playback.as_ref(),
+                )
+                .await
+                {
+                    Ok(value) => Ok(value),
+                    Err((code, msg)) => return failure(code, &msg),
+                }
+            }
             DataQuery::Schedules {} => match &self.schedules {
                 Some(reader) => reader()
                     .await
@@ -476,6 +641,37 @@ impl RemoteData {
                     }
                 }
             }
+            DataQuery::GroupsOverview {} => match &self.groups_runtime {
+                Some(groups) => groups.overview().await,
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
+            DataQuery::GroupDetail {
+                group,
+                filter,
+                limit,
+                before,
+            } => match &self.groups_runtime {
+                Some(groups) => match sovra_core::group::GroupId::from_hex(&group) {
+                    Ok(group) => groups.detail(group, filter.as_deref(), limit, before).await,
+                    Err(_) => Err("Invalid group id.".to_owned()),
+                },
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
+            DataQuery::GroupMutate { action } => match &self.groups_runtime {
+                Some(groups) => groups.mutate(action).await,
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
+            DataQuery::GroupFileChunk { group, op, offset } => match &self.groups_runtime {
+                Some(groups) => match (
+                    sovra_core::group::GroupId::from_hex(&group),
+                    sovra_core::group::OpHash::from_hex(&op),
+                ) {
+                    (Ok(group), Ok(op)) => groups.file_chunk(group, op, offset).await,
+                    (Err(_), _) => Err("Invalid group id.".to_owned()),
+                    (_, Err(_)) => Err("Invalid file id.".to_owned()),
+                },
+                None => Err("Groups are unavailable on this computer.".into()),
+            },
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {
                     let board = board.borrow().clone();
@@ -514,9 +710,30 @@ impl RemoteData {
                 let updates = self.updates.as_ref().map(|reader| reader.borrow().clone());
                 Ok(data::notifications(&inbox, updates.as_ref(), limit))
             }
+            // Answered above wherever there are workflows to read.
+            DataQuery::Workflows { .. }
+            | DataQuery::Workflow { .. }
+            | DataQuery::WorkflowRuns { .. }
+            | DataQuery::WorkflowRun { .. }
+            | DataQuery::WorkflowQuestions { .. }
+            | DataQuery::WorkflowQuestion { .. } => {
+                return failure(
+                    ErrorCode::StorageUnavailable,
+                    "Workflows are unavailable on this connection.",
+                );
+            }
         };
         match value {
             Ok(value) => RemoteResponse::Result { value },
+            Err(error)
+                if error == crate::projects::phone::STALE
+                    || error == crate::projects::reader::CHANGED =>
+            {
+                failure(ErrorCode::StaleObservation, &error)
+            }
+            Err(error) if error == crate::projects::phone::OUTCOME_UNKNOWN => {
+                failure(ErrorCode::OutcomeUnknown, &error)
+            }
             Err(error) => failure(ErrorCode::StorageUnavailable, &error),
         }
     }
@@ -536,15 +753,31 @@ fn slept(monotonic: Duration, wall: Duration) -> bool {
     monotonic > SLEEP_GAP || wall.saturating_sub(monotonic) > SLEEP_GAP
 }
 
+/// How often to check whether local network interfaces changed.
+const NETWORK_CHECK_EVERY: Duration = Duration::from_secs(3);
+/// Non-disruptive `notify_network_change` probe before tearing down endpoints.
+const NETWORK_CHANGE_NOTIFY_AT: Duration = Duration::from_secs(15);
 /// How long phone access may be cut off from every relay before it is opened afresh.
 /// Longer than a relay reconnecting by itself after a blip; short enough that a phone
 /// is not kept out for long.
 const FIRST_CUT_OFF_RESTART: Duration = Duration::from_secs(45);
+/// How long the primary relay may stay offline while another relay is connected
+/// and no connection had recent activity before endpoints are reopened.
+const PARTIAL_CUT_OFF_RESTART: Duration = Duration::from_secs(90);
+/// Connections silent longer than this do not hold back cut-off recovery.
+const RECENT_ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
 /// With no Internet at all a restart cannot help, so they thin out to this.
-const MAX_CUT_OFF_RESTART: Duration = Duration::from_mins(10);
+const MAX_CUT_OFF_RESTART: Duration = Duration::from_mins(2);
+/// Follow-up relay probes after waking from sleep, giving Wi-Fi/DHCP/DNS time to settle.
+const WAKE_FOLLOW_UPS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(15)];
+
+enum ControlMessage {
+    Command(RemoteCommand),
+    PauseForLock,
+}
 
 pub(crate) struct RemoteRuntime {
-    commands: Sender<RemoteCommand>,
+    commands: Sender<ControlMessage>,
     events: Sender<Event>,
     task: JoinHandle<()>,
 }
@@ -569,13 +802,24 @@ impl RemoteRuntime {
     }
 
     pub(crate) fn send(&self, command: RemoteCommand) {
-        if self.commands.try_send(command).is_err() {
+        if self
+            .commands
+            .try_send(ControlMessage::Command(command))
+            .is_err()
+        {
             let _ = self
                 .events
                 .try_send(Event::RemoteControl(Box::new(RemoteEvent::Error(
                     "Phone control is busy. Wait briefly and try again.".into(),
                 ))));
         }
+    }
+
+    pub(crate) fn clone_lock_notifier(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let commands = self.commands.clone();
+        Arc::new(move || {
+            let _ = commands.try_send(ControlMessage::PauseForLock);
+        })
     }
 
     pub(crate) async fn stop(self) {
@@ -626,6 +870,7 @@ struct Actor {
     tasks: JoinSet<u64>,
     connections: BTreeMap<u64, Arc<dyn RemoteConnection>>,
     live_connections: BTreeSet<u64>,
+    last_activity: BTreeMap<u64, Instant>,
     controller: Option<Controller>,
     pending: BTreeMap<u64, Pending>,
     request_id: u64,
@@ -635,10 +880,19 @@ struct Actor {
     /// Both clocks at the last tick, to notice that the computer slept.
     clock: Arc<dyn RemoteClock>,
     last_tick: (Instant, SystemTime),
+    /// Last observed interface fingerprint and when it was checked.
+    last_network_fingerprint: Option<u64>,
+    last_network_check: Option<Instant>,
     /// Since when no relay has been connected, while access is on.
     cut_off_since: Option<Instant>,
+    notified_cut_off: bool,
+    /// Since when at least one relay (or the primary) was down while another stayed up.
+    partial_cut_off_since: Option<Instant>,
+    notified_partial: bool,
     /// How long to stay cut off before the next restart; it grows while restarts do not help.
     cut_off_wait: Duration,
+    /// Scheduled `notify_network_change` follow-ups after waking from sleep.
+    wake_follow_ups: Vec<Instant>,
     /// Address a phone already saved. The next listen must keep it dialable.
     preserve_address: Option<PeerAddress>,
     data: RemoteData,
@@ -649,7 +903,7 @@ struct Actor {
 impl Actor {
     async fn new(config: Option<RemoteConfig>, events: Sender<Event>, data: RemoteData) -> Self {
         let loaded = match &config {
-            Some(config) => storage::open(&config.directory)
+            Some(config) => storage::open(&config.directory, &data.vault)
                 .await
                 .map(|(lock, policy)| (Some(lock), policy)),
             None => Ok((None, RemoteAccess::default())),
@@ -687,6 +941,7 @@ impl Actor {
             tasks: JoinSet::new(),
             connections: BTreeMap::new(),
             live_connections: BTreeSet::new(),
+            last_activity: BTreeMap::new(),
             controller: None,
             pending: BTreeMap::new(),
             request_id: 0,
@@ -694,21 +949,33 @@ impl Actor {
             retry_delay: FIRST_RETRY,
             clock,
             last_tick,
+            last_network_fingerprint: None,
+            last_network_check: None,
             preserve_address: None,
             cut_off_since: None,
+            notified_cut_off: false,
+            partial_cut_off_since: None,
+            notified_partial: false,
             cut_off_wait: FIRST_CUT_OFF_RESTART,
+            wake_follow_ups: Vec::new(),
             data,
             queries: JoinSet::new(),
         }
     }
 
-    async fn run(mut self, commands: Receiver<RemoteCommand>) {
+    fn workspace_blocked(&self) -> bool {
+        self.data
+            .workspace_locked_or_signed_out
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    async fn run(mut self, commands: Receiver<ControlMessage>) {
         if self.config.is_some() {
             // A paired computer that was not stopped listens from launch, so a phone
             // away from home reaches it without anyone at the keyboard. This runs on
             // the runtime, after the window is up, so a slow keychain delays only
-            // phone access.
-            if self.policy.starts_at_launch() {
+            // phone access. Do not auto-start while local encryption is locked.
+            if self.policy.starts_at_launch() && !self.workspace_blocked() {
                 if let Some(config) = &self.config {
                     self.preserve_address = storage::restart_hint(&config.directory).await;
                 }
@@ -731,17 +998,28 @@ impl Actor {
         loop {
             tokio::select! {
                 biased;
-                command = commands.recv() => {
-                    let Ok(command) = command else { break };
-                    self.command(command).await;
+                message = commands.recv() => {
+                    let Ok(message) = message else { break };
+                    match message {
+                        ControlMessage::Command(command) => self.command(command).await,
+                        ControlMessage::PauseForLock => {
+                            self.clear_invitation();
+                            self.clear_controller();
+                            self.queries.abort_all();
+                            self.publish().await;
+                        }
+                    }
                 }
                 _ = tick.tick() => {
                     admissions = 0;
                     requests = 0;
                     stranger_requests = 0;
+                    let now = Instant::now();
                     self.notice_sleep().await;
+                    self.run_wake_follow_ups(now).await;
+                    self.check_network_change(now).await;
                     self.make_room();
-                    self.restart_when_cut_off(Instant::now()).await;
+                    self.restart_when_cut_off(now).await;
                     self.expire().await;
                     self.retry().await;
                 }
@@ -749,6 +1027,7 @@ impl Actor {
                     if let Some(Ok(id)) = finished {
                         self.live_connections.remove(&id);
                         self.connections.remove(&id);
+                        self.last_activity.remove(&id);
                         if self.controller.as_ref().is_some_and(|owner| owner.connection == id) {
                             self.clear_controller();
                             self.publish().await;
@@ -782,10 +1061,15 @@ impl Actor {
                                     stranger_requests > 8
                                 };
                                 if self.state.generation != Some(generation) || !self.live_connections.contains(&id) {
-                                    let _ = reply.send(failure(ErrorCode::Disabled, "Remote control stopped."));
+                                    let _ = reply.send(self.generation_stopped_failure(
+                                        self.state.generation != Some(generation),
+                                    ));
                                 } else if over {
                                     let _ = reply.send(failure(ErrorCode::Busy, "Too many requests. Wait briefly."));
                                 } else {
+                                    if paired {
+                                        self.last_activity.insert(id, Instant::now());
+                                    }
                                     self.incoming(id, peer, *request, reply).await;
                                 }
                             }
@@ -798,6 +1082,7 @@ impl Actor {
                         let Some(id) = connection_id.checked_add(1) else { break };
                         connection_id = id;
                         self.live_connections.insert(id);
+                        self.last_activity.insert(id, Instant::now());
                         let generation = self.state.generation.expect("active endpoint has an activation");
                         let messages = messages.clone();
                         self.tasks.spawn(worker::serve(id, generation, handshake, messages));
@@ -842,51 +1127,153 @@ impl Actor {
         self.publish().await;
     }
 
-    /// A change of network while awake (a VPN switching on or off, another Wi-Fi) can
-    /// leave phone access off every relay for good: the network library keeps asking
-    /// the old network's name servers and never reconnects. Nothing fails loudly, and a
-    /// phone away from home cannot get in until Sovra restarts. So when no relay has
-    /// been connected for a while, open phone access afresh, as after sleep: new
-    /// endpoints read the network as it is now. Paired phones stay paired.
-    ///
-    /// Left alone while a phone is connected (it is working, perhaps on this network
-    /// with no Internet) and while a pairing code is showing (a restart would drop it).
-    async fn restart_when_cut_off(&mut self, now: Instant) {
-        let online = self
-            .endpoint
-            .as_ref()
-            .and_then(|endpoint| endpoint.online());
-        match online {
-            Some(false) => {}
-            Some(true) => {
-                self.cut_off_since = None;
-                self.cut_off_wait = FIRST_CUT_OFF_RESTART;
-                return;
-            }
-            // Off, or reachable on this network only: nothing to watch.
-            None => {
-                self.cut_off_since = None;
-                return;
-            }
+    /// Report `StaleSession` during automatic restarts so phones reconnect quietly
+    /// instead of displaying "phone control is off".
+    fn generation_stopped_failure(&self, generation_changed: bool) -> RemoteResponse {
+        if generation_changed && self.policy.starts_at_launch() {
+            failure(
+                ErrorCode::StaleSession,
+                "Refreshing the connection. Reconnecting…",
+            )
+        } else {
+            failure(ErrorCode::Disabled, "Remote control stopped.")
         }
-        if !self.live_connections.is_empty() || self.state.invitation.is_some() {
+    }
+
+    async fn check_network_change(&mut self, now: Instant) {
+        let Some(endpoint) = self.endpoint.clone() else {
+            return;
+        };
+        if self
+            .last_network_check
+            .is_some_and(|at| now.saturating_duration_since(at) < NETWORK_CHECK_EVERY)
+        {
+            return;
+        }
+        self.last_network_check = Some(now);
+        let Some(fingerprint) = network_fingerprint(&endpoint).await else {
+            return;
+        };
+        if let Some(previous) = self.last_network_fingerprint {
+            if previous != fingerprint {
+                tracing::info!("network interfaces changed; probing phone relays");
+                self.last_network_fingerprint = Some(fingerprint);
+                self.cut_off_wait = FIRST_CUT_OFF_RESTART;
+                self.cut_off_since = None;
+                self.notified_cut_off = false;
+                self.partial_cut_off_since = None;
+                self.notified_partial = false;
+                let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+            }
+        } else {
+            self.last_network_fingerprint = Some(fingerprint);
+        }
+    }
+
+    async fn run_wake_follow_ups(&mut self, now: Instant) {
+        if !self.wake_follow_ups.iter().any(|at| *at <= now) {
+            return;
+        }
+        self.wake_follow_ups.retain(|at| *at > now);
+        let Some(endpoint) = self.endpoint.clone() else {
+            return;
+        };
+        if endpoint
+            .relay_health()
+            .is_some_and(|health| health.connected < health.total)
+        {
+            let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+        } else {
+            self.wake_follow_ups.clear();
+        }
+    }
+
+    /// Two-stage cut-off recovery: first probe interfaces/relays non-disruptively
+    /// at 15 s when any relay is down; then reopen endpoints at 45 s when every relay
+    /// is down (or 90 s when the primary publisher is down and no connection has been
+    /// active in the last 30 s). Paired phones stay paired and pairing codes stay open.
+    async fn restart_when_cut_off(&mut self, now: Instant) {
+        let Some(endpoint) = self.endpoint.clone() else {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            self.partial_cut_off_since = None;
+            self.notified_partial = false;
+            return;
+        };
+        let Some(health) = endpoint.relay_health() else {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            self.partial_cut_off_since = None;
+            self.notified_partial = false;
+            return;
+        };
+        if health.connected == health.total && health.primary_connected {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            self.partial_cut_off_since = None;
+            self.notified_partial = false;
+            self.cut_off_wait = FIRST_CUT_OFF_RESTART;
+            return;
+        }
+        let has_recent_activity = self.last_activity.iter().any(|(id, at)| {
+            self.live_connections.contains(id)
+                && now.saturating_duration_since(*at) < RECENT_ACTIVITY_WINDOW
+        });
+        if health.connected > 0 {
+            self.cut_off_since = None;
+            self.notified_cut_off = false;
+            let since = *self.partial_cut_off_since.get_or_insert(now);
+            let elapsed = now.saturating_duration_since(since);
+            if !self.notified_partial && elapsed >= NETWORK_CHANGE_NOTIFY_AT {
+                self.notified_partial = true;
+                let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+            }
+            if health.primary_connected
+                || has_recent_activity
+                || self.state.invitation.is_some()
+                || elapsed < PARTIAL_CUT_OFF_RESTART
+            {
+                return;
+            }
+            tracing::info!(
+                waited_s = PARTIAL_CUT_OFF_RESTART.as_secs(),
+                connected = health.connected,
+                total = health.total,
+                "primary phone relay stayed offline; restarting phone access"
+            );
+            self.reopen_for_cut_off(&endpoint).await;
+            return;
+        }
+        self.partial_cut_off_since = None;
+        self.notified_partial = false;
+        let since = *self.cut_off_since.get_or_insert(now);
+        let elapsed = now.saturating_duration_since(since);
+        if !self.notified_cut_off && elapsed >= NETWORK_CHANGE_NOTIFY_AT {
+            self.notified_cut_off = true;
+            let _ = tokio::time::timeout(IO_TIMEOUT, endpoint.notify_network_change()).await;
+        }
+        if self.state.invitation.is_some() {
             self.cut_off_since = Some(now);
             return;
         }
-        let since = *self.cut_off_since.get_or_insert(now);
-        if now.saturating_duration_since(since) < self.cut_off_wait {
+        if has_recent_activity || elapsed < self.cut_off_wait {
             return;
         }
         tracing::info!(
             waited_s = self.cut_off_wait.as_secs(),
             "phone access is cut off from every relay; restarting it"
         );
+        self.reopen_for_cut_off(&endpoint).await;
+    }
+
+    async fn reopen_for_cut_off(&mut self, endpoint: &Arc<dyn RemoteEndpoint>) {
         self.cut_off_since = None;
+        self.notified_cut_off = false;
+        self.partial_cut_off_since = None;
+        self.notified_partial = false;
         self.cut_off_wait = (self.cut_off_wait * 2).min(MAX_CUT_OFF_RESTART);
         // Keep the address phones saved, as after sleep, so they reconnect by themselves.
-        if let Some(endpoint) = &self.endpoint {
-            self.preserve_address = Some(Self::current_address(endpoint.as_ref()));
-        }
+        self.preserve_address = Some(Self::current_address(endpoint.as_ref()));
         self.disable().await;
         self.retry_delay = FIRST_RETRY;
         self.retry_at = Some(Instant::now());
@@ -900,11 +1287,9 @@ impl Actor {
         address
     }
 
-    /// When every connection place is taken, hangs up on the longest-connected
-    /// phone that is not paired, so a paired phone can always get in within a
-    /// moment. Phones that are not paired can keep a place by asking again and
-    /// again (a forgotten phone still knows the address); paired ones are never
-    /// hung up on here. One a second at most: this runs on the actor's tick.
+    /// When every connection place is taken, hang up on the longest-connected
+    /// unpaired phone first; if all remaining places are idle paired connections,
+    /// evict the oldest idle non-controller connection so a paired phone can get in.
     fn make_room(&mut self) {
         if self.tasks.len() < MAX_CONNECTIONS {
             return;
@@ -921,6 +1306,17 @@ impl Actor {
         if let Some(connection) = oldest_unpaired {
             // Its worker sees the closed connection and gives the place back.
             connection.close();
+            return;
+        }
+        let controller_id = self.controller.as_ref().map(|owner| owner.connection);
+        let oldest_non_controller = self
+            .connections
+            .iter()
+            .filter(|(id, _)| Some(**id) != controller_id)
+            .min_by_key(|(id, _)| (self.last_activity.get(id).copied(), **id))
+            .map(|(_, connection)| connection.clone());
+        if let Some(connection) = oldest_non_controller {
+            connection.close();
         }
     }
 
@@ -932,6 +1328,7 @@ impl Actor {
     ) {
         if self.state.generation == Some(generation) && self.live_connections.contains(&id) {
             self.connections.insert(id, connection);
+            self.last_activity.insert(id, Instant::now());
         } else {
             connection.close();
         }
@@ -994,6 +1391,7 @@ impl Actor {
             RemoteCommand::Stop => {
                 self.retry_at = None;
                 self.preserve_address = None;
+                self.wake_follow_ups.clear();
                 self.policy.set_keep_on(false);
                 self.disable().await;
                 // A stop that can't be saved would come back at the next launch: say so
@@ -1071,16 +1469,18 @@ impl Actor {
             .as_ref()
             .ok_or("Phone control is unavailable in this session.")?;
         let generation = nonce()?;
-        // Keep a phone's saved address across a wake. A failed open leaves it set
-        // so the next try still binds that port and relay, not a new one.
-        let preserve = self.preserve_address.clone();
-        let endpoint = tokio::time::timeout(IO_TIMEOUT, (config.transport)(preserve))
+        // Keep a phone's saved address across this bind attempt; clear it before
+        // awaiting so a failed preserved bind lets the next retry pick fresh ports.
+        let preserve = self.preserve_address.take();
+        let endpoint = tokio::time::timeout(BIND_TIMEOUT, (config.transport)(preserve))
             .await
             .map_err(|_| "Phone connection setup timed out.")??;
         storage::remember_ports(&config.directory, endpoint.as_ref()).await;
         self.policy.enable(generation.0);
         self.state.generation = Some(generation);
         self.state.error = None;
+        self.last_network_fingerprint = network_fingerprint(&endpoint).await;
+        self.last_network_check = Some(Instant::now());
         self.endpoint = Some(endpoint);
         if self.policy.phones().is_empty()
             && let Err(error) = self.invite()
@@ -1088,7 +1488,6 @@ impl Actor {
             self.disable().await;
             return Err(error);
         }
-        self.preserve_address = None;
         Ok(())
     }
 
@@ -1121,6 +1520,11 @@ impl Actor {
         self.retry_delay = FIRST_RETRY;
         self.retry_at = Some(Instant::now());
         self.retry().await;
+        let wake_now = Instant::now();
+        self.wake_follow_ups = WAKE_FOLLOW_UPS
+            .into_iter()
+            .map(|delay| wake_now + delay)
+            .collect();
     }
 
     fn invite(&mut self) -> Result<(), String> {
@@ -1209,6 +1613,13 @@ impl Actor {
         }
         self.connections.clear();
         self.live_connections.clear();
+        self.last_activity.clear();
+        self.last_network_fingerprint = None;
+        self.last_network_check = None;
+        self.cut_off_since = None;
+        self.notified_cut_off = false;
+        self.partial_cut_off_since = None;
+        self.notified_partial = false;
         self.tasks.abort_all();
         self.queries.abort_all();
         while self.tasks.join_next().await.is_some() {}
@@ -1261,10 +1672,14 @@ impl Actor {
             .config
             .as_ref()
             .ok_or("Phone control is unavailable.")?;
-        crate::private_storage::write_private(
+        let phones_bytes = serde_json::to_vec(&candidate.phones())
+            .map_err(|_| "Could not encode paired phones.".to_owned())?;
+        crate::private_storage::write_private_vault(
             &config.directory,
             "phones.json",
-            &candidate.phones(),
+            crate::vault::DOMAIN_REMOTE_CONTROL,
+            &self.data.vault,
+            phones_bytes,
         )
         .await?;
         crate::private_storage::write_private(
@@ -1336,6 +1751,14 @@ impl Actor {
             ));
             return;
         }
+        if self.workspace_blocked() && !matches!(request.operation, RemoteOperation::Disconnect {})
+        {
+            let _ = reply.send(failure(
+                ErrorCode::Disabled,
+                "Sovra is locked on this computer.",
+            ));
+            return;
+        }
         let response = match &request.operation {
             RemoteOperation::Pair { secret, name } => {
                 let mut candidate = self.policy.clone();
@@ -1382,6 +1805,10 @@ impl Actor {
                 self.workspace(id, peer, &request, reply);
                 return;
             }
+            RemoteOperation::Workflow { .. } => {
+                self.workflow(id, peer, &request, reply);
+                return;
+            }
         };
         let _ = reply.send(response);
     }
@@ -1404,7 +1831,16 @@ impl Actor {
                 return;
             }
         };
+        let events = self.events.clone();
         let hand_over = move || {
+            // Looking at a session is not work. The window hears of the rest first.
+            if !matches!(
+                command,
+                sovra_core::code::CodeCommand::Seen { .. }
+                    | sovra_core::code::CodeCommand::Resume { .. }
+            ) {
+                let _ = events.try_send(Event::Code(sovra_core::code::CodeEvent::AskedByPhone));
+            }
             if commands.try_send(command).is_err() {
                 return failure(ErrorCode::StorageUnavailable, "Sovra is closing.");
             }
@@ -1611,20 +2047,26 @@ impl Actor {
     async fn hello(&mut self, id: u64, peer: DeviceId) -> RemoteResponse {
         let (Some(generation), Some(endpoint)) = (self.state.generation, self.endpoint.clone())
         else {
-            return access_failure(AccessError::Disabled);
+            return self.generation_stopped_failure(true);
         };
         if let Err(error) = self.policy.authorize(PROTOCOL_VERSION, peer, &generation.0) {
             return access_failure(error);
         }
-        if let Some(owner) = &self.controller {
-            if owner.phone != peer {
-                return failure(ErrorCode::Busy, "Another phone is controlling Sovra.");
-            }
-            if owner.connection != id
-                && let Some(previous) = self.connections.get(&owner.connection)
-            {
-                previous.close();
-            }
+        if let Some(owner) = &self.controller
+            && owner.phone != peer
+        {
+            return failure(ErrorCode::Busy, "Another phone is controlling Sovra.");
+        }
+        // Close every other open connection from this phone (e.g. parallel multi-relay
+        // dials that won't be used) so slots are reclaimed immediately.
+        let duplicates: Vec<Arc<dyn RemoteConnection>> = self
+            .connections
+            .iter()
+            .filter(|(conn_id, conn)| **conn_id != id && conn.peer() == peer)
+            .map(|(_, conn)| conn.clone())
+            .collect();
+        for previous in duplicates {
+            previous.close();
         }
         let session = match nonce() {
             Ok(session) => session,
@@ -1653,7 +2095,87 @@ impl Actor {
             max_request_bytes: MAX_REQUEST_BYTES,
             max_response_bytes: MAX_RESPONSE_BYTES,
             address: Self::current_address(endpoint.as_ref()),
+            features: self
+                .data
+                .workflows
+                .iter()
+                .map(|_| WORKFLOWS_FEATURE.to_owned())
+                .collect(),
         }
+    }
+
+    /// Something a phone does with workflows: the same phone, session and sequence
+    /// checks as a control, then handed to the workflows' own service, which does each
+    /// press once. It needs no window, but it waits while a new phone is being paired.
+    fn workflow(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+        reply: oneshot::Sender<RemoteResponse>,
+    ) {
+        let (workflows, name, press, asked) = match self.admit_workflow(id, peer, envelope) {
+            Ok(admitted) => admitted,
+            Err(refused) => {
+                let _ = reply.send(*refused);
+                return;
+            }
+        };
+        self.queries.spawn(async move {
+            let _ = reply.send(workflows.act(peer, name, press, asked).await);
+        });
+    }
+
+    fn admit_workflow(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+    ) -> Result<WorkflowRequest, Box<RemoteResponse>> {
+        let RemoteOperation::Workflow { generation, .. } = &envelope.operation else {
+            return Err(refusal(
+                ErrorCode::InvalidRequest,
+                "Not a request about workflows.",
+            ));
+        };
+        self.policy
+            .authorize(envelope.version, peer, &generation.0)
+            .map_err(|error| Box::new(access_failure(error)))?;
+        let owner = self
+            .controller
+            .as_mut()
+            .filter(|owner| owner.connection == id && owner.phone == peer)
+            .ok_or_else(|| {
+                refusal(
+                    ErrorCode::StaleSession,
+                    "Connect with Hello before opening a workflow.",
+                )
+            })?;
+        let (press, asked) = owner
+            .guard
+            .admit_workflow(envelope)
+            .map_err(|code| refusal(code, "Refresh your workflows, then retry."))?;
+        if self.state.invitation.is_some() || self.queries.len() >= MAX_QUERIES {
+            return Err(refusal(
+                ErrorCode::Busy,
+                "Sovra is busy. Nothing was done. Try again shortly.",
+            ));
+        }
+        let workflows = self.data.workflows.clone().ok_or_else(|| {
+            refusal(
+                ErrorCode::StorageUnavailable,
+                "Workflows are unavailable on this connection.",
+            )
+        })?;
+        // The name the person gave this phone, never one it claims.
+        let name = self
+            .policy
+            .phones()
+            .iter()
+            .find(|phone| phone.device == peer)
+            .map(|phone| phone.name.clone())
+            .unwrap_or_default();
+        Ok((workflows, name, press.clone(), asked.clone()))
     }
 
     async fn control(
@@ -1740,6 +2262,16 @@ impl Actor {
     }
 }
 
+// Listing OS network interfaces is a synchronous system call. Keep it off
+// the runtime workers that deliver phone requests and handle disconnects.
+async fn network_fingerprint(endpoint: &Arc<dyn RemoteEndpoint>) -> Option<u64> {
+    let endpoint = Arc::clone(endpoint);
+    tokio::task::spawn_blocking(move || endpoint.network_fingerprint())
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn accept(
     endpoint: Option<&Arc<dyn RemoteEndpoint>>,
 ) -> Result<Box<dyn sovra_core::remote_control::RemoteHandshake>, sovra_core::group::TransportError>
@@ -1760,6 +2292,519 @@ pub(super) fn failure(code: ErrorCode, message: &str) -> RemoteResponse {
         code,
         message: message.into(),
         detail: None,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "centralized handler receives the optional runtime adapters directly"
+)]
+pub(crate) async fn answer_media_query(
+    source_kind: &str,
+    scope_id: Option<&str>,
+    id: &str,
+    version_ms: Option<i64>,
+    offset: usize,
+    thumbnail: bool,
+    meetings: Option<&crate::projects::Meetings>,
+    artifacts: Option<&crate::artifacts::ArtifactRuntime>,
+    memory: Option<&Arc<dyn MemoryStore>>,
+    files: Option<&Arc<dyn sovra_core::files::FileStore>>,
+    live_attachments: Option<&crate::chat_media::LiveChatAttachments>,
+    playback: Option<&Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
+) -> Result<serde_json::Value, (ErrorCode, String)> {
+    use base64::Engine as _;
+    use sovra_core::artifacts::ArtifactKind;
+    use sovra_core::chat_media::ChatMediaKind;
+    use sovra_core::projects::{RecordingSource, SavedRecording, SourceKind};
+    use sovra_core::remote_control::data::MEDIA_CHUNK_BYTES;
+    use sovra_core::remote_control::data::library as phone_library;
+
+    let response = |file_name: String,
+                    mime: String,
+                    media_kind: ChatMediaKind,
+                    total_bytes: u64,
+                    duration_ms: Option<u64>,
+                    bytes: Vec<u8>,
+                    next: Option<usize>| {
+        let mut obj = serde_json::json!({
+            "source_kind": source_kind,
+            "id": id,
+            "file_name": file_name,
+            "mime": mime,
+            "media_kind": media_kind.as_wire(),
+            "total_bytes": total_bytes,
+            "offset": offset,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "next": next,
+        });
+        if let Some(ms) = duration_ms {
+            obj["duration_ms"] = serde_json::json!(ms);
+        }
+        obj
+    };
+
+    match source_kind {
+        "recording" => {
+            let project_id = scope_id.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "A project is required to read this recording.".to_owned(),
+                )
+            })?;
+            let meetings = meetings.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Recordings are unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let book = meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+            if !book
+                .get(project_id)
+                .is_some_and(sovra_core::projects::Project::is_active)
+            {
+                return Err((
+                    ErrorCode::InvalidRequest,
+                    "This project is no longer available.".to_owned(),
+                ));
+            }
+            let (rec_source, recorded_at) = SavedRecording::parse_name(id).ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "This recording reference is invalid.".to_owned(),
+                )
+            })?;
+            if let Some(expected) = version_ms
+                && expected != recorded_at.0
+            {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This recording changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            let meetings_bg = meetings.clone();
+            let pid = project_id.to_owned();
+            let name = id.to_owned();
+            let playback_bg = playback.cloned();
+            let (total_bytes, duration_ms, bytes, next) = tokio::task::spawn_blocking(move || {
+                let (mut file, src, total_len, path) = meetings_bg.open_recording(&pid, &name)?;
+                let duration = (src != RecordingSource::Screen)
+                    .then(|| {
+                        crate::chat_media::wav_duration_ms(playback_bg.as_ref(), &path, &mut file)
+                    })
+                    .flatten();
+                let (chunk, next) = crate::chat_media::read_file_chunk(
+                    &mut file,
+                    total_len,
+                    offset,
+                    MEDIA_CHUNK_BYTES,
+                )?;
+                Ok::<_, String>((total_len, duration, chunk, next))
+            })
+            .await
+            .map_err(|_| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Could not read this recording.".to_owned(),
+                )
+            })?
+            .map_err(|e| (ErrorCode::InvalidRequest, e))?;
+            // Re-check project is still active after reading bytes.
+            if !meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?
+                .get(project_id)
+                .is_some_and(sovra_core::projects::Project::is_active)
+            {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This project changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            Ok(response(
+                id.to_owned(),
+                rec_source.mime_type().to_owned(),
+                rec_source.media_kind(),
+                total_bytes,
+                duration_ms,
+                bytes,
+                next,
+            ))
+        }
+        "artifact" => {
+            let artifacts = artifacts.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Artifacts are unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let item = artifacts.get(id).await.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "This artifact is no longer available.".to_owned(),
+                )
+            })?;
+            if let Some(expected) = version_ms
+                && expected != item.updated_at.0
+            {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This artifact changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            if let Some(meetings) = meetings {
+                let book = meetings
+                    .book()
+                    .await
+                    .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+                if !crate::chat_media::may_read_artifact_for_scope(&book, scope_id, &item) {
+                    return Err((
+                        ErrorCode::InvalidRequest,
+                        "This artifact is not available in this scope.".to_owned(),
+                    ));
+                }
+            }
+            let (file_name, mime, media_kind, payload) =
+                if let Some(png) = crate::chat_media::decode_preview_png(&item) {
+                    (
+                        "preview.png".to_owned(),
+                        "image/png".to_owned(),
+                        ChatMediaKind::Image,
+                        png,
+                    )
+                } else {
+                    match item.kind {
+                        ArtifactKind::Screen => (
+                            "screen.md".to_owned(),
+                            "text/markdown".to_owned(),
+                            ChatMediaKind::Screen,
+                            sovra_core::screens::summary_of(&item.content).into_bytes(),
+                        ),
+                        ArtifactKind::Table => (
+                            item.file_name(),
+                            "text/csv".to_owned(),
+                            ChatMediaKind::Table,
+                            item.export_text().into_bytes(),
+                        ),
+                        _ => (
+                            item.file_name(),
+                            item.kind.info().mime.to_owned(),
+                            ChatMediaKind::from_artifact_kind(item.kind),
+                            item.content.into_bytes(),
+                        ),
+                    }
+                };
+            if offset > payload.len() {
+                return Err((
+                    ErrorCode::InvalidRequest,
+                    "Requested offset is out of range.".to_owned(),
+                ));
+            }
+            let end = offset.saturating_add(MEDIA_CHUNK_BYTES).min(payload.len());
+            let next = (end < payload.len()).then_some(end);
+            Ok(response(
+                file_name,
+                mime,
+                media_kind,
+                payload.len() as u64,
+                None,
+                payload[offset..end].to_vec(),
+                next,
+            ))
+        }
+        "project_source" => {
+            let project_id = scope_id.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "A project is required to read this file.".to_owned(),
+                )
+            })?;
+            let meetings = meetings.ok_or_else(|| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "Projects are unavailable on this computer.".to_owned(),
+                )
+            })?;
+            let book = meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+            let project = book
+                .get(project_id)
+                .filter(|p| p.is_active())
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::StaleObservation,
+                        "This project is no longer available.".to_owned(),
+                    )
+                })?;
+            if version_ms != Some(project.updated_at.0) {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This project changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            let (_, source) = project
+                .sources
+                .iter()
+                .enumerate()
+                .find(|(i, s)| s.on && phone_library::source_id(project.revision, *i) == id)
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::StaleObservation,
+                        "This project source is no longer available.".to_owned(),
+                    )
+                })?;
+            let result = match source.kind {
+                SourceKind::Note => {
+                    let text = meetings
+                        .note_text(project, source)
+                        .await
+                        .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+                    let bytes = text.into_bytes();
+                    if offset > bytes.len() {
+                        return Err((
+                            ErrorCode::InvalidRequest,
+                            "Requested offset is out of range.".to_owned(),
+                        ));
+                    }
+                    let end = offset.saturating_add(MEDIA_CHUNK_BYTES).min(bytes.len());
+                    let next = (end < bytes.len()).then_some(end);
+                    let label = source.label();
+                    let file_name = if std::path::Path::new(&label)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                    {
+                        label
+                    } else {
+                        format!("{label}.md")
+                    };
+                    (
+                        file_name,
+                        "text/markdown".to_owned(),
+                        ChatMediaKind::Document,
+                        bytes.len() as u64,
+                        None,
+                        bytes[offset..end].to_vec(),
+                        next,
+                    )
+                }
+                SourceKind::File => {
+                    let path = source.path.clone();
+                    let file_name = source.label();
+                    let name_bg = file_name.clone();
+                    let playback_bg = playback.cloned();
+                    tokio::task::spawn_blocking(move || {
+                        let (mut file, total_len) = crate::chat_media::open_regular_nofollow(
+                            &path,
+                            crate::chat_media::MAX_PROJECT_SOURCE_BYTES,
+                        )?;
+                        let prefix = crate::chat_media::sniff_prefix(&mut file, 512);
+                        let mime = crate::chat_media::verify_mime(&name_bg, &prefix);
+                        let media_kind = ChatMediaKind::from_mime_and_name(&mime, &name_bg);
+                        let duration = (mime == "audio/wav")
+                            .then(|| {
+                                crate::chat_media::wav_duration_ms(
+                                    playback_bg.as_ref(),
+                                    &path,
+                                    &mut file,
+                                )
+                            })
+                            .flatten();
+                        let (chunk, next) = crate::chat_media::read_file_chunk(
+                            &mut file,
+                            total_len,
+                            offset,
+                            MEDIA_CHUNK_BYTES,
+                        )?;
+                        Ok::<_, String>((
+                            name_bg, mime, media_kind, total_len, duration, chunk, next,
+                        ))
+                    })
+                    .await
+                    .map_err(|_| {
+                        (
+                            ErrorCode::StorageUnavailable,
+                            "Could not read this project file.".to_owned(),
+                        )
+                    })?
+                    .map_err(|e| (ErrorCode::InvalidRequest, e))?
+                }
+                SourceKind::Folder => {
+                    return Err((
+                        ErrorCode::InvalidRequest,
+                        "Folders cannot be downloaded as a single file.".to_owned(),
+                    ));
+                }
+            };
+            // Re-check project and source are still active/enabled after reading.
+            let latest = meetings
+                .book()
+                .await
+                .map_err(|e| (ErrorCode::StorageUnavailable, e))?;
+            let still_ok = latest.get(project_id).is_some_and(|p| {
+                p.is_active()
+                    && p.updated_at.0 == project.updated_at.0
+                    && p.sources
+                        .iter()
+                        .enumerate()
+                        .any(|(i, s)| s.on && phone_library::source_id(p.revision, i) == id)
+            });
+            if !still_ok {
+                return Err((
+                    ErrorCode::StaleObservation,
+                    "This project changed. Refresh and try again.".to_owned(),
+                ));
+            }
+            let (file_name, mime, media_kind, total_bytes, duration_ms, bytes, next) = result;
+            Ok(response(
+                file_name,
+                mime,
+                media_kind,
+                total_bytes,
+                duration_ms,
+                bytes,
+                next,
+            ))
+        }
+        "attachment" => {
+            let chat = scope_id.ok_or_else(|| {
+                (
+                    ErrorCode::InvalidRequest,
+                    "A chat is required to read this attachment.".to_owned(),
+                )
+            })?;
+            let resolved =
+                crate::chat_media::resolve_chat_attachment(chat, id, memory, live_attachments)
+                    .await
+                    .map_err(|msg| {
+                        let code = if msg.starts_with("Could not") {
+                            ErrorCode::StorageUnavailable
+                        } else {
+                            ErrorCode::InvalidRequest
+                        };
+                        (code, msg)
+                    })?;
+            if thumbnail {
+                let thumb = match &resolved {
+                    crate::chat_media::ResolvedChatAttachment::Attachment(file)
+                        if !file.thumbnail.is_empty() =>
+                    {
+                        file.thumbnail.clone()
+                    }
+                    _ => {
+                        let store = files
+                            .ok_or_else(|| {
+                                (
+                                    ErrorCode::StorageUnavailable,
+                                    "Attachment storage is unavailable.".to_owned(),
+                                )
+                            })?
+                            .clone();
+                        let key = id.to_owned();
+                        tokio::task::spawn_blocking(move || store.load(&key))
+                            .await
+                            .map_err(|_| {
+                                (
+                                    ErrorCode::StorageUnavailable,
+                                    "The preview could not be read.".to_owned(),
+                                )
+                            })?
+                            .map_err(|e| (ErrorCode::InvalidRequest, e.to_string()))?
+                            .attachment
+                            .thumbnail
+                    }
+                };
+                if thumb.is_empty() || thumb.len() > 256 * 1024 || offset > thumb.len() {
+                    return Err((
+                        ErrorCode::InvalidRequest,
+                        "This preview is unavailable.".to_owned(),
+                    ));
+                }
+                let end = offset.saturating_add(MEDIA_CHUNK_BYTES).min(thumb.len());
+                let next = (end < thumb.len()).then_some(end);
+                return Ok(response(
+                    "preview.png".to_owned(),
+                    "image/png".to_owned(),
+                    ChatMediaKind::Image,
+                    thumb.len() as u64,
+                    None,
+                    thumb[offset..end].to_vec(),
+                    next,
+                ));
+            }
+            let store = files
+                .ok_or_else(|| {
+                    (
+                        ErrorCode::StorageUnavailable,
+                        "Attachment storage is unavailable.".to_owned(),
+                    )
+                })?
+                .clone();
+            let key = id.to_owned();
+            let (mime, declared_size) = match &resolved {
+                crate::chat_media::ResolvedChatAttachment::Attachment(file) => {
+                    (file.mime_type.clone(), file.size_bytes)
+                }
+                crate::chat_media::ResolvedChatAttachment::MediaWidget(item) => {
+                    (item.mime_type.clone(), item.size_bytes.unwrap_or(0))
+                }
+            };
+            let (name, bytes, more) = tokio::task::spawn_blocking(move || {
+                let mut collected = Vec::new();
+                let mut file_name = String::new();
+                let mut cursor = offset;
+                let mut has_more = false;
+                while collected.len() < MEDIA_CHUNK_BYTES {
+                    let (name, chunk, more) = store
+                        .attachment_chunk(&key, cursor)
+                        .map_err(|e| e.to_string())?;
+                    if file_name.is_empty() {
+                        file_name = name;
+                    }
+                    let chunk_len = chunk.len();
+                    collected.extend_from_slice(&chunk);
+                    cursor = cursor.saturating_add(chunk_len);
+                    has_more = more;
+                    if !more || chunk_len == 0 {
+                        break;
+                    }
+                }
+                Ok::<_, String>((file_name, collected, has_more))
+            })
+            .await
+            .map_err(|_| {
+                (
+                    ErrorCode::StorageUnavailable,
+                    "The file could not be read.".to_owned(),
+                )
+            })?
+            .map_err(|e| (ErrorCode::InvalidRequest, e))?;
+            let media_kind = ChatMediaKind::from_mime_and_name(&mime, &name);
+            let next = more.then_some(offset.saturating_add(bytes.len()));
+            let total_bytes = if more {
+                declared_size.max(offset.saturating_add(bytes.len()).saturating_add(1) as u64)
+            } else {
+                offset.saturating_add(bytes.len()) as u64
+            };
+            Ok(response(
+                name,
+                mime,
+                media_kind,
+                total_bytes,
+                None,
+                bytes,
+                next,
+            ))
+        }
+        _ => Err((
+            ErrorCode::InvalidRequest,
+            "Unknown media source kind.".to_owned(),
+        )),
     }
 }
 

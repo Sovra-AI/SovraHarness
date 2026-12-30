@@ -1,7 +1,9 @@
 //! Live conversation memories, retained sources, and explicit user corrections.
 
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _, h_flex,
+    Disableable as _, Selectable as _, Sizable as _,
+    button::ButtonVariants as _,
+    h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
@@ -1056,6 +1058,7 @@ impl MemoryView {
             .test_support()
             .w_full()
             .gap(t.space.small);
+        let topics = sovra_core::group::shareable_topics(&detail.fact.entities, your_name);
         if self.sharing.as_ref() != Some(id) {
             if already {
                 return section.child(
@@ -1067,25 +1070,47 @@ impl MemoryView {
                 );
             }
             let target = id.clone();
+            let sheet_text = worded.clone();
+            let sheet_topics = topics;
             return section.child(
-                design::button("memory-share", format!("Share with {group}"), cx)
-                    .self_start()
-                    .max_w_full()
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.share_draft.update(cx, |input, cx| {
-                            input.set_value(worded.clone(), window, cx);
-                        });
-                        view.sharing = Some(target.clone());
-                        // Each share starts with everyone; "Just Sam" is chosen afresh.
-                        view.share_to = None;
-                        view.editing = None;
-                        view.stopping = None;
-                        cx.notify();
-                    })),
+                h_flex()
+                    .flex_wrap()
+                    .gap(t.space.compact)
+                    .child(
+                        design::button("memory-share", format!("Share with {group}"), cx)
+                            .max_w_full()
+                            .disabled(busy)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.share_draft.update(cx, |input, cx| {
+                                    input.set_value(worded.clone(), window, cx);
+                                });
+                                view.sharing = Some(target.clone());
+                                // Each share starts with everyone; "Just Sam" is chosen afresh.
+                                view.share_to = None;
+                                view.editing = None;
+                                view.stopping = None;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::button("memory-share-sheet", "Share…", cx)
+                            .ghost()
+                            .small()
+                            .disabled(busy)
+                            .accessibility_label("Choose group, circle, or person to share with")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                let item = crate::group_share_sheet::ShareItem::Note {
+                                    label: "memory".into(),
+                                    text: sheet_text.clone(),
+                                    about: sheet_topics.clone(),
+                                };
+                                view.models.update(cx, |_, cx| {
+                                    cx.emit(crate::models_view::OpenShareSheet(item));
+                                });
+                            })),
+                    ),
             );
         }
-        let topics = sovra_core::group::shareable_topics(&detail.fact.entities, your_name);
         let others = self.models.read(cx).groups.others();
         // Someone who has left the group is no longer a choice: the share goes to
         // whoever the page says it goes to.

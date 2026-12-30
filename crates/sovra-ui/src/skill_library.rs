@@ -38,11 +38,12 @@ pub(crate) enum SkillCategoryFilter {
     Presentation,
     Workspace,
     Custom,
+    Workflows,
     Plugins,
 }
 
 impl SkillCategoryFilter {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::All,
         Self::Research,
         Self::Files,
@@ -51,6 +52,7 @@ impl SkillCategoryFilter {
         Self::Presentation,
         Self::Workspace,
         Self::Custom,
+        Self::Workflows,
         Self::Plugins,
     ];
 
@@ -64,6 +66,7 @@ impl SkillCategoryFilter {
             Self::Presentation => "skill-filter-presentation",
             Self::Workspace => "skill-filter-workspace",
             Self::Custom => "skill-filter-custom",
+            Self::Workflows => "skill-filter-workflows",
             Self::Plugins => "skill-filter-plugins",
         }
     }
@@ -79,6 +82,7 @@ impl SkillCategoryFilter {
             Self::Presentation => "Presentation",
             Self::Workspace => "Workspace",
             Self::Custom => OWN,
+            Self::Workflows => WORKFLOWS,
             Self::Plugins => "Plugins",
         };
         GROUPS.iter().find(|group| group.key == key)
@@ -96,6 +100,10 @@ impl SkillCategoryFilter {
     fn matches(self, skill: &Skill) -> bool {
         self.group()
             .is_none_or(|group| group.key == group_key(skill))
+    }
+
+    const fn shows_workflows(self) -> bool {
+        matches!(self, Self::All | Self::Workflows)
     }
 }
 
@@ -187,7 +195,7 @@ impl SkillLibrary {
                 self.notice = format!("Your changes are still here. Try saving again. {message}");
             }
             SkillEvent::Loaded { .. } | SkillEvent::Saved(_) => self.notice = "Saving…".into(),
-            SkillEvent::Found { .. } => {}
+            SkillEvent::Found { .. } | SkillEvent::Workflows(_) => {}
         }
     }
 
@@ -512,7 +520,8 @@ fn render_header(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let total = shell.skills.skills().len();
+    // The same number as **All skills** says before anything is searched for.
+    let total = shell.skills.skills().len() + shell.workflows_on_skills("").len();
     let tip = format!(
         "{total} skills ready to use. In chat, type / to pick one, or /help to come back here."
     );
@@ -606,6 +615,7 @@ fn render_categories(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let all_matches = shell.skills.search_all(query);
+    let workflows = shell.workflows_on_skills(query).len();
 
     h_flex()
         .id("skill-category-filters")
@@ -614,8 +624,16 @@ fn render_categories(
         .flex_wrap()
         .gap(t.space.compact)
         .children(SkillCategoryFilter::ALL.into_iter().filter_map(|cat| {
-            let count = all_matches.iter().filter(|s| cat.matches(s)).count();
-            if cat == SkillCategoryFilter::Custom && count == 0 && view.category != cat {
+            let mut count = all_matches.iter().filter(|s| cat.matches(s)).count();
+            if cat.shows_workflows() {
+                count += workflows;
+            }
+            // A group that is only there for some people.
+            let own = matches!(
+                cat,
+                SkillCategoryFilter::Custom | SkillCategoryFilter::Workflows
+            );
+            if own && count == 0 && view.category != cat {
                 return None;
             }
             let selected = view.category == cat;
@@ -626,7 +644,11 @@ fn render_categories(
                 .px(t.space.small)
                 .selected(selected)
                 .toggled(selected)
-                .accessibility_label(format!("{}, {count} skills", cat.label()));
+                .accessibility_label(if cat == SkillCategoryFilter::Workflows {
+                    format!("{}, {count}", cat.label())
+                } else {
+                    format!("{}, {count} skills", cat.label())
+                });
             let chip = if selected {
                 chip.primary()
             } else {
@@ -651,16 +673,25 @@ struct Group {
 }
 
 const OWN: &str = "Your skills";
+/// The group of the workflows that are on. No skill has it, whatever it says of itself.
+const WORKFLOWS: &str = "Your workflows";
 const OTHER: &str = "";
 
 /// Page order: your own first, everyday helpers next, shortcuts to Sovra's pages last.
-const GROUPS: [Group; 9] = [
+const GROUPS: [Group; 10] = [
     Group {
         key: OWN,
         heading: "Made by you",
         blurb: "Recipes you taught Sovra in your own words.",
         icon: IconName::BookOpen,
         tone: |tiles| tiles.categories[4],
+    },
+    Group {
+        key: WORKFLOWS,
+        heading: WORKFLOWS,
+        blurb: "Tasks from Workflows that you ran or switched on. Run starts one at once, with the same steps every time.",
+        icon: IconName::Workflow,
+        tone: |tiles| tiles.neutral,
     },
     Group {
         key: "Plugins",
@@ -732,7 +763,7 @@ fn group_key(skill: &Skill) -> &'static str {
     }
     GROUPS
         .iter()
-        .find(|group| group.key != OTHER && group.key == skill.category)
+        .find(|group| ![OTHER, WORKFLOWS].contains(&group.key) && group.key == skill.category)
         .map_or(OTHER, |group| group.key)
 }
 
@@ -749,6 +780,7 @@ pub(crate) fn skill_icon(skill: &Skill) -> IconName {
         "new" | "team" => IconName::MessageCircle,
         "projects" => IconName::Folder,
         "schedules" | "scheduler" | "todos" => IconName::Calendar,
+        "workflows" => IconName::Workflow,
         "table" | "spreadsheet" => IconName::Table,
         "coding" | "execution" | "github" => IconName::Code,
         "terminal" => IconName::SquareTerminal,
@@ -758,6 +790,7 @@ pub(crate) fn skill_icon(skill: &Skill) -> IconName {
         "image-search" | "image-generation" => IconName::Image,
         "artifacts" | "save-artifact" => IconName::LibraryBig,
         "settings" => IconName::Settings,
+        "lock" | "encryption" => IconName::Lock,
         "models" => IconName::Box,
         "storage" => IconName::Cloud,
         _ => GROUPS
@@ -841,7 +874,13 @@ fn render_skills_catalog(
         .filter(|(_, skill)| view.category.matches(skill))
         .collect();
 
-    if matches.is_empty() {
+    let workflows = if view.category.shows_workflows() {
+        shell.workflows_on_skills(query)
+    } else {
+        Vec::new()
+    };
+
+    if matches.is_empty() && workflows.is_empty() {
         return v_flex()
             .id("skills-empty-state")
             .test_support()
@@ -876,20 +915,26 @@ fn render_skills_catalog(
         view.category == SkillCategoryFilter::All && query.trim().is_empty() && !has_own;
     let mut sections = v_flex().w_full().gap(t.space.section);
     for group in &GROUPS {
-        let members: Vec<(usize, &Skill)> = matches
-            .iter()
-            .copied()
-            .filter(|(_, skill)| group_key(skill) == group.key)
-            .collect();
-        if members.is_empty() {
+        let tone = (group.tone)(&t.tiles);
+        let cards: Vec<AnyElement> = if group.key == WORKFLOWS {
+            workflows
+                .iter()
+                .enumerate()
+                .map(|(index, workflow)| crate::workflow_shortcuts::card(workflow, index, tone, cx))
+                .collect()
+        } else {
+            matches
+                .iter()
+                .filter(|(_, skill)| group_key(skill) == group.key)
+                .map(|(index, skill)| {
+                    card(skill, *index, tone, view, can_share, cx).into_any_element()
+                })
+                .collect()
+        };
+        if cards.is_empty() {
             continue;
         }
-        let tone = (group.tone)(&t.tiles);
-        let count = members.len();
-        let cards = members
-            .into_iter()
-            .map(|(index, skill)| card(skill, index, tone, view, can_share, cx).into_any_element())
-            .collect();
+        let count = cards.len();
         sections = sections.child(
             v_flex()
                 .w_full()
@@ -1371,11 +1416,8 @@ fn card(
                         return;
                     }
                     if let Some(draft) = &coding_draft {
-                        shell
-                            .state
-                            .set_room(sovra_core::teams::TeamRoom::ordinary());
-                        shell.select_tab(sovra_core::NavTab::Chat, cx);
-                        shell.fill_composer_draft(draft, window, cx);
+                        shell.open_regular_chat(window, cx);
+                        shell.offer_words_to_sovra(draft, window, cx);
                         return;
                     }
                     if run_name == "say-settings"
@@ -1388,7 +1430,7 @@ fn card(
                         return;
                     }
                     if run_name == "local-storage" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalStorage,
                             "",
                             window,
@@ -1397,7 +1439,7 @@ fn card(
                         return;
                     }
                     if run_name == "start-supabase" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
@@ -1406,7 +1448,7 @@ fn card(
                         return;
                     }
                     if run_name == "raspberry-pi" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::RaspberryPi,
                             "",
                             window,
@@ -1415,7 +1457,7 @@ fn card(
                         return;
                     }
                     if run_name == "browse-the-web" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &browse_example,
                             window,
@@ -1424,7 +1466,7 @@ fn card(
                         return;
                     }
                     if run_name == "install-chrome-plugin" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
@@ -1433,7 +1475,7 @@ fn card(
                         return;
                     }
                     if run_name == "find-patterns" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::DiscoverPatterns,
                             &chat_query,
                             window,
@@ -1442,7 +1484,7 @@ fn card(
                         return;
                     }
                     if let Some(action) = pattern_action(&run_name) {
-                        shell.run_skill_action(action, &chat_query, window, cx);
+                        shell.press_skill_action(action, &chat_query, window, cx);
                         return;
                     }
                     let draft = shell.composer_input.read(cx).value();
@@ -1450,7 +1492,7 @@ fn card(
                         crate::widgets::skill_pill::leading_skill(&shell.skills, &draft)
                             .map_or(draft.as_ref(), |(_, range)| draft[range.end..].trim_start());
                     if let Some(action) = code_action(&run_name) {
-                        shell.run_skill_action(action, arguments, window, cx);
+                        shell.press_skill_action(action, arguments, window, cx);
                     } else {
                         shell.stage_skill(&run_name, arguments, window, cx);
                     }
@@ -1473,51 +1515,51 @@ fn card(
                     if let Some(platform) = install_phone {
                         shell.check_phone_release(platform, cx);
                     } else if example_name == "plugins" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::Plugins,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "local-storage" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalStorage,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if example_name == "start-supabase" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::LocalSupabase,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "browse-the-web" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::BrowseWeb,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if example_name == "install-chrome-plugin" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::InstallChromePlugin,
                             "",
                             window,
                             cx,
                         );
                     } else if example_name == "find-patterns" {
-                        shell.run_skill_action(
+                        shell.press_skill_action(
                             sovra_core::skills::SkillAction::DiscoverPatterns,
                             &example_arguments,
                             window,
                             cx,
                         );
                     } else if let Some(action) = pattern_action(&example_name) {
-                        shell.run_skill_action(action, &example_arguments, window, cx);
+                        shell.press_skill_action(action, &example_arguments, window, cx);
                     } else if let Some(action) = code_action(&example_name) {
-                        shell.run_skill_action(action, &example_arguments, window, cx);
+                        shell.press_skill_action(action, &example_arguments, window, cx);
                     } else {
                         shell.stage_skill(&example_name, &example_arguments, window, cx);
                     }
@@ -1526,52 +1568,76 @@ fn card(
 
     if !skill.builtin && can_share {
         let share_name = name.clone();
-        actions = actions.child(
-            design::button(
-                ("skill-share", index),
-                if view.sharing == Sharing::Waiting {
-                    "Sharing…"
-                } else {
-                    "Share with my group"
-                },
-                cx,
-            )
-            .small()
-            .ghost()
-            .disabled(view.sharing == Sharing::Waiting)
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                // One share at a time: a second click must not publish a copy.
-                if shell.skill_library.sharing == Sharing::Waiting {
-                    return;
-                }
-                let Some(skill) = shell.skills.find(&share_name) else {
-                    return;
-                };
-                // Only the words travel; any tools it asks for stay behind.
-                let template = sovra_core::group::Template::Skill {
-                    name: skill.title.clone(),
-                    description: skill.description.clone(),
-                    instructions: skill.instructions.clone(),
-                };
-                let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
-                    sovra_core::group::GroupCommand::ShareTemplate {
-                        template,
-                        with: None,
+        let sheet_name = name.clone();
+        actions = actions
+            .child(
+                design::button(
+                    ("skill-share", index),
+                    if view.sharing == Sharing::Waiting {
+                        "Sharing…"
+                    } else {
+                        "Share with my group"
                     },
-                ));
-                shell.skill_library.sharing = if sent.is_ok() {
-                    Sharing::Waiting
-                } else {
-                    Sharing::Idle
-                };
-                shell.skill_library.notice = if sent.is_ok() {
-                    "Sharing with your group…".into()
-                } else {
-                    "Sovra could not share this skill. Try again.".into()
-                };
-                cx.notify();
-            })),
-        );
+                    cx,
+                )
+                .small()
+                .ghost()
+                .disabled(view.sharing == Sharing::Waiting)
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    // One share at a time: a second click must not publish a copy.
+                    if shell.skill_library.sharing == Sharing::Waiting {
+                        return;
+                    }
+                    let Some(skill) = shell.skills.find(&share_name) else {
+                        return;
+                    };
+                    // Only the words travel; any tools it asks for stay behind.
+                    let template = sovra_core::group::Template::Skill {
+                        name: skill.title.clone(),
+                        description: skill.description.clone(),
+                        instructions: skill.instructions.clone(),
+                    };
+                    let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
+                        sovra_core::group::GroupCommand::ShareTemplate {
+                            template,
+                            with: None,
+                            space: None,
+                            request_id: None,
+                        },
+                    ));
+                    shell.skill_library.sharing = if sent.is_ok() {
+                        Sharing::Waiting
+                    } else {
+                        Sharing::Idle
+                    };
+                    shell.skill_library.notice = if sent.is_ok() {
+                        "Sharing with your group…".into()
+                    } else {
+                        "Sovra could not share this skill. Try again.".into()
+                    };
+                    cx.notify();
+                })),
+            )
+            .child(
+                design::button(("skill-share-sheet", index), "Share…", cx)
+                    .small()
+                    .ghost()
+                    .accessibility_label("Choose group, circle, or person to share this skill with")
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        let Some(skill) = shell.skills.find(&sheet_name) else {
+                            return;
+                        };
+                        let item = crate::group_share_sheet::ShareItem::Template {
+                            label: skill.title.clone(),
+                            template: sovra_core::group::Template::Skill {
+                                name: skill.title.clone(),
+                                description: skill.description.clone(),
+                                instructions: skill.instructions.clone(),
+                            },
+                        };
+                        shell.open_share_sheet(item, window, cx);
+                    })),
+            );
     }
     if !skill.builtin
         && !skill
@@ -1685,6 +1751,7 @@ fn code_action(name: &str) -> Option<sovra_core::skills::SkillAction> {
         "project-git" => Some(SkillAction::CodeGit),
         "coding-sessions" => Some(SkillAction::CodeAgents),
         "code-terminal" => Some(SkillAction::CodeTerminal),
+        "see-it-running" => Some(SkillAction::CodeLive),
         "new-session" => Some(SkillAction::CodeNewAgent),
         "tell-sessions" => Some(SkillAction::CodeTellAgents),
         "code-fork" => Some(SkillAction::CodeFork),

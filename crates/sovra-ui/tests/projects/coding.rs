@@ -140,6 +140,11 @@ fn long_coding_links_fit_the_project_at_every_size(cx: &mut TestAppContext) {
             );
             window.render_frame(cx);
             window.click(("project-card", 0usize), cx);
+            window.render_frame(cx);
+            if window.try_find("project-inspector").is_none() {
+                window.click("project-tools", cx);
+                window.render_frame(cx);
+            }
             for mode in [ThemeMode::Dark, ThemeMode::Light] {
                 Theme::change(mode, Some(window), cx);
                 window.render_frame(cx);

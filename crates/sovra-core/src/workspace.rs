@@ -3,7 +3,11 @@
 //! routing tree.
 
 mod conversations;
+mod unfinished;
+mod workflow_lines;
 use conversations::ConversationRun;
+pub(crate) use unfinished::before_note;
+use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
@@ -20,9 +24,10 @@ use crate::schedules::{
 use crate::specialists::{SpecialistAgentSpec, default_sovra_srx_agents};
 use crate::status::RuntimeStatus;
 
-/// Top-level screen route (Login vs authenticated Main Workspace).
+/// Top-level screen route (Locked vault, Login, or authenticated Main Workspace).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenRoute {
+    Unlock,
     Login,
     MainWorkspace,
 }
@@ -51,10 +56,13 @@ pub enum NavTab {
     Plugins,
     /// Chats, files and notes kept together for one piece of work.
     Projects,
+    /// Tasks Sovra does the same way every time. Appended, like the pages
+    /// before it, so existing discriminants stay stable.
+    Workflows,
 }
 
 impl NavTab {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Chat,
         Self::Projects,
         Self::Code,
@@ -67,6 +75,7 @@ impl NavTab {
         Self::Plugins,
         Self::Models,
         Self::Schedules,
+        Self::Workflows,
         Self::Connections,
         Self::Settings,
     ];
@@ -87,6 +96,7 @@ impl NavTab {
             Self::Training => "Training",
             Self::Plugins => "Plugins",
             Self::Projects => "Projects",
+            Self::Workflows => "Workflows",
         }
     }
 
@@ -106,6 +116,7 @@ impl NavTab {
             Self::Training => crate::models::ChromeKey::NavTraining,
             Self::Plugins => crate::models::ChromeKey::NavPlugins,
             Self::Projects => crate::models::ChromeKey::NavProjects,
+            Self::Workflows => crate::models::ChromeKey::NavWorkflows,
         }
     }
 
@@ -125,6 +136,7 @@ impl NavTab {
             Self::Training => crate::models::ChromeKey::NavTrainingTooltip,
             Self::Plugins => crate::models::ChromeKey::NavPluginsTooltip,
             Self::Projects => crate::models::ChromeKey::NavProjectsTooltip,
+            Self::Workflows => crate::models::ChromeKey::NavWorkflowsTooltip,
         }
     }
 
@@ -149,7 +161,7 @@ pub fn window_title(
     waiting: usize,
 ) -> String {
     match route {
-        ScreenRoute::Login => product.to_owned(),
+        ScreenRoute::Unlock | ScreenRoute::Login => product.to_owned(),
         ScreenRoute::MainWorkspace if waiting == 0 => {
             format!("{} — {product}", tab.label_in(language))
         }
@@ -167,49 +179,56 @@ pub enum TourStep {
     Welcome,
     /// Models: give Sovra an AI to think with (`OpenRouter` online, or Ollama on this computer).
     ConnectAi,
-    /// Chat: ask the first question.
+    /// Chat: ask, speak, or drop in photos and documents.
     AskAnything,
     /// Skills: every built-in ability, each with an example to try.
     Skills,
-    /// Plugins: more skills and suggested connections from GitHub or a catalog.
-    Plugins,
-    /// Knowledge: what Sovra remembers and how to check or correct it.
+    /// Projects: chats, files, notes, meetings and task boards kept together.
+    Projects,
+    /// Knowledge: memories, connected folders and relationships across files.
     Knowledge,
-    /// Connections: Google, GitHub, `WhatsApp` and Telegram.
-    Connections,
+    /// Artifacts: saved documents, custom screens and company records.
+    SavedWork,
     /// Team: specialist helpers that think a question through together.
     Team,
-    /// Code: a helper that works on software in a folder on this computer.
-    Code,
-    /// Schedules: jobs that repeat on their own.
+    /// Connections: Google, Microsoft 365, GitHub, messaging, databases and storage.
+    Connections,
+    /// Plugins: Made by Sovra (Chrome, Voice) and community plugins.
+    Plugins,
+    /// Schedules: one-time and repeating jobs that run on their own.
     Schedules,
-    /// Artifacts: everything made and kept.
-    SavedWork,
-    /// Groups: share with family or a team.
+    /// Code: build and fix software with Sovra or your favorite coding helpers.
+    Code,
+    /// Groups: share with family or a team and borrow/lend AI.
     Groups,
-    /// Settings: personal instructions, language, look and text size.
-    MakeItYours,
+    /// Training: teach your own small AI or teach a real chat AI on your writing.
     Training,
-    /// Projects: chats, files and notes for one thing, kept together.
-    Projects,
+    /// Workflows: tasks done the same way every time.
+    Workflows,
+    /// Settings → Account & security: local account, password, lock and local encryption.
+    PrivacyAndSecurity,
+    /// Settings: personal instructions, appearance, phone pairing and background work.
+    MakeItYours,
 }
 
 impl TourStep {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::Welcome,
         Self::ConnectAi,
         Self::AskAnything,
-        Self::Projects,
         Self::Skills,
-        Self::Plugins,
+        Self::Projects,
         Self::Knowledge,
-        Self::Connections,
-        Self::Team,
-        Self::Code,
-        Self::Schedules,
         Self::SavedWork,
+        Self::Team,
+        Self::Connections,
+        Self::Plugins,
+        Self::Schedules,
+        Self::Workflows,
+        Self::Code,
         Self::Groups,
         Self::Training,
+        Self::PrivacyAndSecurity,
         Self::MakeItYours,
     ];
 
@@ -221,42 +240,63 @@ impl TourStep {
             Self::Welcome => 0,
             Self::ConnectAi => 1,
             Self::AskAnything => 2,
-            Self::Projects => 3,
-            Self::Skills => 4,
-            Self::Plugins => 5,
-            Self::Knowledge => 6,
-            Self::Connections => 7,
-            Self::Team => 8,
-            Self::Code => 9,
+            Self::Skills => 3,
+            Self::Projects => 4,
+            Self::Knowledge => 5,
+            Self::SavedWork => 6,
+            Self::Team => 7,
+            Self::Connections => 8,
+            Self::Plugins => 9,
             Self::Schedules => 10,
-            Self::SavedWork => 11,
-            Self::Groups => 12,
-            Self::Training => 13,
-            Self::MakeItYours => 14,
+            Self::Workflows => 11,
+            Self::Code => 12,
+            Self::Groups => 13,
+            Self::Training => 14,
+            Self::PrivacyAndSecurity => 15,
+            Self::MakeItYours => 16,
         }
     }
 
-    /// 1-based position, for "Step 3 of 11".
+    /// 1-based position in the tour, e.g. "Step 3 of 17".
     pub fn step_number(self) -> usize {
         self.index() + 1
+    }
+
+    /// Short plain-English chapter label grouping the 17 stops into 4 calm stages.
+    pub fn chapter(self) -> &'static str {
+        match self {
+            Self::Welcome | Self::ConnectAi | Self::AskAnything => "Getting started",
+            Self::Skills | Self::Projects | Self::Knowledge | Self::SavedWork | Self::Team => {
+                "Everyday work"
+            }
+            Self::Connections
+            | Self::Plugins
+            | Self::Schedules
+            | Self::Workflows
+            | Self::Code
+            | Self::Groups
+            | Self::Training => "Connect & build",
+            Self::PrivacyAndSecurity | Self::MakeItYours => "Privacy & yours",
+        }
     }
 
     pub fn target_tab(self) -> NavTab {
         match self {
             Self::Welcome | Self::AskAnything => NavTab::Chat,
             Self::ConnectAi => NavTab::Models,
-            Self::Projects => NavTab::Projects,
             Self::Skills => NavTab::Skills,
-            Self::Plugins => NavTab::Plugins,
+            Self::Projects => NavTab::Projects,
             Self::Knowledge => NavTab::Knowledge,
-            Self::Connections => NavTab::Connections,
-            Self::Team => NavTab::Team,
-            Self::Code => NavTab::Code,
-            Self::Schedules => NavTab::Schedules,
             Self::SavedWork => NavTab::Artifacts,
+            Self::Team => NavTab::Team,
+            Self::Connections => NavTab::Connections,
+            Self::Plugins => NavTab::Plugins,
+            Self::Schedules => NavTab::Schedules,
+            Self::Workflows => NavTab::Workflows,
+            Self::Code => NavTab::Code,
             Self::Groups => NavTab::Groups,
             Self::Training => NavTab::Training,
-            Self::MakeItYours => NavTab::Settings,
+            Self::PrivacyAndSecurity | Self::MakeItYours => NavTab::Settings,
         }
     }
 
@@ -264,19 +304,21 @@ impl TourStep {
         match self {
             Self::Welcome => "Welcome to Sovra",
             Self::ConnectAi => "Give Sovra a brain",
-            Self::AskAnything => "Ask anything",
-            Self::Projects => "Keep one thing together",
+            Self::AskAnything => "Ask, speak or drop in a file",
             Self::Skills => "See everything Sovra can do",
-            Self::Plugins => "Add more from others",
-            Self::Knowledge => "Sovra remembers for you",
-            Self::Connections => "Link your apps",
+            Self::Projects => "Keep one project together",
+            Self::Knowledge => "Sovra remembers & reads your folders",
+            Self::SavedWork => "Saved work, custom screens & records",
             Self::Team => "Meet your AI team",
-            Self::Code => "Build and fix software",
+            Self::Connections => "Link your apps & storage",
+            Self::Plugins => "Add Chrome, Voice & extra tools",
             Self::Schedules => "Put jobs on autopilot",
-            Self::SavedWork => "Find your saved work",
+            Self::Workflows => "Hand over a routine task",
+            Self::Code => "Build and fix software",
             Self::Groups => "Share with family or a team",
-            Self::Training => "Teach your own small AI",
-            Self::MakeItYours => "Make Sovra yours",
+            Self::Training => "Teach your own AI",
+            Self::PrivacyAndSecurity => "Keep your data private & locked",
+            Self::MakeItYours => "Make Sovra yours & use it anywhere",
         }
     }
 
@@ -284,49 +326,55 @@ impl TourStep {
     pub fn explanation(self) -> &'static str {
         match self {
             Self::Welcome => {
-                "Sovra is your own AI helper. It can write, research, sort your files, remember what matters to you and send messages for you. This short tour shows you every part, one page at a time. Press Next to go on, or End tour to leave. You can watch it again anytime."
+                "Sovra is your own private AI helper on this computer. It can write, research, read your folders, remember what matters to you and link to your apps. Jump to any step along the bar above, or press End tour anytime."
             }
             Self::ConnectAi => {
-                "Sovra needs an AI to think with. Choose one of two easy ways. OpenRouter is online: one free account gives you hundreds of AIs, and some cost nothing. Ollama is free and private: the AI runs on this computer, so nothing leaves it, but it works best on a newer computer."
+                "Sovra needs an AI to think with. Choose OpenRouter online for hundreds of AIs (including free ones) with one account, or Ollama for a free private AI right on this computer. Once connected, you can also let Sovra pick a quick AI for easy questions and a stronger one for hard ones."
             }
             Self::AskAnything => {
-                "Type in the box at the bottom and press Enter. Ask the way you would ask a friend. The answer appears as it is written. Type / in the box to see shortcuts, or /help to see every skill."
-            }
-            Self::Projects => {
-                "Doing up a kitchen, taking a course or planning a trip? Give it a name here, then add its files, folders and notes. Every chat you start inside can use them, and what you say in a project stays in that project."
+                "Type in the box below and press Enter, just like asking a friend. Drag in or paste photos and documents to talk about them, use the microphone to speak instead of typing, or press the speaker to hear a reply read aloud. Type / to see shortcuts, or /help for every skill."
             }
             Self::Skills => {
-                "Each card is one thing Sovra can do for you, from searching the web to tidying a folder. You never need special words: just ask in chat. If you are not sure what to ask, press Try an example on any card."
+                "Each card is a ready-made skill — from deep web research and household budgets to building your own screen or checking contracts. You never need to memorize commands: just ask in plain words, or press Try an example on any card."
             }
-            Self::Plugins => {
-                "People share extra skills on GitHub or in lists called catalogs. Paste an address here to add them. Each one arrives switched off: look at what's included, then press Turn on. Nothing from it is run on your computer, and you choose when to update."
+            Self::Projects => {
+                "Planning a trip, renovating a room or running a job? Give it a name here to keep its chats, files, notes, meetings and task board in one tidy place. Turn meeting action lines into board cards, link a software project, or share the project with your group."
             }
             Self::Knowledge => {
-                "When you tell Sovra something worth keeping, like a birthday or your doctor's name, it saves it here so you never have to repeat yourself. Open any detail to see where it came from, correct it, or tell Sovra to forget it."
+                "When you mention something worth keeping — a birthday, a doctor or how you like things done — Sovra saves it here so you never repeat yourself. You can also connect folders on this computer so Sovra reads, sorts and maps connections across your files, and edit or forget any detail anytime."
             }
-            Self::Connections => {
-                "Link Google for Gmail, Calendar and Drive, GitHub for code, or WhatsApp and Telegram for messages. Then Sovra can check your day, find an email or write a message for you. Nothing is sent until you press Send."
-            }
-            Self::Team => {
-                "Sovra has a team of helpers, each good at something different: writing, research, numbers, code and more. Ask a big question and they talk it through together, then one of them sums up what to do."
-            }
-            Self::Code => {
-                "Open a folder with a program or website in it and say what you want changed. Sovra reads the files, makes the changes, runs the checks and shows you every change before or as it makes it. Press Undo changes to put things back."
-            }
-            Self::Schedules => {
-                "Ask Sovra to do something on its own at a set time, like a morning news summary every weekday. You can pause a job anytime. Keep Sovra open so jobs can run."
+            Self::Workflows => {
+                "A workflow is a task with several steps that Sovra does the same way every time, like counting the files in your Invoices folder every weekday at nine and telling you how many there are. It can also stop to ask you, for example before it moves a file. Describe the task and Sovra's helper makes it for you, or build one here by hand, step by step. Press Run and it runs. Before it does something new outside Sovra, it asks you once. One that starts at a set time has a switch beside Run. This page is where yours are kept."
             }
             Self::SavedWork => {
-                "Letters, lists, tables, code and pictures that Sovra makes are kept here, so nothing gets lost. Press Save under any reply to add it. Open a saved piece to read it, copy it or save it to your computer."
+                "Letters, checklists, tables, code and pictures you save from chat live here so nothing gets lost. Ask Sovra to build an interactive screen of your own — like a packing tracker — and keep it here too. Switch to Records at the top to keep formal company decisions, supplier pages and recovery plans."
+            }
+            Self::Team => {
+                "Sovra includes specialist helpers for writing, research, numbers, budgets, code and more. Talk to one helper for a focused job, or bring several into the same chat so they talk a big question through together and sum up a clear plan."
+            }
+            Self::Connections => {
+                "Connect Google (Gmail, Calendar and Drive), Microsoft 365 (Outlook and OneDrive), GitHub, WhatsApp or Telegram so Sovra can check your day or draft messages. You can also set up a database on this computer, link online file storage, or plug in extra tool servers. Nothing is sent until you approve it."
+            }
+            Self::Plugins => {
+                "Under Made by Sovra, turn on Chrome to watch Sovra browse and read websites in its own safe window, or Voice to speak and listen locally. Under Your plugins, add community skills, interactive charts or sealed-box tools from GitHub, a folder or a catalog — each arrives switched off until you check and approve it."
+            }
+            Self::Schedules => {
+                "Describe a one-time or repeating task in plain words — like a weekday morning news summary or a timed WhatsApp reminder — and Sovra runs it at that time. You can pause or change any job whenever you like. Keep Sovra open so scheduled jobs can run."
+            }
+            Self::Code => {
+                "Open a project folder (or a Raspberry Pi) and say what you want built or fixed. Pick Sovra's helper or tools like Claude, Codex, Grok, OpenCode or Antigravity, run several coding sessions side by side, use the built-in terminal, set a goal, or carry on interrupted work. Press Undo changes anytime."
             }
             Self::Groups => {
-                "Link up with people you trust, like your family or a small team, to pass notes, lists and questions to each other privately. Nothing is shared until you press Share."
+                "Start a private group with people you trust using an invite link that works from anywhere. Share notes, saved work, memories or helpers, choose roles like Viewer or Contributor, send a private note to one person, or let an older laptop borrow another group computer's AI. Nothing leaves until you press Share."
             }
             Self::Training => {
-                "Teach a small AI from your own writing, right on this computer. Pick the sample, paste some text or choose a text file, then press Start training and watch it learn: a live chart, its speed, and what it writes right now. If you are in a group, the group's computers that have turned on Help the group train join in, and everyone in the group gets the finished AI. Pause or stop whenever you like; what it has learned is always kept. It continues text in the style you taught it. It does not replace your chat AI."
+                "Teach a small AI on your own writing (or folders you marked OK to train on), alone or together with your group's computers. Or use Teach a real AI on this page to teach a downloaded chat AI your own words and compare its answers side by side. Everything stays on this computer."
+            }
+            Self::PrivacyAndSecurity => {
+                "Your account stays on this computer. Here you can add a password, sign out, or turn on local data encryption to lock your saved chats, memories and files with a passphrase only you know — backed up by a one-time recovery key. Once turned on, lock Sovra anytime with /lock."
             }
             Self::MakeItYours => {
-                "Write personal instructions, like \"keep answers short\" or \"I live in Dubai\", and Sovra follows them every time. Here you can also change the language, light or dark look, and text size."
+                "Write personal instructions Sovra follows in every chat, and pick your language, light or dark look and text size. Press This computer at the top to pair your Android phone or iPhone. Closing the window lets active work carry on in the background, and you can send bug reports or check for updates here too."
             }
         }
     }
@@ -339,34 +387,45 @@ impl TourStep {
                 "Not sure? Choose OpenRouter. It takes about two minutes and works on any computer.",
             ),
             Self::AskAnything => {
-                Some("Press Try a question to fill in an example, then press Enter.")
+                Some("Press Try a question below to fill in an example, then press Enter.")
+            }
+            Self::Skills => {
+                Some("Try searching Skills for \"budget\", \"research\" or \"letter\".")
             }
             Self::Projects => {
                 Some("Type a name, like \"Kitchen refit\", and press Create project.")
             }
-            Self::Skills => Some("Try: \"Find the best-rated pizza places near me.\""),
             Self::Knowledge => {
                 Some("Try telling Sovra in chat: \"Remember that my sister's birthday is 4 May.\"")
             }
-            Self::Connections => Some(
-                "Open any link to see what it needs. Each one is separate, and you can remove it anytime.",
+            Self::SavedWork => Some(
+                "Press Save under any chat reply to keep it here, or try /build-ui in chat to make a custom screen.",
             ),
             Self::Team => Some("Try: \"Plan a week-long family trip to Italy on a budget.\""),
+            Self::Connections => Some(
+                "Use the search box to find what you want to link, like \"email\" or \"storage\". Every link can be removed anytime.",
+            ),
+            Self::Plugins => Some(
+                "Look under Made by Sovra to try Chrome or Voice, or switch to Your plugins to add one from GitHub.",
+            ),
+            Self::Schedules => {
+                Some("Press Create schedule, then describe what Sovra should do and when.")
+            }
             Self::Code => {
                 Some("Press Open project and choose a folder. Nothing changes until you ask.")
             }
-            Self::Schedules => {
-                Some("Press Create schedule, then type what Sovra should do and when.")
-            }
-            Self::Training => Some(
-                "Press Start training to try the garden sample. Nothing starts, and no text leaves this computer, until you press the button.",
+            Self::Workflows => Some("Try: \"Every Monday, tell me which tasks are due.\""),
+            Self::Groups => Some(
+                "Press Start a group or Join a group — everything walks you through step by step.",
             ),
-            Self::SavedWork | Self::Groups => None,
-            Self::Plugins => {
-                Some("Try pasting github.com/anthropics/skills, then press Add from GitHub.")
-            }
+            Self::Training => Some(
+                "Press Start training to try the built-in garden sample — nothing starts until you press the button.",
+            ),
+            Self::PrivacyAndSecurity => Some(
+                "Encryption is optional and can be turned on or off anytime right here without restarting Sovra.",
+            ),
             Self::MakeItYours => {
-                Some("Press Take a tour at the top of this page to watch this tour again.")
+                Some("Press Take a tour at the top of Settings anytime to watch this tour again.")
             }
         }
     }
@@ -392,9 +451,9 @@ pub struct UserProfile {
 impl Default for UserProfile {
     fn default() -> Self {
         Self {
-            initials: "AA".to_owned(),
-            full_name: "Ahmed Al Mansoori".to_owned(),
-            email: "ahmed@sovra.ai".to_owned(),
+            initials: String::new(),
+            full_name: String::new(),
+            email: String::new(),
             workspace_label: "Personal Workspace".to_owned(),
         }
     }
@@ -426,6 +485,8 @@ pub struct WorkspaceState {
     pub user: UserProfile,
     /// Sign-in state, folded from [`Event::Auth`](crate::Event::Auth).
     pub auth: crate::auth::AuthState,
+    /// Local data encryption & lock status, folded from [`Event::Vault`](crate::Event::Vault).
+    pub vault: crate::vault::VaultStatus,
     pub session_id: String,
     pub messages: Vec<ChatMessage>,
     pub threads: Vec<ChatThread>,
@@ -441,6 +502,11 @@ pub struct WorkspaceState {
     pub is_generating: bool,
     /// Live model retry status for this conversation only. Never saved with its messages.
     pub is_reconnecting: bool,
+    /// Chats whose reply the person stopped. What was on its way then is not shown.
+    stopped_replies: std::collections::BTreeSet<String>,
+    /// How often Sovra has asked the AI again without any answer. Never saved.
+    /// See [`Self::is_trying_again`].
+    tries_unanswered: u32,
     pub schedules: Vec<ScheduleItem>,
     pub schedule_runs: Vec<ScheduleRun>,
     /// This computer's time zone, as the runtime reports it (with the
@@ -461,6 +527,8 @@ pub struct WorkspaceState {
     /// in a group with "Use a free computer's AI" on). Prompts then go to the runtime
     /// instead of waiting for setup; the runtime says so if nobody is free.
     pub group_can_answer: bool,
+    /// Total unread shared items across all groups this computer belongs to.
+    pub group_unread: usize,
     /// Current deterministic setup progression stage.
     pub setup_stage: crate::models::SetupStage,
     /// Plain-language hint explaining what is needed to finish LLM setup when `!has_active_llm`.
@@ -482,6 +550,22 @@ pub struct WorkspaceState {
     pub team: crate::teams::TeamRoster,
     /// Saved artifacts, folded from [`Event::Artifacts`].
     pub artifacts: crate::artifacts::ArtifactLibrary,
+    /// Saved workflows and the one that is open, folded from
+    /// [`Event::WorkflowDesk`].
+    pub workflow_desk: crate::workflow_desk::DeskState,
+    /// The workflow that is on the screen beside a chat, and that chat, while the
+    /// mark is on that says the person's messages there are about it. The window says
+    /// so; it goes along with what they write.
+    pub workflow_beside: Option<(String, crate::workflows::WorkflowId)>,
+    /// Where the plans of this run of Sovra stand, folded from
+    /// [`Event::WorkflowPlan`]. Not saved, so a card from before a restart is
+    /// told from one that can be answered.
+    pub workflow_plans: crate::workflow_builder::PlansState,
+    /// Runs, open questions and whether everything is stopped, folded from
+    /// [`Event::Workflow`].
+    pub workflow_runs: crate::workflow_runs::RunsState,
+    /// The lines in chats about workflows whose names were sent there.
+    workflow_lines: WorkflowLines,
     /// Shared, so the Decisions page reads it on every redraw without
     /// copying every record; a decision event copies it only while a reader
     /// still holds the old one.
@@ -490,6 +574,9 @@ pub struct WorkspaceState {
     pub records: std::sync::Arc<crate::records::RecordBook>,
     /// Projects and which one the Projects page shows.
     pub projects: crate::projects::ProjectsState,
+    /// Empty, unfiled conversations reserved for project pages. Opening a view
+    /// must not write a chat or change a project's saved revision.
+    project_previews: std::collections::BTreeMap<String, String>,
     /// Personal channel connections (`WhatsApp` Personal companion state, QR pairing, bridged messages).
     pub connections: crate::connections::ConnectionsState,
     /// The Google account, folded from [`Event::Google`].
@@ -530,6 +617,30 @@ pub struct WorkspaceState {
     next_thread_seq: u64,
 }
 
+/// What a message waits for that the person sent and Sovra keeps to send later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageWaits {
+    /// This chat is still being answered.
+    ForTheReply,
+    /// There is no AI to answer it.
+    ForAnAi,
+}
+
+impl MessageWaits {
+    /// That it waits, for what, and what the person has to do about it, if anything. It is
+    /// never to send it again: it is sent by itself.
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::ForTheReply => {
+                "Your message is waiting, because Sovra is still answering in this chat. It is sent by itself after that. There is nothing you have to do."
+            }
+            Self::ForAnAi => {
+                "Your message is waiting, because Sovra has no AI to answer it yet. Set one up in Sovra on your computer, and your message is sent by itself."
+            }
+        }
+    }
+}
+
 impl WorkspaceState {
     /// Starts a workspace with a fresh, externally supplied namespace. The app
     /// supplies OS randomness so even chats absent from loaded history stay distinct.
@@ -552,6 +663,7 @@ impl WorkspaceState {
             active_tab: NavTab::Chat,
             user: UserProfile::default(),
             auth: crate::auth::AuthState::default(),
+            vault: crate::vault::VaultStatus::default(),
             session_id: initial_id,
             messages: Vec::new(),
             threads: vec![initial_thread],
@@ -565,6 +677,8 @@ impl WorkspaceState {
             file_setup: None,
             is_generating: false,
             is_reconnecting: false,
+            stopped_replies: std::collections::BTreeSet::new(),
+            tries_unanswered: 0,
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
@@ -577,6 +691,7 @@ impl WorkspaceState {
             models_loaded: false,
             has_active_llm: false,
             group_can_answer: false,
+            group_unread: 0,
             setup_stage: crate::models::SetupStage::Loading,
             llm_setup_hint: None,
             tour_step: None,
@@ -588,9 +703,15 @@ impl WorkspaceState {
             model_connections: Vec::new(),
             team: crate::teams::TeamRoster::default(),
             artifacts: crate::artifacts::ArtifactLibrary::default(),
+            workflow_desk: crate::workflow_desk::DeskState::default(),
+            workflow_beside: None,
+            workflow_plans: crate::workflow_builder::PlansState::default(),
+            workflow_runs: crate::workflow_runs::RunsState::default(),
+            workflow_lines: WorkflowLines::default(),
             decisions: std::sync::Arc::default(),
             records: std::sync::Arc::default(),
             projects: crate::projects::ProjectsState::default(),
+            project_previews: std::collections::BTreeMap::new(),
             connections: crate::connections::ConnectionsState::default(),
             google: crate::google::GoogleConnection::default(),
             github: crate::github::GitHubConnection::default(),
@@ -640,17 +761,65 @@ impl WorkspaceState {
                 initials: session.initials(),
                 full_name: session.full_name.clone(),
                 email: session.email.clone(),
-                workspace_label: "Personal Workspace".to_owned(),
+                workspace_label: if session.is_guest() {
+                    "Guest session".to_owned()
+                } else {
+                    "Personal Workspace".to_owned()
+                },
             };
-            self.route = ScreenRoute::MainWorkspace;
-            self.offer_first_tour();
+            if !self.vault.locked {
+                self.route = ScreenRoute::MainWorkspace;
+                self.offer_first_tour();
+            }
         } else if !matches!(self.auth.phase, crate::auth::AuthPhase::Unknown) {
-            self.route = ScreenRoute::Login;
+            self.route = if self.vault.locked {
+                ScreenRoute::Unlock
+            } else {
+                ScreenRoute::Login
+            };
         }
     }
 
+    /// Folds a local-encryption event, gating the UI behind `ScreenRoute::Unlock`
+    /// whenever the vault is locked and wiping visible workspace records from RAM.
+    pub fn apply_vault(&mut self, event: &crate::vault::VaultEvent) {
+        self.vault.apply(event);
+        if self.vault.locked {
+            self.clear_sensitive_view_state();
+            self.route = ScreenRoute::Unlock;
+        } else if self.route == ScreenRoute::Unlock {
+            self.route = if self.auth.session().is_some() {
+                ScreenRoute::MainWorkspace
+            } else {
+                ScreenRoute::Login
+            };
+        }
+    }
+
+    /// Clears sensitive in-memory UI state when signing out or locking the vault.
+    pub fn clear_sensitive_view_state(&mut self) {
+        self.messages.clear();
+        self.threads.clear();
+        self.chat_history_notice = None;
+        self.queued_prompts.clear();
+        self.file_drafts.clear();
+        self.artifacts = crate::artifacts::ArtifactLibrary::default();
+        self.projects = crate::projects::ProjectsState::default();
+        self.notifications = crate::notifications::Inbox::default();
+        self.decisions = std::sync::Arc::default();
+        self.records = std::sync::Arc::default();
+        self.background_conversations.clear();
+        self.is_generating = false;
+        self.is_reconnecting = false;
+    }
+
     pub fn logout(&mut self) {
-        self.route = ScreenRoute::Login;
+        self.clear_sensitive_view_state();
+        self.route = if self.vault.locked {
+            ScreenRoute::Unlock
+        } else {
+            ScreenRoute::Login
+        };
     }
 
     pub fn select_tab(&mut self, tab: NavTab) {
@@ -687,6 +856,13 @@ impl WorkspaceState {
         self.tour_step = Some(prev);
         self.active_tab = prev.target_tab();
         Some(prev)
+    }
+
+    /// Jumps directly to a chosen step in the guided tour.
+    pub fn jump_to_tour_step(&mut self, step: TourStep) -> TourStep {
+        self.tour_step = Some(step);
+        self.active_tab = step.target_tab();
+        step
     }
 
     /// Ends or skips the interactive system tour and marks onboarding completed.
@@ -805,6 +981,8 @@ impl WorkspaceState {
             thread.messages.is_empty()
                 && thread.room.is_ordinary()
                 && (thread.title == NEW_CHAT_TITLE || thread.title.trim().is_empty())
+                && self.projects.book.of_chat(&thread.id).is_none()
+                && !self.project_previews.contains_key(&thread.id)
         });
         if !adopt {
             self.open_another_chat();
@@ -836,7 +1014,10 @@ impl WorkspaceState {
         self.active_tab = NavTab::Chat;
         self.renaming_thread_id = None;
         if let Some(existing_draft) = self.threads.iter().find(|t| {
-            t.is_active() && t.is_untouched_draft() && self.projects.book.of_chat(&t.id).is_none()
+            t.is_active()
+                && t.is_untouched_draft()
+                && self.projects.book.of_chat(&t.id).is_none()
+                && !self.project_previews.contains_key(&t.id)
         }) {
             let draft = existing_draft.clone();
             self.focus_conversation(&draft);
@@ -850,31 +1031,88 @@ impl WorkspaceState {
         thread
     }
 
-    /// Opens an empty chat in a project: the one already waiting there, or a new one.
+    /// Resume the most recent conversation or reserve a draft scoped to
+    /// this project. Never adopt another project's or a regular chat's input.
+    pub fn visit_project_chat(&mut self, id: &str) -> bool {
+        let Some(project) = self.projects.book.get(id).filter(|p| p.is_active()) else {
+            return false;
+        };
+        if self.chat_project().is_some_and(|p| p.id == id) {
+            return true;
+        }
+        let recent = self
+            .threads
+            .iter()
+            .filter(|chat| {
+                chat.is_active()
+                    && (project.chats.contains(&chat.id)
+                        || self.project_previews.get(&chat.id).is_some_and(|p| p == id))
+            })
+            .max_by_key(|chat| {
+                (
+                    !self.project_previews.contains_key(&chat.id),
+                    chat.updated_at,
+                )
+            })
+            .map(|chat| chat.id.clone());
+        if let Some(recent) = recent {
+            return self.select_thread(&recent);
+        }
+        let draft = self.open_another_chat();
+        self.project_previews.insert(draft.id, id.to_owned());
+        true
+    }
+
+    /// Opens an empty chat in a project, committing its reserved draft first.
     pub fn start_project_chat(&mut self, project_id: &str) -> Option<ChatThread> {
         let project = self
             .projects
             .book
             .get(project_id)
-            .filter(|project| project.is_active())?;
+            .filter(|p| p.is_active())?;
         let waiting = self
             .threads
             .iter()
             .find(|thread| {
                 thread.is_active()
                     && thread.is_untouched_draft()
-                    && project.chats.contains(&thread.id)
+                    && self
+                        .project_previews
+                        .get(&thread.id)
+                        .is_some_and(|p| p == project_id)
             })
-            .map(|thread| thread.id.clone());
-        if let Some(waiting) = waiting {
-            self.select_thread(&waiting);
-            return self.active_thread().cloned();
+            .or_else(|| {
+                self.threads.iter().find(|thread| {
+                    thread.is_active()
+                        && thread.is_untouched_draft()
+                        && project.chats.contains(&thread.id)
+                })
+            })
+            .map(|t| t.id.clone());
+        if waiting.is_none() && project.chats.len() >= crate::projects::MAX_PROJECT_CHATS {
+            self.projects.notice = Some(format!(
+                "This project holds up to {} chats. Remove one chat first.",
+                crate::projects::MAX_PROJECT_CHATS
+            ));
+            return None;
         }
-        let thread = self.open_another_chat();
-        let _ = self
+        let thread = if let Some(waiting) = waiting {
+            self.select_thread(&waiting);
+            self.active_thread()?.clone()
+        } else {
+            self.open_another_chat()
+        };
+        if let Err(error) = self
             .projects
             .book
-            .add_chat(project_id, &thread.id, self.observed_at);
+            .add_chat(project_id, &thread.id, self.observed_at)
+        {
+            self.projects.notice = Some(error.to_string());
+            self.project_previews
+                .insert(thread.id, project_id.to_owned());
+            return None;
+        }
+        self.project_previews.remove(&thread.id);
         Some(thread)
     }
 
@@ -892,7 +1130,23 @@ impl WorkspaceState {
 
     /// The project the open chat is in.
     pub fn chat_project(&self) -> Option<&crate::projects::Project> {
-        self.projects.book.of_chat(&self.session_id)
+        self.projects.book.of_chat(&self.session_id).or_else(|| {
+            let id = self.project_previews.get(&self.session_id)?;
+            self.projects
+                .book
+                .get(id)
+                .filter(|project| project.is_active())
+        })
+    }
+
+    /// The shared chat input and its panels also live inside a project.
+    pub fn showing_chat(&self) -> bool {
+        self.active_tab == NavTab::Chat
+            || (self.active_tab == NavTab::Projects
+                && self.projects.opened().is_some_and(|project| {
+                    self.chat_project()
+                        .is_some_and(|chat| chat.id == project.id)
+                }))
     }
 
     /// Switches the active conversation to `session_id`.
@@ -1021,7 +1275,7 @@ impl WorkspaceState {
         let first_assistant = thread
             .messages
             .iter()
-            .find(|m| m.role == crate::agui::MessageRole::Assistant && !m.text.trim().is_empty())?;
+            .find(|m| workflow_lines::is_a_reply(m) && !m.text.trim().is_empty())?;
         self.titled_threads.insert(session_id.to_owned());
         Some((
             session_id.to_owned(),
@@ -1041,6 +1295,7 @@ impl WorkspaceState {
             return false;
         };
         thread.deleted_at = Some(deleted_at.max(thread.updated_at));
+        self.project_previews.remove(session_id);
         self.background_conversations.remove(session_id);
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != session_id);
@@ -1051,7 +1306,11 @@ impl WorkspaceState {
             let next_active = self
                 .threads
                 .iter()
-                .filter(|t| t.is_active())
+                .filter(|t| {
+                    t.is_active()
+                        && !self.project_previews.contains_key(&t.id)
+                        && !self.projects.hides_chat(&t.id)
+                })
                 .max_by_key(|t| t.updated_at)
                 .cloned();
             if let Some(next) = next_active {
@@ -1237,7 +1496,7 @@ impl WorkspaceState {
 
     pub fn submit_prompt(&mut self, raw_prompt: &str) -> Option<String> {
         let prompt = raw_prompt.trim();
-        if prompt.is_empty() {
+        if prompt.is_empty() || (!self.is_generating && self.answers_a_yes(prompt)) {
             return None;
         }
         if self.models_loaded
@@ -1266,8 +1525,54 @@ impl WorkspaceState {
             self.queued_prompts.push(prompt.to_owned());
             return None;
         }
+        if self.has_active_llm {
+            self.clear_setup_card();
+        }
         self.append_user_turn(prompt);
         Some(prompt.to_owned())
+    }
+
+    /// Answers a plain yes to a plan that waits. Only its button starts it, so
+    /// the AI has nothing to add, and one on this computer would take minutes
+    /// to say so. This starts nothing.
+    fn answers_a_yes(&mut self, prompt: &str) -> bool {
+        let plans_own = self.workflow_plans.waits_in(&self.session_id)
+            && self.team_prompt(prompt).is_none()
+            && crate::workflow_builder::answers_the_plan(prompt, &self.messages);
+        if plans_own {
+            self.append_user_turn(prompt);
+            self.is_generating = false;
+            let id = self.fresh_message_id("assistant");
+            self.messages.push(ChatMessage::assistant(
+                id,
+                crate::workflow_builder::PRESS_BUILD_IT,
+                "Just now",
+                Vec::new(),
+            ));
+            self.sync_active_thread();
+        }
+        plans_own
+    }
+
+    /// Whether the last line of this chat is Sovra's own answer to a plain yes,
+    /// so that the plan it is about has to be in view.
+    pub fn points_at_the_plan(&self) -> bool {
+        self.messages.last().is_some_and(|last| {
+            last.role == crate::MessageRole::Assistant
+                && last.text == crate::workflow_builder::PRESS_BUILD_IT
+        })
+    }
+
+    /// What the message waits for that [`Self::submit_prompt`] was just given and did not
+    /// send. `None` when nothing waits.
+    pub fn last_message_waits(&self) -> Option<MessageWaits> {
+        if self.prompt_awaiting_setup.is_some() && !self.has_active_llm {
+            Some(MessageWaits::ForAnAi)
+        } else if self.queued_prompts.is_empty() {
+            None
+        } else {
+            Some(MessageWaits::ForTheReply)
+        }
     }
 
     /// File turns remain in the composer until ready and are never queued without their files.
@@ -1293,17 +1598,24 @@ impl WorkspaceState {
     /// Stops the visible turn and discards queued work so Stop cannot trigger another request.
     pub fn interrupt_generation(&mut self) {
         self.is_reconnecting = false;
+        self.tries_unanswered = 0;
+        self.note_a_stop();
         self.is_generating = false;
         self.queued_prompts.clear();
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
+        self.stopped_replies.insert(self.session_id.clone());
         stop_unfinished_boards(&mut self.messages);
         self.team_subagents.clear();
         self.sync_active_thread();
     }
 
     fn append_user_turn(&mut self, prompt: &str) {
-        if self.messages.is_empty()
+        // A line a workflow wrote is nobody's first message.
+        if self
+            .messages
+            .iter()
+            .all(crate::workflow_chat::is_workflow_line)
             && !self.user_renamed_threads.contains(&self.session_id)
             && let Some(placeholder) = crate::teams::room_title(&self.room, &self.team.members)
             && let Some(thread) = self
@@ -1319,7 +1631,9 @@ impl WorkspaceState {
         message.occurred_at = Some(self.observed_at);
         self.messages.push(message);
         self.is_reconnecting = false;
+        self.tries_unanswered = 0;
         self.is_generating = true;
+        self.stopped_replies.remove(&self.session_id);
         self.sync_active_thread();
     }
 
@@ -1447,6 +1761,8 @@ impl WorkspaceState {
 
     fn fold_event(&mut self, event: &Event) -> Option<String> {
         self.runtime_status.apply(event);
+        self.count_tries(event);
+        self.next_reply_begins(event);
         if self.is_reconnecting
             && matches!(
                 event,
@@ -1499,6 +1815,10 @@ impl WorkspaceState {
                 self.updates.apply(event);
                 None
             }
+            Event::Vault(event) => {
+                self.apply_vault(event);
+                None
+            }
             // The running version, so "Sovra version" reads right before the
             // updater says anything.
             Event::Ready { version } => {
@@ -1521,12 +1841,19 @@ impl WorkspaceState {
             }
             Event::ChatHistoryLoaded { threads } => {
                 for incoming in threads {
-                    if let Some(existing) = self.threads.iter_mut().find(|t| t.id == incoming.id) {
-                        if existing.messages.is_empty() && !incoming.messages.is_empty() {
-                            *existing = incoming.clone();
-                        }
-                    } else {
-                        self.threads.push(incoming.clone());
+                    let known = self.threads.iter().position(|t| t.id == incoming.id);
+                    if known.is_some_and(|at| {
+                        !self.threads[at].messages.is_empty() || incoming.messages.is_empty()
+                    }) {
+                        continue;
+                    }
+                    // A reply that still goes belongs to a chat that is known here, with its
+                    // messages. So nothing is on its way for one that comes from the disk.
+                    let mut incoming = incoming.clone();
+                    unfinished::close_what_was_left(&mut incoming);
+                    match known {
+                        Some(at) => self.threads[at] = incoming,
+                        None => self.threads.push(incoming),
                     }
                 }
                 if let Some(active) = self.threads.iter().find(|t| t.id == self.session_id)
@@ -1536,6 +1863,7 @@ impl WorkspaceState {
                     self.messages.clone_from(&active.messages);
                     self.room.clone_from(&active.room);
                 }
+                self.find_workflow_lines(threads.iter().map(|thread| thread.id.as_str()));
                 None
             }
             Event::Models(model_event) => {
@@ -1606,6 +1934,7 @@ impl WorkspaceState {
             | Event::Screens(_)
             | Event::Voice(_)
             | Event::KnowledgeMapped { .. }
+            | Event::MapTileLoaded { .. }
             | Event::ProjectPrepared(_)
             | Event::Explored { .. }
             | Event::FileIndex(_)
@@ -1620,13 +1949,29 @@ impl WorkspaceState {
             // The window decides whether to show an alert; nothing to keep.
             | Event::Notifications(crate::notifications::NotificationEvent::Alert(_))
             | Event::PhoneInstall(_)
-            | Event::FilePrepared(_) => None,
+            | Event::FilePrepared(_)
+            | Event::MediaPlayback(_)
+            | Event::MediaPreviewLoaded { .. } => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
                 None
             }
             Event::Artifacts(artifact_event) => {
                 self.artifacts.apply(artifact_event);
+                None
+            }
+            Event::WorkflowDesk(event) => {
+                self.workflow_desk.apply(event);
+                None
+            }
+            Event::WorkflowPlan(event) => self.settle_plan(event),
+            Event::Workflow(event) => {
+                self.workflow_runs.apply(event);
+                self.tell_chats_of_workflows(event);
+                None
+            }
+            Event::WorkflowLine(written) => {
+                self.write_workflow_line(written);
                 None
             }
             Event::Decisions(event) => {
@@ -1639,6 +1984,17 @@ impl WorkspaceState {
             }
             Event::Projects(event) => {
                 self.projects.apply(event);
+                if matches!(
+                    event,
+                    crate::projects::ProjectEvent::Loaded(_)
+                        | crate::projects::ProjectEvent::Changed(_)
+                ) {
+                    let book = &self.projects.book;
+                    self.project_previews.retain(|thread_id, project_id| {
+                        book.get(project_id).is_some_and(crate::projects::Project::is_active)
+                            && book.of_chat(thread_id).is_none()
+                    });
+                }
                 None
             }
             Event::Connections(connection_event) => {
@@ -1720,14 +2076,16 @@ impl WorkspaceState {
             // thread on every token made a long answer quadratic; the thread is
             // synced when the response starts, finishes, fails or is stopped.
             Event::AgentChunk { text, .. } => {
+                if self.stopped_replies.contains(&self.session_id) {
+                    return None;
+                }
                 // Words written before and after a step arrive as one stream, and would
                 // otherwise run together as "board.Let me check".
                 let joined = std::mem::take(&mut self.step_since_text)
                     && !text.starts_with(char::is_whitespace)
-                    && self.messages.last().is_some_and(|last| {
-                        last.role == crate::agui::MessageRole::Assistant
-                            && last.text.ends_with(|c: char| !c.is_whitespace())
-                    });
+                    && self
+                        .last_reply()
+                        .is_some_and(|last| last.text.ends_with(|c: char| !c.is_whitespace()));
                 if joined {
                     self.append_or_extend_assistant(&format!("\n\n{text}"));
                 } else {
@@ -1757,7 +2115,8 @@ impl WorkspaceState {
             }
             Event::AgentError { message, .. } => {
                 self.is_generating = false;
-                self.append_or_extend_assistant(&format!("Note: {message}"));
+                stop_unfinished_boards(&mut self.messages);
+                self.append_note(message);
                 self.sync_active_thread();
                 self.dequeue_next_prompt()
             }
@@ -1807,7 +2166,12 @@ impl WorkspaceState {
                         (AgUiWidget::ResearchBoard(board.clone()), "Research")
                     }
                     crate::agui::LiveActivity::Work(work) => {
-                        self.set_work_log(work.clone());
+                        if !self.stopped_replies.contains(&self.session_id) {
+                            self.set_work_log(work.clone());
+                            // Kept step by step: when Sovra is closed in the middle of a
+                            // reply, the person can see what was done.
+                            self.sync_active_thread();
+                        }
                         return None;
                     }
                 };
@@ -1818,10 +2182,9 @@ impl WorkspaceState {
                         ChatMessage::assistant(message_id.clone(), "", "Just now", vec![widget]);
                     author.clone_into(&mut message.author);
                     if matches!(activity, crate::LiveActivity::CodeWriting { .. })
-                        && self.messages.last().is_some_and(|last| {
-                            last.role == crate::MessageRole::Assistant
-                                && last.timestamp == "Just now"
-                        })
+                        && self
+                            .last_reply()
+                            .is_some_and(|last| last.timestamp == "Just now")
                     {
                         self.messages.insert(self.messages.len() - 1, message);
                     } else {
@@ -1888,7 +2251,7 @@ impl WorkspaceState {
                 let id = self.fresh_message_id("assistant");
                 self.messages.push(ChatMessage::assistant(
                     id,
-                    format!("Note: {message}"),
+                    unfinished::note(message),
                     "Just now",
                     Vec::new(),
                 ));
@@ -1950,16 +2313,20 @@ impl WorkspaceState {
         }
     }
 
+    /// The reply that new words belong to, once it has begun.
+    fn open_reply(&mut self) -> Option<&mut ChatMessage> {
+        self.last_reply_mut().filter(|last| {
+            last.timestamp == "Just now"
+                && !last
+                    .widgets
+                    .iter()
+                    .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
+        })
+    }
+
     fn append_or_extend_assistant(&mut self, chunk: &str) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
-            && last.timestamp == "Just now"
-            && !last
-                .widgets
-                .iter()
-                .any(|widget| matches!(widget, AgUiWidget::CodeWriting { .. }))
-        {
-            last.text.push_str(chunk);
+        if let Some(reply) = self.open_reply() {
+            reply.text.push_str(chunk);
             return;
         }
         let id = self.fresh_message_id("assistant");
@@ -1974,8 +2341,7 @@ impl WorkspaceState {
         let steps =
             |work: &crate::work::WorkActivity| work.steps.len() + work.hidden_steps as usize;
         let before = self
-            .messages
-            .last()
+            .last_reply()
             .and_then(|last| {
                 last.widgets.iter().find_map(|widget| match widget {
                     AgUiWidget::WorkLog(work) => Some(steps(work)),
@@ -1988,8 +2354,7 @@ impl WorkspaceState {
             self.step_since_text = true;
         }
         let widget = AgUiWidget::WorkLog(work);
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+        if let Some(last) = self.last_reply_mut()
             && last.timestamp == "Just now"
             && last.speaker.is_none()
             && !last
@@ -2017,9 +2382,50 @@ impl WorkspaceState {
         ));
     }
 
-    fn attach_agui_widget(&mut self, widget: AgUiWidget) {
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
+    /// Takes in where a plan for a new workflow stands: its card in this chat
+    /// is kept true, so the saved chat says it too. When the person has just
+    /// approved the plan, gives back the message that sends the helper on, in
+    /// the person's name, like any message of theirs: it waits its turn behind
+    /// an answer that is still being written, and for an AI when none is ready.
+    fn settle_plan(&mut self, event: &crate::workflow_builder::PlanEvent) -> Option<String> {
+        let approved = self.workflow_plans.apply(event);
+        for widget in self
+            .messages
+            .iter_mut()
+            .flat_map(|message| &mut message.widgets)
+        {
+            if let AgUiWidget::WorkflowPlan(card) = widget {
+                card.settle(event);
+            }
+        }
+        self.sync_active_thread();
+        if !approved {
+            return None;
+        }
+        // The plan is Sovra's own helper's to build, whoever answers in this
+        // chat by now.
+        self.set_room(crate::teams::TeamRoom::ordinary());
+        self.submit_prompt(crate::workflow_builder::BUILD_IT)
+    }
+
+    /// Whether what is written in the open chat is about a workflow: it is a
+    /// workflow's own chat, one is marked as what it is about, or a plan for one is
+    /// open in it or still to come.
+    pub fn talks_about_a_workflow(&self) -> bool {
+        crate::workflow_chat::is_workflow_chat(&self.session_id)
+            || self.marked_workflow().is_some()
+            || self.workflow_plans.open_in(&self.session_id)
+            || crate::workflow_builder::still_planning(&self.messages).is_some()
+    }
+
+    fn attach_agui_widget(&mut self, mut widget: AgUiWidget) {
+        // What happened to a plan can be told before its card arrives.
+        if let AgUiWidget::WorkflowPlan(card) = &mut widget
+            && let Some(standing) = self.workflow_plans.standing(&card.plan)
+        {
+            card.standing.clone_from(standing);
+        }
+        if let Some(last) = self.last_reply_mut()
             && !last
                 .widgets
                 .iter()
@@ -2072,27 +2478,37 @@ impl WorkspaceState {
         let (_, prompt) = self
             .prompt_awaiting_setup
             .take_if(|(session_id, _)| *session_id == self.session_id)?;
-        if let Some(last) = self.messages.last_mut()
-            && last.role == crate::agui::MessageRole::Assistant
-        {
-            last.widgets.retain(|widget| {
-                !matches!(widget, AgUiWidget::Components { surface_id, .. } | AgUiWidget::SurfaceCard { surface_id, .. }
-                    if surface_id == crate::agui::LLM_SETUP_SURFACE_ID)
-            });
-            if last.widgets.is_empty() && last.text.is_empty() {
-                self.messages.pop();
-            }
-        }
+        self.clear_setup_card();
         self.is_generating = true;
         self.sync_active_thread();
         Some(prompt)
     }
 
-    fn dequeue_next_prompt(&mut self) -> Option<String> {
-        if self.queued_prompts.is_empty() {
-            return None;
+    /// Takes the card that asked for an AI off the end of the chat, now that
+    /// there is one.
+    fn clear_setup_card(&mut self) {
+        if let Some(last) = self.last_reply_mut() {
+            let before = last.widgets.len();
+            last.widgets.retain(|widget| {
+                !matches!(widget, AgUiWidget::Components { surface_id, .. } | AgUiWidget::SurfaceCard { surface_id, .. }
+                    if surface_id == crate::agui::LLM_SETUP_SURFACE_ID)
+            });
+            if last.widgets.len() < before && last.widgets.is_empty() && last.text.is_empty() {
+                self.messages.pop();
+            }
         }
-        let next = self.queued_prompts.remove(0);
+    }
+
+    fn dequeue_next_prompt(&mut self) -> Option<String> {
+        let next = loop {
+            if self.queued_prompts.is_empty() {
+                return None;
+            }
+            let next = self.queued_prompts.remove(0);
+            if !self.answers_a_yes(&next) {
+                break next;
+            }
+        };
         self.append_user_turn(&next);
         // A task's prompt that waited for this chat is a run from now on.
         if let Some(index) = self
@@ -2115,9 +2531,9 @@ impl WorkspaceState {
     }
 }
 
-/// Closes every team or research board still marked as running. A run that
-/// failed or was stopped sends no final board, and a board left open would
-/// read "in progress" for good and dock over later answers.
+/// Closes every record of steps, team or research board still marked as
+/// running. A run that failed or was stopped sends no final one, and one left
+/// open would read "in progress" for good and dock over later answers.
 fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
     const STOPPED: &str = "Stopped";
     // The text stream can end before its TEXT_MESSAGE_END arrives.
@@ -2131,6 +2547,7 @@ fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
                     activity.stop(STOPPED);
                 }
                 AgUiWidget::ResearchBoard(board) if !board.finished => board.finish(STOPPED),
+                AgUiWidget::WorkLog(work) if !work.finished => work.cut_off(),
                 _ => {}
             }
         }
@@ -2426,13 +2843,13 @@ mod tests {
             context
                 .messages()
                 .iter()
-                .any(|message| message.text == "First half, second half.")
+                .any(|message| message.text() == "First half, second half.")
         );
         assert!(
             context
                 .messages()
                 .iter()
-                .all(|message| !message.text.contains("Second conversation"))
+                .all(|message| !message.text().contains("Second conversation"))
         );
         assert_eq!(stored.updated_at, Timestamp(200));
         assert!(state.select_thread(&first));
@@ -3033,6 +3450,49 @@ mod tests {
         assert!(connect.contains("OpenRouter") && connect.contains("Ollama"));
     }
 
+    #[test]
+    fn workflows_is_a_page_after_schedules_with_its_own_tour_stop() {
+        // Appended: the pages that were there keep their numbers, which the
+        // sidebar uses in its element ids.
+        assert_eq!(NavTab::Projects as usize, 13);
+        assert_eq!(NavTab::Workflows as usize, 14);
+        let place = |tab| NavTab::ALL.iter().position(|each| *each == tab);
+        assert_eq!(
+            place(NavTab::Workflows),
+            place(NavTab::Schedules).map(|at| at + 1)
+        );
+        assert_eq!(NavTab::Workflows.label(), "Workflows");
+        let english = crate::models::UiLanguage::english();
+        assert_eq!(NavTab::Workflows.label_in(&english), "Workflows");
+        assert_eq!(
+            crate::models::chrome(&english, NavTab::Workflows.tooltip_key()),
+            "Tasks Sovra does the same way every time"
+        );
+        assert_eq!(
+            window_title(
+                ScreenRoute::MainWorkspace,
+                NavTab::Workflows,
+                "Sovra",
+                &english,
+                0
+            ),
+            "Workflows — Sovra"
+        );
+
+        let step = TourStep::Workflows;
+        assert_eq!(step.target_tab(), NavTab::Workflows);
+        assert_eq!(step.previous(), Some(TourStep::Schedules));
+        assert_eq!(step.next(), Some(TourStep::Code));
+        assert_eq!(TourStep::COUNT, 17);
+        // The stop says how one is tried and run, and no more that it cannot be.
+        assert!(step.explanation().contains("Press Run and it runs"));
+        assert!(!step.explanation().contains("cannot"));
+        assert!(
+            step.try_this()
+                .is_some_and(|words| words.contains("Every Monday"))
+        );
+    }
+
     fn loaded(onboarding_completed: bool) -> Event {
         Event::Models(crate::models::ModelEvent::Loaded {
             connections: Vec::new(),
@@ -3521,5 +3981,60 @@ mod tests {
                 .collect::<Vec<_>>(),
             text.iter().map(String::as_str).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn project_preview_drafts_stay_isolated_from_rooms_and_deletes() {
+        use crate::teams::{TeamEvent, TeamRoom, default_team};
+
+        let mut state = WorkspaceState::new_at(21, Timestamp(1_000));
+        state.team.apply(&TeamEvent::Loaded {
+            members: default_team(),
+        });
+        state
+            .projects
+            .book
+            .create("alpha", "Alpha", Timestamp(1_000))
+            .unwrap();
+        let ordinary = state.session_id.clone();
+        state.submit_prompt("Regular message");
+        assert!(state.visit_project_chat("alpha"));
+        let preview = state.session_id.clone();
+        assert_ne!(preview, ordinary);
+        assert_eq!(state.chat_project().map(|p| p.id.as_str()), Some("alpha"));
+
+        // Starting a distinct helper room must not adopt the project preview.
+        let room_chat = state.open_distinct_room(TeamRoom::direct("sam"));
+        assert_ne!(room_chat.id, preview);
+        assert!(state.chat_project().is_none());
+
+        // Deleting the active regular chat must not land inside a project preview.
+        state.observed_at = Timestamp(2_000);
+        assert!(state.delete_thread(&room_chat.id));
+        assert_ne!(state.session_id, preview);
+        assert!(state.chat_project().is_none());
+
+        // Deleting the project prunes its preview reservation.
+        state.fold_event(&Event::Projects(crate::projects::ProjectEvent::Changed(
+            Box::new({
+                let mut deleted = state.projects.book.get("alpha").unwrap().clone();
+                deleted.deleted_at = Some(Timestamp(2_500));
+                deleted
+            }),
+        )));
+        assert!(!state.project_previews.contains_key(&preview));
+
+        // start_project_chat refuses full projects without mutating active_tab or threads.
+        let mut full = state.projects.book.get("alpha").unwrap().clone();
+        full.deleted_at = None;
+        full.chats = (0..crate::projects::MAX_PROJECT_CHATS)
+            .map(|i| format!("c-{i}"))
+            .collect();
+        state.projects.book.put(full);
+        state.active_tab = NavTab::Projects;
+        let before_threads = state.threads.len();
+        assert!(state.start_project_chat("alpha").is_none());
+        assert_eq!(state.threads.len(), before_threads);
+        assert_eq!(state.active_tab, NavTab::Projects);
     }
 }

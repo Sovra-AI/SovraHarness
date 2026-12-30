@@ -22,6 +22,20 @@ use sovra_core::artifacts::{
 use sovra_core::{Event, MemoryStore};
 use tokio::sync::Mutex;
 
+/// Why [`ArtifactRuntime::save_once`] or [`ArtifactRuntime::remove_own`] did
+/// not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotKept {
+    /// The library could not be read. Nothing was changed.
+    CouldNotOpen,
+    /// Something of another kind is saved under that id. Nothing was changed.
+    NotTheirs,
+    /// The caller's own check refused, for this reason. Nothing was changed.
+    Refused(String),
+    /// The change was sent to the store and the store did not confirm it.
+    NotConfirmed,
+}
+
 /// Where an agent's preview was saved, and whether it is a new entry in Artifacts.
 pub(crate) struct SavedPreview {
     pub(crate) id: String,
@@ -51,6 +65,8 @@ struct Inner {
     build_dirs: std::sync::Mutex<Vec<PathBuf>>,
     /// Set once the app is up, so a save can be cited in the pattern history.
     mining: std::sync::Mutex<Option<Arc<crate::plugins::code::CodeTools>>>,
+    /// What a step of a saved workflow may use now, to read it out by.
+    actions: std::sync::OnceLock<crate::workflows::LiveActions>,
 }
 
 impl ArtifactRuntime {
@@ -73,6 +89,7 @@ impl ArtifactRuntime {
                 tasks: std::sync::Mutex::new(Vec::new()),
                 build_dirs: std::sync::Mutex::new(Vec::new()),
                 mining: std::sync::Mutex::new(None),
+                actions: std::sync::OnceLock::new(),
             }),
         }
     }
@@ -84,6 +101,11 @@ impl ArtifactRuntime {
             .mining
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tools);
+    }
+
+    /// Lets a saved workflow be read out with the connected apps it uses.
+    pub(crate) fn attach_actions(&self, actions: crate::workflows::LiveActions) {
+        let _ = self.inner.actions.set(actions);
     }
 
     fn note_saved(&self, run_id: &str, title: &str, outcome: sovra_core::mining::Outcome) {
@@ -146,8 +168,8 @@ impl ArtifactRuntime {
                 let library=library.as_ref().ok_or(COULD_NOT_OPEN)?;
                 let book=gate.book().await?;
                 results.retain(|r|{
-                    let sovra_core::knowledge_analysis::Citation::Artifact{id,..}=&r.citation else {return false};
-                    library.get(id).is_some_and(|a|book.allows_artifact(&chat,&a.source.session_id))
+                    let sovra_core::knowledge_analysis::Citation::Artifact{id,updated}=&r.citation else {return false};
+                    library.get(id).is_some_and(|a|a.updated_at==*updated && book.may_read_artifact(&chat,a))
                 });
                 Ok(results)
             }
@@ -296,6 +318,11 @@ impl ArtifactRuntime {
             ArtifactCommand::Edit { id, title, content } => {
                 let mut library = self.library().await;
                 match library.as_ref().and_then(|library| library.get(&id)) {
+                    // Typing over a workflow's saved form would skip the checks
+                    // every change to it goes through.
+                    Some(existing) if existing.kind == ArtifactKind::Workflow => {
+                        ArtifactEvent::Error(WORKFLOW_CHANGED_ELSEWHERE.into())
+                    }
                     Some(existing) => {
                         let mut edited = existing.clone();
                         edited.edit(&title, &content, crate::now());
@@ -470,6 +497,7 @@ impl ArtifactRuntime {
     /// not another entry, so Artifacts holds one copy per agent and file and
     /// earlier contents stay in its versions.
     pub(crate) async fn save_code_result(&self, draft: ArtifactDraft) -> Result<(), String> {
+        not_a_workflow(&draft)?;
         let mut held = self.library().await;
         let earlier = held.as_ref().and_then(|library| {
             library
@@ -514,6 +542,7 @@ impl ArtifactRuntime {
         draft: ArtifactDraft,
         previous: Option<&(String, sovra_core::Timestamp)>,
     ) -> Result<SavedPreview, String> {
+        not_a_workflow(&draft)?;
         let mut held = self.library().await;
         let reuse = held.as_ref().and_then(|library| match previous {
             Some((id, version)) => library
@@ -561,7 +590,51 @@ impl ArtifactRuntime {
         })
     }
 
+    /// A name and a time for something about to be saved, for work whose own
+    /// text has to hold its name.
+    pub(crate) fn new_id(&self) -> (String, sovra_core::Timestamp) {
+        let at = crate::now();
+        let sequence = self.inner.sequence.fetch_add(1, Ordering::Relaxed);
+        (artifact_id(at, sequence), at)
+    }
+
+    /// Saves a new workflow under the name its own text already holds. Only
+    /// the workflow desk calls this: it is the one way a workflow comes to be
+    /// in Artifacts, after its text went through the checked edits.
+    pub(crate) async fn save_workflow(
+        &self,
+        id: String,
+        at: sovra_core::Timestamp,
+        draft: ArtifactDraft,
+    ) -> Result<Artifact, String> {
+        let artifact = Artifact::from_draft(id, draft, at);
+        self.persist(&artifact).await?;
+        if let Some(library) = self.library().await.as_mut() {
+            library.put(artifact.clone());
+        }
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                artifact.clone(),
+            ))))
+            .await;
+        Ok(artifact)
+    }
+
+    /// Every saved workflow.
+    pub(crate) async fn workflows(&self) -> Result<Vec<Artifact>, String> {
+        let held = self.library().await;
+        let library = held.as_ref().ok_or(COULD_NOT_OPEN)?;
+        Ok(library
+            .values()
+            .filter(|item| item.kind == ArtifactKind::Workflow)
+            .cloned()
+            .collect())
+    }
+
     pub(crate) async fn save(&self, draft: ArtifactDraft) -> Result<Artifact, String> {
+        not_a_workflow(&draft)?;
         if draft.kind == ArtifactKind::Project
             && let Err(error) = sovra_core::artifacts::WebsiteProject::parse(&draft.content)
         {
@@ -601,6 +674,92 @@ impl ArtifactRuntime {
             ))))
             .await;
         Ok(artifact)
+    }
+
+    /// Saves `draft` under an id its maker chose, once. A second save under
+    /// the same id changes nothing and gives back what the first saved, so a
+    /// maker that derives the id from what it is doing can safely try again.
+    ///
+    /// The library is held from the look to the write, so two saves of one id
+    /// at the same moment make one entry.
+    pub(crate) async fn save_once(
+        &self,
+        id: &str,
+        draft: ArtifactDraft,
+    ) -> Result<Artifact, NotKept> {
+        // A workflow comes to be in Artifacts through the workflow desk and
+        // no other way, this one included.
+        if not_a_workflow(&draft).is_err() {
+            return Err(NotKept::NotTheirs);
+        }
+        let mut held = self.library().await;
+        let library = held.as_mut().ok_or(NotKept::CouldNotOpen)?;
+        if let Some(existing) = library.get(id) {
+            // The id stands for the save itself, whoever asks again. Only
+            // something of another kind under it is not this save.
+            return if existing.kind == draft.kind {
+                Ok(existing.clone())
+            } else {
+                Err(NotKept::NotTheirs)
+            };
+        }
+        let artifact = Artifact::from_draft(id.to_owned(), draft, crate::now());
+        self.persist(&artifact)
+            .await
+            .map_err(|_| NotKept::NotConfirmed)?;
+        library.put(artifact.clone());
+        drop(held);
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                artifact.clone(),
+            ))))
+            .await;
+        Ok(artifact)
+    }
+
+    /// Soft-deletes `id` unless `theirs` gives a reason the saved item is not
+    /// the caller's to remove, in words for a person. An item that is not in
+    /// the library counts as already removed.
+    pub(crate) async fn remove_own(
+        &self,
+        id: &str,
+        theirs: impl FnOnce(&Artifact) -> Result<(), String>,
+    ) -> Result<(), NotKept> {
+        let mut held = self.library().await;
+        let library = held.as_mut().ok_or(NotKept::CouldNotOpen)?;
+        let Some(existing) = library.get(id) else {
+            return Ok(());
+        };
+        // A saved workflow is nobody's to remove this way, whatever the
+        // caller's own check would say.
+        if existing.kind == ArtifactKind::Workflow {
+            return Err(NotKept::NotTheirs);
+        }
+        theirs(existing).map_err(NotKept::Refused)?;
+        if let Some(store) = &self.inner.store {
+            store
+                .delete_artifact(id, crate::now())
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "failed to delete artifact");
+                    NotKept::NotConfirmed
+                })?;
+        }
+        library.remove(id);
+        drop(held);
+        if let Some(website) = self.inner.websites.lock().await.remove(id) {
+            website.stop().await;
+        }
+        let _ = self
+            .inner
+            .events
+            .send(Event::Artifacts(ArtifactEvent::Deleted {
+                id: id.to_owned(),
+            }))
+            .await;
+        Ok(())
     }
 
     /// Publish success only after the storage port acknowledges the write.
@@ -667,6 +826,74 @@ impl ArtifactRuntime {
             .into_iter()
             .map(|artifact| (artifact.title.clone(), artifact.content.clone()))
             .collect()
+    }
+
+    pub(crate) async fn phone_library(
+        &self,
+        book: Arc<sovra_core::projects::ProjectBook>,
+        recordings: Vec<sovra_core::projects::SavedRecording>,
+        project: Option<String>,
+        filter: Option<String>,
+        query: String,
+        offset: usize,
+    ) -> Result<serde_json::Value, String> {
+        let held = self.library().await;
+        if held.is_none() {
+            return Err(COULD_NOT_OPEN.into());
+        }
+        let zone = crate::user_zone();
+        tokio::task::spawn_blocking(move || {
+            let library = held.as_ref().expect("checked above");
+            let page = sovra_core::remote_control::data::library::Page {
+                project: project.as_deref(),
+                filter: filter.as_deref(),
+                query: &query,
+                offset,
+            };
+            page.list(&book, library.values(), &recordings, &zone)
+        })
+        .await
+        .map_err(|_| COULD_NOT_OPEN.to_owned())
+    }
+
+    pub(crate) async fn phone_saved_text(
+        &self,
+        project: Option<&sovra_core::projects::Project>,
+        id: &str,
+        updated: i64,
+        offset: usize,
+    ) -> Result<serde_json::Value, String> {
+        let held = self.library().await;
+        let item = held
+            .as_ref()
+            .ok_or(COULD_NOT_OPEN)?
+            .get(id)
+            .filter(|a| a.updated_at.0 == updated && project.is_none_or(|p| p.includes_artifact(a)))
+            .cloned()
+            .ok_or(crate::projects::phone::STALE)?;
+        drop(held);
+        let zone = crate::user_zone();
+        let actions = self.inner.actions.get().map_or_else(
+            sovra_core::workflows::shared_builtin_actions,
+            crate::workflows::LiveActions::now,
+        );
+        if matches!(
+            item.kind,
+            ArtifactKind::Table
+                | ArtifactKind::Screen
+                | ArtifactKind::Picture
+                | ArtifactKind::Workflow
+        ) {
+            tokio::task::spawn_blocking(move || {
+                sovra_core::remote_control::data::library::saved_text(
+                    &item, offset, &actions, &zone,
+                )
+            })
+            .await
+            .map_err(|_| COULD_NOT_OPEN.to_owned())?
+        } else {
+            sovra_core::remote_control::data::library::saved_text(&item, offset, &actions, &zone)
+        }
     }
 
     pub(crate) async fn phone_outputs(&self, chat: &str) -> Result<serde_json::Value, String> {
@@ -743,7 +970,7 @@ impl ArtifactRuntime {
 
     /// The library, read from the store once. Left `None` when the read
     /// failed, so the next call tries again rather than showing an empty one.
-    async fn library(&self) -> tokio::sync::OwnedMutexGuard<Option<search::Library>> {
+    pub(crate) async fn library(&self) -> tokio::sync::OwnedMutexGuard<Option<search::Library>> {
         let mut library = self.inner.library.clone().lock_owned().await;
         if library.is_none() {
             let loaded = match &self.inner.store {
@@ -763,6 +990,23 @@ impl ArtifactRuntime {
 }
 
 const COULD_NOT_OPEN: &str = "Your saved work could not be opened. Try again.";
+
+const WORKFLOW_CHANGED_ELSEWHERE: &str =
+    "A workflow is changed on the Workflows page, where every change is checked first.";
+
+/// A workflow is never saved as a finished file from a chat, a tool or a copy:
+/// it is built step by step through the workflow desk, which checks each
+/// change. Anything else that offers one is told where to go.
+fn not_a_workflow(draft: &ArtifactDraft) -> Result<(), String> {
+    if draft.kind == ArtifactKind::Workflow {
+        return Err(
+            "A workflow is not saved as a finished file. It is built on the Workflows page, \
+             one checked step at a time."
+                .into(),
+        );
+    }
+    Ok(())
+}
 
 fn missing() -> ArtifactEvent {
     ArtifactEvent::Error("That artifact is no longer in your library.".into())

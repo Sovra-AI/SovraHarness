@@ -47,6 +47,9 @@ impl SessionGuard {
             UiRequest::Drag { .. } => return Err(ErrorCode::InvalidRequest),
             UiRequest::Inspect {} | UiRequest::Screenshot {} => false,
             UiRequest::AttachPhoto { .. }
+            | UiRequest::OpenProjectChat { .. }
+            | UiRequest::SendChat { .. }
+            | UiRequest::SendCode { .. }
             | UiRequest::Click { .. }
             | UiRequest::Type { .. }
             | UiRequest::Key { .. }
@@ -128,6 +131,28 @@ impl SessionGuard {
         Ok(request)
     }
 
+    pub fn admit_workflow<'a>(
+        &mut self,
+        envelope: &'a RemoteRequest,
+    ) -> Result<(&'a super::Press, &'a super::WorkflowOperation), ErrorCode> {
+        if envelope.version != PROTOCOL_VERSION {
+            return Err(ErrorCode::UnsupportedVersion);
+        }
+        let RemoteOperation::Workflow {
+            generation,
+            session,
+            sequence,
+            press,
+            request,
+        } = &envelope.operation
+        else {
+            return Err(ErrorCode::InvalidRequest);
+        };
+        self.take_sequence(*generation, *session, *sequence)?;
+        request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
+        Ok((press, request))
+    }
+
     fn take_sequence(
         &mut self,
         generation: DeviceId,
@@ -190,6 +215,42 @@ mod tests {
             jpeg.0 = "A".repeat(224 * 1024 + 1);
         }
         assert!(oversized.validate().is_err());
+    }
+
+    #[test]
+    fn chat_and_code_actions_require_observed_revision_and_consume_sequence() {
+        for raw in [
+            include_str!("fixtures/open-project-chat-request.json"),
+            include_str!("fixtures/send-chat-request.json"),
+            include_str!("fixtures/send-code-request.json"),
+        ] {
+            let mut request: RemoteRequest = serde_json::from_str(raw).unwrap();
+            let RemoteOperation::Control {
+                generation,
+                session,
+                revision,
+                ..
+            } = &mut request.operation
+            else {
+                panic!("control");
+            };
+            let mut valid = SessionGuard::new(*generation, *session);
+            let mut missing_revision = SessionGuard::new(*generation, *session);
+            let saved = revision.take();
+            assert_eq!(
+                missing_revision.admit(&request),
+                Err(ErrorCode::StaleObservation)
+            );
+            assert_eq!(
+                missing_revision.admit(&request),
+                Err(ErrorCode::StaleSession)
+            );
+            if let RemoteOperation::Control { revision, .. } = &mut request.operation {
+                *revision = saved;
+            }
+            assert!(valid.admit(&request).is_ok());
+            assert_eq!(valid.admit(&request), Err(ErrorCode::StaleSession));
+        }
     }
 
     #[test]

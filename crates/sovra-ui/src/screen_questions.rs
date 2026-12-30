@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
@@ -95,21 +96,24 @@ pub(crate) fn render(
                                 button = button.border_color(cx.theme().primary);
                             }
                             if answered {
-                                return button;
+                                return design::in_sight(button).into_any_element();
                             }
-                            button.on_click(cx.listener(move |shell, _, _, cx| {
-                                let answers = &mut shell.chat.screen_answers;
-                                if !answers.remove(&key) {
-                                    if !several {
-                                        for other in 0..count {
-                                            answers.remove(&(widget, at, other));
+                            button
+                                .on_click(cx.listener(move |shell, _, _, cx| {
+                                    let answers = &mut shell.chat.screen_answers;
+                                    if !answers.remove(&key) {
+                                        if !several {
+                                            for other in 0..count {
+                                                answers.remove(&(widget, at, other));
+                                            }
                                         }
+                                        answers.insert(key);
                                     }
-                                    answers.insert(key);
-                                }
-                                shell.chat.remeasure_message(message);
-                                shell.refresh_transcript(cx);
-                            }))
+                                    shell.chat.remeasure_message(message);
+                                    shell.refresh_transcript(cx);
+                                }))
+                                .map(design::in_sight)
+                                .into_any_element()
                         })),
                 ),
         );
@@ -136,7 +140,8 @@ pub(crate) fn render(
                             answers.contains(&(widget, question, choice))
                         });
                         shell.send_prompt_text(&text, window, cx);
-                    })),
+                    }))
+                    .map(design::in_sight),
                 )
                 .child(
                     div()

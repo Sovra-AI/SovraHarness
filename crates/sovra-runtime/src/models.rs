@@ -28,6 +28,8 @@ pub struct ModelsConfig {
     pub providers: Vec<Arc<dyn ModelProvider>>,
     /// Laya's folder and loader; `None` leaves only the quick sorter.
     pub laya: Option<LayaSetup>,
+    /// Fast system hardware probe for PC-aware local model fit; `None` in tests.
+    pub hardware: Option<Arc<dyn Fn() -> sovra_core::training::HardwareInfo + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ModelsConfig {
@@ -37,6 +39,7 @@ impl std::fmt::Debug for ModelsConfig {
             .field("readiness", &self.readiness.is_some())
             .field("providers", &self.providers.len())
             .field("laya", &self.laya)
+            .field("hardware", &self.hardware.is_some())
             .finish()
     }
 }
@@ -161,6 +164,12 @@ impl ModelsRuntime {
             laya: laya.clone(),
             laya_install: None,
             laya_loading: false,
+            getting_ready: false,
+            hardware_probe: config.hardware,
+            hardware: None,
+            ollama_library: sovra_core::models::OllamaLibraryState::default(),
+            library_refresh: None,
+            library_generation: 0,
             built: Vec::new(),
             details_in_flight: std::collections::BTreeSet::new(),
             laya_progress: async_channel::bounded(16),
@@ -183,6 +192,7 @@ impl ModelsRuntime {
             pull_progress: async_channel::bounded(16),
             agent,
             execution: execution.clone(),
+            active_abilities: None,
             file_models: file_models.clone(),
             memory_enabled: memory_enabled.clone(),
             web_search_enabled: web_search_enabled.clone(),
@@ -287,9 +297,16 @@ enum Completed {
     },
     LayaInstalled(Result<(), String>),
     LayaLoaded(Result<(), String>),
+    /// An AI on this computer was loaded, or could not be. Sending the message says why.
+    Ready,
     TierTest {
         prompt: String,
         decision: sovra_core::ai_tiers::TierDecision,
+    },
+    Hardware(sovra_core::training::HardwareInfo),
+    OllamaLibrary {
+        generation: u64,
+        result: Result<Vec<sovra_core::models::OllamaLibraryModel>, ModelError>,
     },
 }
 
@@ -302,6 +319,25 @@ struct RunningPull {
 type PullProgressChannel = (Sender<(u64, String)>, Receiver<(u64, String)>);
 /// Bytes received and total, from the Laya download to the actor.
 type LayaProgressChannel = (Sender<(u64, u64)>, Receiver<(u64, u64)>);
+
+/// The details of a model that decide how it is asked: what it takes, how much it reads
+/// and how much it writes. Its price, date or description change nothing.
+#[derive(PartialEq, Eq)]
+struct Abilities {
+    parameters: std::collections::BTreeSet<String>,
+    context_length: Option<u64>,
+    max_output_tokens: Option<u64>,
+}
+
+impl Abilities {
+    fn of(model: &ModelInfo) -> Self {
+        Self {
+            parameters: model.supported_parameters.iter().cloned().collect(),
+            context_length: model.context_length,
+            max_output_tokens: model.max_output_tokens,
+        }
+    }
+}
 
 struct ModelActor {
     memory_control: crate::remembering::MemoryControl,
@@ -319,6 +355,8 @@ struct ModelActor {
     pull_progress: PullProgressChannel,
     agent: AgentConfig,
     execution: Arc<RwLock<ModelExecution>>,
+    /// What the chat model could do when `execution` was built.
+    active_abilities: Option<Abilities>,
     file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
@@ -328,6 +366,13 @@ struct ModelActor {
     laya_install: Option<AbortHandle>,
     /// Whether a background load of Laya is out.
     laya_loading: bool,
+    /// An AI on this computer is being loaded while the person writes.
+    getting_ready: bool,
+    hardware_probe: Option<Arc<dyn Fn() -> sovra_core::training::HardwareInfo + Send + Sync>>,
+    hardware: Option<sovra_core::training::HardwareInfo>,
+    ollama_library: sovra_core::models::OllamaLibraryState,
+    library_refresh: Option<AbortHandle>,
+    library_generation: u64,
     laya_progress: LayaProgressChannel,
     events: Sender<Event>,
     /// Harnesses already built for tiers and file kinds, newest last. A phone
@@ -401,9 +446,18 @@ impl ModelActor {
             ModelExecution::Selected { harness, .. } => Some(*harness),
             ModelExecution::Unavailable(_) => None,
         };
+        let active = self.saved.preferences.active.as_ref();
+        let connection = active.and_then(|active| {
+            let mut connections = self.saved.connections.iter();
+            connections.find(|connection| connection.id == active.connection_id)
+        });
+        // A server that wants no key is the person's own.
+        let is_their_own =
+            connection.is_some_and(|connection| connection.authentication == Authentication::None);
         self.memory_control.publish(
             self.saved.preferences.agent_settings.memory_enabled,
             harness,
+            is_their_own,
         );
     }
     async fn emit(&self, event: ModelEvent) {
@@ -589,6 +643,32 @@ impl ModelActor {
         self.rebuild_file_models().await;
         self.emit(ModelEvent::LayaStatus(self.laya.status())).await;
         self.preload_laya();
+        if let Some(probe) = self.hardware_probe.clone() {
+            self.jobs.spawn(async move {
+                let base = tokio::task::spawn_blocking(move || probe())
+                    .await
+                    .unwrap_or_default();
+                Completed::Hardware(crate::local_models::enrich_hardware_with_gpu(base).await)
+            });
+        }
+        let repository = self.repository.clone();
+        if let Ok(Some((models, fetched_at))) =
+            blocking(move || repository.load_ollama_library()).await
+        {
+            self.ollama_library = sovra_core::models::OllamaLibraryState {
+                models: models.clone(),
+                fetched_at,
+                loading: false,
+                cached: true,
+                error: None,
+            };
+            self.emit(ModelEvent::OllamaLibraryLoaded {
+                models,
+                fetched_at,
+                cached: true,
+            })
+            .await;
+        }
         Ok(())
     }
 
@@ -611,6 +691,34 @@ impl ModelActor {
                 .await
                 .unwrap_or_else(|_| Err("Laya stopped while loading.".into()));
             Completed::LayaLoaded(result)
+        });
+    }
+
+    /// Loads the AI on this computer that will answer the message being written. Not
+    /// when questions are shared out between several AIs: which one answers is known
+    /// only once the message is sent, and loading another could push that one out.
+    fn get_ready(&mut self) {
+        let active = self.saved.preferences.active.as_ref();
+        let routing = &self.saved.preferences.tier_routing;
+        let mut keys = ModelTier::ALL
+            .into_iter()
+            .filter_map(|tier| routing.resolve(tier, active).map(|(key, _)| key));
+        let first = keys.next();
+        let key = first.filter(|first| keys.all(|key| key == *first));
+        let (Some(key), Some(readiness), false) = (key, self.readiness.clone(), self.getting_ready)
+        else {
+            return;
+        };
+        let Ok(connection) = self.connection(&key.connection_id) else {
+            return;
+        };
+        if connection.kind != ProviderKind::Ollama {
+            return;
+        }
+        self.getting_ready = true;
+        self.jobs.spawn(async move {
+            readiness.loaded_context(&connection, &key.model_id).await;
+            Completed::Ready
         });
     }
 
@@ -810,6 +918,23 @@ impl ModelActor {
         match command {
             ModelCommand::Load => {
                 self.publish().await;
+                if let Some(info) = self.hardware.clone() {
+                    self.emit(ModelEvent::HardwareLoaded(info)).await;
+                }
+                if !self.ollama_library.models.is_empty() {
+                    self.emit(ModelEvent::OllamaLibraryLoaded {
+                        models: self.ollama_library.models.clone(),
+                        fetched_at: self.ollama_library.fetched_at,
+                        cached: self.ollama_library.cached,
+                    })
+                    .await;
+                }
+                if self.ollama_library.loading {
+                    self.emit(ModelEvent::OllamaLibraryLoading).await;
+                }
+                if let Some(error) = self.ollama_library.error.clone() {
+                    self.emit(ModelEvent::OllamaLibraryFailed(error)).await;
+                }
                 for (id, catalog) in &self.catalogs {
                     self.emit(ModelEvent::CatalogLoaded {
                         connection_id: id.clone(),
@@ -949,6 +1074,16 @@ impl ModelActor {
                 ))
                 .await;
             }
+            ModelCommand::SetCodePanes { sizes } => {
+                let mut saved = self.saved.clone();
+                saved.preferences.code_panes = sizes;
+                self.persist(saved.clone()).await?;
+                self.saved = saved;
+                self.emit(ModelEvent::PreferencesChanged(
+                    self.saved.preferences.clone(),
+                ))
+                .await;
+            }
             ModelCommand::SetAgentSettings { settings } => {
                 let mut saved = self.saved.clone();
                 saved.preferences.agent_settings = settings;
@@ -1077,6 +1212,7 @@ impl ModelActor {
                     });
                 }
             }
+            ModelCommand::GetReady => self.get_ready(),
             ModelCommand::PullOllama {
                 connection_id,
                 model,
@@ -1134,6 +1270,22 @@ impl ModelActor {
                         .into(),
                 ))
                 .await;
+            }
+            ModelCommand::RefreshOllamaLibrary => {
+                if let Some(previous) = self.library_refresh.take() {
+                    previous.abort();
+                }
+                self.library_generation += 1;
+                let generation = self.library_generation;
+                self.ollama_library.loading = true;
+                self.ollama_library.error = None;
+                self.emit(ModelEvent::OllamaLibraryLoading).await;
+                self.library_refresh = Some(self.jobs.spawn(async move {
+                    Completed::OllamaLibrary {
+                        generation,
+                        result: sovra_providers::fetch_ollama_library().await,
+                    }
+                }));
             }
         }
         Ok(())
@@ -1274,6 +1426,7 @@ impl ModelActor {
             harness: Box::new(harness),
             timeout: sovra_providers::model_turn_timeout(&connection),
         };
+        self.active_abilities = Some(Abilities::of(&model));
         self.publish_memory().await;
         self.rebuild_file_models().await;
         self.emit(ModelEvent::PreferencesChanged(
@@ -1290,6 +1443,15 @@ impl ModelActor {
             .await;
         }
         Ok(())
+    }
+
+    /// Whether the list now says something else about what the chat model can do than when
+    /// it was set up. Sovra starts from the saved list and reads a new one just after, and
+    /// used to go by the old one until it was closed.
+    fn can_do_something_else(&self, active: &ModelKey) -> bool {
+        self.prepare(active).is_ok_and(|prepared| {
+            self.active_abilities.as_ref() != Some(&Abilities::of(&prepared.model))
+        })
     }
 
     async fn rebuild_file_models(&mut self) {
@@ -1620,9 +1782,13 @@ impl ModelActor {
             Completed::Test(_)
             | Completed::LayaInstalled(_)
             | Completed::LayaLoaded(_)
-            | Completed::TierTest { .. } => false,
+            | Completed::Ready
+            | Completed::TierTest { .. }
+            | Completed::Hardware(_)
+            | Completed::OllamaLibrary { .. } => false,
         };
         match completed {
+            Completed::Ready => self.getting_ready = false,
             Completed::LayaInstalled(result) => {
                 self.laya_install = None;
                 match result {
@@ -1652,6 +1818,43 @@ impl ModelActor {
             Completed::TierTest { prompt, decision } => {
                 self.emit(ModelEvent::LayaStatus(self.laya.status())).await;
                 self.emit(ModelEvent::TierTested { prompt, decision }).await;
+            }
+            Completed::Hardware(info) => {
+                self.hardware = Some(info.clone());
+                self.emit(ModelEvent::HardwareLoaded(info)).await;
+            }
+            Completed::OllamaLibrary { generation, result } => {
+                if generation != self.library_generation {
+                    return;
+                }
+                self.library_refresh = None;
+                match result {
+                    Ok(models) => {
+                        let fetched_at = now();
+                        self.ollama_library = sovra_core::models::OllamaLibraryState {
+                            models: models.clone(),
+                            fetched_at,
+                            loading: false,
+                            cached: false,
+                            error: None,
+                        };
+                        self.emit(ModelEvent::OllamaLibraryLoaded {
+                            models: models.clone(),
+                            fetched_at,
+                            cached: false,
+                        })
+                        .await;
+                        let repository = self.repository.clone();
+                        let _ =
+                            blocking(move || repository.save_ollama_library(&models, fetched_at))
+                                .await;
+                    }
+                    Err(error) => {
+                        self.ollama_library.loading = false;
+                        self.ollama_library.error = Some(error.0.clone());
+                        self.emit(ModelEvent::OllamaLibraryFailed(error.0)).await;
+                    }
+                }
             }
             Completed::Catalog {
                 connection,
@@ -1701,10 +1904,15 @@ impl ModelActor {
                                     "it is no longer offered by this service.".to_owned(),
                                 )
                                 .await;
-                            } else if unavailable
+                            } else if unavailable {
+                                if let Err(error) = self.activate(&active, false).await {
+                                    self.mark_unavailable(error.0).await;
+                                }
+                            } else if self.can_do_something_else(&active)
                                 && let Err(error) = self.activate(&active, false).await
                             {
-                                self.mark_unavailable(error.0).await;
+                                // The one in use still answers.
+                                tracing::warn!(%error, "the chat model kept its older details");
                             }
                         }
                     }

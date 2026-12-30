@@ -6,7 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 mod destination;
+mod ollama_library;
 mod presets;
+pub use ollama_library::{
+    HardwareFit, OllamaDownloadEntry, OllamaDownloadVariant, OllamaLibraryModel,
+    OllamaLibraryState, estimate_size_bytes, hardware_fit_for_memory, installed_model_fit,
+};
 pub use presets::{CONNECTION_PRESETS, ConnectionPreset};
 mod language;
 pub mod waiting;
@@ -322,6 +327,10 @@ pub struct ModelInfo {
     pub manual: bool,
 }
 
+/// Minimum advertised context window required for ordinary chat conversations.
+/// Smaller windows leave no usable input room after framing and output reserves.
+pub const MIN_CHAT_CONTEXT_TOKENS: u64 = 2_048;
+
 impl ModelInfo {
     pub fn key(&self, connection_id: &str) -> ModelKey {
         ModelKey {
@@ -345,6 +354,14 @@ impl ModelInfo {
         if self.id.ends_with(":batch") {
             return Some(
                 "This is a batch-only model for queued jobs, so it cannot answer live chats. Open Models and choose a chat model without :batch.",
+            );
+        }
+        if self
+            .context_length
+            .is_some_and(|tokens| tokens < MIN_CHAT_CONTEXT_TOKENS)
+        {
+            return Some(
+                "This model's memory is too small for chat conversations. Open Models and choose a chat model with more room.",
             );
         }
         // Compatible servers often omit capability metadata. They may be tried
@@ -705,6 +722,9 @@ pub struct ModelPreferences {
     /// Lines the Code message box was dragged to; `None` lets it follow its text.
     #[serde(default)]
     pub code_box_lines: Option<u8>,
+    /// What the panes of the Code page were dragged to.
+    #[serde(default)]
+    pub code_panes: crate::code::panes::PaneSizes,
     /// Standing context, tone, memory, tool, and safety preferences for the agent.
     #[serde(default)]
     pub agent_settings: AgentSettings,
@@ -879,6 +899,10 @@ pub struct ModelsState {
     pub laya: crate::ai_tiers::LayaStatus,
     /// The latest sample question sorted under Your chat AI on Models.
     pub tier_test: Option<(String, crate::ai_tiers::TierDecision)>,
+    /// Facts about this computer's RAM and graphics memory for local model fit.
+    pub hardware: Option<crate::training::HardwareInfo>,
+    /// Dynamic catalog from `https://ollama.com/library` with local cache state.
+    pub ollama_library: OllamaLibraryState,
 }
 
 impl ModelsState {
@@ -972,6 +996,30 @@ impl ModelsState {
             ModelEvent::LayaStatus(status) => self.laya.clone_from(status),
             ModelEvent::TierTested { prompt, decision } => {
                 self.tier_test = Some((prompt.clone(), decision.clone()));
+            }
+            ModelEvent::HardwareLoaded(info) => {
+                self.hardware = Some(info.clone());
+            }
+            ModelEvent::OllamaLibraryLoading => {
+                self.ollama_library.loading = true;
+                self.ollama_library.error = None;
+            }
+            ModelEvent::OllamaLibraryLoaded {
+                models,
+                fetched_at,
+                cached,
+            } => {
+                self.ollama_library = OllamaLibraryState {
+                    models: models.clone(),
+                    fetched_at: *fetched_at,
+                    loading: false,
+                    cached: *cached,
+                    error: None,
+                };
+            }
+            ModelEvent::OllamaLibraryFailed(message) => {
+                self.ollama_library.loading = false;
+                self.ollama_library.error = Some(message.clone());
             }
         }
     }
@@ -1526,6 +1574,9 @@ pub enum ModelCommand {
     FetchDetails {
         key: ModelKey,
     },
+    /// The person began to write. An AI on this computer is loaded meanwhile, so the
+    /// answer does not wait for it.
+    GetReady,
     PullOllama {
         connection_id: String,
         model: String,
@@ -1542,6 +1593,9 @@ pub enum ModelCommand {
     },
     SetCodeBoxLines {
         lines: Option<u8>,
+    },
+    SetCodePanes {
+        sizes: crate::code::panes::PaneSizes,
     },
     SetAgentSettings {
         settings: AgentSettings,
@@ -1563,6 +1617,8 @@ pub enum ModelCommand {
     TestTierDecision {
         prompt: String,
     },
+    /// Fetch the live model library from `https://ollama.com/library`.
+    RefreshOllamaLibrary,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1609,6 +1665,15 @@ pub enum ModelEvent {
         prompt: String,
         decision: crate::ai_tiers::TierDecision,
     },
+    /// Probed system RAM and graphics card memory for local model fit.
+    HardwareLoaded(crate::training::HardwareInfo),
+    OllamaLibraryLoading,
+    OllamaLibraryLoaded {
+        models: Vec<OllamaLibraryModel>,
+        fetched_at: u64,
+        cached: bool,
+    },
+    OllamaLibraryFailed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1637,6 +1702,14 @@ pub trait ModelProvider: Send + Sync {
 #[async_trait::async_trait]
 pub trait ModelReadiness: Send + Sync {
     async fn ensure_ready(&self, connection: &ModelConnection) -> Result<(), ModelError>;
+
+    /// How many tokens the server really made room for when it loaded this model,
+    /// loading it first when it is not. A local server often makes room for far less
+    /// than the model was trained on, and drops the oldest text over that without
+    /// saying so. `None` when the server does not tell.
+    async fn loaded_context(&self, _: &ModelConnection, _model_id: &str) -> Option<u64> {
+        None
+    }
 }
 
 #[cfg(test)]

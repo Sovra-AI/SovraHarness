@@ -7,11 +7,13 @@ use std::path::PathBuf;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::code::{CodeEvent, board::AgentBoard};
+use sovra_core::group::{GroupEvent, PairingStep};
 use sovra_core::notifications::{
-    Derived, Deriver, Inbox, NotificationCommand, NotificationEvent, Posted, alerts,
+    Derived, Deriver, Inbox, Notification, NotificationCommand, NotificationEvent,
+    NotificationKind, Posted, Priority, alerts,
 };
 use sovra_core::{Event, Timestamp};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::private_storage;
 
@@ -21,44 +23,113 @@ const MAX_FILE_BYTES: u64 = 512 * 1024;
 
 pub(crate) struct NotificationsRuntime {
     commands: Sender<NotificationCommand>,
+    posts: Sender<Post>,
     inbox: watch::Receiver<Inbox>,
     agents: watch::Receiver<AgentBoard>,
+}
+
+/// One notification handed to the inbox from inside the runtime, with the way
+/// its sender hears what became of it.
+struct Post {
+    notification: Notification,
+    heard: oneshot::Sender<Posted>,
+}
+
+/// Posts a notification that no event stands for, and hears whether the inbox
+/// took it. Most features notify by emitting the events they already emit;
+/// this is for the few that have a notification and no event, such as a
+/// workflow's own **Show a notification** step.
+#[derive(Clone)]
+pub(crate) struct NotificationPoster {
+    posts: Sender<Post>,
+}
+
+impl NotificationPoster {
+    /// Hands `notification` to the inbox. The answer arrives once the inbox
+    /// has taken it in: posting a key again replaces that item, and the same
+    /// words again change nothing. `None` means the inbox took nothing in,
+    /// because it is stopped or has too much waiting.
+    pub(crate) fn post(&self, notification: Notification) -> Option<oneshot::Receiver<Posted>> {
+        let (heard, hears) = oneshot::channel();
+        self.posts
+            .try_send(Post {
+                notification,
+                heard,
+            })
+            .ok()
+            .map(|()| hears)
+    }
+
+    /// A poster whose posts are taken in and never answered, and the end
+    /// that holds them: an inbox that has stopped answering.
+    #[cfg(test)]
+    pub(crate) fn unanswered() -> (Self, Receiver<impl Sized>) {
+        let (posts, held) = async_channel::bounded::<Post>(64);
+        (Self { posts }, held)
+    }
 }
 
 impl NotificationsRuntime {
     /// Starts the inbox in front of `downstream`. Returns the sender everything
     /// else emits into. `directory` `None` keeps the inbox for this run only.
+    #[cfg(test)]
     pub(crate) fn start(
         directory: Option<PathBuf>,
         downstream: Sender<Event>,
         handle: &tokio::runtime::Handle,
         projects: crate::projects::ProjectGate,
     ) -> (Self, Sender<Event>) {
+        Self::start_with_vault(
+            directory,
+            downstream,
+            handle,
+            projects,
+            sovra_core::SharedVaultCipher::plaintext(),
+        )
+    }
+
+    pub(crate) fn start_with_vault(
+        directory: Option<PathBuf>,
+        downstream: Sender<Event>,
+        handle: &tokio::runtime::Handle,
+        projects: crate::projects::ProjectGate,
+        vault: sovra_core::SharedVaultCipher,
+    ) -> (Self, Sender<Event>) {
         let (tap, tapped) = async_channel::unbounded::<Event>();
         let (commands, inbox_commands) = async_channel::bounded(64);
+        let (posts, inbox_posts) = async_channel::bounded(64);
         let (published, inbox) = watch::channel(Inbox::default());
         let (board, agents) = watch::channel(AgentBoard::default());
         drop(
             handle.spawn(
                 Worker {
                     directory,
+                    vault,
                     downstream,
                     published,
                     agents: board,
                     inbox: Inbox::default(),
                     deriver: Deriver::default(),
                 }
-                .run(tapped, inbox_commands, projects),
+                .run(tapped, inbox_commands, inbox_posts, projects),
             ),
         );
         (
             Self {
                 commands,
+                posts,
                 inbox,
                 agents,
             },
             tap,
         )
+    }
+
+    /// The way to post a notification that no event stands for.
+    pub(crate) fn poster(&self) -> NotificationPoster {
+        NotificationPoster {
+            posts: self.posts.clone(),
+        }
     }
 
     pub(crate) fn send(&self, command: NotificationCommand) {
@@ -80,6 +151,7 @@ impl NotificationsRuntime {
 
 struct Worker {
     directory: Option<PathBuf>,
+    vault: sovra_core::SharedVaultCipher,
     downstream: Sender<Event>,
     published: watch::Sender<Inbox>,
     agents: watch::Sender<AgentBoard>,
@@ -92,6 +164,7 @@ impl Worker {
         mut self,
         events: Receiver<Event>,
         commands: Receiver<NotificationCommand>,
+        posts: Receiver<Post>,
         projects: crate::projects::ProjectGate,
     ) {
         self.inbox = self.load().await;
@@ -104,8 +177,27 @@ impl Worker {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut commands_open = true;
+        let mut posts_open = true;
         loop {
             tokio::select! {
+                post = posts.recv(), if posts_open => match post {
+                    Ok(Post { notification, heard }) => {
+                        let now = crate::now();
+                        let posted = self.inbox.post(notification.clone(), now);
+                        if posted == Posted::Fresh {
+                            self.save().await;
+                            // The whole list goes out with it, so a saved list
+                            // that was still waiting for the first event has
+                            // now been shown too.
+                            saved = false;
+                            let alert = alerts(&notification).then_some(notification);
+                            self.publish(alert.into_iter().collect()).await;
+                        }
+                        // Nobody may be listening any more: they gave up waiting.
+                        let _ = heard.send(posted);
+                    }
+                    Err(_) => posts_open = false,
+                },
                 _ = tick.tick() => {
                     if let Some(book)=projects.current(){
                         let now=crate::now();
@@ -117,7 +209,8 @@ impl Worker {
                     // Every sender is gone: the runtime is stopping.
                     let Ok(event) = event else { break };
                     let now = crate::now();
-                    let derived = self.deriver.observe(&event, now);
+                    let mut derived = self.deriver.observe(&event, now);
+                    derived.extend(derive_group_notifications(&event, now));
                     // Streamed words change no card a phone lists; everything else may.
                     if matches!(&event, Event::Code(code) if !matches!(code, CodeEvent::Delta { .. })) {
                         // Most events (a line of console output, a token count) change
@@ -182,7 +275,7 @@ impl Worker {
         }
     }
 
-    async fn publish(&self, alerts: Vec<sovra_core::notifications::Notification>) {
+    async fn publish(&self, alerts: Vec<Notification>) {
         self.published.send_replace(self.inbox.clone());
         let _ = self
             .downstream
@@ -206,7 +299,15 @@ impl Worker {
         if !directory.join(FILE).exists() {
             return Inbox::default();
         }
-        match private_storage::read_private_bounded(directory, FILE, MAX_FILE_BYTES).await {
+        match private_storage::read_private_vault(
+            directory,
+            FILE,
+            crate::vault::DOMAIN_NOTIFICATIONS,
+            &self.vault,
+            MAX_FILE_BYTES,
+        )
+        .await
+        {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 // A damaged list is not worth stopping for: start empty, keep going.
                 tracing::warn!(%error, "saved notifications unreadable; starting empty");
@@ -227,9 +328,84 @@ impl Worker {
             tracing::warn!(%error, "notifications folder unavailable");
             return;
         }
-        if let Err(error) = private_storage::write_private(directory, FILE, &self.inbox).await {
+        let Ok(bytes) = serde_json::to_vec(&self.inbox) else {
+            tracing::warn!("could not encode notifications");
+            return;
+        };
+        if let Err(error) = private_storage::write_private_vault(
+            directory,
+            FILE,
+            crate::vault::DOMAIN_NOTIFICATIONS,
+            &self.vault,
+            bytes,
+        )
+        .await
+        {
             tracing::warn!(%error, "could not save notifications");
         }
+    }
+}
+
+fn derive_group_notifications(event: &Event, now: Timestamp) -> Vec<Derived> {
+    let Event::Group(group_event) = event else {
+        return Vec::new();
+    };
+    match group_event.as_ref() {
+        GroupEvent::Shared {
+            group, group_name, ..
+        } => vec![Derived::Post(Notification::new(
+            format!("group-shared:{}", group.to_hex()),
+            NotificationKind::General,
+            Priority::Low,
+            format!("Shared with {group_name}"),
+            "Saved and on its way to the other computers in this group.",
+            now,
+        ))],
+        GroupEvent::ShareFailed {
+            request_id,
+            problem,
+            ..
+        } => vec![Derived::Post(Notification::new(
+            format!("group-share-failed:{}", request_id.0),
+            NotificationKind::General,
+            Priority::High,
+            "Couldn't share with group",
+            problem.message(),
+            now,
+        ))],
+        GroupEvent::Pairing(PairingStep::Admitted { group }) => {
+            vec![Derived::Post(Notification::new(
+                format!("group-admitted:{}", group.to_hex()),
+                NotificationKind::General,
+                Priority::Normal,
+                "Computer joined your group",
+                "A computer was added and is catching up now.",
+                now,
+            ))]
+        }
+        GroupEvent::Answers { question, answers } if !answers.is_empty() => {
+            vec![Derived::Post(Notification::new(
+                format!(
+                    "group-answers:{}",
+                    sovra_core::group::ContentHash::of(question.as_bytes()).to_hex()
+                ),
+                NotificationKind::General,
+                Priority::Normal,
+                "Answers from your group",
+                format!(
+                    "{} {} answered “{}”.",
+                    answers.len(),
+                    if answers.len() == 1 {
+                        "computer"
+                    } else {
+                        "computers"
+                    },
+                    question.chars().take(80).collect::<String>()
+                ),
+                now,
+            ))]
+        }
+        _ => Vec::new(),
     }
 }
 

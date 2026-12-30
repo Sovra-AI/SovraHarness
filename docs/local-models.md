@@ -27,11 +27,17 @@ start a server just because Sovra opened.
 
 **Connections** → **An AI on this computer** → **Use an AI on this computer** →
 **Set up on this computer** opens **Models** on **On my computer** with the
-download form. **Download a model** opens that form. Type a name from the
-[Ollama library](https://ollama.com/library) and press **Download**. Sovra does
-not install Ollama, and it does not download weights until you press **Download**.
-A running server does not mean a model is installed or that the computer has
-enough memory to load it.
+download form. **Download a model** opens a live browser fetched from
+[`ollama.com/library`](https://ollama.com/library) (cached locally so it still
+works offline, with **Refresh library** to update). It reads this computer's
+memory and graphics card memory, defaults to **Only models that fit this PC**
+and **Chat models only**, labels each size as fast on graphics card, runs well,
+or tight fit, and marks sizes already installed on your server. Click any size
+button to download it, or type any model tag directly below if you are offline
+or want a custom tag. Installed Ollama models also show their PC fit on the
+list and details panel. Sovra does not install Ollama, and it does not download
+weights until you press a download button. A running server does not mean a
+model is installed or that the computer has enough memory to load it.
 
 Startup waits up to 30 seconds. A missing executable, a process that exits, a
 wrong service on the port, or a server that does not answer produces its own
@@ -41,6 +47,22 @@ address, or `::1`, including a custom port. `localhost` is passed to Ollama as
 Sovra. Sovra looks for `ollama` on `PATH` and in common desktop install locations.
 A server that was already running stays running when Sovra quits. A server
 Sovra started stops with the app.
+
+Sovra loads the chosen model as soon as you begin to write, so the answer does not
+wait for it. It does not do that when questions are shared out between several AIs.
+Ollama puts a model away again after five minutes without use.
+
+**How much text fits.** Ollama decides how much text a model has room for when it
+loads it, and that is often far less than the model can hold: 4,096 tokens on a
+graphics card with less than 24 GB
+([Ollama: context length](https://docs.ollama.com/context-length)). It drops the
+start of a longer request without saying so. Sovra asks the server how much room it
+made and leaves out older messages to fit. A server that Sovra starts makes room for
+32,768 tokens, unless `OLLAMA_CONTEXT_LENGTH` is set. If you start Ollama yourself,
+set it in Ollama's settings. Before the first answer Sovra can only guess how much
+room its own instructions and tools take, so it guesses high. From then on it goes by
+what the model itself counted, and leaves out nothing that fits. When even your message, Sovra's instructions and its
+tools do not fit, Sovra still sends them and writes a warning to its log.
 
 ## Other programs
 
@@ -100,7 +122,16 @@ server's own logs. A longer wait does not make a model fit in memory. Close
 other heavy work or choose a smaller installed model when memory or swap is full.
 
 An input-budget error is not a quiet wait or a connection timeout. It means the
-request cannot fit the selected model's input budget. Shorten the question or
-attachments, turn off unneeded helpers, or choose a model with more room. The
-saved conversation is unchanged. Changing the wait time does not raise how much
-text the model can hold.
+request cannot fit the selected model's input budget even after Sovra leaves out
+optional tools, older messages, saved notes, and automatic folder passages. On
+smaller local models (8K tokens and below), Sovra also omits optional card and
+auto-apply skill prompt sections so ordinary questions fit out of the box. If a
+single question or attachment is still too large, shorten it, turn off unneeded
+helpers, or choose a model with more room. The saved conversation is unchanged.
+Changing the wait time does not raise how much text the model can hold.
+
+Models with less than 2,048 tokens of advertised context (such as tiny
+text-continuation models added from **Training**) are hidden from chat pickers
+and kept under **Other specialist tools**. Common local server errors such as out
+of memory, a missing model, or an upstream context-length refusal are shown in
+plain language.

@@ -55,8 +55,8 @@ fn more_button(view: &Value) -> String {
 
 /// A window on Code with a phone connected to it.
 pub(super) struct Desk {
-    window: gpui_kit::AnyWindowHandle,
-    shell: gpui_kit::Entity<Shell>,
+    pub(super) window: gpui_kit::AnyWindowHandle,
+    pub(super) shell: gpui_kit::Entity<Shell>,
     pub(super) commands: async_channel::Receiver<Command>,
     pub(super) events: async_channel::Sender<Event>,
     /// Code commands that arrived while waiting for a reply to the phone.
@@ -66,7 +66,7 @@ pub(super) struct Desk {
     pub(super) models: Vec<ModelCommand>,
 }
 
-fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
+pub(super) fn project(id: &str, title: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
         feature: None,
         last_active: None,
@@ -192,7 +192,7 @@ impl Desk {
     }
 
     /// The projects load and the last one reopens behind whatever page is showing.
-    fn load(&mut self, cx: &mut TestAppContext, projects: &[CodeSessionSummary]) {
+    pub(super) fn load(&mut self, cx: &mut TestAppContext, projects: &[CodeSessionSummary]) {
         self.code(
             cx,
             CodeEvent::Loaded {
@@ -333,7 +333,7 @@ impl Desk {
 
     /// Every Code command sent so far, in order. The Files pane's own requests for a
     /// folder's entries are left out.
-    fn sent(&mut self) -> Vec<CodeCommand> {
+    pub(super) fn sent(&mut self) -> Vec<CodeCommand> {
         let mut sent = std::mem::take(&mut self.code);
         sent.extend(
             std::iter::from_fn(|| self.commands.try_recv().ok()).filter_map(
@@ -693,7 +693,7 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     desk.ask_in_chat(cx, REQUEST);
     let garden = project("garden", "Garden site", "/Users/sam/Projects/garden-site");
     let recipes = project("recipes", "Recipe box", "/Users/sam/Projects/recipe-box");
-    // Put away: the list then offers Recent and Archived.
+    // Put away: its project stays in the list.
     let blog = CodeSessionSummary {
         number: None,
         archived: true,
@@ -738,20 +738,16 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(!has(&start, "Log", readout::CONVERSATION));
     keep("code-start-request", &start);
 
-    // Projects: every project by name, the one open marked, and only its agents.
+    // Projects: every project by name and the one open marked. The sessions are not
+    // here: a phone lists them from the agents it is told about.
     let projects = desk.press(cx, "Button", "Projects");
     assert!(has(&projects, "List", readout::PROJECTS));
     assert!(has(&projects, "Button", "Project garden-site, showing"));
     assert!(has(&projects, "Button", "Show project recipe-box"));
     assert!(has(&projects, "Button", "Show project old-blog"));
-    assert!(has(&projects, "Button", "Resume Garden site"));
-    assert!(
-        !has(&projects, "Button", "Resume Recipe box"),
-        "another project's session"
-    );
-    assert!(!has(&projects, "Button", "Restore Old blog"));
-    // Recent and Archived come with this project's own archived agents.
-    assert!(!has(&projects, "Button", "Archived"));
+    for gone in ["Resume Garden site", "Restore Old blog", "Archived"] {
+        assert!(!has(&projects, "Button", gone), "{gone}");
+    }
     keep("code-projects", &projects);
     desk.press(cx, "Button", "Projects");
 
@@ -1137,11 +1133,13 @@ fn a_phone_reads_and_drives_code_from_start_to_finished_change(cx: &mut TestAppC
     assert!(has(&more, "Group", readout::MORE), "{}", names(&more));
     assert!(has(&more, "Button", "Rename"));
     assert!(has(&more, "Button", sovra_core::code::more::ARCHIVE));
-    // The parts come in a fixed order: the everyday ones first, Advanced closed.
+    // The session's name over its conversation, then the parts in a fixed order: the
+    // everyday ones first, Advanced closed.
     let headings = named(&more, "Heading");
     assert_eq!(
         headings,
         [
+            "Garden site",
             sovra_core::code::more::MoreSection::HowItWorks.title(),
             sovra_core::code::more::MoreSection::Saving.title(),
         ],

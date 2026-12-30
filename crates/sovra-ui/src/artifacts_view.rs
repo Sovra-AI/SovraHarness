@@ -11,6 +11,9 @@
 //! artifacts and **Keep a copy** on shared ones. Which saved artifact belongs to
 //! which shared one is decided by `sovra_core::group::sharing_state`.
 
+mod projects;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
@@ -20,10 +23,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AppContext as _, ClickEvent, ClipboardItem, Context, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
+use sovra_core::artifacts::library::Section;
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactFilter, ArtifactKind,
     ArtifactSort, ArtifactSource, KINDS, source_card_lines,
@@ -32,11 +36,13 @@ use sovra_core::group::{
     DetailStatus, GroupCommand, OpHash, SharedArtifact, SharingState, check_artifact, lineage_ids,
     sharing_state,
 };
-use sovra_core::{Command, Timestamp, format_relative_time};
+use sovra_core::workflows::{Definition, Sentence, WorkflowId, sentences};
+use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
+use crate::workflow_panel::WorkflowApps;
 
 /// The icon for a kind's semantic key (`KindInfo::icon`).
 pub(crate) fn kind_icon(kind: ArtifactKind) -> IconName {
@@ -51,6 +57,7 @@ pub(crate) fn kind_icon(kind: ArtifactKind) -> IconName {
         ArtifactKind::Data => IconName::Braces,
         ArtifactKind::Note => IconName::StickyNote,
         ArtifactKind::Screen => IconName::AppWindow,
+        ArtifactKind::Workflow => IconName::Route,
     }
 }
 
@@ -78,10 +85,51 @@ fn bounded_reading(content: &str) -> String {
     }
 }
 
-/// The first words of a shared piece of writing, on one line.
-/// Code and web pages use `source_card_lines` instead.
-///
-/// Reads only as far as it needs: the rest of a long piece is never touched.
+/// What a card shows under its caption. Source stays text; nothing is run.
+enum CardBlurb {
+    Sentence(String),
+    Source {
+        lines: Vec<String>,
+        language: String,
+    },
+}
+
+/// What a workflow's sentences are written with: the apps it can use, and the person's
+/// time zone, for a moment a **Wait** names.
+#[derive(Debug, Clone)]
+struct ReadAs {
+    apps: Rc<WorkflowApps>,
+    zone: LocalZone,
+}
+
+impl ReadAs {
+    fn of(shell: &Shell) -> Self {
+        Self {
+            apps: shell.workflow_apps.clone(),
+            zone: shell.workspace().local_zone_or_utc(),
+        }
+    }
+}
+
+/// A saved workflow as its steps read, the way its own page says them. `None`
+/// for every other kind, and for a workflow Sovra cannot read: that one shows
+/// the text it was saved as.
+fn workflow_sentences(
+    kind: ArtifactKind,
+    content: &str,
+    read_as: &ReadAs,
+) -> Option<Vec<Sentence>> {
+    if kind != ArtifactKind::Workflow {
+        return None;
+    }
+    let definition = Definition::from_json(content).ok()?;
+    Some(sentences(
+        &definition,
+        read_as.apps.actions(),
+        &read_as.zone,
+    ))
+}
+
 fn snippet(content: &str) -> String {
     const LIMIT: usize = 160;
     let mut out = String::new();
@@ -102,16 +150,10 @@ fn snippet(content: &str) -> String {
             taken += 1;
         }
     }
+    if content.chars().count() > taken && !out.is_empty() {
+        out.push('…');
+    }
     out
-}
-
-/// What a card shows under its caption. Source stays text; nothing is run.
-enum CardBlurb {
-    Sentence(String),
-    Source {
-        lines: Vec<String>,
-        language: String,
-    },
 }
 
 /// `sentence` is only asked for when the card shows words, not source.
@@ -119,8 +161,13 @@ fn card_blurb(
     kind: ArtifactKind,
     language: &str,
     content: &str,
+    read_as: &ReadAs,
     sentence: impl FnOnce() -> String,
 ) -> CardBlurb {
+    if let Some(steps) = workflow_sentences(kind, content, read_as) {
+        let steps: Vec<String> = steps.into_iter().map(|step| step.text).collect();
+        return CardBlurb::Sentence(snippet(&steps.join(" ")));
+    }
     if kind.previews_as_source() {
         let lines = source_card_lines(content);
         if !lines.is_empty() {
@@ -266,6 +313,87 @@ pub(crate) fn coloured_source(
         .into_any_element()
 }
 
+/// The open piece in its box, named with its own text.
+fn open_piece(
+    id: &'static str,
+    text_id: impl Into<gpui_kit::ElementId>,
+    kind: ArtifactKind,
+    language: &str,
+    content: &str,
+    read_as: &ReadAs,
+    cx: &gpui_kit::App,
+) -> gpui_kit::AnyElement {
+    let t = design::tokens(cx);
+    let steps = workflow_sentences(kind, content, read_as);
+    let role = if steps.is_some() {
+        gpui_kit::Role::List
+    } else if kind.previews_as_source() {
+        gpui_kit::Role::Code
+    } else {
+        gpui_kit::Role::Article
+    };
+    let name = match &steps {
+        Some(steps) => {
+            let lines: Vec<String> = steps.iter().map(|step| step.text.clone()).collect();
+            bounded_reading(&lines.join("\n"))
+        }
+        None => bounded_reading(content),
+    };
+    let body = match steps {
+        Some(steps) => step_lines(steps, cx),
+        None => open_piece_body(text_id, kind, language, content, cx),
+    };
+    div()
+        .id(id)
+        .test_support()
+        .role(role)
+        .aria_label(name)
+        .w_full()
+        .min_w_0()
+        .p(t.space.medium)
+        .sovra_surface(Surface::Subtle, cx)
+        .sovra_text(TextRole::Reading, cx)
+        .child(body)
+        .into_any_element()
+}
+
+/// A workflow to read: its number and its sentence on a line for each step,
+/// further in under the **If** it belongs to.
+fn step_lines(steps: Vec<Sentence>, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .children(steps.into_iter().enumerate().map(|(index, step)| {
+            h_flex()
+                .id(("artifact-workflow-line", index))
+                .test_support()
+                .role(gpui_kit::Role::ListItem)
+                .aria_label(step.text.clone())
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.small)
+                .pl(t.board.list_inset(step.depth))
+                .children(step.number.map(|number| {
+                    div()
+                        .flex_shrink_0()
+                        .min_w(t.board.list_number)
+                        .text_color(t.text_secondary)
+                        .child(number)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(design::paragraph(step.text)),
+                )
+        }))
+        .into_any_element()
+}
+
 /// The open piece: source kinds are coloured lines, and prose stays prose.
 fn open_piece_body(
     id: impl Into<gpui_kit::ElementId>,
@@ -286,7 +414,7 @@ fn open_piece_body(
 fn render_card_blurb(
     id: impl Into<gpui_kit::ElementId>,
     blurb: &CardBlurb,
-    cx: &mut Context<ArtifactsView>,
+    cx: &Context<ArtifactsView>,
 ) -> gpui_kit::AnyElement {
     let t = design::tokens(cx);
     let name = blurb_name(blurb);
@@ -353,28 +481,11 @@ fn render_card_blurb(
     }
 }
 
-/// A shared artifact as a card shows it, without its (possibly large) content.
-struct SharedCard {
-    id: OpHash,
-    title: String,
-    kind: ArtifactKind,
-    shared_by: String,
-    shared_at: Timestamp,
-    blurb: CardBlurb,
-    two_versions: bool,
-    /// "Just you and Dad" for a two-person space.
-    space_label: Option<String>,
-}
-
 /// What the page needs from this computer's group, copied small each render.
 struct GroupGlance {
     name: String,
     /// This person may add to the group (not a Viewer).
     can_share: bool,
-    /// Everyone else, for "Just Dad".
-    others: Vec<(sovra_core::group::PersonId, String)>,
-    /// The latest version of each shared artifact.
-    cards: Vec<SharedCard>,
 }
 
 fn now() -> Timestamp {
@@ -414,6 +525,7 @@ pub(crate) struct ArtifactsView {
     shell: WeakEntity<Shell>,
     search: Entity<InputState>,
     filter: ArtifactFilter,
+    projects: projects::Browser,
     page: usize,
     folder: Entity<InputState>,
     project_file: Option<String>,
@@ -422,7 +534,7 @@ pub(crate) struct ArtifactsView {
     /// The open artifact as last drawn. Buttons share this one copy, and it is
     /// kept while the library's piece is unchanged: a piece carries its text and
     /// every earlier version, far too much to copy per button on every frame.
-    open_copy: Option<std::rc::Rc<Artifact>>,
+    open_copy: Option<Rc<Artifact>>,
     editing: bool,
     edit_original: Option<(String, String)>,
     pending_exit: Option<EditExit>,
@@ -461,8 +573,8 @@ impl ArtifactsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search your saved work…"));
+        let search = cx
+            .new(|cx| InputState::new(window, cx).placeholder("Search by name, text or project…"));
         let search_events = cx.subscribe(&search, |view, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 view.page = 0;
@@ -473,6 +585,7 @@ impl ArtifactsView {
             shell,
             search,
             filter: ArtifactFilter::default(),
+            projects: projects::Browser::default(),
             page: 0,
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("Folder name")),
             project_file: None,
@@ -510,6 +623,7 @@ impl ArtifactsView {
             return;
         }
         self.project_file = None;
+        self.projects.clear_link();
         self.open = Some(id.to_owned());
         self.open_shared = None;
         self.editing = false;
@@ -586,44 +700,17 @@ impl ArtifactsView {
         cx.notify();
     }
 
-    /// The group this computer is in, if any, with its latest shared artifacts.
-    fn group_glance(&self, cx: &Context<Self>) -> Option<GroupGlance> {
-        self.glance(true, cx)
-    }
-
-    /// The group's name and people only, for pages that show no shared cards.
+    /// The group's name and whether this person may share there.
     fn group_summary(&self, cx: &Context<Self>) -> Option<GroupGlance> {
-        self.glance(false, cx)
-    }
-
-    fn glance(&self, with_cards: bool, cx: &Context<Self>) -> Option<GroupGlance> {
         let shell = self.shell.upgrade()?;
         let groups = shell.read(cx).groups(cx);
         let group = groups.group.as_ref()?;
-        let cards = groups
-            .artifacts
-            .iter()
-            .filter(|artifact| with_cards && artifact.is_latest())
-            .map(|artifact| SharedCard {
-                id: artifact.id,
-                title: artifact.title.clone(),
-                kind: artifact.kind,
-                shared_by: artifact.shared_by.clone(),
-                shared_at: artifact.shared_at,
-                blurb: card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
-                    snippet(&artifact.content)
-                }),
-                two_versions: matches!(artifact.status, DetailStatus::Disputed { .. }),
-                space_label: groups.space_label(&artifact.space),
-            })
-            .collect();
+
         Some(GroupGlance {
             name: group.name.clone(),
             can_share: groups
                 .my_role()
                 .is_some_and(sovra_core::group::Role::writes),
-            others: groups.others(),
-            cards,
         })
     }
 
@@ -732,6 +819,8 @@ impl ArtifactsView {
                     new_version_of: version_of,
                     local_id: artifact.id.clone(),
                     with: with.map(|(person, _)| *person),
+                    space: None,
+                    request_id: None,
                 }));
         self.share_notice = None;
         if sent.is_ok() {
@@ -876,6 +965,17 @@ impl ArtifactsView {
         Some(read(&shell.read(cx).workspace().artifacts))
     }
 
+    /// What a workflow's sentences are written with.
+    fn read_as(&self, cx: &Context<Self>) -> ReadAs {
+        self.shell.upgrade().map_or_else(
+            || ReadAs {
+                apps: Rc::default(),
+                zone: LocalZone::utc(),
+            },
+            |shell| ReadAs::of(shell.read(cx)),
+        )
+    }
+
     fn build_status(&self, id: &str, cx: &Context<Self>) -> Option<String> {
         self.with_library(cx, |library| library.builds.get(id).cloned())
             .flatten()
@@ -977,6 +1077,7 @@ impl ArtifactsView {
                 "Your group has not answered yet. Your saved artifact is safe. Try again.".into(),
             );
         }
+        self.project_link_timed_out();
         cx.notify();
     }
 
@@ -1098,7 +1199,7 @@ impl Render for ArtifactsView {
                         .and_then(|id| library.get(id))
                         .map(|live| match &self.open_copy {
                             Some(copy) if **copy == *live => copy.clone(),
-                            _ => std::rc::Rc::new(live.clone()),
+                            _ => Rc::new(live.clone()),
                         });
                 (open, library.notice.clone())
             })
@@ -1107,7 +1208,7 @@ impl Render for ArtifactsView {
         let shared = self
             .open_shared
             .and_then(|id| self.shared(&id, cx))
-            .map(|(artifact, may_withdraw)| (std::rc::Rc::new(artifact), may_withdraw));
+            .map(|(artifact, may_withdraw)| (Rc::new(artifact), may_withdraw));
         let body = match (open, shared) {
             (Some(artifact), _) => self.detail(&artifact, cx).into_any_element(),
             (None, Some((artifact, may_withdraw))) => self
@@ -1157,7 +1258,11 @@ const PAGE_SIZE: usize = 24;
 #[derive(Default)]
 struct ListData {
     /// The artifacts on the current page only.
-    shown: Vec<Artifact>,
+    shown: Vec<gpui_kit::AnyElement>,
+    project_names: Vec<(String, String)>,
+    sections: std::collections::BTreeMap<Section, usize>,
+    recording_problem: Option<String>,
+    with_projects: bool,
     /// How many match the search and filters, across every page.
     matching: usize,
     /// The current page, already kept inside the pages that exist.
@@ -1176,25 +1281,74 @@ impl ArtifactsView {
             sort: self.filter.sort,
             query: self.search.read(cx).value().to_string(),
         };
-        self.with_library(cx, |library| {
-            let matches = library.filtered(&filter);
-            let matching = matches.len();
-            let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
-            ListData {
-                shown: matches
-                    .into_iter()
-                    .skip(page * PAGE_SIZE)
-                    .take(PAGE_SIZE)
-                    .cloned()
-                    .collect(),
-                matching,
-                page,
-                collections: library.collections(),
-                kind_counts: library.kind_counts(),
-                total: library.artifacts.len(),
+        let Some(shell) = self.shell.upgrade() else {
+            return ListData::default();
+        };
+        let state = shell.read(cx).workspace();
+        let library = &state.artifacts;
+        let projects = &state.projects;
+        let project_names: Vec<_> = projects
+            .book
+            .active()
+            .into_iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let read_as = ReadAs::of(shell.read(cx));
+        let results = library.browse(
+            projects,
+            self.projects.scope.as_deref(),
+            self.projects.section,
+            &filter,
+            &read_as.zone,
+        );
+        let matching = results.items.len();
+        let page = self.page.min(matching.div_ceil(PAGE_SIZE).max(1) - 1);
+        let now = now();
+        let (collections, kind_counts) = if let Some(scope_id) = self.projects.scope.as_deref() {
+            let scoped = projects.book.get(scope_id);
+            let mut cols = std::collections::BTreeMap::new();
+            let mut kinds = std::collections::BTreeMap::new();
+            for artifact in &library.artifacts {
+                if scoped.is_some_and(|p| p.includes_artifact(artifact)) {
+                    *cols.entry(artifact.collection.clone()).or_default() += 1;
+                    *kinds.entry(artifact.kind).or_default() += 1;
+                }
             }
-        })
-        .unwrap_or_default()
+            let kind_counts = KINDS
+                .iter()
+                .filter_map(|info| {
+                    kinds
+                        .get(&info.kind)
+                        .copied()
+                        .filter(|c| *c > 0)
+                        .map(|c| (info.kind, c))
+                })
+                .collect();
+            (cols, kind_counts)
+        } else {
+            (library.collections(), library.kind_counts())
+        };
+        ListData {
+            shown: results
+                .items
+                .into_iter()
+                .enumerate()
+                .skip(page * PAGE_SIZE)
+                .take(PAGE_SIZE)
+                .map(|(index, entry)| projects::card(entry, index, now, &read_as, cx))
+                .collect(),
+            matching,
+            page,
+            collections,
+            kind_counts,
+            total: results.total,
+            sections: results.counts,
+            recording_problem: projects.recording_notice.clone(),
+            with_projects: !project_names.is_empty()
+                || self.projects.scope.is_some()
+                || self.projects.section.is_some(),
+            project_names,
+        }
     }
 
     fn list(&self, data: ListData, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1205,6 +1359,10 @@ impl ArtifactsView {
             page,
             collections,
             kind_counts,
+            project_names,
+            sections,
+            with_projects,
+            recording_problem,
             total,
         } = data;
         let page_count = matching.div_ceil(PAGE_SIZE).max(1);
@@ -1230,8 +1388,12 @@ impl ArtifactsView {
                 library_control("artifact-favorites", "Favorites", cx)
                     .selected(self.filter.favorites_only)
                     .toggled(self.filter.favorites_only)
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.filter.favorites_only = !view.filter.favorites_only;
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let enabling = !view.filter.favorites_only;
+                        if enabling {
+                            view.projects.section = with_projects.then_some(Section::Saved);
+                        }
+                        view.filter.favorites_only = enabling;
                         view.page = 0;
                         cx.notify();
                     })),
@@ -1248,6 +1410,7 @@ impl ArtifactsView {
                     .selected(picked)
                     .toggled(picked)
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        view.projects.section = with_projects.then_some(Section::Saved);
                         view.filter.collection = Some(folder.clone());
                         view.page = 0;
                         cx.notify();
@@ -1306,9 +1469,13 @@ impl ArtifactsView {
                         cx.notify();
                     })),
             );
-        let now = now();
+        let kinds_label = if with_projects {
+            "All types".to_owned()
+        } else {
+            format!("All ({total})")
+        };
         filters = filters.child(
-            library_control("artifact-kind-all", format!("All ({total})"), cx)
+            library_control("artifact-kind-all", kinds_label, cx)
                 .selected(self.filter.kind.is_none())
                 .toggled(self.filter.kind.is_none())
                 .on_click(cx.listener(|view, _, _, cx| {
@@ -1333,16 +1500,33 @@ impl ArtifactsView {
                 .selected(picked)
                 .toggled(picked)
                 .on_click(cx.listener(move |view, _, _, cx| {
+                    view.projects.section = with_projects.then_some(Section::Saved);
                     view.filter.kind = Some(kind);
                     view.page = 0;
                     cx.notify();
                 })),
             );
         }
-        let shared_section = self
-            .group_glance(cx)
-            .filter(|glance| !glance.cards.is_empty())
-            .map(|glance| shared_section(&glance, now, cx));
+        // Exclusive Group Inbox: items shared in a group live inside Groups -> Shared
+        // until explicitly saved here. Only show a subtle hint when in a group.
+        let group_hint = self.group_summary(cx).map(|glance| {
+            h_flex()
+                .id("artifacts-group-hint")
+                .test_support()
+                .w_full()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.compact)
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(format!(
+                            "Looking for items shared in {}? Open Groups → Shared.",
+                            glance.name
+                        )),
+                )
+        });
         let content = if total == 0 {
             empty_state(cx).into_any_element()
         } else if shown.is_empty() {
@@ -1359,13 +1543,25 @@ impl ArtifactsView {
                         .whitespace_normal()
                         .sovra_text(TextRole::Body, cx)
                         .text_color(t.text_secondary)
-                        .child(design::paragraph(
-                            "No saved work matches this search and these filters.",
-                        )),
+                        .child(design::paragraph(if with_projects {
+                            "No items match this search and these filters."
+                        } else {
+                            "No saved work matches this search and these filters."
+                        })),
                 )
-                .child(h_flex().w_full().min_w_0().flex_wrap().child(
-                    design::button("artifact-clear-filters", "Show all saved work", cx).on_click(
-                        cx.listener(|view, _, window, cx| {
+                .child(
+                    h_flex().w_full().min_w_0().flex_wrap().child(
+                        design::button(
+                            "artifact-clear-filters",
+                            if with_projects {
+                                "Show all"
+                            } else {
+                                "Show all saved work"
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.projects.reset_scope();
                             view.filter.kind = None;
                             view.filter.collection = None;
                             view.filter.favorites_only = false;
@@ -1373,9 +1569,9 @@ impl ArtifactsView {
                                 .update(cx, |input, cx| input.set_value("", window, cx));
                             view.page = 0;
                             cx.notify();
-                        }),
+                        })),
                     ),
-                ))
+                )
                 .into_any_element()
         } else {
             h_flex()
@@ -1384,10 +1580,8 @@ impl ArtifactsView {
                 .w_full()
                 .flex_wrap()
                 .gap(t.space.medium)
-                .children(shown.iter().enumerate().map(|(index, artifact)| {
-                    // Cards keep their place in the whole list as their id.
-                    artifact_card(artifact, page * PAGE_SIZE + index, now, cx)
-                }))
+                .items_start()
+                .children(shown)
                 .into_any_element()
         };
         let tools = (total > 0).then(|| {
@@ -1402,13 +1596,20 @@ impl ArtifactsView {
                         .w_full()
                         .min_w_0()
                         .max_w(t.layout.reading_width)
-                        .child(
-                            Input::new(&self.search)
-                                .id("artifact-search")
-                                .aria_label("Search your saved work"),
-                        ),
+                        .child(Input::new(&self.search).id("artifact-search").aria_label(
+                            if with_projects {
+                                "Search by name, text or project"
+                            } else {
+                                "Search your saved work"
+                            },
+                        )),
                 )
-                .child(filters)
+                .when(with_projects, |tools| {
+                    tools.child(self.library_navigation(&project_names, &sections, cx))
+                })
+                .when(!with_projects || self.projects.filters, |tools| {
+                    tools.child(filters)
+                })
         });
         v_flex()
             .w_full()
@@ -1416,16 +1617,13 @@ impl ArtifactsView {
             .gap(t.space.small)
             .child(library_header(cx))
             .children(tools)
-            .children(shared_section)
+            .children(recording_problem.map(|message| Self::recording_error(message, cx)))
+            .children(group_hint)
             .children((page_count > 1).then_some(paging))
             .child(content)
     }
 
-    fn detail(
-        &self,
-        artifact: &std::rc::Rc<Artifact>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn detail(&self, artifact: &Rc<Artifact>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let info = artifact.kind.info();
         let made_by = if artifact.source.author.is_empty() {
@@ -1439,6 +1637,7 @@ impl ArtifactsView {
         let opened = artifact.clone();
         let exported = artifact.clone();
         let edited = artifact.clone();
+        let present = artifact.clone();
         let id = artifact.id.clone();
         let group = self.group_summary(cx).filter(|glance| glance.can_share);
         let sharing = group.as_ref().and_then(|_| self.sharing(artifact, cx));
@@ -1459,12 +1658,29 @@ impl ArtifactsView {
                 design::button("artifact-save-copy", "Save to my computer", cx)
                     .icon(Icon::new(IconName::Download))
                     .on_click(cx.listener(move |view, _, _, cx| view.save_copy(&exported, cx))),
+            )
+            .child(
+                design::button("artifact-show-in-chat", "Show in chat", cx)
+                    .icon(Icon::new(IconName::MessageSquare))
+                    .accessibility_label(format!("Show {} in chat", present.title))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let item = crate::widgets::media_card::item_from_artifact(&present);
+                        if let Some(shell) = view.shell.upgrade() {
+                            shell.update(cx, |shell, cx| shell.present_media_in_chat(item, cx));
+                        }
+                    })),
             );
         if info.opens_in_browser && artifact.kind != ArtifactKind::Project {
             actions = actions.child(
                 design::primary_button("artifact-open-browser", "Open in browser", cx)
                     .icon(Icon::new(IconName::ExternalLink))
                     .on_click(cx.listener(move |_, _, _, cx| {
+                        if crate::remote_control_view::decline_phone_action(
+                            "Open webpages directly on your computer.",
+                            cx,
+                        ) {
+                            return;
+                        }
                         Self::send(
                             ArtifactCommand::Open {
                                 id: opened.id.clone(),
@@ -1561,44 +1777,48 @@ impl ArtifactsView {
                     SharingState::NotShared | SharingState::UpToDate => None,
                 };
                 let shared = artifact.clone();
-                let name = group.name.clone();
-                actions = actions.child(
-                    design::button("artifact-share-group", label, cx)
-                        .disabled(self.pending_share.is_some() || self.pending_withdraw.is_some())
-                        .icon(Icon::new(IconName::Users))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.share_with_group(&shared, version_of, None, &name, cx);
-                        })),
-                );
-                // A brand-new share may go to just one person instead.
-                if version_of.is_none() {
-                    for (index, other) in group.others.iter().take(4).enumerate() {
-                        let shared = artifact.clone();
-                        let name = group.name.clone();
-                        let other = other.clone();
-                        actions = actions.child(
-                            design::button(
-                                ("artifact-share-just", index),
-                                format!("Just {}", other.1),
-                                cx,
-                            )
-                            .ghost()
-                            .accessibility_label(format!("Share only with {}", other.1))
+                let sheet_item = crate::group_share_sheet::ShareItem::Artifact {
+                    title: artifact.title.clone(),
+                    kind: artifact.kind,
+                    language: artifact.language.clone(),
+                    content: artifact.content.clone(),
+                    local_id: artifact.id.clone(),
+                    new_version_of: version_of,
+                };
+                let name = group.name;
+                actions = actions
+                    .child(
+                        design::button("artifact-share-group", label, cx)
                             .disabled(
                                 self.pending_share.is_some() || self.pending_withdraw.is_some(),
                             )
-                            .on_click(cx.listener(
-                                move |view, _, _, cx| {
-                                    view.share_with_group(&shared, None, Some(&other), &name, cx);
-                                },
-                            )),
-                        );
-                    }
-                }
+                            .icon(Icon::new(IconName::Users))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.share_with_group(&shared, version_of, None, &name, cx);
+                            })),
+                    )
+                    .child(
+                        design::button("artifact-share-sheet", "Share…", cx)
+                            .ghost()
+                            .accessibility_label("Choose group, circle, or person to share with")
+                            .disabled(
+                                self.pending_share.is_some() || self.pending_withdraw.is_some(),
+                            )
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                if let Some(shell) = view.shell.upgrade() {
+                                    let item = sheet_item.clone();
+                                    shell.update(cx, |shell, cx| {
+                                        shell.open_share_sheet(item, window, cx);
+                                    });
+                                }
+                            })),
+                    );
             }
         }
         // A screen is changed by saying what to change, beside the screen itself.
-        if !self.editing && artifact.kind != ArtifactKind::Screen {
+        // A workflow is changed on its own page, where every change is checked.
+        if !self.editing && !matches!(artifact.kind, ArtifactKind::Screen | ArtifactKind::Workflow)
+        {
             actions = actions.child(
                 design::button("artifact-edit", "Edit", cx)
                     .icon(Icon::new(IconName::Pencil))
@@ -1607,28 +1827,46 @@ impl ArtifactsView {
                     })),
             );
         }
-        actions = actions.child(
-            design::button(
+        // A workflow is deleted for good, with everything kept of it, so its
+        // yes stands apart, as on its own page. Other things only leave this list.
+        let asks_apart = self.confirm_delete && artifact.kind == ArtifactKind::Workflow;
+        let deletes = cx.listener(move |view: &mut Self, _: &ClickEvent, _, cx| {
+            if view.confirm_delete {
+                Self::send(ArtifactCommand::Delete { id: id.clone() }, cx);
+                view.open = None;
+                view.confirm_delete = false;
+            } else {
+                view.confirm_delete = true;
+            }
+            cx.notify();
+        });
+        actions = if asks_apart {
+            actions.children(crate::workflow_panel::parts::keep_or_delete(
                 "artifact-delete",
-                if self.confirm_delete {
-                    "Click again to delete"
-                } else {
-                    "Delete"
-                },
-                cx,
-            )
-            .ghost()
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if view.confirm_delete {
-                    Self::send(ArtifactCommand::Delete { id: id.clone() }, cx);
-                    view.open = None;
+                "artifact-delete-yes",
+                None,
+                cx.listener(|view, _, _, cx| {
                     view.confirm_delete = false;
-                } else {
-                    view.confirm_delete = true;
-                }
-                cx.notify();
-            })),
-        );
+                    cx.notify();
+                }),
+                deletes,
+                cx,
+            ))
+        } else {
+            actions.child(
+                design::button(
+                    "artifact-delete",
+                    if self.confirm_delete {
+                        "Click again to delete"
+                    } else {
+                        "Delete"
+                    },
+                    cx,
+                )
+                .ghost()
+                .on_click(deletes),
+            )
+        };
         let organize = artifact.clone();
         let favorite = artifact.clone();
         let train_id = artifact.id.clone();
@@ -1818,32 +2056,18 @@ impl ArtifactsView {
                 Err(error) => div().child(error).into_any_element(),
             }
         } else {
-            let preview_role = if artifact.kind.previews_as_source() {
-                gpui_kit::Role::Code
-            } else {
-                gpui_kit::Role::Article
-            };
-            div()
-                .id("artifact-preview")
-                .test_support()
-                .role(preview_role)
-                .aria_label(bounded_reading(&artifact.content))
-                .w_full()
-                .min_w_0()
-                .p(t.space.medium)
-                .sovra_surface(Surface::Subtle, cx)
-                .sovra_text(TextRole::Reading, cx)
-                .child(open_piece_body(
-                    (
-                        "artifact-preview-text",
-                        artifact.updated_at.millis().unsigned_abs(),
-                    ),
-                    artifact.kind,
-                    &artifact.language,
-                    &artifact.content,
-                    cx,
-                ))
-                .into_any_element()
+            open_piece(
+                "artifact-preview",
+                (
+                    "artifact-preview-text",
+                    artifact.updated_at.millis().unsigned_abs(),
+                ),
+                artifact.kind,
+                &artifact.language,
+                &artifact.content,
+                &self.read_as(cx),
+                cx,
+            )
         };
         let explanation = if artifact.versions.is_empty() {
             info.explanation.to_owned()
@@ -1859,6 +2083,19 @@ impl ArtifactsView {
                 }
             )
         };
+        // It is tried, changed and turned on in its own place, not here.
+        let open_workflow = (artifact.kind == ArtifactKind::Workflow).then(|| {
+            let workflow = WorkflowId::from(artifact.id.as_str());
+            h_flex().w_full().min_w_0().child(
+                design::primary_button("artifact-open-workflow", "Open workflow", cx)
+                    .icon(Icon::new(kind_icon(ArtifactKind::Workflow)))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(shell) = view.shell.upgrade() {
+                            shell.update(cx, |shell, cx| shell.open_workflow(workflow.clone(), cx));
+                        }
+                    })),
+            )
+        });
         // Name and writing lead. Actions and folder controls stay, below the preview,
         // so a short window shows the piece before the button cluster.
         v_flex()
@@ -1957,6 +2194,9 @@ impl ArtifactsView {
                         info.label
                     ))),
             )
+            // Above the steps: a long workflow would push it out of sight.
+            .children(open_workflow)
+            .when(!self.editing, |detail| detail.child(self.project_links(artifact,cx)))
             .child(body)
             .when(!self.editing, |detail| {
                 detail.child(
@@ -1970,6 +2210,18 @@ impl ArtifactsView {
                 )
             })
             .when(!self.editing, |detail| detail.child(actions))
+            .children(
+                asks_apart.then(|| {
+                    use crate::workflow_panel::words;
+                    crate::workflow_panel::parts::said(
+                        "artifact-delete-history",
+                        format!("{} {}", words::what_goes(&artifact.title), words::WHAT_STAYS),
+                        gpui_kit::Role::Note,
+                        crate::workflow_panel::parts::Tone::Plain,
+                        cx,
+                    )
+                }),
+            )
             .children(
                 self.build_status(&artifact.id, cx)
                     .map(|message| {
@@ -2032,7 +2284,7 @@ impl ArtifactsView {
     /// Someone's shared artifact: read it, keep a copy, or stop sharing it.
     fn shared_detail(
         &self,
-        artifact: &std::rc::Rc<SharedArtifact>,
+        artifact: &Rc<SharedArtifact>,
         may_withdraw: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2125,31 +2377,18 @@ impl ArtifactsView {
                 })),
             );
         }
-        let preview_role = if artifact.kind.previews_as_source() {
-            gpui_kit::Role::Code
-        } else {
-            gpui_kit::Role::Article
-        };
-        let preview = div()
-            .id("shared-artifact-preview")
-            .test_support()
-            .role(preview_role)
-            .aria_label(bounded_reading(&artifact.content))
-            .w_full()
-            .min_w_0()
-            .p(t.space.medium)
-            .sovra_surface(Surface::Subtle, cx)
-            .sovra_text(TextRole::Reading, cx)
-            .child(open_piece_body(
-                (
-                    "shared-artifact-preview-text",
-                    artifact.shared_at.millis().unsigned_abs(),
-                ),
-                artifact.kind,
-                &artifact.language,
-                &artifact.content,
-                cx,
-            ));
+        let preview = open_piece(
+            "shared-artifact-preview",
+            (
+                "shared-artifact-preview-text",
+                artifact.shared_at.millis().unsigned_abs(),
+            ),
+            artifact.kind,
+            &artifact.language,
+            &artifact.content,
+            &self.read_as(cx),
+            cx,
+        );
         v_flex()
             .id("shared-artifact-detail")
             .test_support()
@@ -2209,119 +2448,6 @@ impl ArtifactsView {
     }
 }
 
-/// "Shared in <group>": the latest version of each artifact people shared.
-fn shared_section(
-    glance: &GroupGlance,
-    now: Timestamp,
-    cx: &mut Context<ArtifactsView>,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    v_flex()
-        .id("shared-artifacts")
-        .test_support()
-        .w_full()
-        .gap(t.space.small)
-        .child(
-            div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(format!("Shared in {}", glance.name)),
-        )
-        .child(
-            div()
-                .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child("Things people in your group shared. Open one to read it or keep a copy."),
-        )
-        .child(
-            h_flex()
-                .id("shared-artifact-grid")
-                .w_full()
-                .flex_wrap()
-                .gap(t.space.medium)
-                .children(
-                    glance
-                        .cards
-                        .iter()
-                        .enumerate()
-                        .map(|(index, card)| shared_card(card, index, now, cx)),
-                ),
-        )
-}
-
-fn shared_card(
-    card: &SharedCard,
-    index: usize,
-    now: Timestamp,
-    cx: &mut Context<ArtifactsView>,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let id = card.id;
-    let mut caption = format!(
-        "{} · shared by {} · {}",
-        card.kind.label(),
-        card.shared_by,
-        format_relative_time(card.shared_at, now)
-    );
-    if card.two_versions {
-        caption.push_str(" · two versions");
-    }
-    if let Some(label) = &card.space_label {
-        caption.push_str(" · ");
-        caption.push_str(&label.to_lowercase());
-    }
-    v_flex()
-        .id(("shared-artifact-card", index))
-        .test_support()
-        .prefer_width(t.layout.card_min_width)
-        .max_w(t.layout.card_max_width)
-        .gap(t.space.small)
-        .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
-        .child(
-            h_flex()
-                .gap(t.space.small)
-                .items_center()
-                .min_w_0()
-                .child(Icon::new(kind_icon(card.kind)).text_color(cx.theme().primary))
-                .child(
-                    div()
-                        .id(("shared-artifact-title", index))
-                        .test_support()
-                        .role(gpui_kit::Role::Note)
-                        .aria_label(card.title.clone())
-                        .min_w_0()
-                        .flex_1()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .text_ellipsis()
-                        .child(card.title.clone()),
-                ),
-        )
-        .child(
-            div()
-                .id(("shared-artifact-meta", index))
-                .test_support()
-                .role(gpui_kit::Role::Note)
-                .aria_label(caption.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(caption),
-        )
-        .child(render_card_blurb(
-            ("shared-artifact-blurb", index),
-            &card.blurb,
-            cx,
-        ))
-        .child(
-            h_flex().child(
-                design::button(("shared-artifact-open", index), "Open", cx)
-                    .small()
-                    .accessibility_label(format!("Open {}", card.title))
-                    .on_click(cx.listener(move |view, _, _, cx| view.show_shared(id, cx))),
-            ),
-        )
-}
-
 /// Title plus a short description. Caption size keeps the sentence to a couple
 /// of lines so the cards below it can share the first view.
 fn library_header(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
@@ -2347,7 +2473,7 @@ fn library_header(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
                 .text_color(t.text_secondary)
                 .child(
                     design::paragraph(
-                        "Everything you and your AI made and kept — letters, lists, tables, code, diagrams and more. Open one to read it, copy it or save it to your computer.",
+                        "Find saved work, project documents, notes, meetings and recordings.",
                     )
                     .id("page-description"),
                 ),
@@ -2382,15 +2508,15 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
                 .sovra_text(TextRole::Body, cx)
                 .text_color(t.text_secondary)
                 .child(design::paragraph(
-                    "When Sovra or your team writes something worth keeping, press Save under the answer. You can also ask: “save this as a document”.",
+                    "Press Save under a reply, or add a file, note or recording in Projects. It will appear here.",
                 )),
         )
         .child(
             h_flex().flex_wrap().child(
                 design::primary_button("artifacts-open-chat", "Open chat", cx)
-                    .on_click(cx.listener(|view, _, _, cx| {
+                    .on_click(cx.listener(|view, _, window, cx| {
                         if let Some(shell) = view.shell.upgrade() {
-                            shell.update(cx, |shell, cx| shell.select_tab(sovra_core::NavTab::Chat, cx));
+                            shell.update(cx, |shell, cx| shell.open_regular_chat(window, cx));
                         }
                     })),
             ),
@@ -2399,13 +2525,16 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
 
 fn artifact_card(
     artifact: &Artifact,
+    projects: &[&sovra_core::projects::Project],
     index: usize,
     now: Timestamp,
-    cx: &mut Context<ArtifactsView>,
+    read_as: &ReadAs,
+    cx: &Context<ArtifactsView>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = artifact.id.clone();
     let details = artifact.id.clone();
+    let present_item = crate::widgets::media_card::item_from_artifact(artifact);
     let is_screen = artifact.kind == ArtifactKind::Screen;
     let unkept =
         is_screen && artifact.source.message_id == sovra_core::screens::UNKEPT_SCREEN_MESSAGE;
@@ -2471,11 +2600,16 @@ fn artifact_card(
                 .text_color(t.text_secondary)
                 .child(meta),
         )
+        .children(projects::project_caption(projects, index, cx))
         .child(render_card_blurb(
             ("artifact-blurb", index),
-            &card_blurb(artifact.kind, &artifact.language, &artifact.content, || {
-                artifact.preview()
-            }),
+            &card_blurb(
+                artifact.kind,
+                &artifact.language,
+                &artifact.content,
+                read_as,
+                || artifact.preview(),
+            ),
             cx,
         ))
         .children(unkept.then(|| {
@@ -2515,6 +2649,19 @@ fn artifact_card(
                             }
                         })),
                 )
+                .child(
+                    design::button(("artifact-show-in-chat-card", index), "Show in chat", cx)
+                        .ghost()
+                        .small()
+                        .accessibility_label(format!("Show {} in chat", artifact.title))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if let Some(shell) = view.shell.upgrade() {
+                                shell.update(cx, |shell, cx| {
+                                    shell.present_media_in_chat(present_item.clone(), cx);
+                                });
+                            }
+                        })),
+                )
                 .children(is_screen.then(|| {
                     design::button(("artifact-details", index), "Details", cx)
                         .ghost()
@@ -2523,4 +2670,21 @@ fn artifact_card(
                         .on_click(cx.listener(move |view, _, _, cx| view.show(&details, cx)))
                 })),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A workflow is told from every other kind of saved work at a glance, a
+    /// diagram included, which is the kind it looks most like.
+    #[test]
+    fn a_workflow_has_an_icon_no_other_kind_of_saved_work_uses() {
+        let workflow = kind_icon(ArtifactKind::Workflow).path();
+        for info in KINDS {
+            if info.kind != ArtifactKind::Workflow {
+                assert_ne!(kind_icon(info.kind).path(), workflow, "{}", info.label);
+            }
+        }
+    }
 }

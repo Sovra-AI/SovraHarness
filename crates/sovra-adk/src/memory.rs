@@ -4,10 +4,10 @@ use adk_core::{Content, FinishReason, GenerateContentConfig, LlmRequest, Part};
 use futures::StreamExt as _;
 use sovra_core::{
     Episode, EpisodeKind, Fact, MAX_MEMORY_INPUT_BYTES, MAX_MEMORY_OUTPUT_BYTES, MemoryCandidate,
-    parse_memory_candidates,
+    parse_memory_candidates, parse_proposed_memories,
 };
 
-use crate::{AdkHarness, Error};
+use crate::{AdkHarness, Error, admission::ModelSize};
 
 #[derive(Clone, Copy)]
 pub(crate) enum OutputMode {
@@ -276,7 +276,18 @@ impl AdkHarness {
         }
         let ids = known.iter().map(|fact| fact.id.clone()).collect::<Vec<_>>();
         // Core validation errors contain rule descriptions, never the response or evidence.
-        parse_memory_candidates(source, &output, &ids).map_err(|error| {
+        let parsed = if candidates.is_some() {
+            parse_memory_candidates(source, &output, &ids)
+        } else {
+            parse_proposed_memories(
+                source,
+                context,
+                &output,
+                &ids,
+                self.model_size == ModelSize::Small,
+            )
+        };
+        parsed.map_err(|error| {
             Error::Memory(format!(
                 "The AI returned unsupported remembering data: {error}."
             ))
@@ -369,6 +380,27 @@ mod tests {
                 request.config.as_ref().unwrap().max_output_tokens,
                 Some(8192)
             );
+        });
+    }
+
+    #[test]
+    fn a_small_model_cannot_make_a_fact_out_of_a_question() {
+        futures::executor::block_on(async {
+            let mut asked = source();
+            asked.content = "Can I eat peanuts?".into();
+            let answer = r#"{"memories":[{"content":"user can eat peanuts","evidence":"Can I eat peanuts?","entities":["user"],"valid_at":null,"replaces":null,"same_as":null}]}"#;
+            for (size, saved) in [(ModelSize::Small, 0), (ModelSize::Large, 1)] {
+                let model = Arc::new(Model {
+                    response: response(answer),
+                    requests: Mutex::new(Vec::new()),
+                });
+                let mut harness =
+                    AdkHarness::with_llm_and_tools(&AgentConfig::default(), model, Vec::new())
+                        .unwrap();
+                harness.model_size = size;
+                let found = harness.extract_memories(&asked, &[]).await.unwrap();
+                assert_eq!(found.len(), saved);
+            }
         });
     }
 

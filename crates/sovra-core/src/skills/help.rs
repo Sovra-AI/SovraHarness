@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{ConnectorId, Skill, SkillCatalog, SkillKind, required_connector};
+use super::{ConnectorId, Skill, SkillCatalog, SkillKind, WORKFLOW_EXAMPLE, required_connector};
 use crate::group::GroupPage;
 
 /// One distinct sub-page or destination offered by a multi-destination skill's in-chat help.
@@ -317,6 +317,11 @@ impl Skill {
                 "Stops untouched if overlapping edits or unsaved project files are found.",
                 "Lists exact conflicting files on the helper's card with clear next steps.",
             ],
+            "see-it-running" => &[
+                "Shows your running app or website beside the conversation in Code.",
+                "Says which command it will start before you press Start.",
+                "Keeps the page on this computer. Links elsewhere open only when you say so.",
+            ],
             "code-terminal" | "code-init" | "code-review" | "code-agent" | "code-fork"
             | "carry-on" | "code-save" => &[
                 "Works directly inside your open Code project workspace.",
@@ -327,6 +332,12 @@ impl Skill {
                 "Creates one-time reminders or repeating daily and weekly tasks in plain words.",
                 "Runs scheduled lookups or prepares timed messages on this computer.",
                 "Lets you pause, resume, run now or delete any task from Schedules.",
+            ],
+            "workflows" => &[
+                "Builds what you describe and tells you what it does. If an app has to be connected first, you see a short plan.",
+                "Used by itself, it opens the Workflows page, where yours are kept and can be built by hand.",
+                "Press Run to start one. One that has a start time begins by itself once you turn it on. Sovra asks you once about anything new it may do.",
+                "Each one you have used also stands on Skills, and runs when you send its name in chat, like /morning-summary.",
             ],
             "note" => &[
                 "Save a note in the current project or choose one with @.",
@@ -441,6 +452,9 @@ impl Skill {
     pub fn placeholder(&self) -> Option<String> {
         if matches!(self.kind, SkillKind::Workspace { .. }) {
             return None;
+        }
+        if self.name == "workflows" {
+            return Some(format!("e.g. {WORKFLOW_EXAMPLE}"));
         }
         if matches!(self.kind, SkillKind::Action(_)) {
             let example = match self.name.as_str() {

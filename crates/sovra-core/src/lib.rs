@@ -12,6 +12,7 @@ pub mod auth;
 pub mod bug_reports;
 mod capabilities;
 pub mod chat_history;
+pub mod chat_media;
 pub mod chrome_helper;
 mod citations;
 pub mod code;
@@ -35,7 +36,9 @@ pub mod group;
 mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
+pub mod map;
 pub mod mcp;
+pub mod media_playback;
 mod memory;
 pub mod microsoft;
 pub mod mining;
@@ -62,6 +65,7 @@ mod schedules;
 pub mod screens;
 pub mod secrets;
 pub mod server;
+pub mod shown_words;
 pub mod skills;
 pub mod specialists;
 mod status;
@@ -74,9 +78,16 @@ mod time_zone;
 mod tool_calls;
 pub mod training;
 pub mod updates;
+pub mod vault;
 pub mod voice;
 mod web_search;
 pub mod work;
+pub mod workflow_builder;
+pub mod workflow_chat;
+pub mod workflow_desk;
+pub mod workflow_files;
+pub mod workflow_runs;
+pub mod workflows;
 mod workspace;
 
 pub use agent::{AgentConfig, DEFAULT_GEMINI_MODEL, DEFAULT_SYSTEM_INSTRUCTION};
@@ -84,8 +95,8 @@ pub use agui::{
     AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChartKind, ChartValue, ChatMessage,
     ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageRole, PictureKind,
     PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent, default_llm_setup_widget,
-    default_personal_ai_build_widget, layout_places, llm_setup_widget_for_stage, microdegrees,
-    picture_kind, thousandths,
+    default_personal_ai_build_widget, latitude_micro, layout_places, llm_setup_widget_for_stage,
+    longitude_micro, microdegrees, picture_kind, thousandths,
 };
 pub use auth::{AuthCommand, AuthEvent, AuthPhase, AuthSession, AuthState};
 pub use capabilities::{
@@ -118,12 +129,12 @@ pub use connections::{
     is_whatsapp_session, telegram_action, telegram_session_id, whatsapp_session_id,
 };
 pub use context_budget::{
-    ContextAllowance, ContextBudget, ContextLimitError, ContextTrim, media_input_units,
-    text_input_units,
+    ContextAllowance, ContextBudget, ContextLimitError, ContextTrim, MeasuredInput,
+    media_input_units, text_input_units,
 };
 pub use conversation_context::{
     ContextMessage, ConversationContext, ConversationInput, MAX_CONTEXT_MESSAGES,
-    MAX_CONTEXT_TEXT_BYTES,
+    MAX_CONTEXT_TEXT_BYTES, SaidBy,
 };
 pub use knowledge::{
     BeliefPicture, BeliefStanding, MemoryExplanation, SearchPicture, StoryBeat, StoryStep,
@@ -160,9 +171,9 @@ pub use memory::{
     confirm_memory_duplicate, consolidation_context, default_search_helper, fuse_memory_sources,
     fuse_rrf, hide_memory_citation_tokens, is_about_person, is_self_label, layout_memory_graph,
     memory_chunk_end, memory_citation_refs, memory_citations, memory_graph, memory_graph_links,
-    memory_neighborhood, memory_source_citations, parse_memory_candidates, rank_profile,
-    statement_key, stored_version_link, validate_memory_batch, validate_memory_searches,
-    validate_memory_vectors,
+    memory_neighborhood, memory_source_citations, parse_memory_candidates, parse_proposed_memories,
+    rank_profile, statement_key, stored_version_link, validate_memory_batch,
+    validate_memory_searches, validate_memory_vectors, without_repeats,
 };
 pub use people::{
     EMPTY_PEOPLE_NOTE, Handle, Lookup, NameMatch, PEOPLE_PAGE, PEOPLE_PULL_FAILED_NOTE, PeopleBook,
@@ -204,8 +215,12 @@ pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_
 pub use status::RuntimeStatus;
 pub use time_zone::{LocalTime, LocalZone};
 pub use tool_calls::{
-    TextToolCall, may_be_text_tool_call, parse_text_tool_call, split_text_tool_call,
-    text_tool_call_start,
+    TextToolCall, before_an_empty_call, empty_call_start, may_be_text_tool_call,
+    parse_text_tool_call, split_loose_tool_call, split_text_tool_call, text_tool_call_start,
+};
+pub use vault::{
+    AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCipher, VaultCommand, VaultError,
+    VaultEvent, VaultStatus,
 };
 pub use web_search::{
     EngineOutcome, MAX_FUSED_HITS, QueryOutcome, RankedSearch, SearchHit, WEB_SEARCH_AGENT_ID,
@@ -213,4 +228,6 @@ pub use web_search::{
     is_explicit_web_search, parse_and_rank_searxng, parse_mwmbl, parse_wikipedia,
     rank_search_outcomes, strip_html, wikipedia_article_url,
 };
-pub use workspace::{NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title};
+pub use workspace::{
+    MessageWaits, NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title,
+};

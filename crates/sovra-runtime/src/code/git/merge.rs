@@ -3,6 +3,7 @@
 
 use super::{Output, QUICK, SLOW, git_with};
 use sovra_core::code::{
+    git_map::pull_upstream,
     integration::{Action, Branch, Phase, Report, Request},
     visible::visible_start,
 };
@@ -112,18 +113,7 @@ async fn checkout(dir: &Path) -> Result<Checkout, String> {
     if *name != target_ref {
         return Err(STALE.into());
     }
-    let tracking = upstream
-        .strip_prefix("refs/remotes/")
-        .filter(|tracking| {
-            !remote.is_empty()
-                && !remote.starts_with('-')
-                && *remote != "."
-                && tracking.len() <= 1024
-                && remote_ref
-                    .strip_prefix("refs/heads/")
-                    .is_some_and(|branch| *tracking == format!("{remote}/{branch}"))
-        })
-        .unwrap_or_default();
+    let tracking = pull_upstream(upstream, remote, remote_ref).unwrap_or_default();
     Ok(Checkout {
         target: target.into(),
         head: id(hash)?.into(),
@@ -509,13 +499,22 @@ pub(in crate::code) async fn run(
         progress(report);
         ensure_clean(project).await?;
     }
-    tokio::time::timeout(QUICK, check_additions(project, &added))
-        .await
-        .map_err(|_| "Checking new files took too long. Review this branch in Git.")??;
+    // Only fetch local titles for a preview. Use the same immutable revisions
+    // as the file comparison and recheck the refs before accepting a review.
+    let range =
+        (request.action == Action::Preview).then(|| format!("{}..{}", report.head, report.tip));
+    let (checked, log) = tokio::join!(
+        tokio::time::timeout(QUICK, check_additions(project, &added)),
+        super::recent_history(project, range.as_deref(), 5),
+    );
+    checked.map_err(|_| "Checking new files took too long. Review this branch in Git.")??;
     if ref_tip(project, &reference).await? != report.tip || current != checkout(project).await? {
         return Err(STALE.into());
     }
     if request.action == Action::Preview {
+        report.commit_preview = log
+            .and_then(|log| sovra_core::code::git_map::history(&log, &report.tip))
+            .unwrap_or_default();
         report.finish(
             Phase::Ready,
             result_message("Review the commits and files before merging.", total),
@@ -599,6 +598,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn merge_review_only_lists_recent_incoming_commits() {
+        let repo = repository();
+        let dir = repo.path();
+        git(dir, &["switch", "-qc", "weekly"]);
+        for n in 1..=7 {
+            save(dir, "plan", &format!("Week {n}"));
+        }
+        git(dir, &["switch", "-q", "main"]);
+        save(dir, "notes", "Keep destination notes");
+        let plan = checked(dir, &request(dir, Some("weekly"))).await.unwrap();
+        assert_eq!(plan.commits, 7);
+        assert_eq!(
+            plan.commit_preview
+                .iter()
+                .map(|c| c.subject.as_str())
+                .collect::<Vec<_>>(),
+            ["Week 7", "Week 6", "Week 5", "Week 4", "Week 3"]
+        );
+    }
+
+    #[tokio::test]
     async fn reviewed_merge_keeps_branch_and_omits_instructions_and_hooks() {
         let repo = repository();
         let dir = repo.path();
@@ -618,6 +638,15 @@ mod tests {
         assert_eq!(plan.head, list.head);
         assert_eq!(plan.tip, branch.tip);
         assert_eq!(plan.commits, 1);
+        assert_eq!(plan.commit_preview.len(), 1);
+        assert_eq!(plan.commit_preview[0].id, plan.tip);
+        assert_eq!(plan.commit_preview[0].subject, "from topic");
+        assert!(
+            serde_json::to_value(&plan)
+                .unwrap()
+                .get("commit_preview")
+                .is_none()
+        );
         assert_eq!(plan.files, ["new page"]);
         assert!(!dir.join("new page").exists());
         #[cfg(unix)]
@@ -758,6 +787,7 @@ mod tests {
         assert_eq!(list.upstream, "origin/main");
         assert_eq!(git(dir, &["branch", "-r"]), "");
         let pull = list.confirmed("pull".into(), String::new());
+        assert!(pull.reviewed(Some(&list)));
         git(
             dir,
             &["config", "branch.main.merge", "refs/heads/elsewhere"],

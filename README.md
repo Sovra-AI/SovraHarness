@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.65.0</strong> <!-- sovra-source-version --><br>
+      <strong>0.75.5</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -69,9 +69,9 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 [Chat reconnects automatically](docs/models.md#if-your-internet-drops-during-a-reply).
 
-Name computers in **Settings**. On your phone, [tap the name to switch](docs/remote-control.md).
+Name computers in **Settings**. [Switch computers](docs/remote-control.md) or [send messages from your phone](docs/remote-control.md#sending-a-message-from-your-phone).
 
-[Sessions and replies](docs/coding-agents.md#the-sessions-page) · [Merge branches](docs/coding-agents.md) · [Set up SQLite or MySQL](docs/local-storage.md)
+[Sessions by provider](docs/coding-agents.md#the-sessions-page) · [Git](docs/coding-agents.md#how-projects-and-git-fit-together) · [Terminal](docs/code-tab.md#project-terminal) · [Live preview](docs/code-tab.md#see-your-project-running) · [SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">
@@ -147,7 +147,7 @@ Train a small model or teach a downloaded chat model with your text.
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chat, notes and recordings.</td>
+    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chat, boards, documents and recordings.</td>
     <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
     <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
   </tr>
@@ -256,8 +256,9 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   for each task, with `AGENTS.md` as the shared rules across coding environments.
 - [Test the running app through MCP](docs/development-mcp.md)
 - [Releasing](docs/releasing.md): every source change landing on `main` with
-  changelog notes gets its own patch, minor, or major. Use `/sovra-release` in Codex, Claude Code,
-  or Grok Build to prepare the source version. `cargo xtask release` updates the
+  changelog notes gets its own patch, minor, or major. Use `/sovra-release` in your
+  coding client. After the preview, `scripts/pr-ci prepare-version LEVEL` generates
+  the version and runs the release and docs checks in one slot. `cargo xtask release` updates the
   source version in this README, the package manifests and changelog. Push tested
   source changes to `main`; users build Sovra from source. All tests run locally
   through the harness built-in MCP server. Binary publishing is paused.

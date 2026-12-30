@@ -136,6 +136,7 @@ impl Computer {
                     helper_model: None,
                     more: Some(Arc::new(sovra_mesh::FileGroupStores::new(store_dir))),
                     network: None,
+                    blobs_dir: None,
                 }),
                 ..RuntimeServices::default()
             },
@@ -223,6 +224,35 @@ impl Computer {
     }
 }
 
+/// Closing used to take five seconds every time: the group network was dropped
+/// without being closed, so its own tasks were still there when the wait for
+/// them ran out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_with_groups_and_a_memory_closes_at_once() {
+    let computer = Computer::start_remembering("closing", 61, &["The office key is blue."]);
+    computer.send(GroupCommand::Load);
+    computer
+        .wait("its groups", |event| {
+            matches!(event, GroupEvent::Loaded { .. }).then_some(())
+        })
+        .await;
+    let asked = std::time::Instant::now();
+    computer
+        .client
+        .send(Command::Shutdown)
+        .expect("runtime accepts commands");
+    tokio::time::timeout(WAIT, async {
+        while !matches!(computer.events.recv().await, Ok(Event::Stopped) | Err(_)) {}
+    })
+    .await
+    .expect("the runtime stops");
+    // What went wrong once was a network nobody closed: the runtime then waited for it
+    // until it gave up, which is always five seconds. Closing takes about one, and up to
+    // three on a computer that is busy with other tests.
+    let took = asked.elapsed();
+    assert!(took < Duration::from_secs(4), "closing took {took:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_computers_form_a_group_and_share_over_the_real_network() {
     let mum = Computer::start_remembering("mum", 31, &["User's dentist is Dr Patel"]);
@@ -287,6 +317,8 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
         new_version_of: None,
         local_id: "art-list".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let received = dad
         .artifacts("Mum's list on Dad's desktop", |artifacts| {
@@ -307,6 +339,8 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
         new_version_of: Some(list.id),
         local_id: "art-dads-copy".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let back = mum
         .artifacts("Dad's new version on Mum's laptop", |artifacts| {
@@ -388,7 +422,10 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
         })
         .await;
     assert!(history.checked);
-    assert_eq!(history.recent[0].words, "Gave a memory to Dad's helpers");
+    assert_eq!(
+        history.recent[0].words,
+        "A memory was read by a group member"
+    );
     // Dad's computer copies Mum's history, hears her signed checkpoint over real
     // iroh-gossip, checks it against his copy and signs for it.
     let mut vouched = None;
@@ -528,6 +565,8 @@ async fn two_computers_far_apart_form_a_group_and_share_through_a_relay() {
         new_version_of: None,
         local_id: "art-letter".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let received = dad
         .artifacts("Mum's letter on Dad's desktop", |artifacts| {
@@ -719,6 +758,8 @@ async fn far_network_inviter() {
         new_version_of: None,
         local_id: "art-letter".into(),
         with: None,
+        space: None,
+        request_id: None,
     });
     let routes = mum.routes_seen(Duration::from_secs(45)).await;
     let arrived = far_file("joiner").await;

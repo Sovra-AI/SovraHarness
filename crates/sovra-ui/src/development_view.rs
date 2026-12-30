@@ -224,8 +224,32 @@ impl Output {
     }
 }
 
+/// Set while a phone or a testing tool reads the window. Rows far out of sight say
+/// what they are only in the frames drawn for that ([`page_is_read`]).
+struct PageIsRead(bool);
+
+impl gpui_kit::Global for PageIsRead {}
+
+/// Whether this frame is drawn for a phone or a testing tool to read.
+pub(crate) fn page_is_read(cx: &App) -> bool {
+    cx.try_global::<PageIsRead>().is_some_and(|read| read.0)
+}
+
 /// Called with no borrowed view: rendering or dispatch may re-enter any entity.
 pub(crate) fn execute(
+    request: UiRequest,
+    generation: &str,
+    viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Output, String> {
+    cx.set_global(PageIsRead(true));
+    let output = perform(request, generation, viewport, window, cx);
+    cx.set_global(PageIsRead(false));
+    output
+}
+
+fn perform(
     request: UiRequest,
     generation: &str,
     viewport: gpui_kit::Bounds<gpui_kit::Pixels>,
@@ -298,6 +322,11 @@ pub(crate) fn execute(
         }
         UiRequest::AttachPhoto { .. } => {
             return Err("Photos require a paired phone and an open chat.".into());
+        }
+        UiRequest::OpenProjectChat { .. }
+        | UiRequest::SendChat { .. }
+        | UiRequest::SendCode { .. } => {
+            return Err("Direct chat and code actions require a paired phone.".into());
         }
         UiRequest::Click { target: id } => {
             let element = target(window, &id, generation)?;
@@ -434,9 +463,12 @@ pub(crate) fn execute_with_workspace(
             }
             UiRequest::Type { .. } | UiRequest::Key { .. } => view.read(cx).development_focused(),
             UiRequest::Inspect {} => true,
-            UiRequest::AttachPhoto { .. } | UiRequest::Screenshot {} | UiRequest::Drag { .. } => {
-                false
-            }
+            UiRequest::AttachPhoto { .. }
+            | UiRequest::OpenProjectChat { .. }
+            | UiRequest::SendChat { .. }
+            | UiRequest::SendCode { .. }
+            | UiRequest::Screenshot {}
+            | UiRequest::Drag { .. } => false,
         };
         if browser_target {
             if !view.read(cx).development_ready() {

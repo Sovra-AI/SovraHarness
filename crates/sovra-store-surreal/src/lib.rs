@@ -9,9 +9,15 @@
 //!
 //! Fact writes and their provenance/replacement edges commit together. A failed
 //! correction must never leave a new belief beside an unchanged or missing source.
+//!
+//! The same store implements [`sovra_core::workflows::WorkflowStore`]: workflow
+//! runs are kept in tables of their own beside memory (see `workflows.rs`). One
+//! folder has one owner at a time, so both ports are served by one opened
+//! [`SurrealStore`] and its clones, never by opening the folder twice.
 
 mod artifact_search;
 mod decisions;
+mod encrypted;
 mod facts;
 mod ingestion;
 mod lifecycle;
@@ -22,6 +28,9 @@ mod reply_dependencies;
 mod schema;
 mod semantic;
 mod sources;
+mod workflows;
+
+pub use workflows::{MAX_ENTRY_BYTES, MAX_INDEX_BYTES, MAX_NAME_BYTES};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -44,12 +53,18 @@ use surrealdb::types::{RecordId, SurrealValue};
 
 /// Where the store lives. Local today; `Remote` keeps the door open without
 /// changing any caller.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum StoreLocation {
     /// Ephemeral, for tests and previews.
     InMemory,
     /// Embedded `SurrealKV` in this directory — the desktop default.
     OnDisk(PathBuf),
+    /// In-memory `SurrealDB` backed by an `SVE1`-encrypted snapshot on disk.
+    /// Zero plaintext database bytes ever touch disk.
+    EncryptedOnDisk {
+        dir: PathBuf,
+        vault: sovra_core::SharedVaultCipher,
+    },
     /// A `SurrealDB` server endpoint (`ws://host:port`). Authentication is not wired
     /// yet; embedded engines need none and remote support lands with it.
     Remote { url: String },
@@ -90,14 +105,46 @@ impl StoreConfig {
         Self::new(StoreLocation::OnDisk(dir.into()))
     }
 
+    pub fn encrypted_on_disk(
+        dir: impl Into<PathBuf>,
+        vault: sovra_core::SharedVaultCipher,
+    ) -> Self {
+        Self::new(StoreLocation::EncryptedOnDisk {
+            dir: dir.into(),
+            vault,
+        })
+    }
+
     fn address(&self) -> String {
         match &self.location {
-            StoreLocation::InMemory => "mem://".to_owned(),
-            StoreLocation::OnDisk(dir) => format!("surrealkv://{}", dir.display()),
+            StoreLocation::InMemory | StoreLocation::EncryptedOnDisk { .. } => "mem://".to_owned(),
+            StoreLocation::OnDisk(dir) => {
+                let folder = format!("surrealkv://{}", dir.display());
+                // The engine reads everything after the first `?` as settings,
+                // so a second setting is joined with `&`.
+                let joiner = if folder.contains('?') { '&' } else { '?' };
+                format!("{folder}{joiner}{EVERY_COMMIT_SYNCED}")
+            }
             StoreLocation::Remote { url } => url.clone(),
         }
     }
 }
+
+/// The setting that makes a commit wait until it has been synced to the disk.
+///
+/// It is what the pinned engine does when nothing is said, and it is said
+/// anyway: a workflow journal, and every other record here, relies on "the call
+/// returned" meaning "it is on the disk", and a later engine that changed its
+/// default would otherwise weaken that without a line of Sovra changing.
+///
+/// The spelling is the engine's. `surrealdb-kvs-any` cuts the address at the
+/// first `?` and puts `datastore_` before every name; `surrealdb-kvs-surrealkv`
+/// reads `datastore_sync` in `SurrealKvConfig::parse` (`cnf.rs`), and
+/// `SyncMode::from_str` in `surrealdb-kvs` (`config.rs`) takes `every`, `never`
+/// or an interval. A word it does not know is dropped without an error and the
+/// default is used, so the spelling is checked by a test that listens to what
+/// the engine says it opened with.
+const EVERY_COMMIT_SYNCED: &str = "sync=every";
 
 /// The [`MemoryStore`] implementation backed by `SurrealDB`.
 #[derive(Debug, Clone)]
@@ -107,31 +154,73 @@ pub struct SurrealStore {
     /// Last fact `created_at` handed out. Recency is ordered by this millisecond stamp,
     /// so two saves in the same millisecond must not tie; shared by clones of one store.
     last_fact_ms: Arc<AtomicI64>,
+    encrypted: Option<Arc<encrypted::EncryptedPersistence>>,
 }
 
 impl SurrealStore {
     /// Connects, selects the namespace/database and applies the idempotent schema.
     pub async fn open(config: StoreConfig) -> Result<Self, MemoryError> {
-        let db = surrealdb::engine::any::connect(config.address())
+        let encrypted = match &config.location {
+            StoreLocation::EncryptedOnDisk { dir, vault } => {
+                if !vault.is_unlocked() {
+                    return Err(MemoryError::Unavailable("Sovra is locked".into()));
+                }
+                Some(Arc::new(encrypted::EncryptedPersistence::new(
+                    dir.clone(),
+                    vault.clone(),
+                )))
+            }
+            StoreLocation::InMemory | StoreLocation::OnDisk(_) | StoreLocation::Remote { .. } => {
+                None
+            }
+        };
+        // The database marks itself alive with a write that waits for the disk, every
+        // three seconds by default, for as long as Sovra is open. It counts as gone
+        // after thirty, so this still leaves room for two that come late.
+        let settings = surrealdb::opt::Config::new().node_membership_refresh_interval(HEARTBEAT);
+        let db = surrealdb::engine::any::connect((config.address(), settings))
             .await
             .map_err(|e| unavailable(&e))?;
         db.use_ns(&config.namespace)
             .use_db(&config.database)
             .await
             .map_err(|e| unavailable(&e))?;
+        if let Some(enc) = &encrypted
+            && let Some(ciphertext) = encrypted::read_encrypted_snapshot(&enc.dir)?
+        {
+            let plaintext = zeroize::Zeroizing::new(
+                enc.vault
+                    .decrypt_strict(encrypted::VAULT_DOMAIN, encrypted::VAULT_AAD, &ciphertext)
+                    .map_err(encrypted::vault_error)?,
+            );
+            encrypted::import_surrealql(&db, plaintext).await?;
+        }
         let store = Self {
             db,
             config,
             last_fact_ms: Arc::new(AtomicI64::new(0)),
+            encrypted,
         };
+        store.apply_schema_with_retries().await?;
+        Ok(store)
+    }
+
+    pub(crate) async fn apply_schema_with_retries(&self) -> Result<(), MemoryError> {
         // Two Sovra processes opening the same store at once (the app and a helper
         // command such as a board bridge) race on the schema write; the loser's commit
         // fails with a transaction conflict that passes on the next try. Without this
         // the app started "without memory" and the Code helper lost its knowledge tool.
         let mut attempt = 0;
         loop {
-            match store.apply_schema().await {
-                Ok(()) => break,
+            // The workflow tables come after the ones every store carries, so
+            // `meta` is there to hold their fingerprint. A folder written before
+            // workflows existed gains them here and loses nothing.
+            let applied = match self.apply_schema().await {
+                Ok(()) => self.apply_workflow_schema().await,
+                failed => failed,
+            };
+            match applied {
+                Ok(()) => return Ok(()),
                 Err(error) if attempt < SCHEMA_RETRIES && is_write_conflict(&error) => {
                     // The other writer's commit is already through by the time the
                     // conflict is reported, so the next try runs at once.
@@ -141,7 +230,6 @@ impl SurrealStore {
                 Err(error) => return Err(error),
             }
         }
-        Ok(store)
     }
 
     /// Wall-clock milliseconds, bumped past the previous stamp so newer facts always sort first.
@@ -425,6 +513,7 @@ impl SurrealStore {
         statements: &str,
         bindings: impl IntoVariables,
     ) -> Result<IndexedResults, MemoryError> {
+        self.ensure_unlocked()?;
         let bindings =
             surrealdb::types::Object::from(bindings.into_variables().map_err(|e| backend(&e))?);
         // Only an explicit, fully rolled-back transaction is safe to replay.
@@ -510,7 +599,9 @@ impl MemoryStore for SurrealStore {
         &self,
         source: sovra_core::MemorySourceAdmission,
     ) -> Result<sovra_core::MemorySourceReceipt, MemoryError> {
-        self.admit_source(source).await
+        let receipt = self.admit_source(source).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(receipt)
     }
 
     async fn memory_semantics(&self) -> Result<sovra_core::MemorySemanticState, MemoryError> {
@@ -520,7 +611,9 @@ impl MemoryStore for SurrealStore {
         &self,
         target: Option<sovra_core::MemorySearchHelper>,
     ) -> Result<sovra_core::MemorySemanticState, MemoryError> {
-        self.configure_semantics(target).await
+        let state = self.configure_semantics(target).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(state)
     }
     async fn memory_embedding_inputs(
         &self,
@@ -548,7 +641,8 @@ impl MemoryStore for SurrealStore {
         policy: sovra_core::MemoryPolicy,
         vectors: Vec<sovra_core::MemoryVector>,
     ) -> Result<(), MemoryError> {
-        self.save_vectors(setting, policy, vectors).await
+        self.save_vectors(setting, policy, vectors).await?;
+        self.maybe_flush_encrypted().await
     }
     async fn semantic_memories(
         &self,
@@ -560,6 +654,7 @@ impl MemoryStore for SurrealStore {
         self.nearest_memories(setting, vector, search, now).await
     }
     async fn health(&self) -> Result<(), MemoryError> {
+        self.ensure_unlocked()?;
         // No .bind(): the unit type is not an object-like variable set.
         let response = self
             .db
@@ -591,7 +686,8 @@ impl MemoryStore for SurrealStore {
         self.evidence_sources(query, now, language, false).await
     }
     async fn stop_memory_source(&self, id: &EpisodeId, at: Timestamp) -> Result<(), MemoryError> {
-        self.revoke_evidence(id, at).await
+        self.revoke_evidence(id, at).await?;
+        self.maybe_flush_encrypted().await
     }
     async fn memory_episodes(&self, ids: &[EpisodeId]) -> Result<Vec<Episode>, MemoryError> {
         self.evidence_batch(ids).await
@@ -642,7 +738,8 @@ impl MemoryStore for SurrealStore {
         extracted: &sovra_core::MemoryExtractedChunk,
         at: Timestamp,
     ) -> Result<(), MemoryError> {
-        self.stage_extraction(claim, extracted, at).await
+        self.stage_extraction(claim, extracted, at).await?;
+        self.maybe_flush_encrypted().await
     }
     async fn memory_policy(&self) -> Result<sovra_core::MemoryPolicy, MemoryError> {
         self.read_memory_policy().await
@@ -651,19 +748,25 @@ impl MemoryStore for SurrealStore {
         &self,
         enabled: bool,
     ) -> Result<sovra_core::MemoryPolicy, MemoryError> {
-        self.change_memory_policy(enabled).await
+        let policy = self.change_memory_policy(enabled).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(policy)
     }
     async fn enqueue_memory(
         &self,
         input: sovra_core::MemoryInput,
     ) -> Result<EpisodeId, MemoryError> {
-        self.enqueue(input).await
+        let id = self.enqueue(input).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(id)
     }
     async fn claim_memory(
         &self,
         at: Timestamp,
     ) -> Result<Option<sovra_core::MemoryClaim>, MemoryError> {
-        self.claim(at).await
+        let claim = self.claim(at).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(claim)
     }
     async fn complete_memory(
         &self,
@@ -672,7 +775,9 @@ impl MemoryStore for SurrealStore {
         model: &str,
         at: Timestamp,
     ) -> Result<Vec<FactId>, MemoryError> {
-        self.finish(claim, candidates, model, at).await
+        let ids = self.finish(claim, candidates, model, at).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(ids)
     }
     async fn fail_memory(
         &self,
@@ -680,21 +785,25 @@ impl MemoryStore for SurrealStore {
         message: &str,
         at: Timestamp,
     ) -> Result<(), MemoryError> {
-        self.fail(claim, message, at).await
+        self.fail(claim, message, at).await?;
+        self.maybe_flush_encrypted().await
     }
     async fn release_memory(
         &self,
         claim: &sovra_core::MemoryClaim,
         at: Timestamp,
     ) -> Result<(), MemoryError> {
-        self.release(claim, at).await
+        self.release(claim, at).await?;
+        self.maybe_flush_encrypted().await
     }
     async fn extend_memory_claim(
         &self,
         claim: &sovra_core::MemoryClaim,
         at: Timestamp,
     ) -> Result<Timestamp, MemoryError> {
-        self.extend_claim(claim, at).await
+        let ts = self.extend_claim(claim, at).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(ts)
     }
     async fn memory_next_due(&self, at: Timestamp) -> Result<Option<Timestamp>, MemoryError> {
         self.next_due(at).await
@@ -704,11 +813,15 @@ impl MemoryStore for SurrealStore {
     }
 
     async fn retry_failed_memories(&self) -> Result<usize, MemoryError> {
-        self.retry_failed().await
+        let count = self.retry_failed().await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(count)
     }
 
     async fn remember_note(&self, note: sovra_core::MemoryNote) -> Result<FactId, MemoryError> {
-        self.save_note(note).await
+        let id = self.save_note(note).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(id)
     }
 
     async fn record_episode(&self, episode: NewEpisode) -> Result<EpisodeId, MemoryError> {
@@ -730,8 +843,11 @@ impl MemoryStore for SurrealStore {
         ).await?;
         let index = response.num_statements().saturating_sub(2);
         let id: Option<RecordId> = response.take(index).map_err(|e| backend(&e))?;
-        id.map(|id| EpisodeId(id.to_sql()))
-            .ok_or_else(|| MemoryError::Backend("CREATE episode returned nothing".to_owned()))
+        let episode_id = id
+            .map(|id| EpisodeId(id.to_sql()))
+            .ok_or_else(|| MemoryError::Backend("CREATE episode returned nothing".to_owned()))?;
+        self.maybe_flush_encrypted().await?;
+        Ok(episode_id)
     }
 
     async fn episode(&self, id: &EpisodeId) -> Result<Episode, MemoryError> {
@@ -798,8 +914,11 @@ impl MemoryStore for SurrealStore {
         // The SDK includes BEGIN/COMMIT responses; RETURN is immediately before COMMIT.
         let result_index = response.num_statements().saturating_sub(2);
         let id: Option<RecordId> = response.take(result_index).map_err(|e| backend(&e))?;
-        id.map(|id| FactId(id.to_sql()))
-            .ok_or_else(|| MemoryError::Backend("CREATE fact returned nothing".to_owned()))
+        let fact_id = id
+            .map(|id| FactId(id.to_sql()))
+            .ok_or_else(|| MemoryError::Backend("CREATE fact returned nothing".to_owned()))?;
+        self.maybe_flush_encrypted().await?;
+        Ok(fact_id)
     }
 
     async fn invalidate_fact(&self, id: &FactId, at: Timestamp) -> Result<(), MemoryError> {
@@ -814,7 +933,7 @@ impl MemoryStore for SurrealStore {
         if updated.is_empty() {
             return Err(MemoryError::NotFound(id.0.clone()));
         }
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn stop_memory(&self, id: &FactId, at: Timestamp) -> Result<(), MemoryError> {
@@ -829,11 +948,12 @@ impl MemoryStore for SurrealStore {
         if updated.is_empty() {
             return Err(MemoryError::NotFound(id.0.clone()));
         }
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn remove_memory(&self, id: &FactId, at: Timestamp) -> Result<(), MemoryError> {
-        self.remove_history(id, at).await
+        self.remove_history(id, at).await?;
+        self.maybe_flush_encrypted().await
     }
 
     async fn recall(&self, query: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
@@ -976,14 +1096,17 @@ impl MemoryStore for SurrealStore {
         &self,
         correction: sovra_core::MemoryCorrection,
     ) -> Result<FactId, MemoryError> {
-        self.user_correction(correction).await
+        let id = self.user_correction(correction).await?;
+        self.maybe_flush_encrypted().await?;
+        Ok(id)
     }
 
     async fn keep_same_details(
         &self,
         links: &[sovra_core::MemorySameDetail],
     ) -> Result<(), MemoryError> {
-        self.link_repeated_details(links).await
+        self.link_repeated_details(links).await?;
+        self.maybe_flush_encrypted().await
     }
 
     async fn save_chat_thread(&self, thread: &ChatThread) -> Result<(), MemoryError> {
@@ -1014,7 +1137,7 @@ impl MemoryStore for SurrealStore {
             ("record", record_id, "data", row),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn list_chat_threads(&self, limit: usize) -> Result<Vec<ChatThread>, MemoryError> {
@@ -1070,7 +1193,7 @@ impl MemoryStore for SurrealStore {
             ("record", record_id, "at", at.millis()),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn load_team(&self) -> Result<Option<Vec<TeamMember>>, MemoryError> {
@@ -1104,7 +1227,7 @@ impl MemoryStore for SurrealStore {
             ),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn search_artifact_contents(
@@ -1152,7 +1275,8 @@ impl MemoryStore for SurrealStore {
         record: &sovra_core::decisions::DecisionRecord,
         expected_revision: u64,
     ) -> Result<(), MemoryError> {
-        self.decision_save(record, expected_revision).await
+        self.decision_save(record, expected_revision).await?;
+        self.maybe_flush_encrypted().await
     }
 
     async fn list_records(
@@ -1173,7 +1297,8 @@ impl MemoryStore for SurrealStore {
         row: &sovra_core::records::RecordRow,
         expected_revision: u64,
     ) -> Result<(), MemoryError> {
-        self.record_save(row, expected_revision).await
+        self.record_save(row, expected_revision).await?;
+        self.maybe_flush_encrypted().await
     }
 
     async fn save_artifact(&self, artifact: &Artifact) -> Result<(), MemoryError> {
@@ -1196,7 +1321,7 @@ impl MemoryStore for SurrealStore {
             ("record", record, "data", data),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn delete_artifact(&self, id: &str, at: Timestamp) -> Result<(), MemoryError> {
@@ -1206,7 +1331,7 @@ impl MemoryStore for SurrealStore {
             ("record", record, "at", at.millis()),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn load_connections(
@@ -1245,7 +1370,7 @@ impl MemoryStore for SurrealStore {
             ),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 
     async fn load_auth(&self) -> Result<Option<sovra_core::auth::AuthRecords>, MemoryError> {
@@ -1279,7 +1404,7 @@ impl MemoryStore for SurrealStore {
             ),
         )
         .await?;
-        Ok(())
+        self.maybe_flush_encrypted().await
     }
 }
 
@@ -1335,6 +1460,7 @@ impl ChatThreadRow {
             room: sovra_core::teams::room_from_json(self.room_json.as_deref()),
         };
         thread.restore_legacy_team_title();
+        thread.name_after_its_workflow();
         Ok(thread)
     }
 }
@@ -1491,6 +1617,9 @@ fn backend(error: &surrealdb::Error) -> MemoryError {
 
 /// How often the schema write is retried when another process commits at the same time.
 const SCHEMA_RETRIES: u32 = 3;
+
+/// How often the open database marks itself alive.
+const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A commit that lost to another writer; the same statements pass when run again.
 fn is_write_conflict(error: &MemoryError) -> bool {
@@ -2259,9 +2388,10 @@ mod tests {
     #[test]
     fn addresses_map_to_engine_schemes() {
         assert_eq!(StoreConfig::in_memory().address(), "mem://");
+        // The folder, then the setting that makes every commit wait for the disk.
         assert_eq!(
             StoreConfig::on_disk("/tmp/db").address(),
-            "surrealkv:///tmp/db"
+            "surrealkv:///tmp/db?sync=every"
         );
         let remote = StoreConfig::new(StoreLocation::Remote {
             url: "ws://localhost:8000".into(),
@@ -2270,4 +2400,12 @@ mod tests {
     }
 }
 #[cfg(test)]
+mod crash_durability_tests;
+#[cfg(test)]
 mod traversal_tests;
+#[cfg(test)]
+mod workflow_history_tests;
+#[cfg(test)]
+mod workflow_list_tests;
+#[cfg(test)]
+mod workflows_tests;

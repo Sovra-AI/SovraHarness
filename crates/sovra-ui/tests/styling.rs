@@ -12,12 +12,16 @@ mod artifact_source;
 mod chat_ai_on_models;
 #[path = "styling/chat_ai_phone.rs"]
 mod chat_ai_phone;
+#[path = "styling/chat_keyboard.rs"]
+mod chat_keyboard;
 #[path = "styling/code_agents.rs"]
 mod code_agents;
 #[path = "styling/code_console.rs"]
 mod code_console;
 #[path = "styling/code_git.rs"]
 mod code_git;
+#[path = "styling/code_live_output.rs"]
+mod code_live_output;
 #[path = "styling/code_panel.rs"]
 mod code_panel;
 #[path = "styling/code_phone.rs"]
@@ -40,8 +44,12 @@ mod file_knowledge;
 mod help_hint;
 #[path = "styling/history_skill_pill.rs"]
 mod history_skill_pill;
+#[path = "styling/keyboard_in_sight.rs"]
+mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
+#[path = "styling/media_cards.rs"]
+mod media_cards;
 #[path = "styling/memory_citations.rs"]
 mod memory_citations;
 #[path = "styling/memory_directory.rs"]
@@ -60,6 +68,8 @@ mod microsoft;
 mod more_pages_phone;
 #[path = "styling/notifications.rs"]
 mod notifications;
+#[path = "styling/phone_words.rs"]
+mod phone_words;
 #[path = "styling/plugins.rs"]
 mod plugins;
 #[path = "styling/pool_cards.rs"]
@@ -86,10 +96,46 @@ mod storage;
 mod terminal;
 #[path = "styling/training.rs"]
 mod training;
+#[path = "styling/unsent.rs"]
+mod unsent;
 #[path = "styling/voice.rs"]
 mod voice;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
+#[path = "styling/workflow_apps.rs"]
+mod workflow_apps;
+#[path = "styling/workflow_board.rs"]
+mod workflow_board;
+#[path = "styling/workflow_building.rs"]
+mod workflow_building;
+#[path = "styling/workflow_filling_in.rs"]
+mod workflow_filling_in;
+#[path = "styling/workflow_in_a_project.rs"]
+mod workflow_in_a_project;
+#[path = "styling/workflow_needs.rs"]
+mod workflow_needs;
+#[path = "styling/workflow_phone.rs"]
+mod workflow_phone;
+#[path = "styling/workflow_plan.rs"]
+mod workflow_plan;
+#[path = "styling/workflow_questions.rs"]
+mod workflow_questions;
+#[path = "styling/workflow_running.rs"]
+mod workflow_running;
+#[path = "styling/workflow_runs.rs"]
+mod workflow_runs;
+#[path = "styling/workflow_sample.rs"]
+mod workflow_sample;
+#[path = "styling/workflow_shortcuts.rs"]
+mod workflow_shortcuts;
+#[path = "styling/workflow_signs.rs"]
+mod workflow_signs;
+#[path = "styling/workflow_step_editor.rs"]
+mod workflow_step_editor;
+#[path = "styling/workflow_watch.rs"]
+mod workflow_watch;
+#[path = "styling/workflows_place.rs"]
+mod workflows_place;
 #[path = "styling/workspace_fit.rs"]
 mod workspace_fit;
 
@@ -434,6 +480,7 @@ fn workspace_pages_and_actions_fit_compact_windows(cx: &mut TestAppContext) {
             for (tab, page) in [
                 ("nav-knowledge", "sovra-knowledge-view"),
                 ("nav-schedules", "sovra-schedules-view"),
+                ("nav-workflows", "sovra-workflows-view"),
                 ("nav-skills", "sovra-skills-view"),
                 ("nav-plugins", "sovra-plugins-view"),
                 ("nav-settings", "sovra-settings-view"),
@@ -550,11 +597,11 @@ fn local_profile_signin_fits_both_themes_and_large_text(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn login_controls_remain_reachable_at_every_interface_size(cx: &mut TestAppContext) {
-    let (client, _commands, _events) = Client::loopback();
-    cx.update(|cx| sovra_ui::init(client, cx));
     for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (client, _commands, events) = Client::loopback();
             cx.update(|cx| {
+                sovra_ui::init(client, cx);
                 Theme::change(mode, None, cx);
                 design::set_interface_scale(
                     sovra_core::models::InterfaceScale::from_percent(scale),
@@ -565,9 +612,18 @@ fn login_controls_remain_reachable_at_every_interface_size(cx: &mut TestAppConte
                 let shell = cx.new(|cx| Shell::new(0, window, cx));
                 Root::new(shell, window, cx)
             });
+            events
+                .send_blocking(sovra_core::Event::Auth(sovra_core::AuthEvent::Loaded {
+                    session: None,
+                    has_accounts: true,
+                    google_ready: false,
+                }))
+                .unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                window.click("sidebar-user-profile", cx);
                 for id in [
                     "login-email-input",
                     "login-password-input",
@@ -708,6 +764,7 @@ fn workspace_pages_fit_at_double_interface_size(cx: &mut TestAppContext) {
             ("nav-training", "training-page"),
             ("nav-knowledge", "sovra-knowledge-view"),
             ("nav-schedules", "sovra-schedules-view"),
+            ("nav-workflows", "sovra-workflows-view"),
             ("nav-skills", "sovra-skills-view"),
             ("nav-plugins", "sovra-plugins-view"),
             ("nav-settings", "sovra-settings-view"),

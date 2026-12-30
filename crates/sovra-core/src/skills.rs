@@ -7,17 +7,22 @@ mod connectors;
 mod help;
 #[cfg(test)]
 mod tests;
+mod workflows;
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-pub use builtin::{SkillCardCopy, builtin_skills, say_plugin_skills};
+pub use builtin::{SkillCardCopy, WORKFLOW_EXAMPLE, builtin_skills, say_plugin_skills};
 pub use connectors::{
     ConnectorId, ConnectorKind, ConnectorPhase, ConnectorSetup, ConnectorStep, ConnectorStepState,
     required_connector,
 };
 pub use help::SkillCapability;
+pub use workflows::{
+    MAX_FORMER_NAMES, Naming, NotCalled, Offered, SENTENCES_SHOWN, Shortcut, Shortcuts, Standing,
+    WorkflowSkill, name_workflows,
+};
 
 pub const MAX_SKILL_BYTES: usize = 64 * 1024;
 pub const MAX_SKILLS: usize = 256;
@@ -69,6 +74,9 @@ pub enum SkillAction {
     CodeGit,
     /// Opens Code's Terminal for the open agent: a shell in its project folder.
     CodeTerminal,
+    /// Opens the pane beside the conversation where the project's own page shows. It
+    /// says what Start would run; it starts nothing.
+    CodeLive,
     /// Opens New agent with the words in its box: `/new-agent fix the login page`.
     CodeNewAgent,
     /// Opens Code's "Message several agents" with the words in its box:
@@ -92,6 +100,10 @@ pub enum SkillAction {
     Knowledge,
     ExploreKnowledge,
     Schedules,
+    /// `/workflows` opens Workflows; words after it go to Sovra's helper, who
+    /// answers with a plan for a workflow.
+    Workflows,
+    Skills,
     /// Opens Models at **Your chat AI**: the chat AI, how long it thinks, and an AI
     /// per question difficulty.
     Agents,
@@ -136,6 +148,10 @@ pub enum SkillAction {
     /// Marks saved material as ready to teach, needing care, or out of date.
     /// It does not start teaching.
     LabelTeaching,
+    /// Immediately locks Sovra when local data encryption is enabled (or opens Security settings).
+    LockSovra,
+    /// Opens Settings directly to Account & Security / Local data encryption.
+    SecuritySettings,
 }
 
 impl SkillAction {
@@ -277,6 +293,9 @@ pub enum SkillEvent {
         skills: Vec<Skill>,
         issues: Vec<String>,
     },
+    /// The workflows that have a shortcut, whenever one of them changes. They are no
+    /// skills: see [`SkillCatalog::workflow_call`].
+    Workflows(Vec<WorkflowSkill>),
     /// A requested save completed and its catalogue refresh succeeded.
     Saved(Box<Skill>),
     Error(String),
@@ -308,6 +327,8 @@ pub trait SkillResources: Send + Sync + std::fmt::Debug {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillCatalog {
     skills: Vec<Skill>,
+    /// Kept apart, so that nothing that looks for a skill finds a workflow.
+    workflows: Vec<WorkflowSkill>,
 }
 
 impl Default for SkillCatalog {
@@ -334,7 +355,10 @@ impl SkillCatalog {
                 }
             }
         }
-        Ok(Self { skills })
+        Ok(Self {
+            skills,
+            workflows: Vec::new(),
+        })
     }
 
     pub fn skills(&self) -> &[Skill] {
@@ -358,34 +382,27 @@ impl SkillCatalog {
         if base.is_empty() {
             base = "my-skill".into();
         }
-        let used: BTreeSet<_> = self
-            .skills
-            .iter()
-            .flat_map(|skill| {
-                std::iter::once(skill.name.as_str()).chain(skill.aliases.iter().map(String::as_str))
-            })
-            .collect();
+        let used = self.taken_names();
         // There are more candidates than occupied names, including aliases and
         // disabled skills. Truncating only ASCII preserves the protocol limit.
         (1..=used.len() + 1)
-            .map(|index| {
-                if index == 1 {
-                    base.clone()
-                } else {
-                    let suffix = format!("-{index}");
-                    let prefix = &base[..base.len().min(64 - suffix.len())];
-                    format!("{}{suffix}", prefix.trim_end_matches('-'))
-                }
-            })
-            .find(|candidate| !used.contains(candidate.as_str()))
+            .map(|number| workflows::numbered(&base, number))
+            .find(|candidate| !used.contains(candidate))
             .expect("more distinct candidate names than occupied names")
     }
 
     pub fn apply(&mut self, event: &SkillEvent) -> Result<Vec<String>, SkillError> {
         match event {
             SkillEvent::Loaded { skills, issues } => {
-                *self = Self::new(skills.clone())?;
+                let mut loaded = Self::new(skills.clone())?;
+                // The skills were read again; the workflows are as they were.
+                loaded.workflows = std::mem::take(&mut self.workflows);
+                *self = loaded;
                 Ok(issues.clone())
+            }
+            SkillEvent::Workflows(workflows) => {
+                self.workflows.clone_from(workflows);
+                Ok(Vec::new())
             }
             SkillEvent::Error(message) => Err(SkillError(message.clone())),
             SkillEvent::Saved(_) | SkillEvent::Found { .. } => Ok(Vec::new()),
@@ -425,41 +442,25 @@ impl SkillCatalog {
     pub fn resolve<'a>(&self, text: &'a str) -> Result<Option<SkillInvocation<'a>>, SkillError> {
         let text = text.trim_start();
         let Some(tail) = text.strip_prefix('/') else {
-            // Only a direct request starts the research team. Mentioning the
-            // feature in a question or in pasted text stays ordinary chat.
-            for prefix in [
-                "deep research on ",
-                "deep research: ",
-                "do deep research on ",
-                "please do deep research on ",
-                "can you do deep research on ",
-            ] {
-                if let Some(head) = text.get(..prefix.len())
-                    && head.eq_ignore_ascii_case(prefix)
-                    && let Some(skill) = self.find(crate::DEEP_RESEARCH_SKILL)
-                    && skill.enabled
-                    && skill.builtin
-                {
-                    let arguments = text[prefix.len()..].trim();
-                    if !arguments.is_empty() {
-                        return Ok(Some(SkillInvocation {
-                            skill: skill.clone(),
-                            arguments,
-                        }));
-                    }
-                }
-            }
-            return Ok(None);
+            return Ok(research_words(text).and_then(|arguments| {
+                self.find(crate::DEEP_RESEARCH_SKILL)
+                    .filter(|skill| skill.enabled && skill.builtin)
+                    .map(|skill| SkillInvocation {
+                        skill: skill.clone(),
+                        arguments,
+                    })
+            }));
         };
-        let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
-        let token = &tail[..end];
-        if token.is_empty() {
+        if tail.is_empty() || tail.starts_with(char::is_whitespace) {
             return Err(SkillError("Choose a skill from the / menu.".into()));
         }
-        if !valid_name(&token.to_ascii_lowercase()) {
+        let Some((token, arguments)) = leading_shortcut(text) else {
             return Ok(None);
-        }
+        };
         let skill = self.find(token).ok_or_else(|| {
+            if let Some(refusal) = self.not_a_skill(token) {
+                return refusal;
+            }
             if token.eq_ignore_ascii_case("say") || token.eq_ignore_ascii_case("say-settings") {
                 return SkillError(
                     "Say is unavailable. Open Plugins and add or turn on Say.".into(),
@@ -475,7 +476,6 @@ impl SkillCatalog {
                 skill.name
             )));
         }
-        let arguments = tail[end..].trim();
         if skill.requires_input && arguments.is_empty() {
             return Err(SkillError(format!(
                 "Usage: /{} {}",
@@ -484,14 +484,21 @@ impl SkillCatalog {
         }
         let mut skill = skill.clone();
         let mut arguments = arguments;
-        if skill.name == "groups"
-            && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
-            && let Some(page) = crate::group::GroupPage::ALL
+        if skill.name == "groups" && matches!(skill.kind, SkillKind::Action(SkillAction::Groups(_)))
+        {
+            if let Some(page) = crate::group::GroupPage::ALL
                 .into_iter()
                 .find(|page| page.id().eq_ignore_ascii_case(arguments))
-        {
-            skill.kind = SkillKind::Action(SkillAction::Groups(page));
-            arguments = "";
+            {
+                skill.kind = SkillKind::Action(SkillAction::Groups(page));
+                arguments = "";
+            } else if let Some(tab) = crate::group::GroupTab::ALL
+                .into_iter()
+                .find(|tab| tab.id().eq_ignore_ascii_case(arguments))
+            {
+                skill.kind = SkillKind::Action(SkillAction::Groups(tab.default_page()));
+                arguments = "";
+            }
         }
         Ok(Some(SkillInvocation { skill, arguments }))
     }
@@ -683,6 +690,35 @@ pub fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// The shortcut `text` begins with, and what stands after it. The location of a
+/// folder begins the same way, and is no shortcut.
+pub(crate) fn leading_shortcut(text: &str) -> Option<(&str, &str)> {
+    let tail = text.trim_start().strip_prefix('/')?;
+    let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
+    let (name, after) = tail.split_at(end);
+    valid_name(&name.to_ascii_lowercase()).then(|| (name, after.trim()))
+}
+
+/// What `text` asks the research team to look into. Only a direct request
+/// starts them. Mentioning the feature in a question or in pasted text stays
+/// ordinary chat.
+pub(crate) fn research_words(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    [
+        "deep research on ",
+        "deep research: ",
+        "do deep research on ",
+        "please do deep research on ",
+        "can you do deep research on ",
+    ]
+    .into_iter()
+    .find_map(|prefix| {
+        let (head, about) = text.split_at_checked(prefix.len())?;
+        head.eq_ignore_ascii_case(prefix).then(|| about.trim())
+    })
+    .filter(|about| !about.is_empty())
 }
 
 /// A menu opens only while the caret is completing the leading command, never in paths/code.

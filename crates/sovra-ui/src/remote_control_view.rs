@@ -473,6 +473,23 @@ pub(crate) fn execute(
 ) -> Result<crate::development_view::Output, RemoteFailure> {
     use crate::development_view::{Output, execute as native};
     use gpui_kit::test::TestQueryExt as _;
+    // Never expose or drive the window from a phone while Sovra is locked or signed out.
+    if let Some(shell) = &shell {
+        let state = &shell.read(cx).state;
+        let auth_blocked = !matches!(
+            state.auth.phase,
+            sovra_core::auth::AuthPhase::Unknown | sovra_core::auth::AuthPhase::SignedIn(_)
+        );
+        if state.route != sovra_core::ScreenRoute::MainWorkspace
+            || state.vault.locked
+            || auth_blocked
+        {
+            return Err(failure(
+                ErrorCode::Disabled,
+                "Sovra is locked or signed out on your computer. Unlock and sign in locally first.",
+            ));
+        }
+    }
     // Session descriptions from other apps may be private. Keep those and
     // approval details out of general window control.
     if window.elements().iter().any(|element| {
@@ -483,7 +500,7 @@ pub(crate) fn execute(
     }) {
         return Err(failure(
             ErrorCode::InvalidRequest,
-            "Close the session list or approval details on the computer before using this window from your phone.",
+            "Leave the private session, terminal or approval view on the computer before using this window from your phone.",
         ));
     }
     let Output::Data(mut snapshot) = native(UiRequest::Inspect {}, prefix, viewport, window, cx)
@@ -494,8 +511,21 @@ pub(crate) fn execute(
             "Could not inspect this window.",
         ));
     };
+    let composer_visible = snapshot["elements"].as_array().is_some_and(|elements| {
+        elements
+            .iter()
+            .any(|e| e["composer_action"] == "send" && e["visible"] == true)
+    });
     if let Some(shell) = &shell {
-        snapshot["chat_session"] = shell.read(cx).state.session_id.clone().into();
+        let state = &shell.read(cx).state;
+        snapshot["chat_session"] = state.session_id.clone().into();
+        if composer_visible
+            && state.showing_chat()
+            && let Some(project) = state.chat_project().filter(|p| p.is_active())
+        {
+            snapshot["chat_project"] = project.id.clone().into();
+            snapshot["chat_project_name"] = project.name.clone().into();
+        }
     }
     // Include the active chat so identical-looking composers cannot share a revision.
     let current = sovra_core::remote_control::observation_revision(
@@ -527,7 +557,7 @@ pub(crate) fn execute(
                 }
                 let chat = state.session_id.clone();
                 let code = state.code.active_session().map(|s| s.id.clone());
-                if state.active_tab == NavTab::Chat {
+                if state.showing_chat() && (state.active_tab == NavTab::Chat || composer_visible) {
                     snapshot["photo_input"] = true.into();
                     if let Some(elements) = snapshot["elements"].as_array_mut() {
                         let mut activity =
@@ -582,9 +612,18 @@ pub(crate) fn execute(
                                     )
                                     .into();
                             }
+                            let media_items =
+                                sovra_core::remote_control::data::media_items_for_phone(message);
+                            if !media_items.is_empty() {
+                                element["media_items"] = media_items.into();
+                            }
                             let cards = activity.cards(message);
                             if !cards.is_empty() {
                                 element["activity_cards"] = cards.into();
+                            }
+                            let places = activity.places(message);
+                            if !places.is_empty() {
+                                element["places"] = places.into();
                             }
                             if let Some(speaker) = &message.speaker {
                                 element["speaker"] = serde_json::json!({
@@ -649,6 +688,9 @@ pub(crate) fn execute(
             return Ok(Output::Data(snapshot));
         }
         UiRequest::AttachPhoto { .. }
+        | UiRequest::OpenProjectChat { .. }
+        | UiRequest::SendChat { .. }
+        | UiRequest::SendCode { .. }
         | UiRequest::Click { .. }
         | UiRequest::Type { .. }
         | UiRequest::Key { .. }
@@ -657,14 +699,54 @@ pub(crate) fn execute(
         {
             return Err(stale());
         }
+        UiRequest::OpenProjectChat { project, chat } => {
+            let shell = shell.ok_or_else(stale)?;
+            return with_remote_input(cx, |cx| {
+                let chat_session = shell
+                    .update(cx, |shell, cx| {
+                        shell.open_phone_project_chat(&project, chat.as_deref(), window, cx)
+                    })
+                    .map_err(|message| failure(ErrorCode::InvalidRequest, message))?;
+                Ok(Output::Data(
+                    serde_json::json!({ "chat_session": chat_session, "project": project }),
+                ))
+            });
+        }
+        UiRequest::SendChat {
+            chat,
+            text,
+            expect_attachments,
+        } => {
+            let shell = shell.ok_or_else(stale)?;
+            // Navigating to Chat from Projects restores the regular chat.
+            // Never switch away from a project to send a message on its behalf.
+            let state = &shell.read(cx).state;
+            if state.chat_project().is_some()
+                && (chat.is_none() || snapshot.get("chat_project").is_none())
+            {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original project chat before sending this message.",
+                ));
+            }
+            return execute_send_chat(
+                &shell,
+                chat.as_deref(),
+                &text,
+                expect_attachments,
+                window,
+                cx,
+            );
+        }
+        UiRequest::SendCode { session, text } => {
+            let shell = shell.ok_or_else(stale)?;
+            return execute_send_code(&shell, session.as_deref(), text, window, cx);
+        }
         UiRequest::AttachPhoto { chat, jpeg } => {
             let shell = shell.ok_or_else(stale)?;
-            if !snapshot["elements"].as_array().is_some_and(|elements| {
-                elements
-                    .iter()
-                    .any(|e| e["composer_action"] == "send" && e["visible"] == true)
-            }) || shell.read(cx).state.session_id != chat
-                || shell.read(cx).state.active_tab != NavTab::Chat
+            if !composer_visible
+                || shell.read(cx).state.session_id != chat
+                || !shell.read(cx).state.showing_chat()
             {
                 return Err(failure(
                     ErrorCode::InvalidRequest,
@@ -691,17 +773,215 @@ pub(crate) fn execute(
             lines,
         },
     };
-    set_remote_input(true, cx);
-    let output = native(request, prefix, viewport, window, cx);
-    let declined = match cx.global::<RemoteInput>() {
-        RemoteInput::Declined(message) => Some(*message),
-        RemoteInput::Phone | RemoteInput::Local => None,
-    };
-    // Reset after GPUI flushes effects emitted by this input (e.g. InputEvent::PressEnter)
-    // so handlers like submit_composer still observe remote-input attribution.
-    cx.defer(|cx| set_remote_input(false, cx));
-    if let Some(message) = declined {
-        return Err(failure(ErrorCode::InvalidRequest, message));
+    with_remote_input(cx, |cx| {
+        native(request, prefix, viewport, window, cx)
+            .map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
+    })
+}
+
+fn check_phone_input(cx: &App) -> Result<(), RemoteFailure> {
+    match cx.global::<RemoteInput>() {
+        RemoteInput::Declined(message) => Err(failure(ErrorCode::InvalidRequest, message)),
+        RemoteInput::Phone | RemoteInput::Local => Ok(()),
     }
-    output.map_err(|error| failure(ErrorCode::OutcomeUnknown, &error))
+}
+
+fn with_remote_input<T>(
+    cx: &mut App,
+    action: impl FnOnce(&mut App) -> Result<T, RemoteFailure>,
+) -> Result<T, RemoteFailure> {
+    set_remote_input(true, cx);
+    let result = action(cx);
+    // Keep the phone attribution until GPUI flushes events such as PressEnter.
+    cx.defer(|cx| set_remote_input(false, cx));
+    check_phone_input(cx)?;
+    result
+}
+
+/// What a phone hears of a message it sent, when there is more to say than that it was
+/// taken.
+///
+/// A phone app puts the words back into its own message box when the answer has a
+/// `notice`, and the person sends them again. So nothing that was taken may come as one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PhoneHears {
+    /// It was taken: what it waits for, or what Sovra is doing about it.
+    Told(String),
+    /// Nothing was taken or started, and why.
+    NotTaken(String),
+}
+
+impl PhoneHears {
+    /// Says it in the answer to the phone. The only place where either field is written.
+    fn say_in(hears: Option<Self>, answer: &mut serde_json::Value) {
+        match hears {
+            None => {}
+            Some(Self::Told(words)) => answer["told"] = words.into(),
+            Some(Self::NotTaken(words)) => answer["notice"] = words.into(),
+        }
+    }
+}
+
+pub(crate) fn execute_send_chat(
+    shell: &gpui_kit::Entity<Shell>,
+    chat: Option<&str>,
+    text: &str,
+    expect_attachments: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<crate::development_view::Output, RemoteFailure> {
+    use sovra_core::files::AttachmentState;
+
+    with_remote_input(cx, |cx| {
+        {
+            let view = shell.read(cx);
+            let state = &view.state;
+            if let Some(expected) = chat
+                && state.session_id != expected
+            {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Open the original chat before sending this message.",
+                ));
+            }
+            // Inspect omits the contents of text inputs. Never silently replace
+            // words the person hasn't sent, even just after a chat switch. What a
+            // press on a phone put there is nobody's, until somebody touches it.
+            let live = view.composer_input.read(cx).value();
+            let draft = view.pending_composer_text.as_deref().unwrap_or(&live);
+            if draft != text && !view.nobody_typed_the_draft(cx) {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Send or clear the draft in Chat on your computer first.",
+                ));
+            }
+            let staged = state
+                .file_drafts
+                .get(&state.session_id)
+                .filter(|draft| !draft.files.is_empty());
+            if !expect_attachments && staged.is_some() {
+                return Err(failure(
+                    ErrorCode::InvalidRequest,
+                    "Review or remove the attachments in this chat before sending.",
+                ));
+            }
+            if expect_attachments {
+                if !state.showing_chat() || chat.is_none() {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "Open the original chat before sending attachments.",
+                    ));
+                }
+                if let Some(setup) = &state.file_setup {
+                    return Err(failure(ErrorCode::InvalidRequest, &setup.message));
+                }
+                if state.is_generating {
+                    return Err(failure(
+                        ErrorCode::Busy,
+                        "Wait for the current reply before sending attachments.",
+                    ));
+                }
+                let Some(draft) = staged else {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "No attachments are staged in this chat.",
+                    ));
+                };
+                if let Some(message) = draft.files.iter().find_map(|file| match file {
+                    AttachmentState::Preparing { .. } => {
+                        Some("Attachments are still getting ready.")
+                    }
+                    AttachmentState::Failed { message, .. } => Some(message.as_str()),
+                    AttachmentState::Ready(_) => None,
+                }) {
+                    return Err(failure(ErrorCode::InvalidRequest, message));
+                }
+                if draft.ready().is_none() {
+                    return Err(failure(
+                        ErrorCode::InvalidRequest,
+                        "Attachments are not ready to send.",
+                    ));
+                }
+            }
+        }
+        if !shell.read(cx).state.showing_chat() {
+            shell.update(cx, |shell, cx| {
+                shell.navigate_to_tab(NavTab::Chat, window, cx);
+            });
+            check_phone_input(cx)?;
+        }
+        let (chat_session, hears) =
+            shell.update(cx, |shell, cx| shell.submit_phone_chat(text, window, cx));
+        let mut value = serde_json::json!({
+            "delivered": true,
+            "chat_session": chat_session,
+        });
+        PhoneHears::say_in(hears, &mut value);
+        Ok(crate::development_view::Output::Data(value))
+    })
+}
+
+fn execute_send_code(
+    shell: &gpui_kit::Entity<Shell>,
+    session: Option<&str>,
+    text: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<crate::development_view::Output, RemoteFailure> {
+    with_remote_input(cx, |cx| {
+        let view = shell.read(cx);
+        let Some(active) = view.state.code.active_session() else {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Open a coding session before sending a message.",
+            ));
+        };
+        if let Some(expected) = session
+            && expected != active.id
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Open the original coding session before sending this message.",
+            ));
+        }
+        if view
+            .code_view
+            .read(cx)
+            .would_replace_draft(active, &text, cx)
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Send or clear the draft in Code on your computer first.",
+            ));
+        }
+        let code_session = active.id.clone();
+        if view
+            .state
+            .code
+            .attached
+            .get(&code_session)
+            .is_some_and(|items| !items.is_empty())
+        {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Review or remove the attachments in Code on your computer before sending.",
+            ));
+        }
+        if shell.read(cx).state.active_tab != NavTab::Code {
+            shell.update(cx, |shell, cx| {
+                shell.navigate_to_tab(NavTab::Code, window, cx);
+            });
+            check_phone_input(cx)?;
+        }
+        let code_view = shell.read(cx).code_view.clone();
+        let not_taken = code_view.update(cx, |code, cx| {
+            code.submit_phone_code(&code_session, text, window, cx)
+        });
+        let mut value = serde_json::json!({
+            "delivered": true,
+            "code_session": code_session,
+        });
+        PhoneHears::say_in(not_taken.map(PhoneHears::NotTaken), &mut value);
+        Ok(crate::development_view::Output::Data(value))
+    })
 }

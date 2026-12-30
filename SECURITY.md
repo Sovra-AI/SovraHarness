@@ -68,18 +68,84 @@ backport policy.
 
 ## Data and execution boundaries
 
-The OS keychain protects credentials, not the whole workspace. Memory, attached
-files, schedules and group records live in app data; WhatsApp pairing keys live
-in its local session database. Development and installed launches share the
+The OS keychain protects credentials, not the whole workspace. By default,
+memory, attached files, schedules, coding sessions, plugin data and group
+records live in owner-only files under app data; WhatsApp pairing keys live in
+its local session database. Development and installed launches share the
 app-data root, apart from their separate credential stores. See
 [Configuration and local data](docs/configuration.md).
 
-Local account sign-in does not establish per-account data isolation. Terminal
-commands and approved local MCP programs run with the person's OS rights; they
-are not sandboxes. Remote model and tool connections can receive content needed
-for the request. Group Internet reach uses discovery and encrypted relays by
-default. Review the [network inventory](docs/network.md)
-when assessing an offline deployment.
+People can turn on **opt-in local data encryption (`SVE1`)** during first-time
+account setup (by checking **Encrypt Sovra's local data on this computer**) or
+anytime under **Settings → Account & security** (also reachable via
+`/encryption`, `/security`, `/local-encryption`, or clicking the account
+profile in the sidebar). See
+[Login and local encryption](docs/login-and-server-alpha.md#opt-in-local-data-encryption).
+
+- **Cryptography and keys:** Sovra uses envelope encryption with a random
+  256-bit Data Encryption Key (DEK) held in zeroized memory (`zeroize`) and
+  wiped immediately on Lock or quit. Each covered store derives its own
+  domain-separated subkey via BLAKE3 KDF (`sovra-local-v1:<domain>`) and
+  encrypts with AES-256-GCM using 96-bit random nonces (`SVE1` envelopes:
+  single-shot up to 64 KiB and 64 KiB chunked streaming with chunk-index and
+  final-chunk AAD binding). The passphrase Key Encryption Key (KEK) uses
+  Argon2id (`m = 64 MiB`, `t = 3`, `p = 1`, 16-byte random salt) recorded in
+  owner-only `vault.json` (`0600` on Unix / owner-only DACL on Windows). A
+  one-time 160-bit Crockford Base32 recovery key (`XXXX-XXXX-…`, 8 groups of 4
+  characters) wraps an independent copy of the DEK and can be regenerated in
+  Settings, invalidating the previous key.
+- **Unlock modes and locking:** The default unlock mode (**Ask for my
+  passphrase when Sovra opens**) keeps the key absent from disk and only in
+  RAM while unlocked. Optional **Unlock automatically on this computer (OS
+  keychain)** wraps the DEK with a profile-scoped random key in the OS
+  keychain and is unavailable in `SOVRA_DEV=1` debug launches so plaintext
+  `dev-credentials/` is never used for vault keys. Locking (**Lock Sovra now**,
+  sidebar lock button, `/lock`, or optional idle auto-lock at 15 min / 30 min /
+  1 hour) flushes encrypted memory, unmounts the in-memory store, wipes the
+  DEK, clears visible UI workspace state, pauses paired-phone remote control
+  (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+  Startup does not load workspace data or allow paired-phone remote control
+  while locked or signed out.
+- **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
+  via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
+  leaving zero plaintext SurrealKV files on disk while encrypted),
+  `attachments/`, `code/snapshots/`, `code/` (`sessions.json`, conversation
+  files and `unfinished/`), `schedules.json`, `notifications/`,
+  `models/connections.json`, `connected-services/services.json`,
+  `storage/places.json`, `terminal/settings.json`, `remote-control/phones.json`,
+  `plugins/` (`plugins.json` and plugin workspace data), and `groups/`
+  (`groups.db` records, sealed while encryption is on, or `group*.json` if the
+  database cannot be opened). Turning encryption on or off migrates these stores
+  atomically without a restart; on SSDs and copy-on-write filesystems,
+  deleting prior plaintext files when turning encryption on later does not
+  guarantee physical erasure of old blocks (enabling it during first-time
+  setup avoids writing plaintext first).
+- **Outside Sovra's local encryption boundary:** Public downloaded AI model
+  weights (`laya/`, `training/tune/models/`, `voice/installed/`,
+  `screen-packages/`), external-process data (`chrome-profile`,
+  `local-databases/mysql`, `local-databases/sqlite`, `whatsapp/session.sqlite`,
+  `file-index/`), training runs and project recordings, ephemeral IPC files
+  (`running/`, `development-control/`, `bug-reports/`), application logs
+  (`logs/`, directory tightened to `0700` on Unix; no universal
+  secret-redaction filter), external project folders (`~/Sovra Projects`), and
+  data sent to cloud AI models, connected services or Groups.
+  `sovra --code-headless` refuses to run against an encrypted profile; unlock
+  Sovra in the desktop app instead.
+
+Local account sign-in still shares one workspace profile per OS user and does
+not establish per-account data isolation: use separate OS accounts to separate
+people on one computer. Native Google App Sign-In refuses to silently merge
+into an existing local password account with the same email, and its loopback
+OAuth callback reads full headers, rejects duplicate `code`/`state`/`error`
+parameters, sets `Content-Length`, `Cache-Control: no-store`,
+`Content-Security-Policy` and `Referrer-Policy: no-referrer`, and closes the
+socket cleanly. Local password sign-in, password changes, account deletion and
+vault unlock enforce exponential backoff after 3 consecutive failed attempts
+(`1s → 2s → 4s → 8s → 15s`, reset on success). Terminal commands and approved
+local MCP programs run with the person's OS rights; they are not sandboxes.
+Remote model and tool connections can receive content needed for the request.
+Group Internet reach uses discovery and encrypted relays by default. Review the
+[network inventory](docs/network.md) when assessing an offline deployment.
 
 A screen made from a description runs code a model wrote. It runs in the same sealed
 browser as plugin pages: no network and no browser storage. It can include libraries and
@@ -107,8 +173,11 @@ permissions already given. Steps that need permission still wait for the person,
 or on a paired phone: a computer notice only opens the agent and cannot allow anything.
 Sovra saves the computer name locally and shares it in pairing codes and with paired phones when they connect. Choose a name you are comfortable sharing. Renaming grants no access.
 Phone access that is on keeps Sovra running and reachable by paired phones with no window
-open, until it is turned off or Sovra quits. **Settings → When you close Sovra** shows what is running and
-stops it. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
+open, until it is turned off or Sovra quits. So does a workflow that is on with a set time
+still to come, and it starts then with no window open. **Settings → When you close Sovra** shows what is
+running. **Quit Sovra** there lists what will stop, and what goes on by itself when Sovra is
+opened again: phone access that was on, the workflows that were running, and those that
+start at a set time. See [Close the window and agents carry on](docs/coding-agents.md#close-the-window-and-agents-carry-on).
 
 When Sovra stops while a coding agent works (a quit, a crash or being ended), a small
 record per agent under `code/unfinished/` keeps its request, its steps and its waiting
@@ -156,10 +225,15 @@ and plugin-deadline checks:
 - The Chrome plugin drives a separate Chrome profile once the person asks for a
   web task; it does not ask again for each page. What it reads can go to the
   selected model provider. Words on a page can try to mislead the model. The
-  helper refuses password and payment fields. While that window is open, Chrome
-  listens on a random local debugging port, so another program running as the
-  same person can control that window and any site signed in there. The everyday
-  Chrome profile is not used. [Chrome](docs/plugins.md#chrome).
+  helper refuses password and payment fields. After each step, the helper sends
+  a bounded viewport screenshot to Sovra so it can be displayed inline in chat
+  (and on paired phones via `DataQuery::Media`); screenshots are skipped when a
+  payment field or filled password field is visible on screen, and screenshot
+  bytes are stored locally and never sent to the model provider. While that
+  window is open, Chrome listens on a random local debugging port, so another
+  program running as the same person can control that window and any site
+  signed in there. The everyday Chrome profile is not used.
+  [Chrome](docs/plugins.md#chrome).
 - Online storage on the public internet, and on a home or office network, uses
   HTTPS. Plain HTTP is only for a service on this computer.
 - A sign-in name is resolved before it is used, and Sovra connects only to the
@@ -169,11 +243,18 @@ and plugin-deadline checks:
   come from different saves, even if the length still matches. Private files
   and development credential files stay owner-only. On Windows they receive an
   owner-only access list with inheritance turned off.
-- The memory database is not encrypted by the app, remote database sign-in is
-  not wired, and logs are not passed through a secret redaction filter. Cached
+- Opt-in local data encryption (`SVE1`) is off by default and covers Sovra's
+  own local stores listed above when turned on; turning it on for an existing
+  unencrypted profile deletes prior plaintext files, which does not guarantee
+  physical erasure of old blocks on SSDs or copy-on-write filesystems.
+  External-process stores, downloaded model weights, training runs, project
+  recordings, and logs stay outside the `SVE1` boundary. Remote database
+  sign-in is not wired. The `logs/` directory is tightened to `0700` on Unix,
+  but logs are not passed through a universal secret-redaction filter. Cached
   training files are checked by size and revision, not rehashed. Rewind
-  snapshots keep old file contents. Owner-only permissions do not stop another
-  program running as the same person.
+  snapshots keep old file contents (encrypted when local encryption is on).
+  Owner-only permissions and local encryption do not stop same-user malware
+  from reading unlocked memory or running as the same OS user.
 - A plugin cannot read the disk or start a program, and it cannot contact a
   host its manifest did not list. It can still send data to a host that was
   listed. A plugin can ask for patterns in activity it was allowed to record.
@@ -241,10 +322,13 @@ raw search responses and page text. Opening a source contacts that website
 from the device where the person chose the link. Treat web content as untrusted.
 
 A paired phone can read the active page, the sidebar names and badges, the
-active plugin workspace ID and labelled page content. This can include account
-names and project details even when a control is scrolled out of view.
-Use the computer to sign out of Sovra, change Development mode or copy its
-connection command.
+active plugin workspace ID and labelled page content while Sovra is unlocked
+and signed in. This can include account names and project details even when a
+control is scrolled out of view. While Sovra is locked or signed out,
+paired-phone remote control is paused (`"Sovra is locked on this computer."`)
+and startup does not allow phone control until Sovra is unlocked and signed in
+locally. Use the computer to sign out of Sovra, unlock or manage encryption,
+change Development mode or copy its connection command.
 
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
@@ -275,13 +359,30 @@ signature checks and installation. Pairing requires a separate invitation.
 
 A paired phone can stage a user-selected JPEG in the currently observed chat. The desktop checks the session, revision, chat identity and size, decodes the image using the normal attachment reader, and chooses its own storage ID. Sending the draft uses the saved picture model, or the active chat model when it supports image input and no picture model was assigned. Phone dictation uses the phone’s speech service and supplies editable text.
 
-A paired phone can fetch a sent attachment by its chat and attachment IDs. Each chunk requires a live authenticated session and a matching attachment on a message in an active chat. The phone cannot supply a filesystem path. iPhone previews a temporary private copy. Android grants read access to the selected viewer for that file.
+A paired phone can send a Chat or Code message in one request (`send_chat`
+or `send_code`) with up to 32 KiB of text without NUL bytes. Both require an
+active authenticated session, a matching observation revision, no active pairing
+invitation and an open desktop window. Both use the normal desktop submit
+path, including project, skill and navigation checks. A text-only message
+cannot send staged files. To send chat attachments, the phone must request
+them explicitly and identify the open chat.
+
+A paired phone can fetch a sent attachment by its chat and attachment IDs, or stream authorized recordings, saved artifacts, project documents, and chat attachments via `DataQuery::Media`. Each bounded 512 KiB chunk travels over the authenticated, end-to-end encrypted Iroh QUIC link (never an unauthenticated LAN HTTP server; relays observe traffic size and timing only), requires a live authenticated session, excludes soft-deleted chats and artifacts, and never accepts a filesystem path. iPhone previews a temporary private copy; Android grants read access to the selected viewer for that file.
 
 A paired phone can read the exact sender, recipient and body of a waiting WhatsApp or Telegram draft and reopen expired drafts in the same chat. Reopening creates a new review with a new ID and never sends. Send consumes one live review after checking its chat, deadline and linked session. A phone cannot grant ongoing trust through this operation. Neither phone app automatically retries an approval after a lost reply.
 
 A paired phone can answer a terminal card that is already waiting in a chat, and only with a choice that card offers. Allow once runs that command once. Always allow saves the same rule the desktop card would save. Don't allow declines it. A choice the card does not offer does not run the command and does not change another card.
 
 ### Projects
+
+Typing a file or folder path into the project chat opens a local review.
+The user must confirm the path and project on the computer before scanning.
+The project reader checks source membership and its switch before showing
+notes or indexed text. Changing the source invalidates an open reading.
+
+The owner's Knowledge map and search include active project records, such as
+meeting notes and board cards. This local view does not grant another chat,
+a group or a model access to project documents.
 
 Explicit project chat commands can change notes, meetings, reminders, board
 cards and enabled sources within the active project. Linking a note copies
@@ -301,9 +402,49 @@ are local, unencrypted media in a separate per-project directory. They are
 not added to the index, sent to a model or included in a project share by
 the recorder. Local programs with file access can still read them.
 
+A paired phone with control access can open project chats and read the
+personal library, including active project notes, indexed text, folder listings
+and meeting notes. Recording metadata includes the project, type, time and size
+(`recording_name`, `recorded_at_ms`, `mime`, `media_kind`, `size_bytes`).
+`DataQuery::LibraryItem` still refuses `"recording"` as a text-reader query.
+To play a recording or view a file on the phone, the phone requests bounded
+512 KiB chunks via `DataQuery::Media` over the authenticated, end-to-end
+encrypted Iroh QUIC connection (never an unauthenticated LAN HTTP server;
+relays observe traffic size and timing only) and plays or displays it locally
+on the phone. Remote phone input never triggers the computer's speakers, media
+players, or desktop browser windows. The library and media queries accept
+opaque, scoped IDs instead of filesystem paths. For every read, Sovra checks
+active-project membership before and after reading, validates generated
+recording names with `SavedRecording::parse_name`, opens files with
+`O_NOFOLLOW`, requires regular non-executable files with `nlink == 1`, validates
+container magic bytes (`RIFF..WAVE..data` or EBML), checks any supplied
+`version_ms`, enforces `offset <= len`, bounds each response to 512 KiB, and
+excludes soft-deleted artifacts and chats.
+A paired phone can also change document links. The apps ask before confirming
+the change, and the computer checks the project revision and item timestamp.
+This grants access to future edits until the link is removed.
+
+The desktop Artifacts library and inline chat cards list recordings by project
+without adding them to search indexes, AI audio uploads or context, or group
+shares. On desktop, WAV audio plays inline through the app's streaming
+`AudioPlaybackDevice` after the same project, `SavedRecording::parse_name`,
+`O_NOFOLLOW`, regular non-executable `nlink == 1`, and container magic-byte
+checks; **Show in chat** presents an authorized item as an inline card.
+Agent tools `list_viewable_items` and `show_in_chat` expose recording metadata
+only (never raw audio bytes). `render_image` rejects arbitrary local filesystem
+paths. HTML, SVG, and Mermaid remain previewed as source on desktop (never
+executed in-app), and `ArtifactKind::Screen` remains confined to the sealed
+plugin browser.
+
+Confirming **Add to project** lets that project's chats read the current saved
+document and future edits. This grants no access to the source conversation,
+older versions or other documents. Removing a link leaves prior replies and
+any independent access through a project chat intact. The link does not
+publish the document to a group.
+
 A [project](docs/projects.md) limits what Sovra's own look-ups may return in a chat.
-Files, notes and folders added to a project, and details learned from its chats, are
-returned only in that project's chats, unless the folder is also connected in
+For chat retrieval, files, notes, folders and details learned in a project are
+restricted to its chats, unless the folder is also connected in
 **Knowledge**. The runtime checks this on every read, in `sovra-core` rules that do not
 depend on the AI's instructions. If the saved projects cannot be read, look-ups are
 refused. Deleting a project keeps its contents held back until it is restored; it does
@@ -316,7 +457,7 @@ looks up is still sent to the AI that chat uses.
 
 The selected AI receives a bounded project inventory including enabled source names,
 active cards, recent meeting excerpts, coding workspace names and excerpts of saved work from the project's
-chats. A coding link grants no file or terminal access. Project tools check current
+chats and linked documents. A coding link grants no file or terminal access. Project tools check current
 membership and board revision. Chat can add and move cards. A dedicated document
 question such as `Ask files: What is due?` in ordinary project chat uses a fresh
 session with only scoped file readers. Sovra rechecks the source version and access
@@ -331,14 +472,320 @@ may show project names, to-do titles and times on paired or locked devices.
 Meeting records stay out of Group copies. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy to the selected group or person. Each preview
-page holds up to 6,000 bytes and the whole copy up to 512 KB. It includes instructions,
-active notes other than an incoming group copy, and enabled file and folder names.
-Sharing omits file contents, local paths, coding links and remembered details.
-Active board cards, saved work and chats require explicit selection on each version.
-These selections can contain quoted file text or sensitive information. Review every
-page. Sovra rechecks membership, permission, recipient and the previous version
-under the group write lock. Group document rules apply after sending.
+Sharing sends one reviewed text copy (or, in **Live Sync** mode, causal
+`ProjectSyncBody` deltas for board cards, notes, meetings, and attached shared
+files) to the selected group, circle, or person. Static snapshot preview pages
+hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
+local paths, coding links, and remembered details. Sovra rechecks membership,
+causal authority (`membership_heads`), permission, recipient, and previous
+version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
+disable tools and exclude `about_you`, personal memories, indexed files, and
+other groups' notes from requests sent to lending peers.
+
+### Workflows
+
+A [workflow](docs/workflows.md) is a list of steps that Sovra follows the same way
+each time. You say in a chat what you want, and Sovra's helper builds it. It does nothing
+until you press **Run**, send its name in a chat, or switch on that it starts by itself.
+
+**What is new is asked about before it runs.** The first time, Sovra lists what the workflow
+will do outside Sovra: the files it reads or changes, the apps it uses, and what it gives to
+the AI you chose for your chats. Your yes covers that from then on. When something is added
+later, you are asked about that. The sentence about the AI is there wherever that AI runs,
+because you can choose another one later. You are not asked about what stays in Sovra, such as
+a line in a chat or a notice, nor about an AI that is given only words you can read in the
+workflow and answers to its questions, as long as its own answer stays in Sovra too.
+
+**Other words that leave Sovra are new as well.** These are the words and values written in a
+step that uses an app, a file or the AI: what it looks for, the text it sends, which file it
+takes, what the AI is asked about something it is given. When Sovra's helper changes one, or
+you bring back an older version, you are asked before the next run. Words you typed into a card
+yourself need no question, if you had said yes to that step before. A place is always asked
+about. Words that stay in Sovra, such as a line in a chat or a note, can change without a
+question. The cards show them.
+
+**So is another question, when something outside Sovra can still come after it.** Your answer
+lets the workflow go on, and the words of a choice are the workflow's. So you are asked before
+the next run when Sovra's helper, or an older version you bring back, changes what a question
+asks, its choices or its boxes, and a step that uses a file or an app, or gives the AI what was
+read, can still be reached from there. A question you wrote on its card
+yourself needs none, if you had said yes to that step before.
+
+**Sovra also asks when another answer than before decides, or when a step is done in more cases
+than before.** The first is so when the answer to one box would go where the answer to another
+went, or would decide what that one decided, even if the question looks as it did. The second
+counts for a step that changes something or sends something off this computer: a look-up that
+waited for your yes, for example, and would now always be done. It makes no difference whether
+the step was moved or taken out and written again.
+
+A question can also show words from a file, an app or the AI. Those are different in each run.
+Sovra asks only when they are taken from somewhere else, or the AI is told to write something
+else. A line the workflow writes in the chat just before a question can say anything. So can a
+question that is added, unless its answer goes on to something outside Sovra.
+
+The question says how much of a very long text it leaves out, and the card has all of it. A
+paired phone cannot say yes when part of what is new does not fit there. Read it on your
+computer then.
+
+**A workflow with a set time starts by itself while it is switched on**, as long as Sovra is
+open and whether or not you are there. What starts is the version you last said yes to, at
+most once for each time, and never for a time before you switched it on. If times were missed
+while Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
+It does not start while everything is stopped, nor after you switched it off.
+
+**A test run changes nothing.** You never have to do one. It shows what each step would do and
+asks its questions, and an answer to one lets nothing through in a real run. It does really
+look: it reads the files the steps name, looks things up in the apps where you allow that, and
+gives your AI what the workflow gives it. Sovra asks you about that first. That a test run worked
+means no fault was found. It does not show that a step will do what you want.
+
+**What a step can do.** It can show a notice on this computer, write a line in a chat and
+save a note. It can list the files in a folder, read the text
+of a file, copy a file, move a file and make a folder. File steps use your account's
+access and do not ask each time. They work only in folders written in the workflow. A
+folder cannot come from what an earlier step found, and Sovra does not follow a link
+out of a folder. A move that replaces a file cannot be put back, so a yes-or-no
+question must stand directly before it.
+
+**Folders a workflow cannot use.** Sovra refuses these when you pick a folder, and again
+each time a step runs, by where the folder really is:
+
+- Sovra's own data folder, and that of its second development copy.
+- Folders that hold passwords and keys, such as `.ssh`, `.aws` and the system's
+  keyrings. The names are the ones [Auto](#auto-mode-for-coding-agents) refuses, and more.
+- The profiles of common browsers, which hold your sign-ins.
+- Folders whose programs start by themselves, such as `.config/autostart` and
+  `Library/LaunchAgents`.
+- Folders the computer keeps its own settings in, such as `/etc` and `C:\Windows`.
+- Your home folder as a whole, and any folder that has one of these inside it.
+
+Every other folder you can open is allowed. Sovra knows these places by a list, so a
+program that keeps its keys somewhere else is not noticed, and neither is a file of keys
+in an ordinary folder. A folder that holds a copy of a home folder deep inside it is
+allowed, because a step reaches only what is directly in its folder. The copy itself is
+refused.
+
+**A step can ask the AI you chose for your chats about a text.** The question and the text go
+to that AI: a program on this computer, or the online service you picked in **Models**. You are
+asked about it once, before the first run that gives the AI something it read from a file or an
+app. After that it happens without a question, also at a set time and when you have chosen
+another AI since, so choose an AI you trust with that text. Only such a step and one in an app
+you connected send anything off this computer.
+
+**What was read never tells that AI what to do.** The step gives the AI a question and a text
+to read. The question holds only the workflow's own words and what a person answered. Nothing
+from a file, a folder or an app can stand in it, not even a file's name, and no answer the AI
+gave about one. Sovra goes by where the words come from: when the workflow is built, when it is
+checked, and once more right before the AI is asked. So this does not depend on the AI noticing
+an order in a letter, or on it obeying Sovra. An older workflow that breaks the rule opens and
+says what to put right. Until then it does not run.
+
+**And the AI can only answer there.** It has no tools. Its answer is text, or a yes or a no. It
+cannot add a step, pick a folder or stand for your yes.
+
+What this does not promise:
+
+- **The answer can still be wrong.** The AI reads the text, and a text can be written to mislead
+  it. When the workflow goes by such an answer, the text can decide which of the ways you see on
+  the cards is taken. On such a way a step can copy or move a file in the folders you agreed
+  to without asking again. Where that matters, put a question to yourself before the step.
+- **The words of the question can be the helper's**, and the helper may have read something in
+  your chat while it built. Read them on the card.
+- **What a person answers counts as theirs**, also when they copied it from a letter. Whoever may
+  answer a question of the workflow can tell the AI what to do, if the workflow hands their
+  answer on as the question.
+- **An app can have an AI of its own.** This rule is for the AI Sovra asks. What a step read goes
+  to an app only after you have seen it and said yes, but Sovra cannot tell what the app does
+  with it.
+
+**A step can use an app you connected, and only as far as you allowed.** For each app under
+**Connections** you say whether workflows may look things up there, change things there,
+both or neither. Right before each call Sovra checks
+again, by rules in its own code and not by asking an AI:
+
+- The app is connected and not paused, the tool is on, you allow workflows to use it, and
+  it still says about itself what it said when you allowed it. Sovra reads that from the
+  app once more each time. A tool that changed waits until you have looked at it.
+- A step that changes something runs only after your yes, with exactly what you were shown.
+- So does a step that hands an app what an earlier step read, a look-up included.
+- What an app answers is kept as text. Nothing in it can add a step, choose what the next
+  one does or stand for your yes.
+- When the app asks something back while it works, Sovra says no for you.
+
+A look-up whose words are written in the workflow needs your yes once, and again when those
+words change. After that it happens without a question, also when the workflow starts by itself.
+The app then learns what is looked up, and when. **An app
+says itself which of its tools only look.** Sovra takes any other tool as one that changes
+things, and cannot notice an app that says so falsely. Allow only apps you trust. A connected
+program on this computer runs with your own rights, whatever its tools say.
+
+When Sovra sent a change and heard nothing back, it says that it cannot tell, asks you, and
+does not send it again by itself.
+
+What a workflow holds can also leave in other ways:
+
+- When Sovra's helper builds or reads a workflow in chat, the AI that chat uses gets
+  its name, its steps and the full location of its folders.
+- A run writes in the chat where you pressed **Run**, otherwise where the workflow last ran or
+  was built, otherwise in a chat of its own. What it says and asks stands there, with your
+  answers and with how a run went that you started by its name. This can hold text from your
+  files. When you write in that chat, its AI gets those lines too. It is told that a workflow
+  wrote them, and that they are text to read and not something you asked for. It can still be
+  misled.
+- When you share a project's chat with a group, the lines already in it are shared too. Each
+  begins with "A workflow:". A run writes nothing more in a project's chat once other people
+  share the project, nor in a chat that answers WhatsApp or Telegram.
+- A paired phone can see workflows, their chats, their notes and their notices.
+- You can share a saved workflow with a group from **Artifacts**.
+- A folder that another program copies to an online service is an ordinary folder to
+  Sovra. What a step saves there can leave.
+
+**Only you can have a workflow made in a chat.** Sovra's helper can make one in two cases:
+
+- **You ask for it in your own message.** You begin with `/workflows` and your words, or your
+  words clearly ask for one, or you write more after a request that brought nothing yet, as
+  when the helper asked you something. One message makes one workflow. When your words ask
+  without the shortcut, Sovra looks for that only up to the first empty line, quote (`>`) or
+  piece of code, because what you copied from an email or a page most often comes after one.
+- **You press Build it on a plan.** Sovra shows a plan when an app has to be connected first,
+  when another plan still waits, or when the helper offers a workflow you did not ask for. One
+  press makes one workflow. Typing yes does not.
+
+What this does not cover: text you paste right behind your own words, without an empty line,
+counts as yours. After `/workflows`, and when you write more after such a request, all of your
+message counts. And the AI always reads the whole message, so words in something you pasted can
+change what it builds. Look at the cards before you press **Run**.
+
+While it plans or builds, the helper has the tools for workflows and no others: it cannot run
+a command, open a file, search the web or send anything then. Once there is a workflow or a
+plan, or when you press **Not now**, send another shortcut or start a new chat, it has all its
+tools again. What Sovra says it has built is read from the saved steps, not from what the
+helper says. Sovra does not check whether the steps are what you meant, or match a plan.
+
+**The helper cannot decide for you.** It has no way to run a workflow, switch one on, keep its
+own suggestion, delete or restore a workflow, stop a run or answer a question. Before it
+changes something you made or changed yourself, Sovra keeps your workflow as a version, which
+you can bring back.
+
+- **In a workflow that starts by itself** and sends or changes something outside Sovra, every
+  change the helper makes to what it does waits for your **Keep**.
+- **In any other workflow** its changes are made at once. Nothing new in them happens before
+  you said yes to it at the next **Run** or at the switch.
+- **Your own change** to a workflow that starts by itself counts a few seconds after you made
+  it when there is nothing new in it. Otherwise it waits until you press **Make it live** or
+  **Run**, and what you said yes to before goes on starting until then.
+
+**What a connected app says about itself reaches the AI as the app's words.** When a plan
+or a workflow is about an app you connected, such as Notion, the AI that chat uses gets the
+app's name, the names of what it can do there, and at most 100 letters of the app's own
+description of each, marked as the app's words. Such a description can still mislead the AI.
+It cannot let a workflow do more than you allowed under **What may workflows do in …?**, and
+it cannot take away the question a workflow asks you before it changes something in an app.
+Sovra never connects an app by itself, and uses only the official address from its own
+list or one that you typed.
+
+**A test run asks first about everything it really does.** Sovra lists each folder and file it
+will read, each look-up in an app and what your AI will be given, and does none of it until you
+say yes. What you said yes to before a run is not asked about again. Your yes counts for the
+workflow exactly as you read it: after any change you are asked again. It allows no run. A
+phone cannot give this yes. What a test run reads is not written in a chat and not told to Sovra's helper. Your
+AI gets it only from a step that asks the AI.
+
+**Only a person starts one by its name.** A workflow you have run or switched on before runs
+when you send its shortcut, such as `/morning-summary`, in Sovra or from a paired phone. In an
+answer of the AI, a page, a document or a task in Schedules the same words start nothing. In a
+chat that answers WhatsApp or Telegram they are words for the AI. The shortcut goes through
+every check that **Run** goes through, and what is new is asked about under **Run**. A workflow
+never gets the shortcut of a skill, and wherever it stands among skills it is marked
+**Workflow** with its name in quotes.
+
+A yes counts for the version you were shown. If the workflow changes while you are reading
+what is new or what the helper suggests, your yes is not used, and Sovra asks you to look
+again. A place in that question is never cut.
+
+**What a yes lets through is on the card that asks.** The question stands in a block of
+its own, because those words are the workflow's or come from a file. Under it, in Sovra's
+words, is exactly what the step will do, with every folder in full, what cannot be undone,
+and by when you have to answer. When your choice or your words are given to an app, the card
+says which one. It does not say when only the AI or a file gets them. When all of that does not
+fit on screen, **Yes** stays off until you have scrolled to its end. **No** never waits. An
+answer that comes too late, or that someone gave already, does nothing. An answer counts as soon
+as Sovra has saved it. If Sovra closes right after that, the line about it in the chat can be
+missing. **Past runs** has it.
+
+**Stop** stops a run: a step that has begun may finish, and nothing after it starts.
+**Stop everything** on the Workflows page stops every run, and none starts until you
+press **Let workflows run again**.
+
+A paired phone counts as you here. Through the window it can change a workflow, do a test run,
+run it, stop it, switch it on or off, answer its questions and delete it. By message, also
+while Sovra's window is closed, it can read your workflows, their runs and their questions, and
+it can do a test run, run and stop them, switch them on and off, answer a question and approve
+a plan. Sovra sends the phone what is new before a run, and does not run until the phone says
+that you said yes. It cannot see whether the phone app showed you the question. A phone cannot
+change or delete a workflow by message, or keep a change the helper suggests. Each press on the
+phone is done once, names what was on the phone's screen, and is refused when that is no longer
+what is there. A question is sent with the exact thing a yes lets through, or without what an
+answer needs. Anyone holding your unlocked phone can do all of this; remove a lost phone under
+**Remote control**. Sovra writes down which phone changed a workflow, said yes to a suggestion,
+switched it on or off, deleted it, started or stopped a run, or answered. It does not write
+down where a workflow was made, an undo or a redo, a version kept or brought back, or a
+suggestion declined.
+
+**What is kept.** Every run, a test run too, keeps a history in Sovra's data folder. It holds
+what each step was given and gave back: file names, up to 128 KB of text from each file read,
+the words of questions, and your answers. It is not encrypted. Other programs running under
+your account can read it and change it.
+
+- Deleting a workflow deletes the history of all its runs. A run that is still going is
+  stopped first.
+- Sovra keeps at most 1,000 runs of one workflow. When there are more, the ones that
+  started first are deleted. A run that has not ended is never deleted this way, and
+  neither is one that started today, so a very busy day can go over the limit.
+- The limit counts runs, not space, and there is no way to delete the history of one run.
+- Something stays: the names of the events that started the runs, so that an old event
+  cannot start a second run, and the deleted workflow itself, which no page shows any
+  more. The files and notes a run made and the lines it wrote in chats stay where they are.
+
+**Be careful about these things.**
+
+- Choose a folder that holds only what the workflow needs.
+- A test run that worked is no promise that the workflow does what you want.
+- Read the cards, not only **What it is allowed to do**. The words of a question, a message
+  and a notice are the workflow's own words. Sovra refuses hidden characters in them, and
+  line breaks where they are shown on one line. Beside the chat, one that was saved before
+  is shown as a mark, so the words cannot pass for a heading of Sovra's. Sovra does not
+  judge what they say. A notice from a workflow is titled with that workflow's name.
+- When you are asked directly before a step that copies or moves a file, your yes covers
+  the file as it was when you were asked. If it changes before you answer, Sovra leaves it
+  alone and asks you what to do. A question further up covers no file.
+- "There is a way back" means that what would put a change back is known. Nothing in
+  this version does it for you.
+- If Sovra cannot save at that moment, a stop still holds while Sovra is open, and Sovra
+  keeps trying to save it. If Sovra closes before a stop of one run is saved, that run can
+  go on at the next start. A run that was going when you switched its workflow off does not.
+- The rules for files have been tried on Linux only, not on macOS or Windows.
+
+What holds each of these, and what is not covered, is in the
+[security assessment](docs/security-assessment.md#workflows).
+
+### Connected folders
+
+Sovra copies the text of files in a connected folder into its own index, which is not
+encrypted. On Linux it never reads the kernel's view of running programs and devices
+(`/proc`, `/sys` and others like them): the environment of a program can hold passwords
+and keys. Such a folder cannot be connected, and inside a connected folder it is left
+out and named in the scan report. So are network drives, connected services, temporary
+storage and read-only images, unless that folder was connected itself. macOS and Windows
+have no such rule. A file that holds more or less data than its size states is refused
+on every system.
+
+Versions up to 0.66.0 did read those folders when `/` was connected. Sovra now deletes
+what they stored, with the search entries and automatic knowledge made from it, and
+overwrites the space. Scraps can remain in unused parts of the index file. Knowledge a
+person accepted, saved answers and summaries are kept. Text that was already sent to an
+online helper cannot be called back, so change the passwords and keys your programs use
+if one searched that folder.
 
 ### Auto mode for coding agents
 
@@ -366,6 +813,48 @@ runs) runs, so the list stops an agent's mistake, not an attacker. Choosing Auto
 trusting the agent with the person's account. See
 [Auto](docs/code-tab.md#four-steps) and
 [`catastrophe.rs`](crates/sovra-core/src/code/catastrophe.rs).
+
+### Project terminal
+
+[Code → Terminal](docs/code-tab.md#project-terminal) starts an interactive
+shell under your computer account. It inherits the host environment and can
+access files outside the starting folder. A coding session's approval mode
+does not limit commands you type or paste. Only open projects you trust.
+The full terminal tab blocks paired-phone window control while visible.
+Development mode still allows local UI testing, including keyboard input.
+
+### Running a project and showing its page
+
+**Run** in [Code](docs/code-tab.md#see-your-project-running) starts an app or website
+project's own command, such as `npm run dev`, without a helper and **without the helper's
+approval cards**. Pressing Run (or **Start**) is the approval. The button's name, its
+tooltip, the pane and the terminal show the exact command, and Sovra refuses to start when
+the project's command changed after it was shown. The command, the scripts of the packages it installs and
+everything they start run unsandboxed under your computer account, whatever the session's
+approval mode is. Only run projects you trust. A phone cannot start one this way: its Run
+goes to the helper, with the helper's usual questions.
+
+The project's page is **code Sovra does not control, shown in a web view inside Sovra's
+window**. That web view has no channel to Sovra, no developer tools, no saved cookies or
+storage, no downloads and no camera, microphone or clipboard permission. The page itself
+stays on this computer's own addresses (`localhost`, `127.0.0.1`, `[::1]`). A link
+elsewhere opens only in your own browser, and only from a Sovra button that names the
+site. On a Mac and Linux that includes frames from other sites inside the page. Like in
+any browser, a page can still load pictures, scripts and data from the internet and send
+what you type into it; the web view is not a network barrier. It is separate from the sealed browser for plugins and screens, whose stricter
+limits are unchanged.
+
+Sovra also shows a page that a helper, or a program in a session's terminal, says is
+running. That is text anyone can write, so it may not choose what is requested. Until you
+press a button, Sovra asks only the first page (`GET /`) of the named server on this
+computer, less and less often while nothing answers, and only a server's first page opens
+by itself. For an address with a path, a query or a `#` part, **See it running** names the
+whole address, and your press opens it. What your own Run prints is asked and opened as
+printed.
+
+For a plain `index.html`, Sovra serves the project folder itself, on this computer only
+and while it runs. Other programs on the computer can read those files meanwhile. Hidden
+files and anything outside the folder are never served.
 
 ### Helpers in other terminals
 
@@ -496,8 +985,8 @@ and web excerpts, which should be treated as untrusted references.
 Opening Git, refreshing and reviewing a merge use local data. A paired
 phone can read branch names, worktree paths, commit details and changed file
 names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The computer rechecks the destination
-and reviewed commits. A pull can contact the configured upstream over HTTPS
+or a fast-forward pull after review. The confirmation must match the kind
+of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
 or SSH or read an absolute local path. Git prompts and credential helpers
 are disabled. SSH can use existing authentication. These actions never push,
 switch branches or remove the source worktree. Git hooks are disabled and

@@ -89,6 +89,8 @@ pub enum AgUiWidget {
         title: String,
         artifact_kind: crate::artifacts::ArtifactKind,
     },
+    /// A rich inline recording, artifact, project document, or attachment card.
+    MediaItem(crate::chat_media::ChatMediaItem),
     /// A computer-pool card: setup steps, the computers, or a job.
     Pool(crate::pool::PoolCard),
     /// The chat helper's offer to start this work in Code. Nothing happens until the
@@ -99,6 +101,12 @@ pub enum AgUiWidget {
     /// In-chat prompt and live step-by-step progress card for installing or
     /// connecting a required connector or official plugin.
     ConnectorSetup(crate::skills::ConnectorSetup),
+    /// The plan for a new workflow, with **Build it**, **Change the plan** and
+    /// **Not now**. Only a press of **Build it** lets the helper build.
+    WorkflowPlan(crate::workflow_builder::PlanCard),
+    /// What came of sending a workflow's name in this chat. The message's own
+    /// words say it; this is what they are about, and leads to the run.
+    WorkflowRun(crate::workflow_chat::RunByName),
 }
 
 /// Live activity payload for AG-UI `ACTIVITY_SNAPSHOT` (team card or research board).
@@ -358,7 +366,7 @@ pub fn llm_setup_widget_for_stage(
                 version: 2,
                 components: vec![UiComponent::Card {
                     title: "Step 2 of 2 · Pick the AI you want to talk to".to_owned(),
-                    description: "Choose one of our suggestions. You'll come straight back here to chat, and your message will be ready to send again.".to_owned(),
+                    description: "Choose one of our suggestions. You'll come straight back here to chat, and a message that is waiting is sent by itself.".to_owned(),
                     children: vec![
                         UiComponent::Alert {
                             title: "Almost there".to_owned(),
@@ -489,6 +497,26 @@ pub struct MapPlace {
     pub longitude_micro: Option<i32>,
 }
 
+impl MapPlace {
+    /// Valid `(latitude, longitude)` in degrees, or `None` when either coordinate
+    /// is missing or outside real Earth bounds.
+    #[must_use]
+    pub fn coordinates(&self) -> Option<(f64, f64)> {
+        let (lat_m, lon_m) = (self.latitude_micro?, self.longitude_micro?);
+        let lat = f64::from(lat_m) / 1_000_000.0;
+        let lon = f64::from(lon_m) / 1_000_000.0;
+        if lat.is_finite()
+            && lon.is_finite()
+            && (-90.0..=90.0).contains(&lat)
+            && (-180.0..=180.0).contains(&lon)
+        {
+            Some((lat, lon))
+        } else {
+            None
+        }
+    }
+}
+
 /// How a comparison of numbers is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -544,6 +572,24 @@ pub fn microdegrees(degrees: f64) -> Option<i32> {
         reason = "scaled is rounded and range-checked to fit in i32"
     )]
     Some(scaled as i32)
+}
+
+/// Millionths of a degree for a real Earth latitude (`-90..=90`), or nothing.
+#[must_use]
+pub fn latitude_micro(degrees: f64) -> Option<i32> {
+    if !degrees.is_finite() || !(-90.0..=90.0).contains(&degrees) {
+        return None;
+    }
+    microdegrees(degrees)
+}
+
+/// Millionths of a degree for a real Earth longitude (`-180..=180`), or nothing.
+#[must_use]
+pub fn longitude_micro(degrees: f64) -> Option<i32> {
+    if !degrees.is_finite() || !(-180.0..=180.0).contains(&degrees) {
+        return None;
+    }
+    microdegrees(degrees)
 }
 
 /// Thousandths of a chart value, or nothing when it is not a finite comparison.

@@ -48,6 +48,9 @@ impl ProjectsView {
             match action {
                 A::Home => view.panel = Panel::Closed,
                 A::Board => view.board_now(&id, cx),
+                A::Agents => view.panel = Panel::Agents,
+                A::Saved => view.artifacts_now(&id, cx),
+                A::Recordings => view.recordings_now(&id, cx),
                 A::Card(number) => {
                     let card = project.board.cards.iter().find(|card| card.id == number).cloned();
                     view.board_now(&id, cx);
@@ -120,7 +123,7 @@ impl ProjectsView {
                 }
                 // These need a chat or explicit confirmation managed by the shell.
                 A::Draft(_) | A::Artifact(_) | A::OpenChat(_) | A::NewChat | A::Delete
-                | A::Remove(_) | A::StopRecording => return,
+                | A::Remove(_) | A::ReviewSource(_) | A::OpenSource(_, _) | A::StopRecording => return,
             }
             cx.notify();
         });

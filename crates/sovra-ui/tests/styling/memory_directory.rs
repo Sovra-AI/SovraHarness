@@ -53,6 +53,8 @@ fn subject_directory_search_paging_and_selection_fit_every_layout(cx: &mut TestA
             );
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "knowledge-more-toggle", cx);
+                window.click("knowledge-more-toggle", cx);
                 reveal(window, "knowledge-memories", cx);
                 window.click("knowledge-memories", cx);
                 window.render_frame(cx);

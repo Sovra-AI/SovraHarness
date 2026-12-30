@@ -34,6 +34,7 @@ pub use presence::{
 mod private_storage;
 mod project_prep;
 mod projects;
+mod projects_sync;
 mod records;
 mod remote_control;
 mod remote_reference;
@@ -41,17 +42,21 @@ pub use development::{DevelopmentConfig, run_development_mcp};
 pub use remote_control::{RemoteConfig, RemoteEndpointFactory, RemoteEndpointFuture};
 pub use remote_reference::{RemoteReferenceClient, run_remote_reference};
 mod bug_reports;
+mod chat_media;
 mod file_index;
 mod files;
+mod media_playback;
 pub use bug_reports::BugReportStorage;
 mod github;
 mod google;
 mod google_browser;
 mod groups;
+mod held_words;
 mod knowledge_analysis;
 mod local_endpoint;
 mod local_host;
 mod local_models;
+mod map_tiles;
 mod mcp;
 mod memory_capture;
 mod memory_review;
@@ -81,12 +86,26 @@ pub use mcp::{
 pub use terminal::TerminalConfig;
 mod teams;
 mod training;
+pub mod workflow_actions;
+mod workflow_builder;
+mod workflow_desk;
+mod workflow_runs;
+mod workflow_talk;
+pub use workflow_runs::{
+    WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
+    workflow_store_handoff,
+};
+mod vault;
+pub mod workflows;
 pub use ai_tiers::LayaSetup;
 pub use groups::{GroupServices, QrEncoder, TransportFactory, TransportFuture};
 pub use models::ModelsConfig;
 pub use schedules::{JsonScheduleStore, MemoryScheduleStore};
 pub use storage::StorageConfig;
 pub use training::TrainingConfig;
+pub use vault::{
+    SwitchableMemoryStore, VaultConfig, VaultFlushOp, VaultMemoryOp, VaultMigrateAdaptersOp,
+};
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -455,6 +474,7 @@ pub fn start_with_auth(
         agent_config,
         RuntimeServices {
             voice: None,
+            playback: None,
             code: None,
             training: None,
             memory_extraction_slots: 0,
@@ -486,10 +506,13 @@ pub fn start_with_auth(
             schedule_search: None,
             notifications: None,
             screen_packages: None,
+            map_tiles_dir: None,
             recording_selector: None,
             projects: None,
             updates: None,
             presence: None,
+            workflows: None,
+            vault: None,
         },
     )
 }
@@ -500,6 +523,8 @@ pub struct RuntimeServices {
     /// Fixed bundled executable selected by the composition root, never a workspace.
     pub auth_plugin: Option<std::path::PathBuf>,
     pub voice: Option<VoiceConfig>,
+    /// Local streaming WAV playback device for inline chat audio cards.
+    pub playback: Option<Arc<dyn sovra_core::media_playback::AudioPlaybackDevice>>,
     pub code: Option<CodeConfig>,
     pub training: Option<TrainingConfig>,
     /// Background extraction slots, 1–16; zero selects the default of four.
@@ -553,6 +578,8 @@ pub struct RuntimeServices {
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
     pub screen_packages: Option<std::path::PathBuf>,
+    /// Disk cache for OpenStreetMap tiles shown in chat place maps.
+    pub map_tiles_dir: Option<std::path::PathBuf>,
     /// Local X11 display or explicitly selected macOS output monitor.
     pub recording_selector: Option<String>,
     /// Private folder for the files and notes people put in their projects.
@@ -563,6 +590,12 @@ pub struct RuntimeServices {
     /// Answers other copies of Sovra, counts what keeps this one running, and stops
     /// in order on a signal. `None` for runs without a window.
     pub presence: Option<PresenceConfig>,
+    /// Where workflow runs are kept and what carries their actions out. `None`
+    /// leaves workflows to be built and kept, and never run.
+    pub workflows: Option<WorkflowServices>,
+    /// Opt-in local data encryption (`vault.json`, cipher, memory/adapter migration hooks).
+    /// `None` keeps local encryption off for tests and minimal runtimes.
+    pub vault: Option<VaultConfig>,
 }
 
 impl std::fmt::Debug for RuntimeServices {
@@ -611,8 +644,15 @@ pub fn start_with_services(
             ));
             // Adapters may schedule asynchronous cleanup when their final handle
             // drops. Keep the executor alive for that work before cancelling it.
+            let closing = std::time::Instant::now();
             runtime.block_on(drain_adapter_tasks(runtime.metrics()));
+            let adapters = closing.elapsed();
             drop(runtime);
+            tracing::debug!(
+                adapters_ms = adapters.as_millis(),
+                executor_ms = closing.elapsed().saturating_sub(adapters).as_millis(),
+                "what was left to close is closed"
+            );
             let _ = events.send_blocking(Event::Stopped);
             clean.store(true, std::sync::atomic::Ordering::SeqCst);
             drop(stopped);
@@ -650,6 +690,7 @@ async fn serve(
     let RuntimeServices {
         auth_plugin,
         voice,
+        playback,
         code,
         training,
         memory: memory_factory,
@@ -680,11 +721,44 @@ async fn serve(
         schedule_search: schedule_search_override,
         notifications: notifications_directory,
         screen_packages,
+        map_tiles_dir,
         recording_selector,
         projects: projects_directory,
         updates: updates_config,
         presence,
+        workflows: workflow_services,
+        vault: vault_config,
     } = services;
+    let vault_cipher = vault_config
+        .as_ref()
+        .map_or_else(sovra_core::SharedVaultCipher::plaintext, |cfg| {
+            cfg.cipher.clone()
+        });
+    let access_gate = vault::WorkspaceAccessGate::new();
+    let runtime_file_targets = vault_config
+        .as_ref()
+        .map(|cfg| {
+            vault::RuntimeFileTargets::collect(
+                &cfg.data_dir,
+                code.as_ref().map(|c| c.directory.as_path()),
+                notifications_directory.as_deref(),
+                mcp_catalogue.as_deref(),
+                storage.as_ref().map(|s| s.directory.as_path()),
+                terminal.as_ref().map(|t| t.settings_path.as_path()),
+                remote_control.as_ref().map(|r| r.directory.as_path()),
+            )
+        })
+        .unwrap_or_default();
+    let mut vault_startup = vault::VaultRuntime::initialize(
+        vault_config,
+        memory_factory,
+        runtime_file_targets,
+        &access_gate,
+    )
+    .await;
+    let memory = vault_startup.memory.clone();
+    let started_locked = vault_startup.started_locked;
+    let initial_vault_status = vault_startup.initial_status.take();
     // First, so another copy is answered while the saved work is still opening, and
     // last in front of the window, so it counts what every service reports.
     let (presence, ui_events) = match (presence, completion) {
@@ -730,15 +804,17 @@ async fn serve(
     let events = connections.route_events(ui_events, &handle);
     let connector_hub = remote_control::connectors::ConnectorHub::new();
     let events = connector_hub.observe_events(events, &handle);
-    let mut auth = auth::AuthRuntime::start(
+    let mut auth = auth::AuthRuntime::start_with_gate(
         signin,
         google.clone(),
         models.as_ref().map(|config| config.repository.clone()),
         events.clone(),
         &handle,
+        Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
-    let google = google::GoogleRuntime::start(google, events.clone(), &handle);
+    let google =
+        google::GoogleRuntime::start(google, events.clone(), Some(auth.reloader()), &handle);
     // The plugin reader uses the same connection for private plugin repositories.
     let mut phone_install = phone_install::PhoneInstaller::new(
         github.clone(),
@@ -749,11 +825,23 @@ async fn serve(
     let github = github::GitHubRuntime::start(github, bug_reports, events.clone(), &handle);
     let microsoft =
         microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
-    let storage = storage::StorageRuntime::start(storage, files.clone(), events.clone(), &handle);
+    let storage = storage::StorageRuntime::start_with_vault(
+        storage,
+        files.clone(),
+        events.clone(),
+        &handle,
+        vault_cipher.clone(),
+    );
     let groups = groups::GroupRuntime::start(group_services, events.clone(), &handle);
     let training =
         training::TrainingRuntime::start(training, events.clone(), groups.training(), &handle);
-    let terminal = terminal::TerminalRuntime::start(terminal, events.clone(), &handle).await;
+    let terminal = terminal::TerminalRuntime::start_with_vault(
+        terminal,
+        events.clone(),
+        &handle,
+        vault_cipher.clone(),
+    )
+    .await;
     let chrome_bridge = chrome::start(&handle);
     let mut file_index = file_index::IndexRuntime::start(
         index.clone(),
@@ -768,6 +856,8 @@ async fn serve(
     let load_skills = skill_store.is_some() || plugin_store.is_some();
     let screen_store = plugin_store.clone();
     let code_tools = Arc::new(plugins::code::CodeTools::default());
+    // A workflow's shortcut never has a skill's name, so the two tell each other theirs.
+    let (skill_shortcuts, workflow_shortcuts) = workflow_desk::ShortcutLink::pair();
     let skills = skills::SkillsRuntime::start(
         skill_store,
         plugins::PluginServices {
@@ -777,6 +867,7 @@ async fn serve(
             engine: plugin_code,
             code: Arc::clone(&code_tools),
         },
+        skill_shortcuts,
         events.clone(),
         commands_tx.clone(),
         &handle,
@@ -792,7 +883,7 @@ async fn serve(
     let memory_repository = models.as_ref().map(|config| config.repository.clone());
     let mcp_repository = models.as_ref().map(|config| config.repository.clone());
     if models.is_none() {
-        memory_control.publish(true, harness.clone());
+        memory_control.publish(true, harness.clone(), false);
     }
     let models = models.map(|config| {
         models::ModelsRuntime::start(
@@ -802,16 +893,16 @@ async fn serve(
             memory_control.clone(),
         )
     });
-    let mut mcp = mcp::McpRuntime::start(
+    let mut mcp = mcp::McpRuntime::start_with_vault(
         mcp_repository,
         mcp_catalogue,
         mcp_sample_program,
         terminal.environment(),
         events.clone(),
         &handle,
+        vault_cipher.clone(),
     );
     mcp.set_home(code.as_ref().and_then(|code| code.home.clone()));
-    let memory = open_memory(memory_factory).await;
     // First after the store opens: it closes the gate until projects are read.
     let mut projects = projects::ProjectsRuntime::start(
         memory_control.projects().clone(),
@@ -842,14 +933,46 @@ async fn serve(
         terminal.project_access(),
     );
     artifact_library.attach_mining(Arc::clone(&code_tools));
+    artifact_library.attach_actions(mcp.workflow_actions());
+    // The desk names each workflow it turns off; whatever runs workflows
+    // listens, and the desk knows nothing more of it.
+    let (workflow_turned_off, workflows_turned_off) = async_channel::unbounded();
+    // What looks at this computer's folders is handed over for the built-in
+    // actions. The desk asks the same one where a folder a person picked
+    // really is.
+    let workflow_files = workflow_services
+        .as_ref()
+        .and_then(|services| match &services.actions {
+            WorkflowActions::BuiltIn { files } => Some(Arc::clone(files)),
+            WorkflowActions::Runner(_) => None,
+        });
+    let workflow_desk = workflow_desk::WorkflowDesk::start(
+        memory.clone(),
+        artifact_library.clone(),
+        workflow_files,
+        mcp.workflow_actions(),
+        workflow_desk::DeskTells {
+            events: events.clone(),
+            turned_off: workflow_turned_off,
+            shortcuts: workflow_shortcuts,
+        },
+        &handle,
+    );
+    let workflow_builders = workflow_builder::ChatBuilders::new(
+        workflow_desk.reader(),
+        mcp.services(),
+        events.clone(),
+        &handle,
+    );
     // Before the runtimes whose events become notifications (Code, updates,
     // schedules): everything started from here emits through the inbox, which picks
     // out what to tell. Ready goes through it too and stays ahead of the saved list.
-    let (notifications, events) = notifications::NotificationsRuntime::start(
+    let (notifications, events) = notifications::NotificationsRuntime::start_with_vault(
         notifications_directory,
         events,
         &handle,
         memory_control.projects().clone(),
+        vault_cipher.clone(),
     );
     let screens = screens::ScreenRuntime::new(
         artifact_library.clone(),
@@ -873,6 +996,7 @@ async fn serve(
         screen_packages,
     );
     screens.tidy(&handle);
+    let map_tiles = map_tiles::MapTileService::new(map_tiles_dir, events.clone());
     let home_folder = code.as_ref().and_then(|config| config.home.clone());
     let mut project_prep = project_prep::Worker::new(
         home_folder.clone(),
@@ -902,6 +1026,7 @@ async fn serve(
                 )
             }),
             show_unfinished: presence.is_some(),
+            vault: vault_cipher.clone(),
         },
         events.clone(),
         &handle,
@@ -973,8 +1098,17 @@ async fn serve(
         %version,
         adk_configured = harness.is_some(),
         memory_configured = memory.is_some(),
+        vault_locked = started_locked,
         "runtime started"
     );
+    if let Some(status) = initial_vault_status
+        && events
+            .send(Event::Vault(sovra_core::VaultEvent::Status(status)))
+            .await
+            .is_err()
+    {
+        return;
+    }
     if events
         .send(Event::Ready {
             version: version.clone(),
@@ -984,8 +1118,23 @@ async fn serve(
     {
         return;
     }
+    // Workflows start by themselves, so the apps they use are connected before
+    // anybody opens a window.
+    mcp.begin();
     let updates = updates::UpdatesRuntime::start(updates_config, &version, events.clone(), &handle);
     let voice = voice::VoiceRuntime::start(voice, events.clone(), &handle);
+    let mut media_playback =
+        media_playback::MediaPlaybackRuntime::new(playback.clone(), events.clone());
+    let live_attachments = chat_media::LiveChatAttachments::default();
+    let chat_media_provider: Arc<dyn sovra_core::chat_media::ChatMediaProvider> =
+        Arc::new(chat_media::RuntimeChatMediaProvider {
+            meetings: Some(projects.meetings()),
+            artifacts: Some(artifact_library.clone()),
+            memory: memory.clone(),
+            files: files.clone(),
+            live_attachments: live_attachments.clone(),
+            playback: playback.clone(),
+        });
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
             store.clone(),
@@ -1000,7 +1149,63 @@ async fn serve(
     }
     let mut chat_history =
         chat_history::ChatHistoryRuntime::start(memory.clone(), events.clone(), &handle);
-    if memory.is_some() {
+    // After the inbox and the counting: a question that waits becomes an item
+    // behind the bell, and a run in progress keeps Sovra when its window closes.
+    // After the saved chats too: the built-in actions write into them. The driver
+    // itself comes up in the background, once its store is open.
+    let workflow_talk = workflow_talk::WorkflowTalk::new(
+        chat_history.lines(),
+        workflow_desk.reader(),
+        memory_control.projects().clone(),
+        groups.knowledge.clone(),
+    );
+    let workflow_runs = workflow_runs::WorkflowRuns::start(
+        workflow_services.map(|services| {
+            let runner: Arc<dyn sovra_core::workflows::ActionRunner> = match services.actions {
+                WorkflowActions::Runner(runner) => runner,
+                WorkflowActions::BuiltIn { files } => {
+                    let titles = workflow_desk.titles();
+                    Arc::new(
+                        workflow_actions::BuiltinActionRunner::new(
+                            notifications.poster(),
+                            workflow_talk.clone(),
+                            artifact_library.clone(),
+                            files,
+                        )
+                        .with_ai(Arc::new(workflow_actions::ChosenForChats {
+                            chosen: models.as_ref().map(|models| models.execution.clone()),
+                            otherwise: harness.clone(),
+                        }))
+                        .with_titles(move |workflow| titles.of(workflow)),
+                    )
+                }
+            };
+            // A step that uses a connected app goes the way a chat's call does.
+            let clock = services
+                .clock
+                .clone()
+                .unwrap_or_else(|| workflows::WorkflowClock::system(local_zone));
+            let apps =
+                workflow_actions::ConnectedRunner::new(mcp.caller(), mcp.workflow_actions(), clock);
+            workflow_runs::BringUp {
+                store: services.store,
+                runner: Arc::new(workflow_actions::Runners::new(apps).with(&runner)),
+                settings: services.settings,
+                clock: services.clock,
+                records: memory.clone(),
+            }
+        }),
+        workflow_runs::FromTheDesk {
+            reader: workflow_desk.reader(),
+            run_door: workflow_desk.run_door(),
+            turned_off: workflows_turned_off,
+        },
+        workflow_talk,
+        mcp.workflow_actions(),
+        events.clone(),
+        &handle,
+    );
+    if memory.is_some() && !started_locked {
         chat_history.load();
     }
     let development = development
@@ -1071,6 +1276,17 @@ async fn serve(
             }
         })
     };
+    // What a phone does with workflows works while the window is closed, and
+    // building one by chat does not: the window tells the runtime which it is.
+    let window_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let phone_workflows = remote_control::workflows::PhoneWorkflows::new(
+        workflow_desk.reader(),
+        workflow_desk.person(),
+        workflow_runs.reader(),
+        workflow_builders.clone(),
+        Arc::clone(&window_open),
+        handle.clone(),
+    );
     let remote_control = remote_control::RemoteRuntime::start(
         remote_control,
         events.clone(),
@@ -1078,6 +1294,7 @@ async fn serve(
         remote_control::RemoteData {
             meetings: Some(projects.meetings()),
             groups: Some(groups.summary.clone()),
+            groups_runtime: Some(groups.clone()),
             artifacts: Some(artifact_library.clone()),
             files: files.clone(),
             memory: memory.clone(),
@@ -1092,10 +1309,46 @@ async fn serve(
             approvals: terminal.phone_bridge(),
             messaging: Some(connections.clone()),
             connectors: Some(connector_hub.clone()),
+            workflows: Some(phone_workflows.clone()),
+            vault: vault_cipher,
+            workspace_locked_or_signed_out: access_gate.flag(),
+            live_attachments: live_attachments.clone(),
+            playback: playback.clone(),
         },
     );
+    let mut vault_runtime = {
+        let auth_reload = auth.reloader();
+        let chat_reload = chat_history.loader();
+        let control_unlock = memory_control.clone();
+        let remote_lock = remote_control.clone_lock_notifier();
+        let control_lock = memory_control.clone();
+        vault::VaultRuntime::start(
+            vault_startup,
+            vault::VaultHooks {
+                on_unlock: Arc::new(move || {
+                    control_unlock.invalidate_recall();
+                    auth_reload();
+                    chat_reload();
+                }),
+                on_lock: Arc::new(move || {
+                    control_lock.invalidate_recall();
+                    remote_lock();
+                }),
+                gate: access_gate,
+            },
+            events.clone(),
+            &handle,
+        )
+    };
     while let Ok(command) = commands.recv().await {
         tracing::debug!("command received");
+        if !matches!(
+            &command,
+            Command::Ping
+                | Command::Vault(sovra_core::VaultCommand::Load | sovra_core::VaultCommand::Lock)
+        ) {
+            vault_runtime.note_activity();
+        }
         // Protect setup and capture too: immediately dispatched extraction must
         // not race ahead of the foreground guard owned by the spawned turn.
         let _interactive_dispatch = matches!(
@@ -1170,6 +1423,18 @@ async fn serve(
                 .web_search_enabled
                 .load(std::sync::atomic::Ordering::Relaxed)
         });
+        // Planning and building a workflow need the helper's workflow tools,
+        // which answering from attached files does not have.
+        let for_workflows =
+            |session_id: &str, prompt: &str, context: Option<&sovra_core::ConversationContext>| {
+                workflow_builders.takes(
+                    session_id,
+                    &skill_catalog,
+                    schedules.is_unattended(session_id),
+                    prompt,
+                    context,
+                )
+            };
         let command = match command {
             Command::RunPrompt {
                 session_id,
@@ -1177,6 +1442,7 @@ async fn serve(
                 context,
             } if inherit_files
                 && session_files.contains_key(&session_id)
+                && !for_workflows(&session_id, &prompt, context.as_ref())
                 && !(web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
             {
                 let attachment_ids = session_files.get(&session_id).cloned().unwrap_or_default();
@@ -1192,7 +1458,9 @@ async fn serve(
                 session_id,
                 prompt,
                 attachment_ids,
-            } if web_search_enabled && skills::web_without_files(&skill_catalog, &prompt) => {
+            } if for_workflows(&session_id, &prompt, context.as_ref())
+                || (web_search_enabled && skills::web_without_files(&skill_catalog, &prompt)) =>
+            {
                 session_files.insert(session_id.clone(), attachment_ids);
                 Command::RunPrompt {
                     session_id,
@@ -1206,6 +1474,7 @@ async fn serve(
             Command::Code(command) => code.send(command),
             Command::Training(command) => training.send(command),
             Command::Auth(command) => auth.handle(command),
+            Command::Vault(command) => vault_runtime.send(command),
             Command::Decisions(command) => auth.decisions(command),
             Command::Records(command) => auth.company_records(command),
             Command::Memory(command) => memory_review.send(command),
@@ -1226,19 +1495,261 @@ async fn serve(
                 }
                 skills.send_plugin(command);
             }
-            Command::Voice(command) => voice.send(command),
+            Command::Voice(command) => {
+                if matches!(command, sovra_core::voice::VoiceCommand::Speak { .. }) {
+                    media_playback.stop().await;
+                }
+                voice.send(command);
+            }
+            Command::MediaPlayback(command) => {
+                let meetings = projects.meetings();
+                let started = media_playback
+                    .handle(
+                        command,
+                        &handle,
+                        Some(&meetings),
+                        memory.as_ref(),
+                        files.as_ref(),
+                    )
+                    .await;
+                if started {
+                    voice.stop_speaking();
+                }
+            }
+            Command::LoadMediaPreview { request_id, source } => {
+                let meetings = projects.meetings();
+                let artifacts = artifact_library.clone();
+                let memory_opt = memory.clone();
+                let files_opt = files.clone();
+                let live_opt = live_attachments.clone();
+                let playback_opt = media_playback.device();
+                let events_out = events.clone();
+                handle.spawn(async move {
+                    let result = media_playback::load_media_preview(
+                        source,
+                        Some(&meetings),
+                        Some(&artifacts),
+                        memory_opt.as_ref(),
+                        files_opt.as_ref(),
+                        Some(&live_opt),
+                        playback_opt.as_ref(),
+                    )
+                    .await;
+                    let _ = events_out
+                        .send(Event::MediaPreviewLoaded { request_id, result })
+                        .await;
+                });
+            }
+            Command::PresentInChat { session_id, item } => {
+                let meetings = projects.meetings();
+                let artifacts = artifact_library.clone();
+                let memory_opt = memory.clone();
+                let live_opt = live_attachments.clone();
+                let playback_opt = media_playback.device();
+                let events_out = events.clone();
+                handle.spawn(async move {
+                    match chat_media::validate_present_in_chat(
+                        &session_id,
+                        &item,
+                        Some(&meetings),
+                        Some(&artifacts),
+                        memory_opt.as_ref(),
+                        Some(&live_opt),
+                        playback_opt.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(validated) => {
+                            let _ = events_out
+                                .send(Event::AgUiSurface {
+                                    session_id,
+                                    widget: sovra_core::AgUiWidget::MediaItem(validated),
+                                })
+                                .await;
+                        }
+                        Err(message) => {
+                            let _ = events_out
+                                .send(Event::AgentError {
+                                    session_id,
+                                    message,
+                                })
+                                .await;
+                        }
+                    }
+                });
+            }
             Command::Google(command) => google.send(command),
             Command::GitHub(command) => github.send(command),
             Command::PhoneInstall(command) => phone_install.handle(command).await,
             Command::Storage(command) => storage.send(command),
             Command::Microsoft(command) => microsoft.send(command),
             Command::Schedule(command) => schedules.send(command),
-            Command::Group(command) => {
-                if let Err(reply) = groups.send(command) {
-                    let _ = events.send(Event::Group(reply)).await;
+            Command::WorkflowDesk(command) => workflow_desk.send(command),
+            Command::WorkflowPlan(command) => {
+                // The screens are told where the plan stands, whoever asked.
+                let _ = workflow_builders.answer(command).await;
+            }
+            Command::Workflow(command) => workflow_runs.send(command),
+            Command::FollowWorkflowRuns { runs } => workflow_runs.follow(runs),
+            Command::Group(command) => match command {
+                sovra_core::group::GroupCommand::ShareProjectLive {
+                    project_id,
+                    name,
+                    about,
+                    space,
+                    request_id,
+                } => {
+                    let project = projects.project(&project_id).await;
+                    let ops = match project {
+                        Some(mut project) => {
+                            if !name.trim().is_empty() {
+                                project.name = name;
+                            }
+                            if !about.is_empty() {
+                                project.about = about;
+                            }
+                            projects_sync::project_sync_ops_from_local(
+                                &project,
+                                &project_id,
+                                &[],
+                                &[],
+                            )
+                        }
+                        None => vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                            project_uid: project_id,
+                            name,
+                            about,
+                        }],
+                    };
+                    if let Err(problem) = groups
+                        .publish_live_project(None, space, ops, request_id)
+                        .await
+                        && let Some(request_id) = request_id
+                    {
+                        let _ = events
+                            .send(Event::Group(Box::new(
+                                sovra_core::group::GroupEvent::ShareFailed {
+                                    request_id,
+                                    group: None,
+                                    problem,
+                                },
+                            )))
+                            .await;
+                    }
+                }
+                sovra_core::group::GroupCommand::JoinLiveProject { group, project_uid } => {
+                    match groups.live_project(group, &project_uid).await {
+                        Some((live, _)) => {
+                            if let Err(message) = projects.join_live(group, &live).await {
+                                let _ = events
+                                    .send(Event::Group(Box::new(
+                                        sovra_core::group::GroupEvent::Problem(
+                                            sovra_core::group::GroupProblem::Other(message),
+                                        ),
+                                    )))
+                                    .await;
+                            }
+                        }
+                        None => {
+                            let _ = events
+                                .send(Event::Group(Box::new(
+                                    sovra_core::group::GroupEvent::Problem(
+                                        sovra_core::group::GroupProblem::Other(
+                                            "That live project isn't synced yet.".into(),
+                                        ),
+                                    ),
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                sovra_core::group::GroupCommand::In { group, command }
+                    if matches!(
+                        *command,
+                        sovra_core::group::GroupCommand::ShareProjectLive { .. }
+                    ) =>
+                {
+                    if let sovra_core::group::GroupCommand::ShareProjectLive {
+                        project_id,
+                        name,
+                        about,
+                        space,
+                        request_id,
+                    } = *command
+                    {
+                        let project = projects.project(&project_id).await;
+                        let ops = match project {
+                            Some(mut project) => {
+                                if !name.trim().is_empty() {
+                                    project.name = name;
+                                }
+                                if !about.is_empty() {
+                                    project.about = about;
+                                }
+                                projects_sync::project_sync_ops_from_local(
+                                    &project,
+                                    &project_id,
+                                    &[],
+                                    &[],
+                                )
+                            }
+                            None => {
+                                vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
+                                    project_uid: project_id,
+                                    name,
+                                    about,
+                                }]
+                            }
+                        };
+                        if let Err(problem) = groups
+                            .publish_live_project(Some(group), space, ops, request_id)
+                            .await
+                            && let Some(request_id) = request_id
+                        {
+                            let _ = events
+                                .send(Event::Group(Box::new(
+                                    sovra_core::group::GroupEvent::ShareFailed {
+                                        request_id,
+                                        group: Some(group),
+                                        problem,
+                                    },
+                                )))
+                                .await;
+                        }
+                    }
+                }
+                other => {
+                    if let Err(reply) = groups.send(other) {
+                        let _ = events.send(Event::Group(reply)).await;
+                    }
+                }
+            },
+            Command::Projects(command) => {
+                let live_before = match &command {
+                    sovra_core::projects::ProjectCommand::Board { id, .. }
+                    | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
+                    | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
+                        projects.project(id).await.and_then(|p| {
+                            let shared = p.joined.as_ref()?.shared.strip_prefix("live:")?;
+                            let uid = shared.split(':').next()?.to_owned();
+                            Some((p, uid))
+                        })
+                    }
+                    _ => None,
+                };
+                projects.handle(command, &artifact_library).await;
+                if let Some((before, uid)) = live_before
+                    && let Some(after) = projects.project(&before.id).await
+                    && let Some((group_id, space)) = groups.find_live_project_space(&uid).await
+                {
+                    let deltas = projects_sync::diff_local_project(&before, &after, &uid);
+                    if !deltas.is_empty() {
+                        let _ = groups
+                            .publish_live_project(Some(group_id), space, deltas, None)
+                            .await;
+                    }
                 }
             }
-            Command::Projects(command) => projects.handle(command).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {
@@ -1353,6 +1864,7 @@ async fn serve(
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                 let schedule_tools = schedules.tools_for(&session_id);
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                let base = base.with_chat_media_provider(Arc::clone(&chat_media_provider));
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
                     previous.task.abort();
@@ -1391,6 +1903,7 @@ async fn serve(
             }
             Command::Teams(command) => team.handle(&handle, command),
             Command::KnowledgeMap(request) => explorer.map(&handle, request),
+            Command::FetchMapTiles { tiles } => map_tiles.fetch(&handle, tiles),
             Command::PrepareProject(request) => {
                 let enabled = web_search_enabled
                     && skill_catalog
@@ -1399,6 +1912,11 @@ async fn serve(
                 project_prep.run(&handle, request, enabled);
             }
             Command::Explore(request) => explorer.search(&handle, request),
+            // A workflow that is on must be turned off before it is deleted,
+            // whichever page asks, so the desk looks at every delete first.
+            Command::Artifacts(sovra_core::artifacts::ArtifactCommand::Delete { id }) => {
+                workflow_desk.delete_artifact(id);
+            }
             Command::Artifacts(command) => artifact_library.handle(&handle, command),
             Command::Screens(command) => screens.handle(&handle, command),
             Command::Connections(command) => {
@@ -1415,6 +1933,12 @@ async fn serve(
                 use sovra_core::residency::{PresenceCommand, WindowState};
                 if command == PresenceCommand::Window(WindowState::Closed) {
                     projects.window_closed();
+                }
+                if let PresenceCommand::Window(state) = &command {
+                    window_open.store(
+                        *state == WindowState::Open,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
                 }
                 if let Some(presence) = &presence {
                     presence.send(command);
@@ -1575,8 +2099,10 @@ async fn serve(
             }
             Command::DeleteChatThread { session_id } => {
                 session_files.remove(&session_id);
+                live_attachments.remove_chat(&session_id);
                 // The chat's Raspberry Pi choice goes with it.
                 mcp.forget_session(&session_id);
+                workflow_builders.forget(&session_id);
                 chat_history.delete(session_id);
             }
             Command::UpdateRouting {
@@ -1779,6 +2305,19 @@ async fn serve(
                 } else {
                     None
                 };
+                // The workflow tools need what is true of this chat's plan and
+                // workflow as the turn begins, so the prompt's task adds them.
+                let workflows = if private_access {
+                    workflow_builders.for_turn(
+                        &session_id,
+                        &skill_catalog,
+                        schedules.is_unattended(&session_id),
+                        &prompt,
+                        context.as_ref(),
+                    )
+                } else {
+                    None
+                };
                 // Gives whichever AI answers the owner's own tools. Applied in
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
@@ -1787,8 +2326,16 @@ async fn serve(
                     let terminal_access = terminal.access();
                     let schedule_tools = schedules.tools_for(&session_id);
                     let observer = inputs.clone();
-                    let chrome_bridge = Arc::clone(&chrome_bridge);
+                    let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
+                        Arc::new(chrome::SessionChromeControl::new(
+                            Arc::clone(&chrome_bridge),
+                            session_id.clone(),
+                            events.clone(),
+                            files.clone(),
+                            live_attachments.clone(),
+                        ));
                     let screen_search = web_search_enabled.then(|| search.clone());
+                    let media_provider = Arc::clone(&chat_media_provider);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
                         let base = base
@@ -1804,8 +2351,9 @@ async fn serve(
                             Some(access) => base.with_terminal(access).unwrap_or(base),
                             None => base,
                         };
-                        let base = base.with_chrome(chrome_bridge).unwrap_or(base);
+                        let base = base.with_chrome(chrome_control).unwrap_or(base);
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
+                        let base = base.with_chat_media_provider(media_provider);
                         base.with_reply_input_observer(observer).unwrap_or(base)
                     })
                 } else {
@@ -1819,6 +2367,7 @@ async fn serve(
                         harness: selected,
                         router,
                         equip,
+                        workflows,
                         session_id: session_id.clone(),
                         prompt,
                         events,
@@ -1932,10 +2481,19 @@ async fn serve(
         run.task.abort();
     }
     drop(project_prep);
+    media_playback.stop().await;
     voice.stop().await;
     code.stop().await;
     training.stop().await;
     screens.stop();
+    // What a phone asked for first: it asks the runs, the desk and the plans.
+    phone_workflows.stop().await;
+    // Then the runs: a run asks the desk for its version of the workflow.
+    workflow_runs.stop().await;
+    // A draft that is being made still asks the desk.
+    workflow_builders.stop().await;
+    // Before the library: a change being saved goes through it.
+    workflow_desk.stop().await;
     artifact_library.stop().await;
     memory_taps.abort_all();
     while memory_taps.join_next().await.is_some() {}
@@ -1952,6 +2510,8 @@ async fn serve(
     }
     mcp.stop().await;
     auth.stop().await;
+    groups.stop().await;
+    vault_runtime.stop().await;
     if let Some(presence) = presence {
         presence.close().await;
     }
@@ -2069,6 +2629,8 @@ struct PromptJob {
     /// Chooses the AI by the message's difficulty, in the prompt's own task.
     router: Option<models::Router>,
     equip: Equip,
+    /// The workflow tools of this turn, when this chat's helper has them.
+    workflows: Option<workflow_builder::WorkflowTurn>,
     session_id: String,
     prompt: String,
     events: Sender<Event>,
@@ -2093,11 +2655,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let PromptJob {
         private_access,
         project,
-        context,
+        mut context,
         memory_reader,
         harness,
         router,
         equip,
+        workflows,
         session_id,
         prompt,
         events,
@@ -2126,10 +2689,21 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
     let runtime = handle.clone();
     let task = handle.spawn(async move {
         let _interactive = interactive;
-        // The message as it was typed decides its difficulty. A tier that has
-        // no AI ready leaves the message with the chat model.
+        // A plan's card says that the helper is building its workflow for as
+        // long as this is held, whichever way this reply ends.
+        let writing = match &workflows {
+            Some(turn) => Some(turn.writing().await),
+            None => None,
+        };
+        // The message as it was typed decides its difficulty, or the plan when
+        // the message only says to build it. A tier that has no AI ready
+        // leaves the message with the chat model.
+        let judged = workflows
+            .as_ref()
+            .and_then(workflow_builder::WorkflowTurn::judged_by)
+            .unwrap_or_else(|| prompt.clone());
         let (harness, timeout) = match router {
-            Some(router) => match router.route(&prompt).await {
+            Some(router) => match router.route(&judged).await {
                 Some(models::ModelExecution::Selected { harness, timeout }) => {
                     (Some(*harness), Some(timeout))
                 }
@@ -2140,7 +2714,17 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         };
         let recovery = quiet_deadline::recovery(&events, &session_id);
         let waiting = || asking() || recovery.waiting();
-        let (skill, prompt) = match if private_access { skills::resolve(&skills, &prompt) } else { Ok((None, prompt.clone())) } {
+        // What the person wrote after the shortcut is the message.
+        let described = workflows
+            .as_ref()
+            .and_then(|turn| turn.words().map(str::to_owned));
+        let (skill, prompt) = match if let Some(words) = described {
+            Ok((None, words))
+        } else if private_access {
+            skills::resolve(&skills, &prompt)
+        } else {
+            Ok((None, prompt.clone()))
+        } {
             Ok(resolved) => resolved,
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
@@ -2151,14 +2735,75 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             sovra_core::is_deep_research_skill(&skill.name)
                 || sovra_core::skill_requests_deep_research(&skill.tools)
         });
-        let harness = match harness.map(|base| {
-            if deep_research { base.for_research(&recovery) } else { base.with_turn_retries(&recovery) }
-        }).transpose() {
-            Ok(harness) => harness.map(equip),
+        let harness = match harness
+            .map(|base| {
+                if deep_research {
+                    base.for_research(&recovery)
+                } else {
+                    base.with_turn_retries(&recovery)
+                }
+            })
+            .transpose()
+        {
+            Ok(harness) => harness.map(|base| {
+                // Borrowed group AI turns must never receive owner tools (terminal,
+                // files, connectors, schedules, screens) or personal memory.
+                if base.is_borrowed_group_llm() {
+                    base
+                } else {
+                    equip(base)
+                }
+            }),
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
                 return;
             }
+        };
+        let builds = workflows.as_ref().is_some_and(workflow_builder::WorkflowTurn::builds);
+        let about_a_workflow = workflows
+            .as_ref()
+            .is_some_and(workflow_builder::WorkflowTurn::about_a_workflow);
+        // What answers a message a workflow was tried for and could not be made of.
+        let mut otherwise = None;
+        let harness = match (harness, &workflows) {
+            (Some(base), Some(turn)) => {
+                if builds && !base.can_build_workflows() {
+                    let _ = events
+                        .send(Event::AgentError {
+                            session_id,
+                            message: turn.needs_tools().into(),
+                        })
+                        .await;
+                    return;
+                }
+                turn.made_ready().await;
+                let facts = turn.facts().await;
+                // The chat still reads as if what the person undid were wanted.
+                if facts.changes().is_some_and(|workflow| workflow.undone) {
+                    context = context.map(sovra_core::ConversationContext::without_what_was_said);
+                }
+                if facts.gives_way && private_access {
+                    // Without the request it is a message like any other.
+                    otherwise = base
+                        .with_workflow_builder(&turn.port(), &facts.without_the_request())
+                        .ok();
+                }
+                match base.with_workflow_builder(&turn.port(), &facts) {
+                    Ok(equipped) => Some(equipped),
+                    // `base` has every other tool, and this turn is to have none of them.
+                    Err(error) if facts.only_workflows() => {
+                        let _ = events
+                            .send(Event::AgentError {
+                                session_id,
+                                message: error.to_string(),
+                            })
+                            .await;
+                        return;
+                    }
+                    Err(_) => Some(base),
+                }
+            }
+            (harness, _) => harness,
         };
         let (events, _helper_turn) = plugins::code::CodeTools::watch_helper_turn(
             &runtime,
@@ -2188,8 +2833,9 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             Some(skill) => (Some(skill.name.as_str()), skill.tools.as_slice()),
             None => (None, [].as_slice()),
         };
-        let documents_only=project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
-        let coding = !documents_only && sovra_core::starts_coding_run(
+        let about_it = workflows.as_ref().is_some_and(workflow_builder::WorkflowTurn::about_it);
+        let documents_only=!builds && !about_it && project.is_some() && (skill.as_ref().is_some_and(|s|s.name=="search-files") || (skill.is_none() && sovra_core::projects::documents_only(&prompt)));
+        let coding = !documents_only && !about_a_workflow && sovra_core::starts_coding_run(
             skill_name,
             skill_tools,
             coding_enabled,
@@ -2223,15 +2869,6 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         };
-        let base = if private_access { base } else {
-            match base.for_untrusted_sender() {
-                Ok(base) => base,
-                Err(error) => {
-                    let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
-                    return;
-                }
-            }
-        };
         // Every turn is the orchestrator. The setting only adds or removes
         // WebSearchAgent; it does not replace the parent with that specialist.
         // Deep research always needs web search for its parallel goal helpers.
@@ -2246,53 +2883,51 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         }
-        let adk = if web_search_enabled {
-            match base.with_web_search(search) {
-                Ok(adk) => adk,
-                Err(error) => {
-                    let _ = events
-                        .send(Event::AgentError {
-                            session_id,
-                            message: error.to_string(),
-                        })
-                        .await;
-                    return;
-                }
+        let borrowed_group_llm = base.is_borrowed_group_llm();
+        // Everything this message comes with. Called again for `otherwise`.
+        let put_together = |base: AdkHarness| -> Result<AdkHarness, sovra_adk::Error> {
+            if borrowed_group_llm {
+                // Privacy boundary: borrowed group turns send text-only conversation
+                // turns to the peer computer — never personal memories, about_you,
+                // indexed files, messaging channels, skills, or remote tools.
+                return base
+                    .without_web_search()?
+                    .with_local_time(&user_zone(), now());
             }
-        } else {
-            match base.without_web_search() {
-                Ok(adk) => adk,
-                Err(error) => {
-                    let _ = events
-                        .send(Event::AgentError {
-                            session_id,
-                            message: error.to_string(),
-                        })
-                        .await;
-                    return;
-                }
+            let base = if private_access {
+                base
+            } else {
+                base.for_untrusted_sender()?
+            };
+            let adk = if web_search_enabled {
+                base.with_web_search(search.clone())?
+            } else {
+                base.without_web_search()?
+            };
+            if documents_only && let Some(scope) = project.clone() {
+                return adk.with_linked_documents(scope, indexed_files.clone());
+            }
+            let mut adk = adk
+                .with_working_context(context.as_ref())?
+                .with_local_time(&user_zone(), now())?
+                .with_chat_project(project.clone(), &prompt)?
+                .with_conversation_memory(memory_reader.clone(), &prompt, now())?
+                .with_indexed_files(indexed_files.clone())?
+                .with_messaging(messaging.clone())?;
+            if private_access {
+                adk = adk.with_skill_library(skills.clone(), skill_resources.clone())?;
+            }
+            // Dedicated runs skip the specialist procedure.
+            if !deep_research && !coding && let Some(skill) = &skill {
+                adk = adk.with_skill(skill)?;
+            }
+            if remote_tools.is_empty() {
+                Ok(adk)
+            } else {
+                adk.with_remote_tools(&remote_tools, Arc::clone(&remote_caller))
             }
         };
-        let adk = match if documents_only && let Some(scope)=project.clone(){
-            adk.with_linked_documents(scope,indexed_files)
-        }else{
-        adk.with_working_context(context.as_ref()).and_then(|adk| adk.with_local_time(&user_zone(), now())).and_then(|adk| adk.with_chat_project(project,&prompt)).and_then(|adk| adk.with_conversation_memory(memory_reader, &prompt, now())).and_then(|adk| adk.with_indexed_files(indexed_files))
-            .and_then(|adk| adk.with_messaging(messaging)).and_then(|adk| if private_access { adk.with_skill_library(skills, skill_resources) } else { Ok(adk) })
-            .and_then(|adk| {
-                if deep_research || coding {
-                    // Dedicated runs — skip the specialist procedure.
-                    Ok(adk)
-                } else {
-                    skill.as_ref().map_or_else(|| Ok(adk.clone()), |skill| adk.with_skill(skill))
-                }
-            })
-            .and_then(|adk| {
-                if remote_tools.is_empty() {
-                    Ok(adk)
-                } else {
-                    adk.with_remote_tools(&remote_tools, remote_caller)
-                }
-            }) } {
+        let adk = match put_together(base) {
             Ok(adk) => adk,
             Err(error) => {
                 let _ = events.send(Event::AgentError { session_id, message: error.to_string() }).await;
@@ -2342,20 +2977,56 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
             }
             return;
         }
-        if let Some(timeout) = timeout {
+        let run = async |adk: &AdkHarness, events: &Sender<Event>| {
+            let Some(timeout) = timeout else {
+                return adk.run_prompt(&session_id, &prompt, events).await;
+            };
             let (relay, relayed) = quiet_deadline::relay();
             let run = adk.run_prompt(&session_id, &prompt, &relay);
-            if Box::pin(quiet_deadline::forward(run, &relayed, &events, timeout, &waiting)).await.is_err() {
-                adk.interrupt(&session_id);
-                let _ = events
-                    .send(Event::AgentError {
-                        session_id,
-                        message: "The AI stopped responding. Increase the connection timeout or try again.".into(),
-                    })
-                    .await;
+            if let Ok(ended) = Box::pin(quiet_deadline::forward(run, &relayed, events, timeout, &waiting)).await {
+                return ended;
             }
-        } else {
-            adk.run_prompt(&session_id, &prompt, &events).await;
+            adk.interrupt(&session_id);
+            let _ = events
+                .send(Event::AgentError {
+                    session_id: session_id.clone(),
+                    message: "The AI stopped responding. Increase the connection timeout or try again.".into(),
+                })
+                .await;
+            false
+        };
+        let ended = match (&workflows, otherwise) {
+            (Some(turn), Some(otherwise)) => {
+                let (relay, relayed) = quiet_deadline::relay();
+                let first = held_words::until_it_ends(run(&adk, &relay), &relayed, &events);
+                let (ended, held) = Box::pin(first).await;
+                // A question goes to the person: a workflow may still come of the answer.
+                if !ended || turn.made_one() || sovra_core::workflow_builder::only_asks(&held.words()) {
+                    held.say(&events).await;
+                    ended
+                } else {
+                    tracing::info!(%session_id, "no workflow came of this message, so it is answered as any other");
+                    turn.gives_way();
+                    match put_together(otherwise) {
+                        Ok(adk) => {
+                            *harness_slot
+                                .write()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(adk.clone());
+                            Box::pin(run(&adk, &events)).await
+                        }
+                        Err(error) => {
+                            let _ = events
+                                .send(Event::AgentError { session_id, message: error.to_string() })
+                                .await;
+                            false
+                        }
+                    }
+                }
+            }
+            _ => run(&adk, &events).await,
+        };
+        if let Some(writing) = writing {
+            writing.ended(ended);
         }
     });
     ActiveRun {

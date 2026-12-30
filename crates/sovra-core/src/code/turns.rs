@@ -42,10 +42,12 @@ pub enum CodeAnswer {
 }
 
 /// What kind of tool call a row shows; picks its icon and how it expands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CallKind {
     /// Reading, listing, finding or searching.
     Look,
+    /// A delegated task. Its own tool calls still go through the parent.
+    Subagent,
     /// Editing or writing a file.
     Change,
     Command,
@@ -54,7 +56,7 @@ pub enum CallKind {
     Service,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CallState {
     /// Waiting on the approval card.
     Asking,
@@ -69,6 +71,19 @@ pub enum CallState {
 }
 
 impl CallState {
+    /// A short status for the step or delegated task.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Declined => "declined",
+            Self::Failed => "didn't work",
+            Self::Refused => "refused",
+            Self::Running => "running",
+            Self::Background => "running in the background",
+            Self::Asking => "waiting for you",
+        }
+    }
+
     pub fn settled(self) -> bool {
         !matches!(self, Self::Asking | Self::Running | Self::Background)
     }
@@ -354,7 +369,7 @@ impl CodeCall {
             return None;
         }
         match self.kind {
-            CallKind::Look | CallKind::Service => {
+            CallKind::Look | CallKind::Subagent | CallKind::Service => {
                 let lines = self.output.lines().filter(|l| !l.trim().is_empty()).count();
                 (lines > 0).then(|| {
                     if lines == 1 {
@@ -367,23 +382,10 @@ impl CodeCall {
             CallKind::Command => Some(match (&self.note, self.state) {
                 (Some(note), _) => note.clone(),
                 (None, CallState::Done) => "exit 0".to_owned(),
-                (None, _) => state_label_words(self.state).to_owned(),
+                (None, _) => self.state.label().to_owned(),
             }),
             CallKind::Change | CallKind::Todos => None,
         }
-    }
-}
-
-/// A finished state in plain words.
-fn state_label_words(state: CallState) -> &'static str {
-    match state {
-        CallState::Done => "done",
-        CallState::Declined => "declined",
-        CallState::Failed => "didn't work",
-        CallState::Refused => "refused",
-        CallState::Running => "running",
-        CallState::Background => "running in the background",
-        CallState::Asking => "waiting for you",
     }
 }
 
@@ -465,6 +467,15 @@ impl std::ops::Index<&str> for Transcripts {
 }
 
 impl CodeTranscript {
+    /// Only a typed delegation creates a subagent. Prompts and tool output
+    /// can include names or task labels without representing another helper.
+    pub fn subagents(&self) -> impl DoubleEndedIterator<Item = &CodeCall> {
+        self.entries.iter().filter_map(|entry| match entry {
+            CodeEntry::Call(call) if call.kind == CallKind::Subagent => Some(call),
+            _ => None,
+        })
+    }
+
     /// Whether the helper said anything in this turn's latest reply.
     fn last_reply_has_text(&self) -> bool {
         self.this_turn().iter().rev().any(|entry| match entry {

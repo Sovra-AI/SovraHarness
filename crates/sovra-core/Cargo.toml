@@ -49,5 +49,9 @@ harness = false
 name = "schedules"
 harness = false
 
+[[bench]]
+name = "workflows"
+harness = false
+
 [lints]
 workspace = true

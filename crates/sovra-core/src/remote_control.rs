@@ -8,26 +8,36 @@ use crate::group::DeviceId;
 
 pub mod activity;
 pub mod data;
+pub mod groups;
 mod observation;
 mod session;
 mod state;
 pub use agents::AgentOperation;
 pub use data::{DEFAULT_PAGE, DataQuery, MAX_PAGE};
+pub use groups::{
+    MAX_UPLOAD_CHUNK_BASE64_BYTES, PhoneGroupAction, group_detail, group_mutate_result,
+    groups_overview,
+};
 pub use observation::observation_revision;
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};
 mod agents;
 pub mod folders;
+#[cfg(test)]
+mod phone_fixtures;
 mod transport;
 mod wire;
+pub mod workflow_pages;
+pub mod workflows;
 mod workspace;
 pub use session::{MAX_SESSION_REQUESTS, SessionGuard};
 pub use transport::{
-    IncomingRequest, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
+    IncomingRequest, RelayHealth, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
 };
 pub use wire::{
     ErrorCode, ErrorDetail, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
     RemoteRequest, RemoteResponse, WireError,
 };
+pub use workflows::{Press, WORKFLOWS_FEATURE, WorkflowOperation};
 pub use workspace::WorkspaceOperation;
 
 /// Said to a phone whose request needs the window while it is closed. The words

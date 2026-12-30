@@ -339,6 +339,12 @@ impl CodeHelper {
         self
     }
 
+    /// The context window this conversation has to fit, never more than the model's
+    /// own server made room for.
+    fn window(&self) -> Option<u64> {
+        self.harness.room.within(self.context_window)
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, Compaction> {
         // Each critical section is a single field update.
         self.compaction
@@ -398,7 +404,7 @@ impl CodeHelper {
     /// conversation should be summarised before the next request.
     pub fn needs_compaction(&self) -> bool {
         let state = self.state();
-        compaction::needs_compaction_with(state.used, self.context_window, state.settings)
+        compaction::needs_compaction_with(state.used, self.window(), state.settings)
     }
 
     /// Follows the project's `compaction` settings from now on: when to compact,
@@ -409,7 +415,7 @@ impl CodeHelper {
 
     /// [`Self::needs_compaction`] under the project's `compaction` settings.
     pub fn needs_compaction_with(&self, settings: compaction::CompactionSettings) -> bool {
-        compaction::needs_compaction_with(self.state().used, self.context_window, settings)
+        compaction::needs_compaction_with(self.state().used, self.window(), settings)
     }
 
     /// Whether a compaction happened since the last ask, so the transcript can say so.
@@ -888,7 +894,10 @@ impl CodeHelper {
             usage: state.turn_usage,
             cost: state.turn_usage.cost_nanos(model),
             context_used: state.last_prompt,
-            context_window: self.context_window.or(model.context_length),
+            context_window: self
+                .harness
+                .room
+                .within(self.context_window.or(model.context_length)),
         }
     }
 

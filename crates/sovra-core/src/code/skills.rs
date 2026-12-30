@@ -237,6 +237,31 @@ pub fn mentioned<'a>(prompt: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill
     found
 }
 
+/// Parses `skill://<id>` or `skill://<id>/<relative-path>`, rejecting empty ids,
+/// backslashes, null bytes, leading slashes, and `.` / `..` path segments.
+pub fn parse_skill_uri(path: &str) -> Option<(&str, Option<&str>)> {
+    let rest = path.strip_prefix("skill://")?;
+    if rest.is_empty() || rest.contains(['\\', '\0']) {
+        return None;
+    }
+    let (id, subpath) = match rest.split_once('/') {
+        Some((id, rel)) => (id, Some(rel)),
+        None => (rest, None),
+    };
+    if id.is_empty() || matches!(id, "." | "..") {
+        return None;
+    }
+    if let Some(rel) = subpath
+        && (rel.is_empty()
+            || rel
+                .split('/')
+                .any(|part| part.is_empty() || matches!(part, "." | "..")))
+    {
+        return None;
+    }
+    Some((id, subpath))
+}
+
 /// Finds and reads skill files. Implemented in `sovra-skills`; the runtime calls it
 /// on a blocking worker.
 pub trait SkillFiles: Send + Sync + fmt::Debug {

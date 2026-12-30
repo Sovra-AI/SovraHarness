@@ -179,28 +179,20 @@ impl ModelProvider for OpenRouterProvider {
 #[derive(Debug, Default)]
 pub struct OllamaProvider;
 
-fn parse_ollama(value: &Value) -> Result<Vec<ModelInfo>, ModelError> {
-    let items = value["models"].as_array().ok_or_else(|| {
-        ModelError(
-            "Expected an Ollama models array. Use the server URL, usually http://localhost:11434."
-                .into(),
-        )
-    })?;
-    items.iter().map(|item| {
-        let id = text(item, "model").or_else(|| text(item, "name")).filter(|id| !id.is_empty()).ok_or_else(|| ModelError("Ollama returned a model without a name.".into()))?;
-        Ok(ModelInfo {
-            name: id.clone(), id, author: text(&item["details"], "family").unwrap_or_else(|| "Ollama".into()),
-            description: "Available on this Ollama server. Open details to inspect context and capabilities.".into(),
-            family: text(&item["details"], "family"), parameter_size: text(&item["details"], "parameter_size"),
-            quantization: text(&item["details"], "quantization_level"), size_bytes: item["size"].as_u64(),
-            modified_at: text(item, "modified_at"), ..ModelInfo::default()
-        })
-    }).collect()
+/// Whether the server can hold this model to the form of an answer. Ollama does so for
+/// every text model it runs itself from a GGUF file, but lists it for none, and
+/// [cannot for those in its cloud](https://docs.ollama.com/capabilities/structured-outputs).
+/// Seen live: a 7B model told in words to answer in JSON added a code fence and its own
+/// outer shape every time, so nothing was ever remembered.
+fn keeps_a_form(model: &ModelInfo, value: &Value) -> bool {
+    model.output_modalities.iter().any(|made| made == "text")
+        && value["details"]["format"] == "gguf"
+        && ["remote_host", "remote_model"]
+            .iter()
+            .all(|elsewhere| value[elsewhere].as_str().is_none_or(str::is_empty))
 }
 
-fn enrich_ollama(model: &ModelInfo, value: &Value) -> ModelInfo {
-    let mut model = model.clone();
-    let capabilities = strings(&value["capabilities"]);
+fn apply_ollama_capabilities(model: &mut ModelInfo, capabilities: &[String]) {
     model.supported_parameters.clear();
     model.input_modalities = vec!["text".into()];
     model.output_modalities.clear();
@@ -211,39 +203,107 @@ fn enrich_ollama(model: &ModelInfo, value: &Value) -> ModelInfo {
             "vision" => model.input_modalities.push("image".into()),
             "thinking" => model.supported_parameters.push("reasoning".into()),
             "tools" => model.supported_parameters.push("tools".into()),
-            _ => model.supported_parameters.push(capability),
+            _ => model.supported_parameters.push(capability.clone()),
         }
     }
-    model.context_length = value["model_info"].as_object().and_then(|info| {
-        let architecture = info
-            .get("general.architecture")
-            .and_then(Value::as_str)
-            .or_else(|| value["details"]["family"].as_str())
-            .or(model.family.as_deref());
-        if let Some(context) = architecture
-            .and_then(|name| info.get(&format!("{name}.context_length")))
-            .and_then(Value::as_u64)
-        {
-            return Some(context);
-        }
-        // Older servers omit architecture. Accept an unambiguous language context,
-        // never the smaller context of an auxiliary vision/audio encoder.
-        let mut contexts = info
-            .iter()
-            .filter(|(key, _)| {
-                key.ends_with(".context_length")
-                    && !["clip.", "vision.", "audio."]
-                        .iter()
-                        .any(|prefix| key.starts_with(prefix))
-            })
-            .filter_map(|(_, value)| value.as_u64());
-        let first = contexts.next();
-        if contexts.next().is_none() {
-            first
-        } else {
-            None
-        }
-    });
+}
+
+fn parse_ollama_num_ctx(parameters: &str) -> Option<u64> {
+    parameters.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let key = parts.next()?;
+        let value = parts.next()?;
+        (key == "num_ctx").then(|| value.parse::<u64>().ok().filter(|n| *n > 0))?
+    })
+}
+
+fn parse_ollama(value: &Value) -> Result<Vec<ModelInfo>, ModelError> {
+    let items = value["models"].as_array().ok_or_else(|| {
+        ModelError(
+            "Expected an Ollama models array. Use the server URL, usually http://localhost:11434."
+                .into(),
+        )
+    })?;
+    items
+        .iter()
+        .map(|item| {
+            let id = text(item, "model")
+                .or_else(|| text(item, "name"))
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| ModelError("Ollama returned a model without a name.".into()))?;
+            let mut model = ModelInfo {
+                name: id.clone(),
+                id,
+                author: text(&item["details"], "family").unwrap_or_else(|| "Ollama".into()),
+                description:
+                    "Available on this Ollama server. Open details to inspect context and capabilities."
+                        .into(),
+                context_length: item["details"]["context_length"].as_u64(),
+                family: text(&item["details"], "family"),
+                parameter_size: text(&item["details"], "parameter_size"),
+                quantization: text(&item["details"], "quantization_level"),
+                size_bytes: item["size"].as_u64(),
+                modified_at: text(item, "modified_at"),
+                ..ModelInfo::default()
+            };
+            if let Some(caps) = item["capabilities"].as_array()
+                && !caps.is_empty()
+            {
+                let capabilities = strings(&item["capabilities"]);
+                apply_ollama_capabilities(&mut model, &capabilities);
+            }
+            Ok(model)
+        })
+        .collect()
+}
+
+fn enrich_ollama(model: &ModelInfo, value: &Value) -> ModelInfo {
+    let mut model = model.clone();
+    if value["capabilities"].is_array() {
+        let capabilities = strings(&value["capabilities"]);
+        apply_ollama_capabilities(&mut model, &capabilities);
+    }
+    if keeps_a_form(&model, value) && !model.supports("structured_outputs") {
+        model.supported_parameters.push("structured_outputs".into());
+    }
+    let resolved_ctx = value["model_info"]
+        .as_object()
+        .and_then(|info| {
+            let architecture = info
+                .get("general.architecture")
+                .and_then(Value::as_str)
+                .or_else(|| value["details"]["family"].as_str())
+                .or(model.family.as_deref());
+            if let Some(context) = architecture
+                .and_then(|name| info.get(&format!("{name}.context_length")))
+                .and_then(Value::as_u64)
+            {
+                return Some(context);
+            }
+            // Older servers omit architecture. Accept an unambiguous language context,
+            // never the smaller context of an auxiliary vision/audio encoder.
+            let mut contexts = info
+                .iter()
+                .filter(|(key, _)| {
+                    key.ends_with(".context_length")
+                        && !["clip.", "vision.", "audio."]
+                            .iter()
+                            .any(|prefix| key.starts_with(prefix))
+                })
+                .filter_map(|(_, value)| value.as_u64());
+            let first = contexts.next();
+            if contexts.next().is_none() {
+                first
+            } else {
+                None
+            }
+        })
+        .or_else(|| value["details"]["context_length"].as_u64())
+        .or(model.context_length);
+    model.context_length = match value["parameters"].as_str().and_then(parse_ollama_num_ctx) {
+        Some(num_ctx) => resolved_ctx.map_or(Some(num_ctx), |max| Some(max.min(num_ctx))),
+        None => resolved_ctx,
+    };
     model.family = text(&value["details"], "family").or(model.family);
     model.parameter_size = text(&value["details"], "parameter_size").or(model.parameter_size);
     model.quantization = text(&value["details"], "quantization_level").or(model.quantization);
@@ -318,7 +378,14 @@ fn parse_compatible(value: &Value) -> Result<Vec<ModelInfo>, ModelError> {
             name: text(item, "name").or_else(|| text(item, "display_name")).unwrap_or_else(|| id.clone()), id,
             author: text(item, "owned_by").unwrap_or_else(|| "Custom".into()),
             description: "Discovered from this server. Pricing and capabilities are only shown when advertised; verify server configuration before use.".into(),
-            created: item["created"].as_u64(), context_length: item["context_length"].as_u64().or_else(|| item["max_model_len"].as_u64()),
+            created: item["created"].as_u64(),
+            context_length: item["context_length"].as_u64()
+                .or_else(|| item["max_model_len"].as_u64())
+                .or_else(|| item["loaded_context_length"].as_u64())
+                .or_else(|| item["max_context_length"].as_u64())
+                .or_else(|| item["meta"]["n_ctx_train"].as_u64()),
+            max_output_tokens: item["max_output_tokens"].as_u64()
+                .or_else(|| item["max_completion_tokens"].as_u64()),
             input_modalities: strings(&item["input_modalities"]), output_modalities: strings(&item["output_modalities"]),
             supported_parameters: strings(&item["supported_parameters"]), details_loaded: true, ..ModelInfo::default()
         })
@@ -354,6 +421,9 @@ fn parse_anthropic(value: &Value) -> Result<Vec<ModelInfo>, ModelError> {
         model.author = "Anthropic".into();
         model.input_modalities = vec!["text".into()];
         model.output_modalities = vec!["text".into()];
+        if !model.supports("tools") {
+            model.supported_parameters.push("tools".into());
+        }
         model.context_length = item["max_input_tokens"].as_u64().or(model.context_length);
         model.max_output_tokens = item["max_tokens"].as_u64();
         model.family = text(item, "family");
@@ -545,6 +615,27 @@ mod tests {
         assert_eq!(model.quantization.as_deref(), Some("Q4_K_M"));
     }
     #[test]
+    fn a_local_model_can_be_held_to_a_form_and_a_cloud_one_cannot() {
+        let shown = |value: Value| {
+            enrich_ollama(&ModelInfo::default(), &value).supports("structured_outputs")
+        };
+        let local = json!({"capabilities":["completion","tools"],"details":{"format":"gguf"}});
+        assert!(shown(local.clone()));
+        for elsewhere in ["remote_host", "remote_model"] {
+            let mut cloud = local.clone();
+            cloud[elsewhere] = json!("https://ollama.com");
+            assert!(!shown(cloud));
+        }
+        // Another engine, a model that only makes vectors, and a server that says nothing.
+        assert!(!shown(
+            json!({"capabilities":["completion"],"details":{"format":"safetensors"}})
+        ));
+        assert!(!shown(
+            json!({"capabilities":["embedding"],"details":{"format":"gguf"}})
+        ));
+        assert!(!shown(json!({"capabilities":["completion"]})));
+    }
+    #[test]
     fn compatible_discovery_does_not_invent_prices_or_capabilities() {
         let models =
             parse_compatible(&json!({"data":[{"id":"local-model","owned_by":"local"}]})).unwrap();
@@ -564,12 +655,86 @@ mod tests {
         ]}))
         .unwrap();
         assert_eq!(models[0].input_modalities, ["text"]);
-        assert_eq!(models[0].supported_parameters, Vec::<String>::new());
+        assert!(models[0].supports("tools"));
+        assert!(!models[0].supports("reasoning"));
+        assert!(!models[0].supports("structured_outputs"));
         assert_eq!(models[1].context_length, Some(200_000));
         assert_eq!(models[1].max_output_tokens, Some(64_000));
         assert_eq!(models[1].input_modalities, ["text", "image"]);
         assert!(models[1].supports("reasoning"));
-        assert!(!models[1].supports("tools"));
+        assert!(models[1].supports("structured_outputs"));
+        assert!(models[1].supports("tools"));
+    }
+
+    #[test]
+    fn ollama_tags_read_capabilities_and_details_context() {
+        let models = parse_ollama(&json!({"models":[{
+            "model":"qwen2.5-coder:7b",
+            "capabilities":["completion","tools","insert"],
+            "details":{"family":"qwen2","context_length":32768,"parameter_size":"7.6B","quantization_level":"Q4_K_M"}
+        }]})).unwrap();
+        assert_eq!(models[0].context_length, Some(32_768));
+        assert!(models[0].can_chat());
+        assert!(models[0].supports("tools"));
+        assert!(!models[0].details_loaded);
+        // If /api/show omits capabilities, keep what /api/tags advertised.
+        let enriched = enrich_ollama(
+            &models[0],
+            &json!({"model_info":{"qwen2.context_length":32768}}),
+        );
+        assert!(enriched.supports("tools"));
+        assert!(enriched.can_chat());
+        assert_eq!(enriched.context_length, Some(32_768));
+    }
+
+    #[test]
+    fn ollama_enrich_honors_modelfile_num_ctx_limit() {
+        let model = enrich_ollama(
+            &ModelInfo::default(),
+            &json!({
+                "model_info": {"general.architecture":"qwen3", "qwen3.context_length":131_072},
+                "parameters": "temperature 0.7\nnum_ctx                        4096\nnum_predict 256"
+            }),
+        );
+        assert_eq!(model.context_length, Some(4_096));
+
+        let tiny = enrich_ollama(
+            &ModelInfo::default(),
+            &json!({
+                "model_info": {"general.architecture":"gpt2", "gpt2.context_length":128},
+                "parameters": "num_ctx 128"
+            }),
+        );
+        assert_eq!(tiny.context_length, Some(128));
+        assert!(!tiny.can_chat());
+
+        // When /api/show only has details.context_length and num_ctx is larger, cap to details.
+        let capped = enrich_ollama(
+            &ModelInfo::default(),
+            &json!({
+                "details": {"context_length": 8192},
+                "parameters": "num_ctx 16384"
+            }),
+        );
+        assert_eq!(capped.context_length, Some(8_192));
+    }
+
+    #[test]
+    fn compatible_discovery_reads_advertised_context_and_output_limits() {
+        let models = parse_compatible(&json!({"data":[
+            {"id":"bare"},
+            {"id":"lmstudio", "loaded_context_length":16384, "max_context_length":131_072, "max_output_tokens":4096},
+            {"id":"lmstudio-unloaded", "max_context_length":65536, "max_completion_tokens":8192},
+            {"id":"llamacpp", "meta":{"n_ctx_train":32768}}
+        ]}))
+        .unwrap();
+        assert_eq!(models[0].context_length, None);
+        assert_eq!(models[0].max_output_tokens, None);
+        assert_eq!(models[1].context_length, Some(16_384));
+        assert_eq!(models[1].max_output_tokens, Some(4_096));
+        assert_eq!(models[2].context_length, Some(65_536));
+        assert_eq!(models[2].max_output_tokens, Some(8_192));
+        assert_eq!(models[3].context_length, Some(32_768));
     }
 
     #[test]

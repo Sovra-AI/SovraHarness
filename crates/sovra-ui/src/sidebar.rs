@@ -4,16 +4,17 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Selectable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::InputState,
     v_flex,
 };
 use gpui_kit::{
-    App, Context, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement, Styled as _,
-    TestSupportExt as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, Context, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _,
+    StyleRefinement, Styled as _, TestSupportExt as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::models::ChromeKey;
 use sovra_core::{NavTab, WorkspaceState};
@@ -22,7 +23,7 @@ use crate::chat_history_view::render_chat_history_section;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::shell::{Shell, logo};
 
-const PRIMARY_TABS: [NavTab; 9] = [
+const PRIMARY_TABS: [NavTab; 10] = [
     NavTab::Chat,
     NavTab::Projects,
     NavTab::Code,
@@ -31,6 +32,7 @@ const PRIMARY_TABS: [NavTab; 9] = [
     NavTab::Team,
     NavTab::Artifacts,
     NavTab::Schedules,
+    NavTab::Workflows,
     NavTab::Groups,
 ];
 
@@ -41,6 +43,85 @@ const AI_SETUP_TABS: [NavTab; 5] = [
     NavTab::Connections,
     NavTab::Settings,
 ];
+
+/// Keeps the page a person has tabbed to in view. The list of pages is longer
+/// than its room in a small window or at a large text size, and the keyboard can
+/// land on an entry below the fold; the list then scrolls just enough to show it.
+///
+/// One of these belongs to each sidebar that can be on screen: the docked one
+/// (the full list or the icon rail) and the drawer that opens over the rail.
+pub(crate) struct NavKeyboard {
+    /// The list the entries scroll in.
+    scroll: ScrollHandle,
+    /// One handle per page, by its `NavTab` number, so the shell can tell which
+    /// entry holds the keyboard.
+    focus: [FocusHandle; NavTab::ALL.len()],
+    /// How the sidebar was last drawn, which says where each entry is in the list.
+    chrome: std::cell::Cell<SidebarChrome>,
+    /// The entry that held the keyboard in the last frame.
+    last: Option<NavTab>,
+    /// The page that was open, and how the sidebar was drawn then.
+    open: Option<(NavTab, SidebarChrome)>,
+}
+
+impl NavKeyboard {
+    pub(crate) fn new(cx: &mut App) -> Self {
+        Self {
+            scroll: ScrollHandle::new(),
+            focus: std::array::from_fn(|_| cx.focus_handle()),
+            chrome: std::cell::Cell::new(SidebarChrome::Docked),
+            last: None,
+            open: None,
+        }
+    }
+
+    fn focus(&self, tab: NavTab) -> &FocusHandle {
+        &self.focus[tab as usize]
+    }
+
+    /// Where `tab`'s row is among the children of the scrolling list.
+    fn row(&self, tab: NavTab) -> Option<usize> {
+        let place = |tabs: &[NavTab]| tabs.iter().position(|each| *each == tab);
+        // The full list: the main pages, the group's heading, then the setup pages.
+        let listed = || {
+            place(&PRIMARY_TABS).or_else(|| Some(PRIMARY_TABS.len() + 1 + place(&AI_SETUP_TABS)?))
+        };
+        match self.chrome.get() {
+            // After the expand and new-chat buttons.
+            SidebarChrome::Collapsed => Some(RAIL_LEAD + place(&NavTab::ALL)?),
+            SidebarChrome::Docked => listed(),
+            // After the brand row and the new-chat button.
+            SidebarChrome::Short => Some(SHORT_LEAD + listed()?),
+        }
+    }
+
+    /// Called by the shell before each frame: when the keyboard has moved to
+    /// another entry, or another page was opened, the list scrolls the least it
+    /// can to show that entry.
+    pub(crate) fn follow(&mut self, open: NavTab, window: &Window) {
+        let open = (open, self.chrome.get());
+        if self.open.replace(open) != Some(open)
+            && let Some(row) = self.row(open.0)
+        {
+            self.scroll.scroll_to_item(row);
+        }
+        let now = NavTab::ALL
+            .into_iter()
+            .find(|tab| self.focus(*tab).is_focused(window));
+        if now == self.last {
+            return;
+        }
+        self.last = now;
+        if let Some(row) = now.and_then(|tab| self.row(tab)) {
+            self.scroll.scroll_to_item(row);
+        }
+    }
+}
+
+/// Children of the rail's list before its first page: expand and new chat.
+const RAIL_LEAD: usize = 2;
+/// Children of the short sidebar's list before its first page: brand and new chat.
+const SHORT_LEAD: usize = 2;
 
 /// The docked sidebar, rendered by its own entity so `Shell` can embed it with
 /// [`Entity::cached`]: GPUI then reuses its last layout and paint until it is
@@ -106,7 +187,7 @@ impl Render for Sidebar {
 
 /// How the sidebar fits the window. A short window cannot keep the page list
 /// and the history floor on screen together, so those share one scroller.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SidebarChrome {
     Collapsed,
     Short,
@@ -125,17 +206,24 @@ impl SidebarChrome {
     }
 }
 
+/// The two text boxes in the sidebar's list of conversations.
+pub(crate) struct HistoryInputs<'a> {
+    pub(crate) search: &'a Entity<InputState>,
+    pub(crate) rename: &'a Entity<InputState>,
+}
+
 pub(crate) fn render_sidebar(
     state: &WorkspaceState,
     skills: &sovra_core::skills::SkillCatalog,
     connections_summary: Option<&str>,
-    history_search_input: &Entity<InputState>,
-    rename_thread_input: &Entity<InputState>,
+    history: &HistoryInputs<'_>,
     chrome: SidebarChrome,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
+    keys.chrome.set(chrome);
     if matches!(chrome, SidebarChrome::Collapsed) {
-        return render_collapsed_sidebar(state, cx).into_any_element();
+        return render_collapsed_sidebar(state, keys, cx).into_any_element();
     }
     let t = design::tokens(cx);
     let border = cx.theme().border;
@@ -157,9 +245,10 @@ pub(crate) fn render_sidebar(
     };
     let brand = render_brand_header(cx);
     let new_chat = render_new_chat_button(cx);
-    let pages = render_nav_list(state, connections_summary, cx);
-    let history =
-        render_chat_history_section(state, skills, history_search_input, rename_thread_input, cx);
+    // The rows are the scrolling list's own children, so it can bring the one
+    // that holds the keyboard into view.
+    let pages = render_nav_list(state, connections_summary, keys, cx);
+    let history = render_chat_history_section(state, skills, history.search, history.rename, cx);
     let footer = render_sidebar_footer(state, cx);
     let divider = div().w_full().border_b_1().border_color(border);
     // A short window is shorter than the history floor plus the page list, so a
@@ -179,9 +268,10 @@ pub(crate) fn render_sidebar(
                     .min_h_0()
                     .w_full()
                     .overflow_y_scroll()
+                    .track_scroll(&keys.scroll)
                     .child(brand)
                     .child(new_chat)
-                    .child(pages)
+                    .children(pages)
                     .child(divider)
                     .child(history)
                     .child(footer),
@@ -209,7 +299,8 @@ pub(crate) fn render_sidebar(
                         .min_h_0()
                         .flex_shrink(1.0)
                         .overflow_y_scroll()
-                        .child(pages),
+                        .track_scroll(&keys.scroll)
+                        .children(pages),
                 )
                 .child(divider)
                 .child(history),
@@ -268,6 +359,7 @@ fn rail_btn(
 
 fn render_collapsed_sidebar(
     state: &WorkspaceState,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -292,18 +384,38 @@ fn render_collapsed_sidebar(
     )
     .child(Icon::new(IconName::Plus).small().text_color(link))
     .on_click(cx.listener(|shell, _, window, cx| shell.start_new_chat(window, cx)));
-    let profile = rail_btn("sidebar-user-profile", "Sign out", "Sign out", cx)
-        .child(
-            h_flex()
-                .size(t.layout.icon_medium)
-                .items_center()
-                .justify_center()
-                .rounded(t.radius.pill)
-                .bg(t.nav_active_background)
-                .sovra_text(TextRole::Caption, cx)
-                .child(state.user.initials.clone()),
-        )
-        .on_click(cx.listener(|shell, _, _, cx| shell.logout(cx)));
+    let profile_label = if state.user.full_name.is_empty() {
+        "Account & security".to_owned()
+    } else {
+        format!("{} — Account & security", state.user.full_name)
+    };
+    let profile = rail_btn(
+        "sidebar-user-profile",
+        profile_label.clone(),
+        profile_label,
+        cx,
+    )
+    .child(
+        h_flex()
+            .size(t.layout.icon_medium)
+            .items_center()
+            .justify_center()
+            .rounded(t.radius.pill)
+            .bg(t.nav_active_background)
+            .sovra_text(TextRole::Caption, cx)
+            .child(state.user.initials.clone()),
+    )
+    .on_click(cx.listener(|shell, _, _, cx| shell.open_security_settings(None, cx)));
+    let lock_btn = state.vault.enabled.then(|| {
+        rail_btn("sidebar-lock-btn", "Lock Sovra", "Lock Sovra", cx)
+            .disabled(state.vault.busy)
+            .child(
+                Icon::new(IconName::Lock)
+                    .small()
+                    .text_color(t.text_secondary),
+            )
+            .on_click(cx.listener(|shell, _, _, cx| shell.lock_vault(cx)))
+    });
 
     let mut collapsed_sidebar = v_flex()
         .id("sovra-sidebar")
@@ -314,6 +426,7 @@ fn render_collapsed_sidebar(
         .flex_shrink_0()
         .justify_between()
         .p(t.space.compact)
+        .gap(t.space.compact)
         .items_center()
         .sovra_surface(Surface::Chrome, cx);
     collapsed_sidebar = if design::is_rtl(cx) {
@@ -331,6 +444,7 @@ fn render_collapsed_sidebar(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&keys.scroll)
                 .test_support()
                 .items_center()
                 .gap(t.space.hair)
@@ -346,6 +460,7 @@ fn render_collapsed_sidebar(
                         tab.label_in(&state.language),
                         cx,
                     )
+                    .track_focus(keys.focus(tab))
                     .selected(is_active)
                     // The open page, for phones and screen readers.
                     .toggled(is_active)
@@ -360,7 +475,18 @@ fn render_collapsed_sidebar(
                     }))
                 })),
         )
-        .child(profile)
+        // A line says that the pages end here, and that one that is cut goes on.
+        .child(
+            v_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(t.space.hair)
+                .pt(t.space.compact)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .children(lock_btn)
+                .child(profile),
+        )
 }
 
 fn render_brand_header(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -426,6 +552,7 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Groups => ("nav-groups", IconName::Heart),
         NavTab::Training => ("nav-training", IconName::BookOpen),
         NavTab::Plugins => ("nav-plugins", IconName::Puzzle),
+        NavTab::Workflows => ("nav-workflows", IconName::Workflow),
     }
 }
 
@@ -459,17 +586,23 @@ fn nav_context_badge(
     connections_summary: Option<&str>,
 ) -> Option<(String, bool)> {
     match tab {
-        NavTab::Models if state.models_loaded && !state.has_active_llm => Some((
-            sovra_core::models::chrome(&state.language, ChromeKey::NavSetupBadge).to_owned(),
-            true,
-        )),
+        NavTab::Models
+            if state.models_loaded && !state.has_active_llm && !state.group_can_answer =>
+        {
+            Some((
+                sovra_core::models::chrome(&state.language, ChromeKey::NavSetupBadge).to_owned(),
+                true,
+            ))
+        }
+        NavTab::Groups if state.group_unread > 0 => Some((state.group_unread.to_string(), true)),
         // Coding agents waiting for the person or interrupted, wherever they are in Sovra.
         NavTab::Code => {
             let waiting = crate::code_view::waiting_for_you(&state.code.board);
             (waiting > 0).then(|| (waiting.to_string(), true))
         }
-        NavTab::Artifacts if !state.artifacts.artifacts.is_empty() => {
-            Some((state.artifacts.artifacts.len().to_string(), false))
+        NavTab::Artifacts => {
+            let count = state.artifacts.library_count(&state.projects);
+            (count > 0).then(|| (count.to_string(), false))
         }
         NavTab::Schedules if !state.schedules.is_empty() => {
             Some((state.schedules.len().to_string(), false))
@@ -480,28 +613,34 @@ fn nav_context_badge(
     }
 }
 
+/// The rows of the page list, in order: the main pages, the setup group's
+/// heading, then the setup pages ([`NavKeyboard::row`] counts them the same way).
+/// Each row after the first keeps a hair's gap above it.
 fn render_nav_list(
     state: &WorkspaceState,
     connections_summary: Option<&str>,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
+) -> Vec<AnyElement> {
     let t = design::tokens(cx);
     let active = state.active_tab;
     let tour = state.tour_step.map(|s| (s.target_tab(), s.step_number()));
-    let mut list = v_flex().w_full().gap(t.space.hair);
-    for tab in PRIMARY_TABS {
+    let page = |tab: NavTab, cx: &mut Context<Shell>| {
         let spot = tour
             .filter(|(t_tab, _)| *t_tab == tab)
             .map(|(_, n)| format!("Step {n}"));
-        list = list.child(render_nav_item(
+        render_nav_item(
             tab,
             tab == active,
             spot,
             nav_context_badge(tab, state, connections_summary),
+            keys,
             cx,
-        ));
-    }
-    list = list.child(
+        )
+        .into_any_element()
+    };
+    let mut rows: Vec<AnyElement> = PRIMARY_TABS.into_iter().map(|tab| page(tab, cx)).collect();
+    rows.push(
         div()
             .id("sidebar-group-ai-setup")
             .test_support()
@@ -510,21 +649,20 @@ fn render_nav_list(
             .pb(t.space.hair)
             .sovra_text(TextRole::Caption, cx)
             .text_color(cx.theme().muted_foreground)
-            .child(design::chrome(cx, ChromeKey::NavGroupAiSetup)),
+            .child(design::chrome(cx, ChromeKey::NavGroupAiSetup))
+            .into_any_element(),
     );
-    for tab in AI_SETUP_TABS {
-        let spot = tour
-            .filter(|(t_tab, _)| *t_tab == tab)
-            .map(|(_, n)| format!("Step {n}"));
-        list = list.child(render_nav_item(
-            tab,
-            tab == active,
-            spot,
-            nav_context_badge(tab, state, connections_summary),
-            cx,
-        ));
-    }
-    list
+    rows.extend(AI_SETUP_TABS.into_iter().map(|tab| page(tab, cx)));
+    rows.into_iter()
+        .enumerate()
+        .map(|(at, row)| {
+            div()
+                .w_full()
+                .when(at > 0, |spaced| spaced.mt(t.space.hair))
+                .child(row)
+                .into_any_element()
+        })
+        .collect()
 }
 
 fn badge_pill(
@@ -557,6 +695,7 @@ fn render_nav_item(
     is_active: bool,
     spotlight_badge: Option<String>,
     context_badge: Option<(String, bool)>,
+    keys: &NavKeyboard,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -596,6 +735,7 @@ fn render_nav_item(
     design::button(id, "", cx)
         .tooltip(tooltip)
         .accessibility_label(label)
+        .track_focus(keys.focus(tab))
         .ghost()
         .small()
         .min_h(t.layout.navigation_height)
@@ -645,6 +785,17 @@ fn render_user_profile(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
+    let subtitle = if state
+        .auth
+        .session()
+        .is_some_and(sovra_core::auth::AuthSession::is_guest)
+    {
+        "Guest"
+    } else if state.vault.enabled {
+        "Encrypted · Account"
+    } else {
+        "Account & security"
+    };
     let avatar = h_flex()
         .size(t.layout.profile_avatar)
         .flex_shrink_0()
@@ -669,27 +820,53 @@ fn render_user_profile(
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
                 .truncate()
-                .child("Sign out"),
+                .child(subtitle),
         );
 
-    design::button("sidebar-user-profile", "", cx)
-        .tooltip("Sign out")
-        .accessibility_label("Sign out")
-        .ghost()
-        .h_auto()
+    h_flex()
         .w_full()
+        .min_w_0()
         .items_center()
-        .justify_between()
-        .p(t.space.compact)
-        .rounded(t.radius.input)
+        .gap(t.space.compact)
         .child(
-            h_flex()
-                .items_center()
-                .min_w_0()
+            design::button("sidebar-user-profile", "", cx)
+                .tooltip("Account & security")
+                .accessibility_label("Account & security")
+                .ghost()
+                .h_auto()
                 .flex_1()
-                .gap(t.space.small)
-                .child(avatar)
-                .child(labels),
+                .min_w_0()
+                .items_center()
+                .justify_between()
+                .p(t.space.compact)
+                .rounded(t.radius.input)
+                .child(
+                    h_flex()
+                        .items_center()
+                        .min_w_0()
+                        .flex_1()
+                        .gap(t.space.small)
+                        .child(avatar)
+                        .child(labels),
+                )
+                .on_click(cx.listener(|shell, _, _, cx| shell.open_security_settings(None, cx))),
         )
-        .on_click(cx.listener(|shell, _, _, cx| shell.logout(cx)))
+        .when(state.vault.enabled, |row| {
+            row.child(
+                design::button("sidebar-lock-btn", "", cx)
+                    .tooltip("Lock Sovra")
+                    .accessibility_label("Lock Sovra")
+                    .disabled(state.vault.busy)
+                    .ghost()
+                    .small()
+                    .min_h(t.layout.compact_control_height)
+                    .px(t.space.compact)
+                    .child(
+                        Icon::new(IconName::Lock)
+                            .small()
+                            .text_color(t.text_secondary),
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| shell.lock_vault(cx))),
+            )
+        })
 }

@@ -2,13 +2,16 @@
 //! and whether it gets its own copy are chosen already and can be changed here.
 
 use super::*;
+use gpui_kit::prelude::FluentBuilder as _;
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
 use sovra_core::code::feature::Feature;
 use sovra_core::code::start_check::{
     NotReady, StartAnswer, StartForm, StartQuestion, copy_by_default, not_ready,
 };
-use sovra_core::code::starting_point::StartingPoint;
+use sovra_core::code::{starting_point::StartingPoint, terminal_agents::Name};
+
+const PROMPT_LABEL: &str = "What the new session should do";
 
 impl CodeView {
     pub(crate) fn has_agent_draft(&self, cx: &App) -> bool {
@@ -18,6 +21,7 @@ impl CodeView {
             || self.new_agent.give_back.is_some()
             || !self.new_agent.prompt.read(cx).value().trim().is_empty()
             || !self.new_agent.goal.read(cx).value().trim().is_empty()
+            || !self.new_agent.name.read(cx).value().trim().is_empty()
     }
 
     /// Keep the whole brief editable and use the same Start control and
@@ -64,11 +68,7 @@ impl CodeView {
         if !self.rail_fits() {
             self.rail_open = None;
         }
-        self.new_agent
-            .prompt
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+        self.keyboard_to_prompt(window, cx);
         // Who is here and signed in may have changed since the page was last open.
         self.look_for_helpers(cx);
         cx.notify();
@@ -335,32 +335,48 @@ impl CodeView {
             .engine
             .clone()
             .filter(|engine| engine != BUILT_IN_HELPER);
+        let name = match Name(self.new_agent.name.read(cx).value().to_string()).checked() {
+            Ok(name) => name,
+            Err(reason) => {
+                self.new_agent.problem = Some(reason.into());
+                self.new_agent
+                    .name
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+                cx.notify();
+                return;
+            }
+        };
         self.new_agent.problem = None;
         self.new_agent.nudged = false;
         self.new_agent.saved = None;
-        self.new_agent.started = Some(StartedAgent {
-            title: board::title_for(&prompt),
-            prompt: prompt.clone(),
-            follow: !another,
-        });
         // Kept in its box: the next agent started here joins the same goal.
         let feature = Feature::new(self.new_agent.goal.read(cx).value().as_ref());
-        self.dispatch(
-            CodeCommand::StartAgent(AgentStart {
-                create_folder: false,
-                feature,
-                folder,
-                prompt,
-                engine,
-                mode: self.new_agent.mode.unwrap_or_default(),
-                own_copy,
-                // The person is asked before a starting point is saved.
-                starting_point: StartingPoint::Ask,
-            }),
-            cx,
-        );
+        let start = AgentStart {
+            name,
+            create_folder: false,
+            feature,
+            folder,
+            prompt,
+            engine,
+            mode: self.new_agent.mode.unwrap_or_default(),
+            own_copy,
+            // The person is asked before a starting point is saved.
+            starting_point: StartingPoint::Ask,
+        };
+        self.new_agent.started = Some(StartedAgent {
+            title: start.title(),
+            words: Words::of(&start),
+            follow: !another,
+        });
+        self.dispatch(CodeCommand::StartAgent(start), cx);
+        // A request and a name are for one session.
         self.new_agent
             .prompt
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.new_agent
+            .name
             .update(cx, |input, cx| input.set_value("", window, cx));
         if another {
             // Two agents in one folder is the case a copy is for; decide it afresh.
@@ -403,12 +419,7 @@ impl CodeView {
     /// Questions about the agent called `title` are settled: it started, or it
     /// said itself why it could not.
     fn settle_questions_about(&mut self, title: &str) {
-        let about = |asked: &Asked| {
-            asked
-                .start
-                .as_ref()
-                .map(|start| board::title_for(&start.prompt))
-        };
+        let about = |asked: &Asked| asked.start.as_ref().map(AgentStart::title);
         self.new_agent
             .waiting
             .retain(|asked| about(asked).as_deref() != Some(title));
@@ -520,11 +531,11 @@ impl CodeView {
             }
             (StartAnswer::Wait, Some(start)) => {
                 // Another start may be on its way: only this one is given up.
-                let title = board::title_for(&start.prompt);
+                let title = start.title();
                 self.new_agent
                     .started
                     .take_if(|started| started.title == title);
-                self.new_agent.give_back = Some(start.prompt);
+                self.new_agent.give_back = Some(Words::of(&start));
             }
             (StartAnswer::WithoutCopy, None) => {
                 self.launch(asked.another, false, window, cx);
@@ -550,13 +561,34 @@ impl CodeView {
         }
         self.next_question();
         if self.new_agent.question.is_none() {
-            self.new_agent
-                .prompt
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            self.keyboard_to_prompt(window, cx);
         }
         cx.notify();
+    }
+
+    /// Gives the box the keyboard after a press somewhere else. Enter in it starts a
+    /// session, and a person may press Enter twice. So with a request in it the area around
+    /// it gets the keyboard then, as in the chat: `Shell::return_to_message_box`.
+    fn keyboard_to_prompt(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = self.new_agent.prompt.read(cx);
+        let field = prompt.focus_handle(cx);
+        let empty = prompt.value().trim().is_empty() && self.new_agent.give_back.is_none();
+        let was_there = field.is_focused(window);
+        field.focus(window, cx);
+        if empty || was_there {
+            return;
+        }
+        let area = self.new_agent.prompt_area.clone();
+        // The shell may be in the middle of the press itself, as with `/new-agent`.
+        let shell = self.shell.clone();
+        window.defer(cx, move |window, cx| {
+            let by_key = shell
+                .upgrade()
+                .is_some_and(|shell| shell.read(cx).keyboard.by_key());
+            if by_key {
+                area.focus(window, cx);
+            }
+        });
     }
 
     /// The agent opened: go to it, unless the person is already writing the next.
@@ -598,7 +630,7 @@ impl CodeView {
             .take_if(|started| started.title == title)
         {
             self.new_agent.problem = Some(message.to_owned());
-            self.new_agent.give_back = Some(started.prompt);
+            self.new_agent.give_back = Some(started.words);
         }
     }
 
@@ -609,12 +641,17 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        if let Some(prompt) = self.new_agent.give_back.take()
+        if let Some(words) = self.new_agent.give_back.take()
             && self.new_agent.prompt.read(cx).value().trim().is_empty()
         {
             self.new_agent
                 .prompt
-                .update(cx, |input, cx| input.set_value(prompt, window, cx));
+                .update(cx, |input, cx| input.set_value(words.prompt, window, cx));
+            if self.new_agent.name.read(cx).value().trim().is_empty() {
+                self.new_agent
+                    .name
+                    .update(cx, |input, cx| input.set_value(words.name, window, cx));
+            }
         }
         if let Some(goal) = self.new_agent.goal_next.take() {
             self.new_agent
@@ -692,7 +729,7 @@ impl CodeView {
                             .child(hint),
                     )
             }))
-            .child(self.new_agent_box(cx))
+            .child(self.new_agent_box(window, cx))
             // While a question is open it says the reason itself.
             .children(
                 self.new_agent
@@ -757,6 +794,15 @@ impl CodeView {
                         .into_any_element()
                     })
                     .child(labelled(
+                        "code-new-agent-name-field",
+                        "Name (optional)",
+                        Input::new(&self.new_agent.name)
+                            .id("code-new-agent-name")
+                            .aria_label("Name of the session, optional")
+                            .size_full(),
+                        cx,
+                    ))
+                    .child(labelled(
                         "code-new-agent-mode-field",
                         "How much it asks first",
                         Select::new(&self.new_agent.modes)
@@ -782,21 +828,28 @@ impl CodeView {
                         .ghost()
                         .icon(IconName::FolderOpen)
                         .tooltip("Choose a folder on this computer")
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            if !view.new_agent.elsewhere {
-                                // The folder box stays behind the chooser, so a path
-                                // can be typed if nothing is picked there.
-                                view.new_agent.elsewhere = true;
-                                view.new_agent.reset_project_defaults();
-                                view.new_agent
-                                    .folder
-                                    .read(cx)
-                                    .focus_handle(cx)
-                                    .focus(window, cx);
-                                cx.notify();
-                            }
-                            view.choose_folder(window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            |view, press: &ClickEvent, window, cx| {
+                                if !view.new_agent.elsewhere {
+                                    // The folder box stays behind the chooser, so a path
+                                    // can be typed if nothing is picked there.
+                                    view.new_agent.elsewhere = true;
+                                    view.new_agent.reset_project_defaults();
+                                    // With all there that a session needs, Enter in the folder
+                                    // box starts it. After a key the button keeps the keyboard.
+                                    let starts = view.missing(cx).is_none();
+                                    if !(starts && matches!(press, ClickEvent::Keyboard(_))) {
+                                        view.new_agent
+                                            .folder
+                                            .read(cx)
+                                            .focus_handle(cx)
+                                            .focus(window, cx);
+                                    }
+                                    cx.notify();
+                                }
+                                view.choose_folder(window, cx);
+                            },
+                        )),
                     )
                     .children(
                         (self.new_agent.elsewhere && self.new_agent.project.is_some()).then(|| {
@@ -984,11 +1037,16 @@ impl CodeView {
         field.into_any_element()
     }
 
-    fn new_agent_box(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn new_agent_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let area = &self.new_agent.prompt_area;
         div()
             .id("code-new-agent-prompt")
             .test_support()
+            .map(|this| {
+                let name = area.is_focused(window).then_some(PROMPT_LABEL);
+                crate::keyboard::around_box(this, area, name, &self.new_agent.prompt)
+            })
             .w_full()
             .min_w_0()
             .px(t.space.medium)
@@ -999,7 +1057,7 @@ impl CodeView {
             .border_color(t.chat.composer_border)
             .child(
                 Textarea::new(&self.new_agent.prompt)
-                    .aria_label("What the new session should do")
+                    .aria_label(PROMPT_LABEL)
                     .appearance(false)
                     .bordered(false)
                     .w_full(),
@@ -1027,7 +1085,7 @@ impl CodeView {
         let about = asked
             .start
             .as_ref()
-            .map(|start| format!("For “{}”.", board::title_for(&start.prompt)));
+            .map(|start| format!("For “{}”.", start.title()));
         let mut answers = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
         for (index, (answer, label)) in asked.question.answers().into_iter().enumerate() {
             let id = format!("code-new-agent-answer-{}", answer.slug());
@@ -1143,11 +1201,26 @@ fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyEle
 const MAX_GOALS: usize = 3;
 const GOAL_HINT: &str = "Helpers in sessions with the same goal know about each other. Press Start and add another to keep the goal for the next session. Later, choose it again under Join a goal in this project.";
 
+/// What the person typed for a session, given back when it does not start.
+pub(super) struct Words {
+    prompt: String,
+    name: String,
+}
+
+impl Words {
+    fn of(start: &AgentStart) -> Self {
+        Self {
+            prompt: start.prompt.clone(),
+            name: start.name.clone().unwrap_or_default(),
+        }
+    }
+}
+
 /// The agent asked for last, until it opens or fails to.
 pub(super) struct StartedAgent {
     title: String,
-    /// Given back to the box if it cannot start.
-    prompt: String,
+    /// Given back to the page if it cannot start.
+    words: Words,
     /// Go to it once it is there.
     follow: bool,
 }
@@ -1176,6 +1249,8 @@ enum ProjectBrief {
 pub(super) struct NewAgent {
     brief: ProjectBrief,
     pub(super) prompt: Entity<TextareaState>,
+    /// What the session is called; empty to have it named after its request.
+    name: Entity<InputState>,
     /// The overall goal the next agents share; empty for none.
     goal: Entity<InputState>,
     /// What the goal's box holds from the next frame on: nothing, once the last
@@ -1194,12 +1269,15 @@ pub(super) struct NewAgent {
     pub(super) refresh: bool,
     started: Option<StartedAgent>,
     pub(super) problem: Option<String>,
-    give_back: Option<String>,
+    give_back: Option<Words>,
     question: Option<Asked>,
     /// Questions that arrived while another was open, in the order they came.
     waiting: std::collections::VecDeque<Asked>,
     /// Where the keyboard goes when a question opens.
     question_focus: gpui_kit::FocusHandle,
+    /// The area around the box, for when the box itself is no safe place for the
+    /// keyboard. It is no tab stop, and Tab goes on from it to the box.
+    prompt_area: gpui_kit::FocusHandle,
     /// Enter was pressed while Start was not available: say why.
     nudged: bool,
     /// Folders Sovra found it cannot copy; a new agent there is not given one.
@@ -1227,6 +1305,7 @@ impl NewAgent {
                     .submit_on_enter(true)
                     .auto_grow(3, 12)
             }),
+            name: cx.new(|cx| InputState::new(window, cx).placeholder("Named after your request")),
             goal: cx.new(|cx| {
                 InputState::new(window, cx).placeholder("Let people sign up from their phone")
             }),
@@ -1246,6 +1325,7 @@ impl NewAgent {
             question: None,
             waiting: std::collections::VecDeque::new(),
             question_focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            prompt_area: cx.focus_handle(),
             nudged: false,
             refused: BTreeSet::new(),
             saved: None,
@@ -1265,6 +1345,14 @@ impl NewAgent {
                     InputEvent::PressEnter { shift: false, .. } => {
                         view.start_agent(false, window, cx);
                     }
+                    _ => cx.notify(),
+                },
+            ),
+            cx.subscribe_in(
+                &self.name,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => view.start_agent(false, window, cx),
                     _ => cx.notify(),
                 },
             ),

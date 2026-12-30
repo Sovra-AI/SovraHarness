@@ -161,6 +161,8 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                     let page = window.find("sovra-knowledge-view").bounds();
                     inside_window(page, window_px, "knowledge");
                     assert!(page.top() >= px(0.) && page.bottom() <= px(height));
+                    reveal(window, "sovra-knowledge-view", "knowledge-more-toggle", cx);
+                    window.click("knowledge-more-toggle", cx);
                     reveal(window, "sovra-knowledge-view", "knowledge-memories", cx);
                     window.click("knowledge-memories", cx);
                     frames(window, cx);
@@ -451,6 +453,19 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                     Some(CappedColumn {
                         id: "schedules-column",
                         cap: |tokens| tokens.layout.page_width,
+                    }),
+                );
+
+                shell.update(cx, |shell, cx| shell.select_tab(NavTab::Workflows, cx));
+                check_page(
+                    window,
+                    cx,
+                    &fit,
+                    "sovra-workflows-view",
+                    "workflows-send",
+                    Some(CappedColumn {
+                        id: "workflows-column",
+                        cap: |tokens| tokens.board.page_width,
                     }),
                 );
 

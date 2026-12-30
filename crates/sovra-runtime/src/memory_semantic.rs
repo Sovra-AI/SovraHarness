@@ -623,7 +623,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp");
         let (events, seen) = async_channel::unbounded();
         let control = MemoryControl::new();
-        control.publish(true, None);
+        control.publish(true, None, false);
         let mut runtime = SemanticRuntime::start(
             Some(store.clone()),
             Some(ModelRepository::new(
@@ -675,7 +675,7 @@ mod tests {
         store.revision.store(7, Ordering::SeqCst);
         let (events, seen) = async_channel::unbounded();
         let control = MemoryControl::new();
-        control.publish(true, None);
+        control.publish(true, None, false);
         let mut runtime = SemanticRuntime::start(
             Some(store.clone()),
             None,

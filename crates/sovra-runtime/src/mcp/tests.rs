@@ -3,6 +3,8 @@
 
 use super::*;
 
+#[cfg(unix)]
+mod program_steps;
 mod web;
 
 /// Speaks just enough MCP over stdio: refuses newer discovery so the client falls
@@ -225,8 +227,8 @@ async fn pausing_stops_a_program_and_resuming_starts_it_again() {
     });
     let paused = fixture.service_where(&id, |s| !s.enabled).await;
     assert_eq!(paused.label(), "Paused");
-    assert_eq!(paused.tools.len(), 0);
-    assert_eq!(fixture.runtime.offers().len(), 0);
+    assert_eq!(paused.tools.len(), 2, "what it offered last is still known");
+    assert_eq!(fixture.runtime.offers().len(), 0, "and offered to nobody");
     assert_eq!(
         fixture.call(&id, "echo").await,
         ConnectFailure::ToolUnavailable.text()
@@ -611,29 +613,14 @@ async fn the_old_keychain_list_moves_to_the_file() {
         )
         .await;
     let board = Arc::new(ToolBoard::default());
-    let actor = Actor {
-        handle: tokio::runtime::Handle::current(),
-        inbox: inbox.downgrade(),
-        events: events_tx,
-        http: http_client(),
+    let mut actor = Actor::new(
+        tokio::runtime::Handle::current(),
+        inbox.downgrade(),
+        events_tx,
         vault,
-        catalogue_path: Some(dir.join("services.json")),
-        sample_program: None,
-        environment: None,
-        services: Vec::new(),
-        local_reports: Vec::new(),
         board,
-        next_rpc: 1,
-        listeners: HashMap::new(),
-        connects: HashMap::new(),
-        retries: HashMap::new(),
-        home: None,
-        programs: HashMap::new(),
-        next_generation: 1,
-        pi_searches: tokio::task::JoinSet::new(),
-        pi_pairing: None,
-        pi_pairing_generation: 0,
-    };
+    );
+    actor.catalogue_path = Some(dir.join("services.json"));
     #[expect(clippy::disallowed_methods, reason = "test owns the actor task")]
     let task = tokio::spawn(actor.run(rx));
     inbox
@@ -709,34 +696,19 @@ impl Drop for LocalProbeDrop {
 async fn a_pending_local_probe_does_not_block_pausing_and_is_cancelled() {
     let (inbox, rx) = async_channel::unbounded();
     let (events_tx, events) = async_channel::unbounded();
-    let mut actor = Actor {
-        handle: tokio::runtime::Handle::current(),
-        inbox: inbox.downgrade(),
-        events: events_tx,
-        http: http_client(),
-        vault: Vault::new(None),
-        catalogue_path: None,
-        sample_program: None,
-        environment: None,
-        services: vec![Live::new(McpService {
-            id: "local-probe".into(),
-            name: "Local database".into(),
-            address: "http://127.0.0.1:54321/mcp".into(),
-            ..McpService::default()
-        })],
-        local_reports: Vec::new(),
-        board: Arc::new(ToolBoard::default()),
-        next_rpc: 1,
-        listeners: HashMap::new(),
-        connects: HashMap::new(),
-        retries: HashMap::new(),
-        home: None,
-        programs: HashMap::new(),
-        next_generation: 1,
-        pi_searches: tokio::task::JoinSet::new(),
-        pi_pairing: None,
-        pi_pairing_generation: 0,
-    };
+    let mut actor = Actor::new(
+        tokio::runtime::Handle::current(),
+        inbox.downgrade(),
+        events_tx,
+        Vault::new(None),
+        Arc::new(ToolBoard::default()),
+    );
+    actor.services = vec![Live::new(McpService {
+        id: "local-probe".into(),
+        name: "Local database".into(),
+        address: "http://127.0.0.1:54321/mcp".into(),
+        ..McpService::default()
+    })];
     let (started_tx, started) = tokio::sync::oneshot::channel();
     let (dropped_tx, dropped) = tokio::sync::oneshot::channel();
     actor.queue_local_check(
@@ -794,4 +766,20 @@ async fn invalid_import_addresses_do_not_echo_credentials() {
     assert!(notice.starts_with("Nothing was added."), "{notice}");
     assert!(!notice.contains("private-token"), "{notice}");
     assert!(!notice.contains("user:"), "{notice}");
+}
+
+/// The runtime reads the list by itself when Sovra starts. No screen is there yet, so it
+/// says nothing, and the first one that asks is told all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn reading_the_list_at_the_start_is_silent_and_a_problem_is_told_later() {
+    let dir = temp_dir("silent-start");
+    std::fs::write(dir.join("services.json"), "{ this is no list").expect("a damaged list");
+    let fixture = fixture_in(dir);
+    fixture.runtime.begin();
+    let nothing = tokio::time::timeout(Duration::from_millis(300), fixture.events.recv()).await;
+    assert!(nothing.is_err(), "{nothing:?}");
+    fixture.runtime.handle(McpCommand::Load);
+    let first = fixture.until(|event| Some(event.clone())).await;
+    assert!(matches!(first, McpEvent::Loaded(_)), "{first:?}");
+    assert_ne!(fixture.notice().await, "");
 }

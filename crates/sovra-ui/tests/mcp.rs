@@ -71,6 +71,15 @@ fn connect_screen_sends_commands_and_shows_sign_in_then_connected(cx: &mut TestA
             version: "test".into(),
         },
     );
+    apply(
+        cx,
+        &events,
+        Event::Auth(sovra_core::AuthEvent::Loaded {
+            session: Some(sovra_core::AuthSession::guest(sovra_core::Timestamp(1))),
+            has_accounts: false,
+            google_ready: false,
+        }),
+    );
     let startup: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
     assert!(
         startup
@@ -86,7 +95,7 @@ fn connect_screen_sends_commands_and_shows_sign_in_then_connected(cx: &mut TestA
         reveal(window, "connection-action-web-address", cx);
         window.click("connection-action-web-address", cx);
         window.render_frame(cx);
-        reveal(window, "mcp-connect-section", cx);
+        reveal(window, "mcp-connect-section-title", cx);
         reveal(window, "mcp-add-sample", cx);
         assert_eq!(
             window.find("mcp-add-sample").label(),

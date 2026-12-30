@@ -1,0 +1,77 @@
+{
+  "overall": {
+    "questions": 1,
+    "running": 1,
+    "stopped": null
+  },
+  "runs": {
+    "state": "ready",
+    "words": null
+  },
+  "view": "afe617297f1f9236",
+  "workflows": [
+    {
+      "changed_at_ms": 1765349999000,
+      "changes_not_in_use": false,
+      "id": "b",
+      "last_run": {
+        "ended_at_ms": null,
+        "in_progress": true,
+        "run": "run-7c21",
+        "simulated": false,
+        "started_at_ms": 1765350000000,
+        "words": "Waiting for an answer."
+      },
+      "name": {
+        "quoted": "File my invoices"
+      },
+      "next": null,
+      "on": true,
+      "problem": null,
+      "questions": 1,
+      "running": 1,
+      "suggestions": 0
+    },
+    {
+      "changed_at_ms": 1765350000000,
+      "changes_not_in_use": false,
+      "id": "c",
+      "last_run": null,
+      "name": {
+        "quoted": "Water the plants"
+      },
+      "next": null,
+      "next_start": "Next: Wednesday 10 December at 8:00.",
+      "on": true,
+      "problem": null,
+      "questions": 0,
+      "running": 0,
+      "suggestions": 0
+    },
+    {
+      "changed_at_ms": 1765349998000,
+      "changes_not_in_use": false,
+      "id": "a",
+      "last_run": {
+        "ended_at_ms": 1765350004000,
+        "in_progress": false,
+        "run": "run-1",
+        "simulated": true,
+        "started_at_ms": 1765350000000,
+        "words": "Finished. Nothing was changed."
+      },
+      "name": {
+        "quoted": "Morning summary"
+      },
+      "next": {
+        "kind": "turn_on",
+        "words": "Ready to turn on"
+      },
+      "on": false,
+      "problem": null,
+      "questions": 0,
+      "running": 0,
+      "suggestions": 0
+    }
+  ]
+}

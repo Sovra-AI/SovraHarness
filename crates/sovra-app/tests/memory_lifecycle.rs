@@ -184,6 +184,7 @@ impl Fixture {
                 })),
                 models: Some(ModelsConfig {
                     laya: None,
+                    hardware: None,
                     readiness: None,
                     repository: self.repository.clone(),
                     providers: vec![Arc::new(CompatibleProvider)],
@@ -384,7 +385,7 @@ fn evidence(request: &Request) -> Option<Value> {
         .iter()
         .find_map(|message| {
             let text = message["content"].as_str()?;
-            let (_, data) = text.split_once("Evidence follows as JSON:")?;
+            let (_, data) = text.split_once("evidence follows as JSON:")?;
             serde_json::Deserializer::from_str(data.trim_start())
                 .into_iter::<Value>()
                 .next()
