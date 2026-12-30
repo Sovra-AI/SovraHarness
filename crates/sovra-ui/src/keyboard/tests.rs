@@ -598,12 +598,17 @@ fn a_menu_over_the_box_takes_nothing_from_the_area_around_it(cx: &mut TestAppCon
     }
 }
 
-/// The arrows cannot be a second Enter, so they go on into the list that a button opened.
+/// The arrows cannot be a second Enter, so they go on into the list that a button opened. The
+/// first press moves in it already.
 #[gpui_kit::test]
 fn the_arrows_go_on_into_a_list_that_a_button_opened(cx: &mut TestAppContext) {
-    for arrow in ["down", "up"] {
+    for (arrow, row) in [("down", 1), ("up", 2)] {
         let bench = Bench::open(cx);
         bench.act(cx, |shell, window, cx| {
+            let book = &mut shell.state.projects.book;
+            for (id, name) in [("kitchen", "Kitchen"), ("hallway", "Hallway")] {
+                book.create(id, name, Timestamp(1)).expect("a project");
+            }
             shell.clear_composer(window, cx);
             shell.chat.composer_options_open = true;
             cx.notify();
@@ -614,6 +619,9 @@ fn the_arrows_go_on_into_a_list_that_a_button_opened(cx: &mut TestAppContext) {
         bench.update(cx, |window, cx| window.press(arrow, cx));
         assert_eq!(bench.place(cx), (true, false), "{arrow}");
         assert_eq!(bench.words(cx), "@", "{arrow}");
+        bench.act(cx, |shell, _, _| {
+            assert_eq!(shell.skill_menu.selected, row, "{arrow}");
+        });
         bench.sent();
         bench.enter(cx);
         let words = bench.words(cx);
