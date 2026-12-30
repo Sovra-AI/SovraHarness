@@ -1,10 +1,14 @@
 //! Deep research board state and plan parsing.
 //!
 //! Pure helpers for the in-chat research team: parse a plan into goals, track
-//! each goal's lane (waiting / working / done), and shape AG-UI snapshots so
-//! the chat can show a kanban without a separate window.
+//! each step and its web evidence, and shape AG-UI snapshots for chat.
+
+use std::collections::HashSet;
+use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
+
+pub mod quality;
 
 /// Skill name and specialist id that always take the parallel research path.
 pub const DEEP_RESEARCH_SKILL: &str = "deep-research";
@@ -49,6 +53,58 @@ impl ResearchGoalState {
     }
 }
 
+/// A result observed by the web tools. No snippets or page bodies go in chat history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResearchSource {
+    pub title: String,
+    pub url: String,
+    /// The page returned readable text (possibly just its opening).
+    pub read: bool,
+}
+
+/// Only plain web destinations can be opened from research cards, including restored ones.
+pub fn safe_source_url(raw: &str) -> bool {
+    if raw.len() > 2_000
+        || raw.contains(['\\', '<', '>', '"'])
+        || raw.chars().any(|ch| ch.is_whitespace() || ch.is_control())
+        || !(raw.starts_with("https://") || raw.starts_with("http://"))
+    {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || raw.split_once("://").is_none_or(|(_, tail)| {
+            tail.starts_with('/')
+                || tail
+                    .split(['/', '?', '#'])
+                    .next()
+                    .is_some_and(|authority| authority.contains('@'))
+        })
+    {
+        return false;
+    }
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.');
+            name.contains('.')
+                && ![
+                    ".local",
+                    ".localhost",
+                    ".internal",
+                    ".lan",
+                    ".home.arpa",
+                    ".intranet",
+                ]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        }
+        _ => false,
+    }
+}
+
 /// One research or deliverable goal on the board.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResearchGoal {
@@ -56,9 +112,59 @@ pub struct ResearchGoal {
     pub kind: ResearchGoalKind,
     pub text: String,
     pub state: ResearchGoalState,
-    /// Short note once finished (kept off the transcript; board-only).
+    /// Live activity or a short finding, kept on the board.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<ResearchSource>,
+}
+
+impl ResearchGoal {
+    /// Keep evidence across searches until we know which links the helper cites.
+    /// A step may return a full result set plus redirected page addresses.
+    pub fn record_source(&mut self, title: &str, url: &str, read: bool) {
+        const MAX_EVIDENCE: usize =
+            (crate::MAX_FUSED_HITS + 2) * crate::work::HELPER_MAX_STEPS as usize;
+        if !safe_source_url(url) {
+            return;
+        }
+        let title = truncate_chars(&single_line(title), 160);
+        if let Some(existing) = self.sources.iter_mut().find(|s| s.url == url) {
+            if read && !existing.read {
+                existing.read = true;
+                if !title.is_empty() {
+                    existing.title = title;
+                }
+            }
+            return;
+        }
+        if self.sources.len() >= MAX_EVIDENCE {
+            return;
+        }
+        self.sources.push(ResearchSource {
+            title: if title.is_empty() {
+                url.to_owned()
+            } else {
+                title
+            },
+            url: url.to_owned(),
+            read,
+        });
+    }
+
+    /// Preserve every observed citation in the report. Fill spare places with
+    /// pages the helper read and then search listings, in discovery order.
+    pub fn select_sources(&mut self, answer: &str) {
+        let links: HashSet<_> = urls_in(answer).into_iter().collect();
+        self.sources
+            .sort_by_key(|s| (!links.contains(&s.url), !s.read));
+        let cited = self
+            .sources
+            .iter()
+            .take_while(|s| links.contains(&s.url))
+            .count();
+        self.sources.truncate(crate::MAX_FUSED_HITS.max(cited));
+    }
 }
 
 /// Phase of the overall research run.
@@ -118,18 +224,23 @@ impl ResearchBoard {
             self.status = match state {
                 ResearchGoalState::Working => {
                     let short = truncate_words(&label, 8);
-                    format!("Looking into: {short}")
+                    match goal.kind {
+                        ResearchGoalKind::Research => format!("Looking into {short}"),
+                        ResearchGoalKind::Deliverable => "Writing your research report…".to_owned(),
+                    }
                 }
                 ResearchGoalState::Done => {
                     let done = self
                         .goals
                         .iter()
-                        .filter(|g| {
-                            matches!(g.state, ResearchGoalState::Done | ResearchGoalState::Failed)
-                        })
+                        .filter(|g| g.state == ResearchGoalState::Done)
                         .count();
                     let total = self.goals.len();
-                    format!("{done} of {total} goals finished")
+                    if done == total {
+                        "Preparing your report…".to_owned()
+                    } else {
+                        format!("{done} of {total} goals finished")
+                    }
                 }
                 ResearchGoalState::Failed => {
                     format!("Could not finish: {}", truncate_words(&label, 8))
@@ -146,15 +257,20 @@ impl ResearchBoard {
     }
 
     /// Live progress while a helper writes: `goal_id` names the goal being written,
-    /// or `None` for the final document. Showing it also tells the chat the run is
-    /// still working, so a long write-up is not mistaken for a stalled model.
+    /// or `None` for the final document.
     pub fn report_writing(&mut self, goal_id: Option<&str>, words: usize) {
         let unit = if words == 1 { "word" } else { "words" };
-        self.status = match goal_id.and_then(|id| self.goals.iter().find(|g| g.id == id)) {
-            Some(goal) => format!(
-                "Writing: {} · {words} {unit} so far",
-                truncate_words(&goal.text, 8)
-            ),
+        self.status = match goal_id.and_then(|id| self.goals.iter_mut().find(|g| g.id == id)) {
+            Some(goal) => {
+                goal.note = format!("Writing… {words} {unit} so far");
+                format!(
+                    "Writing: {} · {words} {unit} so far",
+                    truncate_words(&goal.text, 8)
+                )
+            }
+            None if self.phase == ResearchPhase::Planning => {
+                "Preparing the research plan…".to_owned()
+            }
             None => format!("Writing your research document… {words} {unit} so far"),
         };
     }
@@ -173,12 +289,13 @@ impl ResearchBoard {
                 goal.state,
                 ResearchGoalState::Waiting | ResearchGoalState::Working
             ) {
+                goal.note.clear();
                 goal.state = ResearchGoalState::Failed;
             }
         }
     }
 
-    /// Goals grouped into waiting / working / done lanes for the kanban.
+    /// Goals grouped by whether they are waiting, active or finished.
     pub fn lanes(&self) -> ResearchLanes<'_> {
         let mut waiting = Vec::new();
         let mut working = Vec::new();
@@ -229,6 +346,7 @@ impl ParsedResearchGoal {
             text: self.text,
             state: ResearchGoalState::Waiting,
             note: String::new(),
+            sources: Vec::new(),
         }
     }
 }
@@ -363,6 +481,7 @@ pub enum DepthDecision {
 /// What one research goal found. The saved report keeps this text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResearchFinding {
+    pub sources: Vec<ResearchSource>,
     pub goal: String,
     pub text: String,
 }
@@ -466,10 +585,15 @@ fn peel_appended_depth(prompt: &str) -> Option<(&str, ResearchDepth)> {
 
 fn stated_depth(text: &str) -> Option<ResearchDepth> {
     let lower = text.to_ascii_lowercase();
-    if phrase_at(
+    if word_at(
         &lower,
         &[
             "very detailed",
+            "super long",
+            "very long",
+            "comprehensive report",
+            "long-form report",
+            "long form report",
             "exhaustive",
             "as much detail as possible",
             "leave nothing out",
@@ -567,22 +691,119 @@ fn last_word(text: &str, word: &str) -> Option<usize> {
     word_not_after(text, word, "\u{0}")
 }
 
+/// The report owns its bibliography. Only peel a trailing list, so a
+/// heading in the middle of a response cannot discard later findings.
+fn without_source_list(text: &str) -> &str {
+    let mut has_link = false;
+    let mut body = text.trim_end();
+    while let Some((before, line)) = body.rsplit_once('\n') {
+        let line = line.trim();
+        body = before.trim_end();
+        let heading = line.trim_matches(['#', '*', ' ', ':']);
+        if ["sources", "references", "bibliography", "works cited"]
+            .iter()
+            .any(|name| heading.eq_ignore_ascii_case(name))
+            && has_link
+        {
+            return body;
+        }
+        if urls_in(line).is_empty() || line.starts_with('#') {
+            break;
+        }
+        has_link = true;
+    }
+    text
+}
+
+/// Distinct web addresses cited in the answer and observed in this step.
+/// A match establishes provenance, not whether a claim follows from the page.
+pub fn report_citation_count(text: &str, sources: &[ResearchSource]) -> usize {
+    let links: HashSet<_> = urls_in(text).into_iter().collect();
+    sources
+        .iter()
+        .map(|source| source.url.as_str())
+        .filter(|url| links.contains(*url) && safe_source_url(url))
+        .collect::<HashSet<_>>()
+        .len()
+}
+
 /// Builds the document that is saved. Detailed and very detailed keep every
 /// finding even when `model_draft` is only a short paragraph. Short keeps a
 /// brief overview and sources that appear in the findings, never a source
 /// the draft invented.
 pub fn assemble_research_document(input: ResearchReportInput<'_>) -> String {
-    let sources = gather_sources(input.findings, input.deliverables);
-    let title = research_board_title(input.question);
+    let mut sources: Vec<ResearchSource> = Vec::new();
+    let summary_links: HashSet<_> = input
+        .deliverables
+        .iter()
+        .map(String::as_str)
+        .chain([input.model_draft])
+        .flat_map(urls_in)
+        .collect();
+    for source in input.findings.iter().flat_map(|finding| {
+        // Leave the wider search history on the board. Each finding keeps
+        // its citations, or the best available evidence when it cites none.
+        let links: HashSet<_> = urls_in(&finding.text).into_iter().collect();
+        let rank = move |source: &ResearchSource| {
+            if links.contains(&source.url) {
+                2
+            } else {
+                u8::from(source.read)
+            }
+        };
+        let best = finding.sources.iter().map(&rank).max().unwrap_or_default();
+        let summary_links = &summary_links;
+        finding
+            .sources
+            .iter()
+            .filter(move |source| rank(source) == best || summary_links.contains(&source.url))
+    }) {
+        if !safe_source_url(&source.url) {
+            continue;
+        }
+        if let Some(existing) = sources.iter_mut().find(|other| other.url == source.url) {
+            existing.read |= source.read;
+        } else {
+            sources.push(source.clone());
+        }
+    }
+    sources.sort_by_key(|source| !source.read);
+    let question = single_line(input.question);
+    let fallback = if question.chars().count() <= 100
+        && !question.is_empty()
+        && urls_in(&question).is_empty()
+        && !question.contains("](")
+    {
+        &question
+    } else {
+        "Research report"
+    };
+    let title = input
+        .deliverables
+        .first()
+        .and_then(|draft| draft.trim_start().lines().next())
+        .and_then(|line| line.strip_prefix("# "))
+        .map(str::trim)
+        .filter(|title| {
+            !title.is_empty()
+                && title.chars().count() <= 120
+                && urls_in(title).is_empty()
+                && !title.contains("](")
+        })
+        .unwrap_or(fallback);
     match input.depth {
-        ResearchDepth::Short => assemble_short(&title, input, &sources),
+        ResearchDepth::Short => assemble_short(title, input, &sources),
         ResearchDepth::Detailed | ResearchDepth::VeryDetailed => {
-            assemble_long(&title, input, &sources)
+            assemble_long(title, input, &sources)
         }
     }
 }
 
-fn assemble_short(title: &str, input: ResearchReportInput<'_>, sources: &[Source]) -> String {
+fn assemble_short(
+    title: &str,
+    input: ResearchReportInput<'_>,
+    sources: &[ResearchSource],
+) -> String {
     let allowed = sources
         .iter()
         .map(|source| source.url.as_str())
@@ -591,56 +812,181 @@ fn assemble_short(title: &str, input: ResearchReportInput<'_>, sources: &[Source
         input
             .findings
             .iter()
-            .find_map(|finding| {
-                let sentence = first_sentence(&finding.text);
-                (!sentence.is_empty()).then_some(sentence)
-            })
-            .unwrap_or_else(|| "Nothing was found to summarise.".to_owned())
+            .map(|finding| finding_note(&supported_links(&finding.text, &finding.sources)))
+            .collect::<Vec<_>>()
+            .join(" ")
     });
-    let mut document = format!("# {title}\n\n{overview}\n");
+    let overview = supported_links(&overview, sources);
+    let mut document = format!("# {title}\n\n{overview}\n\n");
+    push_incomplete(&mut document, input);
     push_sources(&mut document, sources);
     document
 }
 
-fn assemble_long(title: &str, input: ResearchReportInput<'_>, sources: &[Source]) -> String {
-    let allowed = sources
-        .iter()
-        .map(|source| source.url.as_str())
-        .collect::<Vec<_>>();
+fn assemble_long(
+    title: &str,
+    input: ResearchReportInput<'_>,
+    sources: &[ResearchSource],
+) -> String {
     let mut document = format!("# {title}\n\n");
-    if let Some(overview) = cleaned_overview(input.model_draft, &allowed)
-        && overview.chars().count() >= 40
-    {
-        document.push_str("## Overview\n\n");
-        document.push_str(&overview);
+    if !input.failed_goals.is_empty() {
+        document.push_str("**Partial report.** Some questions need more evidence or detail.\n\n");
+    }
+    if title == "Research report" && !input.question.is_empty() {
+        document.push_str(&supported_links(&single_line(input.question), sources));
         document.push_str("\n\n");
     }
-    if input.findings.is_empty() {
-        document.push_str("## What was found\n\nNo findings were written down.\n\n");
+
+    // Put the answer before the independent evidence. Keep the complete
+    // write-up, including its links and subheadings, even on long reports.
+    let mut seen = HashSet::new();
+    let summary = input
+        .deliverables
+        .first()
+        .map_or(input.model_draft, String::as_str);
+    let body = summary
+        .trim()
+        .strip_prefix(&format!("# {title}\n"))
+        .unwrap_or(summary)
+        .trim();
+    push_section(&mut document, "Overview", body, sources, &mut seen);
+    for extra in input.deliverables.iter().skip(1) {
+        push_section(&mut document, "Further analysis", extra, sources, &mut seen);
     }
     for finding in input.findings {
-        document.push_str("## ");
-        document.push_str(&single_line(&finding.goal));
-        document.push_str("\n\n");
-        document.push_str(finding.text.trim());
-        document.push_str("\n\n");
-    }
-    for deliverable in input.deliverables {
-        let text = deliverable.trim();
-        if text.is_empty() {
-            continue;
+        let section = supported_links(&single_line(&finding.goal), &finding.sources);
+        let body = without_source_list(&finding.text);
+        let start = document.len();
+        push_section(&mut document, &section, body, &finding.sources, &mut seen);
+        if document.len() > start {
+            push_section_sources(&mut document, finding, body, sources);
         }
-        document.push_str("## Pulled together\n\n");
-        document.push_str(text);
-        document.push_str("\n\n");
+    }
+    push_incomplete(&mut document, input);
+    if input.depth == ResearchDepth::VeryDetailed {
+        let limits = uncertainty_section(input);
+        if !limits.is_empty() {
+            document.push_str("## What was uncertain, disagreed, or not found\n\n");
+            document.push_str(&supported_links(&limits, sources));
+            document.push_str("\n\n");
+        }
     }
     push_sources(&mut document, sources);
-    if input.depth == ResearchDepth::VeryDetailed {
-        document.push_str("## What was uncertain, disagreed, or not found\n\n");
-        document.push_str(&uncertainty_section(input));
+    document
+}
+
+fn push_section(
+    document: &mut String,
+    heading: &str,
+    text: &str,
+    sources: &[ResearchSource],
+    seen: &mut HashSet<String>,
+) {
+    let text = supported_links(without_source_list(text.trim()), sources);
+    // Avoid repeated prose without removing the repeated lines of code
+    // samples, tables or lists a reader may need to copy.
+    let mut fenced = false;
+    let chapter_title = text.starts_with("# ");
+    let mut paragraphs = Vec::new();
+    let mut headings = Vec::new();
+    for paragraph in text.split("\n\n") {
+        let code = fenced || paragraph.contains("```");
+        if paragraph.matches("```").count() % 2 == 1 {
+            fenced = !fenced;
+        }
+        if code {
+            paragraphs.append(&mut headings);
+            paragraphs.push(paragraph.to_owned());
+            continue;
+        }
+        let paragraph = paragraph.trim_end();
+        if paragraph.is_empty() {
+            continue;
+        }
+        // A chapter may arrive with its own document title. Keep one H1.
+        let paragraph =
+            if paragraph.starts_with("# ") || (chapter_title && paragraph.starts_with("##")) {
+                format!("#{paragraph}")
+            } else {
+                paragraph.to_owned()
+            };
+        if paragraph.lines().all(|line| line.starts_with('#')) {
+            let level = paragraph.chars().take_while(|c| *c == '#').count();
+            headings
+                .retain(|prior: &String| prior.chars().take_while(|c| *c == '#').count() < level);
+            headings.push(paragraph);
+        } else if paragraph.starts_with(['#', '|', '*', '-', '>', ' '])
+            || seen.insert(single_line(&paragraph))
+        {
+            paragraphs.append(&mut headings);
+            paragraphs.push(paragraph);
+        }
+    }
+    let paragraphs = paragraphs.join("\n\n");
+    let body = paragraphs.trim();
+    if body.is_empty()
+        || body
+            .lines()
+            .all(|line| line.trim().is_empty() || line.starts_with('#'))
+    {
+        return;
+    }
+    if !body.starts_with("## ") && !body.starts_with("# ") {
+        document.push_str("## ");
+        document.push_str(heading);
+        document.push_str("\n\n");
+    }
+    document.push_str(body);
+    document.push_str("\n\n");
+}
+
+/// Link the evidence to its own section when a helper put its references
+/// in a separate list. No claim receives a guessed inline citation.
+fn push_section_sources(
+    document: &mut String,
+    finding: &ResearchFinding,
+    body: &str,
+    sources: &[ResearchSource],
+) {
+    let inline: HashSet<_> = urls_in(body).into_iter().collect();
+    let cited: HashSet<_> = urls_in(&finding.text).into_iter().collect();
+    let matched = finding.sources.iter().any(|s| cited.contains(&s.url));
+    let read = finding.sources.iter().any(|s| s.read);
+    let mut links = Vec::new();
+    for (n, source) in sources.iter().enumerate() {
+        if let Some(local) = finding.sources.iter().find(|s| s.url == source.url)
+            && !inline.contains(&source.url)
+            && (if matched {
+                cited.contains(&source.url)
+            } else {
+                local.read == read
+            })
+        {
+            links.push(format!("[{}]({})", n + 1, source.url));
+        }
+    }
+    if !links.is_empty() {
+        let label = if matched {
+            "Section sources"
+        } else if read {
+            "Pages consulted"
+        } else {
+            "Search results"
+        };
+        let _ = writeln!(document, "**{label}** {}\n", links.join(" · "));
+    }
+}
+
+fn push_incomplete(document: &mut String, input: ResearchReportInput<'_>) {
+    if input.depth != ResearchDepth::VeryDetailed && !input.failed_goals.is_empty() {
+        document.push_str("\n## Unfinished steps\n\n");
+        for goal in input.failed_goals {
+            document.push_str("- ");
+            document.push_str(&supported_links(&single_line(goal), &[]));
+            document.push('\n');
+        }
         document.push('\n');
     }
-    document
 }
 
 fn uncertainty_section(input: ResearchReportInput<'_>) -> String {
@@ -657,9 +1003,6 @@ fn uncertainty_section(input: ResearchReportInput<'_>) -> String {
         if !goal.is_empty() {
             lines.push(format!("Could not finish: {goal}"));
         }
-    }
-    if lines.is_empty() {
-        return "The notes did not mark anything as uncertain, disagreed, or missing.".to_owned();
     }
     lines
         .into_iter()
@@ -678,12 +1021,13 @@ fn uncertainty_sentences(text: &str) -> Vec<String> {
         "could not find",
         "couldn't find",
         "unknown",
-        "conflict",
-        "missing",
+        "conflicting evidence",
+        "missing data",
         "no information",
     ];
-    split_sentences(text)
-        .into_iter()
+    text.lines()
+        .filter(|line| urls_in(line).is_empty() && !line.starts_with('#'))
+        .flat_map(split_sentences)
         .filter(|sentence| {
             let lower = sentence.to_ascii_lowercase();
             MARKS.iter().any(|mark| lower.contains(mark))
@@ -718,73 +1062,95 @@ fn split_sentences(text: &str) -> Vec<String> {
     sentences
 }
 
-struct Source {
-    title: String,
-    url: String,
-}
-
-fn gather_sources(findings: &[ResearchFinding], deliverables: &[String]) -> Vec<Source> {
-    let mut sources = Vec::new();
-    for finding in findings {
-        push_line_sources(&mut sources, &finding.text);
-    }
-    for deliverable in deliverables {
-        push_line_sources(&mut sources, deliverable);
-    }
-    sources
-}
-
-fn push_line_sources(sources: &mut Vec<Source>, text: &str) {
-    for line in text.lines() {
-        for url in urls_in(line) {
-            if sources.iter().any(|source| source.url == url) {
-                continue;
+/// Keep claims legible when a model inserts a link the tools never returned.
+fn supported_links(text: &str, sources: &[ResearchSource]) -> String {
+    let mut output = String::new();
+    let mut rest = text;
+    for url in urls_in(text) {
+        if let Some((before, after)) = rest.split_once(&url) {
+            output.push_str(before);
+            if sources.iter().any(|source| source.url == url) && safe_source_url(&url) {
+                output.push_str(&url);
+            } else {
+                output.push_str("unverified link omitted");
             }
-            sources.push(Source {
-                title: source_title(line, &url),
-                url,
-            });
+            rest = after;
         }
     }
-}
-
-fn source_title(line: &str, url: &str) -> String {
-    let before = line.split(url).next().unwrap_or("").trim();
-    let title = before
-        .trim_matches(|ch: char| {
-            ch.is_whitespace()
-                || matches!(
-                    ch,
-                    '-' | '*' | '•' | '—' | '–' | ':' | '|' | '[' | ']' | '(' | ')'
-                )
-        })
-        .trim();
-    if title.is_empty() {
-        url.to_owned()
-    } else {
-        single_line(title)
+    output.push_str(rest);
+    // A removed URL must not leave a clickable Markdown target. This also
+    // covers protocol-relative and local addresses outside the web scan.
+    let mut checked = String::new();
+    let mut rest = output.as_str();
+    while let Some((before, target)) = rest.split_once("](") {
+        checked.push_str(before);
+        let mut nesting = 0;
+        let Some(end) = target.find(|ch| match ch {
+            '(' => {
+                nesting += 1;
+                false
+            }
+            ')' if nesting > 0 => {
+                nesting -= 1;
+                false
+            }
+            ')' | '\n' => true,
+            _ => false,
+        }) else {
+            checked.push_str("](");
+            rest = target;
+            break;
+        };
+        if target[end..].starts_with('\n') {
+            checked.push_str("](");
+            rest = target;
+            continue;
+        }
+        let destination = target[..end]
+            .trim()
+            .trim_start_matches('<')
+            .trim_end_matches('>');
+        if sources.iter().any(|s| s.url == destination) && safe_source_url(destination) {
+            let _ = write!(checked, "]({destination})");
+        } else {
+            checked.push_str("] (link omitted)");
+        }
+        rest = &target[end + 1..];
     }
+    checked.push_str(rest);
+    checked
 }
 
 fn urls_in(text: &str) -> Vec<String> {
     let mut urls = Vec::new();
+    let lower = text.to_ascii_lowercase();
     let mut index = 0;
-    while index < text.len() {
-        let http = text[index..].find("http://").map(|at| index + at);
-        let https = text[index..].find("https://").map(|at| index + at);
-        let start = match (http, https) {
-            (Some(http), Some(https)) => http.min(https),
-            (Some(http), None) => http,
-            (None, Some(https)) => https,
-            (None, None) => break,
-        };
+    while let Some(offset) = lower[index..].find("http") {
+        let start = index + offset;
+        if !lower[start..].starts_with("http://") && !lower[start..].starts_with("https://") {
+            index = start + 4;
+            continue;
+        }
         let tail = &text[start..];
+        let mut depth = 0;
         let end = tail
-            .find(|ch: char| ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '\'' | ')' | ']'))
+            .find(|ch: char| {
+                match ch {
+                    '(' => depth += 1,
+                    ')' if depth > 0 => depth -= 1,
+                    ')' | '<' | '>' | '"' | '\'' | ']' | '`' => return true,
+                    _ => return ch.is_whitespace(),
+                }
+                false
+            })
             .unwrap_or(tail.len());
-        let url = tail[..end]
-            .trim_end_matches(['.', ',', ';', ':', '!', '?'])
-            .to_owned();
+        let url = if text[..start].ends_with("](") || text[..start].ends_with('<') {
+            tail[..end].to_owned()
+        } else {
+            tail[..end]
+                .trim_end_matches(['.', ',', ';', ':', '!', '?'])
+                .to_owned()
+        };
         if url.len() > "https://".len() {
             urls.push(url);
         }
@@ -820,16 +1186,25 @@ fn cleaned_overview(draft: &str, allowed_urls: &[&str]) -> Option<String> {
     }
 }
 
-fn push_sources(document: &mut String, sources: &[Source]) {
+fn push_sources(document: &mut String, sources: &[ResearchSource]) {
     if sources.is_empty() {
         return;
     }
     document.push_str("## Sources\n\n");
-    for source in sources {
-        document.push_str("- ");
-        document.push_str(&source.title);
-        document.push_str(" — ");
+    for (index, source) in sources.iter().enumerate() {
+        let _ = write!(document, "{}. ", index + 1);
+        document.push_str(
+            &supported_links(&source.title, std::slice::from_ref(source))
+                .replace(['[', ']', '*', '`', '<', '>'], ""),
+        );
+        document.push_str(if source.read {
+            " (page read) — "
+        } else {
+            " (search result) — "
+        });
+        document.push('<');
         document.push_str(&source.url);
+        document.push('>');
         document.push('\n');
     }
     document.push('\n');
@@ -841,7 +1216,13 @@ fn single_line(text: &str) -> String {
 
 /// One plain sentence of what a finished goal found, shown on the board.
 pub fn finding_note(text: &str) -> String {
-    let sentence = first_sentence(text);
+    let body = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !(line.starts_with("**") && line.ends_with("**")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sentence = first_sentence(&body).replace("**", "").replace('`', "");
     if sentence.is_empty() {
         "Nothing was written down for this goal.".to_owned()
     } else {
@@ -901,6 +1282,103 @@ fn truncate_chars(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn later_search_citations_outrank_earlier_results_and_keep_balanced_parentheses() {
+        let mut goal = parse_research_plan("- Find current standards")
+            .remove(0)
+            .into_goal();
+        for index in 0..crate::MAX_FUSED_HITS {
+            goal.record_source("Other", &format!("https://example.test/{index}"), true);
+        }
+        let url = "https://example.test/Agent_(computing)";
+        let answer = format!("See [Article]({url}) and HTTPS://invented.test/unseen.");
+        goal.record_source("Article", url, false);
+        goal.select_sources(&answer);
+        assert_eq!(goal.sources.len(), crate::MAX_FUSED_HITS);
+        assert_eq!(goal.sources[0].url, url);
+        let body = supported_links(&answer, &goal.sources);
+        assert!(body.contains(&format!("[Article]({url})")), "{body}");
+        assert!(!body.contains("invented.test"));
+    }
+
+    #[test]
+    fn unmatched_link_destinations_do_not_become_clickable_references() {
+        let sources = sample_findings().remove(0).sources;
+        let safe = "[COP](https://example.test/cop-cold)";
+        let body = supported_links(
+            &format!(
+                "{safe}. [Copy](//other.test/page) [File](file:///example) [Fake](https://made-up.test/page)."
+            ),
+            &sources,
+        );
+        assert!(body.contains(safe), "{body}");
+        assert_eq!(body.matches("](").count(), 1);
+        assert!(
+            !body.contains("other.test") && !body.contains("made-up.test"),
+            "{body}"
+        );
+        assert_eq!(
+            report_citation_count("[Wrong](https://example.test/cop-cold!)", &sources),
+            0
+        );
+    }
+
+    #[test]
+    fn links_come_from_web_tools_and_survive_old_boards() {
+        let mut goal: ResearchGoal = serde_json::from_str(
+            r#"{"id":"goal-0","kind":"research","text":"Find sources","state":"working"}"#,
+        )
+        .unwrap();
+        for bad in [
+            "javascript:alert(1)",
+            "file:///etc",
+            "https://localhost/test",
+            "https://127.0.0.1/",
+            "https://x:y@example.test",
+            "https://user@example.test",
+            "https://bad host",
+            "https://",
+        ] {
+            assert!(!safe_source_url(bad), "{bad}");
+            goal.record_source("Bad", bad, true);
+        }
+        assert_eq!(goal.sources, Vec::<ResearchSource>::new());
+        let url = "https://example.test/report";
+        goal.record_source("A result", url, false);
+        goal.record_source("Page title", url, true);
+        goal.record_source("Result again", url, false);
+        assert_eq!(
+            goal.sources,
+            [ResearchSource {
+                title: "Page title".into(),
+                url: url.into(),
+                read: true
+            }]
+        );
+        let findings = [ResearchFinding {
+            goal: goal.text,
+            text: "Finding [1](https://made-up.test/claim).".into(),
+            sources: goal.sources,
+        }];
+        let report = assemble_research_document(ResearchReportInput {
+            question: "Review evidence",
+            depth: ResearchDepth::Detailed,
+            findings: &findings,
+            deliverables: &["See https://made-up.test/other".into()],
+            failed_goals: &[],
+            model_draft: "",
+        });
+        assert!(!report.contains("made-up.test"), "{report}");
+        assert!(
+            report.contains("Page title") && report.contains(url),
+            "{report}"
+        );
+        assert_eq!(
+            finding_note("**Reviewing Key Standards**\n\nThe standard works. More."),
+            "The standard works."
+        );
+    }
 
     #[test]
     fn writing_progress_names_the_goal_or_the_document_and_counts_words() {
@@ -1092,17 +1570,168 @@ mod tests {
         }
     }
 
+    #[test]
+    fn long_report_requests_use_the_deepest_setting_on_desktop_and_phone() {
+        for request in [
+            "super long detailed document",
+            "very long report",
+            "comprehensive report",
+            "exhaustive report",
+            "long-form report",
+        ] {
+            let prompt = format!("Write a {request} on heat pumps");
+            assert_eq!(phone_research_prompt(&prompt), None);
+            assert!(matches!(
+                decide_research_depth(&prompt, false),
+                DepthDecision::Proceed {
+                    depth: ResearchDepth::VeryDetailed,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn only_unique_observed_web_addresses_count_as_citations() {
+        let mut sources = sample_findings()
+            .into_iter()
+            .flat_map(|f| f.sources)
+            .collect::<Vec<_>>();
+        sources.push(ResearchSource {
+            title: "Invalid record".into(),
+            url: "http://localhost/data".into(),
+            read: true,
+        });
+        let text = "See [one](https://example.test/cop-cold), <https://example.test/cop-cold> and https://example.test/running-cost.";
+        assert_eq!(report_citation_count(text, &sources), 2);
+        assert_eq!(
+            report_citation_count(
+                "http://localhost/data https://example.test/cop-cold-2 https://invented.test/",
+                &sources
+            ),
+            0
+        );
+    }
+
     fn sample_findings() -> Vec<ResearchFinding> {
         vec![
             ResearchFinding {
+                sources: vec![ResearchSource {title:"Efficiency Lab".into(),url:"https://example.test/cop-cold".into(),read:true}],
                 goal: "Investigate heat pump efficiency ratings".into(),
                 text: "Cold-climate heat pumps keep a COP of 2.4 at -7C. It is uncertain whether subsidies cover installation.\n\nSources:\n- Efficiency Lab — https://example.test/cop-cold\n".into(),
             },
             ResearchFinding {
+                sources: vec![ResearchSource {title:"Home Energy".into(),url:"https://example.test/running-cost".into(),read:true}],
                 goal: "Compare running costs versus gas boilers".into(),
                 text: "A heat pump costs about 40 percent less to run than a gas boiler. Researchers disagree on the payback year.\n\nSources:\n- Home Energy — https://example.test/running-cost\n".into(),
             },
         ]
+    }
+
+    #[test]
+    fn chapters_do_not_restart_the_document_or_leave_empty_headings() {
+        let mut doc = String::new();
+        let mut seen = HashSet::new();
+        push_section(&mut doc, "Overview", "A shared paragraph.", &[], &mut seen);
+        push_section(
+            &mut doc,
+            "Scope",
+            "# A chapter\n\n## A copied passage\n\nA shared paragraph.\n\n## Findings\n\nA new fact.\n\n```sh\n# A comment\n```",
+            &[],
+            &mut seen,
+        );
+        assert!(doc.contains("\n## A chapter\n"));
+        assert!(doc.contains("## Findings") && doc.contains("A new fact."));
+        assert!(!doc.contains("A copied passage"));
+        assert!(doc.contains("\n# A comment\n"));
+    }
+
+    #[test]
+    fn a_repeated_answer_is_only_shown_once_and_only_supported_links_survive() {
+        let mut findings = sample_findings();
+        let answer = "Independent worktrees keep local file changes separate.";
+        for finding in &mut findings {
+            finding.text = format!(
+                "{answer}\n\n**Sources:**\n- [Study]({})",
+                finding.sources[0].url
+            );
+        }
+        let report = assemble_research_document(ResearchReportInput {
+            question: "Explain how helpers can share context.",
+            depth: ResearchDepth::VeryDetailed,
+            findings: &findings,
+            deliverables: &[format!(
+                "# Sharing work\n\n{answer}\n\nCompare the [evidence](https://example.test/cop-cold) with [another](https://made-up.test/study)."
+            )],
+            failed_goals: &[],
+            model_draft: "",
+        });
+        assert!(report.starts_with("# Sharing work\n"), "{report}");
+        assert_eq!(report.matches(answer).count(), 1, "{report}");
+        assert!(report.contains("[evidence](https://example.test/cop-cold)"));
+        assert!(!report.contains("made-up.test") && !report.contains("**Sources:**"));
+        assert!(report.contains("https://example.test/running-cost"));
+        assert!(!report.contains("The notes did not mark"));
+        assert!(!report.contains("What was uncertain"));
+    }
+
+    #[test]
+    fn an_incomplete_report_preserves_questions_and_describes_coverage_gaps() {
+        let question = "What evidence is there about the impact of heating systems on the cost of living for a family in a small home?";
+        let findings = sample_findings();
+        let report = assemble_research_document(ResearchReportInput {
+            question,
+            findings: &findings,
+            depth: ResearchDepth::VeryDetailed,
+            deliverables: &[],
+            failed_goals: &["Check prices in Norway".into()],
+            model_draft: "",
+        });
+        assert!(report.contains(question));
+        let (opening, _) = report.split_once("## ").unwrap();
+        assert!(opening.contains("Partial report"), "{report}");
+        assert!(report.contains("Check prices in Norway"));
+        let (body, _) = report.split_once("## Sources").unwrap();
+        assert!(body.contains("https://example.test/cop-cold"));
+        assert!(body.contains("https://example.test/running-cost"));
+        assert_eq!(report.matches("## Sources").count(), 1);
+    }
+
+    #[test]
+    fn source_headings_do_not_hide_material_that_follows_the_list() {
+        let text =
+            "Finding.\n\n## Sources\n- https://example.test/news\n\n## Limits\nMissing cost data.";
+        assert_eq!(without_source_list(text), text);
+        let text = "Finding.\n\nReferences:\n- https://example.test/news";
+        assert_eq!(without_source_list(text), "Finding.");
+    }
+
+    #[test]
+    fn report_uses_observed_citations_and_falls_back_to_pages_read_per_step() {
+        let mut findings = sample_findings();
+        findings[1].text = "Running costs vary.".to_owned();
+        for finding in &mut findings {
+            finding.sources.push(ResearchSource {
+                title: "Unrelated search hit".into(),
+                url: "https://example.test/unrelated".into(),
+                read: false,
+            });
+        }
+        findings[0].sources.push(ResearchSource {
+            title: "Also opened".into(),
+            url: "https://example.test/other".into(),
+            read: true,
+        });
+        let report = assemble_research_document(ResearchReportInput {
+            question: "Compare heat pumps",
+            depth: ResearchDepth::Detailed,
+            findings: &findings,
+            deliverables: &[],
+            failed_goals: &[],
+            model_draft: "",
+        });
+        assert!(report.contains("Efficiency Lab") && report.contains("Home Energy"));
+        assert!(!report.contains("unrelated") && !report.contains("Also opened"));
     }
 
     #[test]

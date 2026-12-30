@@ -60,6 +60,7 @@ mod raspberry_pi_pairing_view;
 mod raspberry_pi_view;
 mod records_view;
 mod remote_control_view;
+mod research_view;
 #[cfg(test)]
 mod review_tests;
 mod schedules_view;

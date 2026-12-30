@@ -1923,7 +1923,7 @@
     },
     {
       "target": "9885bb29d350f4fd",
-      "label": "Research a question and save a sourced report\nLooks into your question, shows the work on a board, and puts the full report and sources in chat. A copy is saved in Artifacts. You can choose a short overview, a detailed report, or a very detailed one.\nExample: “Compare heat pumps vs gas boilers for a small family home and save a detailed report”",
+      "label": "Research a question and save a sourced report\nFollow each step and open the sources behind the findings. Choose a short overview, a detailed report, or a very detailed report with chapters and comparisons. Read it in chat or open the copy in Artifacts.\nExample: “Compare heat pumps vs gas boilers for a small family home and save a detailed report”",
       "role": "Note",
       "visible": false,
       "bounds": {
