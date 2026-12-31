@@ -255,6 +255,10 @@ mod names;
 #[path = "code_projects/columns.rs"]
 mod columns;
 
+/// What **Open** on a paired phone brings in front.
+#[path = "code_projects/phone_open.rs"]
+mod phone_open;
+
 #[gpui_kit::test]
 fn git_tab_follows_the_project_and_filters_local_branches(cx: &mut TestAppContext) {
     use sovra_core::code::git_map::{Report, Repository};

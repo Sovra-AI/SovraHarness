@@ -13,6 +13,14 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.78.2] — 2026-12-31
+
+- **Open on your phone shows the session on your computer too.** When you open
+  a coding session from a paired phone, the Sovra window now brings its
+  conversation in front, instead of staying on Git, the sessions list or
+  New session. A terminal, a session of another app, a question that needs your
+  answer and a request that still waits for its project stay where they are.
+
 ## [0.78.1] — 2026-12-31
 
 - **What you set up is there after unlocking.** With local encryption and a passphrase, Sovra opened
@@ -6816,7 +6824,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.2...HEAD
+[0.78.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.1...v0.78.2
 [0.78.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.0...v0.78.1
 [0.78.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.77.0...v0.78.0
 [0.77.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.2...v0.77.0

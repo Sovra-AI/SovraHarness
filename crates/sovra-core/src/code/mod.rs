@@ -1096,6 +1096,11 @@ pub enum CodeEvent {
     /// A paired phone asked for work here, so nobody may be sitting at the window: a
     /// page that starts now does not open by itself.
     AskedByPhone,
+    /// A paired phone chose this session, which opens next: the window shows it as if
+    /// it was chosen there, unless what is in front has to be left at the computer.
+    OpenedByPhone {
+        session_id: String,
+    },
     /// The services the project's `opencode.json` lists under `mcp.servers`, for the
     /// person to add under Connections.
     SuggestedServices {
@@ -1929,6 +1934,7 @@ impl CodeState {
             }
             // Only what the window shows by itself depends on a phone asking.
             CodeEvent::AskedByPhone
+            | CodeEvent::OpenedByPhone { .. }
             // A suggested folder fills the Start page's folder box; no project
             // changes until the person accepts a folder.
             | CodeEvent::TerminalAgents(_)
