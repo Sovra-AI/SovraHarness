@@ -38,9 +38,38 @@ struct ScreenInfo {
     shell: String,
     title: String,
     ended: Option<String>,
+    /// Whether it ended without an error, once it has ended.
+    ended_ok: Option<bool>,
+    /// Bells the program has rung: how a coding program says it wants the person.
+    bells: u32,
+    /// When it last printed anything, in milliseconds since 1970.
+    last_output_ms: Option<u64>,
+}
+
+/// What a terminal knows about the program in it, for
+/// [`sovra_core::code::terminal_state::fold`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Heard {
+    pub(super) title: String,
+    pub(super) bells: u32,
+    pub(super) last_output_ms: Option<u64>,
+    pub(super) ended: Option<bool>,
+    pub(super) bracketed_paste: bool,
+}
+
+pub(super) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 impl vt100::Callbacks for ScreenInfo {
+    fn audible_bell(&mut self, _: &mut vt100::Screen) {
+        self.bells = self.bells.saturating_add(1);
+    }
+
     fn set_window_title(&mut self, _: &mut vt100::Screen, title: &[u8]) {
         self.title = String::from_utf8_lossy(title)
             .chars()
@@ -455,7 +484,11 @@ impl Console {
                     }))
                 };
                 let show = |bytes: &[u8]| {
-                    lock(&parser).process(bytes);
+                    {
+                        let mut parser = lock(&parser);
+                        parser.process(bytes);
+                        parser.callbacks_mut().last_output_ms = Some(now_ms());
+                    }
                     if let Some(listener) = &listener {
                         listener.hear(bytes);
                     }
@@ -499,6 +532,7 @@ impl Console {
                 let worked = status
                     .as_ref()
                     .is_some_and(portable_pty::ExitStatus::success);
+                lock(&parser).callbacks_mut().ended_ok = Some(worked);
                 lock(&parser).callbacks_mut().ended = Some(match (&status, &after) {
                     (Some(status), None) if !worked => {
                         format!("The shell ended with code {}.", status.exit_code())
@@ -535,6 +569,19 @@ impl Console {
     pub(super) fn screen(&self) -> ConsoleScreen {
         self.show_again();
         picture(&self.parser)
+    }
+
+    /// What the program has said about itself so far.
+    pub(super) fn heard(&self) -> Heard {
+        let parser = lock(&self.parser);
+        let info = parser.callbacks();
+        Heard {
+            title: info.title.clone(),
+            bells: info.bells,
+            last_output_ms: info.last_output_ms,
+            ended: info.ended_ok,
+            bracketed_paste: parser.screen().bracketed_paste(),
+        }
     }
 
     fn show_again(&self) {
@@ -1037,6 +1084,16 @@ mod tests {
         let screen = picture(&terminal(1, 10, "\u{1b}[31m日本\u{1b}[0m!"));
         assert_eq!(screen.rows[0], "日本!");
         assert_eq!(screen.styles[0][0].chars, 2);
+    }
+
+    #[test]
+    fn every_bell_a_program_rings_is_counted() {
+        let parser = terminal(4, 20, "one\x07two\x07");
+        assert_eq!(lock(&parser).callbacks().bells, 2);
+        // The bell that ends a title is part of the title, not a ring.
+        let parser = terminal(4, 20, "\x1b]0;busy\x07");
+        assert_eq!(lock(&parser).callbacks().bells, 0);
+        assert_eq!(lock(&parser).callbacks().title, "busy");
     }
 
     #[test]

@@ -633,6 +633,7 @@ mod tests {
             redo: HashMap::new(),
             attached: HashMap::new(),
             consoles: HashMap::new(),
+            terminal_runs: HashMap::new(),
             pages: super::super::live_output::Keeper::start(
                 super::super::live_output::Pages::default(),
                 async_channel::unbounded().0.into(),

@@ -608,6 +608,8 @@ struct TuiRow {
     prompt: Option<&'static str>,
     /// Comes before the id of the conversation to carry on.
     resume: &'static str,
+    /// Carries on the newest conversation in the folder it is started in.
+    carry_on: &'static [&'static str],
 }
 
 /// One row per engine that has a terminal interface Sovra can run.
@@ -618,6 +620,7 @@ const TUI: &[TuiRow] = &[
         model: "--model",
         prompt: None,
         resume: "--resume",
+        carry_on: &["--continue"],
     },
     TuiRow {
         engine: "codex",
@@ -625,6 +628,7 @@ const TUI: &[TuiRow] = &[
         model: "-m",
         prompt: None,
         resume: "resume",
+        carry_on: &["resume", "--last"],
     },
     TuiRow {
         engine: "grok",
@@ -632,6 +636,7 @@ const TUI: &[TuiRow] = &[
         model: "-m",
         prompt: None,
         resume: "-r",
+        carry_on: &["--continue"],
     },
     TuiRow {
         engine: "opencode",
@@ -639,6 +644,7 @@ const TUI: &[TuiRow] = &[
         model: "--model",
         prompt: Some("--prompt"),
         resume: "--session",
+        carry_on: &["--continue"],
     },
     TuiRow {
         engine: "antigravity",
@@ -646,6 +652,7 @@ const TUI: &[TuiRow] = &[
         model: "--model",
         prompt: Some("-i"),
         resume: "--conversation",
+        carry_on: &["--continue"],
     },
 ];
 
@@ -674,6 +681,19 @@ pub fn tui_command(
         command.extend(row.prompt);
         command.push(prompt);
     }
+    Some(command.into_iter().map(str::to_owned).collect())
+}
+
+/// The program and arguments that open `engine`'s own terminal interface on the
+/// newest conversation of the folder it is started in. A session has its own folder,
+/// so that is the session's conversation, with no id of the program's to keep.
+pub fn tui_continue(engine: &str, model: Option<&str>) -> Option<Vec<String>> {
+    let row = TUI.iter().find(|row| row.engine == engine)?;
+    let mut command = vec![row.program];
+    if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+        command.extend([row.model, model]);
+    }
+    command.extend(row.carry_on);
     Some(command.into_iter().map(str::to_owned).collect())
 }
 
@@ -1401,6 +1421,29 @@ mod tests {
             engine_mode(&["build".to_owned()], PermissionMode::Auto),
             None
         );
+    }
+
+    #[test]
+    fn every_engine_carries_on_the_newest_conversation_of_its_folder() {
+        let rows = [
+            ("claude", "claude --model m --continue"),
+            ("codex", "codex -m m resume --last"),
+            ("grok", "grok -m m --continue"),
+            ("opencode", "opencode --model m --continue"),
+            ("antigravity", "agy --model m --continue"),
+        ];
+        assert_eq!(rows.len(), TUI.len(), "a row for every engine");
+        for (engine, line) in rows {
+            let with: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            assert_eq!(tui_continue(engine, Some(" m ")), Some(with.clone()));
+            let without: Vec<String> = with
+                .into_iter()
+                .filter(|word| !["--model", "-m", "m"].contains(&word.as_str()))
+                .collect();
+            assert_eq!(tui_continue(engine, None), Some(without.clone()));
+            assert_eq!(tui_continue(engine, Some("  ")), Some(without));
+        }
+        assert_eq!(tui_continue("nobody", None), None);
     }
 
     #[test]

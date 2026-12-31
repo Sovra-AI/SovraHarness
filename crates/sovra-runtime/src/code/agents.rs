@@ -11,11 +11,11 @@ use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::feature::{self, Feature, Reach, Reached};
 use sovra_core::code::goal::Alike;
 use sovra_core::code::starting_point::{NoCopy, StartingPoint};
-use sovra_core::code::{AgentStart, CodeSessionSummary, PermissionMode, inbox::Delivery};
+use sovra_core::code::{AgentStart, CodeSessionSummary, PermissionMode, Surface, inbox::Delivery};
 
 use super::{
     Actor, CodeEvent, Event, Events, GitTask, MAX_PROMPT_BYTES, Report, Sender, Template, git,
-    store,
+    store, terminal_agent,
 };
 
 /// One agent's way to the others. Who is asking comes from here (the engine's own
@@ -235,6 +235,11 @@ impl Actor {
             .is_none()
             .then(|| sovra_core::code::goal::start_objective(&start.prompt))
             .flatten();
+        // Only another company's program has a screen of its own to run.
+        let surface = match start.surface {
+            Surface::Terminal if start.engine.is_some() => Surface::Terminal,
+            Surface::Terminal | Surface::Transcript => Surface::Transcript,
+        };
         self.open_session(
             folder,
             None,
@@ -248,6 +253,7 @@ impl Actor {
                 project,
                 engine: start.engine,
                 feature,
+                surface,
             }),
         )
         .await?;
@@ -257,6 +263,14 @@ impl Actor {
         let goal = objective.is_some();
         let sent = match objective {
             Some(objective) => self.goal_command(session.id.clone(), objective).await,
+            None if surface == Surface::Terminal => {
+                let begin = terminal_agent::Begin::First {
+                    prompt: start.prompt.clone(),
+                    model: start.engine_model.clone(),
+                };
+                self.run_terminal(&session.id, begin, terminal_agent::START_SIZE)
+                    .await
+            }
             None => self.send(session.id.clone(), start.prompt.clone()).await,
         };
         let Err(message) = sent else {
