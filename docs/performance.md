@@ -527,6 +527,41 @@ in GPUI. After **Training** has been opened once, the graphics library keeps one
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
 
+## Memory on Linux
+
+Sovra asks for its own memory through [jemalloc](https://github.com/tikv/jemallocator)
+on Linux (`crates/sovra-app/src/allocator.rs`). The system's allocator keeps a pool for
+almost every thread and hands little of it back. A Sovra that had been open for four hours
+with 134 threads held 2.2 GB in 126 such pools. Now all threads share four pools, and
+freed memory goes back to the computer after a second. The settings are in
+[.cargo/config.toml](../.cargo/config.toml). macOS and Windows keep the system's allocator;
+they were not measured.
+
+An optimised build of the engine without its window, on one Linux machine: read a folder of
+4,990 files, then sixteen times save 250 chats of 40 messages, load the chat list, search 24
+times, change a third of the files and read those again.
+
+| | System's allocator | Now |
+| --- | --- | --- |
+| Memory held afterwards | 420 MB | 275 MB |
+| Highest moment | 543 MB | 398 MB |
+| Processor time | 130 s | 134 s |
+| One search, on average | 87 ms | 90 ms |
+
+The whole app at rest with an empty data folder: 183 instead of 202 MB of its own memory,
+and its window opens as fast (0.8 s).
+
+Only memory asked for by Rust code goes through it. SQLite, the system libraries and the
+graphics driver keep the system's. Putting them on it too held less still (116 instead of
+183 MB after six rounds), but then a library that brings its own allocator can free memory
+with the wrong one, and that depends on the driver of a computer we cannot test.
+
+What still grows is the database's own write buffer, by as much as is saved, until Sovra is
+closed. **Do not make it smaller** through `surrealkv_max_memtable_size` with SurrealDB 3:
+each time the buffer is full, the save that filled it is lost if Sovra is killed before the
+next one is written ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)),
+and a smaller size on an existing folder lost 268 of 300 chats' newest version in a test.
+
 ## Workflow screens
 
 The pane beside the chat and the **Workflows** page, in headless tests of a development
