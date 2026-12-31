@@ -12,7 +12,7 @@ pub(crate) use process::{GroupGuard, end_owned_groups, own_group as own_process_
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,9 @@ struct Shared {
     /// The app's own `PATH`, used when the login shell gave none.
     search_path: Option<OsString>,
     policy: Mutex<TerminalPolicy>,
+    /// The saved rules could not be read, because Sovra is locked. `policy` is then the
+    /// standard one, and is not saved over them.
+    unread: AtomicBool,
     /// Approval cards waiting for an answer, by call id.
     waiting: Mutex<HashMap<String, Waiting>>,
     /// Stop buttons for running commands, by call id.
@@ -176,7 +179,9 @@ impl TerminalRuntime {
             };
         };
         let host = host::detect(&config).await;
-        let (policy, problem) = load_policy(&config.settings_path, &vault).await;
+        let read = load_policy(&config.settings_path, &vault).await;
+        let unread = read.is_none();
+        let (policy, problem) = read.unwrap_or_default();
         tracing::info!(
             os = %host.os_version,
             shell = %host.shell_path,
@@ -191,6 +196,7 @@ impl TerminalRuntime {
             working_dir: config.working_dir,
             search_path: config.search_path.clone(),
             policy: Mutex::new(policy.clone()),
+            unread: AtomicBool::new(unread),
             waiting: Mutex::new(HashMap::new()),
             running: Mutex::new(HashMap::new()),
             events,
@@ -312,6 +318,18 @@ impl TerminalRuntime {
         }
     }
 
+    /// For when Sovra is unlocked: reads the saved rules if they could not be read before.
+    pub(crate) fn unlocked(&self) -> impl Fn() + Send + Sync + 'static {
+        let shared = self.shared.as_ref().map(Arc::downgrade);
+        move || {
+            let Some(shared) = shared.as_ref().and_then(std::sync::Weak::upgrade) else {
+                return;
+            };
+            let handle = shared.handle.clone();
+            drop(handle.spawn(async move { shared.read_rules().await }));
+        }
+    }
+
     fn policy_changed(&self, shared: &Arc<Shared>) {
         shared.emit(TerminalEvent::PolicyChanged(lock(&shared.policy).clone()));
         let saver = Arc::clone(shared);
@@ -331,8 +349,27 @@ impl Shared {
             .await
     }
 
+    async fn read_rules(&self) {
+        let _writing = self.saving.lock().await;
+        if !self.unread.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some((policy, problem)) = load_policy(&self.settings_path, &self.vault).await else {
+            return;
+        };
+        *lock(&self.policy) = policy.clone();
+        self.unread.store(false, Ordering::SeqCst);
+        self.emit(TerminalEvent::PolicyChanged(policy));
+        if let Some(problem) = problem {
+            self.emit(TerminalEvent::Notice(problem.to_owned()));
+        }
+    }
+
     async fn save(&self) {
         let _writing = self.saving.lock().await;
+        if self.unread.load(Ordering::SeqCst) {
+            return;
+        }
         let file = SettingsFile {
             version: SETTINGS_VERSION,
             policy: lock(&self.policy).clone(),
@@ -371,27 +408,25 @@ impl Shared {
 const RULES_UNREADABLE_TEXT: &str = "Sovra couldn't read your saved terminal rules, so it started with the standard ones. The old rules are kept beside the new ones, in a file whose name ends in “unreadable”.";
 const RULES_NEWER_TEXT: &str = "Your saved terminal rules were written by a newer version of Sovra, so this version started with the standard ones. The saved rules are kept beside the new ones, in a file whose name ends in “unreadable”.";
 
-/// The saved rules, and what to tell the person when they could not be used.
+/// The saved rules, and what to tell the person when they could not be used. `None` while
+/// Sovra is locked: nothing is known of them then.
 async fn load_policy(
     path: &Path,
     vault: &sovra_core::SharedVaultCipher,
-) -> (TerminalPolicy, Option<&'static str>) {
+) -> Option<(TerminalPolicy, Option<&'static str>)> {
     let aad = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("settings.json")
         .as_bytes();
-    match tokio::fs::read(path).await {
+    let read = match tokio::fs::read(path).await {
         Ok(raw) => {
             let bytes = match vault.decrypt_for(crate::vault::DOMAIN_TERMINAL, aad, &raw) {
                 Ok(bytes) => bytes,
-                Err(sovra_core::VaultError::Locked) => {
-                    // Preserve the encrypted settings file while the vault is locked.
-                    return (TerminalPolicy::default(), None);
-                }
+                Err(sovra_core::VaultError::Locked) => return None,
                 Err(error) => {
                     tracing::warn!(%error, "could not decrypt terminal settings; using defaults");
-                    return (TerminalPolicy::default(), Some(RULES_UNREADABLE_TEXT));
+                    return Some((TerminalPolicy::default(), Some(RULES_UNREADABLE_TEXT)));
                 }
             };
             match serde_json::from_slice::<SettingsFile>(&bytes) {
@@ -420,7 +455,8 @@ async fn load_policy(
             tracing::warn!(%error, "could not read terminal settings; using defaults");
             (TerminalPolicy::default(), None)
         }
-    }
+    };
+    Some(read)
 }
 
 async fn keep_aside(path: &Path) {

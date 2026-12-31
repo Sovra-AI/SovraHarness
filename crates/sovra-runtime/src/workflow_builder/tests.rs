@@ -40,6 +40,7 @@ impl Fixture {
             artifacts,
             None,
             crate::workflows::LiveActions::fixed(sovra_core::workflows::builtin_actions()),
+            crate::workflow_door::WorkflowDoor::open(),
             crate::workflow_desk::DeskTells {
                 events: sender,
                 turned_off,

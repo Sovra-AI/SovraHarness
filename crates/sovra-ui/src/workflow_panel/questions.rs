@@ -45,7 +45,7 @@ use sovra_core::shown_words::visible_lines;
 use sovra_core::workflow_chat::{is_workflow_chat, workflow_chat_id};
 use sovra_core::workflow_desk::PersonAt;
 use sovra_core::workflow_runs::{
-    Advice, CoveredRow, QuestionKind, QuestionRow, RunAsked, RunsState, WorkflowCommand,
+    Advice, CoveredRow, QuestionKind, QuestionRow, RunAsked, RunRow, RunsState, WorkflowCommand,
     WorkflowEvent,
 };
 use sovra_core::workflows::{
@@ -587,8 +587,12 @@ impl Questions {
         let here = match (place, &settled.how) {
             // The workflow's own line under the question says it there.
             (Place::Chat { .. }, _) => shell.chat_that_is_there(of.chat.as_deref()).is_none(),
-            // It stays with the run it was answered beside.
-            (Place::Pane { run, .. }, How::Here { .. }) => run == settled.beside.as_ref(),
+            // It stays with the run it was answered beside, until that is over: the cards
+            // have the answer then, and the line under the name says how it ended.
+            (Place::Pane { run, .. }, How::Here { .. }) => {
+                run == settled.beside.as_ref()
+                    && settled.row(runs).is_none_or(|row| row.in_progress)
+            }
             // The pane says how the run stands, and in the list of runs too.
             (Place::Pane { .. }, How::Elsewhere) => false,
         };
@@ -1704,17 +1708,21 @@ impl Questions {
 }
 
 impl Settled {
-    /// What happens now, as far as it is known here: how the run ended, or
-    /// that it goes on.
-    fn happens_now(&self, runs: &RunsState) -> Option<String> {
+    /// How the run it was asked in stands, as far as it is known here.
+    fn row<'a>(&self, runs: &'a RunsState) -> Option<&'a RunRow> {
         let listed = runs.listed.iter().flat_map(|listed| &listed.runs);
-        let row = runs
-            .latest
+        runs.latest
             .get(&self.of.workflow)
             .map(|latest| &latest.last)
             .into_iter()
             .chain(listed)
-            .find(|row| row.run == self.of.run)?;
+            .find(|row| row.run == self.of.run)
+    }
+
+    /// What happens now, as far as it is known here: how the run ended, or
+    /// that it goes on.
+    fn happens_now(&self, runs: &RunsState) -> Option<String> {
+        let row = self.row(runs)?;
         if !row.in_progress {
             return Some(row.status.clone());
         }

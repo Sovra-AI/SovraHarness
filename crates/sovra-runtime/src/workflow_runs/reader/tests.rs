@@ -23,11 +23,10 @@ use super::*;
 use crate::artifacts::ArtifactRuntime;
 use crate::chat_history::ChatHistoryRuntime;
 use crate::workflow_desk::WorkflowDesk;
+use crate::workflow_door::WorkflowDoor;
 use crate::workflow_runs::set_times::{DueStart, DueWent};
-use crate::workflow_runs::{
-    BringUp, FromTheDesk, GATHER, WorkflowRuns, WorkflowStoreGiver, WorkflowStoreTaker,
-    workflow_store_handoff,
-};
+use crate::workflow_runs::{BringUp, FromTheDesk, GATHER, WorkflowRuns, WorkflowStoreTaker};
+use crate::workflow_store::{WorkflowStoreGiver, workflow_store_handoff};
 use crate::workflow_talk::WorkflowTalk;
 use crate::workflows::DriverSettings;
 
@@ -439,6 +438,7 @@ impl Sovra {
             artifacts,
             None,
             crate::workflows::LiveActions::fixed(builtin_actions()),
+            WorkflowDoor::open(),
             crate::workflow_desk::DeskTells {
                 events: desk_says,
                 turned_off,
@@ -469,6 +469,7 @@ impl Sovra {
             },
             WorkflowTalk::in_own_chats(chats.lines()),
             crate::workflows::LiveActions::fixed(builtin_actions()),
+            WorkflowDoor::open(),
             sender,
             &handle,
         );
@@ -588,6 +589,7 @@ impl Sovra {
             workflow: workflow.clone(),
             since,
             due_at,
+            held: None,
         };
         let sent = self.runs.messages.send(Message::Due { due, reply }).await;
         assert!(sent.is_ok(), "the service is running");
@@ -958,7 +960,10 @@ async fn a_time_starts_what_it_was_planned_for_and_once() {
     assert_eq!(only.len(), 1);
     assert_eq!(
         only[0].started_by,
-        Some(StartedBy::AtATime { due_at: first })
+        Some(StartedBy::AtATime {
+            due_at: first,
+            held: None
+        })
     );
 
     let by = PersonAt::ThisComputer;

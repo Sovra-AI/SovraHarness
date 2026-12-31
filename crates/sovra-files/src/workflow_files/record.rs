@@ -14,16 +14,22 @@
 //! - started: a call was about to change something, and the folder itself
 //!   must be looked at to see how far it got;
 //! - done: the call finished, and this is what it gave back.
+//!
+//! With local encryption on, a record is kept encrypted as the rest of
+//! Sovra's data is: it holds what a step gave back, such as the name of a
+//! person's file.
 
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sovra_core::Timestamp;
+use sovra_core::vault::is_encrypted_blob;
 use sovra_core::workflow_files::record_may_go;
 use sovra_core::workflows::{RepeatKey, Value};
+use sovra_core::{SharedVaultCipher, VaultError};
 
 use super::is_working_name;
 
@@ -39,6 +45,10 @@ fn age_ms(path: &Path, now: Timestamp) -> Option<i64> {
 const VERSION: u32 = 1;
 /// Far more than a record holds: a name, a mark and a small result.
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
+/// More than encrypting a record of that size adds to it.
+const MAX_ENVELOPE_BYTES: u64 = 4 * 1024;
+/// What an encrypted record is bound to, with the name of its file.
+const VAULT_DOMAIN: &str = "workflow-records";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,11 +128,47 @@ impl Record {
 #[derive(Debug)]
 pub(super) struct Records {
     folder: PathBuf,
+    vault: SharedVaultCipher,
+}
+
+/// What the cipher said, as the error of a file: a record that is locked or
+/// damaged is one that cannot be read, never one that is not there.
+fn sealed(error: &VaultError) -> io::Error {
+    let kind = match error {
+        VaultError::Locked => io::ErrorKind::PermissionDenied,
+        VaultError::WrongPassphrase
+        | VaultError::WrongRecoveryKey
+        | VaultError::InvalidCiphertext
+        | VaultError::Crypto(_)
+        | VaultError::Storage(_)
+        | VaultError::Unavailable(_) => io::ErrorKind::InvalidData,
+    };
+    io::Error::new(kind, error.to_string())
+}
+
+/// The name of a record's file, which an encrypted record is bound to: one
+/// that was put in another's place is not read.
+fn named(path: &Path) -> &[u8] {
+    path.file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default()
+        .as_bytes()
 }
 
 impl Records {
-    pub(super) const fn new(folder: PathBuf) -> Self {
-        Self { folder }
+    pub(super) fn new(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            vault: SharedVaultCipher::plaintext(),
+        }
+    }
+
+    pub(super) fn set_vault(&mut self, vault: SharedVaultCipher) {
+        self.vault = vault;
+    }
+
+    pub(super) fn are_locked(&self) -> bool {
+        self.vault.is_locked()
     }
 
     /// Makes the folder when it is not there, for the person alone from the
@@ -165,18 +211,23 @@ impl Records {
     /// as changing anything. A record that is there and cannot be read is an
     /// error: it must never be taken for "nothing".
     pub(super) fn read(&self, key: &RepeatKey) -> io::Result<Option<Record>> {
-        Self::read_at(&self.file(key, "json"))
+        self.read_at(&self.file(key, "json"))
     }
 
-    fn read_at(path: &Path) -> io::Result<Option<Record>> {
+    fn read_at(&self, path: &Path) -> io::Result<Option<Record>> {
         let file = match fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let mut text = String::new();
-        file.take(MAX_RECORD_BYTES + 1).read_to_string(&mut text)?;
-        let record: Record = serde_json::from_str(&text)
+        let mut kept = Vec::new();
+        file.take(MAX_RECORD_BYTES + MAX_ENVELOPE_BYTES)
+            .read_to_end(&mut kept)?;
+        let text = self
+            .vault
+            .decrypt_for(VAULT_DOMAIN, named(path), &kept)
+            .map_err(|error| sealed(&error))?;
+        let record: Record = serde_json::from_slice(&text)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         if record.version != VERSION {
             return Err(io::Error::new(
@@ -207,7 +258,24 @@ impl Records {
         self.keep_private()?;
         let text = serde_json::to_vec(record)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        let working = self.file(key, "tmp");
+        let kept = self.file(key, "json");
+        let text = self
+            .vault
+            .encrypt_for(VAULT_DOMAIN, named(&kept), &text)
+            .map_err(|error| sealed(&error))?;
+        self.put(&kept, &self.file(key, "tmp"), &text, None)
+    }
+
+    /// Puts `text` in the place of the file `kept` in one step, by way of
+    /// `working`, and waits until it is on the disk. `written` is when the
+    /// file is to say that it was last written, when that is not now.
+    fn put(
+        &self,
+        kept: &Path,
+        working: &Path,
+        text: &[u8],
+        written: Option<SystemTime>,
+    ) -> io::Result<()> {
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -215,18 +283,63 @@ impl Records {
             use std::os::unix::fs::OpenOptionsExt as _;
             options.mode(0o600);
         }
-        let written = options.open(&working).and_then(|mut file| {
-            file.write_all(&text)?;
+        let done = options.open(working).and_then(|mut file| {
+            file.write_all(text)?;
+            if let Some(written) = written {
+                file.set_modified(written)?;
+            }
             file.sync_all()
         });
-        if let Err(error) = written.and_then(|()| fs::rename(&working, self.file(key, "json"))) {
-            let _ = fs::remove_file(&working);
+        if let Err(error) = done.and_then(|()| fs::rename(working, kept)) {
+            let _ = fs::remove_file(working);
             return Err(error);
         }
         // The new name must outlast a power cut too, where a folder can be
         // asked for that.
         #[cfg(unix)]
         fs::File::open(&self.folder)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Encrypts every record that is there, or brings each back to plain text,
+    /// as local encryption is turned on or off. A record that is in the wanted
+    /// form already is left alone, so one that was cut short is done again
+    /// from the start. What a record says, and how old it is, stay the same.
+    ///
+    /// A half-written file that an earlier Sovra left behind is no record. It
+    /// is removed, so that nothing readable stays beside the encrypted ones.
+    pub(super) fn migrate(&self, encrypt: bool) -> io::Result<()> {
+        let entries = match fs::read_dir(&self.folder) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            // Never through a link, and nothing that is not Sovra's own.
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            match path.extension().and_then(std::ffi::OsStr::to_str) {
+                Some("tmp") => fs::remove_file(&path)?,
+                Some("json") => {
+                    let kept = fs::read(&path)?;
+                    if is_encrypted_blob(&kept) == encrypt {
+                        continue;
+                    }
+                    let written = entry.metadata()?.modified().ok();
+                    let other = if encrypt {
+                        self.vault.encrypt_for(VAULT_DOMAIN, named(&path), &kept)
+                    } else {
+                        self.vault.decrypt_for(VAULT_DOMAIN, named(&path), &kept)
+                    }
+                    .map_err(|error| sealed(&error))?;
+                    self.put(&path, &path.with_extension("tmp"), &other, written)?;
+                }
+                Some(_) | None => {}
+            }
+        }
         Ok(())
     }
 
@@ -252,7 +365,7 @@ impl Records {
             let Some(age_ms) = age_ms(&path, now) else {
                 continue;
             };
-            let Ok(Some(record)) = Self::read_at(&path) else {
+            let Ok(Some(record)) = self.read_at(&path) else {
                 continue;
             };
             if record_may_go(record.stage == Stage::Done, age_ms) && fs::remove_file(&path).is_ok()

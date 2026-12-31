@@ -56,7 +56,7 @@ use super::shown::{in_quotes, on_one_line};
 use super::summary::{
     Called, MadeBy, REMOVED_STEP, capitalised, input_name_in, named_in, reference_words,
 };
-use super::timetable::started_by_itself_words;
+use super::timetable::{HeldUp, started_by_itself_words};
 use crate::Timestamp;
 use crate::group::ContentHash;
 use crate::time_zone::LocalZone;
@@ -262,6 +262,10 @@ pub enum StartedBy {
     },
     AtATime {
         due_at: Timestamp,
+        /// What kept Sovra from starting it then. Left out of the saved form
+        /// when nothing did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<HeldUp>,
     },
 }
 
@@ -306,7 +310,9 @@ impl StartedBy {
     pub fn words_at(&self, started_at: Timestamp, zone: &LocalZone) -> String {
         match self {
             Self::ByHand { .. } => self.words(),
-            Self::AtATime { due_at } => started_by_itself_words(*due_at, started_at, zone),
+            Self::AtATime { due_at, held } => {
+                started_by_itself_words(*due_at, *held, started_at, zone)
+            }
         }
     }
 }

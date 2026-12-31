@@ -201,6 +201,9 @@ pub struct Card {
     pub app: Option<CardApp>,
     pub title: String,
     pub line: Vec<Piece>,
+    /// What an AI is given to read, where `line` is what it is asked. It has a line of its
+    /// own, so that a long question does not push it off the card.
+    pub looks_at: Vec<Piece>,
     /// What the person has to fill in or put right before this can run, one
     /// sentence each.
     pub needs: Vec<String>,
@@ -454,6 +457,7 @@ impl<'a> Writer<'a> {
                 app: self.app(step),
                 title: self.title(step),
                 line: within(self.line(step), MAX_LINE_CHARS),
+                looks_at: within(self.looks_at(step), MAX_LINE_CHARS),
                 needs,
                 slot,
                 fork: divides.map(|(looks, _)| Fork {
@@ -599,11 +603,14 @@ impl<'a> Writer<'a> {
                 })
             }
             CardKind::Note => self.given(input("title").or_else(|| input("note"))),
-            CardKind::AskAi | CardKind::AiDecides => between(
-                self.given(input("question")),
-                " Looks at ",
-                self.given(input("text")),
-            ),
+            CardKind::AskAi | CardKind::AiDecides => {
+                let asked = self.given(input("question"));
+                if asked.is_empty() {
+                    self.given(input("text"))
+                } else {
+                    asked
+                }
+            }
             CardKind::ReadFile => between(self.given(input("file")), " in ", place("folder")),
             CardKind::LookInFolder => {
                 let folder = place("folder");
@@ -628,6 +635,37 @@ impl<'a> Writer<'a> {
             | CardKind::Path
             | CardKind::Wait
             | CardKind::Stop
+            | CardKind::Unknown => Vec::new(),
+        }
+    }
+
+    /// What the AI is given to read, where the line under the name says what it is asked.
+    fn looks_at(&self, step: &Step) -> Vec<Piece> {
+        let Step::Do(step) = step else {
+            return Vec::new();
+        };
+        let given = |name: &str| self.given(step.inputs.get(name));
+        match CardKind::of_action(&step.action) {
+            CardKind::AskAi | CardKind::AiDecides => {
+                if given("question").is_empty() {
+                    Vec::new()
+                } else {
+                    given("text")
+                }
+            }
+            CardKind::Say
+            | CardKind::Ask
+            | CardKind::Path
+            | CardKind::Wait
+            | CardKind::Stop
+            | CardKind::Notify
+            | CardKind::Note
+            | CardKind::ReadFile
+            | CardKind::LookInFolder
+            | CardKind::CopyFile
+            | CardKind::MoveFile
+            | CardKind::MakeFolder
+            | CardKind::App
             | CardKind::Unknown => Vec::new(),
         }
     }

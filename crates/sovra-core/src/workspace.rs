@@ -808,9 +808,19 @@ impl WorkspaceState {
         self.notifications = crate::notifications::Inbox::default();
         self.decisions = std::sync::Arc::default();
         self.records = std::sync::Arc::default();
+        self.forget_workflows();
         self.background_conversations.clear();
         self.is_generating = false;
         self.is_reconnecting = false;
+    }
+
+    /// Forgets what is known of any workflow and its runs. It is told again
+    /// once workflows go on.
+    pub fn forget_workflows(&mut self) {
+        self.workflow_desk = crate::workflow_desk::DeskState::default();
+        self.workflow_beside = None;
+        self.workflow_runs = crate::workflow_runs::RunsState::default();
+        self.workflow_lines = WorkflowLines::default();
     }
 
     pub fn logout(&mut self) {

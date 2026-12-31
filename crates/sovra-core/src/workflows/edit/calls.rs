@@ -20,6 +20,7 @@
 //! reads here is held to nothing, and hides nothing either: what came before the calls
 //! after it is looked for in the whole workflow and not only in front of it.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::questions::Questions;
@@ -58,6 +59,9 @@ pub(super) struct NotAgreed<'a> {
 struct Place {
     /// Its row, in the order of the step list.
     row: usize,
+    /// Which spot of its workflow this is, counted from 0. Calls beside each other, with
+    /// nothing between them that can hold a run up, stand at the same one.
+    spot: usize,
     /// The answers it is made for: those of the **If** steps around it, and those that
     /// did not end the run at a **Stop** before it.
     leads: Vec<Way>,
@@ -66,6 +70,29 @@ struct Place {
 }
 
 impl Place {
+    /// Where the calls in `rows` stand, and at how many spots.
+    fn of_each(reading: &Reading<'_>, rows: impl Iterator<Item = usize>) -> (Vec<Self>, usize) {
+        let mut places: Vec<Self> = Vec::new();
+        // The first place at each spot, by its place in `places`.
+        let mut spots: Vec<usize> = Vec::new();
+        for row in rows {
+            let mut place = Self::of(reading, row);
+            let is_here = |first: &usize| {
+                places.get(*first).is_some_and(|first| {
+                    first.gates == place.gates
+                        && first.leads == place.leads
+                        && reading.around(first.row) == reading.around(row)
+                })
+            };
+            place.spot = spots.iter().position(is_here).unwrap_or_else(|| {
+                spots.push(places.len());
+                spots.len() - 1
+            });
+            places.push(place);
+        }
+        (places, spots.len())
+    }
+
     fn of(reading: &Reading<'_>, row: usize) -> Self {
         let mut leads = reading.around(row).to_vec();
         let mut gates = Vec::new();
@@ -83,7 +110,12 @@ impl Place {
                 }
             }
         }
-        Self { row, leads, gates }
+        Self {
+            row,
+            spot: 0,
+            leads,
+            gates,
+        }
     }
 
     /// Whether no run ever makes both calls.
@@ -151,15 +183,21 @@ impl<'r, 'a> Calls<'r, 'a> {
     pub(super) fn not_agreed(&self) -> Vec<NotAgreed<'a>> {
         let counts = self.now.does().filter(|(_, step)| self.counts(step));
         let steps: Vec<(usize, &'a DoStep)> = counts.collect();
-        let old = self.was.does().map(|(row, _)| row);
+        let (new, new_spots) = Place::of_each(self.now, steps.iter().map(|(row, _)| *row));
+        let (old, old_spots) = Place::of_each(self.was, self.was.does().map(|(row, _)| row));
         let mut covered = Covered {
             calls: self,
-            new: steps
-                .iter()
-                .map(|(row, _)| Place::of(self.now, *row))
-                .collect(),
-            old: old.map(|row| (row, Place::of(self.was, row))).collect(),
+            new,
+            old: old.into_iter().map(|place| (place.row, place)).collect(),
             by: BTreeMap::new(),
+            between: vec![OnceCell::new(); new_spots],
+            old_spots,
+            stand_for: self
+                .was
+                .gates
+                .iter()
+                .map(|gate| (*gate, OnceCell::new()))
+                .collect(),
         };
         let mut left = covered.those_that_stayed(&steps);
         left.retain(|one| !covered.find(*one, &mut BTreeSet::new()));
@@ -169,7 +207,7 @@ impl<'r, 'a> Calls<'r, 'a> {
                 let (row, step) = *steps.get(one)?;
                 if self.same(row).is_empty() {
                     let old = self.was.under_its_name(step)?;
-                    let lacks = covered.lacks(old, one, &[])?;
+                    let lacks = covered.lacks_of(old, one)?.clone();
                     return (!lacks.is_nothing()).then_some(NotAgreed {
                         step,
                         in_other_cases: lacks.answers,
@@ -211,6 +249,7 @@ impl<'r, 'a> Calls<'r, 'a> {
 }
 
 /// What a new call lacks of an old one of it.
+#[derive(Clone)]
 struct Lacks {
     answers: bool,
     gates: Vec<(usize, Past)>,
@@ -230,6 +269,14 @@ struct Covered<'c, 'r, 'a> {
     old: BTreeMap<usize, Place>,
     /// By the row of an old call: the new ones it covers, by their place in `new`.
     by: BTreeMap<usize, Vec<usize>>,
+    /// By the spot of a new call, and then by that of an old one: what the new one lacks.
+    /// When a question is taken out of a long workflow, each call after it is held to each
+    /// old one of the same call more than once, and nearly all of them stand at a few
+    /// spots. So this is worked out once, and only where it is asked for.
+    between: Vec<OnceCell<Vec<OnceCell<Lacks>>>>,
+    old_spots: usize,
+    /// By the row of a gate as it was: the rows of those now that it can be.
+    stand_for: BTreeMap<usize, OnceCell<Vec<usize>>>,
 }
 
 impl Covered<'_, '_, '_> {
@@ -251,24 +298,22 @@ impl Covered<'_, '_, '_> {
     /// Finds an old call that covers `one`. Another new one can be covered by that already
     /// and has to find another then, so that as few as possible are left over.
     fn find(&mut self, one: usize, tried: &mut BTreeSet<usize>) -> bool {
-        let same = self.same(one);
-        let is_free =
-            |old: &&usize| self.in_the_way(**old, one).is_empty() && self.covers(**old, one);
-        if let Some(old) = same.iter().find(is_free) {
+        let mut could = self.same(one);
+        could.retain(|old| self.covers(*old, one));
+        if let Some(old) = could.iter().find(|old| self.is_free(**old, one)) {
             self.by.entry(*old).or_default().push(one);
             return true;
         }
-        for old in same {
+        for old in could {
             if tried.contains(&old) {
                 continue;
             }
             // Two that would have to move are left where they are.
-            let [other] = self.in_the_way(old, one)[..] else {
+            let mut in_the_way = self.in_the_way(old, one);
+            let (Some(other), None) = (in_the_way.next(), in_the_way.next()) else {
                 continue;
             };
-            if !self.covers(old, one) {
-                continue;
-            }
+            drop(in_the_way);
             tried.insert(old);
             self.put(old, one, other);
             if self.find(other, tried) {
@@ -299,24 +344,28 @@ impl Covered<'_, '_, '_> {
 
     /// The old calls that cover `one` where `given` is what was answered, or none.
     fn between_them(&self, one: usize, given: &mut Vec<Way>) -> Option<BTreeSet<usize>> {
-        let mut free: Vec<usize> = self.same(one);
-        free.retain(|old| self.in_the_way(*old, one).is_empty());
+        let same = self.same(one);
         let covers = |old: &&usize| {
-            let lacks = self.lacks(**old, one, given);
-            lacks.is_some_and(|lacks| lacks.is_nothing())
+            if given.is_empty() {
+                return self.covers(**old, one);
+            }
+            let both = self.old.get(*old).zip(self.new.get(one));
+            both.is_some_and(|(old, new)| self.lacks(old, new, given).is_nothing())
         };
-        if let Some(old) = free.iter().find(covers) {
+        let mut could = same.iter().filter(covers);
+        if let Some(old) = could.find(|old| self.is_free(**old, one)) {
             return Some(BTreeSet::from([*old]));
         }
         if given.len() == MOST_WAYS {
             return None;
         }
         let new = self.new.get(one)?;
-        let open = free.iter().find_map(|old| {
+        let open = same.iter().find_map(|old| {
             let mut around = self.calls.was.around(*old).iter();
-            around.find(|way| {
+            let open = around.find(|way| {
                 !self.is_given(**way, new, given) && !self.is_given(way.other(), new, given)
-            })
+            });
+            open.filter(|_| self.is_free(*old, one))
         });
         let open = *open?;
         let mut all = BTreeSet::new();
@@ -333,11 +382,12 @@ impl Covered<'_, '_, '_> {
     /// from then on, and one that was taken is only the nearest when all are.
     fn nearest(&mut self, one: usize) -> Option<Lacks> {
         let each = self.same(one).into_iter().filter_map(|old| {
-            let lacks = self.lacks(old, one, &[])?;
-            Some((!self.in_the_way(old, one).is_empty(), lacks, old))
+            let lacks = self.lacks_of(old, one)?;
+            Some((!self.is_free(old, one), lacks, old))
         });
         let (is_taken, lacks, old) =
             each.min_by_key(|(is_taken, lacks, _)| (*is_taken, lacks.answers, lacks.gates.len()))?;
+        let lacks = lacks.clone();
         if !is_taken {
             self.by.entry(old).or_default().push(one);
         }
@@ -351,21 +401,42 @@ impl Covered<'_, '_, '_> {
     }
 
     /// Those `old` covers that a run can make as well as `one`.
-    fn in_the_way(&self, old: usize, one: usize) -> Vec<usize> {
-        let Some(place) = self.new.get(one) else {
-            return Vec::new();
-        };
+    fn in_the_way(&self, old: usize, one: usize) -> impl Iterator<Item = usize> {
+        let place = self.new.get(one);
         let by = self.by.get(&old).into_iter().flatten().copied();
-        by.filter(|other| {
-            let other = self.new.get(*other);
-            other.is_some_and(|other| !place.is_apart_from(other))
+        by.filter(move |other| {
+            let both = place.zip(self.new.get(*other));
+            both.is_some_and(|(place, other)| !place.is_apart_from(other))
         })
-        .collect()
+    }
+
+    fn is_free(&self, old: usize, one: usize) -> bool {
+        self.in_the_way(old, one).next().is_none()
     }
 
     fn covers(&self, old: usize, one: usize) -> bool {
-        let lacks = self.lacks(old, one, &[]);
-        lacks.is_some_and(|lacks| lacks.is_nothing())
+        self.lacks_of(old, one).is_some_and(Lacks::is_nothing)
+    }
+
+    /// What the call `one` lacks of the old one in the row `old`.
+    fn lacks_of(&self, old: usize, one: usize) -> Option<&Lacks> {
+        let (old, new) = (self.old.get(&old)?, self.new.get(one)?);
+        let from_here = self.between.get(new.spot)?;
+        let from_here = from_here.get_or_init(|| vec![OnceCell::new(); self.old_spots]);
+        let lacks = from_here.get(old.spot)?;
+        Some(lacks.get_or_init(|| self.lacks(old, new, &[])))
+    }
+
+    /// The rows of the gates now that can be the one that stood in the row `gate`.
+    fn stands_for(&self, gate: usize) -> &[usize] {
+        let known = self.stand_for.get(&gate);
+        known.map_or(&[], |known| {
+            known.get_or_init(|| {
+                let now = self.calls.now.gates.iter().copied();
+                now.filter(|row| self.calls.is_the_gate(gate, *row))
+                    .collect()
+            })
+        })
     }
 
     /// Whether `way` was always gone when the call at `new` is made and `given` was
@@ -378,10 +449,9 @@ impl Covered<'_, '_, '_> {
                 .any(|lead| self.calls.is_the_same_way(way, *lead))
     }
 
-    /// What the call `one` lacks of the old one in the row `old`, when all of `given` was
-    /// answered.
-    fn lacks(&self, old: usize, one: usize, given: &[Way]) -> Option<Lacks> {
-        let (old, new) = (self.old.get(&old)?, self.new.get(one)?);
+    /// What the call at `new` lacks of the one at `old`, when all of `given` was answered.
+    /// Of the places it only goes by what makes a spot.
+    fn lacks(&self, old: &Place, new: &Place, given: &[Way]) -> Lacks {
         let (was, now) = (self.calls.was, self.calls.now);
         let answers = was
             .around(old.row)
@@ -404,8 +474,8 @@ impl Covered<'_, '_, '_> {
                         || known.any(|known| self.calls.is_the_same_way(*known, *way))
                 })
             };
-            let mut before_it = new.gates.iter().copied();
-            if before_it.any(|row| self.calls.is_the_gate(gate, row) && is_met_as_often(row)) {
+            let mut it = self.stands_for(gate).iter().copied();
+            if it.any(|row| new.gates.contains(&row) && is_met_as_often(row)) {
                 continue;
             }
             let past = match self.calls.again(gate) {
@@ -415,7 +485,7 @@ impl Covered<'_, '_, '_> {
             };
             gates.push((gate, past));
         }
-        Some(Lacks { answers, gates })
+        Lacks { answers, gates }
     }
 }
 

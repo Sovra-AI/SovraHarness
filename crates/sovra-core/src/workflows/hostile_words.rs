@@ -182,6 +182,7 @@ fn no_word_of_a_workflow_starts_a_line_on_its_board() {
     for card in board.cards() {
         assert_plain_line(&card.title);
         assert_plain_line(&line_words(&card.line));
+        assert_plain_line(&line_words(&card.looks_at));
     }
 }
 

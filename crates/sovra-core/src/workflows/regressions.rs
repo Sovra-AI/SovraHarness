@@ -777,6 +777,7 @@ fn a_run_that_falls_due_goes_behind_the_runs_already_waiting() {
     };
     let due = StartedBy::AtATime {
         due_at: Timestamp(0),
+        held: None,
     };
     assert_eq!(may_start(&limits, load, &due), StartDecision::Queue);
 }

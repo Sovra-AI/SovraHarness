@@ -1646,6 +1646,7 @@ impl Shell {
         }
         // The person opens it to work on it.
         self.not_about = None;
+        self.went_back = None;
         // What the person opens takes the place of a build in the same chat.
         self.workflows.builds.put_away(&self.state.session_id);
         let sent = cx
@@ -1696,9 +1697,22 @@ impl Shell {
     /// Close and Back to chat: puts the workflow away, now or once what the
     /// person typed is saved or let go by them.
     pub(crate) fn leave_workflow(&mut self, cx: &mut Context<Self>) {
-        if self.workflow_pane.update(cx, WorkflowPane::may_leave) {
-            self.close_workflow(cx);
+        if !self.workflow_pane.update(cx, WorkflowPane::may_leave) {
+            return;
         }
+        // Where it covers the chat they have to leave it to write, and what they write
+        // there is still about it. Beside the chat they are done with it.
+        let went_back = (!self.side.docked()).then(|| {
+            let pane = self.workflow_pane.read(cx);
+            super::WentBack {
+                chat: pane.beside().to_owned(),
+                workflow: pane.wanted().cloned(),
+            }
+        });
+        let not_about = self.not_about.take().filter(|_| went_back.is_some());
+        self.close_workflow(cx);
+        self.not_about = not_about;
+        self.went_back = went_back;
     }
 
     /// Puts the workflow away at once. Every change was saved when it was
@@ -1708,6 +1722,7 @@ impl Shell {
         let beside = self.workflow_pane.read(cx).beside().to_owned();
         self.workflows.builds.put_away(&beside);
         self.not_about = None;
+        self.went_back = None;
         self.state.workflow_desk.close();
         self.state.workflow_runs.close_run();
         self.state.workflow_runs.close_runs();

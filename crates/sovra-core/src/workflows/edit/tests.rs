@@ -3519,6 +3519,35 @@ fn the_largest_workflow_takes_an_edit_quickly() {
     assert_eq!(refusal.kind, RefusalKind::TooManySteps);
 }
 
+/// Every call after the question that goes is held to every old one, and each of those
+/// comes after other questions.
+#[test]
+fn a_question_is_quickly_taken_out_of_a_workflow_that_asks_all_the_time() {
+    let catalogue = catalogue();
+    let pairs = usize::try_from(MAX_STEPS).unwrap() / 2;
+    let steps = (0..pairs).flat_map(|index| {
+        let does = act(&format!("do{index}"), "notify.show");
+        [approval(&format!("ask{index}")), does]
+    });
+    let definition = Definition {
+        limits: Limits {
+            max_steps: MAX_STEPS,
+            ..Limits::starter()
+        },
+        ..workflow(steps.collect())
+    };
+    let next = as_edited(&definition, &[remove("ask0")]).unwrap();
+    let started = Instant::now();
+    let found = widenings(&definition, &next, &catalogue);
+    let took = started.elapsed();
+    // It took fifteen seconds when each two were held to each other again and again.
+    assert!(took < Duration::from_secs(6), "{took:?}");
+    let [stops_asking] = &found[..] else {
+        panic!("{found:?}");
+    };
+    assert_eq!(stops_asking.kind, WideningKind::QuestionRemoved);
+}
+
 /// The most there is to compare: the same call in every step, all of them past the question
 /// they came after, or put into other ways, under names nobody knows.
 #[test]

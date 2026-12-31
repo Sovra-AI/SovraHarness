@@ -1171,6 +1171,7 @@ fn a_run_does_not_start_on_a_workflow_that_fails_its_checks() {
             BTreeMap::new(),
             StartedBy::AtATime {
                 due_at: Timestamp(0),
+                held: None,
             },
         )
     };
@@ -2397,6 +2398,7 @@ fn a_start_by_hand_waits_for_a_stopped_run_and_one_by_itself_keeps_to_the_settin
     };
     let by_itself = StartedBy::AtATime {
         due_at: Timestamp(0),
+        held: None,
     };
     let (skip, queue) = (limits(Overlap::Skip), limits(Overlap::Queue));
 
@@ -2468,6 +2470,7 @@ fn a_second_run_skips_queues_or_is_kept_for_the_person() {
             load,
             &StartedBy::AtATime {
                 due_at: Timestamp(0),
+                held: None,
             },
         );
         let by_hand = may_start(
@@ -4381,6 +4384,7 @@ fn the_largest_of_every_kind() -> Vec<RunEvent> {
             input: largest_values(),
             started_by: StartedBy::AtATime {
                 due_at: Timestamp(i64::MAX),
+                held: None,
             },
             run_time_ms: u64::MAX,
             trial: None,

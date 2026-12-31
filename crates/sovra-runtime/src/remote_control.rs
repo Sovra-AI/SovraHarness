@@ -806,6 +806,7 @@ const WAKE_FOLLOW_UPS: [Duration; 2] = [Duration::from_secs(5), Duration::from_s
 enum ControlMessage {
     Command(RemoteCommand),
     PauseForLock,
+    Unlocked,
 }
 
 pub(crate) struct RemoteRuntime {
@@ -854,6 +855,17 @@ impl RemoteRuntime {
         })
     }
 
+    /// For when Sovra is unlocked: reads the paired phones if they could not be read
+    /// before, and listens for them as at a start.
+    pub(crate) fn unlocked(&self) -> impl Fn() + Send + Sync + 'static {
+        let commands = self.commands.downgrade();
+        move || {
+            if let Some(commands) = commands.upgrade() {
+                let _ = commands.try_send(ControlMessage::Unlocked);
+            }
+        }
+    }
+
     pub(crate) async fn stop(self) {
         self.commands.close();
         let _ = self.task.await;
@@ -892,7 +904,7 @@ struct Pending {
 
 struct Actor {
     config: Option<RemoteConfig>,
-    _storage_lock: Option<std::fs::File>,
+    storage_lock: Option<std::fs::File>,
     storage_error: Option<String>,
     events: Sender<Event>,
     policy: RemoteAccess,
@@ -932,10 +944,17 @@ struct Actor {
     queries: JoinSet<()>,
 }
 
-impl Actor {
-    async fn new(config: Option<RemoteConfig>, events: Sender<Event>, data: RemoteData) -> Self {
-        let loaded = match &config {
-            Some(config) => storage::open(&config.directory, &data.vault)
+/// What is kept of phone access on this computer.
+struct Kept {
+    lock: Option<std::fs::File>,
+    policy: RemoteAccess,
+    state: RemoteState,
+}
+
+impl Kept {
+    async fn read(config: Option<&RemoteConfig>, vault: &sovra_core::SharedVaultCipher) -> Self {
+        let loaded = match config {
+            Some(config) => storage::open(&config.directory, vault)
                 .await
                 .map(|(lock, policy)| (Some(lock), policy)),
             None => Ok((None, RemoteAccess::default())),
@@ -945,7 +964,7 @@ impl Actor {
             Err(error) => (None, RemoteAccess::default(), Some(error)),
         };
         // A damaged label must never change which phones are allowed to connect.
-        let (computer_name, name_error) = match config.as_ref().filter(|_| lock.is_some()) {
+        let (computer_name, name_error) = match config.filter(|_| lock.is_some()) {
             Some(config) => match storage::computer_name(&config.directory).await {
                 Ok(name) => (name, None),
                 Err(error) => (None, Some(error)),
@@ -956,15 +975,30 @@ impl Actor {
             computer_name,
             name_error,
             phones: policy.phones().to_vec(),
-            error: error.clone(),
+            error,
             ..RemoteState::default()
         };
+        Self {
+            lock,
+            policy,
+            state,
+        }
+    }
+}
+
+impl Actor {
+    async fn new(config: Option<RemoteConfig>, events: Sender<Event>, data: RemoteData) -> Self {
+        let Kept {
+            lock,
+            policy,
+            state,
+        } = Kept::read(config.as_ref(), &data.vault).await;
         let clock = clock_of(config.as_ref());
         let last_tick = (clock.monotonic(), clock.wall());
         Self {
             config,
-            _storage_lock: lock,
-            storage_error: error,
+            storage_lock: lock,
+            storage_error: state.error.clone(),
             events,
             policy,
             state,
@@ -1001,6 +1035,40 @@ impl Actor {
             .load(std::sync::atomic::Ordering::Acquire)
     }
 
+    /// Listens where the phones last reached this computer, if that is still free.
+    async fn start_as_before(&mut self) {
+        if let Some(config) = &self.config {
+            self.preserve_address = storage::restart_hint(&config.directory).await;
+        }
+        self.command(RemoteCommand::Start).await;
+        // A port may now belong to another program. The normal retry
+        // must be free to bind a new one if the first attempt failed.
+        self.preserve_address = None;
+    }
+
+    /// Sovra was unlocked. The paired phones cannot be read before. Whether somebody is
+    /// signed in may not be known yet: until then every request is refused, as it is
+    /// when they sign out while phones are connected.
+    async fn unlocked(&mut self) {
+        if self.config.is_none() || self.storage_lock.is_some() {
+            return;
+        }
+        let Kept {
+            lock,
+            policy,
+            state,
+        } = Kept::read(self.config.as_ref(), &self.data.vault).await;
+        self.storage_lock = lock;
+        self.storage_error.clone_from(&state.error);
+        self.policy = policy;
+        self.state = state;
+        if self.policy.starts_at_launch() {
+            self.start_as_before().await;
+        } else {
+            self.publish().await;
+        }
+    }
+
     async fn run(mut self, commands: Receiver<ControlMessage>) {
         if self.config.is_some() {
             // A paired computer that was not stopped listens from launch, so a phone
@@ -1008,13 +1076,7 @@ impl Actor {
             // the runtime, after the window is up, so a slow keychain delays only
             // phone access. Do not auto-start while local encryption is locked.
             if self.policy.starts_at_launch() && !self.workspace_blocked() {
-                if let Some(config) = &self.config {
-                    self.preserve_address = storage::restart_hint(&config.directory).await;
-                }
-                self.command(RemoteCommand::Start).await;
-                // A port may now belong to another program. The normal retry
-                // must be free to bind a new one if the first attempt failed.
-                self.preserve_address = None;
+                self.start_as_before().await;
             } else {
                 self.publish().await;
             }
@@ -1034,6 +1096,7 @@ impl Actor {
                     let Ok(message) = message else { break };
                     match message {
                         ControlMessage::Command(command) => self.command(command).await,
+                        ControlMessage::Unlocked => self.unlocked().await,
                         ControlMessage::PauseForLock => {
                             self.clear_invitation();
                             self.clear_controller();

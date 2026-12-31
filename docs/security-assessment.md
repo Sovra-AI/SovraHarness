@@ -340,8 +340,12 @@ Locking the local encryption vault or signing out updates `WorkspaceAccessGate`
 and immediately pauses paired-phone remote control (`"Sovra is locked on this
 computer."` / requiring local unlock and sign-in), while clearing visible UI
 workspace state from memory and hiding workspace titlebar/statusbar controls on
-the Login and Unlock screens.
+the Login and Unlock screens. A service that could not read its saved data at a
+locked start keeps that in mind, saves nothing over it and reads it after
+unlocking (AI models, chat links, notifications, terminal rules, paired phones,
+projects, connected apps).
 Evidence: [vault runtime and access gate](../crates/sovra-runtime/src/vault.rs),
+[a locked start with everything saved](../crates/sovra-runtime/tests/vault_and_auth_security.rs),
 [remote control gating](../crates/sovra-runtime/src/remote_control.rs),
 [remote UI guard](../crates/sovra-ui/src/remote_control_view.rs).
 
@@ -387,17 +391,31 @@ plaintext `dev-credentials/` is never used for vault keys.
 
 When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
-disk while encrypted, preserving BM25 and HNSW vector search), alongside
+disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
+their runs are in it, and an entry of a run is in that file before the run acts
+on it. While Sovra is locked or nobody is signed in, no run starts, goes on or is answered: the service
+that runs workflows ends, lets go of the store and starts again once somebody
+may use Sovra again (`WorkflowDoor`). In
+0.76.0 the store that runs kept made turning encryption on fail for every
+profile. A failed attempt opens memory unencrypted again. The new key is thrown
+away only once that has worked. Covered too are
 encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
 `unfinished/`, `schedules.json`, `notifications/`, `models/connections.json`,
-`connected-services/services.json`, `storage/places.json`,
+`connected-services/` (`services.json`, `services-offered.json`),
+`workflow-records/` (what workflows' file steps did: names of files and folders,
+and a mark of their content), `storage/places.json`,
 `terminal/settings.json`, `remote-control/phones.json`, `plugins/`, and
 `groups/` (each group record in `groups.db` is one sealed blob while
 encryption is on, the plain tables are removed, and the database file is
 rewritten so those names are not left in free space or the write-ahead log;
 if SQLite cannot be opened, the `group*.json` files are encrypted instead). Turning encryption
 on or off migrates covered stores atomically
-without a restart; on SSDs/copy-on-write filesystems, deleting prior plaintext
+without a restart. After a stop halfway, in either direction, the next unlocking
+encrypts what was left readable (`finish_migration`); turning encryption off is
+then asked for again. When turning it on fails, the files are brought back, and the
+new key is removed only if all of them were; otherwise encryption stays on. Turning it
+off saves unencrypted from then on and goes over the runtime's files once more before
+the key is removed, so nothing saved meanwhile is left without one. On SSDs/copy-on-write filesystems, deleting prior plaintext
 files after enabling encryption later does not guarantee physical erasure of
 old blocks. Public downloaded AI weights (`laya/`, `training/tune/models/`,
 `voice/installed/`, `screen-packages/`), external-process stores
@@ -410,7 +428,9 @@ accounts still share one workspace profile per OS user.
 Evidence: [vault core](../crates/sovra-core/src/vault.rs),
 [vault cipher and manifest](../crates/sovra-providers/src/vault.rs),
 [vault runtime](../crates/sovra-runtime/src/vault.rs),
-[encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs).
+[encrypted Surreal store](../crates/sovra-store-surreal/src/encrypted.rs),
+[door to workflows and their runs](../crates/sovra-runtime/src/workflow_door.rs),
+[tests on the app's own wiring](../crates/sovra-app/tests/workflow_runs/locked.rs).
 
 Logging retains at most 14 daily files and defaults to info in release builds,
 with more verbose development logging and a `RUST_LOG` override. In the current

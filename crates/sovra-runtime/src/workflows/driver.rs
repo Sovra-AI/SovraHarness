@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use sovra_core::Timestamp;
 use sovra_core::group::ContentHash;
@@ -108,6 +110,11 @@ enum Request {
         reply: oneshot::Sender<Standing>,
     },
     LookAtTimers,
+    /// Nothing new is begun; what is going has this long to end.
+    Close {
+        hear_out: Duration,
+        reply: oneshot::Sender<()>,
+    },
     Shutdown {
         reply: oneshot::Sender<()>,
     },
@@ -218,6 +225,7 @@ impl WorkflowDriver {
             bell: Arc::clone(&bell),
             notices,
             copies: TrialCopies::default(),
+            closing: AtomicBool::new(false),
             ports,
         });
         let (requests, inbox) = mpsc::channel(64);
@@ -584,6 +592,13 @@ impl WorkflowDriver {
             .map_err(|_| DriverError::Closed)
     }
 
+    /// Stops the driver as [`Self::shutdown`] does, but begins no further step
+    /// and gives one that is going `hear_out` to end and be written down
+    /// first: a step whose end is written is never asked about later.
+    pub async fn close(&self, hear_out: Duration) {
+        let _ = self.ask(|reply| Request::Close { hear_out, reply }).await;
+    }
+
     /// Stops the driver and waits until its tasks have gone. Nothing is
     /// written: a step in flight is found unfinished at the next start.
     pub async fn shutdown(&self) {
@@ -831,6 +846,16 @@ impl Supervisor {
                 });
             }
             Request::LookAtTimers => self.shared.bell.look_now(),
+            Request::Close { hear_out, reply } => {
+                self.shared.closing.store(true, Ordering::SeqCst);
+                let _ = tokio::time::timeout(hear_out, async {
+                    while self.tasks.join_next().await.is_some() {}
+                })
+                .await;
+                self.tasks.shutdown().await;
+                let _ = reply.send(());
+                return true;
+            }
             Request::Shutdown { reply } => {
                 self.tasks.shutdown().await;
                 let _ = reply.send(());
@@ -889,7 +914,10 @@ impl Supervisor {
                 from: from.clone(),
                 chat: chat.clone(),
             },
-            StartTrigger::AtATime { due_at } => StartedBy::AtATime { due_at: *due_at },
+            StartTrigger::AtATime { due_at, held } => StartedBy::AtATime {
+                due_at: *due_at,
+                held: *held,
+            },
         };
         let by_hand = match &started_by {
             StartedBy::ByHand { .. } => true,
