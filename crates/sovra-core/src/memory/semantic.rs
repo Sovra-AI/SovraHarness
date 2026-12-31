@@ -18,7 +18,7 @@ pub const MEMORY_SIMILARITY_FLOOR: f64 = 0.6;
 /// `sovra-embed` tests pin this value to the bundled model.
 pub const BUILT_IN_SIMILARITY_FLOOR: f64 = 0.18;
 /// Built-in matches trailing the best one by more than this are noise, not answers.
-pub const BUILT_IN_SIMILARITY_GAP: f64 = 0.12;
+pub const BUILT_IN_SIMILARITY_GAP: f64 = 0.22;
 /// The longest contract id a built-in helper may carry.
 pub const MAX_BUILT_IN_MODEL_BYTES: usize = 128;
 
@@ -316,7 +316,8 @@ mod tests {
         // The small model: above its floor, and not far behind the best match.
         assert!(small.admits(0.45, 0.5));
         assert!(!small.admits(0.17, 0.17));
-        assert!(!small.admits(0.3, 0.5));
+        assert!(small.admits(0.3, 0.5));
+        assert!(!small.admits(0.27, 0.5));
         assert!(!small.admits(f64::NAN, 0.5));
         // A service model keeps its one conservative floor, however far it trails.
         assert!(service().admits(0.61, 0.99));

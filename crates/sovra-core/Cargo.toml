@@ -53,5 +53,9 @@ harness = false
 name = "workflows"
 harness = false
 
+[[bench]]
+name = "knowledge"
+harness = false
+
 [lints]
 workspace = true

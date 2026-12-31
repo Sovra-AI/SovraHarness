@@ -13,12 +13,12 @@ use super::{Events, store::Store, turn::Shared};
 /// The least time between two saves of one working agent once something worth saving
 /// happened, and while it only writes text. Whatever the last save took, ten times that
 /// passes before the next, so a long conversation on a slow disk is not always saving.
-pub(super) const SOON: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5_000 });
+pub(crate) const SOON: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 5_000 });
 pub(super) const LATER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 15_000 });
 /// How often the actor looks for a save that is due.
 pub(super) const LOOK: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 1_000 });
 
-pub(super) fn gap(soon: bool, last_took: Duration) -> Duration {
+pub(crate) fn gap(soon: bool, last_took: Duration) -> Duration {
     if soon { SOON } else { LATER }.max(last_took * 10)
 }
 

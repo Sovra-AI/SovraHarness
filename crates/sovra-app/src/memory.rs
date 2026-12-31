@@ -82,6 +82,10 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
             let (dir, _, opened) = place.clone();
             Box::new(move || {
                 Box::pin(async move {
+                    if let Err(error) = ensure_private_dir(&dir) {
+                        opened.runs.there_is_none();
+                        return Err(error);
+                    }
                     match SurrealStore::open(StoreConfig::on_disk(dir)).await {
                         Ok(store) => Ok(opened.hand_over(store)),
                         Err(error) => {
@@ -95,6 +99,7 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
         },
         open_encrypted: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
+                ensure_private_dir(&dir)?;
                 let store = SurrealStore::open_encrypted(&dir, &vault).await?;
                 opened.keep(Some(store.clone()));
                 Ok(opened.hand_over(store))
@@ -102,6 +107,7 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
         }),
         to_encrypted: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
+                ensure_private_dir(&dir)?;
                 let store = SurrealStore::migrate_plaintext_to_encrypted(&dir, &vault).await?;
                 opened.keep(Some(store.clone()));
                 Ok(opened.hand_over(store))
@@ -110,12 +116,14 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
         reopen_plaintext: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
                 opened.keep(None);
+                ensure_private_dir(&dir)?;
                 let store = SurrealStore::reopen_plaintext(&dir, &vault).await?;
                 Ok(opened.hand_over(store))
             })
         }),
         to_plaintext: opening(&place, |(dir, vault, opened)| {
             Box::pin(async move {
+                ensure_private_dir(&dir)?;
                 let store = SurrealStore::migrate_encrypted_to_plaintext(&dir, &vault).await?;
                 opened.keep(None);
                 Ok(opened.hand_over(store))
@@ -129,7 +137,7 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
                     // Taken out, so that the database in memory goes away
                     // once it is written down.
                     match opened.take() {
-                        Some(store) => store.flush_encrypted().await,
+                        Some(store) => store.close_encrypted().await,
                         None => Ok(()),
                     }
                 })
@@ -137,4 +145,20 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
         },
         runs,
     }
+}
+
+/// Creates `path` (and missing parents) and tightens `path` to owner-only
+/// `0700` on Unix before sensitive local databases are opened inside it.
+fn ensure_private_dir(path: &std::path::Path) -> Result<(), sovra_core::MemoryError> {
+    std::fs::create_dir_all(path).map_err(|error| {
+        sovra_core::MemoryError::Unavailable(format!("{}: {error}", path.display()))
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(
+            |error| sovra_core::MemoryError::Unavailable(format!("{}: {error}", path.display())),
+        )?;
+    }
+    Ok(())
 }

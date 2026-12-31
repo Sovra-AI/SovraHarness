@@ -291,18 +291,37 @@ fn read(db: &Connection, job: &Job, zone: &LocalZone) -> Result<Reading> {
     let mut parts = Vec::new();
     let mut lines = 0;
     let mut text = String::new();
+    let mut prev_tail: Option<(String, u32)> = if job.ordinal > 0 && job.offset == 0 {
+        db.query_row(
+            "SELECT c.body, vc.end_line FROM index_version_chunks vc JOIN index_chunks c ON c.id=vc.chunk_id
+             WHERE vc.version_id=?1 AND vc.ordinal=?2",
+            params![version, job.ordinal - 1],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, u32>(1)?)),
+        )
+        .optional()
+        .map_err(|e| db_error(&e))?
+        .map(|(body, end_line)| (passage_wording(&body).to_owned(), end_line))
+    } else {
+        None
+    };
     for row in rows {
         let part = row.map_err(|e| db_error(&e))?;
         let body = passage_wording(&part.text);
-        let offset = if part.reference.ordinal == job.ordinal {
+        let mut offset = if part.reference.ordinal == job.ordinal {
             job.offset as usize
         } else {
             0
         };
+        if offset == 0
+            && let Some((ref prev_wording, prev_end_line)) = prev_tail
+        {
+            offset = super::overlap_prefix_len(prev_wording, prev_end_line, body, part.start_line);
+        }
         let Some(wording) = body.get(offset..) else {
             return Err(IndexError("Invalid saved analysis offset.".into()));
         };
         if wording.is_empty() {
+            prev_tail = Some((body.to_owned(), part.end_line));
             continue;
         }
         if parts.len() >= 32
@@ -331,6 +350,7 @@ fn read(db: &Connection, job: &Job, zone: &LocalZone) -> Result<Reading> {
         }
         lines += wording.bytes().filter(|b| *b == b'\n').count();
         text.push_str(wording);
+        prev_tail = Some((body.to_owned(), part.end_line));
     }
     let Some((_, first_line, first_ref, _)) = parts.first() else {
         return Ok(result);

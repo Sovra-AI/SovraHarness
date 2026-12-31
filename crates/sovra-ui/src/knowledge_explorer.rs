@@ -55,10 +55,8 @@ impl ExplorerView {
             InputState::new(window, cx)
                 .placeholder("Find something — for example, my CV or a travel receipt")
         });
-        let settings = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(r#"{"language":"english","window_seconds":86400,"mask_radius":1}"#)
-        });
+        let settings =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Optional advanced rules"));
         let enter = cx.subscribe_in(&query, window, |shell, _, e: &InputEvent, _, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
                 shell.explore_sources(cx);
@@ -344,7 +342,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             )
             .child(windows)
             .child(
-                design::button("explore-expert", "Custom rules for experts", cx)
+                design::button("explore-expert", "Advanced rules (optional)", cx)
                     .ghost()
                     .small()
                     .self_start()
@@ -363,8 +361,8 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
             );
         if view.options == Options::Expert {
             options = options
-                .child(div().sovra_text(TextRole::Caption, cx).child("Optional JSON overrides individual settings. Set mask_radius for images, profiles for table columns, or properties for the classes a relationship connects. See the Knowledge guide."))
-                .child(Input::new(&view.settings).id("explore-settings-json").aria_label("Analysis settings JSON"));
+                .child(div().sovra_text(TextRole::Caption, cx).child("For power users: override image, table, or relationship rules (see the Knowledge guide for examples)."))
+                .child(Input::new(&view.settings).id("explore-settings-json").aria_label("Advanced search rules"));
         }
         column = column.child(options);
     }

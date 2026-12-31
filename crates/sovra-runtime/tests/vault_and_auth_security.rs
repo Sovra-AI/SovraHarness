@@ -23,9 +23,9 @@ use sovra_core::vault::{
     AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCommand, VaultEvent, is_encrypted_blob,
 };
 use sovra_core::{
-    AgentConfig, Command, Episode, EpisodeId, Event, FactId, MemoryCandidate, MemoryClaim,
-    MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore,
-    NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
+    AgentConfig, ChatThread, Command, Episode, EpisodeId, Event, FactId, MemoryCandidate,
+    MemoryClaim, MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy,
+    MemoryStore, NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
 };
 use sovra_providers::vault::{VaultManager, VaultMigrationState};
 use sovra_providers::{CredentialStore, ModelRepository, SavedModels};
@@ -41,6 +41,8 @@ struct TestMemoryState {
     auth: Option<AuthRecords>,
     links: Option<ConnectionsState>,
     records: BTreeMap<(String, String), String>,
+    /// The title of every copy of a chat that was written.
+    chats: Vec<String>,
 }
 
 struct TestMemory {
@@ -136,6 +138,14 @@ impl MemoryStore for TestMemory {
     }
     async fn save_connections(&self, links: &ConnectionsState) -> Result<(), MemoryError> {
         self.state.lock().expect("memory lock").links = Some(links.clone());
+        Ok(())
+    }
+    async fn list_chat_threads(&self, _: usize) -> Result<Vec<ChatThread>, MemoryError> {
+        Ok(Vec::new())
+    }
+    async fn save_chat_thread(&self, thread: &ChatThread) -> Result<(), MemoryError> {
+        let mut state = self.state.lock().expect("memory lock");
+        state.chats.push(thread.title.clone());
         Ok(())
     }
     async fn list_decisions(
@@ -1100,6 +1110,8 @@ struct Fragile {
     /// it who is still reading.
     reading: Option<Arc<dyn MemoryStore>>,
     opens: Arc<AtomicBool>,
+    /// What is saved.
+    state: Arc<Mutex<TestMemoryState>>,
     dir: tempfile::TempDir,
 }
 
@@ -1161,6 +1173,7 @@ fn fragile_with(
         manager,
         reading: Some(first),
         opens,
+        state,
         dir,
     }
 }
@@ -1215,6 +1228,43 @@ impl Fragile {
             Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
             _ => None,
         });
+    }
+}
+
+/// A reply goes on, and what it did last waits a few seconds to be saved. Neither way out
+/// loses it.
+#[test]
+fn a_step_that_waits_is_saved_before_sovra_locks_or_closes() {
+    let chat = |title: &str| {
+        let mut thread = ChatThread::new("a", Timestamp(1));
+        title.clone_into(&mut thread.title);
+        Box::new(thread)
+    };
+    for locks in [true, false] {
+        let mut sovra = fragile();
+        sovra.reading = None;
+        sovra.turn_on();
+        sovra.is_on();
+        let thread = chat("the message");
+        sovra.harness.send(Command::SaveChatThread { thread });
+        while sovra.state.lock().expect("memory lock").chats.is_empty() {
+            sovra.harness.send(Command::LoadChatHistory);
+            sovra
+                .harness
+                .wait_for(|e| matches!(e, Event::ChatHistoryLoaded { .. }).then_some(()));
+        }
+        let thread = chat("a step");
+        sovra.harness.send(Command::SaveChatStep { thread });
+        if locks {
+            sovra.harness.send(Command::Vault(VaultCommand::Lock));
+            sovra
+                .harness
+                .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+        } else {
+            sovra.harness.shutdown();
+        }
+        let written = sovra.state.lock().expect("memory lock").chats.clone();
+        assert_eq!(written, ["the message", "a step"], "locks: {locks}");
     }
 }
 

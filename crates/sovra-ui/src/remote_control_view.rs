@@ -492,19 +492,27 @@ pub(crate) fn execute(
     }
     // Session descriptions from other apps may be private. Keep those and
     // approval details out of general window control.
-    if window.elements().iter().any(|element| {
-        element.path().iter().any(|id| {
-            matches!(id, gpui_kit::ElementId::Name(name)
-                if name.starts_with("code-private-"))
-        })
-    }) {
-        return Err(failure(
-            ErrorCode::InvalidRequest,
-            "Leave the private session, terminal or approval view on the computer before using this window from your phone.",
-        ));
-    }
-    let Output::Data(mut snapshot) = native(UiRequest::Inspect {}, prefix, viewport, window, cx)
-        .map_err(|error| failure(ErrorCode::InvalidRequest, &error))?
+    let keep_private = |window: &Window| {
+        let private = window.elements().iter().any(|element| {
+            element.path().iter().any(|id| {
+                matches!(id, gpui_kit::ElementId::Name(name)
+                    if name.starts_with("code-private-"))
+            })
+        });
+        if private {
+            return Err(failure(
+                ErrorCode::InvalidRequest,
+                "Leave the private session, terminal or approval view on the computer before using this window from your phone.",
+            ));
+        }
+        Ok(())
+    };
+    keep_private(window)?;
+    let looked = native(UiRequest::Inspect {}, prefix, viewport, window, cx);
+    // Looking drew the window again: a view opened since the last frame is there now.
+    keep_private(window)?;
+    let Output::Data(mut snapshot) =
+        looked.map_err(|error| failure(ErrorCode::InvalidRequest, &error))?
     else {
         return Err(failure(
             ErrorCode::InvalidRequest,

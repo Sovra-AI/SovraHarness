@@ -169,13 +169,16 @@ meant for live, replaceable progress.
   than it did. In the list such a step has a mark of its own and says
   "Didn't work". Older failed steps that are only counted stay counted as
   failed.
-- **The record is always closed.** **Stop**, a failure, and opening Sovra again
-  after it was closed in the middle of a reply all end it. A step they end in the
-  middle of has no finish time and reads "Not finished", never "Didn't work":
-  nobody can tell whether it did its work. The chat is saved at each step, so
-  that the record says what was done. A snapshot that was on its way when the
-  person pressed **Stop** is not taken in, and neither are words. When nothing of
-  the reply had come yet, a note in the chat says that it was stopped.
+- **The record is always closed.** **Stop**, locking Sovra, signing out, a failure,
+  and opening Sovra again after it was closed in the middle of a reply all end it. A
+  step they end in the middle of has no finish time and reads "Not finished", never
+  "Didn't work": nobody can tell whether it did its work. The chat is saved while the
+  reply goes on, at most every 5 seconds, and at once when it ends, is stopped, or
+  Sovra closes or locks, so that the record says what was done. Only a computer that
+  loses power, or a Sovra that is ended by force, can miss the last seconds of it.
+  A snapshot that was on its way when the person pressed **Stop** is not taken in,
+  and neither are words. When nothing of the reply had come yet, a note in the chat
+  says that it was stopped.
 
 ## Teams: a kanban board, members side by side
 

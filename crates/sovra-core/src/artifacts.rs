@@ -343,6 +343,9 @@ pub struct Artifact {
     pub train_ok: bool,
 }
 
+/// Maximum number of historical versions retained on a single artifact.
+pub const MAX_ARTIFACT_VERSIONS: usize = 64;
+
 impl Artifact {
     pub fn from_draft(id: String, draft: ArtifactDraft, at: Timestamp) -> Self {
         Self {
@@ -361,13 +364,18 @@ impl Artifact {
         }
     }
 
-    /// Applies an edit, keeping the previous content as a version.
+    /// Applies an edit, keeping the previous content as a version (bounded to
+    /// [`MAX_ARTIFACT_VERSIONS`] newest prior versions).
     pub fn edit(&mut self, title: &str, content: &str, at: Timestamp) {
         if content != self.content {
             self.versions.push(ArtifactVersion {
                 content: std::mem::replace(&mut self.content, content.to_owned()),
                 saved_at: self.updated_at,
             });
+            if self.versions.len() > MAX_ARTIFACT_VERSIONS {
+                let excess = self.versions.len() - MAX_ARTIFACT_VERSIONS;
+                self.versions.drain(..excess);
+            }
         }
         self.title = clean_title(title, self.kind);
         self.updated_at = at;
@@ -1205,3 +1213,36 @@ pub(crate) fn html_escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod version_cap_tests {
+    use super::*;
+
+    #[test]
+    fn edits_cap_retained_versions_to_newest() {
+        let mut artifact = Artifact::from_draft(
+            "cap-test".into(),
+            ArtifactDraft {
+                title: "Doc".into(),
+                kind: ArtifactKind::Document,
+                language: String::new(),
+                content: "v0".into(),
+                source: ArtifactSource::default(),
+            },
+            Timestamp(0),
+        );
+        for i in 1..=(MAX_ARTIFACT_VERSIONS + 10) {
+            artifact.edit(
+                "Doc",
+                &format!("v{i}"),
+                Timestamp(i64::try_from(i).unwrap()),
+            );
+        }
+        assert_eq!(artifact.versions.len(), MAX_ARTIFACT_VERSIONS);
+        assert_eq!(artifact.versions[0].content, "v10");
+        assert_eq!(
+            artifact.versions[MAX_ARTIFACT_VERSIONS - 1].content,
+            format!("v{}", MAX_ARTIFACT_VERSIONS + 9)
+        );
+    }
+}

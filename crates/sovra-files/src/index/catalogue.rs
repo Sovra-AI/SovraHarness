@@ -7,15 +7,23 @@ use sovra_core::file_index::{
     CatalogCoverage, CatalogCursor, CatalogEntry, CatalogFilter, CatalogGroup, CatalogGroupBy,
     CatalogPage, CatalogQuery, ExtractionState, IndexError, PassageRef,
 };
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 pub(super) fn path_parts(path: &str) -> (String, String, String) {
+    let (name, directory, extension) = path_parts_borrowed(path);
+    (name.into(), directory.into(), extension.into_owned())
+}
+
+pub(super) fn path_parts_borrowed(path: &str) -> (&str, &str, Cow<'_, str>) {
     let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let extension = name
-        .rsplit_once('.')
-        .map_or("", |(_, extension)| extension)
-        .to_ascii_lowercase();
-    (name.into(), directory.into(), extension)
+    let raw_ext = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let extension = if raw_ext.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(raw_ext.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(raw_ext)
+    };
+    (name, directory, extension)
 }
 
 pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<CatalogPage, IndexError> {
@@ -85,7 +93,7 @@ pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<Catalog
         let sql = format!(
             "SELECT {scope} AS scope,{field} AS group_key,count(*) AS n,coalesce(sum(f.byte_size),0),sum(f.byte_size IS NULL),sum(f.extraction IN ('text','partial_text')) {filtered} GROUP BY scope,group_key ORDER BY n DESC,scope,group_key LIMIT {limit}"
         );
-        let mut statement = tx.prepare(&sql).map_err(|e| db_error(&e))?;
+        let mut statement = tx.prepare_cached(&sql).map_err(|e| db_error(&e))?;
         page.groups = statement
             .query_map(params_from_iter(&values), |r| {
                 Ok(CatalogGroup {
@@ -121,7 +129,7 @@ pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<Catalog
         let sql = format!(
             "SELECT f.root_id,r.path,f.id,f.path,f.byte_size,v.mime,v.digest,f.observed,f.modified,f.created,f.extraction,coalesce(f.detail,v.note),f.current_version,CASE WHEN f.extraction IN ('text','partial_text') THEN (SELECT count(*) FROM index_version_chunks vc WHERE vc.version_id=f.current_version) ELSE 0 END {filtered} ORDER BY f.root_id,f.path,f.id LIMIT {limit}"
         );
-        let mut statement = tx.prepare(&sql).map_err(|e| db_error(&e))?;
+        let mut statement = tx.prepare_cached(&sql).map_err(|e| db_error(&e))?;
         page.files = statement
             .query_map(params_from_iter(&values), entry)
             .map_err(|e| db_error(&e))?
@@ -145,17 +153,45 @@ pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<Catalog
 }
 
 fn coverage(db: &Connection, roots: &[String]) -> Result<Vec<CatalogCoverage>, IndexError> {
-    let filter =
-        serde_json::to_string(roots).map_err(|_| IndexError("Invalid folder filter.".into()))?;
-    let mut query = db.prepare("SELECT details FROM index_roots WHERE ?1='[]' OR id IN (SELECT value FROM json_each(?1)) ORDER BY id").map_err(|e| db_error(&e))?;
+    fn collect(
+        statement: &mut rusqlite::Statement<'_>,
+        params: impl rusqlite::Params,
+        out: &mut Vec<CatalogCoverage>,
+    ) -> Result<(), IndexError> {
+        for row in statement
+            .query_map(params, |row| row.get::<_, String>(0))
+            .map_err(|e| db_error(&e))?
+        {
+            let root: sovra_core::file_index::IndexedRoot =
+                super::decode(&row.map_err(|e| db_error(&e))?)?;
+            out.push(CatalogCoverage::from(&root));
+        }
+        Ok(())
+    }
     let mut result = vec![];
-    for row in query
-        .query_map([filter], |row| row.get::<_, String>(0))
-        .map_err(|e| db_error(&e))?
-    {
-        let root: sovra_core::file_index::IndexedRoot =
-            super::decode(&row.map_err(|e| db_error(&e))?)?;
-        result.push(CatalogCoverage::from(&root));
+    match roots {
+        [] => {
+            let mut query = db
+                .prepare_cached("SELECT details FROM index_roots ORDER BY id")
+                .map_err(|e| db_error(&e))?;
+            collect(&mut query, [], &mut result)?;
+        }
+        [single] => {
+            let mut query = db
+                .prepare_cached("SELECT details FROM index_roots WHERE id=?1 ORDER BY id")
+                .map_err(|e| db_error(&e))?;
+            collect(&mut query, [single], &mut result)?;
+        }
+        _ => {
+            let filter = serde_json::to_string(roots)
+                .map_err(|_| IndexError("Invalid folder filter.".into()))?;
+            let mut query = db
+                .prepare_cached(
+                    "SELECT details FROM index_roots WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id",
+                )
+                .map_err(|e| db_error(&e))?;
+            collect(&mut query, [filter], &mut result)?;
+        }
     }
     if !roots.is_empty()
         && result.len()
@@ -237,15 +273,22 @@ fn bind(values: &mut Vec<Value>, value: Value) -> String {
 fn filter(filter: &CatalogFilter) -> Result<(String, Vec<Value>), IndexError> {
     let mut sql = "FROM index_files f JOIN index_roots r ON r.id=f.root_id LEFT JOIN index_versions v ON v.id=f.current_version WHERE f.available=1".to_owned();
     let mut values = vec![];
-    if !filter.roots.is_empty() {
-        let roots = serde_json::to_string(&filter.roots)
-            .map_err(|_| IndexError("Invalid folder filter.".into()))?;
-        let parameter = bind(&mut values, roots.into());
-        write!(
-            sql,
-            " AND f.root_id IN (SELECT value FROM json_each({parameter}))"
-        )
-        .expect("SQL fragment");
+    match filter.roots.as_slice() {
+        [] => {}
+        [single] => {
+            let parameter = bind(&mut values, single.clone().into());
+            write!(sql, " AND f.root_id={parameter}").expect("SQL fragment");
+        }
+        _ => {
+            let roots = serde_json::to_string(&filter.roots)
+                .map_err(|_| IndexError("Invalid folder filter.".into()))?;
+            let parameter = bind(&mut values, roots.into());
+            write!(
+                sql,
+                " AND f.root_id IN (SELECT value FROM json_each({parameter}))"
+            )
+            .expect("SQL fragment");
+        }
     }
     if let Some((root, paths)) = &filter.only_files {
         let paths = serde_json::to_string(paths)

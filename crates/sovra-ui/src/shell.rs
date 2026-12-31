@@ -86,7 +86,9 @@ enum Redraw {
 
 /// What `event` changes while the page `open` is in front. Only what arrives many
 /// times a second while something works is told apart; when in doubt, everything.
-fn redraw(event: &sovra_core::Event, open: NavTab) -> Redraw {
+fn redraw(event: &sovra_core::Event, open: NavTab, code: &sovra_core::code::CodeState) -> Redraw {
+    use sovra_core::development::DevelopmentEvent;
+    use sovra_core::remote_control::RemoteEvent;
     use sovra_core::{Event, code::CodeEvent, file_index::IndexEvent};
     match event {
         Event::AgentChunk { .. }
@@ -97,6 +99,13 @@ fn redraw(event: &sovra_core::Event, open: NavTab) -> Redraw {
         } => Redraw::Conversation,
         // `CodeView::observed` and `TrainingView::apply` redraw their own page.
         Event::Code(CodeEvent::Delta { .. } | CodeEvent::Preparing { .. }) | Event::Training(_) => {
+            Redraw::Nothing
+        }
+        // The same for a terminal that is on show; no other part has its output.
+        Event::Code(event) if code.only_newer_output(event) => Redraw::Nothing,
+        // The answer draws the window by itself, so it is given as it is then.
+        Event::Development(DevelopmentEvent::UiRequest { .. }) => Redraw::Nothing,
+        Event::RemoteControl(event) if matches!(**event, RemoteEvent::UiRequest { .. }) => {
             Redraw::Nothing
         }
         // The pages that show folders and how far each one is.
@@ -264,6 +273,9 @@ pub struct Shell {
     pub(crate) unlock: UnlockUi,
     /// True once post-unlock, post-auth workspace data loads have been dispatched.
     workspace_loaded: bool,
+    /// Signing out took the saved chats out of the window, so the next sign-in asks for
+    /// them. When Sovra starts or is unlocked they come by themselves.
+    chats_put_away: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
     pub(crate) login_add_password: bool,
@@ -910,7 +922,7 @@ impl Shell {
                     }
                     let mut changed = batch
                         .iter()
-                        .map(|event| redraw(event, shell.state.active_tab))
+                        .map(|event| redraw(event, shell.state.active_tab, &shell.state.code))
                         .max()
                         .unwrap_or(Redraw::Everything);
                     // The first words of a conversation take the welcome block
@@ -921,6 +933,7 @@ impl Shell {
                     }
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
+                    let mut steps_to_persist = std::collections::BTreeSet::new();
                     let mut prefetch_media = false;
                     for event in batch {
                         if let sovra_core::Event::Voice(event) = &event {
@@ -1159,7 +1172,14 @@ impl Shell {
                         if let sovra_core::Event::PhoneInstall(event) = &event {
                             shell.phone_install.apply(event);
                         }
-                        if let sovra_core::Event::RemoteControl(event) = &event {
+                        // A phone that watches asks several times a second, and
+                        // asking changes nothing that Settings shows.
+                        if let sovra_core::Event::RemoteControl(event) = &event
+                            && !matches!(
+                                **event,
+                                sovra_core::remote_control::RemoteEvent::UiRequest { .. }
+                            )
+                        {
                             shell.models.update(cx, |models, cx| {
                                 models.remote_control.apply(event);
                                 if matches!(
@@ -1177,7 +1197,12 @@ impl Shell {
                                 cx.notify();
                             });
                         }
-                        if let sovra_core::Event::Development(event) = &event {
+                        if let sovra_core::Event::Development(event) = &event
+                            && !matches!(
+                                event,
+                                sovra_core::development::DevelopmentEvent::UiRequest { .. }
+                            )
+                        {
                             shell.models.update(cx, |models, cx| {
                                 models.development.apply(event);
                                 cx.notify();
@@ -1294,13 +1319,8 @@ impl Shell {
                                 | sovra_core::Event::Memory(
                                     sovra_core::MemoryEvent::SourceSaved { .. }
                                 )
-                                // Each step, too: it is what a person goes by when Sovra is
-                                // closed before the reply is finished.
                                 | sovra_core::Event::AgUi {
-                                    event: sovra_core::AgUiEvent::ActivitySnapshot {
-                                        activity: sovra_core::LiveActivity::Work(_),
-                                        ..
-                                    } | sovra_core::AgUiEvent::TextMessageEnd { .. }
+                                    event: sovra_core::AgUiEvent::TextMessageEnd { .. }
                                         | sovra_core::AgUiEvent::RunFinished { .. }
                                         | sovra_core::AgUiEvent::RunError { .. },
                                     ..
@@ -1308,6 +1328,18 @@ impl Shell {
                         ) && let Some(session) = event.session_id()
                         {
                             threads_to_persist.insert(session.to_owned());
+                        }
+                        // Each step, too: it is what a person goes by when Sovra is
+                        // closed before the reply is finished.
+                        if let sovra_core::Event::AgUi {
+                            session_id,
+                            event: sovra_core::AgUiEvent::ActivitySnapshot {
+                                activity: sovra_core::LiveActivity::Work(_),
+                                ..
+                            },
+                        } = &event
+                        {
+                            steps_to_persist.insert(session_id.clone());
                         }
                         let completed_session = match &event {
                             sovra_core::Event::AgentCompleted { session_id }
@@ -1655,6 +1687,16 @@ impl Shell {
                             }
                             shell.projects_view.update(cx, |view, cx| {view.meeting_event(event, cx); view.reader_event(event, cx); view.follow_chat(event, cx);});
                         }
+                        // Sovra locked by itself. Nothing can be saved any more, and each
+                        // chat is as it was at the last step of its reply.
+                        if matches!(event, sovra_core::Event::Vault(sovra_core::VaultEvent::Locked)) {
+                            for session_id in shell.state.interrupt_every_reply() {
+                                let _ = cx
+                                    .global::<RuntimeClient>()
+                                    .0
+                                    .send(Command::InterruptSession { session_id });
+                            }
+                        }
                         let was_login = shell.state.route == ScreenRoute::Login;
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
@@ -1722,7 +1764,10 @@ impl Shell {
                             shell.project_prepared(response, cx);
                         }
                         if let sovra_core::Event::Code(event) = &event {
-                            shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
+                            let in_front = shell.state.active_tab == NavTab::Code;
+                            shell.code_view.update(cx, |view, cx| {
+                                view.observed(event, &shell.state.code, in_front, cx);
+                            });
                         }
                         if matches!(&event, sovra_core::Event::Models(_)) {
                             shell.code_view.update(cx, crate::code_view::CodeView::models_changed);
@@ -1798,6 +1843,9 @@ impl Shell {
                     }
                     if !threads_to_persist.is_empty() {
                         changed = Redraw::Everything;
+                    }
+                    for session in steps_to_persist.difference(&threads_to_persist) {
+                        shell.persist(session, cx, |thread| Command::SaveChatStep { thread });
                     }
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
@@ -2201,6 +2249,7 @@ impl Shell {
             advanced_signin_return_workspace: false,
             unlock,
             workspace_loaded: false,
+            chats_put_away: false,
             login_name_input,
             login_create_account: false,
             login_add_password: false,
@@ -2975,6 +3024,24 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// A previous search must never hide the switch that revokes access.
+    pub(crate) fn open_development_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(NavTab::Settings, cx);
+        self.models.update(cx, |models, cx| {
+            models.settings_search.update(cx, |input, cx| {
+                input.set_value("Development mode", window, cx);
+            });
+            models
+                .settings_scroll
+                .set_offset(gpui_kit::Point::default());
+            cx.notify();
+        });
+    }
+
     pub(crate) fn open_security_settings(
         &mut self,
         prompt: Option<String>,
@@ -2997,7 +3064,22 @@ impl Shell {
         self.voice.open = false;
         self.workspace_loaded = false;
         self.close_plugin_workspace();
+        self.stop_every_reply(cx);
         self.send_vault_command(sovra_core::VaultCommand::Lock, cx);
+    }
+
+    /// Ends every reply that still goes, as **Stop** does, and saves what there is of it.
+    /// Locking and signing out take the chats out of the window, and nobody is there
+    /// to see what a reply does after that.
+    fn stop_every_reply(&mut self, cx: &mut Context<Self>) {
+        self.state.observe_time(wall_time());
+        for session_id in self.state.interrupt_every_reply() {
+            self.persist_thread(&session_id, cx);
+            let _ = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::InterruptSession { session_id });
+        }
     }
 
     fn maybe_load_workspace_data(&mut self, cx: &mut Context<Self>) {
@@ -3006,6 +3088,9 @@ impl Shell {
         }
         self.workspace_loaded = true;
         let client = &cx.global::<RuntimeClient>().0;
+        if std::mem::take(&mut self.chats_put_away) {
+            let _ = client.send(Command::LoadChatHistory);
+        }
         let _ = client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
         let _ = client.send(Command::Projects(
             sovra_core::projects::ProjectCommand::Load,
@@ -3309,6 +3394,8 @@ impl Shell {
         self.advanced_signin_open = false;
         self.advanced_signin_return_workspace = false;
         self.workspace_loaded = false;
+        self.stop_every_reply(cx);
+        self.chats_put_away = true;
         let _ = cx
             .global::<RuntimeClient>()
             .0
@@ -4888,6 +4975,15 @@ impl Shell {
     }
 
     fn persist_thread(&self, session_id: &str, cx: &mut Context<Self>) {
+        self.persist(session_id, cx, |thread| Command::SaveChatThread { thread });
+    }
+
+    fn persist(
+        &self,
+        session_id: &str,
+        cx: &mut Context<Self>,
+        save: impl FnOnce(Box<sovra_core::ChatThread>) -> Command,
+    ) {
         if let Some(thread) = self
             .state
             .threads
@@ -4898,9 +4994,7 @@ impl Shell {
             let _ = cx
                 .global::<RuntimeClient>()
                 .0
-                .send(Command::SaveChatThread {
-                    thread: Box::new(thread.clone()),
-                });
+                .send(save(Box::new(thread.clone())));
         }
     }
 
@@ -5906,7 +6000,9 @@ impl Shell {
                             render_chat_column(self, cx).into_any_element()
                         })
                         .into_any_element(),
-                    NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
+                    NavTab::Knowledge => {
+                        render_knowledge_view(self, self.history_compact, cx).into_any_element()
+                    }
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
                     NavTab::Workflows => crate::workflows_view::render(self, cx).into_any_element(),
                     NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),

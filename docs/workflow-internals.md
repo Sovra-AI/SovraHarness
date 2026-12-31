@@ -1436,31 +1436,35 @@ both ports are served by one opened store and its clones.
 
 ### With local encryption on
 
-The database is in memory then, and its file is one encrypted snapshot of all of it
-(`memory/memory.sve1`, `encrypted.rs`).
+The database is in memory then. On the disk are an encrypted snapshot of all of it
+(`memory/memory.sve1`, `encrypted.rs`) and one encrypted file of what changed since
+(`memory/memory.changes-….sve1`, `changes.rs`).
 
-- **A change of a run returns once it is in the file.** A start, an entry, an owner number
-  and a run that is forgotten each write the snapshot (`change_and_keep`). So a step is
-  carried out only after the entry that announces it is on the disk, as without encryption.
-- **Changes that arrive while the file is being written share the next writing**, those of
+- **A change of a run returns once it is on the disk.** A start, an entry, an owner number
+  and a run that is forgotten each add to the changes file and wait for it
+  (`change_and_keep`). So a step is carried out only after the entry that announces it is on
+  the disk, as without encryption.
+- **Changes that arrive while others are being written share the next writing**, those of
   memory too.
-- **What is in memory only is never taken for saved.** When the file could not be written,
-  the entry is still in the database in memory. Reading a run writes the file first then, or
+- **What is in memory only is never taken for saved.** When it could not be written, the
+  entry is still in the database in memory. Reading a run writes it down first then, or
   fails (`nothing_unkept`).
+- **The database notes which rows changed.** An event on every table puts the row's id into
+  the table `unkept`, in the transaction that changes the row. What is added is each noted row
+  as it is now, read in one transaction. The notes go once they are on the disk.
+- **An addition cut short by a crash is passed over.** Its save never returned. Anything
+  else that does not open is an error that says to put the folder back from a backup.
+- **The snapshot is written whole again** when the changes are as large as it is (4 MB at
+  least), when a table or index is defined anew, when adding failed, and when Sovra locks or
+  closes. The new, empty changes file is on the disk before the new snapshot takes the old
+  one's place, so a stop at any point leaves the old pair or the new one.
+- **An older Sovra cannot open these files.** It would show the older state and save over the
+  newer one, so the snapshot carries a mark that it refuses. This version opens the older
+  file and brings it up to date with the first change.
 
-**What an entry costs grows with everything Sovra has saved**, because the file is written
-whole each time. A step of a run writes two entries, a question two, and the run itself one at
-its start and one at its end. Measured on a busy development computer, the middle one of
-eleven entries, with facts of about 1 KB that each have a vector of 768 numbers
-(`what_an_entry_costs_with_encryption_on`, without the encryption itself, so it is a little
-more in the app):
-
-| Saved facts | Size of the file | An entry, not encrypted | An entry, encrypted |
-| --- | --- | --- | --- |
-| 0 | 15 KB | 13 ms | 35 ms |
-| 200 | 3.6 MB | 8 ms | 0.6 s |
-| 2,000 | 36 MB | 23 ms | 2.8 s |
-| 10,000 | 179 MB | 18 ms | 11.9 s |
+**What an entry costs does not grow with what Sovra has saved.** A step of a run writes two
+entries, a question two, and the run itself one at its start and one at its end. The figures
+are in [Performance](performance.md#saving-with-local-encryption-on).
 
 ### The list of a workflow's runs
 

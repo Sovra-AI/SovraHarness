@@ -244,7 +244,9 @@ fn a_chat_that_was_cut_off_shows_the_steps_and_says_so(cx: &mut TestAppContext) 
     // What is on the disk when Sovra is closed now.
     let mut saved = None;
     while let Ok(command) = commands.try_recv() {
-        if let sovra_core::Command::SaveChatThread { thread } = command {
+        if let sovra_core::Command::SaveChatThread { thread }
+        | sovra_core::Command::SaveChatStep { thread } = command
+        {
             saved = Some(*thread);
         }
     }

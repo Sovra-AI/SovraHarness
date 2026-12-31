@@ -699,13 +699,28 @@ async fn process_chunk(
     }
     let extracted = if let Some(saved) = &claim.extracted {
         saved.clone()
-    } else {
+    } else if is_trivial_turn(&source.content) {
         let saved = sovra_core::MemoryExtractedChunk {
-            candidates: answer_of(
-                harness.extract_memories_in_context(&source, &context),
-                gives_way,
-            )
-            .await?,
+            candidates: Vec::new(),
+            model: harness.memory_model_name().to_owned(),
+        };
+        store
+            .save_memory_extraction(&claim, &saved, crate::now())
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "failed to stage trivial memory extraction");
+                "Extracted details could not be saved for reconciliation.".to_owned()
+            })?;
+        saved
+    } else {
+        let raw_candidates = answer_of(
+            harness.extract_memories_in_context(&source, &context),
+            gives_way,
+        )
+        .await?;
+        let candidates = filter_secret_candidates(raw_candidates);
+        let saved = sovra_core::MemoryExtractedChunk {
+            candidates,
             model: harness.memory_model_name().to_owned(),
         };
         store
@@ -772,11 +787,12 @@ async fn process_chunk(
         )
         .await?;
         let known = consolidation_context(related, recent, now);
-        let candidates = if known.is_empty() || extracted.candidates.is_empty() {
-            extracted.candidates.clone()
+        let safe_extracted = filter_secret_candidates(extracted.candidates.clone());
+        let candidates = if known.is_empty() || safe_extracted.is_empty() {
+            safe_extracted
         } else {
-            let reconciles = harness.reconcile_memories(&source, &extracted.candidates, &known);
-            answer_of(reconciles, gives_way).await?
+            let reconciles = harness.reconcile_memories(&source, &safe_extracted, &known);
+            filter_secret_candidates(answer_of(reconciles, gives_way).await?)
         };
         match store
             .complete_memory(&claim, candidates, &extracted.model, crate::now())
@@ -790,6 +806,71 @@ async fn process_chunk(
     Err("Saved details changed during processing. This message will retry.".into())
 }
 
+/// Fast pre-filter for empty, emoji-only, pure-acknowledgment, or greeting-only
+/// user turns so they still get recorded as episodes without triggering 2 LLM
+/// extraction calls.
+pub(crate) fn is_trivial_turn(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if !trimmed.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let normalized: String = trimmed
+        .trim_matches(|c: char| !c.is_alphanumeric() && !c.is_whitespace())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    matches!(
+        normalized.as_str(),
+        "ok" | "okay"
+            | "k"
+            | "thanks"
+            | "thank you"
+            | "ty"
+            | "thx"
+            | "hello"
+            | "hi"
+            | "hey"
+            | "got it"
+            | "yes"
+            | "yep"
+            | "yeah"
+            | "no"
+            | "nope"
+            | "sure"
+            | "cool"
+            | "nice"
+            | "great"
+            | "sounds good"
+            | "np"
+            | "no problem"
+            | "bye"
+            | "goodbye"
+    )
+}
+
+/// Drops any extracted memory candidate containing an unredacted secret before
+/// it can enter reconciliation prompts or persistent memory storage.
+fn filter_secret_candidates(
+    candidates: Vec<sovra_core::MemoryCandidate>,
+) -> Vec<sovra_core::MemoryCandidate> {
+    let before = candidates.len();
+    let kept: Vec<_> = candidates
+        .into_iter()
+        .filter(|candidate| !sovra_core::secrets_scan::contains_secret(&candidate.content))
+        .collect();
+    if kept.len() < before {
+        tracing::warn!(
+            dropped = before - kept.len(),
+            "skipped extracted memory candidate(s) containing unredacted secrets"
+        );
+    }
+    kept
+}
+
 /// Assigned once by a producer; storage retries keep this identity unchanged.
 pub(crate) fn source_key() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -797,6 +878,66 @@ pub(crate) fn source_key() -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_nanos());
     format!("{stamp}-{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[test]
+    fn trivial_turns_skip_extraction_but_real_facts_do_not() {
+        for trivial in [
+            "",
+            "   ",
+            "ok",
+            "OK!",
+            "thanks.",
+            "Thank you!",
+            "hello",
+            "Hi",
+            "got it",
+            "yes",
+            "no",
+            "sure",
+            "cool",
+            "👍🎉",
+        ] {
+            assert!(is_trivial_turn(trivial), "expected trivial: {trivial:?}");
+        }
+        for substantive in [
+            "I moved to Lisbon last month.",
+            "My cat is named Miso.",
+            "Thanks, please remind me that I am allergic to peanuts.",
+        ] {
+            assert!(
+                !is_trivial_turn(substantive),
+                "expected non-trivial: {substantive:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn secret_filter_drops_leaked_credentials_and_keeps_safe_facts() {
+        let leaked = sovra_core::MemoryCandidate {
+            content: "User API key is ghp_1234567890abcdefghijklmnop".into(),
+            evidence: "key".into(),
+            entities: vec!["user".into()],
+            valid_at: None,
+            replaces: None,
+            same_as: None,
+        };
+        let safe = sovra_core::MemoryCandidate {
+            content: "User prefers jasmine tea".into(),
+            evidence: "tea".into(),
+            entities: vec!["user".into()],
+            valid_at: None,
+            replaces: None,
+            same_as: None,
+        };
+        let kept = filter_secret_candidates(vec![leaked, safe]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].content, "User prefers jasmine tea");
+    }
 }
 
 #[cfg(test)]

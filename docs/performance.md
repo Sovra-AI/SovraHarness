@@ -17,6 +17,8 @@ runs as described in [Native development](development.md#shared-development-mac)
 ```sh
 cargo bench -p sovra-core --bench search          # Divan: all search benchmarks
 cargo bench -p sovra-core --bench search -- models # Divan names containing "models"
+cargo bench -p sovra-core --bench knowledge       # Divan: dot product, fusion, PPR, terms, secret scan
+cargo bench -p sovra-embed --bench embed          # Divan: WordPiece init and bundled embedding latency
 cargo bench -p sovra-core --bench code_hot_paths  # Criterion
 cargo bench -p sovra-core --bench code_cpu_time   # Criterion
 cargo bench -p sovra-files --bench project_io     # Criterion; not sovra-core
@@ -83,30 +85,108 @@ cargo bench -p sovra-core --bench search -- knowledge
 
 `recall_step_timings` times each storage read one chat turn makes, on SurrealKV
 on disk with no model calls, at 200 and 2,000 saved details (15 samples each,
-release build). Median microseconds at 2,000 details:
+release build).
 
-| Read | p50 | Depends on the question |
-| --- | --- | --- |
-| Recent details (`background`) | 16,504 | no |
-| Related subject | 16,901 | yes |
-| About you profile | 10,953 | no |
-| Original messages (`sources`) | 9,566 | yes |
-| Every word of the question | 5,224 | yes |
-| Policy + fact revision | 167 | — |
+On an AMD Ryzen 7 3700X (8 cores / 16 threads, `rustc 1.99.1`, release profile,
+concurrent host load average ~28–30 baseline / ~32–38 after), median / max
+latencies at 2,000 details were:
 
-Every recency-ordered read scans the fact table (about 3 µs a row here); index
-hints, id-first and windowed rewrites measured within 1–2 ms of each other. So
-the runtime avoids repeating reads instead: the same question later in one turn
+| Read (2,000 details) | Before p50 / max | After p50 / max | Depends on the question |
+| --- | ---: | ---: | --- |
+| Related subject (`related_entity`) | 48.60 / 61.46 ms | **0.96 / 1.08 ms** | yes |
+| Original messages (`sources`) | 19.76 / 27.04 ms | **13.88 / 16.16 ms** | yes |
+| Every word of the question | 12.98 / 20.10 ms | **12.23 / 15.48 ms** | yes |
+| One word (`one_word`) | 2.10 / 2.47 ms | **1.93 / 2.95 ms** | yes |
+| Recent details (`recent_background`) | 49.47 / 64.52 ms | 50.03 / 55.66 ms | no |
+| About you profile (`about_you`) | 34.93 / 45.12 ms | 35.81 / 38.52 ms | no |
+| Policy | 0.22 / — ms | **0.13 / — ms** | — |
+| Fact revision | 0.07 / — ms | **0.06 / — ms** | — |
+
+The related-subject read now starts from `entity` via the `entity_name_lower`
+index and follows `<-mentions<-fact` with an exact post-hop `$entity IN entities`
+filter to preserve case sensitivity (scaling from 0.76 ms at 200 details to
+0.96 ms at 2,000 details). `sources` hoists `meta:remembering.enabled` out of
+the per-row `WHERE` clause into a single `LET $enabled`, avoiding a
+`RecordIdScan` per candidate episode. Single-leg `recall()` queries dropped
+their 4× overfetch (`fetch = query.limit`), and `facts.rs` entity lookup queries
+`name_lower` via the index before falling back for legacy rows without
+`name_lower`.
+
+The runtime still avoids repeating reads: the same question later in one turn
 (before each model step after a tool call) costs only the policy and revision
 reads, and the profile and recent-detail reads are shared across turns until a
 fact changes (see [memory capture and recall](memory-capture-and-recall.md#reusing-reads)).
-The related-subject read is the next candidate: following the `mentions` graph
-from the subject's entity record would avoid the scan, but entity records merge
-names that differ only in case, so it needs an exact filter after the hop.
+
+**Tried and left out:** a composite `fact_active_created (stopped_at, invalid_at,
+expired_at, created_at)` index lowered `about_you` (34.9 → 23.3 ms), but on
+on-disk SurrealKV caused `recent_background` to regress 12.6× (49.5 → 622.7 ms,
+max 715.1 ms) because backward index scans performed random point fetches when
+`valid_at <= $valid` rejected newer rows, and caused `BitmapAnd(fact_text,
+fact_active_created)` to slow `one_word` (2.10 → 3.85 ms) and
+`every_word_in_turn` (12.98 → 21.87 ms). The index was reverted.
 
 ```sh
 SOVRA_RECALL_TIMINGS_OUTPUT=/tmp/sovra-recall-timings cargo test -p sovra-store-surreal --release --test store recall_step_timings -- --ignored
 ```
+
+## Knowledge-system optimisation snapshot
+
+Measured sequentially on the same AMD Ryzen 7 3700X (`rustc 1.99.1`, Linux;
+concurrent host load average ~17–32 from unrelated worktrees, so absolute times
+reflect noisy-neighbor contention). `sovra-files` runs used `opt-level=3` on
+`sovra-files` and `sovra-core`; Divan suites used the optimised `bench` profile.
+
+`file_capture_and_search_measurements` (10,000 synthetic UTF-8 files, 768 dims;
+end-to-end test wall time **69.32 s → 7.09 s**):
+
+| Metric (10,000 files) | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| `scan_us` | 3.88 s | **2.75 s** | 1.41× |
+| `unchanged_scan_us` | 0.464 s | **0.339 s** | 1.37× |
+| `synthetic_vector_write_us` | 53.61 s | **1.08 s** | 49.7× |
+| `lexical_us` median | ~205 ms | **0.29 ms** | ~704× |
+| `vector_scan_us` median | ~99.7 ms | **43.2 ms** | 2.31× |
+
+`end_to_end_folder_indexing` (10,000 files; wall time **9.31 s → 5.46 s**):
+
+| Stage | Before | After | Speedup |
+| --- | ---: | ---: | ---: |
+| `fresh_small` (10,000 files) | 4.85 s | **2.87 s** | 1.69× |
+| `unchanged` (10,000 files) | 315 ms | **251 ms** | 1.26× |
+| `one_percent_changed` (10,000 files) | 402 ms | **207 ms** | 1.94× |
+| `line_rich_documents` (8 files) | 1.30 s | **0.67 s** | 1.93× |
+| `streamed_text` (2 files) | 1.66 s | **0.97 s** | 1.71× |
+| `unchanged_streamed_text` (2 files) | 9.65 ms | **6.86 ms** | 1.41× |
+| `mixed_formats` (120 files) | 99.0 ms | **24.2 ms** | 4.09× |
+
+What changed in `sovra-files`: a warm RAII SQLite connection pool (up to 4
+connections, clearing `progress_handler` and restoring `busy_timeout(5 s)` and
+`cache_size=-16384` on return), `search_language` driving explicitly from FTS5
+via `CROSS JOIN` (skipping `json_each` for 0–1 roots and omitting `LIKE` when
+no prefix is set), bounded top-K zero-allocation `nearest()`, `cleaned_change`
+and `next_pending` cursor caching in `pending()` (removing the quadratic rescan
+during vector population), reused serialization buffers and `prepare_cached` in
+`commit()`, and `path_parts_borrowed` in `catalogue.rs`/`scan.rs`.
+
+New Divan micro-benchmark baselines (post-optimisation, `bench` profile, load ~18.3–18.8):
+
+| Suite / benchmark | Median | Notes |
+| --- | ---: | --- |
+| `knowledge::dot_le_blob_normalized_512d_10k` | 1.99 ms | 8-accumulator safe `f32` dot product |
+| `knowledge::dot_le_blob_normalized_768d_10k` | 2.86 ms | ~30 MB scanned (~10.5 GB/s) |
+| `knowledge::fuse_hybrid_nl` | 74.6 µs | consolidated fusion maps |
+| `knowledge::fuse_hybrid_identifier` | 74.8 µs | zero `Vec<char>` allocation |
+| `knowledge::memory_search_terms_long` | 9.56 µs | sorted `STOPWORDS` binary search + ASCII stack buffer |
+| `knowledge::score_related_ppr_64` | 44.2 µs | interned `usize` hubs, zero alloc in iteration loop |
+| `knowledge::secrets_scan_clean_4kb` | 26.6 µs | trigger-byte dispatch + stack-only sink |
+| `knowledge::secrets_scan_clean_64kb` | 391.3 µs | ~164 MB/s |
+| `knowledge::secrets_scan_with_secrets_4kb` | 26.0 µs | zero-alloc placeholder matcher |
+| `embed::wordpiece_cold_init` | 4.16 ms | FNV-1a hasher + pre-sized vocab map |
+| `embed::embed_short_query` | 4.50 µs | ASCII fast path + whole-word lookup |
+| `embed::embed_fact` | 12.58 µs | zero-alloc `for_each_pretoken` |
+| `embed::embed_chunk_512` | 254.7 µs | 8-lane `Table::pool_into` + 4-accum norm |
+| `embed::embed_long_chunk_2048` | 1.02 ms | extended chunk window |
+| `embed::embed_batch_8_chunks` | 1.38 ms | reused `WordPieceScratch` across batch |
 
 ## Folder indexing
 
@@ -290,10 +370,24 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   time, because what GPUI takes over from the last frame is not in what it tells the
   screen reader.
 - **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
-  many times a second and what they change. A new event of that kind belongs there.
+  many times a second and what they change. A new event of that kind belongs there. A
+  terminal's output is drawn only where that terminal is on show
+  (`CodeView::terminals_drawn`), a coding agent's words only while Code is in front, and a screen that looks the same is not sent again. A
+  request of a phone or a testing tool draws nothing by itself: its answer draws the
+  window, and so shows it as it is then. The tests are in `workflow_panel/redraws.rs`.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
   longer, and a scan reads again only the files that changed
-  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it.
+  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it. Laya,
+  about 1.3 GB, is in memory only while it sorts messages (`let_idle_laya_go` in
+  `models.rs`).
+- **Save a long chat seldom while a reply is made.** A save writes the whole chat. The
+  person's message, the end of a reply, a failure and **Stop** are saved at once. Between
+  the steps of a reply the runtime writes the newest copy at most every 5 seconds, or ten
+  times as long as the last save took (`Steps` in `chat_history.rs`, the rule of
+  `code/saving.rs`). It writes a waiting copy before the saved chats are loaded, before a
+  workflow writes in that chat or the chat is deleted, and before Sovra closes or locks. A
+  phone that reads a saved chat can be that far behind. The window never holds a copy back
+  itself: when Sovra is told to stop, nothing asks the window first.
 
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
@@ -567,6 +661,42 @@ cargo nextest run -p sovra-files --run-ignored only --no-capture workflow_files:
 
 The second and the last write to the temporary folder. Where that is in memory, set
 `TMPDIR` to a folder on a disk, or the files say nothing about one.
+
+## Saving with local encryption on
+
+The database is in memory then, and what is on the disk is encrypted. Up to 0.78.2 every save
+wrote all of it again, so a save took longer the more Sovra remembered. Now a save adds only
+the rows that changed to a second file, and the whole one is written again when those have
+grown as large as it is, and when Sovra locks or closes. One saved entry of a workflow's run,
+the middle one of eleven, in an optimised build on one busy Linux development machine, with
+facts of about 1 KB that each have a vector of 768 numbers:
+
+| Saved facts | Size of the encrypted file | Before | Now | Not encrypted |
+| --- | --- | --- | --- | --- |
+| 0 | 15 KB | 4 ms | 4 ms | 1 ms |
+| 200 | 3.8 MB | 77 ms | 5 ms | 2 ms |
+| 2,000 | 36 MB | 0.5 s | 7 ms | 2 ms |
+| 10,000 | 179 MB | 2.9 s | 4 ms | 4 ms |
+
+- **It stays that way.** After 1,000 more entries one took 4 to 6 ms.
+- **Writing everything whole takes as long as a save did before:** 0.1 s with 200 facts and
+  2.6 s with 10,000. It happens after the changes have grown by the size of the whole file (4 MB
+  at least), so all of them together write about twice what they hold.
+- **Opening fills the database again**, from the text it was written down as. The rows are
+  read on four threads and handed over as values (`loading.rs`), and not as one text of up to
+  hundreds of megabytes. The rest of the time goes to the indexes. The middle one of five, each
+  in a program of its own:
+
+  | Saved facts | Before | Now | Most memory in use before | Now |
+  | --- | --- | --- | --- | --- |
+  | 200 | 0.20 s | 0.14 s | 110 MB | 112 MB |
+  | 2,000 | 1.8 s | 1.2 s | 320 MB | 240 MB |
+  | 10,000 | 10 s | 6.4 s | 1.2 GB | 0.73 GB |
+
+- The test `what_an_entry_costs_with_encryption_on` measures all of this. It leaves out the
+  encryption itself, and it has to run on many threads, as the app does: the database goes on
+  building its index of vectors beside what is measured. How it works:
+  [Workflow internals](workflow-internals.md#with-local-encryption-on).
 
 ## Schedules
 

@@ -299,7 +299,15 @@ Open **Groups → AI & Settings**. Type a question and press **Ask group** to
 query participating computers. **Answer questions from my group** lets this
 computer answer from its memory; **Use group memories in my chats** permits
 asking during chat. Both switches start off. Questions answered by this
-computer are listed right below in **Recent questions asked to this computer**.
+computer are listed right below in **Recent questions asked to this computer**
+and persisted across restarts (up to the 30 most recent asks).
+
+Outbound federated answers filter out any memory containing a detected secret
+or credential by default (`redact_secrets`, defaults to `true`) and support an
+optional topic allow-list (`allowed_topics`, empty means all topics allowed).
+When cross-group recall includes results from multiple groups or spaces, each
+result is attributed with its group name and space (for example `Work · Legal`
+or `Work · Direct`).
 
 Under **Shared AI & Training**, **Borrow an AI when I don't have one**,
 **Lend my AI to group members**, and **Help train group models when idle**

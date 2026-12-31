@@ -24,7 +24,9 @@ use super::{heading, send, switch_row, value, words};
 impl ModelsView {
     pub(super) fn render_ai_settings_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let federated = self.groups.federated;
+        let federated = self.groups.federated.clone();
+        let federated_answer = federated.clone();
+        let federated_ask = federated.clone();
         let work = self.groups.work;
         let mut root = v_flex()
             .id("groups-ai-settings")
@@ -161,8 +163,8 @@ impl ModelsView {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     send(
                         GroupCommand::SetFederated(FederatedSettings {
-                            answer: !federated.answer,
-                            ..federated
+                            answer: !federated_answer.answer,
+                            ..federated_answer.clone()
                         }),
                         cx,
                     );
@@ -187,8 +189,8 @@ impl ModelsView {
                 .on_click(cx.listener(move |_, _, _, cx| {
                     send(
                         GroupCommand::SetFederated(FederatedSettings {
-                            ask: !federated.ask,
-                            ..federated
+                            ask: !federated_ask.ask,
+                            ..federated_ask.clone()
                         }),
                         cx,
                     );

@@ -11,6 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::connections::{ChannelKind, ConnectionCommand};
 use sovra_core::people::Reach;
@@ -214,6 +215,7 @@ fn send_people(command: ConnectionCommand, cx: &mut Context<Shell>) {
 
 pub(crate) fn render_knowledge_view(
     shell: &Shell,
+    compact: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
@@ -338,19 +340,44 @@ pub(crate) fn render_knowledge_view(
                         .max_w(t.layout.reading_width)
                         .min_w_0()
                         .justify_between()
-                        .flex_wrap()
+                        .items_center()
+                        .when(!compact, gpui_kit::Styled::flex_wrap)
+                        .gap(t.space.small)
                         .child(div().sovra_text(TextRole::PageTitle, cx).child("Knowledge"))
                         .child(
-                            design::button("knowledge-overview", "Overview", cx)
-                                .ghost()
-                                .small()
-                                .on_click(cx.listener(|shell, _, _, cx| {
-                                    shell.knowledge_open.clear();
-                                    shell.knowledge_more_open = false;
-                                    shell.explorer.fold_results();
-                                    shell.scroll_to_knowledge(KnowledgeSection::Explore);
-                                    cx.notify();
-                                })),
+                            h_flex()
+                                .when(!compact, gpui_kit::Styled::flex_wrap)
+                                .flex_shrink_0()
+                                .items_center()
+                                .gap(t.space.small)
+                                .child(
+                                    design::button(
+                                        "knowledge-open-map",
+                                        if compact { "" } else { "Knowledge map" },
+                                        cx,
+                                    )
+                                    .ghost()
+                                    .small()
+                                    .icon(IconName::Workflow)
+                                    .accessibility_label("Open knowledge map")
+                                    .on_click(cx.listener(
+                                        |shell, _, _, cx| {
+                                            shell.open_knowledge_map(cx);
+                                        },
+                                    )),
+                                )
+                                .child(
+                                    design::button("knowledge-overview", "Overview", cx)
+                                        .ghost()
+                                        .small()
+                                        .on_click(cx.listener(|shell, _, _, cx| {
+                                            shell.knowledge_open.clear();
+                                            shell.knowledge_more_open = false;
+                                            shell.explorer.fold_results();
+                                            shell.scroll_to_knowledge(KnowledgeSection::Explore);
+                                            cx.notify();
+                                        })),
+                                ),
                         ),
                 ),
         )
@@ -445,7 +472,7 @@ fn render_knowledge_section(
                         .self_start()
                         .on_click(cx.listener(|shell, _, _, cx| shell.open_knowledge_map(cx))),
                 )
-                .children(discoveries::overview(shell, cx))
+                .children(discoveries::overview(shell, false, cx))
                 .children(discoveries::details(shell, cx))
                 .child(crate::knowledge_review::render(&shell.file_index.state, cx))
                 .child(crate::file_index_view::knowledge::render(shell, cx))

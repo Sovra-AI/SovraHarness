@@ -7,7 +7,7 @@ use sovra_core::{
         FileIndex, IndexError, IndexEvent, IndexPassage, IndexQuery,
         semantic::{
             FolderSearchHelper, PendingCursor, SearchReport, SemanticIndex, SemanticLeg,
-            SemanticSetting, SemanticStatus, TextEmbedder, retrieval_report,
+            SemanticSetting, SemanticStatus, TextEmbedder, retrieval_report_for_query,
         },
     },
 };
@@ -30,7 +30,9 @@ pub(super) struct Service {
 enum Next {
     /// At once: a setting changed.
     Work,
-    /// After a short pause: some folder is not prepared yet.
+    /// Very short yield: only local built-in folders still have backlog.
+    LocalSoon,
+    /// After a short pause: a remote service folder or an error needs backoff.
     Soon,
     /// When a folder's content changed.
     Rest,
@@ -75,6 +77,7 @@ impl Runtime {
                     let work = async {
                         match next {
                             Next::Work => {}
+                            Next::LocalSoon => tokio::time::sleep(Duration::from_millis(50)).await,
                             Next::Soon => tokio::time::sleep(Duration::from_secs(2)).await,
                             // Also how a newly added folder adopts local search
                             // without a service-selection command.
@@ -227,14 +230,26 @@ impl Service {
     ) -> Result<SearchReport, IndexError> {
         query.validate()?;
         let mut changes = self.changed.subscribe();
-        let store = self.store.clone();
-        let keyword_query = query.clone();
-        let keywords = super::retrieve(move || store.search(&keyword_query)).await?;
-        let semantic = tokio::select! {
-            biased;
-            _ = changes.changed() => Err(IndexError("Semantic settings changed during this search. Word matches are still included.".into())),
-            result = tokio::time::timeout(Duration::from_secs(10), self.semantic_legs(&query)) => result.unwrap_or_else(|_| Err(IndexError("Search by meaning took too long. Word matches are still included.".into()))),
+        let candidate_limit = query
+            .limit
+            .saturating_mul(4)
+            .clamp(16, sovra_core::file_index::MAX_SEARCH_RESULTS);
+        let candidate_query = IndexQuery {
+            limit: candidate_limit,
+            ..query.clone()
         };
+        let store = self.store.clone();
+        let keyword_query = candidate_query.clone();
+        let lexical_fut = super::retrieve(move || store.search(&keyword_query));
+        let semantic_fut = async {
+            tokio::select! {
+                biased;
+                _ = changes.changed() => Err(IndexError("Semantic settings changed during this search. Word matches are still included.".into())),
+                result = tokio::time::timeout(Duration::from_secs(10), self.semantic_legs(&candidate_query)) => result.unwrap_or_else(|_| Err(IndexError("Search by meaning took too long. Word matches are still included.".into()))),
+            }
+        };
+        let (keywords_result, semantic) = tokio::join!(lexical_fut, semantic_fut);
+        let keywords = keywords_result?;
         let (semantic_legs, configured) = match semantic {
             Ok(ready) => ready,
             Err(error) => (
@@ -247,7 +262,8 @@ impl Service {
                 true,
             ),
         };
-        let mut report = retrieval_report(
+        let mut report = retrieval_report_for_query(
+            &query.text,
             keywords,
             semantic_legs,
             sovra_core::file_index::MAX_SEARCH_RESULTS,
@@ -328,6 +344,10 @@ impl Service {
                 });
             }
         }
+        let mut query_cache: Vec<(
+            FolderSearchHelper,
+            Result<sovra_core::file_index::semantic::EmbeddingVector, IndexError>,
+        )> = Vec::new();
         for setting in settings {
             if !self.allowed(&setting.root_id)
                 || (!query.roots.is_empty() && !query.roots.contains(&setting.root_id))
@@ -335,7 +355,21 @@ impl Service {
                 continue;
             }
             considered = true;
-            match self.semantic_leg(&setting, query).await {
+            let cached_vector = if let Some((_, result)) = query_cache
+                .iter()
+                .find(|(helper, _)| *helper == setting.target)
+            {
+                result.clone()
+            } else {
+                let result = self.embed_query(&setting, &query.text).await;
+                query_cache.push((setting.target.clone(), result.clone()));
+                result
+            };
+            let leg_result = match cached_vector {
+                Ok(vector) => self.semantic_leg(&setting, query, vector).await,
+                Err(error) => Err(error),
+            };
+            match leg_result {
                 Ok((passages, status)) => legs.push(SemanticLeg {
                     passages,
                     embedded: status.embedded,
@@ -353,17 +387,25 @@ impl Service {
         Ok((legs, considered))
     }
 
+    async fn embed_query(
+        self: &Arc<Self>,
+        setting: &SemanticSetting,
+        text: &str,
+    ) -> Result<sovra_core::file_index::semantic::EmbeddingVector, IndexError> {
+        let embedder = self.embedder(setting).await?;
+        let vectors = embed_with(&setting.target, embedder, vec![text.to_owned()]).await?;
+        vectors
+            .into_iter()
+            .next()
+            .ok_or_else(|| IndexError("Missing query embedding.".into()))
+    }
+
     async fn semantic_leg(
         self: &Arc<Self>,
         setting: &SemanticSetting,
         query: &IndexQuery,
+        vector: sovra_core::file_index::semantic::EmbeddingVector,
     ) -> Result<(Vec<IndexPassage>, SemanticStatus), IndexError> {
-        let embedder = self.embedder(setting).await?;
-        let vectors = embedder.embed(std::slice::from_ref(&query.text)).await?;
-        let vector = vectors
-            .into_iter()
-            .next()
-            .ok_or_else(|| IndexError("Missing query embedding.".into()))?;
         let service = self.clone();
         let setting = setting.clone();
         let query = query.clone();
@@ -378,6 +420,24 @@ impl Service {
             ))
         })
         .await
+    }
+}
+
+/// Runs local built-in embedding on a blocking worker so Tokio async threads never stall
+/// on `WordPiece` tokenization or pooling; remote HTTP embedders run directly on async IO.
+async fn embed_with(
+    target: &FolderSearchHelper,
+    embedder: Arc<dyn TextEmbedder>,
+    texts: Vec<String>,
+) -> Result<Vec<sovra_core::file_index::semantic::EmbeddingVector>, IndexError> {
+    match target {
+        FolderSearchHelper::BuiltIn { .. } => {
+            let handle = tokio::runtime::Handle::current();
+            tokio::task::spawn_blocking(move || handle.block_on(embedder.embed(&texts)))
+                .await
+                .map_err(|_| IndexError("Embedding worker stopped unexpectedly.".into()))?
+        }
+        FolderSearchHelper::Service(_) => embedder.embed(&texts).await,
     }
 }
 
@@ -418,7 +478,8 @@ async fn cycle(
     let Ok(settings) = service.settings().await else {
         return Next::Soon;
     };
-    let mut unfinished = false;
+    let mut local_unfinished = false;
+    let mut service_or_error_unfinished = false;
     errors.retain(|id, _| settings.iter().any(|s| s.id == *id));
     places.retain(|id, _| settings.iter().any(|s| s.id == *id));
     let mut statuses = vec![];
@@ -438,12 +499,21 @@ async fn cycle(
         if !service.allowed(&setting.root_id) {
             continue;
         }
-        unfinished |= count(service.clone(), setting.clone()).await;
+        let is_built_in = matches!(setting.target, FolderSearchHelper::BuiltIn { .. });
+        let counting_more = count(service.clone(), setting.clone()).await;
+        if counting_more {
+            if is_built_in {
+                local_unfinished = true;
+            } else {
+                service_or_error_unfinished = true;
+            }
+        }
         // A local write can fail briefly while a scan is committing. Retry
         // locally on the next round; never repeat a failed paid-service batch.
-        if matches!(setting.target, FolderSearchHelper::BuiltIn { .. }) {
+        if is_built_in {
             errors.remove(&setting.id);
         }
+        let mut had_error = false;
         if let std::collections::btree_map::Entry::Vacant(entry) = errors.entry(setting.id) {
             let result = tokio::time::timeout(
                 Duration::from_secs(30),
@@ -469,6 +539,7 @@ async fn cycle(
                     places.remove(&setting.id);
                 }
                 Err(error) => {
+                    had_error = true;
                     entry.insert(error.to_string());
                 }
             }
@@ -476,19 +547,38 @@ async fn cycle(
         if let Ok(mut current) = status(service.clone(), setting.clone()).await {
             current.message = errors.get(&setting.id).cloned();
             // A failed paid request waits for the person; anything else goes on.
-            unfinished |= current.message.is_none() && current.embedded < current.total;
+            if current.message.is_none() && current.embedded < current.total {
+                if is_built_in {
+                    local_unfinished = true;
+                } else {
+                    service_or_error_unfinished = true;
+                }
+            }
             if let Some(previous) = statuses.iter_mut().find(|s| s.setting.id == setting.id) {
                 *previous = current;
             }
             tell(events, told, &statuses);
         } else {
-            unfinished = true;
+            service_or_error_unfinished = true;
         }
-        unfinished |= places.contains_key(&setting.id)
-            || (errors.contains_key(&setting.id)
-                && matches!(setting.target, FolderSearchHelper::BuiltIn { .. }));
+        if places.contains_key(&setting.id) {
+            if is_built_in {
+                local_unfinished = true;
+            } else {
+                service_or_error_unfinished = true;
+            }
+        }
+        if had_error || (errors.contains_key(&setting.id) && is_built_in) {
+            service_or_error_unfinished = true;
+        }
     }
-    if unfinished { Next::Soon } else { Next::Rest }
+    if service_or_error_unfinished {
+        Next::Soon
+    } else if local_unfinished {
+        Next::LocalSoon
+    } else {
+        Next::Rest
+    }
 }
 
 /// Parts of a large folder counted in one round, so that the others get their turn.
@@ -574,7 +664,7 @@ async fn batch(
             FolderSearchHelper::Service(_) => input.text.clone(),
         })
         .collect();
-    let vectors = embedder.embed(&texts).await?;
+    let vectors = embed_with(&setting.target, embedder, texts).await?;
     super::retrieve(move || {
         if !service.allowed(&setting.root_id) {
             return Err(IndexError("Semantic indexing was disabled.".into()));

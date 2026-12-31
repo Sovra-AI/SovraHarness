@@ -389,10 +389,22 @@ The default unlock mode asks for the passphrase on every launch; optional OS
 keychain auto-unlock is unavailable in `SOVRA_DEV=1` debug launches so
 plaintext `dev-credentials/` is never used for vault keys.
 
-When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
+When enabled, `memory/` is tightened to `0700` on Unix and `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
-disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
-their runs are in it, and an entry of a run is in that file before the run acts
+disk while encrypted, preserving BM25 and HNSW vector search). What changed since
+is added to one `memory/memory.changes-….sve1` beside it: each addition is an
+`SVE1` envelope of its own, bound as associated data to the SHA-256 of the
+`memory.sve1` it belongs to and to its place in the line. An addition that was
+altered, moved, left out in the middle or taken from another file is refused, and
+so is either file without the other; nothing is deleted then. Additions taken off
+the *end*, or the last one when it was altered, cannot be told from one that a
+crash cut short, and are passed over; nor can both files put back to an older
+copy be told. The number and size of the additions since the last
+whole writing can be seen by somebody who has the folder. Everything is written
+whole again when Sovra locks or closes, so text that was deleted or edited is in
+neither file after that. After a crash, or when that last writing fails, it stays
+there, encrypted, until the next one. Workflows and
+their runs are in it, and an entry of a run is on the disk before the run acts
 on it. While Sovra is locked or nobody is signed in, no run starts, goes on or is answered: the service
 that runs workflows ends, lets go of the store and starts again once somebody
 may use Sovra again (`WorkflowDoor`). In
@@ -405,7 +417,8 @@ encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
 `workflow-records/` (what workflows' file steps did: names of files and folders,
 and a mark of their content), `storage/places.json`,
 `terminal/settings.json`, `remote-control/phones.json`, `plugins/`, and
-`groups/` (each group record in `groups.db` is one sealed blob while
+`groups/` (directory tightened to `0700` on Unix; each group record in
+`groups.db` is one sealed blob while
 encryption is on, the plain tables are removed, and the database file is
 rewritten so those names are not left in free space or the write-ahead log;
 if SQLite cannot be opened, the `group*.json` files are encrypted instead). Turning encryption
@@ -583,8 +596,16 @@ exchange bound to both peer keys, and audit origins are scoped by
 (`AdkHarness::through_group`) disable tools and strip personal profile, private
 memory recall, indexed files, and other groups' notes before leaving the
 machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the
-lending peer. Removal still cannot erase plaintext already received or saved
-outside the group store. Evidence:
+lending peer. Outbound federated recall answers are filtered through the pure-Rust
+deterministic secret scanner (`sovra_core::secrets_scan::contains_secret`) when
+`redact_secrets` is on (default `true`), support an optional `allowed_topics`
+allow-list, and persist the owner's ask audit log (up to `MAX_ASK_LOG = 30`
+recent questions) across restarts in both SQLite and JSON stores. Cross-group
+recall preserves explicit group and space/department attribution (`Family`,
+`Work · Legal`, `Work · Direct`) on every `GroupEvidence` item. Retrieved
+passages and memories inserted into prompts or the Code tab are framed as
+untrusted data rather than instructions. Removal still cannot erase plaintext
+already received or saved outside the group store. Evidence:
 [lane-key policy](../crates/sovra-core/src/group/lane_keys.rs),
 [SQLite and blob store](../crates/sovra-mesh/src/sqlite_store.rs),
 [borrowed AI isolation](../crates/sovra-adk/src/group_work.rs).
