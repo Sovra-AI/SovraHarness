@@ -153,9 +153,13 @@ impl Scopes {
         };
         for item in trees.iter().filter(|t| !t.prunable) {
             let path = PathBuf::from(&item.path);
-            self.roots
-                .entry(path.join(suffix))
-                .or_insert_with(|| name.to_owned());
+            // Joining nothing would add a slash, and the programs go by the exact name.
+            let folder = if suffix.as_os_str().is_empty() {
+                path.clone()
+            } else {
+                path.join(suffix)
+            };
+            self.roots.entry(folder).or_insert_with(|| name.to_owned());
             self.branches.insert(path, item.branch.clone());
         }
     }

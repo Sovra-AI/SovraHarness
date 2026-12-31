@@ -86,13 +86,18 @@ impl Home {
             path,
             projects,
         };
-        home.claude(size);
-        home.grok(size);
-        home.codex(size);
-        home.antigravity(size);
-        home.others(size);
-        age(&home.path);
+        home.save(size);
         home
+    }
+
+    /// What every program saved about its sessions.
+    fn save(&self, size: &Size) {
+        self.claude(size);
+        self.grok(size);
+        self.codex(size);
+        self.antigravity(size);
+        self.others(size);
+        age(&self.path);
     }
 
     fn project(&self, n: usize) -> &str {
@@ -438,6 +443,43 @@ fn processor() -> Duration {
         .sum::<u64>();
     // Linux counts these in hundredths of a second on every processor Sovra runs on.
     Duration::from_millis(ticks * 10)
+}
+
+/// A linked worktree often lies beside the project, and what was done there belongs to it.
+#[tokio::test]
+async fn saved_sessions_from_a_linked_worktree_are_found_for_every_program() {
+    let size = Size {
+        projects: 1,
+        trees: 1,
+        jobs: 0,
+        sessions: 0,
+    };
+    let mut home = Home::new(&size);
+    for records in [".claude", ".grok", ".codex", ".gemini", ".local"] {
+        fs::remove_dir_all(home.path.join(records)).unwrap();
+    }
+    let copy = home.path.join("copies/project-0-0");
+    let copy = copy.to_str().unwrap().to_owned();
+    let project = std::mem::replace(&mut home.projects, vec![copy.clone()]);
+    home.save(&Size {
+        sessions: 2,
+        ..size
+    });
+
+    let found = discovery::scan(
+        &project,
+        None,
+        home.path.clone(),
+        std::sync::Arc::new(ConfigVariables::new(BTreeMap::new())),
+        &discovery::Trees::default(),
+        false,
+    )
+    .await;
+    // Claude, Grok, Codex, Antigravity (every second one), Gemini and OpenCode.
+    let of = |group| (0..2).filter(|n| find(&found, group, *n).is_some()).count();
+    assert_eq!([1, 2, 4, 5, 6].map(of), [2, 2, 2, 1, 2], "{found:#?}");
+    assert_eq!(found.len(), 11);
+    assert!(found.iter().all(|row| row.folder == copy), "{found:#?}");
 }
 
 /// Prints what one look costs in a large home folder. It takes over a minute:
