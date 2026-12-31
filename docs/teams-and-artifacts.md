@@ -63,7 +63,7 @@ their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 in it: the start of a letter, the first rows of a table, what is ticked on a list, or
 the steps of a workflow. A web page, picture or diagram says that it opens in your
 browser. Under it stand its name, when it was edited, and its project or folder. Press
-a tile to open it. Point at it, or reach it with the Tab key, for **Show in chat**.
+a tile to open it. The speech bubble in its corner is **Show in chat**.
 
 **Make something new** offers a document, checklist, table, web page, picture, diagram
 or program. Pressing one opens Chat with the start of a sentence for you to finish;

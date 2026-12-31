@@ -191,8 +191,9 @@ impl LocalZone {
         let minutes = now.0.saturating_sub(at.0) / 60_000;
         let days = self.local(now).days - self.local(at).days;
         match (days, minutes) {
-            (..=0, ..1) => "just now".to_owned(),
-            (..=0, 1..60) => format!("{minutes} min ago"),
+            // Minutes are minutes, also over midnight.
+            (_, ..1) => "just now".to_owned(),
+            (_, 1..60) => format!("{minutes} min ago"),
             (..=0, 60..120) => "1 hour ago".to_owned(),
             (..=0, _) => format!("{} hours ago", minutes / 60),
             (2..=6, _) => crate::civil_date_from_unix_days(self.local(at).days)
@@ -541,5 +542,11 @@ mod tests {
             let said = LocalZone::utc().short_ago_words(Timestamp(now.0 - ms), now);
             assert_eq!(said, when, "{ms}");
         }
+        let after_midnight = Timestamp(200 * DAY_MS + 3 * 60_000);
+        let before = Timestamp(after_midnight.0 - 5 * 60_000);
+        assert_eq!(
+            LocalZone::utc().short_ago_words(before, after_midnight),
+            "5 min ago"
+        );
     }
 }

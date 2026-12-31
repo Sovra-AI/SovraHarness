@@ -132,10 +132,7 @@ fn glance_of(artifact: &Artifact, read_as: &ReadAs) -> Glance {
             steps
                 .into_iter()
                 .take(STEPS)
-                .map(|step| GlanceLine {
-                    heading: false,
-                    text: step.text,
-                })
+                .map(|step| GlanceLine::of(&step.text))
                 .collect(),
         ),
         _ => glance(artifact.kind, &artifact.title, &artifact.content),
@@ -416,6 +413,8 @@ struct MoreMenu {
     at: design::Spot,
     page: design::Spot,
     focus: gpui_kit::FocusHandle,
+    /// The button itself, which the keyboard goes back to.
+    button: gpui_kit::FocusHandle,
 }
 
 pub(crate) struct ArtifactsView {
@@ -522,6 +521,7 @@ impl ArtifactsView {
                 at: design::Spot::default(),
                 page: design::Spot::default(),
                 focus: cx.focus_handle(),
+                button: cx.focus_handle(),
             },
             bar: bar::Bar::new(cx),
             _search_events: search_events,
@@ -1204,12 +1204,14 @@ impl Render for ArtifactsView {
             .min_h_0()
             .child(self.more.page.probe())
             .child(Self::page_probe(cx))
-            .on_key_down(cx.listener(|view, event: &gpui_kit::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && view.projects.close_panels() {
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
+            .on_key_down(
+                cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" && view.leave_panel(window, cx) {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }),
+            )
             .child(design::follows_keyboard(&self.scroll, page))
             // What runs on past the bar fades out over it.
             .children(floats.map(|_| design::scroll_edge(design::ScrollEnd::Top, &self.scroll, cx)))
@@ -1803,9 +1805,11 @@ impl ArtifactsView {
                         cx,
                     )
                     .toggled(self.more.open)
+                    .track_focus(&self.more.button)
                     .on_click(cx.listener(|view, _, window, cx| {
                         if view.more.open {
                             view.close_more();
+                            view.more.button.focus(window, cx);
                         } else {
                             view.confirm_delete = false;
                             view.more.open = true;
@@ -2147,6 +2151,7 @@ impl ArtifactsView {
         let rem = window.rem_size();
         let id = artifact.id.clone();
         let asks_on_page = artifact.kind == ArtifactKind::Workflow;
+        let space = design::tokens(cx).space.medium;
         let words = if self.confirm_delete {
             "Click again to delete"
         } else {
@@ -2172,6 +2177,7 @@ impl ArtifactsView {
                         "up" => window.focus_prev(cx),
                         "escape" => {
                             view.close_more();
+                            view.more.button.focus(window, cx);
                             cx.notify();
                         }
                         _ => return,
@@ -2204,6 +2210,11 @@ impl ArtifactsView {
                             }
                             if asks_on_page {
                                 view.close_more();
+                                // Under a bar that stays, the name and the question
+                                // below it can be far above what was being read.
+                                if view.bar.floats(space).is_some() {
+                                    view.scroll_to_start();
+                                }
                             }
                             view.confirm_delete = true;
                             cx.notify();

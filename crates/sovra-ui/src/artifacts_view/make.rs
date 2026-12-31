@@ -104,7 +104,7 @@ impl ArtifactsView {
                         shell.update(cx, |shell, cx| {
                             shell.open_regular_chat(window, cx);
                             if !words.is_empty() {
-                                shell.offer_words(words, window, cx);
+                                shell.offer_words_to_sovra(words, window, cx);
                             }
                         });
                     }))
