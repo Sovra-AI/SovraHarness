@@ -51,6 +51,19 @@ impl ProjectsView {
             match action {
                 A::Home => view.go(Panel::Closed, cx),
                 A::Board => view.board_now(&id, cx),
+                A::OpenBoard(name) => {
+                    let found = project
+                        .named_board(&name)
+                        .map(|board| board.id.clone())
+                        .map_err(|problem| problem.0);
+                    match found {
+                        Ok(board) => view.open_board(&id, &board, cx),
+                        Err(why) => {
+                            view.board_now(&id, cx);
+                            view.say(why, cx);
+                        }
+                    }
+                }
                 A::Agents => view.agents_now(cx),
                 A::Saved => view.artifacts_now(&id, cx),
                 A::Recordings => view.recordings_now(&id, cx),

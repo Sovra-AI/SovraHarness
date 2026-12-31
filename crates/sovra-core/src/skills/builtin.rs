@@ -214,7 +214,7 @@ impl Skill {
             "record" => ("Review microphone recording options for this project.".into(), "/record microphone".into()),
             "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
             "projects" => (
-                "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.".to_owned(),
+                "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a task: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
             ),
             "new" => (

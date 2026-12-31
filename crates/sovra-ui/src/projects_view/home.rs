@@ -1,19 +1,18 @@
 //! A project's page: a few of everything in it, always in the same order, each
 //! with what leads to all of it. A part with nothing in it keeps its place as
 //! one quiet line, so that the page does not move when the first thing comes.
-use super::board::Place;
 use super::parts::{self, Line, State, Told};
 use super::*;
-use gpui_kit::component::{button::Button, checkbox::Checkbox};
-use gpui_kit::relative;
-use sovra_core::projects::{BoardCard, BoardColumn, ProjectBoard};
+use gpui_kit::component::button::Button;
 
 /// How many things a part shows of its own.
 const SHOWN: usize = 3;
+/// How many boards it shows before the rest are asked for.
+const BOARDS_SHOWN: usize = 5;
 
 /// Something that was begun and not saved, and the press that goes on with it.
 pub(super) fn draft_line(id: &'static str, name: String, cx: &App) -> Button {
-    parts::line(
+    parts::short(
         id,
         format!("Go on with {name}. It is not saved yet"),
         Line {
@@ -38,7 +37,7 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let chats = Self::chats_part(shown, project, cx);
         let files = self.files_part(shown, project, cx);
-        let tasks = self.tasks_part(project, cx);
+        let boards = self.boards_part(project, cx);
         let meetings = self.meetings_part(project, cx);
         let artifacts = self.artifacts_part(shown, project, cx);
         let code = (!project.code_projects.is_empty()).then(|| Self::linked_code(project, cx));
@@ -62,10 +61,10 @@ impl ProjectsView {
                     .flex_wrap()
                     .items_start()
                     .gap(t.space.large)
-                    .child(side().child(chats).child(files))
+                    .child(side().child(boards).child(chats))
                     .child(
                         side()
-                            .child(tasks)
+                            .child(files)
                             .child(meetings)
                             .child(artifacts)
                             .children(code),
@@ -239,7 +238,7 @@ impl ProjectsView {
             when
         };
         design::in_sight(
-            parts::line(
+            parts::short(
                 ("project-chat", index),
                 format!("Open {} · {detail}", chat.title),
                 Line {
@@ -306,7 +305,7 @@ impl ProjectsView {
             .take(SHOWN)
             .map(|(index, source, state)| {
                 let row = parts::row(cx).child(design::in_sight(Self::source_line(
-                    project, source, index, state, cx,
+                    project, source, index, state, true, cx,
                 )));
                 if state.retry {
                     row.child(design::in_sight(Self::refresh_button(
@@ -337,6 +336,7 @@ impl ProjectsView {
         source: &ProjectSource,
         index: usize,
         state: SourceState,
+        on_the_page: bool,
         cx: &Context<Self>,
     ) -> Button {
         let label = source.label();
@@ -348,7 +348,8 @@ impl ProjectsView {
             format!("{} · {}", source.kind_label(), state.words)
         };
         let (id, path, on) = (project.id.clone(), source.path.clone(), source.on);
-        parts::line(
+        parts::line_for(
+            on_the_page,
             ("project-source-open", index),
             if on {
                 format!("Open {label}")
@@ -374,7 +375,6 @@ impl ProjectsView {
                     words: format!("{label} · {}", state.words).into(),
                 }),
             },
-            false,
             cx,
         )
         .on_click(cx.listener(move |view, _, _, cx| {
@@ -397,168 +397,68 @@ impl ProjectsView {
         }))
     }
 
-    fn tasks_part(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let open = project
-            .all_cards()
-            .filter(|(_, card)| !card.archived && card.column != BoardColumn::Done)
-            .count();
-        let (words, spoken) = if open == 0 {
-            ("Open board".to_owned(), "Open the task board".to_owned())
-        } else {
-            (
-                format!("Open board ({open})"),
-                format!("Open the task board. {open} still to do"),
-            )
-        };
-        let board = design::in_sight(
-            design::text_button("project-board", words, cx)
-                .accessibility_label(spoken)
-                .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Board, cx))),
-        );
-        let mut tasks: Vec<_> = project
-            .all_cards()
-            .filter(|(_, card)| !card.archived)
-            // What was ticked here stays, so that it can be taken back.
-            .filter(|(_, card)| card.column != BoardColumn::Done || self.board.ticked(card.id))
-            .filter(|(_, card)| !self.board.drafting(&project.id, card.id))
-            .collect();
-        // What is due first, then what has no date, in the order it was written.
-        tasks.sort_by_key(|(_, card)| (card.reminder.is_none(), card.reminder, card.id));
+    /// The boards by name, each with what is left on it. A task is only ever
+    /// something on a board, so none is listed here by itself.
+    fn boards_part(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
+        let count = project.board_count();
+        let many = count > BOARDS_SHOWN;
+        let all = !many || self.board.all;
+        let more = many.then(|| {
+            let button = if all {
+                design::text_button("project-all-boards", "Show fewer", cx)
+                    .accessibility_label("Show fewer boards")
+            } else {
+                parts::see_all("project-all-boards", Some(count), "boards", cx)
+            };
+            design::in_sight(button.on_click(cx.listener(|view, _, _, cx| {
+                view.board.all = !view.board.all;
+                cx.notify();
+            })))
+            .into_any_element()
+        });
+        let mut boards: Vec<_> = project.boards().enumerate().collect();
+        if !all {
+            // The ones with something left to do, in the order they were made.
+            boards.sort_by_key(|(_, board)| board.left() == 0);
+            boards.truncate(BOARDS_SHOWN);
+        }
         let draft = self.board.draft_name(&project.id, cx).map(|name| {
             parts::row(cx).child(design::in_sight(
                 draft_line("project-task-draft", name, cx)
                     .on_click(cx.listener(|view, _, _, cx| view.go_on_with_task(cx))),
             ))
         });
-        let none = (tasks.is_empty() && draft.is_none()).then(|| {
-            let add = design::in_sight(
-                design::text_button("project-first-task", "Add a task", cx).on_click(cx.listener(
-                    |view, _, window, cx| {
-                        view.new_task(window, cx);
-                    },
-                )),
-            );
-            parts::quiet(
-                "project-no-tasks",
-                if project.active_card_count() > 0 {
-                    "Everything on the board is done."
-                } else {
-                    "Write down what needs doing, with a reminder if you like."
-                },
-                Some(add.into_any_element()),
-                cx,
-            )
-        });
-        let rows: Vec<_> = tasks
+        let rows: Vec<_> = boards
             .into_iter()
-            .take(SHOWN)
-            .map(|(board, card)| self.task_line(project, board, card, cx))
+            .map(|(index, board)| {
+                let (id, key) = (project.id.clone(), board.id.clone());
+                parts::row(cx).child(design::in_sight(
+                    board::board_line(("project-board", index), board, cx).on_click(cx.listener(
+                        move |view, _, _, cx| {
+                            view.open_board(&id, &key, cx);
+                        },
+                    )),
+                ))
+            })
             .collect();
+        let new = parts::row(cx).child(design::in_sight(
+            board::new_board_line("project-new-board", count, cx).on_click(cx.listener(
+                |view, _, window, cx| {
+                    view.new_board(window, cx);
+                },
+            )),
+        ));
         parts::part(
-            "project-part-tasks",
-            "project-tasks-title",
-            "Tasks",
-            Some(board.into_any_element()),
+            "project-part-boards",
+            "project-boards-title",
+            "Boards",
+            more,
             cx,
         )
-        .children(none)
         .children(draft)
         .children(rows)
+        .child(new)
         .into_any_element()
-    }
-
-    /// One task: a box that ticks it, and its name, which opens it.
-    fn task_line(
-        &self,
-        project: &Project,
-        board: &ProjectBoard,
-        card: &BoardCard,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let id = card.id;
-        let done = card.column == BoardColumn::Done;
-        let when = match card.reminder {
-            Some(at) => Some(at.short_day(self.clock(cx))),
-            None if card.column == BoardColumn::InProgress => Some(card.column.label().to_owned()),
-            None => None,
-        };
-        let on = (project.board_count() > 1).then(|| board.name.clone());
-        let end = [when, on]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let (at, column) = (Place::of(project, board), card.column);
-        let open_project = project.id.clone();
-        parts::row(cx)
-            .id(("project-task-row", id))
-            .test_support()
-            .role(Role::Group)
-            .aria_label(card.title.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    // The box stands under the middle of the icons above it.
-                    .w(t.board.tile)
-                    .ml(t.space.small)
-                    .child(design::group_in_sight(
-                        div().id(("project-task-tick", id)).child(
-                            Checkbox::new(("project-task-done", id))
-                                .cursor_pointer()
-                                .checked(done)
-                                .accessibility_label(format!("{} is done", card.title))
-                                .on_click(cx.listener(move |view, on: &bool, _, cx| {
-                                    view.tick(&at, id, column, *on, cx);
-                                })),
-                        ),
-                    )),
-            )
-            .child(design::in_sight(
-                design::button(("project-task", id), "", cx)
-                    .ghost()
-                    .flex_1()
-                    .min_w_0()
-                    .h_auto()
-                    .justify_start()
-                    .gap(t.space.small)
-                    .px(t.space.small)
-                    .py(t.space.snug)
-                    .accessibility_label(if end.is_empty() {
-                        format!("Open the task {}", card.title)
-                    } else {
-                        format!("Open the task {} · {end}", card.title)
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_left()
-                            .sovra_text(TextRole::Body, cx)
-                            .when(done, |name| {
-                                name.line_through().text_color(t.text_secondary)
-                            })
-                            .child(card.title.clone()),
-                    )
-                    .when(!end.is_empty(), |row| {
-                        row.child(
-                            div()
-                                .max_w(relative(0.5))
-                                .truncate()
-                                .sovra_text(TextRole::Detail, cx)
-                                .text_color(t.text_secondary)
-                                .child(end),
-                        )
-                    })
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.open_card(&open_project, id, window, cx);
-                    })),
-            ))
-            .into_any_element()
     }
 
     fn meetings_part(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
@@ -605,12 +505,12 @@ impl ProjectsView {
             .enumerate()
             .map(|(index, meeting)| {
                 let (id, key) = (project.id.clone(), meeting.id.clone());
+                let day = zone.local(meeting.created_at).short_day(self.clock(cx));
                 parts::row(cx).child(design::in_sight(
-                    Self::meeting_line(("project-meeting", index), meeting, &zone, cx).on_click(
-                        cx.listener(move |view, _, window, cx| {
+                    Self::meeting_line(("project-meeting", index), meeting, Some(day), &zone, cx)
+                        .on_click(cx.listener(move |view, _, window, cx| {
                             view.open_library_meeting(MeetingFrom::Page, &id, &key, window, cx);
-                        }),
-                    ),
+                        })),
                 ))
             })
             .collect();

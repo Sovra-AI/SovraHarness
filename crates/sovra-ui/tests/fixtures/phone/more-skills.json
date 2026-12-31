@@ -4199,7 +4199,7 @@
     },
     {
       "target": "37d974df194e2b8b",
-      "label": "Keep chats, files and tasks for one thing together\nKeep chats, notes and saved work together. Try “Bring up my board”, “Add an agent” or “Add this folder” followed by its full path. Use Add to link a coding project and Share to review a group copy. In regular chat try @project Kitchen refit: What files are in this project?\nAdd your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.",
+      "label": "Keep chats, files and tasks for one thing together\nKeep chats, notes and saved work together. Try “Bring up my board”, “Add an agent” or “Add this folder” followed by its full path. Use Add to link a coding project and Share to review a group copy. In regular chat try @project Kitchen refit: What files are in this project?\nAdd your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a task: Check delivery dates”.",
       "role": "Note",
       "visible": false,
       "bounds": {

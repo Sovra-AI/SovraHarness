@@ -211,17 +211,24 @@ impl Row {
                 })),
             )
         });
-        let main = parts::line(
+        // On the page there is room for what it is, not for where it is from.
+        let detail = if in_list {
+            self.detail
+        } else {
+            let kind = self.detail.split(" · ").next().unwrap_or_default();
+            kind.to_owned()
+        };
+        let main = parts::line_for(
+            !in_list,
             (key, index),
             label.clone(),
             Line {
                 icon: self.icon,
                 state: State::Fine,
                 name: self.title.into(),
-                detail: self.detail.into(),
+                detail: detail.into(),
                 told: None,
             },
-            false,
             cx,
         )
         .tooltip(label)

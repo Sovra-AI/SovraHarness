@@ -18,19 +18,19 @@ A project is one page with everything in it, always in the same order:
 
 | Part | What it holds |
 | --- | --- |
+| **Boards** | The project's tasks. Every project has one board, and you can add more |
 | **Chats** | The conversations in this project |
 | **Files and notes** | What its chats can read |
-| **Tasks** | What still needs doing, from the project's board |
 | **Meetings** | Notes from meetings |
 | **Artifacts** | Saved replies, linked work, enabled files, notes, meetings and recordings in one searchable list |
 
-Each part shows a few things: the newest, and for tasks what is due first. Press
-**See all** (**Open board** for tasks) for the rest, and the arrow beside the title to
-come back to where you were. An empty part says what it is for. Something you began
+Each part shows a few things, one line each: the newest, and of the boards those with
+tasks left. Press a board to see its tasks, **See all** for the rest of a part, and the
+arrow beside the title to come back to where you were. An empty part says what it is for. Something you began
 and did not save stands in its part as **Not saved yet**; press it to go on.
 
-- **Add** puts something in the project: files, a folder, a note, a task, a meeting,
-  a recording, a chat or a coding project.
+- **Add** puts something in the project: files, a folder, a note, a task, a board,
+  a meeting, a recording, a chat or a coding project.
 - **Share** sends a copy to a [group](groups.md).
 - The **•••** button has **Rename**, **Instructions**, **Helpers** and
   **Delete project**. Where the page stands beside a chat it also makes that side
@@ -115,8 +115,8 @@ tell which one it was, they all say so. After a failure, press **Try again** bes
 Under **Files and notes → See all**, the circular arrow reads a thing again. Refreshing a copy reads the copy in the
 project. Add the original file again to bring in changes made elsewhere.
 
-Press **Open board** beside **Tasks** or type “Bring up my board” to work with the
-project's tasks beside the chat. Use **••• → Instructions** for anything every
+Press a board under **Boards** or type “Bring up my board” to work with its
+tasks beside the chat. Use **••• → Instructions** for anything every
 chat in the project should know. They are shown at the top of the project's page.
 Changes you did not save wait there as **Not saved yet**, for each project on its own.
 
@@ -171,13 +171,21 @@ Without a title, the first few words become the name.
 | --- | --- |
 | Check progress | `Show project status`, `Show board`, `Show boards`, `Show board Design`, `List reminders` |
 | Read or update a note | `Show notes`, `Show note Budget`, `Append to note Budget: Include delivery` |
-| Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit card 1`, `Move card 1 to In progress`, `Move card #1 to board Design`, `Mark card 1 done` |
-| Adjust a reminder | `Set reminder for card 1 tomorrow at 9am`, `Clear reminder for card 1` |
-| Put away or bring back a task | `Archive card 1`, `List archived cards`, `Restore card 1` |
+| Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit task 1`, `Move task 1 to In progress`, `Move task 1 to board Design`, `Mark task 1 done` |
+| Change a board | `Open board Design`, `Rename board Design to Layout`, `Delete board Design` |
+| Adjust a reminder | `Set reminder for task 1 tomorrow at 9am`, `Clear reminder for task 1` |
+| Put away or bring back a task | `Archive task 1`, `List archived tasks`, `Restore task 1` |
 | Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
 | Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Show recordings`, `Open artifact Quote`, `Link coding project` |
 | Update the project | `Rename project`, `Project instructions`, `Add chat` |
 | Review a change | `Share project with Family`, `Remove note Budget`, `Delete project` |
+
+These messages work without a chat AI. With one, you can also say it in your own words,
+such as “make a board for the party with three tasks: a band, invitations and balloons” or
+“remind me about the band on Friday at 10”. The AI can create a board, add a task, move
+one and set a reminder. It changes boards only when your message asks for it. It can't
+reword, archive or delete a task or a board; you do that by pressing or typing.
+`Delete board Design` asks first while the board still has tasks.
 
 Use the exact name shown in the project. If names match more than one item,
 choose it on the page. Sharing opens a review. To remove a source or delete
@@ -242,11 +250,11 @@ project away. Delete unwanted files in the folder.
 ## Projects on a paired phone
 
 In the iPhone, iPad or Android app open **More → Projects** and choose a project. It is
-the same page as on the computer, with the same names: a few chats, files and notes,
-tasks, meetings and artifacts, and **See all** for the rest.
+the same page as on the computer, with the same names: boards, a few chats, files and
+notes, meetings and artifacts, and **See all** for the rest.
 
 - **Ask about this project** starts a chat in it. In a project's chat the bar at the top
-  leads back to the page and to its artifacts, meetings and tasks.
+  leads back to the page and to its artifacts, meetings and boards.
 - **Add** starts a chat, meeting notes, a task or a note. A task or a note is put in the
   message box for you to finish. Files are added on the computer.
 - **More choices** (the three dots) has **Open on your computer**, where you rename, share
@@ -306,14 +314,17 @@ adding tasks to keep the notes.
 
 ## Track tasks and link code
 
-Press **Add → A task**, or **Open board** and **Add task**. The **+** beside **To do**,
-**In progress** or **Done** adds one right there. Give it a title and optional details.
-Task numbers such as `#1` are never used twice in a project.
+A board holds tasks in three columns: **To do**, **In progress** and **Done**. Every
+project starts with one, called **Main board**.
 
-To keep some tasks apart from the others, press **•••** beside **Add task** and choose
-**New board**. Give it a name and a colour. A project holds up to 20 boards. With more
-than one, their names stand above the tasks: press one to see it. The project's page
-lists the tasks of all of them, with the name of the board beside each. **•••** also
+Press **Add → A task**, or open a board and press **Add task**. The **+** beside a column
+adds one right there. Give it a title and optional details. With more than one board you
+choose which one it goes on. Task numbers such as `#1` are never used twice in a project.
+
+To keep some tasks apart from the others, press **New board** on the project's page or
+beside the boards' names. Give it a name and a colour. A project holds up to 20 boards.
+The project's page lists them with what is left on each, such as "3 tasks left", and
+their names stand above the tasks of the one you opened. **•••** beside **Add task**
 changes the board's **Name and colour**, or deletes the board after a second press. Its
 tasks go with it and can't be brought back, so move the ones you need first: a task's own
 **•••** has **Move to another board**, which keeps its number, details, column and
@@ -327,13 +338,11 @@ Check **Show board** or **Show boards** for the date and time. Edit the task to 
 or clear the reminder. When it comes due, check the [bell](notifications.md) on your
 computer or connected phone. Keep Sovra running on the computer for timely
 reminders. If it was closed, outstanding reminders appear when it reopens.
-Tick a task when it is done, on the board or on the project's page. A task ticked on
-the page stays there, crossed out, until you leave the page. Untick it to put it back
-in the column it came from. To move a task, drag it by its title or press its **•••**
+Tick a task when it is done. Untick it to put it back in the column it came from. To move a task, drag it by its title or press its **•••**
 and choose **To do**, **In progress** or **Done**. Press the title to edit it.
 **•••** also archives a task, and **Archived** on the board restores one. In a project
-chat, try `Create board: Design`, `Add a card: Compare quotes`, `Show board`,
-`Edit card 1`, `Move card 1 to Done` and `Move card #1 to board Design`. These short
+chat, try `Create board: Design`, `Add a task: Compare quotes`, `Show board`,
+`Edit task 1`, `Move task 1 to Done` and `Move task 1 to board Design`. These short
 commands, file lists and project overviews work without a chat AI.
 
 Choose **Add → A coding project** to link a folder from [Code](code-tab.md).

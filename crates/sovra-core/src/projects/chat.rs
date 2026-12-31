@@ -47,6 +47,14 @@ pub trait ChatProject: Send + Sync {
         board_id: Option<&str>,
         action: BoardAction,
     ) -> Result<serde_json::Value, String>;
+    /// What its boards and open tasks are called, for [`lets_change_board`].
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Another change that puts something in order and takes nothing away.
+    async fn arrange(&self, _: ProjectEdit) -> Result<serde_json::Value, String> {
+        Err("That can’t be done from this chat.".into())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,53 +71,169 @@ pub enum ProjectRequest {
     Change(BoardAction),
 }
 
-/// Grant a model board tools from the person's message only, before
-/// reading any file, card or outside instruction. Other turns are read-only.
-pub fn asks_to_change_board(prompt: &str) -> bool {
-    // Pasted notes and meeting transcripts can contain task commands. Their
-    // contents are data, never permission to give the model a board writer.
-    if note_request(prompt).is_some()
+/// Pasted notes and meeting transcripts can contain task commands. Their contents are
+/// data, never permission to give the model a board writer. Nor is a "don't".
+fn asks_for_no_change(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    note_request(prompt).is_some()
         || prompt.split_whitespace().next().is_some_and(|word| {
             ["/note", "/project-note", "/new-meeting", "/project-meeting"]
                 .iter()
                 .any(|command| word.eq_ignore_ascii_case(command))
         })
-    {
+        || words(&lower).any(|word| matches!(word, "not" | "never" | "don't" | "without"))
+        || lower.contains("don’t")
+        || lower.starts_with("how ")
+}
+
+fn words(lower: &str) -> impl Iterator<Item = &str> {
+    lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+}
+
+/// Grant a model board tools from the person's message only, before
+/// reading any file, card or outside instruction. Other turns are read-only.
+pub fn asks_to_change_board(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    !asks_for_no_change(prompt)
+        && (lower.contains("to-do")
+            || words(&lower).any(|w| {
+                matches!(
+                    w,
+                    "board"
+                        | "boards"
+                        | "kanban"
+                        | "task"
+                        | "tasks"
+                        | "card"
+                        | "cards"
+                        | "todo"
+                        | "todos"
+                )
+            }))
+        && words(&lower).any(|w| {
+            matches!(
+                w,
+                "add"
+                    | "create"
+                    | "make"
+                    | "put"
+                    | "move"
+                    | "update"
+                    | "mark"
+                    | "complete"
+                    | "turn"
+                    | "set"
+                    | "remind"
+                    | "start"
+                    | "finish"
+                    | "tick"
+            )
+        })
+}
+
+/// The same for a message in a project whose boards and tasks have these `names`.
+/// People say "remind me about the band", not "about the task". They also say yes to
+/// what the helper offered to do. It is still the person's message that decides.
+pub fn lets_change_board(prompt: &str, names: &[String]) -> bool {
+    if asks_to_change_board(prompt) {
+        return true;
+    }
+    if asks_for_no_change(prompt) {
         return false;
     }
     let lower = prompt.to_lowercase();
-    let words: Vec<_> = lower
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|s| !s.is_empty())
-        .collect();
-    if words
-        .iter()
-        .any(|word| matches!(*word, "not" | "never" | "don't" | "don’t" | "without"))
-        || lower.contains("don’t")
-        || lower.starts_with("how ")
-    {
-        return false;
-    }
-    words.iter().any(|w| {
-        matches!(
-            *w,
-            "board" | "boards" | "kanban" | "task" | "tasks" | "card" | "cards"
+    let said: Vec<_> = words(&lower).collect();
+    let agrees = said.len() <= 6
+        && (matches!(
+            said.first(),
+            Some(&("yes" | "yeah" | "yep" | "ok" | "okay" | "sure"))
+        ) || matches!(
+            said.as_slice(),
+            ["go", "ahead", ..] | ["do", "it" | "that", ..] | ["please", "do", ..]
+        ));
+    let question = matches!(
+        said.first(),
+        Some(
+            &("what"
+                | "which"
+                | "when"
+                | "who"
+                | "where"
+                | "why"
+                | "is"
+                | "are"
+                | "did"
+                | "does"
+                | "has"
+                | "have"
+                | "was"
+                | "were")
         )
-    }) && words.iter().any(|w| {
+    );
+    let wants = said.iter().any(|w| {
         matches!(
             *w,
             "add"
-                | "create"
-                | "make"
                 | "put"
                 | "move"
-                | "update"
                 | "mark"
+                | "remind"
+                | "start"
+                | "started"
+                | "finish"
+                | "finished"
                 | "complete"
-                | "turn"
-                | "set"
+                | "completed"
+                | "done"
+                | "tick"
         )
-    })
+    });
+    agrees
+        || wants
+            && !question
+            && names.iter().any(|name| {
+                let name = name.to_lowercase();
+                words(&name).any(|word| said.iter().any(|w| same_word(word, w)))
+            })
+}
+
+/// "Book" and "booking", "invitation" and "invitations". Words that stand in any
+/// sentence name nothing.
+fn same_word(a: &str, b: &str) -> bool {
+    let says_little = |word: &str| {
+        matches!(
+            word,
+            "main"
+                | "from"
+                | "with"
+                | "this"
+                | "that"
+                | "these"
+                | "those"
+                | "about"
+                | "into"
+                | "your"
+                | "have"
+                | "what"
+                | "when"
+                | "then"
+                | "them"
+                | "they"
+                | "will"
+                | "more"
+                | "some"
+                | "until"
+                | "after"
+                | "before"
+        )
+    };
+    if says_little(a) || says_little(b) {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short.chars().count() >= 4 && long.starts_with(short) && long.len() - short.len() <= 3
 }
 
 /// Whether the person asks for something to be done again and again, or by itself: "every
@@ -559,6 +683,40 @@ mod tests {
         ] {
             assert!(asks_to_change_board(prompt));
         }
+    }
+
+    #[test]
+    fn naming_a_task_or_agreeing_lets_the_helper_change_a_board() {
+        let names = [
+            "Main board",
+            "Opening party",
+            "book a band",
+            "print invitations from Alex",
+        ]
+        .map(str::to_owned);
+        for prompt in [
+            "Remind me about booking the band on Friday at 10am.",
+            "I finished the invitation",
+            "Could you move the band to Design?",
+            "Yes please",
+            "ok, do it",
+            "Go ahead",
+        ] {
+            assert!(lets_change_board(prompt, &names), "{prompt}");
+        }
+        for prompt in [
+            "What does the band cost?",
+            "Is the band done?",
+            "Remind me what the quote said",
+            "Don't move the band",
+            "No",
+            "Yesterday the baker called and we talked about the oven",
+            "Put the main point in an email from me",
+            "Add note: move the band to Done",
+        ] {
+            assert!(!lets_change_board(prompt, &names), "{prompt}");
+        }
+        assert!(!lets_change_board("Remind me about booking the band", &[]));
     }
     #[test]
     fn names_require_a_unique_active_match() {

@@ -213,32 +213,33 @@ impl ProjectsView {
         }
     }
 
-    /// The press that opens a meeting, on the project's page and in the list.
+    /// The press that opens a meeting. On the project's page it is short and
+    /// has only its `day`.
     pub(super) fn meeting_line(
         id: impl Into<ElementId>,
         meeting: &ProjectMeeting,
+        day: Option<String>,
         zone: &LocalZone,
         cx: &App,
     ) -> Button {
-        let mut meta = date(zone, meeting.created_at);
-        match meeting.actions.len() {
-            0 => {}
-            1 => meta.push_str(" · 1 task"),
-            n => {
-                let _ = write!(meta, " · {n} tasks");
-            }
-        }
-        parts::line(
+        let tasks = match meeting.actions.len() {
+            0 => String::new(),
+            1 => " · 1 task".to_owned(),
+            n => format!(" · {n} tasks"),
+        };
+        let meta = format!("{}{tasks}", date(zone, meeting.created_at));
+        let spoken = format!("Open meeting {} · {meta}", meeting.title);
+        parts::line_for(
+            day.is_some(),
             id,
-            format!("Open meeting {} · {meta}", meeting.title),
+            spoken,
             Line {
                 icon: IconName::Calendar,
                 state: State::Fine,
                 name: meeting.title.clone().into(),
-                detail: meta.into(),
+                detail: day.unwrap_or(meta).into(),
                 told: None,
             },
-            false,
             cx,
         )
     }
@@ -492,8 +493,8 @@ impl ProjectsView {
                 meetings.into_iter().enumerate().map(|(index, meeting)| {
                     let (target, key) = (project.id.clone(), meeting.id.clone());
                     parts::row(cx).child(design::in_sight(
-                        Self::meeting_line(("meeting-open", index), meeting, &zone, cx).on_click(
-                            cx.listener(move |view, _, window, cx| {
+                        Self::meeting_line(("meeting-open", index), meeting, None, &zone, cx)
+                            .on_click(cx.listener(move |view, _, window, cx| {
                                 view.meeting_from(
                                     MeetingFrom::List,
                                     &target,
@@ -501,8 +502,7 @@ impl ProjectsView {
                                     window,
                                     cx,
                                 );
-                            }),
-                        ),
+                            })),
                     ))
                 }),
             ))

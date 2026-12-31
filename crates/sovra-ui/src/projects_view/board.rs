@@ -1,11 +1,11 @@
-//! The tasks of a project, on one board or several. Every change names the board
-//! and the revision the person saw, including a drag that outlives a chat update.
-//! Boards show only once there are two: until then there are just tasks.
+//! The boards of a project and the tasks on them. A project always has a board,
+//! and it looks the same with one as with twenty. Every change names the board and
+//! the revision the person saw, including a drag that outlives a chat update.
 use std::collections::BTreeMap;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -66,9 +66,11 @@ pub(super) struct BoardState {
     form: Option<BoardForm>,
     /// Whether the menu of the board itself is open.
     choices: bool,
+    /// Whether the project's page lists every board it has.
+    pub(super) all: bool,
     pub(super) archived: bool,
-    /// Cards ticked on the project's page, with the column each came from. They
-    /// stay on the page until it is left, so that a slip can be taken back.
+    /// Tasks that were ticked, with the column each came from: a slip that is
+    /// taken back puts them there again.
     ticked: BTreeMap<u64, BoardColumn>,
     /// The card whose menu is open.
     menu: Option<u64>,
@@ -84,6 +86,8 @@ struct BoardForm {
     project: String,
     /// The board it changes. A new one has none.
     board: Option<String>,
+    /// It was opened from the project's page, and leads back to it.
+    from_page: bool,
     /// The name and the colour as they were when it was opened.
     was: (String, u8),
     name: Entity<InputState>,
@@ -187,12 +191,11 @@ impl BoardState {
     }
 
     /// Puts the board's name and colour away, if they were open in `project`.
-    pub(super) fn close_form(&mut self, project: Option<&str>) -> bool {
-        let open = (self.form.as_ref()).is_some_and(|form| Some(form.project.as_str()) == project);
-        if open {
-            self.form = None;
-        }
-        open
+    /// Says then whether they were opened from the project's page.
+    pub(super) fn close_form(&mut self, project: Option<&str>) -> Option<bool> {
+        self.form
+            .take_if(|form| Some(form.project.as_str()) == project)
+            .map(|form| form.from_page)
     }
 
     /// What the card being written is called, for the way back to it.
@@ -205,18 +208,6 @@ impl BoardState {
         } else {
             title.to_owned()
         })
-    }
-
-    /// Whether this card is the one being written: it already has its line.
-    pub(super) fn drafting(&self, project: &str, card: u64) -> bool {
-        self.drafts
-            .get(project)
-            .and_then(|draft| draft.original.as_ref())
-            .is_some_and(|original| original.id == card)
-    }
-
-    pub(super) fn ticked(&self, card: u64) -> bool {
-        self.ticked.contains_key(&card)
     }
 
     pub(super) fn forget_ticks(&mut self) {
@@ -297,6 +288,52 @@ fn dot(colour: u8, cx: &App) -> impl IntoElement + use<> {
         .bg(tones[usize::from(colour) % tones.len()].foreground)
 }
 
+/// One board on the project's page: its name, and what is left on it.
+pub(super) fn board_line(
+    id: impl Into<gpui_kit::ElementId>,
+    board: &ProjectBoard,
+    cx: &App,
+) -> Button {
+    let left = board.left_in_words();
+    parts::in_one_line(
+        id,
+        format!("Open the board {} · {left}", board.name),
+        dot(board.color_index, cx),
+        board.name.clone().into(),
+        Some(div().child(left).into_any_element()),
+        false,
+        cx,
+    )
+}
+
+/// The press that makes another board, where the boards end. It rests, and says
+/// why, in a project that has as many as it may.
+pub(super) fn new_board_line(id: impl Into<gpui_kit::ElementId>, count: usize, cx: &App) -> Button {
+    let t = design::tokens(cx);
+    let full = count >= MAX_BOARDS;
+    let line = parts::in_one_line(
+        id,
+        if full {
+            format!("New board. A project can have up to {MAX_BOARDS}")
+        } else {
+            "New board".to_owned()
+        },
+        Icon::new(IconName::Plus)
+            .size(t.board.icon)
+            .text_color(t.text_secondary),
+        "New board".into(),
+        full.then(|| {
+            div()
+                .child(format!("Up to {MAX_BOARDS}"))
+                .into_any_element()
+        }),
+        false,
+        cx,
+    )
+    .text_color(t.text_secondary);
+    design::resting(line, full, cx)
+}
+
 /// A board to choose, by its name.
 pub(super) fn board_choice(
     id: impl Into<gpui_kit::ElementId>,
@@ -315,6 +352,23 @@ pub(super) fn board_choice(
 }
 
 impl ProjectsView {
+    pub(super) fn open_board(&mut self, id: &str, board: &str, cx: &mut Context<Self>) {
+        self.board_now(id, cx);
+        self.board.form = None;
+        self.board.select(id, board);
+    }
+
+    /// Asks for the name of another board. Without one it leads back to the page.
+    pub(super) fn new_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open_id(cx) else { return };
+        let from_page = self.panel != Panel::Board;
+        self.board_now(&id, cx);
+        self.name_board(true, window, cx);
+        if let Some(form) = self.board.form.as_mut() {
+            form.from_page = from_page;
+        }
+    }
+
     /// Opens the board with an empty card to write, or with the new one that
     /// was being written.
     pub(super) fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -675,7 +729,9 @@ impl ProjectsView {
         } else {
             "New task"
         }];
-        if project.board_count() > 1 {
+        // A new task has the boards to choose from under this.
+        let choose = draft.original.is_none() && project.board_count() > 1;
+        if !choose {
             place.push(&draft.board(project).name);
         }
         place.push(draft.column.label());
@@ -689,6 +745,13 @@ impl ProjectsView {
             .child(caption("board-editor-place", place.join(" · "), cx))
             .when(stale, |form| {
                 form.child(parts::problem("board-conflict", conflict, None, cx))
+            })
+            .when(choose, |form| {
+                form.child(parts::field(
+                    "Board",
+                    Self::boards_for_a_task(project, &draft.board(project).id, saving, cx),
+                    cx,
+                ))
             })
             .child(parts::field(
                 "Title",
@@ -773,6 +836,41 @@ impl ProjectsView {
             .into_any_element()
     }
 
+    /// The boards a new task can go on. The one that is chosen is looked at, too.
+    fn boards_for_a_task(
+        project: &Project,
+        chosen: &str,
+        saving: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let boards = project.boards().enumerate().map(|(index, board)| {
+            let (id, key) = (project.id.clone(), board.id.clone());
+            design::in_sight(
+                board_choice(("board-editor-board", index), board, board.id == chosen, cx)
+                    .disabled(saving)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if let Some(draft) = view.board.drafts.get_mut(&id) {
+                            draft.board.clone_from(&key);
+                            view.board.select(&id, &key);
+                            cx.notify();
+                        }
+                    })),
+            )
+        });
+        h_flex()
+            .id("board-editor-boards")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Board for this task")
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.hair)
+            .children(boards)
+            .into_any_element()
+    }
+
     /// Opens the name and the colour of the board that is looked at, or of a new one.
     fn name_board(&mut self, new: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self
@@ -782,6 +880,10 @@ impl ProjectsView {
         else {
             return;
         };
+        if new && project.board_count() >= MAX_BOARDS {
+            self.say(format!("A project can have up to {MAX_BOARDS} boards."), cx);
+            return;
+        }
         let board = (!new).then(|| self.board.active(&project));
         let was = board.map_or_else(
             || {
@@ -807,6 +909,7 @@ impl ProjectsView {
         self.board.choices = false;
         self.board.form = Some(BoardForm {
             board: board.map(|board| board.id.clone()),
+            from_page: false,
             project: project.id,
             colour: was.1,
             was,
@@ -892,13 +995,8 @@ impl ProjectsView {
         } else {
             ("New board", "Create board")
         };
-        let back = design::quiet_icon_button(
-            "board-form-back",
-            IconName::ChevronLeft,
-            "Back to the tasks",
-            cx,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.step_back(cx)));
+        let back = design::quiet_icon_button("board-form-back", IconName::ChevronLeft, "Back", cx)
+            .on_click(cx.listener(|view, _, _, cx| view.step_back(cx)));
         let colours = COLOURS.into_iter().zip(0u8..).map(|(name, colour)| {
             let chosen = form.colour == colour;
             design::in_sight(
@@ -982,21 +1080,16 @@ impl ProjectsView {
             .into_any_element()
     }
 
-    /// The boards by name, once there are two.
+    /// The boards by name, with the way to another one where they end.
     fn board_switcher(project: &Project, active: &ProjectBoard, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let full = project.board_count() >= MAX_BOARDS;
         let tabs = project.boards().enumerate().map(|(index, board)| {
-            let count = (board.cards.iter())
-                .filter(|card| !card.archived && card.column != BoardColumn::Done)
-                .count();
+            let count = board.left();
             let (id, key) = (project.id.clone(), board.id.clone());
             design::in_sight(
                 board_choice(("board-tab", index), board, board.id == active.id, cx)
-                    .accessibility_label(format!(
-                        "{}, {count} {}",
-                        board.name,
-                        if count == 1 { "task" } else { "tasks" }
-                    ))
+                    .accessibility_label(format!("{}, {}", board.name, board.left_in_words()))
                     .when(count > 0, |tab| {
                         tab.child(
                             div()
@@ -1023,11 +1116,32 @@ impl ProjectsView {
             .items_center()
             .gap(t.space.hair)
             .children(tabs)
+            .child(design::in_sight(design::resting(
+                design::button("board-new", "New board", cx)
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .text_color(t.text_secondary)
+                    .when(full, |button| {
+                        button.accessibility_label(format!(
+                            "New board. A project can have up to {MAX_BOARDS}"
+                        ))
+                    })
+                    .tooltip(if full {
+                        format!("A project can have up to {MAX_BOARDS} boards")
+                    } else {
+                        "Keep some tasks apart from the others".to_owned()
+                    })
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.new_board(window, cx);
+                    })),
+                full,
+                cx,
+            )))
             .into_any_element()
     }
 
     /// **•••** beside **Add task**: what is done to a board once in a while.
-    fn board_choices(&self, cx: &Context<Self>) -> AnyElement {
+    fn board_choices(&self, board: &ProjectBoard, cx: &Context<Self>) -> AnyElement {
         let view = cx.entity().downgrade();
         Popover::new("board-choices-menu")
             .anchor(gpui_kit::Anchor::TopRight)
@@ -1045,12 +1159,12 @@ impl ProjectsView {
                 design::quiet_icon_button(
                     "board-choices",
                     IconName::Ellipsis,
-                    "More for these tasks",
+                    format!("More for the board {}", board.name),
                     cx,
                 )
                 .toggled(self.board.choices)
                 .track_focus(&self.board_focus)
-                .tooltip("Make another board, or change this one"),
+                .tooltip("Name, colour, or delete this board"),
             )
             .content(move |_, _, cx| {
                 let items = view
@@ -1072,7 +1186,6 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let board = self.board.active(&project);
         let several = project.board_count() > 1;
-        let full = project.board_count() >= MAX_BOARDS;
         let (id, key) = (project.id.clone(), board.id.clone());
         let pending = format!("project-board:{id}:{key}");
         let armed = PendingDelete::is(cx, &pending);
@@ -1082,62 +1195,43 @@ impl ProjectsView {
             (true, 1) => "Delete it and its task?".to_owned(),
             (true, count) => format!("Delete it and its {count} tasks?"),
         };
-        self.sheet("board-choices-sheet", "More for these tasks".into(), cx)
-            .child(design::in_sight(design::resting(
-                menus::item(
-                    "board-new",
-                    IconName::Plus,
-                    if full {
-                        format!("New board (up to {MAX_BOARDS})")
-                    } else {
-                        "New board".to_owned()
-                    },
-                    cx,
-                )
-                .tooltip(if full {
-                    format!("A project can have up to {MAX_BOARDS} boards")
-                } else {
-                    "Keep some tasks apart from the others".to_owned()
-                })
-                .on_click(cx.listener(|view, _, window, cx| {
-                    view.name_board(true, window, cx);
-                })),
-                full,
-                cx,
-            )))
-            .child(design::in_sight(
-                menus::item("board-rename", IconName::Pencil, "Name and colour", cx).on_click(
-                    cx.listener(|view, _, window, cx| view.name_board(false, window, cx)),
-                ),
+        self.sheet(
+            "board-choices-sheet",
+            format!("More for {}", board.name).into(),
+            cx,
+        )
+        .child(design::in_sight(
+            menus::item("board-rename", IconName::Pencil, "Name and colour", cx)
+                .on_click(cx.listener(|view, _, window, cx| view.name_board(false, window, cx))),
+        ))
+        .when(several, |menu| {
+            menu.child(design::in_sight(
+                menus::item("board-delete", IconName::Trash, delete, cx)
+                    .tooltip("Its tasks go with it. This can’t be undone.")
+                    .when(armed, |button| {
+                        button
+                            .text_color(t.board.failed)
+                            .bg(t.board.failed_soft)
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let sure = view
+                            .shell
+                            .update(cx, |shell, cx| shell.confirm_delete(pending.clone(), cx));
+                        if sure.unwrap_or_default() {
+                            view.board.choices = false;
+                            let command = ProjectCommand::DeleteBoard {
+                                id: id.clone(),
+                                board_id: key.clone(),
+                            };
+                            view.ask(&id, command, cx);
+                        }
+                        cx.notify();
+                    })),
             ))
-            .when(several, |menu| {
-                menu.child(design::in_sight(
-                    menus::item("board-delete", IconName::Trash, delete, cx)
-                        .tooltip("Its tasks go with it. This can’t be undone.")
-                        .when(armed, |button| {
-                            button
-                                .text_color(t.board.failed)
-                                .bg(t.board.failed_soft)
-                                .font_weight(FontWeight::MEDIUM)
-                        })
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            let sure = view
-                                .shell
-                                .update(cx, |shell, cx| shell.confirm_delete(pending.clone(), cx));
-                            if sure.unwrap_or_default() {
-                                view.board.choices = false;
-                                let command = ProjectCommand::DeleteBoard {
-                                    id: id.clone(),
-                                    board_id: key.clone(),
-                                };
-                                view.ask(&id, command, cx);
-                            }
-                            cx.notify();
-                        })),
-                ))
-            })
-            .map(|menu| design::follows_keyboard(&self.menu_scroll, menu))
-            .into_any_element()
+        })
+        .map(|menu| design::follows_keyboard(&self.menu_scroll, menu))
+        .into_any_element()
     }
 
     pub(super) fn board_panel(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
@@ -1183,26 +1277,24 @@ impl ProjectsView {
                 )
                 .into_any_element(),
             );
-            actions.push(self.board_choices(cx));
+            actions.push(self.board_choices(active, cx));
         }
         let mut board = v_flex()
             .id("project-board-panel")
             .test_support()
             .role(Role::Group)
-            .aria_label(format!("Tasks of {}", project.name))
+            .aria_label(format!("Boards of {}", project.name))
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
             .child(parts::panel_head(
                 Self::back(cx),
                 "board-heading",
-                "Tasks",
+                "Boards",
                 actions,
                 cx,
             ))
-            .when(project.board_count() > 1, |board| {
-                board.child(Self::board_switcher(project, active, cx))
-            })
+            .child(Self::board_switcher(project, active, cx))
             .children(elsewhere.map(|name| {
                 parts::row(cx).child(design::in_sight(
                     draft_line("board-draft", name, cx)
@@ -1361,7 +1453,8 @@ impl ProjectsView {
                 .whitespace_normal()
                 .sovra_text(TextRole::Detail, cx)
                 .text_color(t.text_secondary)
-                .child(design::paragraph(words))
+                .line_clamp(3)
+                .child(words)
         };
         let name = div()
             .id(("board-card-title", id))
@@ -1406,13 +1499,12 @@ impl ProjectsView {
             .min_w_0()
             .gap(t.space.hair)
             .child(name)
-            .child(match card.reminder {
-                Some(at) => quiet(
+            .children(card.reminder.map(|at| {
+                quiet(
                     "board-reminder-at",
-                    format!("#{id} · Reminder {}", reminder_text(at)),
-                ),
-                None => quiet("board-card-number", format!("#{id}")),
-            })
+                    format!("Reminder {}", reminder_text(at)),
+                )
+            }))
             .when(!card.details.is_empty(), |words| {
                 words.child(quiet("board-card-details", card.details.clone()))
             });
@@ -1444,7 +1536,15 @@ impl ProjectsView {
                     ),
             ));
         }
-        item = item.child(words);
+        // What a chat calls it: "Move task #3 to Done".
+        item = item.child(words).child(
+            div()
+                .flex_shrink_0()
+                .pt(t.space.hair)
+                .sovra_text(TextRole::Detail, cx)
+                .text_color(t.text_secondary)
+                .child(format!("#{id}")),
+        );
         if !editing {
             item = item.child(if card.archived {
                 Self::card_action(at, "board-restore", "Restore", card, cx)
@@ -1628,12 +1728,14 @@ impl ProjectsView {
     }
 }
 
-/// How far the board is, and what a person can do on it.
+/// How far the board is, and what a person can say about it in the chat.
 fn help(board: &ProjectBoard) -> String {
     let cards = || board.cards.iter().filter(|card| !card.archived);
     let Some(first) = cards().next() else {
-        return "Press Add task, or type “Add todo to pick tiles tomorrow at 9am” in chat."
-            .to_owned();
+        return format!(
+            "No tasks yet. Press Add task, or type “Add task to {}: Pick tiles” in the chat.",
+            board.name
+        );
     };
     let done = cards()
         .filter(|card| card.column == BoardColumn::Done)
@@ -1644,7 +1746,7 @@ fn help(board: &ProjectBoard) -> String {
         "Done"
     };
     format!(
-        "{done} of {} done. Tick a task when it is done, or drag it by its name. In chat, try “Move card #{} to {target}”.",
+        "{done} of {} done. In the chat, try “Move task #{} to {target}”.",
         cards().count(),
         first.id
     )

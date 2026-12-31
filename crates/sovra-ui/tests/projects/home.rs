@@ -43,9 +43,9 @@ fn busy() -> Project {
 }
 
 const PARTS: [&str; 5] = [
+    "project-part-boards",
     "project-part-chats",
     "project-part-files",
-    "project-part-tasks",
     "project-part-meetings",
     "project-part-artifacts",
 ];
@@ -97,13 +97,10 @@ fn the_parts_of_a_project_keep_their_order_and_fit_every_window(cx: &mut TestApp
                                 "{width}x{height}@{scale}: {id:?} {place:?} in {area:?}"
                             );
                         };
-                        for id in ["project-context", "project-board", "project-meetings"] {
+                        for id in ["project-context", "project-new-board", "project-meetings"] {
                             inside(window, id.into());
                         }
-                        for id in 1..=3u64 {
-                            inside(window, ("project-task", id).into());
-                            inside(window, ("project-task-done", id).into());
-                        }
+                        inside(window, ("project-board", 0usize).into());
                         inside(window, ("project-meeting", 0usize).into());
                     }
                     for two in places.windows(2) {
@@ -126,8 +123,6 @@ fn a_part_shows_a_few_and_leads_to_all_of_them(cx: &mut TestAppContext) {
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
     page.asked();
-    assert!(page.shows(cx, ("project-task-done", 3u64)));
-    assert!(!page.shows(cx, ("project-task-done", 4u64)), "a few only");
     assert!(page.shows(cx, ("project-meeting", 2usize)));
     assert!(!page.shows(cx, ("project-meeting", 3usize)), "a few only");
     cx.update_window(page.window.into(), |_, window, _| {
@@ -136,12 +131,12 @@ fn a_part_shows_a_few_and_leads_to_all_of_them(cx: &mut TestAppContext) {
             Some("See all 4 meetings")
         );
         assert_eq!(
-            window.find("project-board").label(),
-            Some("Open the task board. 4 still to do")
+            window.find(("project-board", 0usize)).label(),
+            Some("Open the board Main board · 4 tasks left")
         );
     })
     .unwrap();
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     for id in 1..=4u64 {
         assert!(page.shows(cx, ("board-card", id)), "card {id}");
     }
@@ -151,6 +146,72 @@ fn a_part_shows_a_few_and_leads_to_all_of_them(cx: &mut TestAppContext) {
     }
     page.click(cx, "project-overview");
     assert!(page.shows(cx, "project-part-meetings"));
+    assert_eq!(page.asked(), [], "looking around changes nothing");
+}
+
+/// A chat, a file, a meeting and a board take one line each, and the same one.
+#[gpui_kit::test]
+fn everything_on_the_page_takes_one_line(cx: &mut TestAppContext) {
+    let mut project = busy();
+    project.chats = vec!["tiles".into()];
+    let page = open(cx, 1440., 1400., vec![project]);
+    with_a_chat(&page, cx);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    cx.update_window(page.window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let high = |id: gpui_kit::ElementId| window.find(id).bounds().size.height;
+        let board = high(("project-board", 0usize).into());
+        assert!(board <= px(40.), "{board:?}");
+        for id in ["project-chat", "project-meeting"] {
+            assert_eq!(high((id, 0usize).into()), board, "{id}");
+        }
+        assert_eq!(high("project-new-board".into()), board);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_project_with_many_boards_shows_the_busy_ones_first(cx: &mut TestAppContext) {
+    let mut book = ProjectBook::new(vec![kitchen()]);
+    for number in 1..sovra_core::projects::MAX_BOARDS {
+        book.create_board(
+            "kitchen",
+            &format!("b{number}"),
+            &format!("Board {number}"),
+            0,
+            Timestamp(20),
+        )
+        .expect("the name is free");
+    }
+    let add = BoardAction::Add {
+        title: "Hang the lamps".into(),
+        details: String::new(),
+        column: BoardColumn::InProgress,
+    };
+    let project = book
+        .change_board_in("kitchen", Some("b19"), 0, add, Timestamp(21))
+        .expect("the task is added");
+    let page = open(cx, 1440., 1400., vec![project]);
+    page.go(cx);
+    page.click(cx, ("project-card", 0usize));
+    page.asked();
+    assert!(
+        page.shows(cx, ("project-board", 19usize)),
+        "it has a task left"
+    );
+    assert!(!page.shows(cx, ("project-board", 10usize)));
+    page.click(cx, "project-all-boards");
+    for index in 0..20usize {
+        assert!(page.shows(cx, ("project-board", index)), "board {index}");
+    }
+    page.click(cx, "project-all-boards");
+    assert!(!page.shows(cx, ("project-board", 10usize)));
+    // There can be no more, and it says so.
+    page.click(cx, "project-new-board");
+    assert!(!page.shows(cx, "board-form"));
+    page.click(cx, ("project-board", 19usize));
+    assert!(page.shows(cx, ("board-card", 1u64)));
     assert_eq!(page.asked(), [], "looking around changes nothing");
 }
 
@@ -307,7 +368,7 @@ fn a_menu_says_that_it_paints_outside_the_page(cx: &mut TestAppContext) {
         open_popup(cx, "project-menu-popup");
         press(&page, cx, "escape");
     }
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     page.click(cx, ("board-more", 1u64));
     open_popup(cx, "board-menu-popup");
     press(&page, cx, "escape");
@@ -477,7 +538,7 @@ fn a_chat_keeps_its_name_when_the_new_one_is_empty(cx: &mut TestAppContext) {
     assert_eq!(title(cx).as_deref(), Some("Wall tiles"));
 }
 
-/// The chat page's own list of one ordinary chat, which is not in a project.
+/// One chat with a question in it. It is in a project only if the project lists it.
 fn with_a_chat(page: &Page, cx: &mut TestAppContext) {
     let mut thread = sovra_core::chat_history::ChatThread::new("tiles", Timestamp(1));
     thread.title = "Tiles".into();

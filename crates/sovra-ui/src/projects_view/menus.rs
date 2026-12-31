@@ -209,6 +209,14 @@ impl ProjectsView {
                 )),
             ))
             .child(design::in_sight(
+                item("project-add-board", IconName::SquareKanban, "A board", cx).on_click(
+                    cx.listener(|view, _, window, cx| {
+                        view.picked(cx);
+                        view.new_board(window, cx);
+                    }),
+                ),
+            ))
+            .child(design::in_sight(
                 item("project-add-meeting", IconName::Calendar, "A meeting", cx).on_click(
                     cx.listener(|view, _, window, cx| {
                         view.picked(cx);

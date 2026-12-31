@@ -297,7 +297,7 @@ mod tests {
             column: BoardColumn::ToDo,
         };
         let project = book.change_board("kitchen", 0, other, NOW).unwrap();
-        assert_eq!(project.board.cards[0].id, 1);
+        assert_eq!(project.board.cards[0].id, 2, "#1 was the deleted one");
         assert_eq!(project.meetings[0].actions, []);
 
         // Saving it again as it is makes the task, and once more changes nothing.
@@ -305,7 +305,7 @@ mod tests {
         again.revision = 1;
         let made = book.save_meeting("kitchen", again.clone(), NOW).unwrap();
         assert_eq!(made.board.cards[1].title, "Rent chairs");
-        assert_eq!(made.meetings[0].actions[0].card_id, 2);
+        assert_eq!(made.meetings[0].actions[0].card_id, 3);
         assert_eq!(book.save_meeting("kitchen", again, NOW).unwrap(), made);
     }
     #[test]

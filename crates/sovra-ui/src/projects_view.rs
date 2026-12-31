@@ -1076,9 +1076,14 @@ impl ProjectsView {
 
     fn step_back(&mut self, cx: &mut Context<Self>) {
         self.leave_task(cx);
-        if self.panel == Panel::Board && self.board.close_form(self.seen.as_deref()) {
+        if self.panel == Panel::Board
+            && let Some(from_page) = self.board.close_form(self.seen.as_deref())
+        {
             self.focus = PageFocus::Wanted;
             self.quiet(cx);
+            if from_page {
+                self.go(Panel::Closed, cx);
+            }
             cx.notify();
             return;
         }
@@ -1841,7 +1846,7 @@ impl ProjectsView {
             .id(("project-source", index))
             .test_support()
             .child(design::in_sight(
-                Self::source_line(project, source, index, state, cx).when(!on, |line| {
+                Self::source_line(project, source, index, state, false, cx).when(!on, |line| {
                     // Its switch is at the end of this row.
                     line.disabled(true)
                         .accessibility_label(format!("{label} is off"))

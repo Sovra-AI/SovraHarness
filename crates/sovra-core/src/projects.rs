@@ -35,7 +35,7 @@ pub(crate) use chat::asks_for_a_routine;
 pub use chat::{
     ChatProject, NoteRequest, OperationRequest, PROJECT_HELP, ProjectAction, ProjectEdit,
     ProjectGuidance, ProjectRequest, ProjectSection, asks_to_change_board, documents_only,
-    note_request, operation_request, project_action,
+    lets_change_board, note_request, operation_request, project_action,
 };
 
 mod sharing;
@@ -139,6 +139,10 @@ pub struct Project {
     /// Additional named boards inside this project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_boards: Vec<ProjectBoard>,
+    /// The highest number a task had on a board that was deleted, so that no later task
+    /// gets it: "Move task #3 to Done" in an old chat must not mean another one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub last_task: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meetings: Vec<ProjectMeeting>,
     /// Chats in the project, by conversation ID. A chat is in one project at most.
@@ -154,6 +158,14 @@ pub struct Project {
     pub updated_at: Timestamp,
     #[serde(default)]
     pub deleted_at: Option<Timestamp>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde gives a reference to what it may skip"
+)]
+fn is_zero(number: &u64) -> bool {
+    *number == 0
 }
 
 impl Project {
@@ -573,6 +585,7 @@ impl ProjectBook {
             meetings: Vec::new(),
             board: ProjectBoard::default(),
             extra_boards: Vec::new(),
+            last_task: 0,
             chats: Vec::new(),
             home: None,
             joined: None,

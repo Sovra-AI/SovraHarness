@@ -144,6 +144,24 @@ fn wording(title: &str, details: &str) -> Result<(String, String), ProjectError>
 }
 
 impl ProjectBoard {
+    /// How many tasks on it are still to be done.
+    pub fn left(&self) -> usize {
+        self.cards
+            .iter()
+            .filter(|card| !card.archived && card.column != BoardColumn::Done)
+            .count()
+    }
+
+    /// What is left on it, in words for the end of a line.
+    pub fn left_in_words(&self) -> String {
+        match self.left() {
+            0 if self.cards.iter().any(|card| !card.archived) => "All done".to_owned(),
+            0 => "No tasks yet".to_owned(),
+            1 => "1 task left".to_owned(),
+            count => format!("{count} tasks left"),
+        }
+    }
+
     fn card(&self, id: u64, archived: bool) -> Result<BoardCard, ProjectError> {
         self.cards
             .iter()
@@ -304,13 +322,21 @@ impl Project {
         }
     }
 
-    pub(super) fn next_card_id(&self) -> Result<u64, ProjectError> {
-        self.all_cards()
-            .map(|(_, c)| c.id)
-            .max()
-            .unwrap_or(0)
+    /// The number the next task gets. None is ever used twice.
+    pub fn next_card_id(&self) -> Result<u64, ProjectError> {
+        self.highest_card_id()
             .checked_add(1)
             .ok_or_else(|| ProjectError("This project has no more task numbers.".into()))
+    }
+}
+
+impl Project {
+    fn highest_card_id(&self) -> u64 {
+        self.all_cards()
+            .map(|(_, card)| card.id)
+            .max()
+            .unwrap_or(0)
+            .max(self.last_task)
     }
 }
 
@@ -343,7 +369,7 @@ impl ProjectBook {
                     .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
             };
             if board.revision != revision {
-                return refuse("The board changed. Check the latest cards before trying again.");
+                return refuse("The board changed. Check its latest tasks before trying again.");
             }
             let card = board.preview_with_next_id(&action, next_id)?;
             if let Some(old) = board.cards.iter_mut().find(|old| old.id == card.id) {
@@ -446,6 +472,7 @@ impl ProjectBook {
             if project.board_count() <= 1 {
                 return refuse("A project keeps at least one board.");
             }
+            let last_task = project.highest_card_id();
             if project.board.id == board_id {
                 project.board = project.extra_boards.remove(0);
             } else {
@@ -454,8 +481,8 @@ impl ProjectBook {
                 };
                 project.extra_boards.remove(pos);
             }
-            // A later task can get the number of one that went with the board.
-            // A meeting must not call that one its own.
+            project.last_task = last_task;
+            // A meeting's line can become a task again.
             let left: std::collections::BTreeSet<u64> =
                 project.all_cards().map(|(_, card)| card.id).collect();
             for meeting in &mut project.meetings {
@@ -503,7 +530,7 @@ impl ProjectBook {
                 .board_by_id(&from_id)
                 .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
             if from.revision != revision {
-                return refuse("The board changed. Check the latest cards before trying again.");
+                return refuse("The board changed. Check its latest tasks before trying again.");
             }
             let card_pos = from
                 .cards
@@ -558,6 +585,31 @@ mod tests {
             details: "Two boxes".into(),
             column: BoardColumn::ToDo,
         }
+    }
+
+    #[test]
+    fn a_number_that_went_with_its_board_is_not_given_to_another_task() {
+        let mut book = ProjectBook::default();
+        book.create("a", "Kitchen", NOW).unwrap();
+        book.create_board("a", "design", "Design", 1, NOW).unwrap();
+        book.change_board("a", 0, add(), NOW).unwrap();
+        book.change_board_in("a", Some("design"), 0, add(), NOW)
+            .unwrap();
+        let left = book.delete_board("a", "design", NOW).unwrap();
+        // It is remembered once Sovra was closed, too.
+        let stored = serde_json::to_string(&left).unwrap();
+        let mut book = ProjectBook::new(vec![Project::from_row(&stored).unwrap()]);
+        let after = book.change_board("a", 1, add(), NOW).unwrap();
+        let numbers: Vec<_> = after.board.cards.iter().map(|card| card.id).collect();
+        assert_eq!(numbers, [1, 3], "#2 was the deleted one");
+        assert_eq!(
+            after
+                .board
+                .preview_with_next_id(&add(), after.next_card_id().unwrap())
+                .unwrap()
+                .id,
+            4
+        );
     }
 
     #[test]

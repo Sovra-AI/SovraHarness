@@ -470,7 +470,12 @@ looks up is still sent to the AI that chat uses.
 The selected AI receives a bounded project inventory including enabled source names,
 active cards, recent meeting excerpts, coding workspace names and excerpts of saved work from the project's
 chats and linked documents. A coding link grants no file or terminal access. Project tools check current
-membership and board revision. Chat can add and move cards. A dedicated document
+membership and board revision. The AI gets a tool that changes boards only when the person's
+own message asks for it: it names a board or task and what to do, or agrees to what was
+offered. With it the AI can create a board, add a task, move one between columns or boards
+and set a reminder. It can't rewrite, archive or delete anything; the person types or
+presses that. Deleting a board with tasks by typing takes a second message that says so.
+A dedicated document
 question such as `Ask files: What is due?` in ordinary project chat uses a fresh
 session with only scoped file readers. Sovra rechecks the source version and access
 before appending indexed references. Saved replies and paired phones retain the text

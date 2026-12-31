@@ -14,7 +14,7 @@ fn show(cx: &mut TestAppContext) -> (Page, ProjectBook) {
     let page = open(cx, 1440., 1120., vec![project.clone(), garden()]);
     page.go(cx);
     open_card(&page, cx, "Kitchen refit");
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(page.shows(cx, "board-help"));
     page.asked();
     (page, ProjectBook::new(vec![project]))
@@ -150,11 +150,11 @@ fn board_drafts_survive_escape_switching_projects_and_failed_saves(cx: &mut Test
     assert!(!page.shows(cx, "project-board-panel"));
     page.click(cx, "project-back");
     open_card(&page, cx, "Garden");
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(!page.shows(cx, "board-editor"));
     page.click(cx, "project-back");
     open_card(&page, cx, "Kitchen refit");
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(page.shows(cx, "board-editor"));
     page.asked();
     page.click(cx, "board-save");
@@ -252,7 +252,7 @@ fn board_columns_and_controls_fit_at_both_extremes_in_both_themes(cx: &mut TestA
                 window.render_frame(cx);
             }
             window.render_frame(cx);
-            window.click("project-board", cx);
+            window.click(("project-board", 0usize), cx);
             window.render_frame(cx);
         })
         .unwrap();
@@ -344,7 +344,7 @@ fn reminders_reject_invalid_times_and_can_be_removed_without_moving_a_card(
 }
 
 #[gpui_kit::test]
-fn a_task_ticked_on_the_project_page_can_be_put_back(cx: &mut TestAppContext) {
+fn a_tick_that_is_taken_back_puts_the_task_where_it_was(cx: &mut TestAppContext) {
     let mut book = ProjectBook::new(vec![kitchen()]);
     let project = book
         .change_board(
@@ -361,61 +361,33 @@ fn a_task_ticked_on_the_project_page_can_be_put_back(cx: &mut TestAppContext) {
     let page = open(cx, 1440., 1120., vec![project, garden()]);
     page.go(cx);
     open_card(&page, cx, "Kitchen refit");
+    let left = |cx: &mut TestAppContext| {
+        cx.update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let board = window.find(("project-board", 0usize));
+            board.label().unwrap_or_default().to_owned()
+        })
+        .unwrap()
+    };
+    assert_eq!(left(cx), "Open the board Main board · 1 task left");
+    page.see(cx, ("project-board", 0usize));
     page.asked();
-    page.click(cx, ("project-task-done", 1u64));
+    page.click(cx, ("board-tick", 1u64));
     let to = |column| BoardAction::Move { id: 1, column };
     apply(&page, cx, &mut book, to(BoardColumn::Done));
-    // It stays where it was ticked, so that a slip can be taken back.
-    cx.update_window(page.window.into(), |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(("project-task-done", 1u64)).checked(),
-            Some(true)
-        );
-    })
-    .unwrap();
     // The second press of a double-click does not undo the first.
-    page.click(cx, ("project-task-done", 1u64));
+    page.click(cx, ("board-tick", 1u64));
     assert_eq!(page.asked(), []);
-    let later = |cx: &mut TestAppContext| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
-    };
-    later(cx);
-    page.click(cx, ("project-task-done", 1u64));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    page.click(cx, ("board-tick", 1u64));
     apply(&page, cx, &mut book, to(BoardColumn::InProgress));
-    later(cx);
-    page.click(cx, ("project-task-done", 1u64));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    page.click(cx, ("board-tick", 1u64));
     apply(&page, cx, &mut book, to(BoardColumn::Done));
-    // Leaving the page puts finished work away. The board still has it.
-    page.see(cx, "project-board");
     page.click(cx, "project-overview");
-    assert!(!page.shows(cx, ("project-task-done", 1u64)));
-    page.see(cx, "project-board");
-    assert!(page.shows(cx, ("board-card", 1u64)));
-}
-
-#[gpui_kit::test]
-fn a_task_on_the_project_page_opens_for_editing(cx: &mut TestAppContext) {
-    let mut book = ProjectBook::new(vec![kitchen()]);
-    let project = book
-        .change_board(
-            "kitchen",
-            0,
-            BoardAction::Add {
-                title: "Pick tiles".into(),
-                details: "Compare colours".into(),
-                column: BoardColumn::ToDo,
-            },
-            Timestamp(14),
-        )
-        .unwrap();
-    let page = open(cx, 1440., 1120., vec![project]);
-    page.go(cx);
-    open_card(&page, cx, "Kitchen refit");
-    page.click(cx, ("project-task", 1u64));
-    assert!(page.shows(cx, "board-editor"));
-    assert!(page.shows(cx, "board-title"));
+    assert_eq!(left(cx), "Open the board Main board · All done");
 }
 
 #[gpui_kit::test]
@@ -445,14 +417,20 @@ fn reading_a_task_leaves_nothing_unfinished_and_a_changed_one_is_kept(cx: &mut T
         })
         .unwrap()
     };
-    page.click(cx, ("project-task", 1u64));
+    let task = |cx: &mut TestAppContext, id: u64| {
+        page.see(cx, ("project-board", 0usize));
+        if page.shows(cx, ("board-card-title", id)) {
+            page.click(cx, ("board-card-title", id));
+        }
+    };
+    task(cx, 1);
     assert!(page.shows(cx, "board-editor"));
     page.click(cx, "project-overview");
     assert!(
         !page.shows(cx, "project-task-draft"),
         "it was only looked at"
     );
-    page.click(cx, ("project-task", 2u64));
+    task(cx, 2);
     assert!(!page.shows(cx, "projects-notice"), "nothing is in the way");
     assert_eq!(title(cx).as_deref(), Some("Order taps"));
 
@@ -460,16 +438,8 @@ fn reading_a_task_leaves_nothing_unfinished_and_a_changed_one_is_kept(cx: &mut T
     page.type_text(cx, "board-title", " today");
     press(&page, cx, "escape");
     assert!(page.shows(cx, "project-task-draft"));
-    assert!(
-        !page.shows(cx, ("project-task", 2u64)),
-        "a task is listed once"
-    );
     page.click(cx, "project-task-draft");
     assert!(!page.shows(cx, "projects-notice"), "it is the same task");
-    assert_eq!(title(cx).as_deref(), Some("Order taps today"));
-    press(&page, cx, "escape");
-    page.click(cx, ("project-task", 1u64));
-    assert!(page.shows(cx, "projects-notice"));
     assert_eq!(title(cx).as_deref(), Some("Order taps today"));
     page.asked();
     page.click(cx, "board-cancel");
@@ -484,7 +454,6 @@ fn second_board(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook) ->
 }
 
 fn new_board(page: &Page, cx: &mut TestAppContext, book: &mut ProjectBook, called: &str) -> String {
-    page.click(cx, "board-choices");
     page.click(cx, "board-new");
     page.type_text(cx, "board-name", called);
     page.click(cx, ("board-colour", 3usize));
@@ -548,10 +517,12 @@ fn sketch(column: BoardColumn) -> BoardAction {
 #[gpui_kit::test]
 fn tasks_can_be_kept_on_several_boards(cx: &mut TestAppContext) {
     let (page, mut book) = show(cx);
-    // With one board nothing speaks of boards, and the last one can't go.
-    assert!(!page.shows(cx, "board-switcher"));
+    // It looks the same with one board as with more. The last one can't go.
+    assert!(page.shows(cx, ("board-tab", 0usize)));
     page.click(cx, "board-choices");
+    assert!(page.shows(cx, "board-rename"));
     assert!(!page.shows(cx, "board-delete"));
+    press(&page, cx, "escape");
     page.click(cx, "board-new");
     press(&page, cx, "escape");
     assert!(!page.shows(cx, "board-form"));
@@ -574,16 +545,19 @@ fn tasks_can_be_kept_on_several_boards(cx: &mut TestAppContext) {
     );
     assert!(page.shows(cx, ("board-card", 1u64)));
 
-    // The project's page lists the tasks of every board, and ticks them there.
+    // The project's page lists every board, and each opens its own tasks.
     page.click(cx, "project-overview");
-    page.click(cx, ("project-task-done", 1u64));
+    page.click(cx, ("project-board", 0usize));
+    assert!(!page.shows(cx, ("board-card", 1u64)));
+    page.click(cx, "project-overview");
+    page.click(cx, ("project-board", 1usize));
+    page.click(cx, ("board-tick", 1u64));
     let done = BoardAction::Move {
         id: 1,
         column: BoardColumn::Done,
     };
     apply_on(&page, cx, &mut book, &design, done);
-    // Its name opens it on its own board.
-    page.click(cx, ("project-task", 1u64));
+    page.click(cx, ("board-card-title", 1u64));
     assert!(page.shows(cx, "board-editor"));
     page.click(cx, "board-cancel");
     assert!(page.shows(cx, ("board-card", 1u64)));
@@ -640,8 +614,57 @@ fn tasks_can_be_kept_on_several_boards(cx: &mut TestAppContext) {
         .delete_board("kitchen", &design, Timestamp(54))
         .expect("another board is left");
     page.tell(cx, ProjectEvent::Changed(Box::new(next)));
-    assert!(!page.shows(cx, "board-switcher"));
+    assert!(!page.shows(cx, ("board-tab", 1usize)));
     assert!(page.shows(cx, ("board-card", 1u64)));
+}
+
+#[gpui_kit::test]
+fn a_new_board_from_the_page_leads_back_to_it(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    page.click(cx, "project-overview");
+    for leave in ["board-form-cancel", "board-form-back"] {
+        page.click(cx, "project-new-board");
+        page.click(cx, leave);
+        assert!(page.shows(cx, "project-part-boards"), "{leave}");
+    }
+    page.click(cx, "project-add");
+    page.click(cx, "project-add-board");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "project-part-boards"));
+    // From an open board it leads back to that one.
+    page.click(cx, ("project-board", 0usize));
+    page.click(cx, "board-new");
+    page.click(cx, "board-form-cancel");
+    assert!(page.shows(cx, "project-board-panel"));
+    // Once it is made, it is open.
+    second_board(&page, cx, &mut book);
+    assert!(page.shows(cx, "project-board-panel"));
+    page.click(cx, "project-overview");
+    assert!(page.shows(cx, ("project-board", 1usize)));
+}
+
+#[gpui_kit::test]
+fn a_new_task_goes_on_the_board_that_is_chosen_for_it(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    page.click(cx, "board-add");
+    assert!(
+        !page.shows(cx, "board-editor-boards"),
+        "there is only one board"
+    );
+    page.click(cx, "board-cancel");
+    let design = second_board(&page, cx, &mut book);
+    page.click(cx, "project-overview");
+    page.click(cx, ("project-board", 0usize));
+    page.click(cx, "board-add");
+    page.type_text(cx, "board-title", "Sketch layout");
+    page.click(cx, ("board-editor-board", 1usize));
+    assert!(page.shows(cx, "board-editor"), "the words stay");
+    page.click(cx, "board-save");
+    apply_on(&page, cx, &mut book, &design, sketch(BoardColumn::ToDo));
+    assert!(page.shows(cx, ("board-card", 1u64)), "that board is open");
+    // A task that is there already is moved with its own menu.
+    page.click(cx, ("board-card-title", 1u64));
+    assert!(!page.shows(cx, "board-editor-boards"));
 }
 
 /// Regression: a second new board had the ID of the first one and was always refused.
@@ -652,8 +675,7 @@ fn a_project_can_have_as_many_boards_as_it_may(cx: &mut TestAppContext) {
     for number in 1..sovra_core::projects::MAX_BOARDS {
         assert!(made.insert(new_board(&page, cx, &mut book, &format!("Board {number}"))));
     }
-    // The menu says why there can be no more.
-    page.click(cx, "board-choices");
+    // The button says why there can be no more.
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
         assert!(
@@ -706,7 +728,6 @@ fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
     assert!(page.shows(cx, "board-switcher"));
 
     // A message about a name goes with the form, too.
-    page.click(cx, "board-choices");
     page.click(cx, "board-new");
     page.type_text(cx, "board-name", &"w".repeat(70));
     page.click(cx, "board-form-save");
@@ -716,7 +737,6 @@ fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
 
     // Escape does the same from the page and from the chat beside it.
     for from in ["board-name", "chat-composer-input"] {
-        page.click(cx, "board-choices");
         page.click(cx, "board-new");
         page.type_text(cx, "board-name", &"w".repeat(70));
         page.click(cx, "board-form-save");
@@ -777,7 +797,7 @@ fn what_was_said_about_a_task_goes_when_the_person_leaves_it(cx: &mut TestAppCon
             message: "The disk is full.".into(),
         },
     );
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     press(&page, cx, "escape");
     assert!(page.shows(cx, "projects-notice"));
 }
@@ -804,7 +824,7 @@ fn boards_fit_in_a_small_window_with_large_words(cx: &mut TestAppContext) {
         if !page.shows(cx, "project-inspector") {
             page.click(cx, "project-tools");
         }
-        page.click(cx, "project-board");
+        page.click(cx, ("project-board", 0usize));
         cx.update_window(page.window.into(), |_, window, cx| {
             design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
             for mode in [ThemeMode::Dark, ThemeMode::Light] {

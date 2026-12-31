@@ -104,7 +104,7 @@ impl Page {
     }
 
     /// The whole of one part of the project, by its link on the project's page.
-    fn see(&self, cx: &mut TestAppContext, link: &'static str) {
+    fn see(&self, cx: &mut TestAppContext, link: impl Into<gpui_kit::ElementId>) {
         if self.shows(cx, "project-overview") {
             self.click(cx, "project-overview");
         }
@@ -187,7 +187,7 @@ fn a_name_is_enough_to_start_a_project(cx: &mut TestAppContext) {
     for start in [
         "project-first-chat",
         "project-first-file",
-        "project-first-task",
+        "project-new-board",
         "project-first-meeting",
         "project-nothing-saved",
     ] {
@@ -1592,7 +1592,7 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
     let before = page
         .shell
         .read_with(cx, |shell, _| shell.workspace().session_id.clone());
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(page.shows(cx, "project-board-panel"));
     page.click(cx, "project-tools");
     assert!(page.shows(cx, "chat-project-strip"));

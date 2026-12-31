@@ -119,7 +119,7 @@ fn unsent_project_message_stays_with_its_project_and_can_be_sent_from_the_board(
     type_here(&page, "Site visit", cx);
     page.click(cx, "project-back");
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-board");
+    page.click(cx, ("project-board", 0usize));
     assert_unsent(&page);
     page.click(cx, "composer-send-btn");
     assert_eq!(
@@ -152,7 +152,7 @@ fn another_project_mention_does_not_redirect_a_private_message(cx: &mut TestAppC
 fn switching_views_keeps_the_existing_draft_and_never_sends_it(cx: &mut TestAppContext) {
     let page = project_page(cx);
     page.type_text(cx, "chat-composer-input", "Unfinished message");
-    page.click(cx, "project-board");
+    page.click(cx, ("project-board", 0usize));
     page.pick(cx, "project-more", "project-expand");
     assert!(!page.shows(cx, "chat-composer-input"));
     page.click(cx, "project-tools");

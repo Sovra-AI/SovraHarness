@@ -100,7 +100,7 @@ fn preview_save_reopen_and_follow_cards_across_board_changes(cx: &mut TestAppCon
     assert!(meeting.add_actions);
     assert_eq!(meeting.revision, 0);
     saved(&page, cx, &mut book, meeting, 2);
-    page.see(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(page.shows(cx, ("board-card", 1u64)));
     assert!(page.shows(cx, ("board-reminder-at", 2u64)));
     let newer = book

@@ -14,10 +14,11 @@ pub const PROJECT_HELP: &str = "\
 • `Show meeting Weekly` · `Add actions from meeting Weekly` · `Open meetings`\n\
 • `Record microphone` · `Record computer audio` · `Record screen` open recording options.\n\n\
 **Manage work**\n\
-• `Open agents` · `Bring up my board` · `Show boards` · `Create board: Design`\n\
+• `Open agents` · `Bring up my board` · `Show boards` · `Open board Design`\n\
+• `Create board: Design` · `Rename board Design to Layout` · `Delete board Layout`\n\
 • `Show project status` · `Add todo to call Malik tomorrow at 9am` · `Add todo to Design: Review layout`\n\
-• `Move card 1 to In progress` · `Move card #1 to board Design` · `Set reminder for card 1 at 14:30`\n\
-• `Mark card 1 done` · `Rename card 1 to Check quote` · `Archive card 1` · `Restore card 1`\n\n\
+• `Move task 1 to In progress` · `Move task 1 to board Design` · `Set reminder for task 1 at 14:30`\n\
+• `Mark task 1 done` · `Rename task 1 to Check quote` · `Archive task 1` · `Restore task 1`\n\n\
 **Manage the project**\n\
 • `Add files` · `Add folder` or paste a full path after it to review on this computer.\n\
 • `Show sources` · `Open file Plan.pdf` · `Turn off source Plan.pdf` · `Refresh source Plan.pdf`\n\
@@ -29,6 +30,7 @@ In any chat, type @ and choose your project before the request.";
 pub enum ProjectAction {
     Home,
     Board,
+    OpenBoard(String),
     Agents,
     Card(u64),
     Meetings,
@@ -174,6 +176,10 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
         | "add new note:" => A::Draft("Add note: "),
         "new meeting" | "add meeting" | "create meeting" | "create meeting:"
         | "add new meeting" | "start meeting" | "start a meeting" => A::Draft("Create meeting: "),
+        "new board" | "create board" | "create a board" | "create a new board" | "add board"
+        | "add a board" | "add a new board" | "make a board" | "create board:" => {
+            A::Draft("Create board: ")
+        }
         "new task" | "add card" | "add a task" | "new todo" | "add todo" | "add todo to"
         | "add task" | "add to-do" | "add a to-do" => A::Draft("Add todo to "),
         "manage sources" | "open sources" | "manage files" => A::Sources,
@@ -221,6 +227,12 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
                     return Some(A::OpenSource(kind, name.into()));
                 }
             }
+            if let Some(rest) = q.strip_prefix("open ")
+                && let Some(name) = super::operations::the_board(&raw[raw.len() - rest.len()..])
+                && let Some(name) = super::operations::only_a_name(name)
+            {
+                return Some(A::OpenBoard(name.into()));
+            }
             for (prefix, constructor) in [
                 ("open meeting ", A::EditMeeting as fn(String) -> A),
                 ("edit meeting ", A::EditMeeting),
@@ -239,8 +251,9 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
                     return Some(constructor(raw[raw.len() - rest.len()..].trim().into()));
                 }
             }
-            let number = q
-                .strip_prefix("edit card ")?
+            let number = ["edit card ", "edit task ", "open task "]
+                .iter()
+                .find_map(|prefix| q.strip_prefix(prefix))?
                 .trim()
                 .trim_start_matches('#')
                 .parse()
@@ -264,6 +277,23 @@ mod tests {
             project_action("add new note"),
             Some(ProjectAction::Draft("Add note: "))
         );
+        for typed in [
+            "Open board Design",
+            "open the Design board",
+            "Open my “Design” board.",
+        ] {
+            assert_eq!(
+                project_action(typed),
+                Some(ProjectAction::OpenBoard("Design".into())),
+                "{typed}"
+            );
+        }
+        for typed in ["Open the board", "Open my board", "Open the project board"] {
+            assert!(
+                !matches!(project_action(typed), Some(ProjectAction::OpenBoard(_))),
+                "{typed}"
+            );
+        }
         assert_eq!(
             project_action("edit card #12"),
             Some(ProjectAction::Card(12))

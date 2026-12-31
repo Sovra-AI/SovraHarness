@@ -334,7 +334,7 @@ impl Pending {
         }
         Self::publish(shared, next, &saved).await.map_err(|msg| {
             if msg == CHANGED_ELSEWHERE {
-                "The board changed. Check the latest cards before trying again.".into()
+                "The board changed. Check its latest tasks before trying again.".into()
             } else {
                 msg
             }

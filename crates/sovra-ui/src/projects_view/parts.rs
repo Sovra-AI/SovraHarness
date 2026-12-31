@@ -5,7 +5,7 @@
 use super::*;
 use crate::artifacts_view::tile::badge;
 use gpui_kit::component::button::Button;
-use gpui_kit::{Div, ElementId, FontWeight};
+use gpui_kit::{Div, ElementId, FontWeight, relative};
 
 /// Whether a line needs the person's eye. What it is about is told by its icon
 /// and its words, never by a colour.
@@ -117,6 +117,108 @@ pub(super) fn line(
                     })
                 }),
         )
+}
+
+/// One thing on the project's page, in one line: what it is, its name and, at
+/// the end, the little that is worth knowing before it is opened.
+pub(super) fn short(
+    id: impl Into<ElementId>,
+    spoken: impl Into<SharedString>,
+    what: Line,
+    here: bool,
+    cx: &App,
+) -> Button {
+    let t = design::tokens(cx);
+    let tone = match what.state {
+        State::Fine => t.text_secondary,
+        State::Unsaved => cx.theme().warning,
+        State::Failed => t.board.failed,
+    };
+    let sign = Icon::new(what.icon)
+        .size(t.board.icon)
+        .text_color(if what.state == State::Failed {
+            tone
+        } else {
+            t.text_secondary
+        });
+    let end = (!what.detail.is_empty()).then(|| {
+        let end = div().child(what.detail).text_color(tone);
+        match what.told {
+            Some(told) => end
+                .id(told.id)
+                .test_support()
+                .role(told.role)
+                .aria_label(told.words)
+                .into_any_element(),
+            None => end.into_any_element(),
+        }
+    });
+    in_one_line(id, spoken, sign, what.name, end, here, cx)
+}
+
+/// A [`line`] in a list of its own, and a [`short`] one on the project's page.
+pub(super) fn line_for(
+    on_the_page: bool,
+    id: impl Into<ElementId>,
+    spoken: impl Into<SharedString>,
+    what: Line,
+    cx: &App,
+) -> Button {
+    if on_the_page {
+        short(id, spoken, what, false, cx)
+    } else {
+        line(id, spoken, what, false, cx)
+    }
+}
+
+/// A [`short`] line with any sign before its name.
+pub(super) fn in_one_line(
+    id: impl Into<ElementId>,
+    spoken: impl Into<SharedString>,
+    sign: impl IntoElement,
+    name: SharedString,
+    end: Option<AnyElement>,
+    here: bool,
+    cx: &App,
+) -> Button {
+    let t = design::tokens(cx);
+    design::button(id, "", cx)
+        .ghost()
+        .flex_1()
+        .min_w_0()
+        .h_auto()
+        .min_h(t.layout.compact_control_height)
+        .justify_start()
+        .gap(t.space.small)
+        .px(t.space.small)
+        .when(here, |line| line.bg(t.nav_active_background))
+        .accessibility_label(spoken)
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .w(t.board.icon)
+                .child(sign),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_left()
+                .sovra_text(TextRole::Body, cx)
+                .child(name),
+        )
+        .children(end.map(|end| {
+            div()
+                .max_w(relative(0.5))
+                .truncate()
+                .sovra_text(TextRole::Detail, cx)
+                .text_color(t.text_secondary)
+                .child(end)
+        }))
 }
 
 pub(super) fn section_title(

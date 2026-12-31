@@ -1,12 +1,23 @@
-- **A project is one calm page.** Chats, files and notes, tasks, meetings and artifacts
-  stand in one list beside the chat, a few of each, with **See all** for the rest. One
+- **A project is one calm page.** Boards, chats, files and notes, meetings and artifacts
+  stand in one list beside the chat, a few of each and one line each, with **See all** for
+  the rest. One
   **Add** button, **Share** and a **•••** menu take the place of two rows of buttons, and
   the boxes around everything are gone. See [Projects](docs/projects.md).
-- **Plainer names inside a project.** Context is now **Files and notes**, Board is
-  **Tasks** and Agents is **Helpers**. Typed commands such as `Show board` still work.
-- **Tick a task off on the project's page.** It stays, crossed out, until you leave, so a
-  slip can be undone. On the board, a card has a tick and one **•••** menu instead of a
-  row of buttons.
+- **Plainer names inside a project.** Context is now **Files and notes** and Agents is
+  **Helpers**. Typed commands still work.
+- **Boards hold tasks, and that is all there is to it.** The project's page lists every
+  board by name with what is left on it, and **New board** below them. An open board looks
+  the same with one board as with twenty. A new task says which board it goes on. A task
+  has a tick and one **•••** menu instead of a row of buttons.
+- **Run your boards from the chat.** `Open board Design`, `Rename the Design board to
+  Layout` and `Delete board Design` work, and so does `Create a board called Design`. Deleting a
+  board that still has tasks asks first. In your own words, the AI can now also create a
+  board, move a task to another board and set a reminder. Answers say "task" everywhere
+  and name the board.
+- **The AI no longer says it changed a board when it did not.** "Remind me about the band"
+  gave it no way to set the reminder, and it could answer that it had. Naming a task, or
+  saying yes to what it offered, is now enough, and it is told when it can't change
+  anything.
 - **Unfinished work and messages are easier to find again.** A task or meeting you did not
   save has its own line on the project's page, and so have instructions, kept for each
   project on its own. The list of meetings opens while one of them is not saved. Messages
@@ -27,10 +38,6 @@
   Escape from a menu gives the keyboard back to its button.
 - A project says in one line what is in it, such as "2 chats · 1 task", in the list and on
   the knowledge map, and leaves out what there is none of.
-- **Several boards, only when you want them.** **New board** is under **•••** beside
-  **Add task**. With one board nothing speaks of boards. With more, their names stand
-  above the tasks, and the project's page lists the tasks of all of them. A task's own
-  **•••** sends it to another board.
 - **What you write outlives its board.** If a board is deleted while you write a task on
   it, for example from a phone, your words stay and can be saved on another board. A
   board name that is taken stays in its box, so you can change it.
@@ -39,9 +46,9 @@
   is full.
 - **`Add todo to Design: Review layout` says what it did.** The task was added, but the
   answer said that the project had changed and to ask again, which added it twice.
-- **A meeting only names its own tasks.** After a board was deleted, a new task could get
-  the number of a deleted one, and the meeting that had made that one showed the new one.
-  Its line can become a task again.
+- **A task's number is never given to another task.** After a board was deleted, a new task
+  could get the number of a deleted one, so an old "Move task 3 to Done" or a meeting could
+  mean the wrong task. A meeting's line can become a task again after its board is gone.
 - **What you removed is no longer a problem to look at.** Files and notes you took out of a
   project no longer count as unread in **Show files** and on the Knowledge page. On the
   knowledge map a project's own folder is called "Files in Kitchen refit" instead of a
@@ -49,4 +56,4 @@
 - A message about a name that could not be used goes away when you try another one,
   cancel or go on to something else. After one menu and then another, Enter opens the one you closed last.
 - Tasks are called tasks everywhere in a project, no longer cards in one place and tasks
-  in the next. Typed commands such as `Add a card: Compare quotes` still work.
+  in the next. Typed commands with "card" still work.
