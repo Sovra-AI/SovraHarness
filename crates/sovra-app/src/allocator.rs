@@ -20,6 +20,7 @@ static MEMORY: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
     use std::hint::black_box;
     use std::sync::{Arc, Barrier, Mutex, MutexGuard, PoisonError, mpsc};
     use std::time::{Duration, Instant};
@@ -116,9 +117,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("logs");
         std::fs::create_dir(&folder).unwrap();
-        let log: String = (0..150_000)
-            .map(|line| format!("pump line {line} pressure {} steady\n", line % 97))
-            .collect();
+        let mut log = String::new();
+        for line in 0..150_000 {
+            writeln!(log, "pump line {line} pressure {} steady", line % 97).unwrap();
+        }
         std::fs::write(folder.join("pump.log"), log).unwrap();
 
         let before = held();
