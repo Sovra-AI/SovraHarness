@@ -1,7 +1,7 @@
-//! The look of the Artifacts gallery: how large its pictures are, and the
-//! plain words that choose what is listed.
+//! The look of the Artifacts library: its rows, and the plain words that choose
+//! what is listed.
 
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -11,39 +11,50 @@ use gpui_kit::{
 
 use super::{TextRole, button, scroll_by, styles::SovraStyled as _, tokens};
 
-/// Sizes only the gallery uses.
+/// Sizes only the library uses.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LibraryTokens {
-    /// How tall the picture of a piece is.
-    pub picture: Rems,
-    /// The same where tiles stand one under the other, so that the name of the
-    /// piece is in sight too in a small window with large text.
-    pub picture_low: Rems,
-    /// The sign in a picture that has no words of its own to show.
-    pub sign: Rems,
-    /// The least a tile is wide.
-    pub tile: Rems,
+    /// The project or folder of a piece, beside its name.
+    pub place: Rems,
+    /// When it changed, at the end of its row.
+    pub when: Rems,
+    /// The least the search field is wide.
+    pub search: Rems,
     /// The details beside an open piece.
     pub side: Rems,
-    /// What opens from the bar over the gallery.
+    /// What opens from the bar over the list.
     pub panel: Rems,
+    /// The least height that is still of use under its button.
+    pub panel_least: Rems,
 }
 
 pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
-    picture: Rems(11.),
-    picture_low: Rems(7.),
-    sign: Rems(2.),
-    tile: Rems(14.),
+    place: Rems(8.),
+    when: Rems(6.5),
+    search: Rems(14.),
     side: Rems(19.),
     panel: Rems(27.),
+    panel_least: Rems(11.),
 };
 
-/// The most tiles side by side: more would make each too small to read.
-pub(crate) const MOST_TILES: usize = 4;
+/// A row's ground while the pointer is on it.
+pub(crate) fn row_lit(cx: &App) -> Hsla {
+    cx.theme().foreground.alpha(0.05)
+}
 
-/// A picture's ground while the pointer is on its tile.
-pub(crate) fn lifted(ground: Hsla, ink: Hsla) -> Hsla {
-    ground.blend(ink.opacity(0.07))
+/// The part of a row that is pressed. The row lights up as a whole, so this has
+/// no ground of its own.
+pub(crate) fn row_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let none = super::unseen();
+    button(id, "", cx)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(none)
+                .foreground(cx.theme().foreground)
+                .hover(none)
+                .active(none),
+        )
+        .bg(none)
 }
 
 /// Keeps what the keyboard comes to clear of the bar that floats over the first

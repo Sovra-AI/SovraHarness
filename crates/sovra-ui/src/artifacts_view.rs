@@ -13,6 +13,7 @@
 
 mod bar;
 mod projects;
+mod row;
 pub(crate) mod tile;
 use std::rc::Rc;
 
@@ -32,7 +33,7 @@ use gpui_kit::{
 use sovra_core::artifacts::library::Section;
 use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactFilter, ArtifactKind,
-    ArtifactSort, ArtifactSource, Glance, GlanceLine, KINDS, glance,
+    ArtifactSort, ArtifactSource, KINDS, gist,
 };
 use sovra_core::group::{
     DetailStatus, GroupCommand, OpHash, SharedArtifact, SharingState, check_artifact, lineage_ids,
@@ -42,7 +43,7 @@ use sovra_core::workflows::{Definition, Sentence, WorkflowId, sentences};
 use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
-use crate::design::library::{LIBRARY, MOST_TILES};
+use crate::design::library::LIBRARY;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::shell::Shell;
 use crate::workflow_panel::WorkflowApps;
@@ -123,21 +124,22 @@ fn workflow_sentences(
     ))
 }
 
-/// What the picture of a saved piece shows. A workflow is its steps, as sentences.
-fn glance_of(artifact: &Artifact, read_as: &ReadAs) -> Glance {
-    const STEPS: usize = 5;
+/// The line under the name of a saved piece. A workflow is its steps, as sentences.
+fn gist_of(artifact: &Artifact, read_as: &ReadAs) -> String {
+    const STEPS: usize = 3;
     match workflow_sentences(artifact.kind, &artifact.content, read_as) {
-        Some(steps) if !steps.is_empty() => Glance::Words(
-            steps
-                .into_iter()
-                .take(STEPS)
-                .map(|step| GlanceLine {
-                    heading: false,
-                    text: step.text,
-                })
-                .collect(),
+        Some(steps) if !steps.is_empty() => steps
+            .into_iter()
+            .take(STEPS)
+            .map(|step| step.text)
+            .collect::<Vec<_>>()
+            .join(" → "),
+        _ => gist(
+            artifact.kind,
+            &artifact.title,
+            &artifact.language,
+            &artifact.content,
         ),
-        _ => glance(artifact.kind, &artifact.title, &artifact.content),
     }
 }
 
@@ -456,9 +458,8 @@ pub(crate) struct ArtifactsView {
     answer_wait: Option<Task<()>>,
     /// Which wait is the current one; an older timer that fires does nothing.
     answer_wait_round: u64,
-    /// How wide the page is, and how many tiles stand side by side in it.
+    /// How wide the page is.
     room: design::WidthClass,
-    columns: usize,
     more: MoreMenu,
     bar: bar::Bar,
     _search_events: Subscription,
@@ -512,7 +513,6 @@ impl ArtifactsView {
             answer_wait: None,
             answer_wait_round: 0,
             room: design::WidthClass::Compact,
-            columns: 2,
             more: MoreMenu {
                 open: false,
                 at: design::Spot::default(),
@@ -1220,8 +1220,8 @@ const PAGE_SIZE: usize = 24;
 /// What the library list shows, copied out of the shell in one read.
 #[derive(Default)]
 struct ListData {
-    /// The artifacts on the current page only.
-    shown: Vec<gpui_kit::AnyElement>,
+    /// The artifacts on the current page only, under the days they are from.
+    shown: Vec<(Option<String>, Vec<gpui_kit::AnyElement>)>,
     project_names: Vec<(String, String)>,
     sections: std::collections::BTreeMap<Section, usize>,
     recording_problem: Option<String>,
@@ -1290,15 +1290,27 @@ impl ArtifactsView {
         } else {
             (library.collections(), library.kind_counts())
         };
+        let narrow = self.room < design::WidthClass::Medium;
+        let now = now();
+        let mut shown: Vec<(Option<String>, Vec<gpui_kit::AnyElement>)> = Vec::new();
+        for (index, entry) in results
+            .items
+            .into_iter()
+            .enumerate()
+            .skip(page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+        {
+            let day = entry
+                .listed_at(filter.sort)
+                .map(|at| read_as.zone.period_words(at, now));
+            let row = projects::entry_row(entry, index, &read_as, narrow, cx);
+            match shown.last_mut() {
+                Some((heading, rows)) if *heading == day => rows.push(row),
+                _ => shown.push((day, vec![row])),
+            }
+        }
         ListData {
-            shown: results
-                .items
-                .into_iter()
-                .enumerate()
-                .skip(page * PAGE_SIZE)
-                .take(PAGE_SIZE)
-                .map(|(index, entry)| projects::card(entry, index, &read_as, self.columns == 1, cx))
-                .collect(),
+            shown,
             matching,
             page,
             collections,
@@ -1458,36 +1470,34 @@ impl ArtifactsView {
                 )
                 .into_any_element()
         } else {
-            div()
-                .relative()
+            v_flex()
+                .id("artifact-list")
+                .test_support()
                 .w_full()
                 .min_w_0()
-                .child(
-                    div()
-                        .id("artifact-grid")
-                        .test_support()
+                .gap(t.space.large)
+                .children(shown.into_iter().enumerate().map(|(index, (day, rows))| {
+                    v_flex()
                         .w_full()
                         .min_w_0()
-                        .grid()
-                        .grid_cols(u16::try_from(self.columns).unwrap_or(1))
-                        .gap(t.space.large)
-                        .children(shown),
-                )
-                .child(design::columns_probe(
-                    cx,
-                    design::ColumnFit {
-                        min: LIBRARY.tile,
-                        gap: t.space.large,
-                        inset: gpui_kit::Rems::ZERO,
-                        most: MOST_TILES,
-                    },
-                    |view: &mut Self| &mut view.columns,
-                ))
+                        .children(day.map(|day| {
+                            div()
+                                .id(("artifact-day", index))
+                                .test_support()
+                                .role(gpui_kit::Role::Heading)
+                                .aria_label(day.clone())
+                                .px(t.space.small)
+                                .pb(t.space.compact)
+                                .sovra_text(TextRole::Title, cx)
+                                .child(day)
+                        }))
+                        .children(rows)
+                }))
                 .into_any_element()
         };
         let search = (total > 0).then(|| {
             div()
-                .prefer_width(LIBRARY.tile)
+                .prefer_width(LIBRARY.search)
                 .max_w(t.layout.detail_width)
                 .child(
                     Input::new(&self.search)
@@ -2633,12 +2643,12 @@ fn empty_state(cx: &mut Context<ArtifactsView>) -> impl IntoElement + use<> {
         )
 }
 
-fn artifact_card(
+fn artifact_row(
     artifact: &Artifact,
     projects: &[&sovra_core::projects::Project],
     index: usize,
     read_as: &ReadAs,
-    low: bool,
+    narrow: bool,
     cx: &Context<ArtifactsView>,
 ) -> gpui_kit::AnyElement {
     let id = artifact.id.clone();
@@ -2648,43 +2658,41 @@ fn artifact_card(
     let unkept =
         is_screen && artifact.source.message_id == sovra_core::screens::UNKEPT_SCREEN_MESSAGE;
     let made_by = if artifact.source.author.is_empty() {
-        "You".to_owned()
+        "You"
     } else {
-        artifact.source.author.clone()
+        &artifact.source.author
     };
-    let meta = format!(
-        "{} · {made_by} · {}",
-        artifact.kind.label(),
-        format_relative_time(artifact.updated_at, now())
-    );
-    // Only what was chosen for this piece: that it is in no folder says nothing.
-    let marks: Vec<&str> = [
-        artifact.pinned.then_some("★ Favorite"),
+    let place = projects::places(projects)
+        .or_else(|| (!artifact.collection.is_empty()).then(|| artifact.collection.clone()));
+    let when = read_as.zone.short_ago_words(artifact.updated_at, now());
+    // All of it for who cannot see the row, and for a row too narrow to show it.
+    let spoken = [
+        Some(artifact.title.as_str()),
+        Some(artifact.kind.label()),
+        Some(made_by),
+        place.as_deref(),
+        artifact.pinned.then_some("Favorite"),
         (artifact.train_ok && artifact.kind.trainable()).then_some("OK to train on"),
-        (!artifact.collection.is_empty()).then_some(artifact.collection.as_str()),
+        Some(when.as_str()),
     ]
     .into_iter()
     .flatten()
-    .collect();
-    let mut words = vec![
-        tile::name(("artifact-card-title", index), &artifact.title, cx),
-        tile::caption(("artifact-card-meta", index), meta, cx),
-    ];
-    words.extend(projects::project_caption(projects, index, cx));
-    if !marks.is_empty() {
-        words.push(tile::caption(
-            ("artifact-card-folder", index),
-            marks.join(" · "),
-            cx,
-        ));
-    }
-    if unkept {
-        words.push(tile::caption(
-            ("artifact-unkept", index),
-            "Not kept yet. Open it and press Keep, or it goes after 7 days.".into(),
-            cx,
-        ));
-    }
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let notice = unkept.then(|| {
+        let says = "Not kept yet. Open it and press Keep, or it goes after 7 days.";
+        div()
+            .id(("artifact-unkept", index))
+            .test_support()
+            .role(gpui_kit::Role::Note)
+            .aria_label(says)
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .sovra_text(TextRole::Detail, cx)
+            .child(says)
+            .into_any_element()
+    });
     let mut quick = vec![
         design::quiet_icon_button(
             ("artifact-show-in-chat-card", index),
@@ -2711,22 +2719,26 @@ fn artifact_card(
                 })),
         );
     }
-    tile::tile(
-        tile::Tile {
-            ids: tile::TileIds {
-                tile: ("artifact-card", index).into(),
-                picture: ("artifact-blurb", index).into(),
+    row::row(
+        row::Row {
+            ids: row::RowIds {
+                row: ("artifact-card", index).into(),
                 open: ("artifact-open", index).into(),
-                words: ("artifact-card-words", index).into(),
+                name: ("artifact-card-title", index).into(),
+                gist: ("artifact-blurb", index).into(),
+                place: ("library-project", index).into(),
+                when: ("artifact-card-when", index).into(),
             },
-            picture: tile::Picture {
-                glance: &glance_of(artifact, read_as),
-                icon: kind_icon(artifact.kind),
-            },
+            icon: kind_icon(artifact.kind),
+            name: artifact.title.clone(),
+            favorite: artifact.pinned,
+            gist: gist_of(artifact, read_as),
+            notice,
+            place,
+            when: Some(when),
             opens: format!("Open {}", artifact.title),
-            words,
             quick,
-            low,
+            narrow,
         },
         cx.listener(move |view, _, _, cx| {
             // A screen is for using, so it opens live, not as a file.
@@ -2740,6 +2752,8 @@ fn artifact_card(
         cx,
     )
     .test_support()
+    .role(gpui_kit::Role::Group)
+    .aria_label(spoken)
     .into_any_element()
 }
 

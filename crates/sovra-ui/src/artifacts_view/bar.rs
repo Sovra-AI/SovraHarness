@@ -177,7 +177,7 @@ impl ArtifactsView {
             let under = at.get().map_or(room, |button| {
                 page.bottom() - margin - gap - button.bottom()
             });
-            let least = LIBRARY.picture.to_pixels(rem);
+            let least = LIBRARY.panel_least.to_pixels(rem);
             panel = panel
                 .max_w(page.size.width - margin * 2.)
                 .max_h(if under >= least { under } else { room });

@@ -59,13 +59,15 @@ is unsure hands the chat back. A turn stays within three rounds and eight
 replies. A helper can pass without showing protocol text. Team replies retain
 their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 
-**Artifacts** is a gallery. Each tile shows a little of what is inside: the first
-lines of a letter, the first rows of a table, what is ticked on a list, or the
-steps of a workflow. A web page, picture or diagram says that it opens in your
-browser. Every tile looks the same whatever its kind. Press a tile to open it. The
-small speech bubble beside its name is **Show in chat**.
+**Artifacts** is a list, under the days your things are from: **Today**,
+**Yesterday**, **Last 7 days**, then each month. Ordered by name it has no days.
+Under each name are a few words from inside it: the start of a letter, the first
+rows of a table, what is next on a checklist, or the first steps of a workflow. A web
+page, picture or diagram says that it opens in your browser. Beside it stand its
+project or folder, where the window has room, and when it changed. Press an item
+to open it. Point at it, or reach it with the Tab key, for **Show in chat**.
 
-Search, the tabs and **Sort and filter** stay on one bar while the gallery scrolls
+Search, the tabs and **Sort and filter** stay on one bar while the list scrolls
 under it. In a low window or with large text the bar scrolls away with the page.
 
 An open item has one row of buttons on the same bar, over its name: what it is mainly for (such

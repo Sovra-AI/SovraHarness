@@ -166,7 +166,7 @@ fn organized_library_and_project_fit_both_themes(cx: &mut TestAppContext) {
                 reveal(window, "library-more", cx);
                 window.click("library-more", cx);
                 window.render_frame(cx);
-                for id in ["artifact-folders", "artifact-grid", "artifact-search"] {
+                for id in ["artifact-folders", "artifact-list", "artifact-search"] {
                     let bounds = window.find(id).bounds();
                     assert!(
                         bounds.left() >= page.left() && bounds.right() <= page.right(),
@@ -181,7 +181,7 @@ fn organized_library_and_project_fit_both_themes(cx: &mut TestAppContext) {
                 reveal(window, "artifact-clear-filters", cx);
                 window.click("artifact-clear-filters", cx);
                 window.render_frame(cx);
-                assert!(window.try_find("artifact-grid").is_some());
+                assert!(window.try_find("artifact-list").is_some());
                 assert!(window.try_find("artifact-clear-filters").is_none());
                 shell.update(cx, |shell, cx| shell.open_artifact("project", cx));
                 window.render_frame(cx);
@@ -310,7 +310,7 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
                 window.find_all(("artifact-card", 0usize)).is_empty(),
                 "favorites hides the unpinned note"
             );
-            assert!(window.try_find("artifact-grid").is_none());
+            assert!(window.try_find("artifact-list").is_none());
             on_first_view(window, "artifact-search");
             close_filters(window, cx);
             reveal(window, "artifact-clear-filters", cx);
@@ -318,7 +318,7 @@ fn saved_work_leads_the_minimum_window(cx: &mut TestAppContext) {
             window.render_frame(cx);
             assert!(window.try_find("artifact-clear-filters").is_none());
             reveal(window, "artifact-search", cx);
-            on_first_view(window, "artifact-grid");
+            on_first_view(window, "artifact-list");
             on_first_view(window, ("artifact-card", 0usize));
             reveal(window, ("artifact-open", 0usize), cx);
             window.click(("artifact-open", 0usize), cx);
@@ -462,7 +462,7 @@ fn assert_rust_colours(
     assert_eq!(string, theme_role(theme, "string"), "{place} string");
 }
 
-/// Known-language source is coloured on the open piece, and plain in the gallery.
+/// Known-language source is coloured on the open piece, and only told of in the list.
 /// A letter stays ordinary writing. The short library still leads the window.
 #[gpui_kit::test]
 fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
@@ -505,7 +505,7 @@ fn coloured_rust_leads_the_minimum_window(cx: &mut TestAppContext) {
             assert!(
                 sovra_ui::take_saved_work_highlight()
                     .is_none_or(|card| card.language.is_empty()),
-                "every item in the gallery looks alike, a program too"
+                "every item in the list looks alike, a program too"
             );
             assert!(window.try_find("shared-artifacts").is_none());
             on_first_view(window, ("artifact-card", 0usize));
@@ -760,16 +760,16 @@ fn written_work_can_be_marked_ok_to_train_on_at_every_size(cx: &mut TestAppConte
     }
 }
 
-/// Tiles stand side by side where there is room, never run off the page or into
-/// each other, and the details stand beside an open piece only in a wide pane.
+/// Items stand one under the other, never run off the page or into each other,
+/// say where they belong where there is room, and the details stand beside an open piece only in a wide pane.
 #[gpui_kit::test]
-fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext) {
+fn the_list_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext) {
     for mode in [ThemeMode::Light, ThemeMode::Dark] {
-        for (width, height, scale, columns, beside) in [
-            (640., 420., 100, 2, false),
-            (1280., 820., 100, 4, true),
-            (2560., 1440., 100, 4, true),
-            (640., 420., 200, 1, false),
+        for (width, height, scale, places, beside) in [
+            (640., 420., 100, false, false),
+            (1280., 820., 100, true, true),
+            (2560., 1440., 100, true, true),
+            (640., 420., 200, false, false),
         ] {
             let where_ = format!("{width}×{height} at {scale}% {mode:?}");
             let (client, _commands, events) = Client::loopback();
@@ -808,23 +808,38 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                     window.render_frame(cx);
                 }
                 let page = window.find("sovra-artifacts-view").bounds();
-                let tiles: Vec<_> = (0..6usize)
+                let rows: Vec<_> = (0..6usize)
                     .map(|index| window.find(("artifact-card", index)).bounds())
                     .collect();
-                let first_row = tiles
-                    .iter()
-                    .filter(|tile| tile.top() == tiles[0].top())
-                    .count();
-                assert_eq!(first_row, columns, "{where_}: {tiles:?}");
-                for (index, tile) in tiles.iter().enumerate() {
-                    assert!(
-                        tile.left() >= page.left() && tile.right() <= page.right(),
-                        "{where_}: {tile:?} leaves {page:?}"
-                    );
-                    for other in &tiles[index + 1..] {
-                        assert!(!tile.intersects(other), "{where_}: {tile:?} on {other:?}");
-                    }
+                for pair in rows.windows(2) {
+                    assert!(pair[0].bottom() <= pair[1].top(), "{where_}: {pair:?}");
                 }
+                for (index, row) in rows.iter().enumerate() {
+                    assert!(
+                        row.left() >= page.left() && row.right() <= page.right(),
+                        "{where_}: {row:?} leaves {page:?}"
+                    );
+                    let place = window.try_find(("library-project", index));
+                    assert_eq!(place.is_some(), places, "{where_}");
+                    // A long name gives way to what stands beside it.
+                    let name = window.find(("artifact-card-title", index)).bounds();
+                    let when = window.find(("artifact-card-when", index)).bounds();
+                    let chat = window.find(("artifact-show-in-chat-card", index)).bounds();
+                    assert!(
+                        name.right() <= chat.left(),
+                        "{where_}: {name:?} on {chat:?}"
+                    );
+                    assert!(
+                        chat.right() <= when.left(),
+                        "{where_}: {chat:?} on {when:?}"
+                    );
+                    assert!(when.right() <= row.right(), "{where_}: {when:?} in {row:?}");
+                }
+                assert_eq!(
+                    window.find(("artifact-day", 0usize)).label(),
+                    Some("January 1970"),
+                    "{where_}"
+                );
                 // The bar stays while the page runs on under it, except where it
                 // would take too much of a low window: there it scrolls away.
                 let scroll = |window: &mut gpui_kit::Window, down, cx: &mut gpui_kit::App| {
@@ -841,11 +856,11 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                     "{where_}"
                 );
                 assert!(
-                    tiles[0].top() >= bar.bottom(),
-                    "{where_}: {bar:?} hides a tile"
+                    rows[0].top() >= bar.bottom(),
+                    "{where_}: {bar:?} hides an item"
                 );
                 scroll(window, -60., cx);
-                let moved = window.find(("artifact-card", 0usize)).bounds().top() < tiles[0].top();
+                let moved = window.find(("artifact-card", 0usize)).bounds().top() < rows[0].top();
                 let stays = window.find("artifact-bar").bounds().top() == bar.top();
                 if moved {
                     assert_eq!(stays, height > 800., "{where_}: {bar:?}");
@@ -865,7 +880,7 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                 );
                 // The panel opens over the page and moves nothing in it.
                 reveal(window, "library-more", cx);
-                let before = window.find("artifact-grid").bounds();
+                let before = window.find("artifact-list").bounds();
                 window.click("library-more", cx);
                 window.render_frame(cx);
                 let panel = window.find("artifact-folders").bounds();
@@ -876,7 +891,7 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
                         && panel.bottom() <= page.bottom(),
                     "{where_}: the panel {panel:?} leaves {page:?}"
                 );
-                assert_eq!(window.find("artifact-grid").bounds(), before, "{where_}");
+                assert_eq!(window.find("artifact-list").bounds(), before, "{where_}");
                 window.click("library-panel-done", cx);
                 window.render_frame(cx);
                 assert!(window.try_find("artifact-folders").is_none(), "{where_}");

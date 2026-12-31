@@ -185,6 +185,43 @@ impl LocalZone {
         }
     }
 
+    /// The heading a list of saved things puts `at` under: "Today", "Yesterday",
+    /// "Last 7 days", else its month, with the year when that is not this one.
+    pub fn period_words(&self, at: Timestamp, now: Timestamp) -> String {
+        let (then, today) = (self.local(at).days, self.local(now).days);
+        match today - then {
+            ..=0 => return "Today".to_owned(),
+            1 => return "Yesterday".to_owned(),
+            2..=6 => return "Last 7 days".to_owned(),
+            _ => {}
+        }
+        let (year, month, _) = civil_from_days(then);
+        let (this_year, ..) = civil_from_days(today);
+        if year == this_year {
+            month_name(month).to_owned()
+        } else {
+            format!("{} {year}", month_name(month))
+        }
+    }
+
+    /// When something in a list happened, in a word or two: "Just now", "5 min
+    /// ago", "2 hours ago", "Yesterday", "Monday", else "18 July".
+    pub fn short_ago_words(&self, at: Timestamp, now: Timestamp) -> String {
+        let minutes = now.0.saturating_sub(at.0) / 60_000;
+        let days = self.local(now).days - self.local(at).days;
+        match (days, minutes) {
+            (..=0, ..1) => "Just now".to_owned(),
+            (..=0, 1..60) => format!("{minutes} min ago"),
+            (..=0, 60..120) => "1 hour ago".to_owned(),
+            (..=0, _) => format!("{} hours ago", minutes / 60),
+            (1, _) => "Yesterday".to_owned(),
+            (2..=6, _) => crate::civil_date_from_unix_days(self.local(at).days)
+                .3
+                .to_owned(),
+            _ => self.near_day_words(at, now),
+        }
+    }
+
     /// `7 December 2026`: the day `at` falls on by this zone's clock, for
     /// pages that show when something happened to the day.
     pub fn day_words(&self, at: Timestamp) -> String {
@@ -501,5 +538,33 @@ mod tests {
                 .label(Timestamp(0))
                 .contains("could not find")
         );
+    }
+
+    #[test]
+    fn a_list_says_when_in_a_word_or_two_and_under_which_heading() {
+        const HOUR: i64 = 3_600_000;
+        // Monday 20 July 1970, 10:00.
+        let now = Timestamp(200 * DAY_MS + 10 * HOUR);
+        let zone = LocalZone::utc();
+        let before = |ms: i64| {
+            let at = Timestamp(now.0 - ms);
+            (zone.period_words(at, now), zone.short_ago_words(at, now))
+        };
+        for (ms, heading, when) in [
+            // A clock that was set back.
+            (-HOUR, "Today", "Just now"),
+            (5 * 60_000, "Today", "5 min ago"),
+            (HOUR, "Today", "1 hour ago"),
+            (9 * HOUR, "Today", "9 hours ago"),
+            // Only eleven hours, but on the day before.
+            (11 * HOUR, "Yesterday", "Yesterday"),
+            (2 * DAY_MS, "Last 7 days", "Saturday"),
+            (6 * DAY_MS, "Last 7 days", "Tuesday"),
+            (7 * DAY_MS, "July", "13 July"),
+            (40 * DAY_MS, "June", "10 June"),
+            (250 * DAY_MS, "November 1969", "12 November 1969"),
+        ] {
+            assert_eq!(before(ms), (heading.to_owned(), when.to_owned()), "{ms}");
+        }
     }
 }

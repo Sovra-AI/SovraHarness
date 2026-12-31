@@ -703,60 +703,45 @@ fn short(name: &str) -> String {
     }
 }
 
-pub(super) fn project_caption(
-    projects: &[&Project],
-    index: usize,
-    cx: &Context<ArtifactsView>,
-) -> Option<AnyElement> {
+/// The project a piece belongs to, and how many more.
+pub(super) fn places(projects: &[&Project]) -> Option<String> {
     let first = projects.first()?;
-    let label = if projects.len() == 1 {
+    Some(if projects.len() == 1 {
         first.name.clone()
     } else {
         format!("{} +{}", first.name, projects.len() - 1)
-    };
-    Some(
-        div()
-            .id(("library-project", index))
-            .test_support()
-            .role(Role::Label)
-            .aria_label(label.clone())
-            .w_full()
-            .min_w_0()
-            .truncate()
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(cx.theme().link)
-            .child(label)
-            .into_any_element(),
-    )
+    })
 }
 
-pub(super) fn card(
+pub(super) fn entry_row(
     entry: Entry<'_>,
     index: usize,
     read_as: &ReadAs,
-    low: bool,
+    narrow: bool,
     cx: &Context<ArtifactsView>,
 ) -> AnyElement {
     if let Destination::Saved(a) = entry.destination {
-        return artifact_card(a, &entry.projects, index, read_as, low, cx);
+        return artifact_row(a, &entry.projects, index, read_as, narrow, cx);
     }
     let Some(project) = entry.projects.first() else {
         return div().into_any_element();
     };
     let id = project.id.clone();
+    let when = entry
+        .changed_at()
+        .map(|at| read_as.zone.short_ago_words(at, now()));
     let title = entry.title.into_owned();
     let look = match entry.destination {
         Destination::Saved(_) => unreachable!("saved work uses its original card"),
         Destination::Source(kind, source_index, path) => {
             let path = path.to_owned();
-            let (icon, says, sign) = match kind {
-                SourceKind::Note => (IconName::StickyNote, "Project note", "A note in a project"),
-                SourceKind::Folder => (IconName::FolderOpen, "Folder", "A folder on this computer"),
-                SourceKind::File => (IconName::FileText, "Document", "A file on this computer"),
+            let (icon, says) = match kind {
+                SourceKind::Note => (IconName::StickyNote, "A note in a project"),
+                SourceKind::Folder => (IconName::FolderOpen, "A folder on this computer"),
+                SourceKind::File => (IconName::FileText, "A file on this computer"),
             };
             Look {
                 icon,
-                sign,
                 says: says.to_owned(),
                 opens: format!("Open {title} in {}", project.name),
                 open_id: "library-open",
@@ -783,8 +768,7 @@ pub(super) fn card(
             let meeting = meeting.to_owned();
             Look {
                 icon: IconName::Calendar,
-                sign: "Notes from a meeting",
-                says: "Meeting notes".into(),
+                says: "Notes from a meeting".into(),
                 opens: format!("Open {title} in {}", project.name),
                 open_id: "library-open",
                 open: Box::new(cx.listener(move |view, _, window, cx| {
@@ -805,8 +789,7 @@ pub(super) fn card(
                     RecordingSource::Microphone => IconName::Mic,
                     RecordingSource::System => IconName::Music,
                 },
-                sign: "Plays in your media player",
-                says: format!("{} · On this computer", recording.size_label()),
+                says: format!("Plays in your media player · {}", recording.size_label()),
                 opens: format!("Play {title} from {}", project.name),
                 open_id: "library-play",
                 open: Box::new(cx.listener(move |view, _, _, cx| {
@@ -855,27 +838,26 @@ pub(super) fn card(
         .accessibility_label(format!("View project {}", project.name))
         .on_click(cx.listener(move |view, _, _, cx| view.go_to_project(&project_id, cx))),
     );
-    let mut words = vec![
-        tile::name(("library-item-title", index), &title, cx),
-        tile::caption(("library-item-meta", index), look.says, cx),
-    ];
-    words.extend(project_caption(&entry.projects, index, cx));
-    tile::tile(
-        tile::Tile {
-            ids: tile::TileIds {
-                tile: ("library-item", index).into(),
-                picture: ("library-item-picture", index).into(),
+    row::row(
+        row::Row {
+            ids: row::RowIds {
+                row: ("library-item", index).into(),
                 open: (look.open_id, index).into(),
-                words: ("library-item-words", index).into(),
+                name: ("library-item-title", index).into(),
+                gist: ("library-item-meta", index).into(),
+                place: ("library-project", index).into(),
+                when: ("library-item-when", index).into(),
             },
-            picture: tile::Picture {
-                glance: &Glance::Sign(look.sign),
-                icon: look.icon,
-            },
+            icon: look.icon,
+            name: title.clone(),
+            favorite: false,
+            gist: look.says,
+            notice: None,
+            place: places(&entry.projects),
+            when,
             opens: look.opens,
-            words,
             quick,
-            low,
+            narrow,
         },
         look.open,
         cx,
@@ -891,8 +873,7 @@ type Pressed = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
 /// How something that lives in a project is shown, and what opens it.
 struct Look {
     icon: IconName,
-    /// What its picture says, as there is no text of it to show here.
-    sign: &'static str,
+    /// What it is, as there is no text of it to show here.
     says: String,
     opens: String,
     open_id: &'static str,

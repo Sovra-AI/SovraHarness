@@ -82,6 +82,22 @@ impl Entry<'_> {
             Destination::Meeting(_) => Section::Meetings,
         }
     }
+
+    /// The moment the list is ordered by, for the heading it stands under.
+    /// `None` when it is ordered by name.
+    pub fn listed_at(&self, sort: ArtifactSort) -> Option<Timestamp> {
+        match sort {
+            ArtifactSort::Recent => Some(self.updated),
+            ArtifactSort::Oldest => Some(self.created),
+            ArtifactSort::Name => None,
+        }
+    }
+
+    /// When it changed. A file or note of a project has no time of its own, only
+    /// that of its project, so nothing is claimed about it.
+    pub fn changed_at(&self) -> Option<Timestamp> {
+        (!matches!(self.destination, Destination::Source(..))).then_some(self.updated)
+    }
 }
 
 #[derive(Debug, Default)]

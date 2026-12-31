@@ -1,7 +1,7 @@
-- **Artifacts is a gallery you can recognise things in.** Each saved item is a calm
-  tile that shows a little of what is inside: lines of a letter, rows of a
-  table, ticks on a list, the steps of a workflow. Press anywhere on it to open it.
-  Every tile has the same look, whatever kind it is.
+- **Artifacts is a clean list you can look through quickly.** Your things stand under
+  Today, Yesterday, Last 7 days and earlier months, with no boxes around them. Under
+  each name are a few words from inside it, such as how far a checklist is and what
+  comes next. Press anywhere on an item to open it.
 - **Search and buttons float over your work.** They stay in reach on one see-through glass bar while
   the page scrolls under it. Where that would hide too much, in a low window or with
   large text, the bar scrolls away with the page. The order, favorites, folders and types
