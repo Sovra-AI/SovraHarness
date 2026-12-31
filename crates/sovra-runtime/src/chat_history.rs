@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_channel::Sender;
+use futures::future::BoxFuture;
 use sovra_core::workflow_chat::{
     is_open_to_workflows, is_workflow_chat, keep_lines_not_seen, keep_workflow_lines,
     places_to_talk_in, workflow_chat_id, workflow_chat_thread, workflow_line_events,
@@ -14,6 +15,10 @@ use sovra_core::{ChatMessage, ChatThread, Event, MemoryStore, Timestamp};
 enum Action {
     Load,
     Save(Box<ChatThread>),
+    /// A copy taken between two steps of a reply that goes on ([`Steps`]).
+    Step(Box<ChatThread>),
+    /// What waits is written now, and whoever asked hears when it is.
+    WriteNow(tokio::sync::oneshot::Sender<()>),
     /// A copy a window saved that a newer copy took the place of before it was
     /// written. It still tells which lines that window has shown.
     Replaced(Box<ChatThread>),
@@ -312,11 +317,99 @@ const LOAD_ATTEMPTS: u32 = 4;
 /// The wait before the second try; each later wait is three times longer.
 const LOAD_RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// The copies taken between two steps of a reply. A copy is the whole chat, and a reply
+/// can have hundreds of steps, so they are written seldom: the newest one stands for all
+/// before it. Whatever reads what is saved, or ends the time in which it can be, has
+/// them written first.
+#[derive(Default)]
+struct Steps {
+    /// The newest of each chat that is not written yet.
+    waiting: BTreeMap<String, Box<ChatThread>>,
+    /// When each chat was written last, and how long that took.
+    written: BTreeMap<String, (tokio::time::Instant, std::time::Duration)>,
+}
+
+impl Steps {
+    /// When the waiting copy of `chat` is to be written; at once when it was not
+    /// written lately.
+    fn due(&self, chat: &str) -> Option<tokio::time::Instant> {
+        let (at, took) = self.written.get(chat)?;
+        Some(*at + crate::code::saving::gap(true, *took))
+    }
+
+    /// When the next one is to be written.
+    fn next_due(&self) -> Option<tokio::time::Instant> {
+        let due = self.waiting.keys().filter_map(|chat| self.due(chat));
+        due.min()
+    }
+
+    fn all(&mut self) -> impl Iterator<Item = Action> {
+        std::mem::take(&mut self.waiting)
+            .into_values()
+            .map(Action::Save)
+    }
+
+    fn wrote(&mut self, chat: String, took: std::time::Duration) {
+        let now = tokio::time::Instant::now();
+        self.written.insert(chat, (now, took));
+    }
+
+    /// `taken` without the copies that wait, and with those whose time has come.
+    fn let_through(&mut self, taken: Vec<Action>) -> Vec<Action> {
+        let mut through = Vec::with_capacity(taken.len());
+        for action in taken {
+            match action {
+                Action::Step(thread) => {
+                    // The chat is written now anyway.
+                    let written_now = through
+                        .iter()
+                        .any(|other| matches!(other, Action::Save(one) if one.id == thread.id));
+                    if written_now {
+                        through.push(Action::Save(thread));
+                    } else if let Some(older) = self.waiting.insert(thread.id.clone(), thread) {
+                        through.push(Action::Replaced(older));
+                    }
+                }
+                Action::Save(thread) => {
+                    through.extend(self.waiting.remove(&thread.id).map(Action::Replaced));
+                    through.push(Action::Save(thread));
+                }
+                Action::Delete { session, at } => {
+                    // A deleted chat is kept, so it is kept whole.
+                    through.extend(self.waiting.remove(&session).map(Action::Save));
+                    through.push(Action::Delete { session, at });
+                }
+                Action::Load | Action::Say(_) | Action::WriteNow(_) => {
+                    through.extend(self.all());
+                    through.push(action);
+                }
+                Action::Replaced(_) | Action::PressedIn(_) => through.push(action),
+            }
+        }
+        let now = tokio::time::Instant::now();
+        let ready: Vec<String> = self
+            .waiting
+            .keys()
+            .filter(|chat| self.due(chat).is_none_or(|due| due <= now))
+            .cloned()
+            .collect();
+        for chat in ready {
+            through.extend(self.waiting.remove(&chat).map(Action::Save));
+        }
+        // Only what a copy still has to wait for is worth knowing.
+        let Self { waiting, written } = self;
+        written.retain(|chat, (at, took)| {
+            waiting.contains_key(chat) || *at + crate::code::saving::gap(true, *took) > now
+        });
+        through
+    }
+}
+
 /// Marks a snapshot of a chat as replaced, so that it is not written, when a
 /// newer snapshot of the same chat is also waiting. The order is kept, and
 /// nothing is replaced across a reload, which must see everything saved before
 /// it, or across a line that is added: a chat that was just begun must be there
-/// for it.
+/// for it. Nor across somebody who waits until everything is written.
 fn newest_saves(waiting: Vec<Action>) -> Vec<Action> {
     let superseded: Vec<bool> = waiting
         .iter()
@@ -327,7 +420,9 @@ fn newest_saves(waiting: Vec<Action>) -> Vec<Action> {
             };
             waiting[index + 1..]
                 .iter()
-                .take_while(|later| !matches!(later, Action::Load | Action::Say(_)))
+                .take_while(|later| {
+                    !matches!(later, Action::Load | Action::Say(_) | Action::WriteNow(_))
+                })
                 .any(|later| matches!(later, Action::Save(newer) if newer.id == thread.id))
         })
         .collect();
@@ -373,20 +468,23 @@ impl ChatHistoryRuntime {
         let task = handle.spawn(async move {
             // Writes that failed, oldest first, tried again with whatever comes next.
             let mut unwritten: Vec<Action> = Vec::new();
+            let mut steps = Steps::default();
             let mut open = OpenChats::default();
             let mut load_failed = false;
             let mut told: Option<&'static str> = None;
             loop {
-                let first = if unwritten.is_empty() {
-                    match receiver.recv().await {
-                        Ok(action) => Some(action),
-                        Err(_) => break,
-                    }
-                } else {
-                    match tokio::time::timeout(WRITE_RETRY, receiver.recv()).await {
+                let retry =
+                    (!unwritten.is_empty()).then(|| tokio::time::Instant::now() + WRITE_RETRY);
+                let first = if let Some(by) = steps.next_due().into_iter().chain(retry).min() {
+                    match tokio::time::timeout_at(by, receiver.recv()).await {
                         Ok(Ok(action)) => Some(action),
                         Ok(Err(_)) => break,
                         Err(_) => None,
+                    }
+                } else {
+                    match receiver.recv().await {
+                        Ok(action) => Some(action),
+                        Err(_) => break,
                     }
                 };
                 // Everything already waiting is taken together, so several
@@ -396,8 +494,23 @@ impl ChatHistoryRuntime {
                 while let Ok(next) = receiver.try_recv() {
                     waiting.push(next);
                 }
-                for action in newest_saves(waiting) {
-                    match Self::apply(store.as_ref(), &events, &mut open, action).await {
+                for action in newest_saves(steps.let_through(waiting)) {
+                    let saved = match &action {
+                        Action::Save(thread) => Some(thread.id.clone()),
+                        Action::Load
+                        | Action::Step(_)
+                        | Action::WriteNow(_)
+                        | Action::Replaced(_)
+                        | Action::Delete { .. }
+                        | Action::PressedIn(_)
+                        | Action::Say(_) => None,
+                    };
+                    let began = tokio::time::Instant::now();
+                    let applied = Self::apply(store.as_ref(), &events, &mut open, action).await;
+                    if let Some(chat) = saved {
+                        steps.wrote(chat, began.elapsed());
+                    }
+                    match applied {
                         Applied::Done => {}
                         Applied::Loaded(loaded) => load_failed = !loaded,
                         Applied::NotWritten(action) => unwritten.push(action),
@@ -422,6 +535,7 @@ impl ChatHistoryRuntime {
                 }
             }
             // Closing: one last try for what is still unwritten.
+            unwritten.extend(steps.all());
             for action in newest_saves(unwritten) {
                 Self::apply(store.as_ref(), &events, &mut open, action).await;
             }
@@ -465,7 +579,8 @@ impl ChatHistoryRuntime {
                 }
                 Applied::Loaded(false)
             }
-            Action::Save(thread) => {
+            // A step comes here as a save, once it has waited long enough.
+            Action::Save(thread) | Action::Step(thread) => {
                 let Some(store) = store else {
                     return Applied::Done;
                 };
@@ -477,6 +592,10 @@ impl ChatHistoryRuntime {
                     tracing::warn!(%error, "failed to save chat thread");
                     return Applied::NotWritten(Action::Save(thread));
                 }
+                Applied::Done
+            }
+            Action::WriteNow(heard) => {
+                let _ = heard.send(());
                 Applied::Done
             }
             Action::Replaced(thread) => {
@@ -539,6 +658,32 @@ impl ChatHistoryRuntime {
         let _ = self.commands.try_send(Action::Save(thread));
     }
 
+    /// Saves a copy taken between two steps of a reply, a little later when the chat
+    /// was written just now.
+    pub(crate) fn save_step(&self, thread: Box<ChatThread>) {
+        let _ = self.commands.try_send(Action::Step(thread));
+    }
+
+    /// Has the steps that wait written now.
+    pub(crate) fn write_now(&self) {
+        let (heard, _) = tokio::sync::oneshot::channel();
+        let _ = self.commands.try_send(Action::WriteNow(heard));
+    }
+
+    /// The same for somebody who has to wait until they are.
+    pub(crate) fn writer(&self) -> Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync> {
+        let commands = self.commands.clone();
+        Arc::new(move || {
+            let (heard, hears) = tokio::sync::oneshot::channel();
+            let asked = commands.try_send(Action::WriteNow(heard)).is_ok();
+            Box::pin(async move {
+                if asked {
+                    let _ = hears.await;
+                }
+            })
+        })
+    }
+
     pub(crate) fn delete(&self, session: String) {
         let _ = self.commands.try_send(Action::Delete {
             session,
@@ -579,6 +724,8 @@ pub(crate) mod tests {
             .map(|action| match action {
                 Action::Load => "load".to_owned(),
                 Action::Save(thread) => format!("save {} {}", thread.id, thread.title),
+                Action::Step(thread) => format!("step {} {}", thread.id, thread.title),
+                Action::WriteNow(_) => "write now".to_owned(),
                 Action::Replaced(thread) => format!("replaced {} {}", thread.id, thread.title),
                 Action::Delete { session, .. } => format!("delete {session}"),
                 Action::PressedIn(chat) => format!("pressed in {chat}"),
@@ -811,6 +958,137 @@ pub(crate) mod tests {
         assert_eq!(next_notice(&seen).await, None);
         assert_eq!(store.saved.lock().unwrap().len(), 1);
         history.stop().await;
+    }
+
+    const STEP_GAP: std::time::Duration = crate::code::saving::SOON;
+
+    /// The chat `a` after so many steps of a reply.
+    fn after_steps(steps: usize) -> Box<ChatThread> {
+        let mut thread = ChatThread::new("a", Timestamp(1));
+        thread.title = format!("step {steps}");
+        Box::new(thread)
+    }
+
+    fn saved(store: &Broken) -> Vec<String> {
+        store.saved.lock().unwrap().clone()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_steps_of_a_reply_are_written_seldom_and_its_end_at_once() {
+        let store = Broken::mended();
+        let (mut history, _seen) = runs_on(&store);
+        // The person's message.
+        history.save(after_steps(0));
+        for step in 1..=50 {
+            tokio::time::sleep(STEP_GAP / 10).await;
+            history.save_step(after_steps(step));
+        }
+        // Fifty steps in the time of five waits.
+        tokio::time::sleep(STEP_GAP / 100).await;
+        let written = saved(&store).len();
+        assert!((5..=7).contains(&written), "{:?}", saved(&store));
+        history.save(after_steps(51));
+        tokio::time::sleep(STEP_GAP / 100).await;
+        assert_eq!(saved(&store).len(), written + 1);
+        assert_eq!(saved(&store).last().unwrap(), "a step 51");
+        // Nothing older is written after that.
+        tokio::time::sleep(STEP_GAP * 3).await;
+        assert_eq!(saved(&store).len(), written + 1);
+        history.stop().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_step_is_written_by_itself_when_nothing_comes_after_it() {
+        let store = Broken::mended();
+        let (mut history, _seen) = runs_on(&store);
+        history.save(after_steps(0));
+        tokio::time::sleep(STEP_GAP / 100).await;
+        history.save_step(after_steps(1));
+        tokio::time::sleep(STEP_GAP / 2).await;
+        history.save_step(after_steps(2));
+        tokio::time::sleep(STEP_GAP).await;
+        assert_eq!(saved(&store), ["a step 0", "a step 2"]);
+        history.stop().await;
+    }
+
+    /// Everything that reads what is saved, or ends the time in which it can be saved.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_waits_is_written_before_anything_that_would_lose_it() {
+        for way_out in ["close", "lock", "load", "delete", "say"] {
+            let store = Broken::mended();
+            let (mut history, seen) = runs_on(&store);
+            history.save(after_steps(0));
+            tokio::time::sleep(STEP_GAP / 100).await;
+            history.save_step(after_steps(1));
+            tokio::time::sleep(STEP_GAP / 100).await;
+            assert_eq!(saved(&store), ["a step 0"], "{way_out}: it waits");
+            match way_out {
+                "close" => history.stop().await,
+                "lock" => history.write_now(),
+                "load" => history.load(),
+                "delete" => history.delete("a".into()),
+                _ => {
+                    let lines = history.lines();
+                    let there = places(Some("a"), None);
+                    let said = heard(lines.say(there, line("l-1", "Hello"), Timestamp(5)));
+                    said.await.unwrap();
+                }
+            }
+            tokio::time::sleep(STEP_GAP / 100).await;
+            assert_eq!(saved(&store)[1], "a step 1", "{way_out}");
+            if way_out == "delete" {
+                let threads = store.threads.lock().unwrap();
+                assert!(!threads["a"].is_active(), "it stays deleted");
+            }
+            drop(seen);
+            if way_out != "close" {
+                history.stop().await;
+            }
+        }
+    }
+
+    /// A step that could not be written is kept like any other change.
+    #[tokio::test(start_paused = true)]
+    async fn a_newer_step_takes_the_place_of_one_that_could_not_be_written() {
+        let store = Arc::new(Broken::default());
+        let (mut history, seen) = runs_on(&store);
+        history.save_step(after_steps(1));
+        assert!(next_notice(&seen).await.is_some());
+        history.save_step(after_steps(2));
+        tokio::time::sleep(STEP_GAP / 100).await;
+        store
+            .mended
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(next_notice(&seen).await, None);
+        tokio::time::sleep(STEP_GAP * 3).await;
+        assert_eq!(saved(&store), ["a step 2"]);
+        history.stop().await;
+    }
+
+    /// Together with a save of the same chat a step costs nothing more.
+    #[test]
+    fn a_step_that_comes_with_a_save_is_written_with_it() {
+        let step = |id: &str, title: &str| match save(id, title) {
+            Action::Save(thread) => Action::Step(thread),
+            other => other,
+        };
+        let mut steps = Steps::default();
+        steps.wrote("b".into(), std::time::Duration::ZERO);
+        let taken = vec![
+            save("a", "1"),
+            step("a", "2"),
+            step("b", "1"),
+            step("b", "2"),
+        ];
+        assert_eq!(
+            names(&newest_saves(steps.let_through(taken))),
+            ["replaced a 1", "save a 2", "replaced b 1"]
+        );
+        assert!(steps.next_due().is_some(), "the newest of b waits");
+        // Whatever a step was for, a later save has it.
+        let through = steps.let_through(vec![save("b", "3")]);
+        assert_eq!(names(&through), ["replaced b 2", "save b 3"]);
+        assert_eq!(steps.next_due(), None);
     }
 
     #[test]

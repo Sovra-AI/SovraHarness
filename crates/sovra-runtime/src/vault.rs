@@ -36,6 +36,8 @@ const AUTO_LOCK_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// to let go of what they have open. They need a moment to finish what they
 /// are writing down; a step that takes longer is cut off and looked into later.
 const WORKFLOWS_LET_GO: Duration = Duration::from_secs(10);
+/// How long locking waits for the steps of a reply that are not saved yet.
+const WRITE_BEFORE_LOCK: Duration = Duration::from_secs(5);
 /// How often opening memory is tried while something may still have it open,
 /// and how long it waits in between.
 const OPEN_TRIES: usize = 15;
@@ -362,6 +364,8 @@ struct InitialState {
 /// Hooks invoked when vault lock/unlock state changes.
 pub(crate) struct VaultHooks {
     pub(crate) on_unlock: Arc<dyn Fn() + Send + Sync>,
+    /// Writes what is still to be saved, while the store is there to take it.
+    pub(crate) before_lock: Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>,
     pub(crate) on_lock: Arc<dyn Fn() + Send + Sync>,
     pub(crate) gate: WorkspaceAccessGate,
 }
@@ -1176,6 +1180,13 @@ impl Actor {
         self.hooks.gate.set_vault_locked(true);
         self.hooks.gate.workflows_stand_back().await;
         self.hooks.gate.workflows_let_go();
+        // Locking is never put off for long: a disk that hangs is not waited for.
+        if tokio::time::timeout(WRITE_BEFORE_LOCK, (self.hooks.before_lock)())
+            .await
+            .is_err()
+        {
+            tracing::warn!("a conversation was still being saved when Sovra locked");
+        }
 
         // Flush encrypted memory BEFORE locking the cipher (zeroizing the DEK).
         if let Some(store) = switchable.unmount().await

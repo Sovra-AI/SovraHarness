@@ -47,6 +47,9 @@ mod small_context;
 #[path = "models/tiers.rs"]
 mod tiers;
 
+#[path = "models/laya_in_memory.rs"]
+mod laya_in_memory;
+
 #[path = "models/whatsapp.rs"]
 mod whatsapp;
 
@@ -97,12 +100,15 @@ impl Fixture {
         Self { path, repo }
     }
     fn start(&self) -> Client {
+        self.start_with_laya(None)
+    }
+    fn start_with_laya(&self, laya: Option<sovra_runtime::LayaSetup>) -> Client {
         sovra_runtime::start_with_models(
             "test",
             AgentConfig::default(),
             None,
             Some(ModelsConfig {
-                laya: None,
+                laya,
                 hardware: None,
                 readiness: None,
                 repository: self.repo.clone(),

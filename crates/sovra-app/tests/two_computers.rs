@@ -381,6 +381,7 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
     mum.send(GroupCommand::SetFederated(FederatedSettings {
         answer: true,
         ask: false,
+        ..FederatedSettings::default()
     }));
     mum.wait("Mum's answering switched on", |event| match event {
         GroupEvent::Federated { settings, .. } if settings.answer => Some(()),

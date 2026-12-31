@@ -4,7 +4,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, Theme, ThemeMode,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, Theme, ThemeMode,
     button::ButtonVariants as _, checkbox::Checkbox, h_flex, input::Input, v_flex,
 };
 use gpui_kit::{
@@ -35,24 +35,35 @@ const CONTEXT_STARTERS: [(&str, &str); 3] = [
     ),
 ];
 
-pub(crate) fn settings_section(
+pub(crate) fn connection_section(
     id: &'static str,
     title: &'static str,
     description: &'static str,
     cx: &App,
 ) -> impl gpui_kit::ParentElement + IntoElement + use<> {
+    settings_section(id, title, description, cx)
+        .p(design::tokens(cx).space.medium)
+        .sovra_surface(Surface::Matte, cx)
+}
+
+pub(crate) fn settings_section(
+    id: &'static str,
+    title: &'static str,
+    description: &'static str,
+    cx: &App,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
     let t = design::tokens(cx);
     v_flex()
         .id(id)
         .test_support()
         .w_full()
-        .p(t.space.medium)
+        .min_w_0()
         .gap(t.space.small)
-        .sovra_surface(Surface::Matte, cx)
         .child({
             let mut title_el = div()
                 .id(format!("{id}-title"))
                 .test_support()
+                .role(gpui_kit::Role::Heading)
                 .aria_label(title)
                 .sovra_text(TextRole::SectionTitle, cx);
             if design::is_rtl(cx) {
@@ -118,7 +129,7 @@ impl ModelsView {
         settings_section(
             "settings-updates",
             "Sovra version",
-            "Sovra looks for new versions by itself. When one is released, the bell says so straight away, and one click installs it. Your chats and settings stay as they are.",
+            "Check your version and see whether an update is available.",
             cx,
         )
         .child(
@@ -142,7 +153,7 @@ impl ModelsView {
         settings_section(
             "settings-closing",
             "When you close Sovra",
-            "If sessions are working, or something else is running, only the window closes and the work carries on. Open Sovra again to see it. If nothing is running, Sovra quits. A crash, an update, or signing out of the computer, restarting it or turning it off stops your sessions.",
+            "Closing the window lets active work continue. Reopen Sovra to check progress. If nothing is running, Sovra quits. A crash, update, sign-out, restart or shutdown stops your sessions.",
             cx,
         )
         .child(
@@ -165,7 +176,28 @@ impl ModelsView {
     }
 }
 
-pub(crate) fn settings_page(content: gpui_kit::AnyElement, cx: &App) -> impl IntoElement + use<> {
+fn matches_setting(query: &str, keywords: &str, labels: &[&str]) -> bool {
+    query.split_whitespace().all(|word| {
+        keywords.contains(word)
+            || labels
+                .iter()
+                .any(|label| label.to_lowercase().contains(word))
+    })
+}
+
+fn group_heading(id: &'static str, title: &'static str, cx: &App) -> gpui_kit::AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(gpui_kit::Role::Heading)
+        .aria_label(title)
+        .pt(design::tokens(cx).space.medium)
+        .sovra_text(TextRole::Title, cx)
+        .child(title)
+        .into_any_element()
+}
+
+fn settings_frame(cx: &App) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
     let t = design::tokens(cx);
     v_flex()
         .id("sovra-settings-view")
@@ -173,20 +205,39 @@ pub(crate) fn settings_page(content: gpui_kit::AnyElement, cx: &App) -> impl Int
         .size_full()
         .min_w_0()
         .min_h_0()
-        .p(t.space.large)
-        .child(
-            v_flex()
-                .id("settings-sections")
-                .test_support()
-                .role(gpui_kit::Role::ScrollView)
-                .aria_label("Settings")
-                .w_full()
-                .flex_1()
-                .min_h_0()
-                .items_center()
-                .overflow_y_scroll()
-                .child(content),
-        )
+        .px(t.space.medium)
+}
+
+fn settings_scroller(
+    cx: &App,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
+    let t = design::tokens(cx);
+    v_flex()
+        .id("settings-sections")
+        .test_support()
+        .role(gpui_kit::Role::ScrollView)
+        .aria_label("Settings")
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .items_center()
+        .py(t.space.medium)
+        .gap(t.space.medium)
+        .overflow_y_scroll()
+}
+
+pub(crate) fn settings_page(content: gpui_kit::AnyElement, cx: &App) -> impl IntoElement + use<> {
+    settings_frame(cx).child(settings_scroller(cx).child(content))
+}
+
+fn column(cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    v_flex()
+        .w_full()
+        .max_w(t.layout.reading_width)
+        .min_w_0()
+        .flex_shrink_0()
+        .gap(t.space.large)
 }
 
 impl ModelsView {
@@ -224,6 +275,7 @@ impl ModelsView {
                 .gap(t.space.small)
                 .child(
                     design::button("settings-closing-back", "Back to Settings", cx)
+                        .icon(IconName::ArrowLeft)
                         .small()
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.closing_open = false;
@@ -242,6 +294,7 @@ impl ModelsView {
                 .gap(t.space.small)
                 .child(
                     design::button("settings-bug-reports-back", "Back to Settings", cx)
+                        .icon(IconName::ArrowLeft)
                         .small()
                         .on_click(cx.listener(|view, _, _, cx| {
                             view.bug_reports_open = false;
@@ -260,60 +313,85 @@ impl ModelsView {
             page = page.child(self.render_bug_reports(cx));
             return settings_page(page.into_any_element(), cx).into_any_element();
         }
-        let mut page = v_flex()
-            .id("settings-column")
-            .test_support()
+        self.render_settings_home(cx)
+    }
+
+    fn render_settings_home(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let t = design::tokens(cx);
+        let raw = self.settings_search.read(cx).value();
+        let query = raw.trim().to_lowercase();
+        let title = design::chrome(cx, ChromeKey::SettingsTitle);
+        let mut search = h_flex()
             .w_full()
-            .max_w(t.layout.reading_width)
             .min_w_0()
-            .mx_auto()
-            .flex_shrink_0()
-            .gap(t.space.large)
+            .sovra_surface(Surface::Glass, cx)
+            .p(t.space.compact)
             .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child({
-                        let title = design::chrome(cx, ChromeKey::SettingsTitle);
-                        design::page_header(
-                            title,
-                            design::chrome(cx, ChromeKey::SettingsSubtitle),
-                            cx,
-                        )
-                        .id("settings-page-title")
-                        .test_support()
-                        .aria_label(title)
-                    })
-                    .child(
-                        design::button("settings-open-security", "Account & security", cx)
+                Input::new(&self.settings_search)
+                    .id("settings-search")
+                    .aria_label("Find a setting")
+                    .prefix(
+                        Icon::new(IconName::Search)
                             .small()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.security_open = true;
-                                cx.notify();
-                            })),
+                            .text_color(t.text_secondary),
                     )
-                    .child(
-                        design::button("settings-this-computer", "This computer", cx)
-                            .small()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.remote_only = true;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        design::button(
-                            "settings-restart-tour",
-                            design::chrome(cx, ChromeKey::SettingsTour),
-                            cx,
-                        )
-                        .small()
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.emit(crate::models_view::StartSystemTour);
-                        })),
-                    ),
+                    .min_w_0()
+                    .flex_1(),
             );
+        if !raw.is_empty() {
+            search = search.child(
+                design::quiet_icon_button("settings-search-clear", IconName::X, "Clear search", cx)
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.settings_search.update(cx, |input, cx| {
+                            input.set_value("", window, cx);
+                            input.focus(window, cx);
+                        });
+                        view.settings_scroll.set_offset(gpui_kit::Point::default());
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut heading = h_flex()
+            .w_full()
+            .justify_between()
+            .flex_wrap()
+            .gap(t.space.small)
+            .child(
+                div()
+                    .id("settings-page-title")
+                    .test_support()
+                    .role(gpui_kit::Role::Heading)
+                    .aria_label(title)
+                    .sovra_text(TextRole::PageTitle, cx)
+                    .child(title),
+            );
+        let tour = design::chrome(cx, ChromeKey::SettingsTour);
+        let show_tour = matches_setting(&query, "take a tour help guide tutorial", &[tour]);
+        if show_tour {
+            heading = heading.child(
+                design::button("settings-restart-tour", tour, cx)
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(crate::models_view::StartSystemTour);
+                    })),
+            );
+        }
+        let header = column(cx).gap(t.space.small).child(heading).child(search);
+        let mut frame = settings_frame(cx)
+            .relative()
+            .items_center()
+            .child(design::low_pane_probe(cx, |view: &mut Self| {
+                &mut view.settings_low
+            }));
+        let mut scroll = settings_scroller(cx).track_scroll(&self.settings_scroll);
+        // Keep search available while browsing, unless it would crowd out the form.
+        if self.settings_low {
+            scroll = scroll.child(header);
+        } else {
+            frame = frame.pt(t.space.medium).child(header);
+        }
+        let mut page = column(cx).id("settings-column").test_support();
         if let Some(error) = &self.state.error {
             page = page.child(
                 caption(error.clone(), cx)
@@ -332,12 +410,180 @@ impl ModelsView {
                     .aria_label(notice.clone()),
             );
         }
-        settings_page(
-            page.child(
-                v_flex()
-                    .w_full()
-                    .gap(t.space.small)
-                    .child(Self::render_appearance_section(cx))
+        let results = self.settings_results(&query, cx);
+        if results.is_empty() && !show_tour {
+            let message = "No settings found. Try “phone”, “password” or “text size”.";
+            page = page.child(
+                caption(message, cx)
+                    .id("settings-no-results")
+                    .test_support()
+                    .role(gpui_kit::Role::Status)
+                    .aria_label(message),
+            );
+        }
+        frame
+            .child(scroll.child(page.children(results)))
+            .into_any_element()
+    }
+
+    fn settings_results(&self, query: &str, cx: &mut Context<Self>) -> Vec<gpui_kit::AnyElement> {
+        // Search labels and synonyms only. Never index field contents or credentials.
+        let mut results = Vec::new();
+        let account = matches_setting(
+            query,
+            "account & security password change sign in sign out encryption recovery key lock automatic auto-lock rename local data privacy",
+            &[],
+        );
+        let computer = matches_setting(
+            query,
+            "this computer name rename phone android iphone mobile device remote control pair qr code connect disconnect",
+            &[],
+        );
+        if account || computer {
+            let mut actions = h_flex()
+                .w_full()
+                .flex_wrap()
+                .gap(design::tokens(cx).space.small);
+            if account {
+                actions = actions.child(
+                    design::button("settings-open-security", "Account & security", cx)
+                        .small()
+                        .ghost()
+                        .icon(IconName::ShieldCheck)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.security_open = true;
+                            cx.notify();
+                        })),
+                );
+            }
+            if computer {
+                actions = actions.child(
+                    design::button("settings-this-computer", "This computer", cx)
+                        .small()
+                        .ghost()
+                        .icon(IconName::MonitorPlay)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.remote_only = true;
+                            cx.notify();
+                        })),
+                );
+            }
+            results.push(actions.into_any_element());
+            if computer && !query.is_empty() {
+                results.push(
+                    caption(
+                        "Open This computer to rename it, pair a phone or disconnect a device.",
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+        }
+        if matches_setting(
+            query,
+            "appearance theme light dark mode text size font zoom larger smaller colour color interface scale",
+            &[
+                design::chrome(cx, ChromeKey::SettingsAppearanceTitle),
+                design::chrome(cx, ChromeKey::SettingsLight),
+                design::chrome(cx, ChromeKey::SettingsDark),
+                design::chrome(cx, ChromeKey::SettingsTextSize),
+            ],
+        ) {
+            results.push(Self::render_appearance_section(cx).into_any_element());
+        }
+        let language = design::chrome(cx, ChromeKey::SettingsLanguageTitle);
+        let languages: Vec<_> = world_languages()
+            .iter()
+            .copied()
+            .filter(|info| {
+                matches_setting(
+                    query,
+                    "language translation",
+                    &[language, info.native_name, info.english_name],
+                )
+            })
+            .collect();
+        if !languages.is_empty() {
+            results.push(
+                self.render_language_section(languages, cx)
+                    .into_any_element(),
+            );
+        }
+        if matches_setting(
+            query,
+            "connections services apps accounts ai models api keys email",
+            &[design::chrome(cx, ChromeKey::SettingsConnectionsTitle)],
+        ) {
+            results.push(Self::render_open_connections_section(cx).into_any_element());
+        }
+        if matches_setting(
+            query,
+            "groups share family team documents",
+            &[design::chrome(cx, ChromeKey::NavGroups)],
+        ) {
+            results.push(Self::render_open_groups_section(cx).into_any_element());
+        }
+        if account {
+            results.push(self.render_security_summary_section(cx).into_any_element());
+        }
+        if query.is_empty() {
+            results.push(group_heading("settings-chat-title", "Chat", cx));
+        }
+        if matches_setting(
+            query,
+            "chat personal instructions context preferences prompts answers",
+            &[],
+        ) {
+            results.push(self.render_always_context_section(cx).into_any_element());
+        }
+        if matches_setting(
+            query,
+            "chat memory & tools reply style remember conversations interactive answers web search confirm important actions approvals",
+            &[],
+        ) {
+            results.push(self.render_agent_behavior_section(cx).into_any_element());
+        }
+        if query.is_empty() {
+            results.push(group_heading("settings-advanced-title", "Advanced", cx));
+        }
+        if matches_setting(
+            query,
+            "advanced development mode mcp coding assistants testing",
+            &[],
+        ) {
+            results.push(self.render_development_section(cx).into_any_element());
+        }
+        if matches_setting(
+            query,
+            "advanced terminal commands permissions allow rules shell",
+            &[],
+        ) {
+            results.push(self.render_terminal_section(cx).into_any_element());
+        }
+        if matches_setting(
+            query,
+            "advanced server connection alpha enterprise stats address access key plugin",
+            &[],
+        ) {
+            results.push(self.server_settings.clone().into_any_element());
+        }
+        if query.is_empty() {
+            results.push(group_heading("settings-about-title", "About", cx));
+        }
+        if matches_setting(
+            query,
+            "about sovra version check updates install restart",
+            &[],
+        ) {
+            results.push(self.render_updates_section(cx).into_any_element());
+        }
+        if matches_setting(
+            query,
+            "about bug reports github crash issue problem help automatic",
+            &[],
+        ) {
+            results.push(
+                h_flex()
                     .child(
                         design::button("settings-open-bug-reports", "Bug reports", cx)
                             .small()
@@ -346,22 +592,17 @@ impl ModelsView {
                                 cx.notify();
                             })),
                     )
-                    .child(self.render_language_section(cx))
-                    .child(Self::render_open_connections_section(cx))
-                    .child(Self::render_open_groups_section(cx))
-                    .child(self.render_development_section(cx))
-                    .child(self.render_security_summary_section(cx))
-                    .child(self.render_updates_section(cx))
-                    .child(Self::render_closing_section(cx))
-                    .child(self.render_always_context_section(cx))
-                    .child(self.render_agent_behavior_section(cx))
-                    .child(self.render_terminal_section(cx))
-                    .child(self.server_settings.clone()),
-            )
-            .into_any_element(),
-            cx,
-        )
-        .into_any_element()
+                    .into_any_element(),
+            );
+        }
+        if matches_setting(
+            query,
+            "about when you close sovra window background running quit stop sessions keep working",
+            &[],
+        ) {
+            results.push(Self::render_closing_section(cx).into_any_element());
+        }
+        results
     }
 
     fn render_bug_reports(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -506,14 +747,13 @@ impl ModelsView {
         settings_section(
             "settings-groups",
             design::chrome(cx, ChromeKey::NavGroups),
-            "Share notes, documents and helpers with your family or team. Groups has its own page now, with everything explained step by step.",
+            "Share notes, documents and helpers with your family or team.",
             cx,
         )
         .child(
             h_flex().child(
-                design::primary_button("settings-open-groups", "Open Groups", cx).on_click(
-                    cx.listener(|_, _, _, cx| cx.emit(crate::models_view::OpenGroups)),
-                ),
+                design::button("settings-open-groups", "Open Groups", cx)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(crate::models_view::OpenGroups))),
             ),
         )
     }
@@ -523,7 +763,7 @@ impl ModelsView {
         let encrypted = self.security_settings.read(cx).vault_enabled();
         let status = if encrypted { "Encryption on" } else { "Off" };
         let mut actions = h_flex().flex_wrap().gap(t.space.small).child(
-            design::primary_button(
+            design::button(
                 "settings-open-security-card",
                 "Manage account & encryption",
                 cx,
@@ -580,17 +820,19 @@ impl ModelsView {
             cx,
         )
         .child(
-            design::primary_button(
-                "settings-open-connections-btn",
-                design::chrome(cx, ChromeKey::SettingsOpenConnections),
-                cx,
-            )
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.emit(crate::models_view::OpenConnections {
-                    kind: None,
-                    keep_editor: false,
-                });
-            })),
+            h_flex().child(
+                design::button(
+                    "settings-open-connections-btn",
+                    design::chrome(cx, ChromeKey::SettingsOpenConnections),
+                    cx,
+                )
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(crate::models_view::OpenConnections {
+                        kind: None,
+                        keep_editor: false,
+                    });
+                })),
+            ),
         )
     }
 
@@ -653,7 +895,11 @@ impl ModelsView {
         .child(Self::render_text_size(cx))
     }
 
-    fn render_language_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_language_section(
+        &self,
+        languages: Vec<sovra_core::models::LanguageInfo>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let current = self.state.preferences.language.tag().to_owned();
         settings_section(
@@ -674,7 +920,7 @@ impl ModelsView {
                 .gap(t.space.compact)
                 .max_h(t.layout.command_menu_height)
                 .overflow_y_scroll()
-                .children(world_languages().iter().copied().map(|info| {
+                .children(languages.into_iter().map(|info| {
                     let tag = info.tag;
                     let selected = current == tag;
                     design::button(

@@ -19,8 +19,14 @@ impl SurrealStore {
             let revision = self.memory_revision().await?;
             self.exact_fact(id).await?;
             let family = self.correction_family(parse_id(&id.0, "fact")?).await?;
-            match self.commit_removal(family, revision, at).await {
+            match self.commit_removal(family.clone(), revision, at).await {
                 Err(MemoryError::Backend(message)) if message.contains(STALE) => {}
+                Ok(()) => {
+                    if let Err(error) = self.delete_fact_vectors(&family).await {
+                        tracing::warn!(%error, "failed to prune removed fact vectors");
+                    }
+                    return Ok(());
+                }
                 result => return result,
             }
         }
@@ -59,11 +65,11 @@ impl SurrealStore {
     ) -> Result<(), MemoryError> {
         let statement = ["BEGIN TRANSACTION;
              IF meta:memory_facts.revision != $revision { THROW 'memory_removal_revision_changed'; };
-             UPDATE meta:memory_facts SET revision += 1;
+             UPDATE meta:memory_facts SET revision += 1, revocation_revision = (revocation_revision ?? 0) + 1;
              UPDATE meta:remembering SET revision += 1;
              LET $sources = array::union(
                  array::flatten((SELECT VALUE ->derived_from->episode FROM $family)),
-                 (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINSANY $family));
+                 array::flatten((SELECT VALUE <-produced<-memory_job.episode FROM $family)));
              ", super::sources::SOURCE_VERSION_FAMILY, "
              UPDATE $family SET stopped_at = stopped_at ?? $at,
                  invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at;

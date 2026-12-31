@@ -485,6 +485,12 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
         command,
         Command::Schedule(sovra_core::ScheduleCommand::Create { .. })
     )));
+    // Signing out ended the reply as Stop does, and saved it first.
+    let place = |what: fn(&Command) -> bool| sent.iter().rposition(what).unwrap();
+    let signed_out =
+        place(|command| matches!(command, Command::Auth(sovra_core::AuthCommand::SignOut)));
+    assert!(place(|command| matches!(command, Command::InterruptSession { .. })) < signed_out);
+    assert!(place(|command| matches!(command, Command::SaveChatThread { .. })) < signed_out);
     let auth_commands: Vec<_> = sent
         .into_iter()
         .filter_map(|command| match command {
@@ -516,12 +522,27 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
     cx.run_until_parked();
     shell.read_with(cx, |shell, _| {
         assert_eq!(shell.workspace().route, ScreenRoute::MainWorkspace);
+        assert!(!shell.workspace().is_generating);
     });
 
-    // Stream an AG-UI surface and text chunk back from the runtime.
+    // Ask, and stream an AG-UI surface and text chunk back from the runtime.
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        nav::click_in_sidebar(window, "nav-chat", cx);
+        window.render_frame(cx);
+        window.click("chat-composer-input", cx);
+        window.input("How is the morning brief going?", cx);
+        window.click("composer-send-btn", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    let session_id = shell.read_with(cx, |shell, _| {
+        assert!(shell.workspace().is_generating);
+        shell.workspace().session_id.clone()
+    });
     events
         .send_blocking(Event::AgUiSurface {
-            session_id: sovra_core::WorkspaceState::new(0).session_id,
+            session_id: session_id.clone(),
             widget: AgUiWidget::SurfaceCard {
                 surface_id: "personal-ai-summary".into(),
                 title: "AG-UI Surface · personal-ai-summary".into(),
@@ -531,14 +552,12 @@ fn main_chat_login_schedules_and_agui_surfaces_work_end_to_end(cx: &mut TestAppC
         .unwrap();
     events
         .send_blocking(Event::AgentChunk {
-            session_id: sovra_core::WorkspaceState::new(0).session_id,
+            session_id: session_id.clone(),
             text: "Morning brief completed.".into(),
         })
         .unwrap();
     events
-        .send_blocking(Event::AgentCompleted {
-            session_id: sovra_core::WorkspaceState::new(0).session_id,
-        })
+        .send_blocking(Event::AgentCompleted { session_id })
         .unwrap();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));

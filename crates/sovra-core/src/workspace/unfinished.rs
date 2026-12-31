@@ -605,6 +605,73 @@ mod tests {
         assert!(!log(&state).finished, "the next one goes on");
     }
 
+    /// The chat on the disk was replaced by what came after the lock, without the question.
+    #[test]
+    fn a_reply_that_goes_on_while_sovra_is_locked_does_not_begin_the_chat_anew() {
+        use crate::vault::VaultEvent;
+        let (mut state, session_id) = asked();
+        state.apply_event(&working(&session_id));
+        let saved = state.active_thread().unwrap().clone();
+        state.apply_event(&Event::Vault(VaultEvent::Locked));
+        assert!(state.threads.is_empty() && state.messages.is_empty());
+        let words = Event::AgentChunk {
+            session_id: session_id.clone(),
+            text: "the rest of it".into(),
+        };
+        state.apply_event(&words);
+        state.apply_event(&working(&session_id));
+        state.apply_event(&Event::AgentError {
+            session_id: session_id.clone(),
+            message: RAW.into(),
+        });
+        state.apply_event(&Event::AgentCompleted { session_id });
+        assert!(state.threads.is_empty() && state.messages.is_empty());
+        state.apply_event(&Event::Vault(VaultEvent::Unlocked));
+        state.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![saved],
+        });
+        assert_eq!(state.messages[0].text, "Count my invoices");
+        assert!(log(&state).finished, "nothing goes on in it");
+        assert_eq!(state.active_thread().unwrap().messages, state.messages);
+    }
+
+    #[test]
+    fn every_reply_that_goes_is_ended_on_show_or_not() {
+        let (mut state, first) = asked();
+        state.apply_event(&working(&first));
+        state.start_new_chat();
+        state.submit_prompt("Write to Ada");
+        let second = state.session_id.clone();
+        state.apply_event(&Event::AgentChunk {
+            session_id: second.clone(),
+            text: "Dear Ada".into(),
+        });
+        state.start_new_chat();
+        state.select_thread(&second);
+        assert_eq!(
+            state.interrupt_every_reply(),
+            [first.clone(), second.clone()]
+        );
+        let saved = |id: &str| {
+            let thread = state.threads.iter().find(|thread| thread.id == id);
+            thread.unwrap().messages.clone()
+        };
+        assert_eq!(saved(&second).last().unwrap().text, "Dear Ada");
+        assert_eq!(saved(&first)[0].text, "Count my invoices");
+        let stopped = |widget: &AgUiWidget| match widget {
+            AgUiWidget::WorkLog(work) => work.finished && work.stopped,
+            _ => false,
+        };
+        assert!(
+            saved(&first)
+                .iter()
+                .any(|message| message.widgets.iter().any(stopped))
+        );
+        assert!(!state.is_generating);
+        assert_eq!(state.session_id, second, "the open chat stays open");
+        assert_eq!(state.interrupt_every_reply(), Vec::<String>::new());
+    }
+
     #[test]
     fn a_failure_closes_the_record_of_steps_as_well() {
         let (mut state, session_id) = asked();

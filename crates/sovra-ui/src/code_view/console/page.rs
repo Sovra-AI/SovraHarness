@@ -813,4 +813,49 @@ mod tests {
         })
         .unwrap();
     }
+
+    /// What a phone may see is decided by what is on the screen now, not by the last
+    /// frame that was drawn.
+    #[gpui_kit::test]
+    fn a_phone_does_not_see_a_terminal_that_opened_since_the_last_frame(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut held = None;
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Code, cx);
+                shell.state.route = sovra_core::ScreenRoute::MainWorkspace;
+                shell.state.code.loaded = true;
+                shell.state.code.projects.choose("/projects/garden");
+                shell
+            });
+            held = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = held.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let look = |window: &mut Window, cx: &mut App| {
+                let viewport = gpui_kit::Bounds::new(Point::default(), window.viewport_size());
+                crate::remote_control_view::execute(
+                    sovra_core::development::UiRequest::Inspect {},
+                    "phone",
+                    None,
+                    Some(shell.clone()),
+                    viewport,
+                    window,
+                    cx,
+                )
+            };
+            assert!(look(window, cx).is_ok());
+            let code = shell.read(cx).code_view.clone();
+            code.update(cx, |_, cx| CodeView::show_terminal(cx));
+            assert!(window.try_find("code-private-terminal-page").is_none());
+            let seen = look(window, cx);
+            assert!(window.try_find("code-private-terminal-page").is_some());
+            assert!(seen.is_err(), "it is the person's own terminal");
+        })
+        .unwrap();
+    }
 }

@@ -150,7 +150,7 @@ is skipped, and the description then uses the family name.
 
 `TerminalPolicy { enabled, rules }` is saved as versioned JSON at
 `<app data>/terminal/settings.json` with write-then-rename. Access starts on,
-with no saved rules. Settings → Terminal
+with no saved rules. Settings → Advanced → Terminal
 (**Let Sovra use the terminal**) switches access on or off and lists the
 always-allowed rules, each with **Remove**. Switching off declines waiting
 cards, stops running commands and removes the tool from the next turn. If the

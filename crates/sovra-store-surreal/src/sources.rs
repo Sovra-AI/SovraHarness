@@ -38,15 +38,13 @@ impl SurrealStore {
             .before
             .as_ref()
             .map(|cursor| cursor.occurred_at.millis());
-        // With a detail chosen, start from that detail's own sources. Written as a
-        // filter on every source, both lookups ran again for each source. The read
-        // of `memory_job` is still one pass over that table: an index on `fact_ids`
-        // is chosen by the pinned engine but finds nothing, so none is defined.
-        // The list is named first: the pinned engine sorts rows read from a name,
-        // not rows read straight from a function call.
+        // With a detail chosen, start from that detail's own sources via the
+        // `produced` relation edge (no full `memory_job` scan). The list is named
+        // first: the pinned engine sorts rows read from a name, not rows read
+        // straight from a function call.
         let (named, from, position) = if fact.is_some() {
             (
-                "LET $sources = array::union($fact->derived_from->episode, (SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact));",
+                "LET $sources = array::union($fact->derived_from->episode, (SELECT VALUE episode FROM $fact<-produced<-memory_job));",
                 "$sources",
                 1,
             )
@@ -172,22 +170,29 @@ impl SurrealStore {
     ) -> Result<(), MemoryError> {
         let statement = ["BEGIN TRANSACTION;
             IF !record::exists($source) { THROW 'Original source not found'; };
-            UPDATE meta:memory_facts SET revision += 1;
+            UPDATE meta:memory_facts SET revision += 1, revocation_revision = (revocation_revision ?? 0) + 1;
             UPDATE meta:remembering SET revision += 1;
             LET $sources = [$source];", SOURCE_VERSION_FAMILY,
             "UPDATE $version_sources SET revoked_at = revoked_at ?? $at;
             LET $facts = array::flatten((SELECT VALUE fact_ids FROM memory_job WHERE episode IN $version_sources));
             LET $linked = array::flatten((SELECT VALUE <-derived_from<-fact FROM $version_sources));
-            UPDATE (SELECT VALUE id FROM array::distinct(array::concat($facts, $linked)))
-                SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at;
+            LET $affected = (SELECT VALUE id FROM array::distinct(array::concat($facts, $linked)));
+            UPDATE $affected SET stopped_at = stopped_at ?? $at, invalid_at = invalid_at ?? $at, expired_at = expired_at ?? $at;
             UPDATE memory_job SET state = 'cancelled', token = NONE
                 WHERE episode IN $version_sources AND state IN ['pending', 'processing', 'failed'];
+            RETURN $affected;
             COMMIT TRANSACTION;"].concat();
-        self.query(
-            &statement,
-            ("source", parse_id(&id.0, "episode")?, "at", at.millis()),
-        )
-        .await?;
+        let mut response = self
+            .query(
+                &statement,
+                ("source", parse_id(&id.0, "episode")?, "at", at.millis()),
+            )
+            .await?;
+        let return_idx = response.num_statements().saturating_sub(2);
+        let affected: Vec<RecordId> = response.take(return_idx).unwrap_or_default();
+        if let Err(error) = self.delete_fact_vectors(&affected).await {
+            tracing::warn!(%error, "failed to prune vectors for revoked source facts");
+        }
         Ok(())
     }
 
@@ -219,7 +224,10 @@ impl SurrealStore {
             index
         };
         let mut bindings = surrealdb::types::Object::default();
-        let mut statements = String::new();
+        // Read the pause flag once per batch; leaving the subquery inside WHERE
+        // forces a RecordIdScan of meta:remembering on every candidate row.
+        let mut statements =
+            String::from("LET $enabled = (SELECT VALUE enabled FROM ONLY meta:remembering);");
         for (index, term) in terms.iter().enumerate() {
             bindings.insert(format!("term{index}"), term.clone());
             statements.push_str(&search_statement(index, &search_index));
@@ -237,7 +245,7 @@ impl SurrealStore {
         let mut legs = Vec::new();
         for index in 0..terms.len() {
             let rows: Vec<SourceEvidenceRow> =
-                result.take(index).map_err(|error| backend(&error))?;
+                result.take(index + 1).map_err(|error| backend(&error))?;
             legs.push(
                 rows.into_iter()
                     .map(|row| row.into_evidence(&query))
@@ -283,19 +291,21 @@ impl SurrealStore {
         let entity = query.entity.as_ref().map(|name| name.to_lowercase());
         let rows: Vec<SourceEvidenceRow> = self
             .query(
-                "SELECT id, session_id, kind, content, occurred_at, source_version, false AS support_changed FROM episode
+                "LET $enabled = (SELECT VALUE enabled FROM ONLY meta:remembering);
+                 SELECT id, session_id, kind, content, occurred_at, source_version, false AS support_changed FROM episode
                  WHERE session_id IN $sessions
-                 AND (SELECT VALUE enabled FROM ONLY meta:remembering)
+                 AND $enabled
                  AND permission_scope = 'private' AND origin = 'user_statement'
                  AND revoked_at IS NONE AND raw_withdrawn_at IS NONE
                  AND kind IN ['user_message', 'note']
                  AND source_version > 0 AND occurred_at <= $before
                  AND ($entity IS NONE OR string::contains(string::lowercase(content), $entity))
-                 AND array::len(<-derived_from<-fact[WHERE stopped_at IS NOT NONE]) = 0;",
+                 AND array::len(<-derived_from<-fact[WHERE stopped_at IS NOT NONE]) = 0
+                 ORDER BY occurred_at DESC, id ASC LIMIT 256;",
                 ("sessions", sessions, "before", before, "entity", entity),
             )
             .await?
-            .take(0)
+            .take(1)
             .map_err(|error| backend(&error))?;
         let ranked_ids: std::collections::BTreeSet<_> = ranked
             .iter()
@@ -483,7 +493,7 @@ fn search_statement(parameter: usize, index: &str) -> String {
                         (expired_at IS NOT NONE AND expired_at <= $before)
                         OR (expired_at IS NONE AND invalid_at IS NOT NONE AND invalid_at <= $valid)]) > 0)) > 0
             }} ELSE {{ false }} AS support_changed FROM episode WITH INDEX {index}
-            WHERE (SELECT VALUE enabled FROM ONLY meta:remembering)
+            WHERE $enabled
             AND permission_scope = 'private' AND revoked_at IS NONE AND raw_withdrawn_at IS NONE
             AND ((origin = 'user_statement' AND kind IN ['user_message', 'note'])
                 OR (origin = 'assistant_output' AND kind = 'agent_message' AND dependency_complete = true
@@ -750,6 +760,8 @@ mod tests {
                 .query(
                     &sql,
                     (
+                        "enabled",
+                        true,
                         "term0",
                         "cedarlock",
                         "term1",

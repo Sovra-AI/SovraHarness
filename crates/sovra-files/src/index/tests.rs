@@ -824,3 +824,148 @@ fn a_save_that_reads_first_waits_for_another_writer() {
     assert_eq!(other.join().unwrap(), 1);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn corrupt_database_is_quarantined_and_recreated_cleanly() {
+    let fixture = Fixture::new();
+    let index_dir = fixture.0.join("index");
+    std::fs::create_dir_all(&index_dir).unwrap();
+    let db_path = index_dir.join("files.sqlite3");
+    std::fs::write(&db_path, b"not a valid sqlite database file at all!").unwrap();
+
+    let store = fixture.store();
+    assert_eq!(store.list().unwrap(), vec![]);
+    let quarantined: Vec<_> = std::fs::read_dir(&index_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("files.sqlite3.corrupt-"))
+        .collect();
+    assert_eq!(quarantined.len(), 1, "{quarantined:?}");
+
+    // The recreated index works normally for scanning and searching.
+    fixture.write("hello.txt", "lavender recovery works");
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(search(&store, "lavender").len(), 1);
+}
+
+#[test]
+fn trailing_sentence_punctuation_keeps_stemming_while_identifiers_stay_literal() {
+    assert!(!query_needs_literal("Find running costs."));
+    assert!(!query_needs_literal(
+        "Where are the invoices, receipts; or taxes?!"
+    ));
+    assert!(query_needs_literal("config.toml"));
+    assert!(query_needs_literal("Check config.toml."));
+    assert!(query_needs_literal("v1.2"));
+    assert!(query_needs_literal("foo_bar"));
+    assert!(query_needs_literal("src/main.rs"));
+    assert!(query_needs_literal(".env"));
+
+    let fixture = Fixture::new();
+    fixture.write(
+        "finance.txt",
+        "Quarterly expenses run higher when shipping cost climbs.",
+    );
+    fixture.write("cfg.txt", "Edit config.toml before deployment.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+
+    // Trailing period must NOT disable Porter stemming ("running" -> "run", "costs." -> "cost").
+    let stemmed = search(&store, "running costs.");
+    assert_eq!(stemmed.len(), 1, "{stemmed:?}");
+    assert_eq!(stemmed[0].path, "finance.txt");
+
+    // Real dotted identifier stays literal and still matches.
+    let literal = search(&store, "config.toml");
+    assert_eq!(literal.len(), 1, "{literal:?}");
+    assert_eq!(literal[0].path, "cfg.txt");
+}
+
+#[test]
+fn secrets_in_text_files_are_redacted_before_indexing() {
+    let fixture = Fixture::new();
+    let fake_aws = "AKIAIOSFODNN7EXAMPLE";
+    let fake_gh = "ghp_1234567890abcdefghijklmnop";
+    let pem =
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA12345\n-----END RSA PRIVATE KEY-----";
+    fixture.write(
+        "notes.txt",
+        &format!(
+            "Deployment checklist for sunflower service.\nAWS: {fake_aws}\nToken: {fake_gh}\n{pem}\nEnd of orchid note.\n"
+        ),
+    );
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+
+    // Surrounding prose stays searchable.
+    let found = search(&store, "sunflower");
+    assert_eq!(found.len(), 1);
+    assert!(found[0].text.contains("orchid note"));
+    assert!(
+        found[0]
+            .text
+            .contains(sovra_core::secrets_scan::REDACTED_SECRET)
+    );
+
+    // None of the secret values enter chunks or FTS5.
+    for secret in [fake_aws, fake_gh, "MIIEowIBAAKCAQEA12345"] {
+        assert!(
+            !found[0].text.contains(secret),
+            "secret leaked into chunk: {secret}"
+        );
+        assert!(
+            search(&store, secret).is_empty(),
+            "secret leaked into FTS5: {secret}"
+        );
+    }
+}
+
+#[test]
+fn bulk_remove_suspends_all_row_triggers_cleans_counts_and_restores_triggers() {
+    let fixture = Fixture::new();
+    let first = fixture.source().join("first");
+    let second = fixture.source().join("second");
+    std::fs::create_dir_all(&first).unwrap();
+    std::fs::create_dir_all(&second).unwrap();
+    for i in 0..5 {
+        std::fs::write(first.join(format!("a{i}.txt")), format!("orchid bulk {i}")).unwrap();
+    }
+    std::fs::write(second.join("keep.txt"), "tulip survivor").unwrap();
+
+    let store = fixture.store();
+    let r1 = store.add_root(&first).unwrap();
+    let r2 = store.add_root(&second).unwrap();
+    store.scan(&r1.id, &Observer::default()).unwrap();
+    store.scan(&r2.id, &Observer::default()).unwrap();
+
+    let trigger_names = |db: &Connection| -> Vec<String> {
+        let mut stmt = db
+            .prepare("SELECT name FROM sqlite_master WHERE type='trigger' ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let before = trigger_names(&store.connect().unwrap());
+    // First root holds 5/6 of chunks -> triggers rebuild & dynamic trigger suspension.
+    store.remove(&r1.id).unwrap();
+    let after = trigger_names(&store.connect().unwrap());
+    assert_eq!(before, after, "every suspended trigger must be restored");
+
+    let db = store.connect().unwrap();
+    let zeros: i64 = db
+        .query_row(
+            "SELECT count(*) FROM index_auto_counts WHERE n<=0",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(zeros, 0, "no zero/negative auto counts after bulk remove");
+    assert_eq!(search(&store, "orchid"), vec![]);
+    assert_eq!(search(&store, "tulip").len(), 1);
+}

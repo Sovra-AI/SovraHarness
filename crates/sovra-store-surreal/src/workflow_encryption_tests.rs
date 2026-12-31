@@ -1,11 +1,11 @@
 //! The workflow port with local encryption on.
 //!
 //! The database is in memory then, and what is on the disk is one encrypted
-//! file that is written after each change. A run relies on more than memory
-//! does: a step that cannot be repeated is carried out as soon as the entry
-//! that announces it is written, so that entry has to be in the file by then.
-//! What a crash leaves is shown here by opening a copy of the file, taken the
-//! moment a call returned.
+//! file and another one with what changed since. A run relies on more than
+//! memory does: a step that cannot be repeated is carried out as soon as the
+//! entry that announces it is written, so that entry has to be on the disk by
+//! then. What a crash leaves is shown here by opening a copy of the files, taken
+//! the moment a call returned.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
+use sha2::{Digest as _, Sha256};
 use sovra_core::vault::{SVE1_MAGIC, is_encrypted_blob};
 use sovra_core::workflows::{
     Forget, Forgotten, JournalEntry, RunCursor, RunEvent, RunId, RunIndex, RunState, StartClaim,
@@ -23,63 +24,105 @@ use sovra_core::{
 };
 
 use super::workflows_tests::{Folder, asked_first, begin, one_of_every_kind, open, write};
-use super::{SurrealStore, encrypted::ENCRYPTED_SNAPSHOT_NAME};
+use super::{SurrealStore, changes::is_changes_file, encrypted::ENCRYPTED_SNAPSHOT_NAME};
 
-/// Hides the words, which is all these tests ask of a cipher, and counts how
-/// often something was encrypted.
+/// Hides the words and notices what was changed or put elsewhere, which is all
+/// these tests ask of a cipher, and counts how often something was encrypted.
 #[derive(Default)]
-struct Mask {
-    encrypted: AtomicUsize,
+pub(crate) struct Mask {
+    pub(crate) encrypted: AtomicUsize,
 }
 
 fn masked(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().map(|byte| byte ^ 0xA5).collect()
 }
 
+fn seal(domain: &str, aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
+    let mut hash = Sha256::new();
+    for part in [domain.as_bytes(), aad, plaintext] {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part);
+    }
+    hash.finalize().to_vec()
+}
+
 impl VaultCipher for Mask {
-    fn encrypt(&self, _: &str, _: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, VaultError> {
+    fn encrypt(&self, domain: &str, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, VaultError> {
         self.encrypted.fetch_add(1, Ordering::SeqCst);
-        Ok([SVE1_MAGIC.as_slice(), &masked(plaintext)].concat())
+        let seal = seal(domain, aad, plaintext);
+        Ok([SVE1_MAGIC.as_slice(), &seal, &masked(plaintext)].concat())
     }
 
-    fn decrypt(&self, _: &str, _: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, VaultError> {
-        ciphertext
+    fn decrypt(&self, domain: &str, aad: &[u8], stored: &[u8]) -> Result<Vec<u8>, VaultError> {
+        stored
             .strip_prefix(SVE1_MAGIC.as_slice())
-            .map(masked)
+            .and_then(|sealed| sealed.split_at_checked(32))
+            .map(|(seal, words)| (seal, masked(words)))
+            .filter(|(sealed, plaintext)| *sealed == seal(domain, aad, plaintext))
+            .map(|(_, plaintext)| plaintext)
             .ok_or(VaultError::InvalidCiphertext)
     }
 }
 
-fn vault() -> (Arc<Mask>, SharedVaultCipher) {
+pub(crate) fn vault() -> (Arc<Mask>, SharedVaultCipher) {
     let mask = Arc::new(Mask::default());
     (Arc::clone(&mask), SharedVaultCipher::unlocked(mask))
 }
 
-async fn encrypted(directory: &Path, vault: &SharedVaultCipher) -> SurrealStore {
+pub(crate) async fn encrypted(directory: &Path, vault: &SharedVaultCipher) -> SurrealStore {
     SurrealStore::open_encrypted(directory, vault)
         .await
         .expect("the encrypted store opens")
 }
 
 /// What the next Sovra finds if this one is killed now.
-async fn killed_now(folder: &Folder, vault: &SharedVaultCipher, label: &str) -> SurrealStore {
-    let after = folder.store().with_file_name(label);
-    std::fs::create_dir_all(&after).unwrap();
-    std::fs::copy(
-        folder.store().join(ENCRYPTED_SNAPSHOT_NAME),
-        after.join(ENCRYPTED_SNAPSHOT_NAME),
-    )
-    .expect("there is a file to find");
+pub(crate) async fn killed_now(
+    folder: &Folder,
+    vault: &SharedVaultCipher,
+    label: &str,
+) -> SurrealStore {
+    let after = copied(folder, label);
     encrypted(&after, vault).await
 }
 
-fn names_in(directory: &Path) -> Vec<String> {
+/// A copy of the files that are there now.
+pub(crate) fn copied(folder: &Folder, label: &str) -> PathBuf {
+    let after = folder.store().with_file_name(label);
+    std::fs::create_dir_all(&after).unwrap();
+    for name in names_in(&folder.store()) {
+        let file = folder.store().join(&name);
+        if file.is_file() {
+            std::fs::copy(file, after.join(name)).expect("a file is copied");
+        }
+    }
+    after
+}
+
+pub(crate) fn names_in(directory: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(directory)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
     names
+}
+
+pub(crate) fn changes_file_beside(directory: &Path) -> PathBuf {
+    let name = names_in(directory)
+        .into_iter()
+        .find(|name| is_changes_file(std::ffi::OsStr::new(name)));
+    directory.join(name.expect("there is a changes file"))
+}
+
+/// The changes file. There is one, and beside it only the encrypted file.
+pub(crate) fn changes_file(directory: &Path) -> PathBuf {
+    let names = names_in(directory);
+    let [changes, snapshot] = names.as_slice() else {
+        panic!("{names:?}");
+    };
+    assert_eq!(snapshot, ENCRYPTED_SNAPSHOT_NAME);
+    assert!(is_changes_file(std::ffi::OsStr::new(changes)), "{changes}");
+    directory.join(changes)
 }
 
 /// Writes one entry of every kind and hands `each` the journal after each.
@@ -177,7 +220,7 @@ async fn turning_encryption_on_and_off_brings_every_entry_along_unchanged() {
     drop(plain);
 
     let store = encrypted_from_plain(&directory, &vault).await;
-    assert_eq!(names_in(&directory), [ENCRYPTED_SNAPSHOT_NAME]);
+    changes_file(&directory);
     let file = std::fs::read(directory.join(ENCRYPTED_SNAPSHOT_NAME)).unwrap();
     assert!(is_encrypted_blob(&file));
     holds(&store, &run, &written).await;
@@ -231,9 +274,13 @@ async fn what_could_not_be_written_down_is_an_error_and_is_never_read_as_kept() 
     let trigger = TriggerEventId::by_hand("press-1");
     begin(&store, &definition, "run-1", &trigger, 1, 1_000).await;
 
-    // Nothing can be written: a folder stands where the file is prepared.
+    // Nothing can be written: a folder stands where the file is prepared, and the
+    // changes file cannot be added to.
     let in_the_way = folder.store().join(".memory.sve1.tmp");
     std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+    let changes = changes_file_beside(&folder.store());
+    let kept_changes = std::fs::read(&changes).unwrap();
+    std::fs::write(&changes, [kept_changes.as_slice(), b"x"].concat()).unwrap();
     let entry = {
         let state = store.load(&run).await.unwrap().state().unwrap();
         state.entry(2, Timestamp(2_000), RunEvent::Resumed)
@@ -266,6 +313,7 @@ async fn what_could_not_be_written_down_is_an_error_and_is_never_read_as_kept() 
         )
         .await
         .expect_err("nor which run an event has started");
+    std::fs::write(&changes, kept_changes).unwrap();
     let after = killed_now(&folder, &vault, "killed").await;
     assert_eq!(after.load(&run).await.unwrap().entries.len(), 1);
 
@@ -375,7 +423,7 @@ async fn what_a_stop_in_the_middle_of_turning_encryption_on_left_is_finished() {
     // there is.
     let store = encrypted_from_plain(&directory, &vault).await;
     holds(&store, &run, std::slice::from_ref(&first)).await;
-    assert_eq!(names_in(&directory), [ENCRYPTED_SNAPSHOT_NAME]);
+    changes_file(&directory);
     write(&store, &run, 2, 2_000, RunEvent::Resumed)
         .await
         .unwrap();
@@ -392,7 +440,7 @@ async fn what_a_stop_in_the_middle_of_turning_encryption_on_left_is_finished() {
     assert!(names_in(&directory).len() > 1);
     let store = encrypted(&directory, &vault).await;
     assert_eq!(store.load(&run).await.unwrap().entries.len(), 2);
-    assert_eq!(names_in(&directory), [ENCRYPTED_SNAPSHOT_NAME]);
+    changes_file(&directory);
 
     // A locked one touches nothing, and says that it is locked.
     let before = std::fs::read(directory.join(ENCRYPTED_SNAPSHOT_NAME)).unwrap();
@@ -513,9 +561,10 @@ impl VaultCipher for Copies {
 }
 
 /// What one entry of a run costs while encryption is on, by how much Sovra has
-/// saved. Each entry writes the whole encrypted file. Run it by name, with
-/// `TMPDIR` on a real disk.
-#[tokio::test]
+/// saved, what writing everything whole costs, and what opening it does. Run it by
+/// name, with `TMPDIR` on a real disk. On many threads, as the app is: the database
+/// goes on building its index of vectors beside what is measured.
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement, to be run by name"]
 async fn what_an_entry_costs_with_encryption_on() {
     let folder = Folder::new("encrypted-cost");
@@ -557,14 +606,31 @@ async fn what_an_entry_costs_with_encryption_on() {
         drop(plain);
 
         let store = encrypted_from_plain(&directory, &vault).await;
-        let encrypted = time_of(&store, &run, 30).await;
+        let kept = time_of(&store, &run, 30).await;
         let size = std::fs::metadata(directory.join(ENCRYPTED_SNAPSHOT_NAME))
             .unwrap()
             .len();
         println!(
-            "{facts} facts, {} KB encrypted: an entry takes {plainly:?} plain and {encrypted:?} \
+            "{facts} facts, {} KB encrypted: an entry takes {plainly:?} plain and {kept:?} \
              encrypted",
             size / 1_000
+        );
+        // It stays that way over a long day.
+        for owner in 50..1_050 {
+            write(&store, &run, owner, 2, RunEvent::Resumed)
+                .await
+                .unwrap();
+        }
+        let later = time_of(&store, &run, 2_000).await;
+        let from = Instant::now();
+        store.flush_encrypted().await.unwrap();
+        let whole = from.elapsed();
+        drop(store);
+        let from = Instant::now();
+        let store = encrypted(&directory, &vault).await;
+        let opened = from.elapsed();
+        println!(
+            "after 1,000 more entries {later:?}; everything whole {whole:?}; opened in {opened:?}"
         );
         drop(store);
         drop(

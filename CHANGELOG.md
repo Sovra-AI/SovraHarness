@@ -13,6 +13,86 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.81.1] — 2026-12-31
+
+- **Saving stays fast with local encryption on, however much Sovra remembers.** Every save, and
+  every step of a workflow, wrote the whole encrypted memory file again. Now only what changed is
+  added, still encrypted, to a second file beside it. With 2,000 remembered details a save took half
+  a second and with 10,000 nearly three seconds. Now it takes a few thousandths of a second with any
+  number. The whole file is written again only now and then, and when Sovra locks or closes.
+- **Unlocking an encrypted Sovra takes about two thirds of the time**, and with much saved it needs
+  far less memory: with 10,000 remembered details 6 seconds and not 10.
+- **Back up the whole `memory/` folder when local encryption is on.** `memory.sve1` and the
+  `memory.changes-….sve1` beside it belong together. A Sovra from before this version cannot open
+  them. This version opens the file you have and needs nothing from you.
+
+- **Shared group notes take less memory.** Sovra kept a second copy of your group and
+  its shared notes that nothing used. It is gone.
+- **The Laya sorter gives its memory back.** Laya takes about 1.3 GB. Sovra now loads it
+  only while Laya sorts your messages, and lets it go when you switch sorting off or
+  choose the quick rules.
+- **Long chats are saved with less work.** While a reply goes through many steps, Sovra
+  saves the chat at most every 5 seconds instead of at every step. Your message, the end
+  of a reply and **Stop** are still saved at once, and nothing that waits is lost when you
+  close or lock Sovra.
+- **A busy terminal or coding agent no longer slows the rest of Sovra.** What it writes
+  while you are looking at something else redraws nothing, and a phone or testing tool that asks about the window
+  no longer makes Sovra draw it once more than the answer needs.
+- **A phone never sees a private view that has just opened.** Your own terminal, a private
+  session or an approval in Code is now kept from a paired phone from the moment it opens
+  on the computer. Before, one answer could still show it.
+
+- **Locking or signing out during a reply no longer loses your message.** The reply went on with
+  no chat to go on in, and what came after was saved over the chat, without your question. Now the
+  reply ends as with **Stop**, and your message and what was written so far are saved first.
+- **Your chats are there after you sign out and in again.** The list stayed empty until Sovra was
+  started again. Nothing was lost.
+
+## [0.81.0] — 2026-12-31
+
+- **Find a setting by name.** Type “phone”, “password” or a language name in
+  Settings to see matching controls. Clear the search to browse the whole page
+  again without losing your draft instructions.
+
+## [0.80.0] — 2026-12-31
+
+- **A calmer look.** Outlines are gone: panels, cards and buttons stand out by their tone.
+  Corners are rounder, buttons are pills, and both themes have a slight violet tint. Red,
+  green and amber words are easier to read in the light theme.
+- **Glass for what floats.** The message box, menus and pop-ups have a light edge and a
+  soft shadow and let a trace of what is behind them through. A long conversation fades out
+  at its edges.
+- **Menus are easier to scan.** The AI models, the skills under `/` and the options beside
+  the message box start at the left, each name under the other. They were centred.
+- **The arrow keys work in a list that a button opened.** After **Mention a project**, chosen
+  with the keyboard, they did nothing until you typed a letter. The first press moves already.
+- **The status line names the AI again.** It showed two dots.
+- **You can see which choice is selected.** The chosen button is now clearly violet, also
+  in the light theme. When you share something with a group, a tick marks who gets it.
+- **Code shows what needs you.** The coloured edge of a session that waits for you, of an
+  interrupted one and of the terminal you are typing in was painted over. It is back.
+- **The Sovra bird has smooth edges.** It was drawn very large and shrunk in one step, which
+  left them jagged, most of all on the small one in the sidebar.
+
+- **The AI model button shows only the model's name.** It also showed the words meant for
+  screen readers, "Change the chat model". Those are still read out.
+
+- **An empty chat starts with an idea.** The Sovra bird says one thing it can do for
+  you, such as putting a few quotes side by side. **Try it** fills the message box for
+  you to finish, and **Something else** gives you another idea. Each new chat starts with
+  a different one. If a session or a workflow is waiting for your answer, the bird says
+  that first. Languages other than English and Arabic keep their greeting and starters.
+  In those two, **Understand something** is one of the ideas now, and three starters stay.
+  Without a name, Sovra says "Good afternoon" where it asked "What's on your mind, there?"
+- **Training has its own picture in the sidebar.** It shared the book with Skills.
+
+## [0.79.0] — 2026-12-31
+
+- **Tighter private storage permissions on Unix.** Sovra now enforces owner-only `0700` permissions on the `memory/` and `groups/` directories (including JSON fallback group records) before opening local stores.
+- **Safer federated group recall and persisted ask history.** Federated answers now block memories containing detected secrets or credentials by default, support optional topic scoping (`allowed_topics`), and persist the 30 most recent questions asked to your computer across restarts. Cross-group recall also labels department and direct spaces clearly alongside the group name.
+- **Clearer Knowledge navigation and plain-English wording.** Added a one-click **Knowledge map** button in the top Knowledge header bar, removed the redundant **See relationships** button when already inside **Relationships & categories**, updated the in-app **Guide** text to reflect built-in offline meaning search in **About you** and **Files**, made review timestamps and estimate labels easier to read, and clarified **What Sovra checked** citation cards with source counts.
+- **Faster folder search, vector indexing, local embedding, and related-memory recall.** Pooled warm SQLite connections, drove keyword searches straight from FTS5, replaced full-corpus vector sorting with bounded top-K ranking, eliminated quadratic rescans when building folder vectors, sped up offline `WordPiece` embedding and core fusion/PPR/secret scanning, and indexed related-entity memory lookups through the `mentions` graph. On 10,000 synthetic files, keyword search fell from ~205 ms to 0.29 ms median, vector indexing fell from 53.6 s to 1.08 s, and related-entity recall at 2,000 facts fell from 48.6 ms to 0.96 ms.
+
 ## [0.78.2] — 2026-12-31
 
 - **Open on your phone shows the session on your computer too.** When you open
@@ -6824,7 +6904,11 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.1...HEAD
+[0.81.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.0...v0.81.1
+[0.81.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.80.0...v0.81.0
+[0.80.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.79.0...v0.80.0
+[0.79.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.2...v0.79.0
 [0.78.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.1...v0.78.2
 [0.78.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.0...v0.78.1
 [0.78.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.77.0...v0.78.0

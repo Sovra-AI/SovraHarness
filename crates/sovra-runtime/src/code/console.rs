@@ -1,7 +1,7 @@
 //! The Code page's terminal: the person's own shell in the project folder, run in a
 //! pseudo-terminal (`ConPTY` on Windows) as `OpenCode`'s terminal pane. Blocking
 //! tasks read and write independently. An owned task feeds output to the screen and
-//! sends the page a picture of the screen at most once a frame.
+//! sends the page a picture of the screen at most once a frame, when it looks different.
 
 mod reflow;
 
@@ -89,6 +89,9 @@ pub(super) struct Console {
     /// Set when the terminal is closed, so the task that shows the screen says no
     /// more about it: a screen sent after "closed" would bring it back on the page.
     closed: Arc<std::sync::atomic::AtomicBool>,
+    /// Set when the page may show something else than the task sent last: it was sent
+    /// another place in the output, or typing came back from one.
+    show_again: Arc<std::sync::atomic::AtomicBool>,
     reading: tokio::task::JoinHandle<()>,
     showing: tokio::task::JoinHandle<()>,
     #[cfg(unix)]
@@ -437,9 +440,11 @@ impl Console {
             }
         });
         let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let show_again = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let showing = spawner.spawn({
             let (parser, child) = (Arc::clone(&parser), Arc::clone(&child));
             let closed = Arc::clone(&closed);
+            let show_again = Arc::clone(&show_again);
             let input = input.clone();
             async move {
                 let send = |screen: ConsoleScreen| {
@@ -455,6 +460,7 @@ impl Console {
                         listener.hear(bytes);
                     }
                 };
+                let mut sent = None;
                 while let Ok(first) = printed.recv().await {
                     show(&first);
                     // Whatever else arrives within a frame goes into the same picture.
@@ -469,7 +475,12 @@ impl Console {
                             },
                         }
                     }
-                    let _ = send(picture(&parser)).await;
+                    let again = show_again.swap(false, std::sync::atomic::Ordering::SeqCst);
+                    let now = picture(&parser);
+                    if again || sent.as_ref() != Some(&now) {
+                        let _ = send(now.clone()).await;
+                        sent = Some(now);
+                    }
                 }
                 input.close();
                 // The PTY can close before the shell or login process exits. Wait for its
@@ -513,6 +524,7 @@ impl Console {
             child,
             parser,
             closed,
+            show_again,
             reading,
             showing,
             #[cfg(unix)]
@@ -521,7 +533,13 @@ impl Console {
     }
 
     pub(super) fn screen(&self) -> ConsoleScreen {
+        self.show_again();
         picture(&self.parser)
+    }
+
+    fn show_again(&self) {
+        self.show_again
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Types `data` into the shell.
@@ -529,13 +547,14 @@ impl Console {
         queue_input(&self.input, data)?;
         // Typing is about the newest output: come back to it, as terminals do.
         lock(&self.parser).screen_mut().set_scrollback(0);
+        self.show_again();
         Ok(())
     }
 
     /// Moves the view `lines` up (or down when negative) through earlier output.
     pub(super) fn scroll(&self, lines: i32) -> ConsoleScreen {
         scroll(&self.parser, lines);
-        picture(&self.parser)
+        self.screen()
     }
 
     pub(super) fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
@@ -702,6 +721,69 @@ mod tests {
         .await
         .expect("the reader was released along with the shell's job");
         assert!(!folder.path().join("submitted").exists());
+    }
+
+    /// A program may print what changes nothing on the screen, such as colours that
+    /// nothing is written in.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_screen_that_looks_the_same_is_not_sent_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let (sender, shown) = async_channel::unbounded();
+        let console = Console::run(
+            Program {
+                command: "sh".into(),
+                args: vec![
+                    "-c".into(),
+                    "stty -echo; printf ready; read -r line; for i in 1 2 3 4 5; do printf '\\033[0m'; sleep 0.1; done; printf done; read -r line; printf '\\033[0m'; read -r line"
+                        .into(),
+                ],
+                variables: Vec::new(),
+                heading: None,
+                after: Box::new(|_| {}),
+            },
+            folder.path(),
+            80,
+            10,
+            "test".into(),
+            sovra_core::code::console::FIRST,
+            None,
+            Events::from(sender),
+            &tokio::runtime::Handle::current(),
+        )
+        .unwrap();
+        let until = async |words: &str| {
+            let mut screens = Vec::new();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let Ok(Event::Code(CodeEvent::Console {
+                        screen: Some(screen),
+                        ..
+                    })) = shown.recv().await
+                    else {
+                        panic!("the program goes on");
+                    };
+                    let there = screen.rows.join(" ").contains(words);
+                    screens.push(screen);
+                    if there {
+                        return screens;
+                    }
+                }
+            })
+            .await
+            .expect("it is shown")
+        };
+        until("ready").await;
+        console.input("go\r").unwrap();
+        let screens = until("done").await;
+        let same = screens.windows(2).filter(|two| two[0] == two[1]).count();
+        assert_eq!(same, 0, "{} screens", screens.len());
+
+        // Typing comes back to the newest output, and the page may show an earlier
+        // place that was sent to it since: it is told, looking the same or not.
+        console.input("\r").unwrap();
+        until("done").await;
+        console.close().await;
     }
 
     #[cfg(unix)]

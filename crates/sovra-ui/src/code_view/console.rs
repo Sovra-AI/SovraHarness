@@ -710,6 +710,7 @@ impl CodeView {
             .copied()
             .unwrap_or((fallback, PANE_ROWS));
         let key = (session_id.to_owned(), console);
+        self.terminals_drawn.insert(key.clone());
         if screen.as_ref().is_some_and(|screen| screen.ended.is_none())
             && panes.given.get(&key) != Some(&wanted)
         {

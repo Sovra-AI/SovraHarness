@@ -514,8 +514,6 @@ pub struct WorkspaceState {
     /// shows a day or a clock time uses it; `None` until reported, when pages
     /// fall back to UTC. Only the runtime finds the zone; the UI never guesses.
     pub local_zone: Option<crate::time_zone::LocalZone>,
-    /// This computer's group, folded from [`Event::Group`](crate::Event::Group).
-    pub groups: crate::group::GroupsView,
     pub specialists: Vec<SpecialistAgentSpec>,
     pub routing: RoutingConfig,
     pub last_route_evaluation: Option<RouteEvaluation>,
@@ -682,7 +680,6 @@ impl WorkspaceState {
             schedules: default_schedules(),
             code: crate::code::CodeState::default(),
             training: crate::training::TrainingState::default(),
-            groups: crate::group::GroupsView::default(),
             schedule_runs: Vec::new(),
             local_zone: None,
             specialists,
@@ -1801,10 +1798,6 @@ impl WorkspaceState {
                 self.training.apply(event);
                 None
             }
-            Event::Group(event) => {
-                self.groups.apply((**event).clone());
-                None
-            }
             Event::RemoteControl(event) => {
                 self.remote_control.apply(event);
                 None
@@ -1961,7 +1954,9 @@ impl WorkspaceState {
             | Event::PhoneInstall(_)
             | Event::FilePrepared(_)
             | Event::MediaPlayback(_)
-            | Event::MediaPreviewLoaded { .. } => None,
+            | Event::MediaPreviewLoaded { .. }
+            // The Groups page folds these, and holds every shared note once.
+            | Event::Group(_) => None,
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
                 None

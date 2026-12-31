@@ -229,34 +229,8 @@ impl MemorySourceEvidence {
             }
         };
         let terms = query.terms();
-        let matched = source
-            .content
-            .char_indices()
-            .find_map(|(offset, _)| {
-                terms
-                    .iter()
-                    .any(|term| {
-                        let text = &source.content.as_bytes()[offset..];
-                        // Terms are lowercase. An ASCII one compares bytes in place
-                        // instead of lowercasing a copy at every offset.
-                        if term.is_ascii() {
-                            text.get(..term.len())
-                                .is_some_and(|text| text.eq_ignore_ascii_case(term.as_bytes()))
-                        } else {
-                            // A copy is lowercased only where the first
-                            // letter already matches, not at every offset.
-                            source.content[offset..]
-                                .get(..term.len())
-                                .is_some_and(|text| {
-                                    let mut wanted = term.chars();
-                                    text.chars().next().is_some_and(|first| {
-                                        first.to_lowercase().all(|ch| wanted.next() == Some(ch))
-                                    }) && text.to_lowercase() == *term
-                                })
-                        }
-                    })
-                    .then_some(offset)
-            })
+        let matched = find_term_offset(&source.content, &terms, false)
+            .or_else(|| find_term_offset(&source.content, &terms, true))
             .unwrap_or(0);
         let mut start = matched.saturating_sub(256);
         while !source.content.is_char_boundary(start) {
@@ -280,6 +254,54 @@ impl MemorySourceEvidence {
             support_changed: false,
         })
     }
+}
+
+/// Finds the first byte offset matching any query term. When `stem_prefix` is
+/// true, compares only the first 4 characters of terms of length >= 4 at word
+/// starts so stemmed matches (e.g. "gardening" matching "garden") still center
+/// the snippet window on the relevant paragraph.
+fn find_term_offset(content: &str, terms: &[String], stem_prefix: bool) -> Option<usize> {
+    let mut prev_alnum = false;
+    for (offset, ch) in content.char_indices() {
+        let is_word_start = !prev_alnum && ch.is_alphanumeric();
+        prev_alnum = ch.is_alphanumeric();
+        if stem_prefix && !is_word_start {
+            continue;
+        }
+        let hit = terms.iter().any(|term| {
+            let needle_storage;
+            let needle = if stem_prefix {
+                if term.chars().count() < 4 {
+                    return false;
+                }
+                needle_storage = term.chars().take(4).collect::<String>();
+                needle_storage.as_str()
+            } else {
+                term.as_str()
+            };
+            let text = &content.as_bytes()[offset..];
+            // Terms are lowercase. An ASCII one compares bytes in place instead
+            // of lowercasing a copy at every offset.
+            if needle.is_ascii() {
+                text.get(..needle.len())
+                    .is_some_and(|text| text.eq_ignore_ascii_case(needle.as_bytes()))
+            } else {
+                // A copy is lowercased only where the first letter already
+                // matches, not at every offset.
+                content[offset..].get(..needle.len()).is_some_and(|text| {
+                    let mut wanted = needle.chars();
+                    text.chars()
+                        .next()
+                        .is_some_and(|first| first.to_lowercase().all(|c| wanted.next() == Some(c)))
+                        && text.to_lowercase() == needle
+                })
+            }
+        });
+        if hit {
+            return Some(offset);
+        }
+    }
+    None
 }
 
 /// Local review metadata. Unknown legacy values stay unknown; review does not grant recall access.
@@ -690,6 +712,33 @@ mod tests {
             3,
         );
         assert_eq!(attached, vec![anchor, sibling, other]);
+    }
+
+    #[test]
+    fn stemmed_snippet_falls_back_to_prefix_match() {
+        let filler = "Notes about daily errands and unrelated topics. ".repeat(50);
+        let episode = Episode {
+            id: EpisodeId("episode:garden".into()),
+            session_id: "conversation".into(),
+            kind: EpisodeKind::UserMessage,
+            content: format!("{filler} We planted tomatoes in the garden beside the fence."),
+            occurred_at: Timestamp(1),
+        };
+        let query = MemorySearch {
+            text: "gardening".into(),
+            ..Default::default()
+        };
+        let span = MemorySourceEvidence::private_user(&episode, &query).unwrap();
+        assert!(
+            span.start > 1500,
+            "expected snippet centered near match, got start={}",
+            span.start
+        );
+        assert!(
+            span.quote.contains("garden"),
+            "snippet missed stemmed word: {}",
+            span.quote
+        );
     }
 
     #[test]

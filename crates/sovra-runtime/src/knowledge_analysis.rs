@@ -19,6 +19,7 @@ pub(crate) struct Sources {
     pub(crate) indexed: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     pub(crate) memory: Option<Arc<dyn MemoryStore>>,
     pub(crate) control: MemoryControl,
+    pub(crate) semantics: Option<Arc<crate::memory_semantic::SemanticMemory>>,
     pub(crate) artifacts: ArtifactRuntime,
 }
 pub(crate) struct Explorer {
@@ -239,7 +240,7 @@ impl Sources {
         let Some(reader) = recalling::reader(
             self.memory.as_ref(),
             &self.control,
-            None,
+            self.semantics.clone(),
             crate::projects::Viewer::Owner,
         ) else {
             return Ok(vec![]);

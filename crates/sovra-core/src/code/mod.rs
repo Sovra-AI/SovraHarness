@@ -1500,6 +1500,23 @@ impl CodeState {
         ))
     }
 
+    /// Whether `event` is only newer output of a terminal that is open already. A busy
+    /// one says so 25 times a second. Asked before the event is folded.
+    pub fn only_newer_output(&self, event: &CodeEvent) -> bool {
+        let CodeEvent::Console {
+            session_id,
+            console,
+            screen: Some(screen),
+        } = event
+        else {
+            return false;
+        };
+        self.consoles
+            .get(session_id)
+            .and_then(|open| open.get(console))
+            .is_some_and(|before| before.ended == screen.ended)
+    }
+
     /// The project in front ([`projects::current`]).
     pub fn current_project(&self) -> Option<String> {
         projects::current(&self.sessions, &self.projects, self.active_session())

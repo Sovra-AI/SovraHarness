@@ -156,6 +156,7 @@ async fn discard(store: &Arc<dyn FileStore>, id: String) {
 
 pub(crate) struct FilePrompt {
     pub(crate) messaging: Option<Arc<dyn sovra_core::communications::MessagingAccess>>,
+    pub(crate) artifact_saver: Option<sovra_adk::ArtifactSaver>,
     pub(crate) google: Option<sovra_adk::GoogleTools>,
     pub(crate) github: Option<sovra_adk::GitHubTools>,
     pub(crate) storage: Option<sovra_adk::StorageTools>,
@@ -326,6 +327,10 @@ async fn run(
             .with_storage(job.storage.as_ref())?;
         let harness = match job.terminal {
             Some(access) => harness.with_terminal(access)?,
+            None => harness,
+        };
+        let harness = match job.artifact_saver {
+            Some(saver) => harness.with_artifact_saver(saver)?,
             None => harness,
         };
         let harness = harness.with_skill_library(job.skills, job.skill_resources)?;

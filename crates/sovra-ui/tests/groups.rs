@@ -742,6 +742,7 @@ fn group_members_can_ask_each_others_memories_with_consent_and_a_log(cx: &mut Te
         FederatedSettings {
             answer: true,
             ask: false,
+            ..FederatedSettings::default()
         }
     ))));
     assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {

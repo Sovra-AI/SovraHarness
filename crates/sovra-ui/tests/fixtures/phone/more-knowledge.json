@@ -87,6 +87,18 @@
       }
     },
     {
+      "target": "685f824b1e66db08",
+      "label": "Open knowledge map",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 884.0,
+        "y": 42.0,
+        "width": 160.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "138a2ae524c1ca12",
       "label": "Overview",
       "role": "Button",
@@ -938,7 +950,7 @@
       }
     }
   ],
-  "total": 85,
+  "total": 86,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1025,6 +1037,6 @@
     }
   ],
   "code_session": null,
-  "revision": "2e16915d05713bcc",
-  "view": "85d8ebb92404d3b5"
+  "revision": "4e6defa9c4617e42",
+  "view": "de6ecdcee5a5b9d0"
 }

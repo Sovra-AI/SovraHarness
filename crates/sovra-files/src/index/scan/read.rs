@@ -26,7 +26,7 @@ use crate::index::{digest, io_error};
 /// What every reader needs to know about the folder being scanned.
 pub(super) struct ReadContext {
     pub root_id: String,
-    pub root_path: std::path::PathBuf,
+    pub root_dir: Arc<cap_std::fs::Dir>,
     pub generation: i64,
     pub budget: DocumentBudget,
     pub database: std::path::PathBuf,
@@ -34,6 +34,9 @@ pub(super) struct ReadContext {
 }
 
 const POLL: Duration = Duration::from_millis(100);
+/// Keep the shared job-receiver mutex hold short so waiting readers don't serialize
+/// behind one thread sleeping on an empty queue.
+const RECV_SLICE: Duration = Duration::from_millis(5);
 
 /// Reader thread body: runs until the walk is finished and drained, or the scan stops.
 pub(super) fn work(
@@ -56,7 +59,7 @@ pub(super) fn work(
         }
         let job = {
             let Ok(receiver) = jobs.lock() else { return };
-            match receiver.recv_timeout(POLL) {
+            match receiver.recv_timeout(RECV_SLICE) {
                 Ok(job) => job,
                 Err(RecvTimeoutError::Timeout) => continue,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -225,7 +228,7 @@ fn read_and_prepare(
         super::file_id(
             db,
             &context.root_id,
-            &context.root_path,
+            &context.root_dir,
             context.generation,
             &path,
             &physical,
@@ -438,7 +441,10 @@ mod tests {
         let shared = Shared::new(&observer, ByteBudget::new(100));
         let context = ReadContext {
             root_id: "root".into(),
-            root_path: "/nowhere".into(),
+            root_dir: Arc::new(
+                cap_std::fs::Dir::open_ambient_dir("/proc", cap_std::ambient_authority())
+                    .expect("the kernel's folder"),
+            ),
             generation: 1,
             budget: DocumentBudget::default(),
             database: "/nowhere".into(),

@@ -14,7 +14,7 @@ use sovra_core::file_index::{
     IndexError, IndexPassage, IndexQuery,
     semantic::{
         EMBEDDING_BATCH, EmbeddingInput, EmbeddingVector, FolderSearchHelper, PendingCursor,
-        SemanticIndex, SemanticSetting, SemanticStatus,
+        SemanticIndex, SemanticSetting, SemanticStatus, dot_le_blob_normalized,
     },
 };
 
@@ -52,6 +52,12 @@ struct Work {
     count_again: Option<Instant>,
     look: Option<Look>,
     look_again: Option<Instant>,
+    /// Folder `change` counter for which `drop_left_over` already finished.
+    cleaned_change: Option<i64>,
+    /// Cached resume cursor when a caller repeatedly calls `pending(setting)` (`after = None`)
+    /// while the folder's `change` counter has not moved. The `bool` is `true` once a
+    /// wrap-around verification pass from the beginning is already in progress.
+    next_pending: Option<(i64, PendingCursor, bool)>,
 }
 
 /// A count of a folder's passages that has reached the file at `path`.
@@ -131,13 +137,61 @@ fn bounded(db: &mut Connection) -> Result<(), IndexError> {
     .map_err(|e| db_error(&e))
 }
 
-type Scored = (f64, String, String, u32);
+struct RankedHit {
+    digest: String,
+    score: f64,
+    file: String,
+    version: String,
+    ordinal: u32,
+}
 
 /// Best score first; equal scores in file and passage order, so results never
 /// depend on the order rows were read in.
-fn ranked(a: &Scored, b: &Scored) -> std::cmp::Ordering {
-    b.0.total_cmp(&a.0)
-        .then_with(|| (&a.1, a.3).cmp(&(&b.1, b.3)))
+fn ranked_order(
+    a_score: f64,
+    a_file: &str,
+    a_ordinal: u32,
+    b_score: f64,
+    b_file: &str,
+    b_ordinal: u32,
+) -> std::cmp::Ordering {
+    b_score
+        .total_cmp(&a_score)
+        .then_with(|| (a_file, a_ordinal).cmp(&(b_file, b_ordinal)))
+}
+
+fn replace_hit(
+    slot: &mut RankedHit,
+    digest: &str,
+    score: f64,
+    file: &str,
+    version: &str,
+    ordinal: u32,
+) {
+    slot.digest.clear();
+    slot.digest.push_str(digest);
+    slot.score = score;
+    slot.file.clear();
+    slot.file.push_str(file);
+    slot.version.clear();
+    slot.version.push_str(version);
+    slot.ordinal = ordinal;
+}
+
+fn bubble_left(top: &mut [RankedHit], mut idx: usize) {
+    while idx > 0
+        && ranked_order(
+            top[idx].score,
+            &top[idx].file,
+            top[idx].ordinal,
+            top[idx - 1].score,
+            &top[idx - 1].file,
+            top[idx - 1].ordinal,
+        ) == std::cmp::Ordering::Less
+    {
+        top.swap(idx, idx - 1);
+        idx -= 1;
+    }
 }
 
 fn sql_id(id: u64) -> Result<i64, IndexError> {
@@ -302,7 +356,7 @@ impl LocalFileIndex {
 
 impl SemanticIndex for LocalFileIndex {
     fn initialize_built_in(&self, model: &str) -> Result<(), IndexError> {
-        let mut db = self.connect()?;
+        let mut db = self.connect_pooled()?;
         let json = serde_json::to_string(&FolderSearchHelper::BuiltIn {
             model: model.to_owned(),
         })
@@ -328,7 +382,7 @@ impl SemanticIndex for LocalFileIndex {
     }
 
     fn settings(&self) -> Result<Vec<SemanticSetting>, IndexError> {
-        let db = self.connect()?;
+        let db = self.connect_pooled()?;
         let mut statement = db
             .prepare("SELECT id,root_id,target FROM index_semantic_settings ORDER BY id")
             .map_err(|e| db_error(&e))?;
@@ -361,9 +415,17 @@ impl SemanticIndex for LocalFileIndex {
         root_id: &str,
         target: Option<&FolderSearchHelper>,
     ) -> Result<(), IndexError> {
-        let mut db = self.connect()?;
+        let mut db = self.connect_pooled()?;
         let tx = writing(&mut db)?;
         get_root(&tx, root_id)?;
+        let old_ids: Vec<u64> = tx
+            .prepare_cached("SELECT id FROM index_semantic_settings WHERE root_id=?1")
+            .and_then(|mut stmt| {
+                stmt.query_map([root_id], |r| r.get::<_, i64>(0))?
+                    .filter_map(|id| id.map(|v| u64::try_from(v).ok()).transpose())
+                    .collect::<rusqlite::Result<_>>()
+            })
+            .map_err(|e| db_error(&e))?;
         tx.execute(
             "DELETE FROM index_semantic_settings WHERE root_id=?1",
             [root_id],
@@ -390,11 +452,22 @@ impl SemanticIndex for LocalFileIndex {
             )
             .map_err(|e| db_error(&e))?;
         }
-        tx.commit().map_err(|e| db_error(&e))
+        tx.commit().map_err(|e| db_error(&e))?;
+        if !old_ids.is_empty() {
+            let mut works = self
+                .meaning
+                .works
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for old_id in old_ids {
+                works.remove(&old_id);
+            }
+        }
+        Ok(())
     }
 
     fn status(&self, setting: &SemanticSetting) -> Result<SemanticStatus, IndexError> {
-        let mut db = self.connect()?;
+        let mut db = self.connect_pooled()?;
         bounded(&mut db)?;
         let unfinished = self.count_part(&mut db, setting)?;
         let tx = db.transaction().map_err(|e| db_error(&e))?;
@@ -425,7 +498,7 @@ impl SemanticIndex for LocalFileIndex {
     }
 
     fn recount(&self, setting: &SemanticSetting) -> Result<bool, IndexError> {
-        let mut db = self.connect()?;
+        let mut db = self.connect_pooled()?;
         bounded(&mut db)?;
         self.count_part(&mut db, setting)
     }
@@ -442,7 +515,7 @@ impl SemanticIndex for LocalFileIndex {
         let started = Instant::now();
         let deadline = started + self.meaning.part;
         let id = sql_id(setting.id)?;
-        let mut db = self.connect()?;
+        let mut db = self.connect_pooled()?;
         bounded(&mut db)?;
         approved(&db, setting)?;
         let mut works = self
@@ -451,29 +524,48 @@ impl SemanticIndex for LocalFileIndex {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let work = works.entry(setting.id).or_default();
-        if after.is_none() {
+        let current_change = if after.is_none() {
             let change = changes(&db, &setting.root_id)?;
             if saved(&db, id)?.settled == Some(change) || resting(work.look_again) {
+                work.next_pending = None;
                 return Ok((vec![], None));
             }
-            work.look = Some(Look {
-                change,
-                unchecked: Some(String::new()),
-                found: false,
-                spent: Duration::ZERO,
-            });
-        }
+            if work.cleaned_change != Some(change) {
+                work.next_pending = None;
+                if work.look.as_ref().is_none_or(|look| look.change != change) {
+                    work.look = Some(Look {
+                        change,
+                        unchecked: Some(String::new()),
+                        found: false,
+                        spent: Duration::ZERO,
+                    });
+                }
+            } else if work.look.as_ref().is_none_or(|look| look.change != change) {
+                work.look = Some(Look {
+                    change,
+                    unchecked: None,
+                    found: false,
+                    spent: Duration::ZERO,
+                });
+            }
+            Some(change)
+        } else {
+            None
+        };
         // Vectors of passages that left the folder go when a look starts from the
-        // beginning, once per look rather than once per batch.
+        // beginning, once per folder `change` state rather than once per batch.
         if let Some(look) = &mut work.look
-            && !drop_left_over(&mut db, setting, look, deadline)?
+            && look.unchecked.is_some()
         {
-            look.spent += started.elapsed();
-            let beginning = PendingCursor {
-                path: String::new(),
-                ordinal: -1,
-            };
-            return Ok((vec![], Some(beginning)));
+            if !drop_left_over(&mut db, setting, look, deadline)? {
+                look.spent += started.elapsed();
+                let beginning = PendingCursor {
+                    path: String::new(),
+                    ordinal: -1,
+                };
+                return Ok((vec![], Some(beginning)));
+            }
+            work.cleaned_change = Some(look.change);
         }
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
@@ -494,18 +586,33 @@ impl SemanticIndex for LocalFileIndex {
         };
         let limit = remaining.min(i64::try_from(EMBEDDING_BATCH).expect("batch fits i64"));
         let wanted = usize::try_from(limit.max(1)).expect("batch size fits usize");
-        // No path sorts before the empty one and no passage is numbered below zero.
-        let (path, ordinal) =
-            after.map_or(("", -1), |cursor| (cursor.path.as_str(), cursor.ordinal));
+        let cached = current_change.and_then(|change| {
+            work.next_pending
+                .as_ref()
+                .filter(|(cached, _, _)| *cached == change)
+                .map(|(_, cursor, full_pass)| (cursor.clone(), *full_pass))
+        });
+        let (cached_cursor, mut full_pass) = match cached {
+            Some((cursor, full_pass)) => (Some(cursor), full_pass),
+            None => (None, false),
+        };
+        let resumed = cached_cursor.is_some();
+        let mut wrapped = false;
+        let mut scan_from = after.cloned().or(cached_cursor);
         // The same passage can sit in several files; it is embedded once.
         let mut found: Vec<String> = Vec::with_capacity(wanted);
-        let mut reached = None;
-        {
-            let mut statement = tx.prepare(PENDING_AFTER).map_err(|e| db_error(&e))?;
+        let mut reached;
+        loop {
+            // No path sorts before the empty one and no passage is numbered below zero.
+            let (path, ordinal) = scan_from
+                .as_ref()
+                .map_or(("", -1), |cursor| (cursor.path.as_str(), cursor.ordinal));
+            let mut statement = tx.prepare_cached(PENDING_AFTER).map_err(|e| db_error(&e))?;
             let mut rows = statement
                 .query(params![setting.root_id, id, path, ordinal])
                 .map_err(|e| db_error(&e))?;
             let mut seen = 0_u32;
+            reached = None;
             while found.len() < wanted {
                 let Some(row) = rows.next().map_err(|e| db_error(&e))? else {
                     // Read to the end of the folder: the next look starts over.
@@ -533,6 +640,17 @@ impl SemanticIndex for LocalFileIndex {
                     found.push(chunk);
                 }
             }
+            drop(rows);
+            drop(statement);
+            // If resuming from a cached cursor reached the end without finding work,
+            // wrap once from the beginning before concluding the folder is settled.
+            if resumed && !full_pass && !wrapped && reached.is_none() && found.is_empty() {
+                wrapped = true;
+                full_pass = true;
+                scan_from = None;
+                continue;
+            }
+            break;
         }
         if limit == 0 && !found.is_empty() {
             return Err(IndexError("Semantic indexing reached 20,000 unique passages for this folder. Keyword search still covers its indexed text.".into()));
@@ -548,17 +666,21 @@ impl SemanticIndex for LocalFileIndex {
             })
             .collect::<Result<Vec<_>, IndexError>>()?;
         drop(tx);
+        if let Some(change) = current_change {
+            work.next_pending = reached.clone().map(|cursor| (change, cursor, full_pass));
+        } else if reached.is_none() {
+            work.next_pending = None;
+        }
         if let Some(look) = &mut work.look {
             look.found |= !inputs.is_empty();
             look.spent += started.elapsed();
         }
-        if reached.is_none()
-            && let Some(look) = work.look.take()
-        {
+        let full_pass_done = reached.is_none() && (!resumed || full_pass);
+        if full_pass_done && let Some(look) = work.look.take() {
             work.look_again = rest(look.spent);
             // Nothing to do until a file changes. A change since the look began has
             // moved the folder on, and then this says nothing.
-            if !look.found {
+            if !look.found || (full_pass && inputs.is_empty()) {
                 writing(&mut db).and_then(|tx| {
                     tx.execute(
                         "INSERT INTO index_semantic_counts(setting_id,total,embedded,settled)
@@ -590,19 +712,17 @@ impl SemanticIndex for LocalFileIndex {
             .works
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let mut db = self.connect()?;
+        let mut db = self.connect_pooled()?;
         // The vectors may have been paid for, so wait longer for a scan that is saving.
         db.busy_timeout(Duration::from_secs(10))
             .map_err(|e| db_error(&e))?;
         bounded(&mut db)?;
+        let id = sql_id(setting.id)?;
         let tx = writing(&mut db)?;
         approved(&tx, setting)?;
         let dimensions: Option<u16> = tx
-            .query_row(
-                "SELECT dimensions FROM index_semantic_settings WHERE id=?1",
-                [sql_id(setting.id)?],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT dimensions FROM index_semantic_settings WHERE id=?1")
+            .and_then(|mut stmt| stmt.query_row([id], |r| r.get(0)))
             .map_err(|e| db_error(&e))?;
         let dimensions = dimensions.unwrap_or(
             u16::try_from(vectors[0].values().len()).expect("validated dimensions fit u16"),
@@ -613,9 +733,9 @@ impl SemanticIndex for LocalFileIndex {
         {
             return Err(IndexError("The embedding dimensions changed. Re-enable semantic search to rebuild this folder.".into()));
         }
-        tx.execute(
+        tx.execute_cached(
             "UPDATE index_semantic_settings SET dimensions=?2 WHERE id=?1",
-            params![sql_id(setting.id)?, dimensions],
+            params![id, dimensions],
         )
         .map_err(|e| db_error(&e))?;
         let counting = works
@@ -625,46 +745,58 @@ impl SemanticIndex for LocalFileIndex {
         {
             // Check the submitted chunk through the existing reverse indexes;
             // rebuilding the entire current-chunk set per vector is quadratic.
-            let mut insert = tx.prepare("INSERT OR IGNORE INTO index_embeddings(setting_id,chunk_id,vector) SELECT ?2,c.id,?4 FROM index_chunks c WHERE c.id=?3 AND c.body=?5 AND EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=c.id AND f.root_id=?1 AND f.available=1)").map_err(|e| db_error(&e))?;
+            // `c.id` is SHA-256(`c.body`), so matching on `c.id` alone avoids sending
+            // multi-KiB chunk bodies back across the SQLite FFI boundary on every commit.
+            let mut insert = tx.prepare_cached("INSERT OR IGNORE INTO index_embeddings(setting_id,chunk_id,vector) SELECT ?2,c.id,?4 FROM index_chunks c WHERE c.id=?3 AND EXISTS (SELECT 1 FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id WHERE vc.chunk_id=c.id AND f.root_id=?1 AND f.available=1)").map_err(|e| db_error(&e))?;
+            let mut bytes = Vec::with_capacity(usize::from(dimensions).saturating_mul(4));
             for (input, vector) in inputs.iter().zip(vectors) {
-                let bytes: Vec<u8> = vector
-                    .values()
-                    .iter()
-                    .flat_map(|v| v.to_le_bytes())
-                    .collect();
+                bytes.clear();
+                for &v in vector.values() {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
                 let added = insert
-                    .execute(params![
-                        setting.root_id,
-                        sql_id(setting.id)?,
-                        input.chunk_id,
-                        bytes,
-                        input.text
-                    ])
+                    .execute(params![setting.root_id, id, input.chunk_id, &bytes])
                     .map_err(|e| db_error(&e))?;
                 if added == 0 {
                     continue;
                 }
                 // Every place the passage stands in has its vector now. A count under
                 // way comes to the files after its place by itself.
-                let (places, passed): (i64, i64) = tx
-                    .prepare_cached(
-                        "SELECT count(*),coalesce(sum(f.path<=?3),0) FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id
-                         WHERE vc.chunk_id=?1 AND f.root_id=?2 AND f.available=1",
-                    )
-                    .and_then(|mut statement| {
-                        statement.query_row(
-                            params![input.chunk_id, setting.root_id, counting.as_ref().map(|count| &count.path)],
-                            |row| Ok((row.get(0)?, row.get(1)?)),
+                if let Some(count) = counting.as_ref() {
+                    let (places, passed): (i64, i64) = tx
+                        .prepare_cached(
+                            "SELECT count(*),coalesce(sum(f.path<=?3),0) FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id
+                             WHERE vc.chunk_id=?1 AND f.root_id=?2 AND f.available=1",
                         )
-                    })
-                    .map_err(|e| db_error(&e))?;
-                embedded += places;
-                behind += passed;
+                        .and_then(|mut statement| {
+                            statement.query_row(
+                                params![input.chunk_id, setting.root_id, &count.path],
+                                |row| Ok((row.get(0)?, row.get(1)?)),
+                            )
+                        })
+                        .map_err(|e| db_error(&e))?;
+                    embedded += places;
+                    behind += passed;
+                } else {
+                    let places: i64 = tx
+                        .prepare_cached(
+                            "SELECT count(*) FROM index_version_chunks vc JOIN index_files f ON f.current_version=vc.version_id
+                             WHERE vc.chunk_id=?1 AND f.root_id=?2 AND f.available=1",
+                        )
+                        .and_then(|mut statement| {
+                            statement.query_row(
+                                params![input.chunk_id, setting.root_id],
+                                |row| row.get(0),
+                            )
+                        })
+                        .map_err(|e| db_error(&e))?;
+                    embedded += places;
+                }
             }
         }
-        tx.execute(
+        tx.execute_cached(
             "UPDATE index_semantic_counts SET embedded=embedded+?2 WHERE setting_id=?1",
-            params![sql_id(setting.id)?, embedded],
+            params![id, embedded],
         )
         .map_err(|e| db_error(&e))?;
         tx.commit().map_err(|e| db_error(&e))?;
@@ -681,80 +813,172 @@ impl SemanticIndex for LocalFileIndex {
         vector: &EmbeddingVector,
     ) -> Result<Vec<IndexPassage>, IndexError> {
         query.validate()?;
+        if query.limit == 0 {
+            return Ok(vec![]);
+        }
         if !query.roots.is_empty() && !query.roots.contains(&setting.root_id) {
             return Ok(vec![]);
         }
-        let mut db = self.connect()?;
+        let id = sql_id(setting.id)?;
+        let mut db = self.connect_pooled()?;
         bounded(&mut db)?;
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
         let prefix = query.path_prefix.as_deref().unwrap_or("");
-        // Keep only the strongest passage per unique file digest so one long
-        // document cannot crowd out every other match within `query.limit`.
-        let mut by_file = BTreeMap::<String, Scored>::new();
+        // Exact bounded top-K unique file digests kept in ranked order so rejected rows
+        // incur zero string reads and zero heap allocations.
+        let limit = query.limit;
+        let mut top = Vec::<RankedHit>::with_capacity(limit);
+        let query_values = vector.values();
+        let expected_bytes = query_values.len().saturating_mul(4);
+        let floor = match setting.target {
+            FolderSearchHelper::BuiltIn { .. } => sovra_core::BUILT_IN_SIMILARITY_FLOOR,
+            FolderSearchHelper::Service(_) => f64::NEG_INFINITY,
+        };
         let started = Instant::now();
         {
-            let mut statement = tx.prepare("SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3").map_err(|e| db_error(&e))?;
-            let rows = statement
-                .query_map(params![setting.root_id, sql_id(setting.id)?, prefix], |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, u32>(2)?,
-                        r.get::<_, Vec<u8>>(3)?,
-                        r.get::<_, String>(4)?,
-                    ))
-                })
-                .map_err(|e| db_error(&e))?;
-            for row in rows {
-                if started.elapsed() > Duration::from_secs(5) {
+            let scan_sql = if prefix.is_empty() {
+                "SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1"
+            } else {
+                "SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3"
+            };
+            let mut statement = tx.prepare_cached(scan_sql).map_err(|e| db_error(&e))?;
+            let mut rows = if prefix.is_empty() {
+                statement.query(params![setting.root_id, id])
+            } else {
+                statement.query(params![setting.root_id, id, prefix])
+            }
+            .map_err(|e| db_error(&e))?;
+            let mut scanned = 0_u32;
+            while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+                scanned = scanned.wrapping_add(1);
+                if scanned.is_multiple_of(256) && started.elapsed() > Duration::from_secs(5) {
                     return Err(IndexError(
                         "Semantic ranking took too long. Search a smaller folder.".into(),
                     ));
                 }
-                let (file, version, ordinal, bytes, digest) = row.map_err(|e| db_error(&e))?;
-                if bytes.len() % 4 != 0 {
+                let raw = row
+                    .get_ref(3)
+                    .and_then(|v| Ok(v.as_blob()?))
+                    .map_err(|e| db_error(&e))?;
+                if raw.len() != expected_bytes {
                     return Err(IndexError(
                         "An embedding is corrupt. Re-enable semantic search to rebuild it.".into(),
                     ));
                 }
-                let values = bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|b| f32::from_le_bytes(*b))
-                    .collect();
-                let score = vector.cosine(&EmbeddingVector::new(values)?)?;
-                let candidate = (score, file, version, ordinal);
-                match by_file.entry(digest) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(candidate);
-                    }
-                    std::collections::btree_map::Entry::Occupied(mut entry) => {
-                        if ranked(&candidate, entry.get()) == std::cmp::Ordering::Less {
-                            entry.insert(candidate);
+                let score =
+                    f64::from(dot_le_blob_normalized(query_values, raw).ok_or_else(|| {
+                        IndexError(
+                            "An embedding is corrupt. Re-enable semantic search to rebuild it."
+                                .into(),
+                        )
+                    })?);
+                if score < floor {
+                    continue;
+                }
+                if top.len() == limit {
+                    let worst = &top[limit - 1];
+                    match score.total_cmp(&worst.score) {
+                        std::cmp::Ordering::Less => continue,
+                        std::cmp::Ordering::Equal => {
+                            let file_ref = row
+                                .get_ref(0)
+                                .and_then(|v| Ok(v.as_str()?))
+                                .map_err(|e| db_error(&e))?;
+                            let ordinal: u32 = row.get(2).map_err(|e| db_error(&e))?;
+                            if ranked_order(
+                                score,
+                                file_ref,
+                                ordinal,
+                                worst.score,
+                                &worst.file,
+                                worst.ordinal,
+                            ) != std::cmp::Ordering::Less
+                            {
+                                continue;
+                            }
                         }
+                        std::cmp::Ordering::Greater => {}
                     }
+                }
+                let digest_ref = row
+                    .get_ref(4)
+                    .and_then(|v| Ok(v.as_str()?))
+                    .map_err(|e| db_error(&e))?;
+                let file_ref = row
+                    .get_ref(0)
+                    .and_then(|v| Ok(v.as_str()?))
+                    .map_err(|e| db_error(&e))?;
+                let ordinal: u32 = row.get(2).map_err(|e| db_error(&e))?;
+                if let Some(pos) = top.iter().position(|hit| hit.digest == digest_ref) {
+                    if ranked_order(
+                        score,
+                        file_ref,
+                        ordinal,
+                        top[pos].score,
+                        &top[pos].file,
+                        top[pos].ordinal,
+                    ) == std::cmp::Ordering::Less
+                    {
+                        let version_ref = row
+                            .get_ref(1)
+                            .and_then(|v| Ok(v.as_str()?))
+                            .map_err(|e| db_error(&e))?;
+                        replace_hit(
+                            &mut top[pos],
+                            digest_ref,
+                            score,
+                            file_ref,
+                            version_ref,
+                            ordinal,
+                        );
+                        bubble_left(&mut top, pos);
+                    }
+                    continue;
+                }
+                let version_ref = row
+                    .get_ref(1)
+                    .and_then(|v| Ok(v.as_str()?))
+                    .map_err(|e| db_error(&e))?;
+                if top.len() < limit {
+                    top.push(RankedHit {
+                        digest: digest_ref.to_owned(),
+                        score,
+                        file: file_ref.to_owned(),
+                        version: version_ref.to_owned(),
+                        ordinal,
+                    });
+                    let last = top.len() - 1;
+                    bubble_left(&mut top, last);
+                } else {
+                    let last = limit - 1;
+                    replace_hit(
+                        &mut top[last],
+                        digest_ref,
+                        score,
+                        file_ref,
+                        version_ref,
+                        ordinal,
+                    );
+                    bubble_left(&mut top, last);
                 }
             }
         }
-        let mut best: Vec<Scored> = by_file.into_values().collect();
-        best.sort_by(ranked);
-        if let Some(top) = best.first().map(|hit| hit.0) {
-            best.retain(|hit| setting.target.admits(hit.0, top));
+        if let Some(best_score) = top.first().map(|hit| hit.score) {
+            top.retain(|hit| setting.target.admits(hit.score, best_score));
         }
-        best.truncate(query.limit);
         let sql = format!(
             "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
         );
-        best.into_iter()
-            .map(|(_, file, version, ordinal)| {
-                tx.query_row(
-                    &sql,
-                    params![setting.root_id, file, version, ordinal],
-                    passage,
-                )
-                .map_err(|e| db_error(&e))
+        let mut fetch = tx.prepare_cached(&sql).map_err(|e| db_error(&e))?;
+        top.into_iter()
+            .map(|hit| {
+                fetch
+                    .query_row(
+                        params![setting.root_id, hit.file, hit.version, hit.ordinal],
+                        passage,
+                    )
+                    .map_err(|e| db_error(&e))
             })
             .collect()
     }

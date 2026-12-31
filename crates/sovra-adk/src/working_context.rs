@@ -99,14 +99,17 @@ pub(crate) fn current_turn_start(contents: &[Content]) -> usize {
     let first_reply = contents[first_message..]
         .iter()
         .position(|content| {
-            content.role != "user"
+            (content.role != "user" && content.role != "system")
                 || content
                     .parts
                     .iter()
                     .any(|part| matches!(part, adk_core::Part::FunctionResponse { .. }))
         })
         .map_or(contents.len(), |offset| first_message + offset);
-    first_reply.saturating_sub(1).max(first_message)
+    contents[first_message..first_reply]
+        .iter()
+        .rposition(|content| content.role == "user")
+        .map_or(first_message, |offset| first_message + offset)
 }
 
 impl AdkHarness {
@@ -633,5 +636,27 @@ mod tests {
             0
         );
         assert_eq!(current_turn_start(&[]), 0);
+    }
+
+    #[test]
+    fn interleaved_system_note_never_splices_history_above_instructions() {
+        let contents = vec![
+            Content::new("user").with_text("instructions"),
+            Content::new("system").with_text("note"),
+            Content::new("user").with_text("question"),
+        ];
+        assert_eq!(current_turn_start(&contents), 2);
+        let with_reply = vec![
+            Content::new("user").with_text("instructions"),
+            Content::new("system").with_text("note"),
+            Content::new("user").with_text("question"),
+            Content::new("model").with_text("reply"),
+        ];
+        assert_eq!(current_turn_start(&with_reply), 2);
+        let trailing_system = vec![
+            Content::new("user").with_text("instructions"),
+            Content::new("system").with_text("note"),
+        ];
+        assert_eq!(current_turn_start(&trailing_system), 0);
     }
 }

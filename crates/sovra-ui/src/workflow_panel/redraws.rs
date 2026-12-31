@@ -43,8 +43,14 @@ mod tests {
     use gpui_kit::{
         App, AppContext as _, Entity, Keystroke, TestAppContext, Window, WindowHandle, px, size,
     };
-    use sovra_core::group::ContentHash;
+    use sovra_core::code::console::ConsoleScreen;
+    use sovra_core::code::{CodeEvent, CodeSessionSummary, PermissionMode};
+    use sovra_core::development::{
+        DevelopmentCommand, DevelopmentEvent, DevelopmentState, UiRequest,
+    };
+    use sovra_core::group::{ContentHash, DeviceId};
     use sovra_core::mcp::{McpEvent, McpPhase, McpService, McpState, parse_tool_list};
+    use sovra_core::remote_control::RemoteEvent;
     use sovra_core::workflow_builder::{Plan, PlanCard, PlanEvent, PlanId, PlanStanding};
     use sovra_core::workflow_desk::{
         DeskEvent, DeskRecord, Tried, ViewParts, WorkflowRow, WorkflowView, view,
@@ -221,7 +227,7 @@ mod tests {
     struct Stage {
         window: WindowHandle<Root>,
         shell: Entity<Shell>,
-        #[expect(dead_code, reason = "held open, so that nothing sent to it fails")]
+        /// Held open too, so that nothing sent to it fails.
         commands: async_channel::Receiver<Command>,
         events: async_channel::Sender<Event>,
     }
@@ -744,5 +750,234 @@ mod tests {
         });
         // Fifty words in eight tenths of a second.
         assert!(times(&built, Built::Pane) <= 12, "{built:?}");
+    }
+
+    fn screen(words: &str) -> ConsoleScreen {
+        ConsoleScreen {
+            rows: vec![words.to_owned()],
+            cols: 80,
+            ..ConsoleScreen::default()
+        }
+    }
+
+    /// What a terminal shows now. A busy one says so 25 times a second.
+    fn console(session: &str, console: u32, screen: Option<ConsoleScreen>) -> Event {
+        Event::Code(CodeEvent::Console {
+            session_id: session.to_owned(),
+            console,
+            screen,
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_busy_terminal_behind_the_chat_builds_nothing(cx: &mut TestAppContext) {
+        let stage = Stage::open(cx);
+        stage.show(cx, &workflow("w1", 2));
+        stage.tell(cx, console("s1", 1, Some(screen("$ "))));
+        settle(cx);
+        let built = built_while(cx, |cx| {
+            for line in 0..25 {
+                let shown = screen(&format!("line {line}"));
+                stage.tell(cx, console("s1", 1, Some(shown)));
+            }
+        });
+        assert_eq!(built, BTreeMap::new());
+        // Whoever looks at it next sees it as it is.
+        let kept = stage.with(cx, |shell, _, _| {
+            shell.state.code.consoles["s1"][&1].rows.clone()
+        });
+        assert_eq!(kept, ["line 24"]);
+    }
+
+    #[gpui_kit::test]
+    fn the_words_of_a_coding_agent_behind_the_chat_build_nothing(cx: &mut TestAppContext) {
+        let stage = terminal_on_show(cx);
+        stage.with(cx, |shell, _, cx| shell.select_tab(NavTab::Chat, cx));
+        settle(cx);
+        let says = |text: String| {
+            Event::Code(CodeEvent::Delta {
+                session_id: "s1".into(),
+                thinking: false,
+                text,
+            })
+        };
+        let built = built_while(cx, |cx| {
+            for word in 0..25 {
+                stage.tell(cx, says(format!("word {word} ")));
+            }
+        });
+        assert_eq!(built, BTreeMap::new());
+    }
+
+    /// The Code page with one session in front, and its terminal under it.
+    fn terminal_on_show(cx: &mut TestAppContext) -> Stage {
+        let stage = Stage::open(cx);
+        stage.with(cx, |shell, _, cx| shell.select_tab(NavTab::Code, cx));
+        for event in [
+            CodeEvent::Loaded {
+                sessions: Vec::new(),
+                sandboxed: false,
+            },
+            CodeEvent::Opened(CodeSessionSummary {
+                feature: None,
+                last_active: None,
+                number: Some(1),
+                thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
+                engine: None,
+                agent: None,
+                id: "s1".into(),
+                title: "Garden website".into(),
+                folder: "/projects/garden".into(),
+                mode: PermissionMode::Manual,
+                model: None,
+                draft: String::new(),
+                archived: false,
+                device: None,
+                language: None,
+                worktree_root: None,
+                project: None,
+            }),
+        ] {
+            stage.tell(cx, Event::Code(event));
+        }
+        settle(cx);
+        stage.press(cx, "code-terminal-tab");
+        stage.tell(cx, console("s1", 1, Some(screen("$ "))));
+        settle(cx);
+        stage
+    }
+
+    /// What the control called `id` said when the window was drawn last.
+    fn said(stage: &Stage, cx: &mut TestAppContext, id: &'static str) -> Option<String> {
+        cx.update_window(stage.window.into(), |_, window, _| {
+            window
+                .try_find(id)
+                .and_then(|there| there.label().map(str::to_owned))
+        })
+        .expect("the window is open")
+    }
+
+    #[gpui_kit::test]
+    fn a_terminal_on_show_is_drawn_and_nothing_beside_it(cx: &mut TestAppContext) {
+        let stage = terminal_on_show(cx);
+        let sidebar =
+            |cx: &mut TestAppContext| stage.with(cx, |shell, _, cx| shell.sidebar.read(cx).renders);
+        let before = sidebar(cx);
+        for line in 0..5 {
+            let words = format!("line {line}");
+            let built = built_while(cx, |cx| {
+                stage.tell(cx, console("s1", 1, Some(screen(&words))));
+            });
+            assert_eq!(times(&built, Built::Window), 1, "{built:?}");
+            assert_eq!(said(&stage, cx, "code-console"), Some(words));
+        }
+        assert_eq!(sidebar(cx), before, "the sidebar says nothing about it");
+
+        // The same agent's second terminal is behind the first one.
+        stage.tell(cx, console("s1", 2, Some(screen("$ "))));
+        settle(cx);
+        assert!(stage.there(cx, "code-console-tabs"), "it opened");
+        let built = built_while(cx, |cx| {
+            for line in 0..25 {
+                let shown = screen(&format!("line {line}"));
+                stage.tell(cx, console("s1", 2, Some(shown)));
+            }
+        });
+        assert_eq!(built, BTreeMap::new());
+
+        // A shell that ends says so, and one that closes is gone, seen or not.
+        let ended = ConsoleScreen {
+            ended: Some("The shell ended.".to_owned()),
+            ..screen("bye")
+        };
+        stage.tell(cx, console("s1", 1, Some(ended)));
+        assert!(stage.there(cx, "code-console-again"), "it ended");
+        stage.tell(cx, console("s1", 2, None));
+        assert!(!stage.there(cx, "code-console-tabs"), "it closed");
+    }
+
+    #[gpui_kit::test]
+    fn a_terminal_is_as_it_is_now_when_the_person_comes_back_to_it(cx: &mut TestAppContext) {
+        let stage = terminal_on_show(cx);
+        stage.with(cx, |shell, _, cx| shell.select_tab(NavTab::Chat, cx));
+        settle(cx);
+        let built = built_while(cx, |cx| {
+            for line in 0..25 {
+                let shown = screen(&format!("line {line}"));
+                stage.tell(cx, console("s1", 1, Some(shown)));
+            }
+        });
+        assert_eq!(built, BTreeMap::new());
+        stage.with(cx, |shell, _, cx| shell.select_tab(NavTab::Code, cx));
+        moment(cx);
+        assert_eq!(said(&stage, cx, "code-console"), Some("line 24".to_owned()));
+    }
+
+    /// The deadline of a request is on the real clock.
+    fn soon() -> std::time::Instant {
+        std::time::Instant::now() + Duration::from_secs(30)
+    }
+
+    fn asked_by_a_tool(request: UiRequest) -> Event {
+        Event::Development(DevelopmentEvent::UiRequest {
+            generation: "one".into(),
+            request_id: 1,
+            request,
+            deadline: soon(),
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_request_from_outside_builds_nothing_by_itself(cx: &mut TestAppContext) {
+        let stage = Stage::open(cx);
+        stage.show(cx, &workflow("w1", 2));
+        // Neither has been let in, so there is nothing to answer it with.
+        let built = built_while(cx, |cx| {
+            let id = DeviceId([1; 32]);
+            stage.tell(
+                cx,
+                Event::RemoteControl(Box::new(RemoteEvent::UiRequest {
+                    generation: id,
+                    phone: id,
+                    session: id,
+                    request_id: 1,
+                    revision: None,
+                    request: UiRequest::Inspect {},
+                    deadline: soon(),
+                })),
+            );
+            stage.tell(cx, asked_by_a_tool(UiRequest::Inspect {}));
+        });
+        assert_eq!(built, BTreeMap::new());
+    }
+
+    #[gpui_kit::test]
+    fn an_answer_shows_the_window_as_it_is_then(cx: &mut TestAppContext) {
+        let stage = Stage::open(cx);
+        let let_in = DevelopmentState {
+            enabled: true,
+            generation: Some("one".into()),
+            ..DevelopmentState::default()
+        };
+        stage.tell(cx, Event::Development(DevelopmentEvent::State(let_in)));
+        settle(cx);
+        while stage.commands.try_recv().is_ok() {}
+        let built = built_while(cx, |cx| {
+            // Changed without telling anybody, as what a screen shows can be.
+            stage.with(cx, |shell, _, _| {
+                shell.state.select_tab(NavTab::Workflows);
+            });
+            stage.tell(cx, asked_by_a_tool(UiRequest::Inspect {}));
+        });
+        // One for the answer, and one for the person, who is owed what it drew.
+        assert_eq!(times(&built, Built::Window), 2, "{built:?}");
+        let answer = std::iter::from_fn(|| stage.commands.try_recv().ok())
+            .find_map(|command| match command {
+                Command::Development(DevelopmentCommand::UiReply { result, .. }) => Some(result),
+                _ => None,
+            })
+            .expect("it is answered")
+            .expect("the tool was let in");
+        assert!(answer.to_string().contains("workflows-title"), "{answer}");
     }
 }

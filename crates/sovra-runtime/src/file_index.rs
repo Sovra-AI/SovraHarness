@@ -28,6 +28,8 @@ struct Controls {
 }
 type SharedControls = Arc<Mutex<Controls>>;
 
+const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) struct IndexRuntime {
     pub(crate) reader: Option<Arc<dyn sovra_core::file_index::IndexedFiles>>,
     store: Option<Arc<dyn FileIndex>>,
@@ -36,7 +38,7 @@ pub(crate) struct IndexRuntime {
     controls: SharedControls,
     wake: Arc<Notify>,
     stopped: Arc<AtomicBool>,
-    actor: tokio::task::JoinHandle<()>,
+    actor: Option<tokio::task::JoinHandle<()>>,
     discovery: Option<tokio::task::JoinHandle<()>>,
     semantic: Option<semantic::Runtime>,
     readers: Vec<tokio::task::JoinHandle<()>>,
@@ -116,7 +118,7 @@ impl IndexRuntime {
             controls,
             wake,
             stopped,
-            actor,
+            actor: Some(actor),
             discovery,
             semantic,
             readers: vec![],
@@ -413,6 +415,40 @@ impl IndexRuntime {
             .events
             .try_send(Event::FileIndex(IndexEvent::Error(message.into())));
     }
+
+    pub(crate) async fn stop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        {
+            let mut controls = self
+                .controls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            controls.reconfiguring.clear();
+            for token in controls.cancellations.values() {
+                token.store(true, Ordering::Relaxed);
+            }
+        }
+        self.commands.close();
+        self.wake.notify_waiters();
+        drop(self.semantic.take());
+        if let Some(task) = self.discovery.take() {
+            task.abort();
+            let _ = tokio::time::timeout(STOP_TIMEOUT, task).await;
+        }
+        for task in self.readers.drain(..) {
+            task.abort();
+            let _ = tokio::time::timeout(STOP_TIMEOUT, task).await;
+        }
+        if let Some(mut actor) = self.actor.take() {
+            let abort = actor.abort_handle();
+            if tokio::time::timeout(STOP_TIMEOUT, &mut actor)
+                .await
+                .is_err()
+            {
+                abort.abort();
+            }
+        }
+    }
 }
 
 async fn run_actor(
@@ -470,6 +506,9 @@ async fn run_actor(
     let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
+        if stopped.load(Ordering::Relaxed) {
+            break;
+        }
         let preferences = {
             let mut control = controls
                 .lock()
@@ -515,7 +554,12 @@ async fn run_actor(
             biased;
             // Preference edits are stored beside the queue. A stored permit
             // still fires if the edit landed before this wait.
-            () = wake.notified() => continue,
+            () = wake.notified() => {
+                if stopped.load(Ordering::Relaxed) {
+                    break;
+                }
+                continue;
+            }
             command = receiver.recv() => match command {
                 Ok(command) => command,
                 Err(_) => break,
@@ -561,6 +605,9 @@ async fn run_actor(
         .await;
         for worker in &content {
             worker.notify_one();
+        }
+        if stopped.load(Ordering::Relaxed) {
+            break;
         }
         if let Some(path) = requested {
             // A removed or inaccessible folder can fail before there is an
@@ -896,7 +943,9 @@ async fn retrieve<T: Send + 'static>(
 impl Drop for IndexRuntime {
     fn drop(&mut self) {
         self.stopped.store(true, Ordering::Relaxed);
-        self.actor.abort();
+        if let Some(actor) = &self.actor {
+            actor.abort();
+        }
         if let Some(task) = &self.discovery {
             task.abort();
         }
@@ -942,7 +991,9 @@ impl ScanObserver for Observer {
     }
     fn cancellation(&self) -> Option<sovra_core::file_index::ScanCancellation> {
         use sovra_core::file_index::ScanCancellation;
-        if self.token.load(Ordering::Relaxed) {
+        if self.stopped.load(Ordering::Relaxed) {
+            Some(ScanCancellation::Interrupted)
+        } else if self.token.load(Ordering::Relaxed) {
             let controls = self
                 .controls
                 .lock()
@@ -952,8 +1003,6 @@ impl ScanObserver for Observer {
             } else {
                 ScanCancellation::Requested
             })
-        } else if self.stopped.load(Ordering::Relaxed) {
-            Some(ScanCancellation::Interrupted)
         } else {
             None
         }

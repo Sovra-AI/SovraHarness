@@ -30,7 +30,7 @@ FOR $i IN 0..400 {
     CREATE $f SET content = string::concat('detail ', <string> $i), entities = $names, created_at = $i, valid_at = $i;
     FOR $n IN $names {
         LET $entity = type::record('entity', $n);
-        UPSERT $entity SET name = $n;
+        UPSERT $entity SET name = $n, name_lower = string::lowercase($n);
         RELATE $f->mentions->$entity;
     };
     IF $i % 11 != 0 { RELATE $f->derived_from->$e; };
@@ -42,9 +42,15 @@ FOR $i IN 0..400 {
     IF $i % 10 = 7 { RELATE $f->repeats->(type::record('fact', string::concat('k', <string> ($i - 1)))); };
     IF $i % 37 = 0 { UPDATE $f SET stopped_at = $i, invalid_at = $i, expired_at = $i; };
     IF $i % 41 = 0 { UPDATE $e SET revoked_at = $i; };
-    CREATE type::record('memory_job', string::concat('k', <string> ($i))) SET episode = $e, session_id = 'seeded', attempts = 0,
+    LET $job = type::record('memory_job', string::concat('k', <string> ($i)));
+    LET $next_f = type::record('fact', string::concat('k', <string> (($i + 1) % 400)));
+    CREATE $job SET episode = $e, session_id = 'seeded', attempts = 0,
         state = IF $i % 5 = 0 { 'pending' } ELSE { 'complete' },
-        fact_ids = IF $i % 6 = 0 { [] } ELSE { [$f, type::record('fact', string::concat('k', <string> (($i + 1) % 400)))] };
+        fact_ids = IF $i % 6 = 0 { [] } ELSE { [$f, $next_f] };
+    IF $i % 6 != 0 {
+        RELATE $job->produced->$f;
+        RELATE $job->produced->$next_f;
+    };
 };";
 
 async fn seeded() -> SurrealStore {
@@ -338,6 +344,14 @@ async fn details_of_one_source_and_sources_of_one_detail_are_the_same_as_before(
     )
     .await;
     assert!(jobs.contains("memory_job_episode"), "{jobs}");
+    let produced = plan(
+        &store,
+        "SELECT VALUE episode FROM $fact<-produced<-memory_job",
+        ("fact", fact(104)),
+    )
+    .await;
+    assert!(produced.contains("GraphEdgeScan"), "{produced}");
+    assert!(!produced.contains("TableScan"), "{produced}");
 }
 
 /// The engine picks an index on the listed details of a job when one exists, and
@@ -541,4 +555,203 @@ async fn linking_repeated_details_adds_the_same_links_as_before() {
     let after = everything(&now).await;
     assert_ne!(after, untouched);
     assert_eq!(after, everything(&before).await);
+}
+
+const OLD_RELATED_ENTITY_RECALL: &str = "SELECT VALUE id FROM fact
+    WHERE stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE
+    AND $entity IN entities ORDER BY created_at DESC LIMIT $limit;";
+
+const OLD_RECENT_BACKGROUND: &str = "SELECT VALUE id FROM fact
+    WHERE stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE
+    AND (valid_at IS NONE OR valid_at <= $valid)
+    ORDER BY created_at DESC LIMIT $limit;";
+
+const OLD_PROFILE_FACTS: &str = "SELECT VALUE id FROM fact
+    WHERE stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE
+    AND (extractor IS NONE OR entities CONTAINSANY ['user', 'User', 'USER', 'you', 'You'])
+    ORDER BY created_at DESC LIMIT $limit;";
+
+#[tokio::test]
+async fn related_entity_profile_and_recent_recall_match_full_scans_and_use_indexes() {
+    let store = seeded().await;
+    // Active entities, superseded-only entity, missing entity, and a case-sensitive
+    // collision share one lowercase node without changing recall's exact match.
+    for entity in ["subject3", "subject4", "subject9", "user", "missing"] {
+        let mut query = sovra_core::RecallQuery::recent(8);
+        query.entity = Some(entity.to_owned());
+        let now: Vec<String> = store
+            .recall(query)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.fact.id.0)
+            .collect();
+        let before: Vec<Value> = store
+            .query(
+                OLD_RELATED_ENTITY_RECALL,
+                ("entity", entity, "limit", 8_i64),
+            )
+            .await
+            .unwrap()
+            .take(0)
+            .unwrap();
+        let before: Vec<String> = before.iter().map(ToSql::to_sql).collect();
+        assert_eq!(now, before, "related entity {entity}");
+    }
+    // Non-empty check so the test doesn't compare only empty slices.
+    let mut subject3 = sovra_core::RecallQuery::recent(8);
+    subject3.entity = Some("subject3".into());
+    assert_ne!(
+        store.recall(subject3).await.unwrap(),
+        [] as [sovra_core::RecalledFact; 0]
+    );
+
+    // Exact case sensitivity: lowercase lookup must not return mixed-case rows.
+    store
+        .save_fact(sovra_core::NewFact {
+            content: "Mixed case note".into(),
+            entities: vec!["Alice".into()],
+            source: None,
+            embedding: None,
+            valid_at: None,
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    let alice_lower = store
+        .save_fact(sovra_core::NewFact {
+            content: "Lowercase note".into(),
+            entities: vec!["alice".into()],
+            source: None,
+            embedding: None,
+            valid_at: None,
+            replaces: None,
+        })
+        .await
+        .unwrap();
+    let mut q_lower = sovra_core::RecallQuery::recent(8);
+    q_lower.entity = Some("alice".into());
+    assert_eq!(
+        store
+            .recall(q_lower)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|hit| hit.fact.id)
+            .collect::<Vec<_>>(),
+        vec![alice_lower]
+    );
+
+    // Recent background equivalence (with valid_at cutoff and without).
+    let mut bg = sovra_core::RecallQuery::recent(8);
+    bg.valid_at = Some(Timestamp(120));
+    let now_bg: Vec<String> = store
+        .recall(bg)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|hit| hit.fact.id.0)
+        .collect();
+    let before_bg: Vec<Value> = store
+        .query(OLD_RECENT_BACKGROUND, ("valid", 120_i64, "limit", 8_i64))
+        .await
+        .unwrap()
+        .take(0)
+        .unwrap();
+    let before_bg: Vec<String> = before_bg.iter().map(ToSql::to_sql).collect();
+    assert_eq!(now_bg, before_bg);
+    assert_eq!(now_bg.len(), 8);
+
+    // Profile facts equivalence (mix of extracted facts and typed notes).
+    store
+        .query(
+            "UPDATE fact:k10 SET extractor = 'model';
+             UPDATE fact:k11 SET extractor = 'model', entities = ['other'];
+             UPDATE fact:k12 SET extractor = 'model', entities = ['User'];
+             UPDATE fact:k13 SET extractor = 'model', entities = ['You'];",
+            surrealdb::types::Object::default(),
+        )
+        .await
+        .unwrap();
+    let now_profile: Vec<String> = store
+        .profile_facts(64)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|fact| fact.id.0)
+        .collect();
+    let before_profile: Vec<Value> = store
+        .query(OLD_PROFILE_FACTS, ("limit", 64_i64))
+        .await
+        .unwrap()
+        .take(0)
+        .unwrap();
+    let before_profile: Vec<String> = before_profile.iter().map(ToSql::to_sql).collect();
+    assert_eq!(now_profile, before_profile);
+    assert_eq!(now_profile.len(), 64);
+
+    // Plan invariants on the pinned engine.
+    let entity_plan = plan(
+        &store,
+        "SELECT VALUE <-mentions<-fact FROM entity WHERE name_lower = $entity_lower",
+        ("entity_lower", "subject3"),
+    )
+    .await;
+    assert!(entity_plan.contains("entity_name_lower"), "{entity_plan}");
+    assert!(entity_plan.contains("GraphEdgeScan"), "{entity_plan}");
+    assert!(!entity_plan.contains("TableScan"), "{entity_plan}");
+
+    let related_plan = plan(
+        &store,
+        "LET $candidates = array::distinct(array::flatten((SELECT VALUE <-mentions<-fact FROM entity WHERE name_lower = $entity_lower)));
+         SELECT id FROM $candidates WHERE stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE AND $entity IN entities ORDER BY created_at DESC LIMIT 8",
+        ("entity_lower", "subject3", "entity", "subject3"),
+    )
+    .await;
+    assert!(related_plan.contains("SourceExpr"), "{related_plan}");
+    assert!(!related_plan.contains("TableScan"), "{related_plan}");
+
+    // `fact_active_created` (stopped_at, invalid_at, expired_at, created_at) was
+    // tried and dropped after on-disk SurrealKV measurements showed backward index
+    // scans doing random point fetches when `valid_at <= $valid` rejects rows
+    // (623 ms vs 49.5 ms on `recent_background`) and `BitmapAnd` slowing FTS queries
+    // (~1.7–1.8×). Keep full-text index coverage checked without forcing it.
+    let text_plan = plan(
+        &store,
+        &format!(
+            "SELECT {}, search::score(1) AS text_score FROM fact \
+             WHERE content @1@ $text AND stopped_at IS NONE AND invalid_at IS NONE \
+             AND expired_at IS NONE AND (valid_at IS NONE OR valid_at <= $valid) \
+             ORDER BY text_score DESC LIMIT 24",
+            super::facts::FIELDS
+        ),
+        ("text", "detail", "valid", 1_000_i64),
+    )
+    .await;
+    assert!(text_plan.contains("fact_text"), "{text_plan}");
+    assert!(!text_plan.contains("TableScan"), "{text_plan}");
+
+    let facts_entity_plan = plan(
+        &store,
+        "SELECT VALUE id FROM entity WHERE name_lower = $entity_lower LIMIT 1",
+        ("entity_lower", "subject3"),
+    )
+    .await;
+    assert!(
+        facts_entity_plan.contains("entity_name_lower"),
+        "{facts_entity_plan}"
+    );
+    assert!(
+        !facts_entity_plan.contains("TableScan"),
+        "{facts_entity_plan}"
+    );
+
+    let source_plan = plan(
+        &store,
+        "SELECT id FROM episode WITH INDEX episode_text WHERE $enabled AND content @0@ $term0 LIMIT 12",
+        ("enabled", true, "term0", "wording"),
+    )
+    .await;
+    assert!(source_plan.contains("episode_text"), "{source_plan}");
+    assert!(!source_plan.contains("RecordIdScan"), "{source_plan}");
 }
