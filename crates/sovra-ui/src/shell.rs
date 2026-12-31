@@ -86,7 +86,9 @@ enum Redraw {
 
 /// What `event` changes while the page `open` is in front. Only what arrives many
 /// times a second while something works is told apart; when in doubt, everything.
-fn redraw(event: &sovra_core::Event, open: NavTab) -> Redraw {
+fn redraw(event: &sovra_core::Event, open: NavTab, code: &sovra_core::code::CodeState) -> Redraw {
+    use sovra_core::development::DevelopmentEvent;
+    use sovra_core::remote_control::RemoteEvent;
     use sovra_core::{Event, code::CodeEvent, file_index::IndexEvent};
     match event {
         Event::AgentChunk { .. }
@@ -97,6 +99,13 @@ fn redraw(event: &sovra_core::Event, open: NavTab) -> Redraw {
         } => Redraw::Conversation,
         // `CodeView::observed` and `TrainingView::apply` redraw their own page.
         Event::Code(CodeEvent::Delta { .. } | CodeEvent::Preparing { .. }) | Event::Training(_) => {
+            Redraw::Nothing
+        }
+        // The same for a terminal that is on show; no other part has its output.
+        Event::Code(event) if code.only_newer_output(event) => Redraw::Nothing,
+        // The answer draws the window by itself, so it is given as it is then.
+        Event::Development(DevelopmentEvent::UiRequest { .. }) => Redraw::Nothing,
+        Event::RemoteControl(event) if matches!(**event, RemoteEvent::UiRequest { .. }) => {
             Redraw::Nothing
         }
         // The pages that show folders and how far each one is.
@@ -907,7 +916,7 @@ impl Shell {
                     }
                     let mut changed = batch
                         .iter()
-                        .map(|event| redraw(event, shell.state.active_tab))
+                        .map(|event| redraw(event, shell.state.active_tab, &shell.state.code))
                         .max()
                         .unwrap_or(Redraw::Everything);
                     // The first words of a conversation take the welcome block
@@ -1157,7 +1166,14 @@ impl Shell {
                         if let sovra_core::Event::PhoneInstall(event) = &event {
                             shell.phone_install.apply(event);
                         }
-                        if let sovra_core::Event::RemoteControl(event) = &event {
+                        // A phone that watches asks several times a second, and
+                        // asking changes nothing that Settings shows.
+                        if let sovra_core::Event::RemoteControl(event) = &event
+                            && !matches!(
+                                **event,
+                                sovra_core::remote_control::RemoteEvent::UiRequest { .. }
+                            )
+                        {
                             shell.models.update(cx, |models, cx| {
                                 models.remote_control.apply(event);
                                 if matches!(
@@ -1175,7 +1191,12 @@ impl Shell {
                                 cx.notify();
                             });
                         }
-                        if let sovra_core::Event::Development(event) = &event {
+                        if let sovra_core::Event::Development(event) = &event
+                            && !matches!(
+                                event,
+                                sovra_core::development::DevelopmentEvent::UiRequest { .. }
+                            )
+                        {
                             shell.models.update(cx, |models, cx| {
                                 models.development.apply(event);
                                 cx.notify();
@@ -1724,7 +1745,10 @@ impl Shell {
                             shell.project_prepared(response, cx);
                         }
                         if let sovra_core::Event::Code(event) = &event {
-                            shell.code_view.update(cx, |view, cx| view.observed(event, &shell.state.code, cx));
+                            let in_front = shell.state.active_tab == NavTab::Code;
+                            shell.code_view.update(cx, |view, cx| {
+                                view.observed(event, &shell.state.code, in_front, cx);
+                            });
                         }
                         if matches!(&event, sovra_core::Event::Models(_)) {
                             shell.code_view.update(cx, crate::code_view::CodeView::models_changed);

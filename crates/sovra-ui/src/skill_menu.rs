@@ -1900,9 +1900,9 @@ mod tests {
                     sandboxed: false,
                 };
                 shell.state.code.apply(&loaded);
-                shell
-                    .code_view
-                    .update(cx, |view, cx| view.observed(&loaded, &shell.state.code, cx));
+                shell.code_view.update(cx, |view, cx| {
+                    view.observed(&loaded, &shell.state.code, true, cx);
+                });
             });
             window.render_frame(cx);
             assert_eq!(shell.read(cx).state.active_tab, NavTab::Code);
@@ -1916,9 +1916,9 @@ mod tests {
                     .code_view
                     .update(cx, |view, cx| view.open_agent("p1", cx));
                 shell.state.code.apply(&opened);
-                shell
-                    .code_view
-                    .update(cx, |view, cx| view.observed(&opened, &shell.state.code, cx));
+                shell.code_view.update(cx, |view, cx| {
+                    view.observed(&opened, &shell.state.code, true, cx);
+                });
             });
             window.render_frame(cx);
             assert!(window.try_find("code-error").is_none());

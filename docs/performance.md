@@ -290,7 +290,11 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   time, because what GPUI takes over from the last frame is not in what it tells the
   screen reader.
 - **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
-  many times a second and what they change. A new event of that kind belongs there.
+  many times a second and what they change. A new event of that kind belongs there. A
+  terminal's output is drawn only where that terminal is on show
+  (`CodeView::terminals_drawn`), and a screen that looks the same is not sent again. A
+  request of a phone or a testing tool draws nothing by itself: its answer draws the
+  window, and so shows it as it is then. The tests are in `workflow_panel/redraws.rs`.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
   longer, and a scan reads again only the files that changed
   (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it. Laya,

@@ -608,6 +608,8 @@ pub(crate) struct CodeView {
     written_address: Option<(Option<String>, String)>,
     code_revision: u64,
     transcript_cache: Option<TranscriptCache>,
+    /// The terminals the last frame showed: only their output is worth a new one.
+    terminals_drawn: BTreeSet<(String, u32)>,
     /// How often the conversation handle was let go; a test checks the shell
     /// does it before every Code event.
     #[cfg(test)]
@@ -1029,6 +1031,7 @@ impl CodeView {
             follow: (0, 0),
             written_address: None,
             code_revision: 0,
+            terminals_drawn: BTreeSet::new(),
             transcript_cache: None,
             #[cfg(test)]
             transcript_releases: 0,
@@ -1430,11 +1433,13 @@ impl CodeView {
     }
 
     /// Called after the shell folds the event. This observes form acknowledgements;
-    /// it never maintains a second copy of the domain model.
+    /// it never maintains a second copy of the domain model. `in_front` is whether this
+    /// page is the one on show.
     pub(crate) fn observed(
         &mut self,
         event: &CodeEvent,
         state: &CodeState,
+        in_front: bool,
         cx: &mut Context<Self>,
     ) {
         self.code_revision = self.code_revision.wrapping_add(1);
@@ -1731,6 +1736,18 @@ impl CodeView {
         }
         match event {
             CodeEvent::Delta { .. } | CodeEvent::Preparing { .. } => Self::redraw_words(state, cx),
+            // One that opens or closes changes the page round it, which the shell
+            // draws again.
+            CodeEvent::Console {
+                session_id,
+                console,
+                ..
+            } => {
+                let terminal = (session_id.clone(), *console);
+                if in_front && self.terminals_drawn.contains(&terminal) {
+                    cx.notify();
+                }
+            }
             _ => cx.notify(),
         }
     }
@@ -5521,6 +5538,7 @@ impl Render for CodeView {
         {
             self.renders += 1;
         }
+        self.terminals_drawn.clear();
         self.show_prepared_project(window, cx);
         let t = design::tokens(cx);
         let snapshot = self.snapshot(cx);
