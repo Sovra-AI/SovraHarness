@@ -112,6 +112,9 @@ pub struct ModelsView {
     pub(crate) download_open: bool,
     pub(crate) connections_open: bool,
     pub(crate) settings_open: bool,
+    pub(crate) settings_scroll: gpui_kit::ScrollHandle,
+    pub(crate) settings_search: Entity<InputState>,
+    pub(crate) settings_low: bool,
     pub(crate) bug_reports_open: bool,
     /// Settings shows only what closing Sovra does, as `/keep-working` opens it.
     pub(crate) closing_open: bool,
@@ -320,7 +323,19 @@ impl ModelsView {
             InputState::new(window, cx)
                 .placeholder("Find a connection (e.g. email, photos, Outlook, WhatsApp)…")
         });
+        let settings_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Find a setting"));
         let mut subscriptions = vec![
+            cx.subscribe_in(
+                &settings_search,
+                window,
+                |view, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        view.settings_scroll.set_offset(gpui_kit::Point::default());
+                        cx.notify();
+                    }
+                },
+            ),
             cx.subscribe_in(
                 &connection_search,
                 window,
@@ -428,6 +443,9 @@ impl ModelsView {
             download_open: false,
             connections_open: false,
             settings_open: false,
+            settings_scroll: gpui_kit::ScrollHandle::new(),
+            settings_search,
+            settings_low: true,
             bug_reports_open: false,
             closing_open: false,
             security_open: false,

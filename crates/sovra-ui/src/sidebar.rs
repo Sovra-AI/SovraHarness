@@ -1,4 +1,4 @@
-//! Unified left sidebar: Brand header + collapse toggle, prominent `+ New Chat` hero CTA,
+//! Unified left sidebar: Brand header + collapse toggle, **New chat**,
 //! chunked & plain-language primary navigation (`Workspace` vs `Your AI & Setup`) with live
 //! context badges and helpful tooltips, integrated conversation history, and user footer.
 
@@ -226,8 +226,7 @@ pub(crate) fn render_sidebar(
         return render_collapsed_sidebar(state, keys, cx).into_any_element();
     }
     let t = design::tokens(cx);
-    let border = cx.theme().border;
-    let mut sidebar = v_flex()
+    let sidebar = v_flex()
         .id("sovra-sidebar")
         .test_support()
         .w(t.layout.sidebar_width)
@@ -238,11 +237,6 @@ pub(crate) fn render_sidebar(
         .p(t.space.small)
         .gap(t.space.small)
         .sovra_surface(Surface::Chrome, cx);
-    sidebar = if design::is_rtl(cx) {
-        sidebar.border_l_1()
-    } else {
-        sidebar.border_r_1()
-    };
     let brand = render_brand_header(cx);
     let new_chat = render_new_chat_button(cx);
     // The rows are the scrolling list's own children, so it can bring the one
@@ -250,13 +244,11 @@ pub(crate) fn render_sidebar(
     let pages = render_nav_list(state, connections_summary, keys, cx);
     let history = render_chat_history_section(state, skills, history.search, history.rename, cx);
     let footer = render_sidebar_footer(state, cx);
-    let divider = div().w_full().border_b_1().border_color(border);
     // A short window is shorter than the history floor plus the page list, so a
     // fixed floor would sit under the screen with no visible scroller. One list
     // then scrolls pages and conversations inside the sidebar that is on screen.
     if matches!(chrome, SidebarChrome::Short) {
         return sidebar
-            .border_color(border)
             .overflow_hidden()
             .child(
                 div()
@@ -272,14 +264,12 @@ pub(crate) fn render_sidebar(
                     .child(brand)
                     .child(new_chat)
                     .children(pages)
-                    .child(divider)
                     .child(history)
                     .child(footer),
             )
             .into_any_element();
     }
     sidebar
-        .border_color(border)
         .overflow_hidden()
         .child(
             v_flex()
@@ -302,7 +292,6 @@ pub(crate) fn render_sidebar(
                         .track_scroll(&keys.scroll)
                         .children(pages),
                 )
-                .child(divider)
                 .child(history),
         )
         .child(footer)
@@ -319,8 +308,6 @@ fn render_sidebar_footer(
         .w_full()
         .pt(t.space.compact)
         .gap(t.space.compact)
-        .border_t_1()
-        .border_color(cx.theme().border)
         // Once taken (or skipped), the tour lives only in Settings.
         .when(!state.onboarding_completed, |footer| {
             footer.child(
@@ -382,7 +369,7 @@ fn render_collapsed_sidebar(
         design::chrome(cx, ChromeKey::NavNewChatHint),
         cx,
     )
-    .child(Icon::new(IconName::Plus).small().text_color(link))
+    .child(Icon::new(IconName::PenLine).small().text_color(link))
     .on_click(cx.listener(|shell, _, window, cx| shell.start_new_chat(window, cx)));
     let profile_label = if state.user.full_name.is_empty() {
         "Account & security".to_owned()
@@ -417,7 +404,7 @@ fn render_collapsed_sidebar(
             .on_click(cx.listener(|shell, _, _, cx| shell.lock_vault(cx)))
     });
 
-    let mut collapsed_sidebar = v_flex()
+    let collapsed_sidebar = v_flex()
         .id("sovra-sidebar")
         .test_support()
         .w(t.layout.history_compact_width)
@@ -429,13 +416,7 @@ fn render_collapsed_sidebar(
         .gap(t.space.compact)
         .items_center()
         .sovra_surface(Surface::Chrome, cx);
-    collapsed_sidebar = if design::is_rtl(cx) {
-        collapsed_sidebar.border_l_1()
-    } else {
-        collapsed_sidebar.border_r_1()
-    };
     collapsed_sidebar
-        .border_color(cx.theme().border)
         .child(
             v_flex()
                 .id("chat-history-rail-collapsed")
@@ -522,17 +503,16 @@ fn render_brand_header(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
 
 fn render_new_chat_button(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    design::primary_button(
+    design::button(
         "chat-new-btn",
         design::chrome(cx, ChromeKey::NavNewChat),
         cx,
     )
-    .icon(IconName::Plus)
+    .icon(IconName::PenLine)
     .tooltip(design::chrome(cx, ChromeKey::NavNewChatHint))
     .accessibility_label(design::chrome(cx, ChromeKey::NavNewChatHint))
-    .small()
     .w_full()
-    .rounded(t.radius.input)
+    .rounded(t.radius.pill)
     .on_click(cx.listener(|shell, _, window, cx| shell.start_new_chat(window, cx)))
 }
 
@@ -550,7 +530,7 @@ fn nav_tab_meta(tab: NavTab) -> (&'static str, IconName) {
         NavTab::Settings => ("nav-settings", IconName::Settings),
         NavTab::Connections => ("nav-connections", IconName::Link),
         NavTab::Groups => ("nav-groups", IconName::Heart),
-        NavTab::Training => ("nav-training", IconName::BookOpen),
+        NavTab::Training => ("nav-training", IconName::GraduationCap),
         NavTab::Plugins => ("nav-plugins", IconName::Puzzle),
         NavTab::Workflows => ("nav-workflows", IconName::Workflow),
     }
@@ -747,7 +727,7 @@ fn render_nav_item(
         .items_center()
         .justify_start()
         .gap(t.space.small)
-        .rounded(t.radius.input)
+        .rounded(t.radius.pill)
         .text_color(text_fg)
         .child({
             let mut row = h_flex()

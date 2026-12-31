@@ -163,8 +163,6 @@ fn exchange_lines(
                     .gap(t.space.hair)
                     .p(t.space.compact)
                     .rounded(t.radius.small)
-                    .border_1()
-                    .border_color(cx.theme().border)
                     .sovra_surface(Surface::Subtle, cx)
                     .children(inside),
             )

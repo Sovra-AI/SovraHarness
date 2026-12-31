@@ -190,6 +190,9 @@ pub struct Shell {
     drawer_keys: crate::sidebar::NavKeyboard,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
+    /// What Sovra says in the empty chat.
+    pub(crate) hello: crate::welcome::Hello,
+    _hello_wait: Task<()>,
     /// The window's (width, height) in rems, for pop-up panels that must fit inside it.
     pub(crate) window_rems: (f32, f32),
     pub(crate) composer_input: Entity<TextareaState>,
@@ -1705,6 +1708,9 @@ impl Shell {
                             let _ = cx.global::<RuntimeClient>().0.send(command);
                             shell.report_started_schedule_runs(cx);
                         }
+                        if matches!(&event, sovra_core::Event::ChatHistoryLoaded { .. }) {
+                            shell.hello.begin(shell.state.threads.len());
+                        }
                         // After the fold above, which kept the plan's card in
                         // its chat true: that chat is saved with it.
                         if let sovra_core::Event::WorkflowPlan(event) = &event {
@@ -2181,6 +2187,13 @@ impl Shell {
             nav_keys: crate::sidebar::NavKeyboard::new(cx),
             drawer_keys: crate::sidebar::NavKeyboard::new(cx),
             short_window: design::is_short_window(window),
+            hello: crate::welcome::Hello::default(),
+            _hello_wait: cx.spawn(async move |shell, cx| {
+                cx.background_executor()
+                    .timer(crate::welcome::FIRST_WORDS_WAIT)
+                    .await;
+                let _ = shell.update(cx, Self::stop_waiting_for_first_words);
+            }),
             window_rems: design::window_room(window),
             composer_input,
             composer_area: cx.focus_handle(),
@@ -3009,6 +3022,24 @@ impl Shell {
     pub fn toggle_knowledge_times(&mut self, cx: &mut Context<Self>) {
         self.knowledge_times_open = !self.knowledge_times_open;
         self.refresh(cx);
+    }
+
+    /// A previous search must never hide the switch that revokes access.
+    pub(crate) fn open_development_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(NavTab::Settings, cx);
+        self.models.update(cx, |models, cx| {
+            models.settings_search.update(cx, |input, cx| {
+                input.set_value("Development mode", window, cx);
+            });
+            models
+                .settings_scroll
+                .set_offset(gpui_kit::Point::default());
+            cx.notify();
+        });
     }
 
     pub(crate) fn open_security_settings(
@@ -4212,6 +4243,7 @@ impl Shell {
         self.history_overlay_open = false;
         let previous = self.state.session_id.clone();
         let _ = self.state.start_new_chat();
+        self.greet_anew(cx);
         self.keep_text_draft(&previous, cx);
         let words = self.text_drafts.remove(&self.state.session_id);
         let words = words.map(|words| {
@@ -5274,7 +5306,6 @@ impl Render for Shell {
             self.history_overlay_open = false;
         }
         let theme = cx.theme();
-        let border = cx.theme().border;
         let muted_foreground = theme.muted_foreground;
         let t = design::tokens(cx);
         self.sync_window_title(window);
@@ -5459,8 +5490,6 @@ impl Render for Shell {
                     .justify_between()
                     .items_center()
                     .sovra_surface(Surface::Chrome, cx)
-                    .border_t_1()
-                    .border_color(border)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(muted_foreground)
                     // The installed version, quietly bottom left, for "which version do I have?".
@@ -5503,7 +5532,7 @@ impl Render for Shell {
                             RuntimeStatus::Ready { .. } => None,
                             RuntimeStatus::Stopped => Some("Disconnected"),
                         };
-                        let controls = h_flex().flex_shrink_0();
+                        let controls = h_flex().min_w_0();
                         let controls = if has_bottom_status_controls {
                             controls.relative().left(-t.space.medium)
                         } else {
@@ -5538,7 +5567,7 @@ impl Render for Shell {
                                     })
                                     .cursor_pointer()
                                     .min_w_0()
-                                    .max_w(gpui_kit::relative(0.12))
+                                    .max_w(t.layout.status_model_width)
                                     .truncate()
                                     .rounded(t.radius.small)
                                     .px(t.space.small)
@@ -5663,7 +5692,6 @@ impl Shell {
             ScreenRoute::Unlock | ScreenRoute::Login => crate::WINDOW_BRAND,
             ScreenRoute::MainWorkspace => self.state.active_tab.label_in(&self.state.language),
         };
-        let border = cx.theme().border;
         let muted_foreground = cx.theme().muted_foreground;
         let title = div()
             .id("title-bar-page")
@@ -5691,7 +5719,8 @@ impl Shell {
             // system's own close button.
             .on_close_window(|_, window, cx| crate::window_host::request_close(window, cx))
             .sovra_surface(Surface::Chrome, cx)
-            .border_color(border)
+            // Its tone tells it apart from the page, so it needs no line.
+            .border_color(design::unseen())
             // The kit sizes the drag strip from its children's intrinsic widths.
             // Lay out the text only after the buttons have taken their space.
             .child(
@@ -5967,7 +5996,9 @@ impl Shell {
                             render_chat_column(self, cx).into_any_element()
                         })
                         .into_any_element(),
-                    NavTab::Knowledge => render_knowledge_view(self, cx).into_any_element(),
+                    NavTab::Knowledge => {
+                        render_knowledge_view(self, self.history_compact, cx).into_any_element()
+                    }
                     NavTab::Skills => crate::skill_library::render(self, cx).into_any_element(),
                     NavTab::Workflows => crate::workflows_view::render(self, cx).into_any_element(),
                     NavTab::Plugins => crate::plugin_browser::page(self, cx).into_any_element(),
@@ -6203,7 +6234,7 @@ pub(crate) fn logo(id: &'static str, size: gpui_kit::Rems) -> impl IntoElement {
         .aria_label("Sovra logo")
         .size(size)
         .flex_shrink_0()
-        .child(img(crate::assets::SOVRA_LOGO).size_full())
+        .child(img(design::logo(size)).size_full())
 }
 
 /// UI observations and relative history labels share the same wall-clock unit.

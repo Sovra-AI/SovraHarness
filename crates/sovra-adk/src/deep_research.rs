@@ -1244,12 +1244,17 @@ impl AdkHarness {
         invocation: &str,
         with_search: bool,
     ) -> Result<Runner, crate::Error> {
+        let model = if with_search {
+            crate::recall::skip_auto_recall(Arc::clone(&self.llm))
+        } else {
+            Arc::clone(&self.llm)
+        };
         let mut builder = crate::work_log::harden(
             LlmAgentBuilder::new("DeepResearchHelper")
                 .description("Researches one goal on the deep-research board.")
                 .instruction(instruction)
                 .global_instruction(&self.standing_instruction)
-                .model(Arc::clone(&self.llm)),
+                .model(model),
             sovra_core::work::HELPER_MAX_STEPS,
         );
         for tool in self.research_tools(with_search) {
@@ -2021,6 +2026,94 @@ mod tests {
             .collect();
         assert_eq!(names, ["web_search", "read_web_page"]);
         assert!(harness.research_tools(false).is_empty());
+    }
+
+    #[tokio::test]
+    async fn deep_research_helper_skips_auto_injected_personal_memories() {
+        struct Reader;
+        #[async_trait::async_trait]
+        impl sovra_core::MemoryReader for Reader {
+            async fn search(
+                &self,
+                _query: sovra_core::MemorySearch,
+            ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
+                let source = sovra_core::Episode {
+                    id: sovra_core::EpisodeId("episode:secret".into()),
+                    session_id: "private".into(),
+                    kind: sovra_core::EpisodeKind::UserMessage,
+                    content: "DEEP-RESEARCH-SECRET-MEMORY".into(),
+                    occurred_at: Timestamp(1),
+                };
+                let mut context = sovra_core::MemoryContext::default();
+                context.push(
+                    &sovra_core::Fact {
+                        id: sovra_core::FactId("fact:secret".into()),
+                        content: source.content.clone(),
+                        entities: vec![],
+                        source: Some(source.id.clone()),
+                        replaces: None,
+                        extraction: None,
+                        created_at: Timestamp(2),
+                        valid_at: None,
+                        invalid_at: None,
+                        expired_at: None,
+                        stopped_at: None,
+                    },
+                    &source,
+                );
+                Ok(context)
+            }
+        }
+        struct Spy(Arc<Mutex<Vec<String>>>);
+        #[async_trait::async_trait]
+        impl Llm for Spy {
+            fn name(&self) -> &'static str {
+                "spy"
+            }
+            async fn generate_content(
+                &self,
+                request: LlmRequest,
+                _stream: bool,
+            ) -> adk_core::Result<LlmResponseStream> {
+                self.0
+                    .lock()
+                    .expect("seen")
+                    .push(serde_json::to_string(&request).unwrap_or_default());
+                Ok(Box::pin(futures::stream::once(async {
+                    Ok(LlmResponse::new(Content::new("model").with_text("done")))
+                })))
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let base = AdkHarness::with_llm_and_tools(
+            &AgentConfig::default(),
+            Arc::new(Spy(seen.clone())),
+            vec![],
+        )
+        .expect("harness")
+        .with_conversation_memory(Some(Arc::new(Reader)), "heat pumps", Timestamp(10))
+        .expect("memory");
+        let runner = base
+            .research_runner("Research", "inv-1", true)
+            .await
+            .expect("runner");
+        let mut stream = runner
+            .run_str(
+                crate::DEFAULT_USER_ID,
+                "inv-1",
+                Content::new("user").with_text("heat pumps"),
+            )
+            .await
+            .expect("stream");
+        while futures::StreamExt::next(&mut stream).await.is_some() {}
+        let captured = seen.lock().expect("seen");
+        assert!(!captured.is_empty());
+        assert!(
+            captured
+                .iter()
+                .all(|req| !req.contains("DEEP-RESEARCH-SECRET-MEMORY")),
+            "DeepResearchHelper with web search must not receive private memories: {captured:?}"
+        );
     }
 
     /// Regression: a planner that wrote an essay started one helper per line,

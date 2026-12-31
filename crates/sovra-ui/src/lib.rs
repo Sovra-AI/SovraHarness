@@ -86,6 +86,7 @@ mod terminal_settings;
 mod training_view;
 mod unlock;
 mod unsent;
+mod welcome;
 mod widgets;
 mod window_bound;
 mod window_host;

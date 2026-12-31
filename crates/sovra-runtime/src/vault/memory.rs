@@ -151,6 +151,10 @@ impl MemoryStore for SwitchableMemoryStore {
         self.active().await?.memory_revision().await
     }
 
+    async fn memory_revocation_revision(&self) -> Result<u64, MemoryError> {
+        self.active().await?.memory_revocation_revision().await
+    }
+
     async fn profile_facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
         self.active().await?.profile_facts(limit).await
     }

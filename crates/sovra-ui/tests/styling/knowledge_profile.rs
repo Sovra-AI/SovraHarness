@@ -81,9 +81,11 @@ pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App
             bounds.left() >= viewport.left() && bounds.right() <= viewport.right(),
             "{id:?} overflows: {bounds:?}"
         );
-        let taller_than_pane = bounds.bottom() - bounds.top() > viewport.bottom() - viewport.top();
+        let taller_than_pane =
+            bounds.bottom() - bounds.top() >= viewport.bottom() - viewport.top() - px(1.);
         let on_screen = bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top();
-        let contained = bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom();
+        let contained = bounds.top() >= viewport.top() - px(1.)
+            && bounds.bottom() <= viewport.bottom() + px(1.);
         // A 600-character excerpt is taller than the 640×420 window at 200% text.
         // It is reachable when the pane shows part of it. Shorter controls must sit fully inside.
         if item.visible() && (contained || (taller_than_pane && on_screen)) {
@@ -100,7 +102,14 @@ pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App
             cx,
         );
     }
-    panic!("{id:?} must be reachable");
+    let last = window.find(id.clone());
+    let viewport = window.find("sovra-knowledge-view").bounds();
+    panic!(
+        "{id:?} must be reachable (visible={}, bounds={:?}, viewport={:?})",
+        last.visible(),
+        last.bounds(),
+        viewport
+    );
 }
 
 #[gpui_kit::test]

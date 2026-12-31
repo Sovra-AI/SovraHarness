@@ -51,8 +51,6 @@ pub struct ChatTokens {
     pub code_radius: Pixels,
     pub action_idle_opacity: f32,
     pub welcome_width: Rems,
-    pub chip_border: Hsla,
-    pub chip_height: Rems,
 }
 
 /// Source accent ramp for charts/decorations. Text uses contrast-tested theme roles.
@@ -109,6 +107,7 @@ pub struct RadiusTokens {
     pub button: Pixels,
     pub input: Pixels,
     pub card: Pixels,
+    /// Big panels and the bubble Sovra speaks in.
     pub panel: Pixels,
     pub pill: Pixels,
 }
@@ -138,6 +137,9 @@ pub struct LayoutTokens {
     pub team_dock_max_height: Rems,
     /// Voice setup and playback yield to the draft; extra controls scroll.
     pub composer_menu_width: Rems,
+    /// The least the bubble Sovra speaks in has beside the bird; below it the bird
+    /// stands under the bubble.
+    pub speech_width: Rems,
     /// The bell's list: wide enough for a sentence, narrow like other apps' panels.
     pub notification_panel_width: Rems,
     pub notification_panel_max_height: Rems,
@@ -192,6 +194,8 @@ pub struct LayoutTokens {
     pub logo_medium: Rems,
     pub logo_hero: Rems,
     pub status_height: Rems,
+    /// The name of the AI in the status line. A long one is cut, so the bell stays in sight.
+    pub status_model_width: Rems,
     pub sidebar_width: Rems,
     /// The conversation beside the code editor where both fit.
     pub companion_width: Rems,
@@ -216,6 +220,9 @@ pub struct MotionTokens {
     pub material: Duration,
     /// One round of the typing demonstration for discovering skills in a new chat.
     pub help_hint: Duration,
+    /// The bird's one hop when it says something else, and how high.
+    pub hop: Duration,
+    pub hop_height: Pixels,
     pub enter_distance: Pixels,
 }
 
@@ -367,19 +374,25 @@ pub struct SovraTokens {
     pub text_secondary: Hsla,
     pub canvas: Hsla,
     pub chrome: Hsla,
+    /// What floats over a page: a see-through tint. Not for the page's own content.
     pub glass: Hsla,
+    pub glass_edge: Hsla,
+    pub glass_shadow: BoxShadow,
     pub subtle: Hsla,
     pub matte: Hsla,
     pub elevated: Hsla,
     pub material_border: Hsla,
     pub material_border_strong: Hsla,
-    pub material_shadow: BoxShadow,
     pub elevated_shadow: BoxShadow,
     pub button_shadow: BoxShadow,
     pub button_shadow_hover: BoxShadow,
     pub assistant_background: Hsla,
     pub user_bubble_background: Hsla,
     pub hero_banner_background: Hsla,
+    /// Behind what Sovra itself says in an empty chat. Nothing else uses it, so the
+    /// colour always means "Sovra is talking to you".
+    pub speech: Hsla,
+    pub speech_foreground: Hsla,
     pub nav_active_background: Hsla,
     pub status_pill_background: Hsla,
     pub code_background: Hsla,
@@ -439,6 +452,13 @@ fn build_tokens(cx: &App) -> SovraTokens {
     let p = palette::palette(cx.theme().mode);
     let dark = cx.theme().is_dark();
     let canvas = colour(p.canvas);
+    let glass = palette::glass(cx.theme().mode);
+    // Light caught on the edge of the dark glass, a hint of shade round the white one.
+    let glass_edge = if dark {
+        colour(WHITE).alpha(0.14)
+    } else {
+        colour(0x4c_1d_95).alpha(0.1)
+    };
     let root = cx.theme().font_size / px(super::responsive::BASE_FONT_SIZE);
     let radius = |reference_px: f32| px(reference_px * root);
     let layer = |opacity| canvas.blend(colour(WHITE).alpha(opacity));
@@ -533,11 +553,13 @@ fn build_tokens(cx: &App) -> SovraTokens {
             section: rem(48.),
         },
         radius: RadiusTokens {
-            small: radius(6.),
-            button: radius(10.),
-            input: radius(10.),
-            card: radius(14.),
-            panel: radius(18.),
+            small: radius(8.),
+            // Half a control's height: a pill at its usual size, and still softly
+            // rounded when its words wrap onto a second line.
+            button: radius(18.),
+            input: radius(14.),
+            card: radius(20.),
+            panel: radius(28.),
             pill: radius(999.),
         },
         layout: LayoutTokens {
@@ -552,6 +574,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             kanban_lane_width: rem(144.),
             team_dock_max_height: rem(132.),
             composer_menu_width: rem(240.),
+            speech_width: rem(320.),
             notification_panel_width: rem(360.),
             notification_panel_max_height: rem(460.),
             popover_reserve: rem(72.),
@@ -590,6 +613,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             logo_medium: rem(44.),
             logo_hero: rem(56.),
             status_height: rem(26.),
+            status_model_width: rem(160.),
             sidebar_width: rem(256.),
             companion_width: rem(416.),
             history_compact_width: rem(56.),
@@ -608,6 +632,8 @@ fn build_tokens(cx: &App) -> SovraTokens {
             control: duration(180),
             material: duration(220),
             help_hint: duration(4000),
+            hop: duration(420),
+            hop_height: px(if cx.reduce_motion() { 0. } else { 6. }),
             enter_distance: px(if cx.reduce_motion() { 0. } else { 8. }),
         },
         chat: ChatTokens {
@@ -621,8 +647,8 @@ fn build_tokens(cx: &App) -> SovraTokens {
             // keeps long conversations from becoming a wall of brand colour.
             user_bubble: colour(p.hover).into(),
             user_bubble_foreground: colour(p.text),
-            user_bubble_radius: radius(14.),
-            user_bubble_tail_radius: radius(14.),
+            user_bubble_radius: radius(20.),
+            user_bubble_tail_radius: radius(6.),
             user_bubble_shadow: shadow(0., 0., 0., 0.),
             avatar_ring: colour(VIOLET_LIGHT).alpha(0.55),
             thinking_pill: if dark {
@@ -633,12 +659,9 @@ fn build_tokens(cx: &App) -> SovraTokens {
             thinking_rule: colour(VIOLET_LIGHT).alpha(0.3),
             thinking_max_height: rem(240.),
             terminal_output_max_height: rem(320.),
-            composer_background: colour(p.surface),
-            composer_border: colour(if dark { WHITE } else { 0x4c_1d_95 }).alpha(if dark {
-                0.1
-            } else {
-                0.14
-            }),
+            composer_background: glass,
+            // The box has the edge of all glass. The violet line shows only with the focus.
+            composer_border: glass_edge,
             composer_focus_border: colour(VIOLET).alpha(0.6),
             composer_focus_glow: BoxShadow {
                 color: colour(VIOLET).alpha(0.2),
@@ -647,7 +670,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
                 spread_radius: px(0.),
                 inset: false,
             },
-            composer_radius: radius(18.),
+            composer_radius: radius(26.),
             send_size: rem(36.),
             input_wave_height: rem(24.),
             input_wave_bar_width: rem(3.),
@@ -659,9 +682,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             stop_background: colour(0xdc_26_26),
             code_radius: radius(6.),
             action_idle_opacity: 1.0,
-            welcome_width: rem(680.),
-            chip_border: p.border,
-            chip_height: rem(36.),
+            welcome_width: rem(720.),
         },
         graph: GraphTokens {
             height: rem(560.),
@@ -732,21 +753,14 @@ fn build_tokens(cx: &App) -> SovraTokens {
         },
         text_secondary: colour(p.secondary_text),
         canvas,
-        // Precompose glass on the canvas: stable contrast, no backdrop sampling
-        // or platform-specific vibrancy, including remote/low-power desktops.
-        chrome: if dark {
-            colour(0x16_17_1c)
-        } else {
-            colour(0xf5_f5_f9)
-        },
-        glass: colour(p.surface),
-        subtle: if dark {
-            layer(0.025)
-        } else {
-            colour(0xf5_f5_f9)
-        },
+        chrome: colour(p.side),
+        glass,
+        glass_edge,
+        glass_shadow: shadow(10., 30., -12., if dark { 0.55 } else { 0.18 }),
+        // Halfway to `matte`: it has no outline, so its tone has to be seen.
+        subtle: colour(if dark { 0x19_16_21 } else { 0xf6_f3_fc }),
         matte: colour(p.surface),
-        elevated: if dark { colour(p.hover) } else { layer(0.94) },
+        elevated: colour(if dark { p.hover } else { WHITE }),
         material_border: colour(if dark { WHITE } else { 0x4c_1d_95 }).alpha(if dark {
             0.14
         } else {
@@ -757,7 +771,6 @@ fn build_tokens(cx: &App) -> SovraTokens {
         } else {
             0.2
         }),
-        material_shadow: shadow(18., 44., -24., if dark { 0.72 } else { 0.2 }),
         elevated_shadow: shadow(30., 72., -30., if dark { 0.82 } else { 0.28 }),
         button_shadow: shadow(2., 6., -2., if dark { 0.3 } else { 0.12 }),
         button_shadow_hover: shadow(3., 8., -2., if dark { 0.4 } else { 0.16 }),
@@ -772,18 +785,20 @@ fn build_tokens(cx: &App) -> SovraTokens {
         } else {
             colour(0xef_e8_ff)
         },
-        nav_active_background: if dark {
-            canvas.blend(colour(VIOLET_LIGHT).alpha(0.16))
-        } else {
-            colour(0xed_e9_f9)
-        },
+        nav_active_background: colour(p.hover),
+        speech: colour(p.speech),
+        speech_foreground: colour(p.speech_text),
         status_pill_background: if dark {
             canvas.blend(colour(0x22_c5_5e).alpha(0.18))
         } else {
             colour(0xdc_fc_e7)
         },
         // Code and diffs sit on a surface barely lifted from the canvas, as editors do.
-        code_background: if dark { layer(0.035) } else { colour(p.hover) },
+        code_background: if dark {
+            layer(0.035)
+        } else {
+            colour(p.surface)
+        },
         terminal: if dark {
             [
                 0x9a_9c_ac, 0xf8_71_71, 0x4a_de_80, 0xfb_bf_24, 0x7a_a2_f7, 0xc0_84_fc, 0x22_d3_ee,

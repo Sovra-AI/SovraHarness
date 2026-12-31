@@ -825,6 +825,7 @@ mod tests {
             settings: crate::group::FederatedSettings {
                 answer: true,
                 ask: false,
+                ..crate::group::FederatedSettings::default()
             },
             recent: Vec::new(),
         });

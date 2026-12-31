@@ -756,7 +756,7 @@ another Sovra hook or a file permission error before trying again.
 This table covers work started in Sovra. A helper you started in another terminal
 doesn't keep Sovra open. Closing Sovra's window while its own work is running
 closes only the window. Type
-`/keep-working` in chat, or open **Settings → When you close Sovra**, to see what is
+`/keep-working` in chat, or open **Settings → About → When you close Sovra**, to see what is
 running now.
 
 | What happens | What it does to your agents |

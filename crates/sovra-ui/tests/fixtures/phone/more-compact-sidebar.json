@@ -1,17 +1,6 @@
 {
   "elements": [
     {
-      "target": "6fc9768d3c49fcce",
-      "label": "What’s on your mind, there?",
-      "visible": true,
-      "bounds": {
-        "x": 160.0,
-        "y": -296.0,
-        "width": 432.0,
-        "height": 346.0
-      }
-    },
-    {
       "target": "d2abf3774f7244a9",
       "visible": true,
       "bounds": {
@@ -27,7 +16,7 @@
       "bounds": {
         "x": 12.0,
         "y": 0.0,
-        "width": 367.0,
+        "width": 369.0,
         "height": 33.0
       }
     },
@@ -37,9 +26,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 379.0,
+        "x": 381.0,
         "y": 0.0,
-        "width": 201.0,
+        "width": 199.0,
         "height": 33.0
       }
     },
@@ -86,6 +75,17 @@
       }
     },
     {
+      "target": "6fc9768d3c49fcce",
+      "label": "Hello",
+      "visible": true,
+      "bounds": {
+        "x": 160.0,
+        "y": 34.0,
+        "width": 432.0,
+        "height": 43.0
+      }
+    },
+    {
       "target": "a5d821dae3dde01d",
       "visible": true,
       "bounds": {
@@ -101,7 +101,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 42.0,
         "width": 44.0,
         "height": 56.0
@@ -113,21 +113,20 @@
       "role": "ScrollView",
       "visible": true,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 42.0,
         "width": 44.0,
         "height": 245.0
       }
     },
     {
-      "target": "8974d158cffb105d",
-      "label": "A question, an idea, a little help getting started.",
+      "target": "d3170d306a4a59d5",
       "visible": true,
       "bounds": {
         "x": 160.0,
-        "y": 82.0,
+        "y": 93.0,
         "width": 432.0,
-        "height": 126.0
+        "height": 474.5
       }
     },
     {
@@ -146,7 +145,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 102.0,
         "width": 44.0,
         "height": 56.0
@@ -171,7 +170,7 @@
       "visible": true,
       "checked": true,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 162.0,
         "width": 44.0,
         "height": 56.0
@@ -262,7 +261,7 @@
       "target": "424e2ad3b6b5b7b1",
       "visible": true,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 176.0,
         "width": 28.0,
         "height": 28.0
@@ -275,7 +274,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 222.0,
         "width": 44.0,
         "height": 56.0
@@ -285,7 +284,7 @@
       "target": "2d53724265c7dbd8",
       "visible": true,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 236.0,
         "width": 28.0,
         "height": 28.0
@@ -319,7 +318,7 @@
       "visible": true,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 282.0,
         "width": 44.0,
         "height": 56.0
@@ -331,7 +330,7 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 23.5,
+        "x": 24.0,
         "y": 304.0,
         "width": 64.0,
         "height": 56.0
@@ -342,7 +341,7 @@
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 376.5,
+        "y": 376.0,
         "width": 119.0,
         "height": 36.0
       }
@@ -354,7 +353,7 @@
       "visible": true,
       "bounds": {
         "x": 590.5,
-        "y": 376.5,
+        "y": 376.0,
         "width": 33.5,
         "height": 36.0
       }
@@ -382,37 +381,24 @@
       }
     },
     {
-      "target": "c9973929c12da289",
-      "label": "Understand something",
-      "role": "Button",
+      "target": "d2f6b13541e3b79d",
+      "label": "Give me a letter or a contract and I’ll tell you what it says in plain words.",
       "visible": false,
       "bounds": {
-        "x": 160.0,
-        "y": 256.0,
-        "width": 370.0,
-        "height": 72.0
+        "x": 192.0,
+        "y": 125.0,
+        "width": 368.0,
+        "height": 242.5
       }
     },
     {
       "target": "bd95cc06619a15d1",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 296.0,
         "width": 28.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "04ac9f430f9aa738",
-      "label": "Draft an email",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 160.0,
-        "y": 336.0,
-        "width": 270.0,
-        "height": 72.0
       }
     },
     {
@@ -422,7 +408,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 342.0,
         "width": 44.0,
         "height": 56.0
@@ -432,10 +418,22 @@
       "target": "93fa96bd2f36fd82",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 356.0,
         "width": 28.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "63bc863dbe9e7009",
+      "label": "Try it: Give me a letter or a contract and I’ll tell you what it says in plain words.",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 192.0,
+        "y": 383.5,
+        "width": 165.0,
+        "height": 72.0
       }
     },
     {
@@ -445,7 +443,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 402.0,
         "width": 44.0,
         "height": 56.0
@@ -455,22 +453,10 @@
       "target": "62ab5171f02c53b4",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 416.0,
         "width": 28.0,
         "height": 28.0
-      }
-    },
-    {
-      "target": "82e9c5918c762d92",
-      "label": "Plan my week",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 160.0,
-        "y": 416.0,
-        "width": 236.0,
-        "height": 72.0
       }
     },
     {
@@ -480,32 +466,32 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 462.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
-      "target": "845442d6dbf4ae5f",
-      "visible": false,
-      "bounds": {
-        "x": 41.5,
-        "y": 476.0,
-        "width": 28.0,
-        "height": 28.0
-      }
-    },
-    {
-      "target": "9394e3ee56894444",
-      "label": "Summarize a document",
+      "target": "e5a7807d57b1301f",
+      "label": "Something else",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 160.0,
-        "y": 496.0,
-        "width": 370.0,
+        "x": 192.0,
+        "y": 463.5,
+        "width": 348.0,
         "height": 72.0
+      }
+    },
+    {
+      "target": "845442d6dbf4ae5f",
+      "visible": false,
+      "bounds": {
+        "x": 42.0,
+        "y": 476.0,
+        "width": 28.0,
+        "height": 28.0
       }
     },
     {
@@ -515,7 +501,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 522.0,
         "width": 44.0,
         "height": 56.0
@@ -525,7 +511,7 @@
       "target": "7c0db5f6eba5e45e",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 536.0,
         "width": 28.0,
         "height": 28.0
@@ -538,7 +524,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 582.0,
         "width": 44.0,
         "height": 56.0
@@ -548,10 +534,20 @@
       "target": "d3c1cf6e8d6fed5a",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 596.0,
         "width": 28.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "4282238050ace9f8",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 599.5,
+        "width": 112.0,
+        "height": 112.0
       }
     },
     {
@@ -561,7 +557,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 642.0,
         "width": 44.0,
         "height": 56.0
@@ -571,7 +567,7 @@
       "target": "3c265e2281394187",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 656.0,
         "width": 28.0,
         "height": 28.0
@@ -584,7 +580,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 702.0,
         "width": 44.0,
         "height": 56.0
@@ -594,10 +590,22 @@
       "target": "769f4f81964aee5c",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 716.0,
         "width": 28.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "c9973929c12da289",
+      "label": "Plan my week",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 727.5,
+        "width": 314.0,
+        "height": 72.0
       }
     },
     {
@@ -607,7 +615,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 762.0,
         "width": 44.0,
         "height": 56.0
@@ -617,10 +625,22 @@
       "target": "907a660b67261e58",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 776.0,
         "width": 28.0,
         "height": 28.0
+      }
+    },
+    {
+      "target": "04ac9f430f9aa738",
+      "label": "Write an email",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 807.5,
+        "width": 348.0,
+        "height": 72.0
       }
     },
     {
@@ -630,7 +650,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 822.0,
         "width": 44.0,
         "height": 56.0
@@ -640,7 +660,7 @@
       "target": "98c5d033e001ac77",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 836.0,
         "width": 28.0,
         "height": 28.0
@@ -653,17 +673,29 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 882.0,
         "width": 44.0,
         "height": 56.0
       }
     },
     {
+      "target": "82e9c5918c762d92",
+      "label": "Sum up a document",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 160.0,
+        "y": 887.5,
+        "width": 398.0,
+        "height": 72.0
+      }
+    },
+    {
       "target": "ff0644b290efb721",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 896.0,
         "width": 28.0,
         "height": 28.0
@@ -676,7 +708,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 942.0,
         "width": 44.0,
         "height": 56.0
@@ -686,7 +718,7 @@
       "target": "79320242001b16c9",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 956.0,
         "width": 28.0,
         "height": 28.0
@@ -699,7 +731,7 @@
       "visible": false,
       "checked": false,
       "bounds": {
-        "x": 33.5,
+        "x": 34.0,
         "y": 1002.0,
         "width": 44.0,
         "height": 56.0
@@ -709,14 +741,14 @@
       "target": "038c36dbead7f64e",
       "visible": false,
       "bounds": {
-        "x": 41.5,
+        "x": 42.0,
         "y": 1016.0,
         "width": 28.0,
         "height": 28.0
       }
     }
   ],
-  "total": 63,
+  "total": 66,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -803,6 +835,6 @@
   ],
   "photo_input": true,
   "code_session": null,
-  "revision": "75e5f0e939bd6bf8",
-  "view": "f2d794898189a2b8"
+  "revision": "9711e3e7a56dbbdc",
+  "view": "ea8f2d4a0977d5e5"
 }

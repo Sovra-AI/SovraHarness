@@ -3,7 +3,7 @@
 //! Enter sends, Shift+Enter adds a line, Stop cancels.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Selectable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea},
@@ -114,9 +114,11 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         } else {
             c.composer_border
         });
-    if chat.composer_focused {
-        bar = bar.shadow(vec![c.composer_focus_glow.clone()]);
-    }
+    bar = bar.shadow(vec![if chat.composer_focused {
+        c.composer_focus_glow.clone()
+    } else {
+        t.glass_shadow.clone()
+    }]);
     if design::is_rtl(cx) {
         bar = bar.flex_row_reverse();
     }
@@ -535,13 +537,14 @@ fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEleme
     let current = listed
         .iter()
         .find(|m| Some(&m.key) == models.state.preferences.active.as_ref());
-    let label =
-        readout::chat_model_chip_label(current.map_or(readout::NO_CHAT_MODEL, |m| &m.choice_label));
+    let name = current.map_or(readout::NO_CHAT_MODEL, |m| m.choice_label.as_str());
     let t = design::tokens(cx);
-    design::button("chat-model-chip", label.clone(), cx)
+    // The phones find the button by its spoken label. A person only needs the name.
+    design::button("chat-model-chip", name.to_owned(), cx)
         .ghost()
+        .dropdown_caret(true)
         .flex_shrink_0()
-        .accessibility_label(label)
+        .accessibility_label(readout::chat_model_chip_label(name))
         .disabled(models.pending_activation.is_some())
         .when(shell.short_window, |chip| {
             chip.h(t.layout.compact_control_height)
@@ -660,17 +663,20 @@ impl ChatModelPicker {
                     .w_full()
                     .h_auto()
                     .flex_shrink_0()
-                    .justify_start()
                     .py(t.space.small)
-                    .when(current, |button| button.icon(IconName::Check))
                     .selected(current)
                     .toggled(current)
                     .accessibility_label(model.choice_label.clone())
                     .child(
-                        div()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .child(model.choice_label.clone()),
+                        design::row_line(cx)
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .child(model.choice_label.clone()),
+                            )
+                            .children(current.then(|| Icon::new(IconName::Check).small())),
                     )
                     .disabled(pending)
                     .on_click(cx.listener(move |shell, _, window, cx| {
@@ -946,16 +952,17 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
         .overflow_y_scroll()
         .gap(t.space.compact)
         .child(
-            design::button("composer-add-files", "Attach files", cx)
-                .ghost()
-                .w_full()
-                .justify_start()
-                .icon(gpui_kit::assets::IconName::Paperclip)
-                .accessibility_label(design::chrome(cx, ChromeKey::ChatAddFiles))
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.chat.composer_options_open = false;
-                    shell.choose_files(window, cx);
-                })),
+            design::menu_row(
+                "composer-add-files",
+                Some(gpui_kit::assets::IconName::Paperclip),
+                "Attach files",
+                cx,
+            )
+            .accessibility_label(design::chrome(cx, ChromeKey::ChatAddFiles))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.chat.composer_options_open = false;
+                shell.choose_files(window, cx);
+            })),
         )
         .when(
             shell.composer_input.read(cx).value().is_empty()
@@ -973,20 +980,20 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                     .is_none_or(|draft| draft.files.is_empty()),
             |menu| {
                 menu.child(
-                    design::button("composer-mention-project", "Mention a project", cx)
-                        .ghost()
-                        .w_full()
-                        .justify_start()
-                        .icon(gpui_kit::assets::IconName::Folder)
-                        .accessibility_label("Mention a project")
-                        .tooltip("Type @ to choose a project")
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.chat.composer_options_open = false;
-                            if shell.composer_input.read(cx).value().is_empty() {
-                                shell.offer_words("@", window, cx);
-                            }
-                            shell.return_to_message_box(window, cx);
-                        })),
+                    design::menu_row(
+                        "composer-mention-project",
+                        Some(gpui_kit::assets::IconName::Folder),
+                        "Mention a project",
+                        cx,
+                    )
+                    .tooltip("Type @ to choose a project")
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.chat.composer_options_open = false;
+                        if shell.composer_input.read(cx).value().is_empty() {
+                            shell.offer_words("@", window, cx);
+                        }
+                        shell.return_to_message_box(window, cx);
+                    })),
                 )
             },
         )
@@ -1010,17 +1017,20 @@ fn render_options_content(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                         .copied()
                         .enumerate()
                         .map(|(index, level)| {
-                            design::button(("composer-thinking-option", index), level.label(), cx)
-                                .ghost()
-                                .w_full()
-                                .justify_start()
-                                .selected(level == current)
-                                .toggled(level == current)
-                                .accessibility_label(level.label())
-                                .on_click(cx.listener(move |shell, _, window, cx| {
+                            design::menu_row(
+                                ("composer-thinking-option", index),
+                                None,
+                                level.label(),
+                                cx,
+                            )
+                            .selected(level == current)
+                            .toggled(level == current)
+                            .on_click(cx.listener(
+                                move |shell, _, window, cx| {
                                     shell.chat.composer_options_open = false;
                                     shell.choose_chat_thinking(level, window, cx);
-                                }))
+                                },
+                            ))
                         }),
                 ),
         )

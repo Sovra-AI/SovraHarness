@@ -457,7 +457,6 @@ fn row(
                 label,
                 cx,
             )
-            .outline()
             .small(),
         };
         button
@@ -484,7 +483,6 @@ fn row(
                 "Open the question",
                 cx,
             )
-            .outline()
             .small()
             .accessibility_label(format!("Open the question: {}", item.title))
             .on_click(cx.listener(move |shell, _, _, cx| {

@@ -19,7 +19,7 @@ use sovra_core::group::GossipHandler;
 use sovra_core::group::check_template;
 use sovra_core::group::{
     AskLimiter, AskRecord, Bytes, GroupCipher, OpHash, SharedHit, Space, check_ask,
-    federated_items, fold_space_with_membership, log_ask, sealed_aad, spaces_of,
+    federated_items_filtered, fold_space_with_membership, log_ask, sealed_aad, spaces_of,
 };
 use sovra_core::group::{
     DeviceId, GroupCommand, GroupEvent, GroupGossip, GroupId, GroupNetwork, GroupProblem,
@@ -178,6 +178,24 @@ struct VisibleGroup {
     /// The same folded views the group's own state holds: shared, not copied.
     views: Vec<Arc<KnowledgeView>>,
     members: std::collections::BTreeMap<PersonId, String>,
+    departments: std::collections::BTreeMap<OpHash, String>,
+}
+
+/// Human-readable group + space label so cross-group recall distinguishes
+/// whole-group notes from department or direct-pair lanes.
+fn space_group_label(
+    group_name: &str,
+    space: Space,
+    departments: &std::collections::BTreeMap<OpHash, String>,
+) -> String {
+    match space {
+        Space::Group => group_name.to_owned(),
+        Space::Department { id } => match departments.get(&id) {
+            Some(dept) if !dept.trim().is_empty() => format!("{group_name} · {dept}"),
+            _ => format!("{group_name} · Department"),
+        },
+        Space::Pair { .. } => format!("{group_name} · Direct"),
+    }
 }
 
 mod knowledge_map;
@@ -285,10 +303,12 @@ impl GroupKnowledge {
             let mut hits: Vec<(String, String, SharedHit)> = views
                 .values()
                 .flat_map(|g| {
-                    g.views.iter().flat_map(|view| {
+                    g.views.iter().flat_map(move |view| {
+                        let gid = g.id.clone();
+                        let label = space_group_label(&g.name, view.space, &g.departments);
                         view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS)
                             .into_iter()
-                            .map(|hit| (g.id.clone(), g.name.clone(), hit))
+                            .map(move |hit| (gid.clone(), label.clone(), hit))
                     })
                 })
                 .collect();
@@ -297,10 +317,12 @@ impl GroupKnowledge {
                 views
                     .values()
                     .flat_map(|g| {
-                        g.views.iter().flat_map(|view| {
+                        g.views.iter().flat_map(move |view| {
+                            let gid = g.id.clone();
+                            let label = space_group_label(&g.name, view.space, &g.departments);
                             view.search_artifacts_scored(question, ARTIFACT_EVIDENCE_ITEMS)
                                 .into_iter()
-                                .map(|hit| (g.id.clone(), g.name.clone(), hit))
+                                .map(move |hit| (gid.clone(), label.clone(), hit))
                         })
                     })
                     .collect();
@@ -1975,6 +1997,8 @@ impl Inner {
             std::mem::take(&mut record.audit_witnesses),
             verifier,
         );
+        record.asks.truncate(sovra_core::group::MAX_ASK_LOG);
+        let asks = record.asks.clone();
         Self {
             record,
             roster: None,
@@ -1984,7 +2008,7 @@ impl Inner {
             join_run: 0,
             checked_at: None,
             pushing: std::collections::BTreeMap::new(),
-            asks: Vec::new(),
+            asks,
             limiter: AskLimiter::default(),
             quiet_until: std::collections::BTreeMap::new(),
             last_seen: std::collections::BTreeMap::new(),
@@ -2699,6 +2723,11 @@ impl Groups {
                         .iter()
                         .map(|(id, m)| (*id, m.name.clone()))
                         .collect(),
+                    departments: roster
+                        .departments
+                        .iter()
+                        .map(|(id, dept)| (*id, dept.name.clone()))
+                        .collect(),
                 },
             );
         } else {
@@ -3155,7 +3184,7 @@ impl Groups {
             (
                 inner.roster.clone(),
                 Self::shared(&inner),
-                inner.record.federated,
+                inner.record.federated.clone(),
                 inner.asks.clone(),
                 inner.record.help_train,
             )
@@ -4362,7 +4391,7 @@ impl Groups {
             GroupCommand::SetFederated(settings) => {
                 let recent = {
                     let mut inner = self.inner.lock().await;
-                    inner.record.federated = settings;
+                    inner.record.federated = settings.clone();
                     self.persist(&inner).await;
                     inner.asks.clone()
                 };
@@ -5268,7 +5297,8 @@ impl Groups {
             shown_at: Some(now()),
             // A new group starts with no invites out.
             invites: Vec::new(),
-            federated: inner.record.federated,
+            federated: inner.record.federated.clone(),
+            asks: Vec::new(),
             work: inner.record.work,
             // Read by nothing; kept so an older record's value is not lost.
             training_help: inner.record.training_help,
@@ -6962,7 +6992,7 @@ impl Groups {
                 reason: Refusal::Malformed,
             };
         };
-        let (owner, asked_by, computer, asker, lane) = {
+        let (owner, asked_by, computer, asker, lane, federated_settings) = {
             let mut inner = self.inner.lock().await;
             let Some(roster) = inner.roster.clone() else {
                 return refused;
@@ -6988,6 +7018,7 @@ impl Groups {
                 computer,
                 asker,
                 lane,
+                inner.record.federated.clone(),
             )
         };
         let found = match self.knowledge.local_reader() {
@@ -7014,7 +7045,7 @@ impl Groups {
             // Remembering is paused or there is no memory: nothing to share.
             None => Vec::new(),
         };
-        let items = federated_items(found, &owner);
+        let items = federated_items_filtered(found, &owner, &federated_settings);
         let (settings, recent) = {
             let mut inner = self.inner.lock().await;
             // Every memory that leaves for someone else's helpers is on the record.
@@ -7030,9 +7061,6 @@ impl Groups {
                         },
                     );
                 }
-                if !items.is_empty() {
-                    self.persist(&inner).await;
-                }
             }
             log_ask(
                 &mut inner.asks,
@@ -7044,7 +7072,10 @@ impl Groups {
                     at: now(),
                 },
             );
-            (inner.record.federated, inner.asks.clone())
+            let asks_snapshot = inner.asks.clone();
+            inner.record.asks = asks_snapshot;
+            self.persist(&inner).await;
+            (inner.record.federated.clone(), inner.asks.clone())
         };
         self.emit(GroupEvent::Federated { settings, recent }).await;
         if !items.is_empty() && asker.is_some() {
@@ -7411,6 +7442,7 @@ mod tests {
                     name: "Office".into(),
                     views: vec![Arc::new(view)],
                     members: std::collections::BTreeMap::new(),
+                    departments: std::collections::BTreeMap::new(),
                 },
             );
             (
@@ -7449,6 +7481,7 @@ mod tests {
                     name: name.into(),
                     views: views.into_iter().map(Arc::new).collect(),
                     members: std::collections::BTreeMap::new(),
+                    departments: std::collections::BTreeMap::new(),
                 },
             );
         }
@@ -7484,6 +7517,7 @@ mod tests {
                 id: "group".into(),
                 views: vec![Arc::new(view_with_dads_detail())],
                 members: std::collections::BTreeMap::new(),
+                departments: std::collections::BTreeMap::new(),
             },
         );
         let reader = knowledge
@@ -7502,6 +7536,7 @@ mod tests {
         let evidence = &context.group[0];
         assert_eq!(evidence.shared_by, "Dad");
         assert_eq!(evidence.computer, "Desktop");
+        assert_eq!(evidence.group_name.as_deref(), Some("Family"));
         assert!(evidence.statement.contains("12 March"));
         assert!(evidence.citation.starts_with("group:"));
         assert!(!evidence.disputed);
@@ -7561,5 +7596,69 @@ mod tests {
         assert!(!knowledge.knows(&a));
         assert!(knowledge.knows(&b));
         assert!(knowledge.knows(&c));
+    }
+
+    #[tokio::test]
+    async fn cross_group_recall_labels_group_and_department_spaces() {
+        let dept_id = OpHash([9; 32]);
+        let dept_space = Space::Department { id: dept_id };
+        let pair_space = Space::pair(PersonId([1; 32]), PersonId([2; 32]));
+
+        let mut dept_view = view_with_dads_detail();
+        dept_view.space = dept_space;
+        let mut dept_detail = dept_view
+            .details
+            .values()
+            .next()
+            .expect("template detail exists")
+            .clone();
+        dept_detail.id = OpHash([10; 32]);
+        dept_detail.text = "The legal boiler contract expires on 12 March".into();
+        dept_view.details.clear();
+        dept_view.details.insert(dept_detail.id, dept_detail);
+
+        let mut pair_view = KnowledgeView::default();
+        pair_view.space = pair_space;
+        let mut pair_detail = view_with_dads_detail()
+            .details
+            .into_values()
+            .next()
+            .expect("template detail exists");
+        pair_detail.id = OpHash([11; 32]);
+        pair_detail.text = "Direct boiler reminder for Tuesday".into();
+        pair_view.details.insert(pair_detail.id, pair_detail);
+
+        let knowledge = GroupKnowledge::default();
+        knowledge.0.write().await.insert(
+            0,
+            VisibleGroup {
+                name: "Family".into(),
+                id: "family-id".into(),
+                views: vec![Arc::new(view_with_dads_detail())],
+                members: std::collections::BTreeMap::new(),
+                departments: std::collections::BTreeMap::new(),
+            },
+        );
+        knowledge.0.write().await.insert(
+            1,
+            VisibleGroup {
+                name: "Work".into(),
+                id: "work-id".into(),
+                views: vec![Arc::new(dept_view), Arc::new(pair_view)],
+                members: std::collections::BTreeMap::new(),
+                departments: std::collections::BTreeMap::from([(dept_id, "Legal".into())]),
+            },
+        );
+
+        let mut context = sovra_core::MemoryContext::default();
+        knowledge.add_to(&mut context, "boiler").await;
+        let labels: Vec<&str> = context
+            .group
+            .iter()
+            .filter_map(|item| item.group_name.as_deref())
+            .collect();
+        assert!(labels.contains(&"Family"), "labels: {labels:?}");
+        assert!(labels.contains(&"Work · Legal"), "labels: {labels:?}");
+        assert!(labels.contains(&"Work · Direct"), "labels: {labels:?}");
     }
 }

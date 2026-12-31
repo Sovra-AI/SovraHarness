@@ -1059,7 +1059,7 @@ impl CodeView {
             .bg(t.chat.composer_background)
             .rounded(t.chat.composer_radius)
             .border_1()
-            .border_color(t.chat.composer_border)
+            .border_color(cx.theme().input)
             .child(
                 Textarea::new(&self.new_agent.prompt)
                     .aria_label(PROMPT_LABEL)
@@ -1124,7 +1124,7 @@ impl CodeView {
             .border_color(if focus.is_focused(window) {
                 cx.theme().ring
             } else {
-                t.material_border
+                design::unseen()
             })
             .sovra_surface(Surface::Subtle, cx)
             .children(about.map(|about| agents::caption(about, cx)))

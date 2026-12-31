@@ -40,7 +40,7 @@ settings live outside the folder the installer replaces.
 - **The Update pill.** Only while a downloaded version waits: a small **Update**
   button beside the bell. One click restarts Sovra into the new version. If a helper
   is still answering, the click opens the list first, which says so.
-- **Settings → Sovra version.** The version, what the updater is doing, **Check for
+- **Settings → About → Sovra version.** The version, what the updater is doing, **Check for
   updates**, and **Restart to update** when a version is ready.
 - **Skills.** `/notifications` (**See what's new**) opens the list; `/update`
   (**Update Sovra**) opens it and looks for a new version now.

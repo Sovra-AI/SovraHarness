@@ -1211,7 +1211,7 @@ impl CodeView {
             .border_color(if needs_you {
                 cx.theme().warning
             } else {
-                t.material_border
+                design::unseen()
             })
             .sovra_surface(Surface::Subtle, cx)
             .child(header)

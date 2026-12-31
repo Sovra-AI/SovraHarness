@@ -938,9 +938,6 @@ pub(crate) fn page(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .min_h_0()
                 .p(t.space.medium)
                 .gap(t.space.medium)
-                .rounded(t.radius.panel)
-                .border_1()
-                .border_color(cx.theme().border)
                 .sovra_surface(Surface::Elevated, cx)
                 .child(
                     v_flex()
@@ -1829,7 +1826,7 @@ fn card(cx: &Context<Shell>) -> Div {
         .min_w_0()
         .gap(t.space.small)
         .p(t.space.medium)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
 }
 
 /// Where a plugin came from, in words. A GitHub plugin's "version" is a commit

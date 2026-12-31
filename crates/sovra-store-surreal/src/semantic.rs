@@ -24,7 +24,7 @@ fn destination(target: &ModelDestination) -> Result<String, MemoryError> {
         || target.base_url.trim().is_empty()
         || !matches!(
             target.provider,
-            ProviderKind::Ollama | ProviderKind::OpenAiCompatible
+            ProviderKind::Ollama | ProviderKind::OpenAiCompatible | ProviderKind::OpenRouter
         )
     {
         return Err(MemoryError::InvalidInput(
@@ -127,6 +127,21 @@ impl SurrealStore {
             {schema}
             UPSERT meta:schema SET semantic = $semantic;
             COMMIT TRANSACTION;"), ("previous", previous.generation, "generation", generation, "target", json, "semantic", recorded)).await?;
+        // Drop the previous generation's vector table so old HNSW indexes do not
+        // leak RAM/disk across helper switches. Done after commit so a rolled-back
+        // selection change leaves the active table intact.
+        if previous.setting.is_some() {
+            let old_table = table(previous.generation);
+            if let Err(error) = self
+                .query(
+                    &format!("REMOVE TABLE IF EXISTS {old_table};"),
+                    surrealdb::types::Object::default(),
+                )
+                .await
+            {
+                tracing::warn!(%error, old_table, "failed to remove previous semantic vector table");
+            }
+        }
         Ok(MemorySemanticState {
             generation,
             setting: target.map(|target| MemorySemanticSetting {
@@ -383,6 +398,57 @@ impl SurrealStore {
                 valid: search.valid_at.or(search.known_at).unwrap_or(now).millis(),
                 known: search.known_at.unwrap_or(now).millis(), has_known: search.known_at.is_some(), entity: search.entity.clone(),
             }).await?.take(0).map_err(|error| backend(&error))?;
+        let mut rows = rows;
+        // Post-filter starvation defense: sparse entity filters can fall below
+        // useful recall when HNSW top-K is dominated by other entities. Fall back
+        // to exact cosine scoring over that entity's active vectors.
+        if let Some(entity_name) = search.entity.as_ref()
+            && rows.len() < MEMORY_SEMANTIC_CANDIDATES / 2
+        {
+            let entity_vectors: Vec<StoredVectorRow> = self
+                .query(
+                    &format!(
+                        "SELECT fact, vector FROM {} WHERE fact.stopped_at IS NONE \
+                         AND ($historical OR (fact.invalid_at IS NONE AND fact.expired_at IS NONE)) \
+                         AND (fact.valid_at IS NONE OR fact.valid_at <= $valid) \
+                         AND (fact.invalid_at IS NONE OR fact.invalid_at > $valid OR ($has_known AND fact.expired_at > $known)) \
+                         AND fact.created_at <= $known \
+                         AND (!$has_known OR fact.expired_at IS NONE OR fact.expired_at > $known) \
+                         AND $entity IN fact.entities LIMIT 256;",
+                        table(setting.generation)
+                    ),
+                    SearchBindings {
+                        vector: Vec::new(),
+                        historical,
+                        valid: search.valid_at.or(search.known_at).unwrap_or(now).millis(),
+                        known: search.known_at.unwrap_or(now).millis(),
+                        has_known: search.known_at.is_some(),
+                        entity: Some(entity_name.clone()),
+                    },
+                )
+                .await?
+                .take(0)
+                .map_err(|error| backend(&error))?;
+            let q = vector.values();
+            let mut seen: std::collections::HashSet<String> =
+                rows.iter().map(|r| r.fact.to_sql()).collect();
+            for item in entity_vectors {
+                if seen.insert(item.fact.to_sql()) {
+                    let sim = cosine_similarity(q, &item.vector);
+                    if sim.is_finite() {
+                        rows.push(HitRow {
+                            fact: item.fact,
+                            distance: 1.0 - sim,
+                        });
+                    }
+                }
+            }
+            rows.sort_by(|a, b| {
+                a.distance
+                    .partial_cmp(&b.distance)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        }
         // Nearest first, so the first finite row is the best match for this question.
         let best = rows
             .iter()
@@ -425,6 +491,59 @@ impl SurrealStore {
         }
         Ok(hits)
     }
+
+    /// Removes derived vector-index rows for explicitly withdrawn (stopped,
+    /// removed, or source-revoked) facts from the active semantic generation
+    /// table so HNSW space and top-K slots stay clean. Superseded/invalidated
+    /// facts keep their vectors so historical `valid_at`/`known_at` recall works.
+    /// Facts themselves are never deleted.
+    pub(super) async fn delete_fact_vectors(
+        &self,
+        fact_ids: &[RecordId],
+    ) -> Result<(), MemoryError> {
+        if fact_ids.is_empty() {
+            return Ok(());
+        }
+        let Some(setting) = self.semantic_state().await?.setting else {
+            return Ok(());
+        };
+        if setting.dimension.is_none() {
+            return Ok(());
+        }
+        let tbl = table(setting.generation);
+        self.query(
+            &format!("DELETE FROM {tbl} WHERE fact IN $ids;"),
+            ("ids", fact_ids.to_vec()),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+fn cosine_similarity(a: &[f32], b: &[f32]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return f64::NAN;
+    }
+    let mut dot = 0.0_f64;
+    let mut na = 0.0_f64;
+    let mut nb = 0.0_f64;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let xf = f64::from(x);
+        let yf = f64::from(y);
+        dot += xf * yf;
+        na += xf * xf;
+        nb += yf * yf;
+    }
+    if na == 0.0 || nb == 0.0 {
+        return f64::NAN;
+    }
+    dot / (na.sqrt() * nb.sqrt())
+}
+
+#[derive(Debug, SurrealValue)]
+struct StoredVectorRow {
+    fact: RecordId,
+    vector: Vec<f32>,
 }
 
 #[derive(Debug, SurrealValue)]

@@ -598,6 +598,39 @@ fn a_menu_over_the_box_takes_nothing_from_the_area_around_it(cx: &mut TestAppCon
     }
 }
 
+/// The arrows cannot be a second Enter, so they go on into the list that a button opened. The
+/// first press moves in it already.
+#[gpui_kit::test]
+fn the_arrows_go_on_into_a_list_that_a_button_opened(cx: &mut TestAppContext) {
+    for (arrow, row) in [("down", 1), ("up", 2)] {
+        let bench = Bench::open(cx);
+        bench.act(cx, |shell, window, cx| {
+            let book = &mut shell.state.projects.book;
+            for (id, name) in [("kitchen", "Kitchen"), ("hallway", "Hallway")] {
+                book.create(id, name, Timestamp(1)).expect("a project");
+            }
+            shell.clear_composer(window, cx);
+            shell.chat.composer_options_open = true;
+            cx.notify();
+        });
+        let button = "composer-mention-project".into();
+        press_by_key(&bench, &button, "Mention a project", cx);
+        assert_eq!(bench.place(cx), (false, true), "{arrow}");
+        bench.update(cx, |window, cx| window.press(arrow, cx));
+        assert_eq!(bench.place(cx), (true, false), "{arrow}");
+        assert_eq!(bench.words(cx), "@", "{arrow}");
+        bench.act(cx, |shell, _, _| {
+            assert_eq!(shell.skill_menu.selected, row, "{arrow}");
+        });
+        bench.sent();
+        bench.enter(cx);
+        let words = bench.words(cx);
+        assert!(words.len() > 1, "{arrow}: Enter takes the project: {words}");
+        assert!(bench.sent().is_empty(), "{arrow}: and sends nothing");
+        bench.update(cx, |window, _| window.remove_window());
+    }
+}
+
 /// The mouse cannot be held a little long on Enter, so a click goes straight in.
 #[gpui_kit::test]
 fn a_click_goes_straight_into_the_message_box_from_every_place(cx: &mut TestAppContext) {

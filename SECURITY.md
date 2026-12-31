@@ -109,7 +109,8 @@ profile in the sidebar). See
   while locked or signed out. What could not be read then is not taken for
   empty and nothing is saved over it. AI models, chat links, notifications,
   terminal rules, paired phones and projects are read after unlocking.
-- **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
+- **Covered stores when enabled:** `memory/` (directory tightened to `0700` on
+  Unix; `SurrealStore` runs in memory
   via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`
   and, for what changed since, to one `memory/memory.changes-….sve1` beside it,
   leaving zero plaintext SurrealKV files on disk while encrypted; workflows and
@@ -121,15 +122,15 @@ profile in the sidebar). See
   `services-offered.json`, what each linked service offers),
   `storage/places.json`, `terminal/settings.json`, `remote-control/phones.json`,
   `plugins/` (`plugins.json` and plugin workspace data), and `groups/`
-  (`groups.db` records, sealed while encryption is on, or `group*.json` if the
-  database cannot be opened). Turning encryption on or off migrates these stores
-  atomically without a restart. If Sovra stops halfway, in either direction,
-  encryption stays on and the next unlocking encrypts what was left readable.
-  The same holds when turning it on fails and a file cannot be brought back:
-  the key is only removed once nothing is encrypted with it. A profile that was
-  encrypted in 0.76.0 keeps a readable `services-offered.json` until a service
-  next connects.
-  On SSDs and copy-on-write filesystems,
+  (directory tightened to `0700` on Unix; `groups.db` records, sealed while
+  encryption is on, or `group*.json` if the database cannot be opened). Turning
+  encryption on or off migrates these stores atomically without a restart. If
+  Sovra stops halfway, in either direction, encryption stays on and the next
+  unlocking encrypts what was left readable. The same holds when turning it on
+  fails and a file cannot be brought back: the key is only removed once nothing
+  is encrypted with it. A profile that was encrypted in 0.76.0 keeps a readable
+  `services-offered.json` until a service next connects. On SSDs and
+  copy-on-write filesystems,
   deleting prior plaintext files when turning encryption on later does not
   guarantee physical erasure of old blocks (enabling it during first-time
   setup avoids writing plaintext first).
@@ -144,6 +145,18 @@ profile in the sidebar). See
   data sent to cloud AI models, connected services or Groups.
   `sovra --code-headless` refuses to run against an encrypted profile; unlock
   Sovra in the desktop app instead.
+
+**Secret scrubbing, directory permissions, and federated recall:** On Unix,
+`memory/` and `groups/` (including `groups/blobs/` and JSON fallback records)
+are tightened to owner-only `0700`, with record files at `0600`. Before
+outbound federated group answers leave the computer, `sovra_core::secrets_scan`
+checks every candidate memory and drops matches containing recognizable keys,
+private keys, JWTs, or high-entropy credential assignments when
+`redact_secrets` is enabled (the default, including for older saved records).
+Federated recall also supports an optional `allowed_topics` allow-list and
+persists the owner's ask audit log (up to 30 recent asks) across restarts.
+Retrieved snippets in prompts and the Code tab are framed as untrusted data
+rather than instructions.
 
 Local account sign-in still shares one workspace profile per OS user and does
 not establish per-account data isolation: use separate OS accounts to separate

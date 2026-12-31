@@ -457,7 +457,6 @@ fn card(
     );
     let id = relation.id.clone();
     design::button(("knowledge-saved-open", index), "", cx)
-        .outline()
         .w_full()
         .h_auto()
         .py(t.space.small)

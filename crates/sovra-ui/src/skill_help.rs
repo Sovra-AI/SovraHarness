@@ -354,7 +354,7 @@ pub(crate) fn render(
         .w_full()
         .min_w_0()
         .gap(t.space.small)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
         .p(t.space.medium)
         .child(
             div()
@@ -419,7 +419,7 @@ pub(crate) fn render(
                 .flex_wrap()
                 .items_center()
                 .gap(t.space.small)
-                .sovra_surface(Surface::Glass, cx)
+                .sovra_surface(Surface::Matte, cx)
                 .p(t.space.small)
                 .child(
                     v_flex()

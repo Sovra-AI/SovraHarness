@@ -789,6 +789,10 @@ pub struct GroupRecord {
     /// Whether this computer answers and asks the group's memories (both off at first).
     #[serde(default)]
     pub federated: super::federated::FederatedSettings,
+    /// Recent federated recall questions other computers asked this one, kept
+    /// up to `MAX_ASK_LOG` so the owner's audit log survives restarts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<super::federated::AskRecord>,
     /// Whether this computer helps with, and hands off, chat work (both off at first).
     #[serde(default)]
     pub work: super::work::WorkSettings,

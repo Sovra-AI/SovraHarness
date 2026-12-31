@@ -1,4 +1,4 @@
-//! What Sovra found in indexed files: a short card on the landing page, numbers
+//! What Sovra found in indexed files: a short summary card, numbers
 //! and categories at the top of the section, and the other findings one kind at a time.
 use super::parts::{finding_words, heading, pill, pills, stat};
 use super::*;
@@ -51,8 +51,13 @@ fn kind_pills(report: &DiscoveryOverview, limit: usize) -> Vec<(String, Option<u
     pills
 }
 
-/// The card under search on the landing page.
-pub(super) fn overview(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
+/// Summary card for what Sovra found in indexed files. Pass `show_link = false`
+/// when rendered inside `Relationships` so the jump button is not redundant.
+pub(super) fn overview(
+    shell: &Shell,
+    show_link: bool,
+    cx: &mut Context<Shell>,
+) -> Option<impl IntoElement + use<>> {
     let state = &shell.file_index.state;
     let report = state.discoveries.as_ref()?;
     let t = design::tokens(cx);
@@ -85,7 +90,8 @@ pub(super) fn overview(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl In
         }
         Ok(report) => summary(report),
     };
-    if let Ok(report) = report
+    if show_link
+        && let Ok(report) = report
         && !report.kinds.is_empty()
     {
         top = top.child(

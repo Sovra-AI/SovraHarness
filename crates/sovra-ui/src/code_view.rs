@@ -4738,9 +4738,11 @@ impl CodeView {
             // under the cap, where scrolling the message box could not reach it.
             field = field.flex_1().min_h_0();
         }
-        if focused {
-            field = field.shadow(vec![c.composer_focus_glow.clone()]);
-        }
+        field = field.shadow(vec![if focused {
+            c.composer_focus_glow.clone()
+        } else {
+            t.glass_shadow.clone()
+        }]);
         let mut words = div()
             .id("code-draft")
             .test_support()
