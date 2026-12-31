@@ -7,14 +7,19 @@ mod page;
 use super::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    ScrollEvent,
+    FontWeight, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
+    Point, ScrollEvent,
 };
 pub(super) use page::TerminalPage;
 use sovra_core::code::console::{
     ConsoleScreen, ConsoleSelection, ConsoleSpan, FIRST, MAX_PER_AGENT, PANE_ROWS, PaneWidth,
     cell_at, fit, key_bytes, next_number, pane_cols, paste_bytes, row_spans_selected,
+    shifted_key_bytes,
 };
+
+/// The key context of a terminal that has the keyboard. Keys bound here win over
+/// the workspace's own, so the program in the terminal gets them.
+pub(super) const TERMINAL_KEYS: &str = "CodeTerminal";
 
 /// What the Terminal strip keeps between frames. It is here, not in the page's own
 /// state, because nothing else on the page uses it.
@@ -367,12 +372,35 @@ impl CodeView {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) {
+        self.console_keystroke(session_id, shown, &event.keystroke, cx);
+    }
+
+    /// A key Sovra would otherwise keep for itself (Esc, Tab, Shift+Tab,
+    /// Shift+Enter), given to the program instead.
+    fn console_named_key(
+        &mut self,
+        session_id: &str,
+        shown: u32,
+        key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Ok(keys) = Keystroke::parse(key) {
+            self.console_keystroke(session_id, shown, &keys, cx);
+        }
+    }
+
+    fn console_keystroke(
+        &mut self,
+        session_id: &str,
+        shown: u32,
+        keys: &Keystroke,
+        cx: &mut Context<Self>,
+    ) {
         if crate::remote_control_view::decline_phone_action("Use the terminal on the computer.", cx)
         {
             cx.stop_propagation();
             return;
         }
-        let keys = &event.keystroke;
         if self.page == Page::Terminal
             && self.terminal_page.guard_input(session_id, shown, &keys.key)
         {
@@ -440,6 +468,13 @@ impl CodeView {
                 }
                 None => return,
             }
+        } else if let Some(data) = keys
+            .modifiers
+            .shift
+            .then(|| shifted_key_bytes(&keys.key))
+            .flatten()
+        {
+            data.to_owned()
         } else {
             let Some(data) = key_bytes(
                 &keys.key,
@@ -970,8 +1005,33 @@ impl CodeView {
                     .unwrap_or_default(),
             )
             .track_focus(&focus)
+            .key_context(TERMINAL_KEYS)
             .on_key_down(cx.listener(move |view, event: &KeyDownEvent, _, cx| {
                 view.console_key(&key_id, console, event, cx);
+            }))
+            .on_action(cx.listener({
+                let id = session_id.to_owned();
+                move |view, _: &TerminalEscape, _, cx| {
+                    view.console_named_key(&id, console, "escape", cx);
+                }
+            }))
+            .on_action(cx.listener({
+                let id = session_id.to_owned();
+                move |view, _: &TerminalTab, _, cx| {
+                    view.console_named_key(&id, console, "tab", cx);
+                }
+            }))
+            .on_action(cx.listener({
+                let id = session_id.to_owned();
+                move |view, _: &TerminalBackTab, _, cx| {
+                    view.console_named_key(&id, console, "shift-tab", cx);
+                }
+            }))
+            .on_action(cx.listener({
+                let id = session_id.to_owned();
+                move |view, _: &TerminalNewLine, _, cx| {
+                    view.console_named_key(&id, console, "shift-enter", cx);
+                }
             }))
             .on_click(cx.listener(move |_, _, window, cx| window.focus(&click_focus, cx)))
             // Pressing and dragging over the text selects it, to copy.

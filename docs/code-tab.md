@@ -85,7 +85,8 @@ only then does the conversation say the helper stopped and how to continue.
 The message box is one box, like the chat's: your words on top and one quiet row under
 them. On that row, the first button says how much the helper asks before it acts
 (**Ask first**, **Edits allowed**, **Plan only** or **Auto**); click it for the list,
-which says in a few words what each one does, or press Shift+Tab to switch. Next to it
+which says in a few words what each one does, or press Shift+Tab to switch
+(while a terminal has the keyboard, Shift+Tab goes to the program in it instead). Next to it
 a chip says which model is working and how hard it thinks; click it to change either
 under **More**, where **How much it thinks** offers No thinking, Think a little (the
 default: fast, and good for most coding), Think, Think hard and Think deeply. The choice
@@ -971,6 +972,14 @@ folder before running a command. Paste with ⌘V or Ctrl+Shift+V. In the full
 tab, if a paste could run several lines immediately, check the warning before
 continuing. Programs that support bracketed paste receive one paste. Function
 keys and arrow keys work in editors and pagers.
+
+While the terminal has the keyboard, Esc, Tab, Shift+Tab and Shift+Enter go to
+the program running in it, as do the arrow keys, Home and End with Shift. A
+coding program run here, such as `claude` or `codex`, can be stopped with Esc
+and switched between its modes with Shift+Tab. Sovra's own uses of those keys
+(closing a panel, changing how much the helper asks, moving to the next
+button) apply when the keyboard is anywhere else. Hide a docked terminal with
+**Terminal** or its cross.
 
 Drag to select text and use **Copy**, Ctrl+Shift+C or ⌘C. Ctrl+C still
 interrupts a command. New output clears the selection. Use Shift+Page Up to

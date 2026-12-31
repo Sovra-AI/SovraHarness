@@ -478,6 +478,25 @@ pub fn key_bytes(
     })
 }
 
+/// What a key sends while Shift is held, for the keys Shift changes without typing
+/// another letter. Coding programs change mode with Shift+Tab and start a new line
+/// with Shift+Enter; the arrows are the usual xterm forms. `None` leaves the key
+/// to [`key_bytes`].
+pub fn shifted_key_bytes(key: &str) -> Option<&'static str> {
+    match key {
+        "tab" => Some("\u{1b}[Z"),
+        // The same as Alt+Enter, which every such program reads as a new line.
+        "enter" => Some("\u{1b}\r"),
+        "up" => Some("\u{1b}[1;2A"),
+        "down" => Some("\u{1b}[1;2B"),
+        "right" => Some("\u{1b}[1;2C"),
+        "left" => Some("\u{1b}[1;2D"),
+        "home" => Some("\u{1b}[1;2H"),
+        "end" => Some("\u{1b}[1;2F"),
+        _ => None,
+    }
+}
+
 /// The marks a program that asked for them gets around pasted text.
 const PASTE_START: &str = "\u{1b}[200~";
 const PASTE_END: &str = "\u{1b}[201~";
@@ -554,6 +573,17 @@ mod tests {
             key_bytes("1", Some("!"), false, false, KeyModes::default()).as_deref(),
             Some("!")
         );
+    }
+
+    #[test]
+    fn shift_changes_the_keys_coding_programs_listen_for() {
+        assert_eq!(shifted_key_bytes("tab"), Some("\u{1b}[Z"));
+        assert_eq!(shifted_key_bytes("enter"), Some("\u{1b}\r"));
+        assert_eq!(shifted_key_bytes("left"), Some("\u{1b}[1;2D"));
+        assert_eq!(shifted_key_bytes("end"), Some("\u{1b}[1;2F"));
+        // A letter with Shift types its capital: that is `key_bytes`' business.
+        assert_eq!(shifted_key_bytes("a"), None);
+        assert_eq!(shifted_key_bytes("escape"), None);
     }
 
     #[test]
