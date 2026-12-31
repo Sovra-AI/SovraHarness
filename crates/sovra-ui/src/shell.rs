@@ -918,6 +918,7 @@ impl Shell {
                     }
                     shell.state.observe_time(wall_time());
                     let mut threads_to_persist = std::collections::BTreeSet::new();
+                    let mut steps_to_persist = std::collections::BTreeSet::new();
                     let mut prefetch_media = false;
                     for event in batch {
                         if let sovra_core::Event::Voice(event) = &event {
@@ -1291,13 +1292,8 @@ impl Shell {
                                 | sovra_core::Event::Memory(
                                     sovra_core::MemoryEvent::SourceSaved { .. }
                                 )
-                                // Each step, too: it is what a person goes by when Sovra is
-                                // closed before the reply is finished.
                                 | sovra_core::Event::AgUi {
-                                    event: sovra_core::AgUiEvent::ActivitySnapshot {
-                                        activity: sovra_core::LiveActivity::Work(_),
-                                        ..
-                                    } | sovra_core::AgUiEvent::TextMessageEnd { .. }
+                                    event: sovra_core::AgUiEvent::TextMessageEnd { .. }
                                         | sovra_core::AgUiEvent::RunFinished { .. }
                                         | sovra_core::AgUiEvent::RunError { .. },
                                     ..
@@ -1305,6 +1301,18 @@ impl Shell {
                         ) && let Some(session) = event.session_id()
                         {
                             threads_to_persist.insert(session.to_owned());
+                        }
+                        // Each step, too: it is what a person goes by when Sovra is
+                        // closed before the reply is finished.
+                        if let sovra_core::Event::AgUi {
+                            session_id,
+                            event: sovra_core::AgUiEvent::ActivitySnapshot {
+                                activity: sovra_core::LiveActivity::Work(_),
+                                ..
+                            },
+                        } = &event
+                        {
+                            steps_to_persist.insert(session_id.clone());
                         }
                         let completed_session = match &event {
                             sovra_core::Event::AgentCompleted { session_id }
@@ -1792,6 +1800,9 @@ impl Shell {
                     }
                     if !threads_to_persist.is_empty() {
                         changed = Redraw::Everything;
+                    }
+                    for session in steps_to_persist.difference(&threads_to_persist) {
+                        shell.persist(session, cx, |thread| Command::SaveChatStep { thread });
                     }
                     for session in threads_to_persist {
                         shell.persist_thread(&session, cx);
@@ -4870,6 +4881,15 @@ impl Shell {
     }
 
     fn persist_thread(&self, session_id: &str, cx: &mut Context<Self>) {
+        self.persist(session_id, cx, |thread| Command::SaveChatThread { thread });
+    }
+
+    fn persist(
+        &self,
+        session_id: &str,
+        cx: &mut Context<Self>,
+        save: impl FnOnce(Box<sovra_core::ChatThread>) -> Command,
+    ) {
         if let Some(thread) = self
             .state
             .threads
@@ -4880,9 +4900,7 @@ impl Shell {
             let _ = cx
                 .global::<RuntimeClient>()
                 .0
-                .send(Command::SaveChatThread {
-                    thread: Box::new(thread.clone()),
-                });
+                .send(save(Box::new(thread.clone())));
         }
     }
 

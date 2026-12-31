@@ -3,3 +3,7 @@
 - **The Laya sorter gives its memory back.** Laya takes about 1.3 GB. Sovra now loads it
   only while Laya sorts your messages, and lets it go when you switch sorting off or
   choose the quick rules.
+- **Long chats are saved with less work.** While a reply goes through many steps, Sovra
+  saves the chat at most every 5 seconds instead of at every step. Your message, the end
+  of a reply and **Stop** are still saved at once, and nothing that waits is lost when you
+  close or lock Sovra.

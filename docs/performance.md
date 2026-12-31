@@ -296,6 +296,14 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it. Laya,
   about 1.3 GB, is in memory only while it sorts messages (`let_idle_laya_go` in
   `models.rs`).
+- **Save a long chat seldom while a reply is made.** A save writes the whole chat. The
+  person's message, the end of a reply, a failure and **Stop** are saved at once. Between
+  the steps of a reply the runtime writes the newest copy at most every 5 seconds, or ten
+  times as long as the last save took (`Steps` in `chat_history.rs`, the rule of
+  `code/saving.rs`). It writes a waiting copy before the saved chats are loaded, before a
+  workflow writes in that chat or the chat is deleted, and before Sovra closes or locks. A
+  phone that reads a saved chat can be that far behind. The window never holds a copy back
+  itself: when Sovra is told to stop, nothing asks the window first.
 
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |

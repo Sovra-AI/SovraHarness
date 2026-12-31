@@ -1352,6 +1352,7 @@ async fn serve(
                     auth_reload();
                     chat_reload();
                 }),
+                before_lock: chat_history.writer(),
                 on_lock: Arc::new(move || {
                     control_lock.invalidate_recall();
                     remote_lock();
@@ -2123,6 +2124,7 @@ async fn serve(
                 }
                 chat_history.save(thread);
             }
+            Command::SaveChatStep { thread } => chat_history.save_step(thread),
             Command::DeleteChatThread { session_id } => {
                 session_files.remove(&session_id);
                 live_attachments.remove_chat(&session_id);
@@ -2499,6 +2501,9 @@ async fn serve(
             Command::Shutdown => break,
         }
     }
+    // Written beside everything else that stops: Sovra may be closed for it before the
+    // chats have their turn below.
+    chat_history.write_now();
     if let Some(presence) = &presence {
         presence.stopping();
     }
