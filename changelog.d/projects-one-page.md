@@ -41,11 +41,12 @@
   answer said that the project had changed and to ask again, which added it twice.
 - **A meeting only names its own tasks.** After a board was deleted, a new task could get
   the number of a deleted one, and the meeting that had made that one showed the new one.
+  Its line can become a task again.
 - **What you removed is no longer a problem to look at.** Files and notes you took out of a
   project no longer count as unread in **Show files** and on the Knowledge page. On the
   knowledge map a project's own folder is called "Files in Kitchen refit" instead of a
   long ID.
-- A message about a name that could not be used goes away when you try another one or
-  cancel. After one menu and then another, Enter opens the one you closed last.
+- A message about a name that could not be used goes away when you try another one,
+  cancel or go on to something else. After one menu and then another, Enter opens the one you closed last.
 - Tasks are called tasks everywhere in a project, no longer cards in one place and tasks
   in the next. Typed commands such as `Add a card: Compare quotes` still work.

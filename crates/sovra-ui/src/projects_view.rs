@@ -908,14 +908,22 @@ impl ProjectsView {
 
     /// Puts the message away once what it speaks of was tried again, or dropped.
     fn quiet(&self, cx: &mut Context<Self>) {
-        if let Some(shell) = self.shell.upgrade()
-            && shell.read(cx).state.projects.notice.is_some()
-        {
-            shell.update(cx, |shell, cx| {
-                shell.state.projects.notice = None;
-                shell.refresh(cx);
+        self.unsay(None, cx);
+    }
+
+    /// Puts `message` away if it is still what is said, or whatever is said.
+    /// After what is going on now: Escape comes here from the middle of the shell.
+    fn unsay(&self, message: Option<String>, cx: &mut Context<Self>) {
+        let shell = self.shell.clone();
+        cx.defer(move |cx| {
+            let _ = shell.update(cx, |shell, cx| {
+                let said = &mut shell.state.projects.notice;
+                if said.is_some() && (message.is_none() || *said == message) {
+                    *said = None;
+                    shell.refresh(cx);
+                }
             });
-        }
+        });
     }
 
     /// Whether a press on a row that then goes away should count.
@@ -1067,6 +1075,7 @@ impl ProjectsView {
     }
 
     fn step_back(&mut self, cx: &mut Context<Self>) {
+        self.leave_task(cx);
         if self.panel == Panel::Board && self.board.close_form(self.seen.as_deref()) {
             self.focus = PageFocus::Wanted;
             self.quiet(cx);

@@ -713,6 +713,19 @@ fn a_board_name_that_is_taken_stays_to_be_changed(cx: &mut TestAppContext) {
     assert!(page.shows(cx, "projects-notice"));
     page.click(cx, "board-form-cancel");
     assert!(!page.shows(cx, "projects-notice"));
+
+    // Escape does the same from the page and from the chat beside it.
+    for from in ["board-name", "chat-composer-input"] {
+        page.click(cx, "board-choices");
+        page.click(cx, "board-new");
+        page.type_text(cx, "board-name", &"w".repeat(70));
+        page.click(cx, "board-form-save");
+        assert!(page.shows(cx, "projects-notice"), "{from}");
+        page.click(cx, from);
+        press(&page, cx, "escape");
+        assert!(!page.shows(cx, "board-form"), "{from}");
+        assert!(!page.shows(cx, "projects-notice"), "{from}");
+    }
 }
 
 #[gpui_kit::test]
@@ -735,6 +748,38 @@ fn words_of_a_task_outlive_its_board(cx: &mut TestAppContext) {
     page.click(cx, "board-save");
     apply(&page, cx, &mut book, sketch(BoardColumn::ToDo));
     assert!(page.shows(cx, ("board-card", 1u64)));
+}
+
+#[gpui_kit::test]
+fn what_was_said_about_a_task_goes_when_the_person_leaves_it(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    second_board(&page, cx, &mut book);
+    page.click(cx, "board-add");
+    page.type_text(cx, "board-title", &"w".repeat(121));
+    let refused = |cx: &mut TestAppContext| {
+        page.click(cx, "board-save");
+        assert!(page.shows(cx, "projects-notice"));
+        assert_eq!(page.asked(), []);
+    };
+    refused(cx);
+    page.click(cx, ("board-tab", 0usize));
+    assert!(!page.shows(cx, "projects-notice"));
+    page.click(cx, "board-draft");
+    refused(cx);
+    press(&page, cx, "escape");
+    assert!(!page.shows(cx, "projects-notice"));
+
+    // A message about something else stays until it was read.
+    page.tell(
+        cx,
+        ProjectEvent::Failed {
+            id: Some("kitchen".into()),
+            message: "The disk is full.".into(),
+        },
+    );
+    page.see(cx, "project-board");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "projects-notice"));
 }
 
 #[gpui_kit::test]

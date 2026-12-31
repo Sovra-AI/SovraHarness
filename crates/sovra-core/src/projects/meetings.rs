@@ -127,7 +127,14 @@ impl ProjectBook {
         }
         self.change(id, now, |project| {
             let old = project.meeting(&draft.id);
-            if let Some(m) = old
+            // A line whose task went with its board can become a task again.
+            let to_add = draft.add_actions
+                && old.is_some_and(|m| m.revision == draft.revision)
+                && !project
+                    .pending_meeting_actions(&draft.id, &draft.notes)
+                    .is_empty();
+            if !to_add
+                && let Some(m) = old
                 && (m.revision == draft.revision
                     || draft.revision.checked_add(1) == Some(m.revision))
                 && m.title == title
@@ -292,6 +299,14 @@ mod tests {
         let project = book.change_board("kitchen", 0, other, NOW).unwrap();
         assert_eq!(project.board.cards[0].id, 1);
         assert_eq!(project.meetings[0].actions, []);
+
+        // Saving it again as it is makes the task, and once more changes nothing.
+        let mut again = draft("Action: Rent chairs");
+        again.revision = 1;
+        let made = book.save_meeting("kitchen", again.clone(), NOW).unwrap();
+        assert_eq!(made.board.cards[1].title, "Rent chairs");
+        assert_eq!(made.meetings[0].actions[0].card_id, 2);
+        assert_eq!(book.save_meeting("kitchen", again, NOW).unwrap(), made);
     }
     #[test]
     fn meetings_preserve_notes_on_opt_out_and_roll_back_all_cards_on_failure() {

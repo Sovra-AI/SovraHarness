@@ -74,6 +74,8 @@ pub(super) struct BoardState {
     menu: Option<u64>,
     /// The card whose menu was opened last.
     menu_of: Option<u64>,
+    /// Why a task could not be saved, as it was said last.
+    refused: Option<String>,
     /// The card that was ticked or moved last, and when.
     pressed: Option<(u64, std::time::Instant)>,
 }
@@ -512,6 +514,19 @@ impl ProjectsView {
         cx.notify();
     }
 
+    /// Says why a task can't be saved, for as long as the person is with it.
+    fn refuse_task(&mut self, why: String, cx: &mut Context<Self>) {
+        self.board.refused = Some(why.clone());
+        self.say(why, cx);
+    }
+
+    /// The person leaves the task. Its words stay, what was said about them goes.
+    pub(super) fn leave_task(&mut self, cx: &mut Context<Self>) {
+        if let Some(why) = self.board.refused.take() {
+            self.unsay(Some(why), cx);
+        }
+    }
+
     fn save_card(&mut self, id: &str, save_as_new: bool, cx: &mut Context<Self>) {
         let Some(draft) = self
             .board
@@ -534,7 +549,7 @@ impl ProjectsView {
             return;
         };
         if draft.stale(project) && !save_as_new {
-            self.say(
+            self.refuse_task(
                 "The task changed. Press Save as new task to keep both versions.".into(),
                 cx,
             );
@@ -555,7 +570,7 @@ impl ProjectsView {
                     Ok(at) => Some(at),
                     Err(problem) => {
                         self.scroll.set_offset(gpui_kit::Point::default());
-                        self.say(problem.0, cx);
+                        self.refuse_task(problem.0, cx);
                         return;
                     }
                 }
@@ -586,7 +601,7 @@ impl ProjectsView {
         let expected = match board.preview_with_next_id(&action, next) {
             Ok(card) => card,
             Err(message) => {
-                self.say(message.0, cx);
+                self.refuse_task(message.0, cx);
                 return;
             }
         };
@@ -991,6 +1006,7 @@ impl ProjectsView {
                         )
                     })
                     .on_click(cx.listener(move |view, _, _, cx| {
+                        view.leave_task(cx);
                         view.board.select(&id, &key);
                         cx.notify();
                     })),
