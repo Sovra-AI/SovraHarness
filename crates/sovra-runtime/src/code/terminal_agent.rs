@@ -15,6 +15,14 @@ use super::{Actor, CodeEvent, Report, console, engine};
 
 /// How often a running program is looked at.
 const LOOK: Duration = Duration::from_millis(500);
+/// A program that was to carry on and ends with an error this soon had no
+/// conversation to carry on: it is started fresh instead.
+const NOTHING_TO_CARRY_ON_MS: u64 = 8_000;
+/// How long after a message its Enter is typed.
+const ENTER_AFTER: Duration = Duration::from_millis(150);
+/// A program draws its screen again when its terminal changes size. For this long
+/// after that, a changed screen is the new size and not work.
+const REDRAWN_MS: u64 = 1_500;
 /// The size a program starts with before the page has said how much room it has.
 pub(super) const START_SIZE: (u16, u16) = (120, 36);
 
@@ -24,8 +32,17 @@ pub(super) struct TerminalRun {
     request: String,
     /// When it was started.
     started_ms: u64,
+    /// What its screen showed when it was last looked at, and when that last
+    /// changed. A program that waits may still redraw the same screen (one of
+    /// them does, every few seconds): only a screen that changed is work.
+    shows: Option<u64>,
+    changed_ms: Option<u64>,
+    /// When its terminal last changed size.
+    resized_ms: Option<u64>,
     /// How many bells had rung when the person last typed into it.
     bells_answered: u32,
+    /// It was started to carry on an earlier conversation.
+    carried_on: bool,
     /// What the page was told last, so it is told again only when that changes.
     said: Option<(TerminalState, String)>,
     looking: tokio::task::AbortHandle,
@@ -46,6 +63,8 @@ pub(super) enum Begin {
     },
     /// Again, on the conversation it had in this folder.
     CarryOn,
+    /// Again, with nothing to carry on.
+    Fresh,
 }
 
 impl Actor {
@@ -70,12 +89,14 @@ impl Actor {
             .as_deref()
             .ok_or("This session has no program of its own to run.")?;
         let known = engines::engine(id).ok_or("Choose a helper from the list.")?;
+        let carried_on = matches!(begin, Begin::CarryOn);
         let (words, request) = match begin {
             Begin::First { prompt, model } => (
                 engines::tui_command(id, Some(&prompt), model.as_deref(), None),
                 prompt,
             ),
             Begin::CarryOn => (engines::tui_continue(id, None), String::new()),
+            Begin::Fresh => (engines::tui_command(id, None, None, None), String::new()),
         };
         let mut words = words
             .ok_or_else(|| {
@@ -151,7 +172,11 @@ impl Actor {
             TerminalRun {
                 request,
                 started_ms: console::now_ms(),
+                shows: None,
+                changed_ms: None,
+                resized_ms: None,
                 bells_answered: 0,
+                carried_on,
                 said: None,
                 looking,
             },
@@ -177,16 +202,42 @@ impl Actor {
             return;
         };
         let heard = open.heard();
+        if heard.shows != run.shows {
+            let now = console::now_ms();
+            let redrawn = run
+                .resized_ms
+                .is_some_and(|resized| now.saturating_sub(resized) < REDRAWN_MS);
+            run.shows = heard.shows;
+            // Its first screen counts even when the page sized it straight away.
+            if !redrawn || run.changed_ms.is_none() {
+                run.changed_ms = Some(now);
+            }
+        }
         let state = terminal_state::fold(
             &Signals {
                 started_ms: run.started_ms,
-                last_output_ms: heard.last_output_ms,
+                last_output_ms: run.changed_ms,
                 bells: heard.bells,
                 bells_answered: run.bells_answered,
                 ended: heard.ended,
             },
             console::now_ms(),
         );
+        if state == (TerminalState::Ended { ok: false })
+            && run.carried_on
+            && console::now_ms().saturating_sub(run.started_ms) < NOTHING_TO_CARRY_ON_MS
+        {
+            let screen = open.screen();
+            let size = (
+                screen.cols,
+                u16::try_from(screen.rows.len()).unwrap_or(START_SIZE.1),
+            );
+            if let Err(message) = Box::pin(self.run_terminal(session_id, Begin::Fresh, size)).await
+            {
+                self.emit(CodeEvent::Error(message)).await;
+            }
+            return;
+        }
         let working_on = terminal_state::working_on(&heard.title, &run.request);
         let now = Some((state, working_on.clone()));
         if run.said == now {
@@ -203,6 +254,13 @@ impl Actor {
             working_on,
         })
         .await;
+    }
+
+    /// The program's terminal was given another size.
+    pub(super) fn terminal_resized(&mut self, session_id: &str) {
+        if let Some(run) = self.terminal_runs.get_mut(session_id) {
+            run.resized_ms = Some(console::now_ms());
+        }
     }
 
     /// The person typed into the program: whatever it rang for has been seen.
@@ -228,7 +286,7 @@ impl Actor {
             ..KeyModes::default()
         };
         open.input(&paste_bytes(message, modes))?;
-        open.input("\r")?;
+        open.input_after("\r", ENTER_AFTER, &self.spawner);
         self.terminal_answered(session_id);
         Ok(())
     }

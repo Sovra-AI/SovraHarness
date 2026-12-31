@@ -353,6 +353,16 @@ impl Actor {
         if session.archived {
             return Err("This session was archived. Resume it first.".into());
         }
+        // A program in its own screen is told by typing: it queues what arrives
+        // while it works, as it does for the person at its keyboard.
+        if session.surface == Surface::Terminal {
+            let reach = self
+                .events
+                .with_board(|board| board.get(session_id).map(|card| Reach::of(card, false)))
+                .ok_or("This session is no longer open.")?;
+            self.tell_terminal(session_id, message)?;
+            return Ok(reach);
+        }
         // One that is being stopped, or whose turn is over and being saved, has no
         // turn left to read it in: a message put in its box now would be held
         // there unsent. It is sent once that has ended and starts the agent again,

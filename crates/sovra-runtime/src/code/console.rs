@@ -42,8 +42,6 @@ struct ScreenInfo {
     ended_ok: Option<bool>,
     /// Bells the program has rung: how a coding program says it wants the person.
     bells: u32,
-    /// When it last printed anything, in milliseconds since 1970.
-    last_output_ms: Option<u64>,
 }
 
 /// What a terminal knows about the program in it, for
@@ -52,7 +50,9 @@ struct ScreenInfo {
 pub(super) struct Heard {
     pub(super) title: String,
     pub(super) bells: u32,
-    pub(super) last_output_ms: Option<u64>,
+    /// What the screen shows, as one number: the same screen gives the same number.
+    /// `None` while the program has drawn nothing.
+    pub(super) shows: Option<u64>,
     pub(super) ended: Option<bool>,
     pub(super) bracketed_paste: bool,
 }
@@ -484,11 +484,7 @@ impl Console {
                     }))
                 };
                 let show = |bytes: &[u8]| {
-                    {
-                        let mut parser = lock(&parser);
-                        parser.process(bytes);
-                        parser.callbacks_mut().last_output_ms = Some(now_ms());
-                    }
+                    lock(&parser).process(bytes);
                     if let Some(listener) = &listener {
                         listener.hear(bytes);
                     }
@@ -575,10 +571,17 @@ impl Console {
     pub(super) fn heard(&self) -> Heard {
         let parser = lock(&self.parser);
         let info = parser.callbacks();
+        let words = parser.screen().contents();
+        let shows = (!words.trim().is_empty()).then(|| {
+            use std::hash::{Hash as _, Hasher as _};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            words.hash(&mut hasher);
+            hasher.finish()
+        });
         Heard {
             title: info.title.clone(),
             bells: info.bells,
-            last_output_ms: info.last_output_ms,
+            shows,
             ended: info.ended_ok,
             bracketed_paste: parser.screen().bracketed_paste(),
         }
@@ -596,6 +599,23 @@ impl Console {
         lock(&self.parser).screen_mut().set_scrollback(0);
         self.show_again();
         Ok(())
+    }
+
+    /// Types `data` after `wait`. A message and the Enter that sends it must not
+    /// arrive together: a program that reads them in one go takes the Enter for a
+    /// line of the message.
+    pub(super) fn input_after(
+        &self,
+        data: &'static str,
+        wait: Duration,
+        spawner: &tokio::runtime::Handle,
+    ) {
+        let input = self.input.clone();
+        spawner.spawn(async move {
+            tokio::time::sleep(wait).await;
+            // A terminal that closed meanwhile has nothing to type into.
+            let _ = queue_input(&input, data);
+        });
     }
 
     /// Moves the view `lines` up (or down when negative) through earlier output.

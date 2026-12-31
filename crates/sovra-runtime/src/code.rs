@@ -2744,6 +2744,9 @@ impl Actor {
                 rows,
             } => {
                 let key = (session_id, console);
+                if console == sovra_core::code::console::AGENT {
+                    self.terminal_resized(&key.0);
+                }
                 if let Some(open) = self.consoles.get(&key) {
                     open.resize(cols, rows)?;
                     // An idle program need not print anything after a resize.
