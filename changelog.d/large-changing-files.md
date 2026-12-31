@@ -6,3 +6,6 @@
 - **A file that changes while Sovra reads it stays in search.** Its saved text was thrown
   away and had to be made again. Now the last reading stays until a new one succeeds, and
   the scan report says that the file was changing.
+- **A log that never stops growing can be searched.** A large text file was refused when a
+  program added a line while Sovra read it, so a busy log was read by luck or never. It is
+  now read up to where it ended when the reading began, and the rest at the next look.

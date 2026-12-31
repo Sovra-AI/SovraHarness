@@ -4,7 +4,7 @@ use super::*;
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 
 pub(super) fn detect(
-    file: &mut (impl std::io::Read + std::io::Seek),
+    file: &mut impl std::io::Read,
     length: u64,
     root: &mut IndexedRoot,
     observer: &dyn ScanObserver,
@@ -12,7 +12,6 @@ pub(super) fn detect(
     if observer.cancelled() {
         return Ok(None);
     }
-    file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
     let mut buffer = vec![0; BUFFER_BYTES];
     let prefix = usize::try_from(length.min(PREFIX_BYTES as u64)).expect("bounded prefix");
     file.read_exact(&mut buffer[..prefix])

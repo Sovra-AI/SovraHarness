@@ -25,6 +25,45 @@ struct Source {
     inferred: bool,
 }
 
+/// A file as it was when its reading began. A log is written while it is read, every
+/// time; what was added since is left for the next look.
+struct AsItWas<'a> {
+    file: &'a mut cap_std::fs::File,
+    length: u64,
+    left: u64,
+}
+
+impl<'a> AsItWas<'a> {
+    fn from_start(file: &'a mut cap_std::fs::File, before: &Metadata) -> Result<Self, IndexError> {
+        file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
+        Ok(Self {
+            file,
+            length: before.len(),
+            left: before.len(),
+        })
+    }
+}
+
+impl std::io::Read for AsItWas<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        if self.left == 0 {
+            // More than a size that did not change means that the size was never true,
+            // as with files the system makes up when they are opened. The caller sees
+            // that by the rest it gets.
+            if self.file.metadata()?.len() > self.length {
+                return Ok(0);
+            }
+            return self.file.read(buffer);
+        }
+        let room = usize::try_from(self.left)
+            .unwrap_or(usize::MAX)
+            .min(buffer.len());
+        let read = self.file.read(&mut buffer[..room])?;
+        self.left -= read as u64;
+        Ok(read)
+    }
+}
+
 impl Scan<'_> {
     /// Validate and hash before publishing anything. A second hash fences changes
     /// between passes; the transaction rolls back every chunk on cancellation.
@@ -37,7 +76,7 @@ impl Scan<'_> {
         let mut visible = false;
         let mut escaped = false;
         let mut first = stream_with(
-            file,
+            &mut AsItWas::from_start(file, before)?,
             before.len(),
             self.root,
             self.observer,
@@ -50,12 +89,16 @@ impl Scan<'_> {
         )?;
         if first.is_none()
             && !self.observer.cancelled()
-            && let Some(encoding) = legacy::detect(file, before.len(), self.root, self.observer)?
+            && let Some(encoding) = legacy::detect(
+                &mut AsItWas::from_start(file, before)?,
+                before.len(),
+                self.root,
+                self.observer,
+            )?
         {
-            file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
             visible = false;
             first = stream_encoded(
-                file,
+                &mut AsItWas::from_start(file, before)?,
                 before.len(),
                 self.root,
                 self.observer,
@@ -71,10 +114,9 @@ impl Scan<'_> {
         // the file is read as the Unicode text it was being read as.
         let plain = first.is_none() && escaped && !self.observer.cancelled();
         if plain {
-            file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
             visible = false;
             first = stream_with(
-                file,
+                &mut AsItWas::from_start(file, before)?,
                 before.len(),
                 self.root,
                 self.observer,
@@ -138,7 +180,6 @@ impl Scan<'_> {
                 .and_then(|t| i64::try_from(t.as_secs()).ok());
             tx.execute_cached("INSERT INTO index_versions(id,file_id,digest,mime,note,observed,modified,extractor_revision,generated_by) VALUES(?1,?2,?3,'text/plain',?4,?5,?6,?7,?8)",
                 params![version, file_id, content_hash, note, i64::try_from(now()).expect("Unix seconds fit i64"), modified, REVISION, self.activity]).map_err(|e| db_error(&e))?;
-            file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
             let mut ordinal = 0_i64;
             let mut line = 1_u32;
             let mut carry = None;
@@ -193,7 +234,7 @@ impl Scan<'_> {
             };
             let mut again = false;
             let second = stream_with(
-                file,
+                &mut AsItWas::from_start(file, before)?,
                 before.len(),
                 self.root,
                 self.observer,
@@ -216,8 +257,13 @@ impl Scan<'_> {
                 return Err(changing());
             }
         }
+        // A log that is written all the time only grows. What was there when the reading
+        // began gave the same bytes twice, or those of a saved version, so it is whole. It
+        // is saved with the size it had then, and the next look finds the rest.
         let after = file.metadata().map_err(|e| io_error(&e))?;
-        if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        let grew = after.len() > before.len();
+        if !grew && (before.len() != after.len() || before.modified().ok() != after.modified().ok())
+        {
             return Err(changing());
         }
         if self.observer.cancelled() {

@@ -343,6 +343,20 @@ impl ScanObserver for Writing {
     fn progress(&self, _: &IndexedRoot) {}
 }
 
+/// Another program that changes the beginning of a file whenever the scan is about to
+/// read on.
+struct Rewriting(PathBuf, AtomicU64);
+impl ScanObserver for Rewriting {
+    fn cancellation(&self) -> Option<ScanCancellation> {
+        use std::io::Write as _;
+        let turn = self.1.fetch_add(1, Ordering::Relaxed);
+        let mut file = std::fs::File::options().write(true).open(&self.0).unwrap();
+        write!(file, "{turn:06}").unwrap();
+        None
+    }
+    fn progress(&self, _: &IndexedRoot) {}
+}
+
 /// Its text would leave the search, and all that was found out about it with it, only to
 /// be worked out from the beginning at the next look.
 #[test]
@@ -366,9 +380,8 @@ fn a_file_that_changes_while_it_is_read_keeps_its_last_reading() {
         assert_ne!(found, [] as [IndexPassage; 0]);
 
         fixture.write("app.log", &format!("{text}Tulip ending.\n"));
-        let busy = store
-            .scan(&root.id, &Writing(fixture.source().join("app.log")))
-            .unwrap();
+        let writer = Rewriting(fixture.source().join("app.log"), 0.into());
+        let busy = store.scan(&root.id, &writer).unwrap();
         assert_eq!((busy.progress.failed, busy.progress.reused), (0, 1));
         assert_eq!((busy.progress.handled, busy.progress.removed), (1, 0));
         assert_eq!(search(&store, "Orchid"), found);
@@ -382,6 +395,32 @@ fn a_file_that_changes_while_it_is_read_keeps_its_last_reading() {
         assert_eq!(search(&store, "Tulip").len(), 1);
         assert_eq!(report(&store, &root).total, 0);
     }
+}
+
+/// A log is written while it is read, every time. Reading it must not wait for a quiet
+/// moment that never comes: what was there at the beginning is read, the rest later.
+#[test]
+fn a_large_log_that_only_grows_is_read_up_to_where_it_was() {
+    let fixture = Fixture::new();
+    let text = "Orchid log line.\n".repeat(120_000);
+    settled(&fixture, "app.log", &text);
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let writer = Writing(fixture.source().join("app.log"));
+
+    // For the first time, and again when there is a last reading.
+    for (word, line) in [("Orchid", ""), ("Tulip", "Tulip line.\n")] {
+        fixture.write("app.log", &format!("{text}{line}"));
+        let busy = store.scan(&root.id, &writer).unwrap().progress;
+        assert_eq!((busy.indexed, busy.reused, busy.failed), (1, 0, 0));
+        assert_ne!(search(&store, word), [] as [IndexPassage; 0]);
+        assert_eq!(report(&store, &root).total, 0, "nothing is wrong with it");
+    }
+
+    // What was added meanwhile is not taken for read.
+    let quiet = store.scan(&root.id, &Observer::default()).unwrap().progress;
+    assert_eq!((quiet.indexed, quiet.reused), (1, 0));
+    assert_ne!(search(&store, "\"One more line\""), [] as [IndexPassage; 0]);
 }
 
 /// There is nothing to keep of a file that was never read.
@@ -458,8 +497,8 @@ fn a_large_file_that_keeps_changing_is_not_read_at_every_look() {
     assert_eq!(search(&store, "Daisy").len(), 1);
 }
 
-/// A log is often written to while it is read. Resting as long after that as after a
-/// reading that succeeded could keep its old text for hours.
+/// Some files are changed all over while they are read. Resting as long after that as
+/// after a reading that succeeded could keep their old text for hours.
 #[test]
 fn a_large_file_that_could_not_be_read_is_tried_again_soon() {
     const MINUTE: Duration = Duration::from_secs(60);
@@ -471,9 +510,8 @@ fn a_large_file_that_could_not_be_read_is_tried_again_soon() {
     let root = store.add_root(&fixture.source()).unwrap();
     store.scan(&root.id, &Observer::default()).unwrap();
     fixture.write("app.log", &format!("{log}Tulip line.\n"));
-    let busy = store
-        .scan(&root.id, &Writing(fixture.source().join("app.log")))
-        .unwrap();
+    let writer = Rewriting(fixture.source().join("app.log"), 0.into());
+    let busy = store.scan(&root.id, &writer).unwrap();
     assert_eq!((busy.progress.failed, busy.progress.reused), (0, 1));
 
     let look = || store.scan(&root.id, &Unattended).unwrap().progress;
