@@ -13,6 +13,38 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.80.0] — 2026-12-31
+
+- **A calmer look.** Outlines are gone: panels, cards and buttons stand out by their tone.
+  Corners are rounder, buttons are pills, and both themes have a slight violet tint. Red,
+  green and amber words are easier to read in the light theme.
+- **Glass for what floats.** The message box, menus and pop-ups have a light edge and a
+  soft shadow and let a trace of what is behind them through. A long conversation fades out
+  at its edges.
+- **Menus are easier to scan.** The AI models, the skills under `/` and the options beside
+  the message box start at the left, each name under the other. They were centred.
+- **The arrow keys work in a list that a button opened.** After **Mention a project**, chosen
+  with the keyboard, they did nothing until you typed a letter. The first press moves already.
+- **The status line names the AI again.** It showed two dots.
+- **You can see which choice is selected.** The chosen button is now clearly violet, also
+  in the light theme. When you share something with a group, a tick marks who gets it.
+- **Code shows what needs you.** The coloured edge of a session that waits for you, of an
+  interrupted one and of the terminal you are typing in was painted over. It is back.
+- **The Sovra bird has smooth edges.** It was drawn very large and shrunk in one step, which
+  left them jagged, most of all on the small one in the sidebar.
+
+- **The AI model button shows only the model's name.** It also showed the words meant for
+  screen readers, "Change the chat model". Those are still read out.
+
+- **An empty chat starts with an idea.** The Sovra bird says one thing it can do for
+  you, such as putting a few quotes side by side. **Try it** fills the message box for
+  you to finish, and **Something else** gives you another idea. Each new chat starts with
+  a different one. If a session or a workflow is waiting for your answer, the bird says
+  that first. Languages other than English and Arabic keep their greeting and starters.
+  In those two, **Understand something** is one of the ideas now, and three starters stay.
+  Without a name, Sovra says "Good afternoon" where it asked "What's on your mind, there?"
+- **Training has its own picture in the sidebar.** It shared the book with Skills.
+
 ## [0.79.0] — 2026-12-31
 
 - **Tighter private storage permissions on Unix.** Sovra now enforces owner-only `0700` permissions on the `memory/` and `groups/` directories (including JSON fallback group records) before opening local stores.
@@ -6831,7 +6863,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.79.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.80.0...HEAD
+[0.80.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.79.0...v0.80.0
 [0.79.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.2...v0.79.0
 [0.78.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.1...v0.78.2
 [0.78.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.0...v0.78.1
