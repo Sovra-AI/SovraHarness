@@ -155,6 +155,7 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
     if let Some(action) = source_action(raw) {
         return Some(action);
     }
+    let raw = super::operations::without_please(raw);
     if raw.len() > 512 || raw.contains(['\n', '\r']) {
         return None;
     }
@@ -318,6 +319,10 @@ mod tests {
                 "{typed}"
             );
         }
+        assert_eq!(
+            project_action("Open board Design please"),
+            Some(ProjectAction::OpenBoard("Design".into()))
+        );
         assert_eq!(
             project_action("edit card #12"),
             Some(ProjectAction::Card(12))

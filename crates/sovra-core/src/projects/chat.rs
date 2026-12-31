@@ -190,8 +190,15 @@ pub fn lets_change_board(prompt: &str, names: &[String]) -> bool {
                 | "tick"
         )
     });
+    // "I've hired the waiters" says that it is done.
+    let reports = matches!(
+        said.as_slice(),
+        ["i've" | "we've", ..] | ["i" | "we", "have" | "just", ..]
+    ) || ["i’ve ", "we’ve "]
+        .iter()
+        .any(|start| lower.starts_with(start));
     agrees
-        || wants
+        || (wants || reports)
             && !question
             && names.iter().any(|name| {
                 let name = name.to_lowercase();
@@ -532,6 +539,7 @@ impl Project {
         if raw.len() > 512 {
             return None;
         }
+        let raw = operations::without_please(raw);
         if let Some((prefix, title)) = raw.split_once(':')
             && matches!(
                 prefix.trim().to_ascii_lowercase().as_str(),
@@ -741,6 +749,9 @@ mod tests {
         for prompt in [
             "Remind me about booking the band on Friday at 10am.",
             "I finished the invitation",
+            "I've booked the band",
+            "We’ve printed the invitations",
+            "I just booked the band!",
             "Could you move the band to Design?",
             "Yes please",
             "ok, do it",
@@ -751,6 +762,7 @@ mod tests {
         for prompt in [
             "What does the band cost?",
             "Is the band done?",
+            "I've read the policy",
             "Remind me what the quote said",
             "Don't move the band",
             "No",

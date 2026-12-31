@@ -62,6 +62,25 @@ fn strip<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     })
 }
 
+/// A request without its "please", in front or at the end. After a colon stand the
+/// person's own words, which stay as they are.
+pub(super) fn without_please(text: &str) -> &str {
+    let text = text.trim();
+    let text = strip(text, &["please "]).unwrap_or(text);
+    if text.contains([':', '\n']) {
+        return text;
+    }
+    let end = text.trim_end_matches(['.', '!']);
+    end.len()
+        .checked_sub(" please".len())
+        .filter(|at| {
+            end.get(*at..)
+                .is_some_and(|word| word.eq_ignore_ascii_case(" please"))
+        })
+        .and_then(|at| end.get(..at))
+        .map_or(text, |rest| rest.trim_end_matches([',', ' ']))
+}
+
 fn card_number(text: &str) -> Option<(u64, &str)> {
     let number = if let Some(after) = strip(text, &["card ", "task ", "to-do ", "todo "]) {
         after.strip_prefix('#').unwrap_or(after)
@@ -278,8 +297,7 @@ pub(super) fn only_a_name(rest: &str) -> Option<&str> {
 /// Match complete instructions only. Names are display labels, never paths
 /// from the prompt, and card numbers are stable across edits and moves.
 pub fn operation_request(text: &str) -> Option<OperationRequest> {
-    let text = text.trim();
-    let text = strip(text, &["please "]).unwrap_or(text);
+    let text = without_please(text);
     let query = text.trim_end_matches(['?', '!', '.']).trim_end();
     let lower = query.to_ascii_lowercase();
     let subject = strip(&lower, &["show ", "list ", "view "]).unwrap_or(&lower);
@@ -922,6 +940,12 @@ mod tests {
             );
         }
         assert_eq!(edit("Delete board"), None);
+        assert_eq!(
+            edit("Rename the Design board to Layout, please."),
+            edit("Rename board Design to Layout")
+        );
+        assert_eq!(edit("Create board Garden please"), new("Garden"));
+        assert_eq!(edit("Create board: Garden please"), new("Garden please"));
         // The name may stand before the word.
         let delete = |board: &str, sure| {
             Some(ProjectEdit::DeleteBoard {
