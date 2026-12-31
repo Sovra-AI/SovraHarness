@@ -12,6 +12,7 @@
 //! which shared one is decided by `sovra_core::group::sharing_state`.
 
 mod bar;
+mod make;
 mod projects;
 pub(crate) mod tile;
 use std::rc::Rc;
@@ -459,6 +460,8 @@ pub(crate) struct ArtifactsView {
     /// How wide the page is, and how many tiles stand side by side in it.
     room: design::WidthClass,
     columns: usize,
+    /// How many ways to make something new stand side by side.
+    makes: usize,
     more: MoreMenu,
     bar: bar::Bar,
     _search_events: Subscription,
@@ -513,6 +516,7 @@ impl ArtifactsView {
             answer_wait_round: 0,
             room: design::WidthClass::Compact,
             columns: 2,
+            makes: 4,
             more: MoreMenu {
                 open: false,
                 at: design::Spot::default(),
@@ -1509,10 +1513,19 @@ impl ArtifactsView {
                 .child(tools);
             Self::glass_bar(tabs, tools, cx)
         });
+        // It makes room for a search and what is chosen, and in a small window the
+        // person's own things come first.
+        let makes = (!self.narrowed(cx) && page == 0).then(|| self.make_something(cx));
+        let small = self.room < design::WidthClass::Medium;
+        let (before, after) = if small || total == 0 {
+            (None, makes)
+        } else {
+            (makes, None)
+        };
         let page = v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.medium)
+            .gap(t.space.large)
             .child(
                 div().min_w_0().sovra_text(TextRole::PageTitle, cx).child(
                     design::paragraph("Artifacts")
@@ -1522,8 +1535,10 @@ impl ArtifactsView {
             )
             .children(recording_problem.map(|message| Self::recording_error(message, cx)))
             .children(group_hint)
+            .children(before)
             .child(content)
             .children((page_count > 1).then_some(paging))
+            .children(after)
             .into_any_element();
         (bar, page, panel)
     }
@@ -2648,36 +2663,38 @@ fn artifact_card(
     let unkept =
         is_screen && artifact.source.message_id == sovra_core::screens::UNKEPT_SCREEN_MESSAGE;
     let made_by = if artifact.source.author.is_empty() {
-        "You".to_owned()
+        "You"
     } else {
-        artifact.source.author.clone()
+        &artifact.source.author
     };
-    let meta = format!(
-        "{} · {made_by} · {}",
-        artifact.kind.label(),
-        format_relative_time(artifact.updated_at, now())
+    let place = projects::places(projects)
+        .or_else(|| (!artifact.collection.is_empty()).then(|| artifact.collection.clone()));
+    let edited = format!(
+        "Edited {}",
+        read_as.zone.short_ago_words(artifact.updated_at, now())
     );
-    // Only what was chosen for this piece: that it is in no folder says nothing.
-    let marks: Vec<&str> = [
-        artifact.pinned.then_some("★ Favorite"),
+    // The rest is said for who cannot see the page, and stands beside the open piece.
+    let spoken = [
+        Some(artifact.title.as_str()),
+        Some(artifact.kind.label()),
+        Some(made_by),
+        artifact.pinned.then_some("Favorite"),
         (artifact.train_ok && artifact.kind.trainable()).then_some("OK to train on"),
-        (!artifact.collection.is_empty()).then_some(artifact.collection.as_str()),
     ]
     .into_iter()
     .flatten()
-    .collect();
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let under = place.map_or_else(|| edited.clone(), |place| format!("{edited} · {place}"));
     let mut words = vec![
-        tile::name(("artifact-card-title", index), &artifact.title, cx),
-        tile::caption(("artifact-card-meta", index), meta, cx),
-    ];
-    words.extend(projects::project_caption(projects, index, cx));
-    if !marks.is_empty() {
-        words.push(tile::caption(
-            ("artifact-card-folder", index),
-            marks.join(" · "),
+        tile::name(
+            ("artifact-card-title", index),
+            &artifact.title,
+            artifact.pinned,
             cx,
-        ));
-    }
+        ),
+        tile::caption(("artifact-card-meta", index), under, cx),
+    ];
     if unkept {
         words.push(tile::caption(
             ("artifact-unkept", index),
@@ -2721,6 +2738,7 @@ fn artifact_card(
             },
             picture: tile::Picture {
                 glance: &glance_of(artifact, read_as),
+                title: &artifact.title,
                 icon: kind_icon(artifact.kind),
             },
             opens: format!("Open {}", artifact.title),
@@ -2740,6 +2758,8 @@ fn artifact_card(
         cx,
     )
     .test_support()
+    .role(gpui_kit::Role::Group)
+    .aria_label(spoken)
     .into_any_element()
 }
 

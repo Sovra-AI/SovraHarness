@@ -1,12 +1,12 @@
 //! The look of the Artifacts gallery: how large its pictures are, and the
 //! plain words that choose what is listed.
 
-use gpui_kit::component::button::ButtonVariants as _;
+use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ElementId, Hsla, IntoElement, Pixels, Rems, ScrollHandle, SharedString,
-    Styled as _, canvas, point,
+    App, Bounds, ElementId, Hsla, IntoElement, Pixels, Rems, ScrollHandle, SharedString, Styled,
+    canvas, point,
 };
 
 use super::{TextRole, button, scroll_by, styles::SovraStyled as _, tokens};
@@ -19,6 +19,17 @@ pub(crate) struct LibraryTokens {
     /// The same where tiles stand one under the other, so that the name of the
     /// piece is in sight too in a small window with large text.
     pub picture_low: Rems,
+    /// How far down its frame a page begins, and while the pointer is on it.
+    pub page_top: Rems,
+    pub page_top_lit: Rems,
+    pub frame_radius: Rems,
+    /// The frame that shows beside a page, and beside a narrow one.
+    pub page_side: Rems,
+    pub page_side_narrow: Rems,
+    /// The coloured part of what makes something new.
+    pub make: Rems,
+    /// The least one of those is wide.
+    pub make_least: Rems,
     /// The sign in a picture that has no words of its own to show.
     pub sign: Rems,
     /// The least a tile is wide.
@@ -30,8 +41,15 @@ pub(crate) struct LibraryTokens {
 }
 
 pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
-    picture: Rems(11.),
+    picture: Rems(12.5),
     picture_low: Rems(7.),
+    page_top: Rems(2.25),
+    page_top_lit: Rems(1.5),
+    frame_radius: Rems(1.),
+    page_side: Rems(1.5),
+    page_side_narrow: Rems(4.),
+    make: Rems(5.),
+    make_least: Rems(5.5),
     sign: Rems(2.),
     tile: Rems(14.),
     side: Rems(19.),
@@ -41,9 +59,47 @@ pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
 /// The most tiles side by side: more would make each too small to read.
 pub(crate) const MOST_TILES: usize = 4;
 
+/// A page as it lies in its frame: its ground and its ink. Paper is light in both
+/// themes, and a little dimmed in the dark one. What a program reads is on a dark page.
+pub(crate) fn page(for_a_program: bool, cx: &App) -> (Hsla, Hsla) {
+    use super::palette::{WHITE, colour, palette};
+    use gpui_kit::component::ThemeMode::{Dark, Light};
+    if for_a_program {
+        let p = palette(Dark);
+        return (colour(p.side), colour(p.text));
+    }
+    let paper = if cx.theme().mode.is_dark() {
+        colour(WHITE).blend(colour(palette(Dark).canvas).alpha(0.14))
+    } else {
+        colour(WHITE)
+    };
+    (paper, colour(palette(Light).text))
+}
+
+/// The ground and the sign of what makes one kind of thing. Colour is for making
+/// something: what a person made stays calm.
+pub(crate) fn make_tone(tone: super::workflow::KindTone, cx: &App) -> (Hsla, Hsla) {
+    let strong = if cx.theme().mode.is_dark() { 0.3 } else { 0.16 };
+    (tokens(cx).canvas.blend(tone.ink.alpha(strong)), tone.ink)
+}
+
 /// A picture's ground while the pointer is on its tile.
 pub(crate) fn lifted(ground: Hsla, ink: Hsla) -> Hsla {
     ground.blend(ink.opacity(0.07))
+}
+
+/// A press whose look is what it holds: it has no ground of its own.
+pub(crate) fn plain_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let none = super::unseen();
+    Styled::rounded(button(id, "", cx), LIBRARY.frame_radius)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(none)
+                .foreground(cx.theme().foreground)
+                .hover(none)
+                .active(none),
+        )
+        .bg(none)
 }
 
 /// Keeps what the keyboard comes to clear of the bar that floats over the first

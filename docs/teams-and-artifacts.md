@@ -59,11 +59,17 @@ is unsure hands the chat back. A turn stays within three rounds and eight
 replies. A helper can pass without showing protocol text. Team replies retain
 their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 
-**Artifacts** is a gallery. Each tile shows a little of what is inside: the first
-lines of a letter, the first rows of a table, what is ticked on a list, or the
-steps of a workflow. A web page, picture or diagram says that it opens in your
-browser. Every tile looks the same whatever its kind. Press a tile to open it. The
-small speech bubble beside its name is **Show in chat**.
+**Artifacts** is a gallery. Each tile is a frame with the first page of the item
+in it: the start of a letter, the first rows of a table, what is ticked on a list, or
+the steps of a workflow. A web page, picture or diagram says that it opens in your
+browser. Under it stand its name, when it was edited, and its project or folder. Press
+a tile to open it. Point at it, or reach it with the Tab key, for **Show in chat**.
+
+**Make something new** offers a document, checklist, table, web page, picture, diagram
+or program. Pressing one opens Chat with the start of a sentence for you to finish;
+nothing is sent until you send it. A message you had not sent stays, and Sovra asks. The
+row stands over your things, or under them in a small window, and gives way to a search
+or a filter.
 
 Search, the tabs and **Sort and filter** stay on one bar while the gallery scrolls
 under it. In a low window or with large text the bar scrolls away with the page.

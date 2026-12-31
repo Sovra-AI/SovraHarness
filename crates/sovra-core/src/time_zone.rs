@@ -185,6 +185,23 @@ impl LocalZone {
         }
     }
 
+    /// When something in a list happened, in a word or two, to go on from "Edited":
+    /// "just now", "5 min ago", "2 hours ago", "yesterday", "Monday", else "18 July".
+    pub fn short_ago_words(&self, at: Timestamp, now: Timestamp) -> String {
+        let minutes = now.0.saturating_sub(at.0) / 60_000;
+        let days = self.local(now).days - self.local(at).days;
+        match (days, minutes) {
+            (..=0, ..1) => "just now".to_owned(),
+            (..=0, 1..60) => format!("{minutes} min ago"),
+            (..=0, 60..120) => "1 hour ago".to_owned(),
+            (..=0, _) => format!("{} hours ago", minutes / 60),
+            (2..=6, _) => crate::civil_date_from_unix_days(self.local(at).days)
+                .3
+                .to_owned(),
+            _ => self.near_day_words(at, now),
+        }
+    }
+
     /// `7 December 2026`: the day `at` falls on by this zone's clock, for
     /// pages that show when something happened to the day.
     pub fn day_words(&self, at: Timestamp) -> String {
@@ -542,5 +559,28 @@ mod tests {
                 .label(Timestamp(0))
                 .contains("could not find")
         );
+    }
+
+    #[test]
+    fn a_list_says_when_in_a_word_or_two() {
+        const HOUR: i64 = 3_600_000;
+        // Monday 20 July 1970, 10:00.
+        let now = Timestamp(200 * DAY_MS + 10 * HOUR);
+        for (ms, when) in [
+            // A clock that was set back.
+            (-HOUR, "just now"),
+            (5 * 60_000, "5 min ago"),
+            (HOUR, "1 hour ago"),
+            (9 * HOUR, "9 hours ago"),
+            // Only eleven hours, but on the day before.
+            (11 * HOUR, "yesterday"),
+            (2 * DAY_MS, "Saturday"),
+            (6 * DAY_MS, "Tuesday"),
+            (7 * DAY_MS, "13 July"),
+            (250 * DAY_MS, "12 November 1969"),
+        ] {
+            let said = LocalZone::utc().short_ago_words(Timestamp(now.0 - ms), now);
+            assert_eq!(said, when, "{ms}");
+        }
     }
 }

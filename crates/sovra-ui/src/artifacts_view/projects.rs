@@ -344,6 +344,14 @@ impl ArtifactsView {
             .into_any_element()
     }
 
+    /// Whether only some of the library is listed.
+    pub(super) fn narrowed(&self, cx: &Context<Self>) -> bool {
+        self.projects.scope.is_some()
+            || self.projects.section.is_some()
+            || self.has_file_filters()
+            || !self.search.read(cx).value().trim().is_empty()
+    }
+
     pub(super) fn has_file_filters(&self) -> bool {
         self.filter.kind.is_some() || self.filter.collection.is_some() || self.filter.favorites_only
     }
@@ -703,31 +711,14 @@ fn short(name: &str) -> String {
     }
 }
 
-pub(super) fn project_caption(
-    projects: &[&Project],
-    index: usize,
-    cx: &Context<ArtifactsView>,
-) -> Option<AnyElement> {
+/// The project a piece belongs to, and how many more.
+pub(super) fn places(projects: &[&Project]) -> Option<String> {
     let first = projects.first()?;
-    let label = if projects.len() == 1 {
+    Some(if projects.len() == 1 {
         first.name.clone()
     } else {
         format!("{} +{}", first.name, projects.len() - 1)
-    };
-    Some(
-        div()
-            .id(("library-project", index))
-            .test_support()
-            .role(Role::Label)
-            .aria_label(label.clone())
-            .w_full()
-            .min_w_0()
-            .truncate()
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(cx.theme().link)
-            .child(label)
-            .into_any_element(),
-    )
+    })
 }
 
 pub(super) fn card(
@@ -855,11 +846,17 @@ pub(super) fn card(
         .accessibility_label(format!("View project {}", project.name))
         .on_click(cx.listener(move |view, _, _, cx| view.go_to_project(&project_id, cx))),
     );
-    let mut words = vec![
-        tile::name(("library-item-title", index), &title, cx),
-        tile::caption(("library-item-meta", index), look.says, cx),
+    let words = vec![
+        tile::name(("library-item-title", index), &title, false, cx),
+        tile::caption(
+            ("library-item-meta", index),
+            places(&entry.projects).map_or_else(
+                || look.says.clone(),
+                |place| format!("{} · {place}", look.says),
+            ),
+            cx,
+        ),
     ];
-    words.extend(project_caption(&entry.projects, index, cx));
     tile::tile(
         tile::Tile {
             ids: tile::TileIds {
@@ -870,6 +867,7 @@ pub(super) fn card(
             },
             picture: tile::Picture {
                 glance: &Glance::Sign(look.sign),
+                title: &title,
                 icon: look.icon,
             },
             opens: look.opens,
