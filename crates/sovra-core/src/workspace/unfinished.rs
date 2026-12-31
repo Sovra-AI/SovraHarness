@@ -658,12 +658,14 @@ mod tests {
         };
         assert_eq!(saved(&second).last().unwrap().text, "Dear Ada");
         assert_eq!(saved(&first)[0].text, "Count my invoices");
+        let stopped = |widget: &AgUiWidget| match widget {
+            AgUiWidget::WorkLog(work) => work.finished && work.stopped,
+            _ => false,
+        };
         assert!(
-            saved(&first).iter().any(|message| {
-                message.widgets.iter().any(
-            |widget| matches!(widget, AgUiWidget::WorkLog(work) if work.finished && work.stopped)
-        )
-            })
+            saved(&first)
+                .iter()
+                .any(|message| message.widgets.iter().any(stopped))
         );
         assert!(!state.is_generating);
         assert_eq!(state.session_id, second, "the open chat stays open");
