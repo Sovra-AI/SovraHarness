@@ -13,6 +13,41 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.81.1] — 2026-12-31
+
+- **Saving stays fast with local encryption on, however much Sovra remembers.** Every save, and
+  every step of a workflow, wrote the whole encrypted memory file again. Now only what changed is
+  added, still encrypted, to a second file beside it. With 2,000 remembered details a save took half
+  a second and with 10,000 nearly three seconds. Now it takes a few thousandths of a second with any
+  number. The whole file is written again only now and then, and when Sovra locks or closes.
+- **Unlocking an encrypted Sovra takes about two thirds of the time**, and with much saved it needs
+  far less memory: with 10,000 remembered details 6 seconds and not 10.
+- **Back up the whole `memory/` folder when local encryption is on.** `memory.sve1` and the
+  `memory.changes-….sve1` beside it belong together. A Sovra from before this version cannot open
+  them. This version opens the file you have and needs nothing from you.
+
+- **Shared group notes take less memory.** Sovra kept a second copy of your group and
+  its shared notes that nothing used. It is gone.
+- **The Laya sorter gives its memory back.** Laya takes about 1.3 GB. Sovra now loads it
+  only while Laya sorts your messages, and lets it go when you switch sorting off or
+  choose the quick rules.
+- **Long chats are saved with less work.** While a reply goes through many steps, Sovra
+  saves the chat at most every 5 seconds instead of at every step. Your message, the end
+  of a reply and **Stop** are still saved at once, and nothing that waits is lost when you
+  close or lock Sovra.
+- **A busy terminal or coding agent no longer slows the rest of Sovra.** What it writes
+  while you are looking at something else redraws nothing, and a phone or testing tool that asks about the window
+  no longer makes Sovra draw it once more than the answer needs.
+- **A phone never sees a private view that has just opened.** Your own terminal, a private
+  session or an approval in Code is now kept from a paired phone from the moment it opens
+  on the computer. Before, one answer could still show it.
+
+- **Locking or signing out during a reply no longer loses your message.** The reply went on with
+  no chat to go on in, and what came after was saved over the chat, without your question. Now the
+  reply ends as with **Stop**, and your message and what was written so far are saved first.
+- **Your chats are there after you sign out and in again.** The list stayed empty until Sovra was
+  started again. Nothing was lost.
+
 ## [0.81.0] — 2026-12-31
 
 - **Find a setting by name.** Type “phone”, “password” or a language name in
@@ -6869,7 +6904,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.1...HEAD
+[0.81.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.0...v0.81.1
 [0.81.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.80.0...v0.81.0
 [0.80.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.79.0...v0.80.0
 [0.79.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.2...v0.79.0
