@@ -669,7 +669,7 @@ mod tests {
         );
         assert!(!state.is_generating);
         assert_eq!(state.session_id, second, "the open chat stays open");
-        assert_eq!(state.interrupt_every_reply(), [String::new(); 0]);
+        assert_eq!(state.interrupt_every_reply(), Vec::<String>::new());
     }
 
     #[test]

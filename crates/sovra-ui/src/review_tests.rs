@@ -142,7 +142,7 @@ mod tests {
                 .count()
         };
         assert_eq!(sign_in(cx), 0, "they come by themselves when Sovra starts");
-        shell.update(cx, |shell, cx| shell.logout(cx));
+        shell.update(cx, Shell::logout);
         assert_eq!(sign_in(cx), 1);
     }
 
