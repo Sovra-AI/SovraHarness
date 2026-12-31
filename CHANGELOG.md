@@ -13,6 +13,17 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.78.0] — 2026-12-31
+
+- **Follow deep research and open the sources.** Expand a step in chat on your
+  computer or paired phone to see what it found and which pages it read.
+  Slow reports can run for hours. If one step stalls, the report keeps the
+  completed findings and shows what could not be finished.
+- **Get a longer report with citations.** Very detailed research asks for
+  full chapters and a comparison. Sovra checks links against the web results,
+  asks for more detail when needed and marks partial reports clearly.
+  Models that cannot call web tools directly can still request a search.
+
 ## [0.77.0] — 2026-12-30
 
 - **Create multiple kanban boards inside a project.** Organize work into separate named, colour-coded boards (up to 20 per project) with completion progress bars, quick-add `+` buttons on each column, card movement across boards, target-board selection in **Meetings**, and chat commands like `Create board: Design`, `Show boards`, `Add todo to Design: Review layout`, and `Move card #1 to board Design`. Paired phones can also read and manage boards via the `project_boards` and `project_board_mutate` remote-control queries, and choose a target board in `save_meeting`.
@@ -6744,7 +6755,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.77.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.0...HEAD
+[0.78.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.77.0...v0.78.0
 [0.77.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.2...v0.77.0
 [0.76.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.1...v0.76.2
 [0.76.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.0...v0.76.1
