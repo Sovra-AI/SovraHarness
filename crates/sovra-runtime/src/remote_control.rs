@@ -1928,13 +1928,18 @@ impl Actor {
         };
         let events = self.events.clone();
         let hand_over = move || {
-            // Looking at a session is not work. The window hears of the rest first.
-            if !matches!(
-                command,
-                sovra_core::code::CodeCommand::Seen { .. }
-                    | sovra_core::code::CodeCommand::Resume { .. }
-            ) {
-                let _ = events.try_send(Event::Code(sovra_core::code::CodeEvent::AskedByPhone));
+            use sovra_core::code::{CodeCommand, CodeEvent};
+            // The window hears first that a phone asked: a session opened there comes
+            // in front, and work asked for there brings up no page by itself.
+            let told = match &command {
+                CodeCommand::Seen { .. } => None,
+                CodeCommand::Resume { session_id } => Some(CodeEvent::OpenedByPhone {
+                    session_id: session_id.clone(),
+                }),
+                _ => Some(CodeEvent::AskedByPhone),
+            };
+            if let Some(event) = told {
+                let _ = events.try_send(Event::Code(event));
             }
             if commands.try_send(command).is_err() {
                 return failure(ErrorCode::StorageUnavailable, "Sovra is closing.");

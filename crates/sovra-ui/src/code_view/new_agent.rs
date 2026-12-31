@@ -408,6 +408,11 @@ impl CodeView {
         self.ask(asked, cx);
     }
 
+    /// Whether New agent waits for the person's answer about an agent that has not started.
+    pub(super) fn asking_about_start(&self) -> bool {
+        self.new_agent.question.is_some()
+    }
+
     /// The next question that was waiting, if any, now that one is settled.
     fn next_question(&mut self) {
         self.new_agent.question = self.new_agent.waiting.pop_front().map(|mut asked| {
