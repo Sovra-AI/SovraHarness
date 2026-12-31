@@ -7,8 +7,8 @@
   saves the chat at most every 5 seconds instead of at every step. Your message, the end
   of a reply and **Stop** are still saved at once, and nothing that waits is lost when you
   close or lock Sovra.
-- **A busy terminal no longer slows the rest of Sovra.** Output in a terminal you are
-  not looking at redraws nothing, and a phone or testing tool that asks about the window
+- **A busy terminal or coding agent no longer slows the rest of Sovra.** What it writes
+  while you are looking at something else redraws nothing, and a phone or testing tool that asks about the window
   no longer makes Sovra draw it once more than the answer needs.
 - **A phone never sees a private view that has just opened.** Your own terminal, a private
   session or an approval in Code is now kept from a paired phone from the moment it opens

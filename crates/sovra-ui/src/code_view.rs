@@ -1735,7 +1735,11 @@ impl CodeView {
             }
         }
         match event {
-            CodeEvent::Delta { .. } | CodeEvent::Preparing { .. } => Self::redraw_words(state, cx),
+            CodeEvent::Delta { .. } | CodeEvent::Preparing { .. } => {
+                if in_front {
+                    Self::redraw_words(state, cx);
+                }
+            }
             // One that opens or closes changes the page round it, which the shell
             // draws again.
             CodeEvent::Console {

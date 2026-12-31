@@ -789,6 +789,26 @@ mod tests {
         assert_eq!(kept, ["line 24"]);
     }
 
+    #[gpui_kit::test]
+    fn the_words_of_a_coding_agent_behind_the_chat_build_nothing(cx: &mut TestAppContext) {
+        let stage = terminal_on_show(cx);
+        stage.with(cx, |shell, _, cx| shell.select_tab(NavTab::Chat, cx));
+        settle(cx);
+        let says = |text: String| {
+            Event::Code(CodeEvent::Delta {
+                session_id: "s1".into(),
+                thinking: false,
+                text,
+            })
+        };
+        let built = built_while(cx, |cx| {
+            for word in 0..25 {
+                stage.tell(cx, says(format!("word {word} ")));
+            }
+        });
+        assert_eq!(built, BTreeMap::new());
+    }
+
     /// The Code page with one session in front, and its terminal under it.
     fn terminal_on_show(cx: &mut TestAppContext) -> Stage {
         let stage = Stage::open(cx);

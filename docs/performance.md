@@ -292,7 +292,7 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
 - **Say what an event changes.** `redraw` in `shell.rs` lists the events that arrive
   many times a second and what they change. A new event of that kind belongs there. A
   terminal's output is drawn only where that terminal is on show
-  (`CodeView::terminals_drawn`), and a screen that looks the same is not sent again. A
+  (`CodeView::terminals_drawn`), a coding agent's words only while Code is in front, and a screen that looks the same is not sent again. A
   request of a phone or a testing tool draws nothing by itself: its answer draws the
   window, and so shows it as it is then. The tests are in `workflow_panel/redraws.rs`.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
