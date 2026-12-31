@@ -676,3 +676,129 @@ fn meaning_search_returns_one_best_passage_per_document() {
         std::collections::BTreeSet::from(["audit.txt", "Resume.txt"])
     );
 }
+
+/// Only the best passages are looked up, so this compares the result with one worked out
+/// from every passage: many equal scores, files with the same contents, passages that
+/// left the folder and are not cleaned up yet, a part of the folder, and both policies.
+#[test]
+fn the_nearest_passages_are_those_a_look_at_every_passage_finds() {
+    let built_in = || FolderSearchHelper::BuiltIn {
+        model: "built-in".into(),
+    };
+    // With two kinds of vectors nearly all scores are equal, with nine most differ.
+    for (target, kinds) in [
+        (target(), 2),
+        (target(), 9),
+        (built_in(), 2),
+        (built_in(), 9),
+    ] {
+        let fixture = Fixture::new();
+        let body = |n: usize| {
+            let lines = (0..n * 12).map(|line| format!("Row {line} of bed {n}: water it early.\n"));
+            format!("Orchid bed {n}.\n{}", lines.collect::<String>())
+        };
+        for n in 0..24 {
+            fixture.write(
+                &format!("{}/{n:02}.txt", ["beds", "paths"][n % 2]),
+                &body(n),
+            );
+            // The same contents once more, elsewhere.
+            if n % 5 == 0 {
+                fixture.write(&format!("copies/{n:02}.txt"), &body(n));
+            }
+        }
+        let store = fixture.store();
+        let root = store.add_root(&fixture.source()).unwrap();
+        store.scan(&root.id, &Observer::default()).unwrap();
+        store.configure(&root.id, Some(&target)).unwrap();
+        let setting = store.settings().unwrap().remove(0);
+        let mut given = 0_u8;
+        loop {
+            let inputs = store.pending(&setting).unwrap();
+            if inputs.is_empty() {
+                break;
+            }
+            let vectors: Vec<_> = inputs
+                .iter()
+                .map(|_| {
+                    given = given.wrapping_add(7);
+                    EmbeddingVector::new(vec![
+                        f32::from(given % kinds),
+                        4.,
+                        f32::from(given % 5 % kinds),
+                    ])
+                    .unwrap()
+                })
+                .collect();
+            store.commit(&setting, &inputs, &vectors).unwrap();
+        }
+        // Their old vectors are still there.
+        for n in [3, 4, 15] {
+            fixture.write(
+                &format!("{}/{n:02}.txt", ["beds", "paths"][n % 2]),
+                "Something else.",
+            );
+        }
+        store.scan(&root.id, &Observer::default()).unwrap();
+
+        let db = store.connect().unwrap();
+        let question = EmbeddingVector::new(vec![3., 1., 2.]).unwrap();
+        let every: Vec<(f64, String, u32, String, String)> = db
+            .prepare(
+                "SELECT e.vector,f.id,vc.ordinal,f.path,v.digest FROM index_embeddings e
+                 JOIN index_version_chunks vc ON vc.chunk_id=e.chunk_id
+                 JOIN index_versions v ON v.id=vc.version_id
+                 JOIN index_files f ON f.current_version=v.id WHERE f.available=1",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                let vector: Vec<u8> = row.get(0)?;
+                let alike = sovra_core::file_index::semantic::dot_le_blob_normalized(
+                    question.values(),
+                    &vector,
+                );
+                Ok((
+                    f64::from(alike.unwrap()),
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(every.len() > 60, "{} passages", every.len());
+        assert!(count(&db, "SELECT count(*) FROM index_embeddings") > 60);
+        for prefix in ["", "beds/", "copies/", "nowhere/"] {
+            let mut all: Vec<_> = every.iter().filter(|p| p.3.starts_with(prefix)).collect();
+            all.sort_by(|a, b| {
+                b.0.total_cmp(&a.0)
+                    .then_with(|| (&a.1, a.2).cmp(&(&b.1, b.2)))
+            });
+            let mut contents = std::collections::BTreeSet::new();
+            all.retain(|passage| contents.insert(&passage.4));
+            for limit in [1, 2, 7, 13, 40] {
+                let expected: Vec<_> = all
+                    .iter()
+                    .take(limit)
+                    .filter(|passage| target.admits(passage.0, all[0].0))
+                    .map(|passage| (passage.3.clone(), passage.2))
+                    .collect();
+                let query = IndexQuery {
+                    text: "orchid".into(),
+                    roots: vec![],
+                    path_prefix: (!prefix.is_empty()).then(|| prefix.into()),
+                    limit,
+                };
+                let found: Vec<_> = store
+                    .nearest(&setting, &query, &question)
+                    .unwrap()
+                    .into_iter()
+                    .map(|passage| (passage.path, passage.reference.ordinal))
+                    .collect();
+                assert_eq!(found, expected, "{prefix:?}, {limit}, {target:?}");
+            }
+        }
+    }
+}

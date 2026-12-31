@@ -235,6 +235,13 @@ The built-in search helper is compiled with all optimisations in a development b
 arithmetic over every passage. Reading that repository for the first time took 159 s of
 processor time without it and 69 s with it, both measured side by side.
 
+A search by meaning compares the question with every vector of a folder. It then looks up
+file and version from the best passage down, until no other can get into the result
+(`nearest` in `crates/sovra-files/src/index/semantic.rs`). They were looked up for every
+passage before, which took most of the time. Median of 24 searches in a folder with 36,015
+passages, with the same results: 239 ms before and 62 ms now in an optimised build, 517 and
+295 ms in a development build.
+
 `meaning_measurements` times one round of the worker that prepares meaning search,
 in a folder where every passage already has its vector. With 240,001 passages
 (`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
@@ -585,11 +592,11 @@ cargo test -p sovra-runtime --lib tick_tests::what_a_look_costs -- --ignored --n
 
 ## Memory on Linux
 
-Sovra asks for its own memory through [jemalloc](https://github.com/tikv/jemallocator)
-on Linux (`crates/sovra-app/src/allocator.rs`). The system's allocator keeps a pool for
-almost every thread and hands little of it back. A Sovra that had been open for four hours
-with 134 threads held 2.2 GB in 126 such pools. Now all threads share four pools, and
-freed memory goes back to the computer after a second. The settings are in
+Sovra uses [jemalloc](https://github.com/tikv/jemallocator) on Linux
+(`crates/sovra-app/src/allocator.rs`). The system's allocator keeps a pool for almost every
+thread and hands little of it back. A Sovra that had been open for four hours with 134
+threads held 2.2 GB in 126 such pools. Now all threads share four pools, and freed memory
+goes back to the computer after a second. The settings are in
 [.cargo/config.toml](../.cargo/config.toml). macOS and Windows keep the system's allocator;
 they were not measured.
 
@@ -599,18 +606,21 @@ times, change a third of the files and read those again.
 
 | | System's allocator | Now |
 | --- | --- | --- |
-| Memory held afterwards | 420 MB | 275 MB |
-| Highest moment | 543 MB | 398 MB |
-| Processor time | 130 s | 134 s |
-| One search, on average | 87 ms | 90 ms |
+| Memory held afterwards | 431 MB | 194 MB |
+| Highest moment | 735 MB | 587 MB |
+| Processor time | 176 s | 186 s |
+| One search, on average | 75 ms | 81 ms |
 
-The whole app at rest with an empty data folder: 183 instead of 202 MB of its own memory,
-and its window opens as fast (0.8 s). The program grows by half a megabyte.
+The whole app shortly after it opened, in a development build: about 151 instead of 205 MB
+of its own memory. The program grows by half a megabyte.
 
-Only memory asked for by Rust code goes through it. SQLite, the system libraries and the
-graphics driver keep the system's. Putting them on it too held less still (116 instead of
-183 MB after six rounds), but then a library that brings its own allocator can free memory
-with the wrong one, and that depends on the driver of a computer we cannot test.
+It answers `malloc` and `free` for the whole program: Sovra's Rust code, SQLite and every
+library the program loads. With only Rust's memory on it, a window with one connected folder
+and a growing 8 MB log went from 183 to 494 MB in nine minutes, because each of the engine's
+threads that saves a file fills a pool of its own with SQLite's memory. With all of it, the
+window held 158 MB after reading that log five times. Chrome
+([its allocator](https://chromium.googlesource.com/chromium/src/base/+/refs/heads/main/allocator/README.md)),
+Opera and Firefox do the same on Linux, in the same process as the graphics driver.
 
 What still grows is the database's own write buffer, by as much as is saved, until Sovra is
 closed. **Do not make it smaller** through `surrealkv_max_memtable_size` with SurrealDB 3:
@@ -618,8 +628,6 @@ each time the buffer is full, the save that filled it is lost if Sovra is killed
 next one is written ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)),
 and a smaller size on an existing folder lost 268 of 300 chats' newest version in a test.
 [The database](roadmap.md#the-database) on the roadmap says what a newer engine changes.
-
-||||||| parent of 349b7d44 (⚡ perf(code): a look for other coding agents that finds nothing new costs little)
 
 ## Workflow screens
 
