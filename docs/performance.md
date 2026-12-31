@@ -214,6 +214,22 @@ run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with
 20,000 files.
 
+Reading a changed file costs the whole file, however little of it changed. So a large one
+that nobody asked for rests after a reading (`reading_rest_ms` in `file_index/refresh.rs`,
+[what a person sees of it](files.md#folder-indexing-versus-attachments)). Processor time of
+the runtime with a copy of this repository as its only folder (2,082 files read) and in it a
+log of 8.2 MB that gained a line every 3 seconds, in a development build on one busy Linux
+machine, one run each:
+
+| | Length of the run | Looks at the folder | Log read | Processor time | Of one core |
+| --- | --- | --- | --- | --- | --- |
+| Read at every look | 300 s | 9 | 3 times | 122.7 s | 40.9% |
+| With rests | 1,000 s | 33 | 2 times | 43.7 s | 4.4% |
+
+Without the log, and with a build at work in `target`, `.git` and `node_modules`, two
+minutes took 0.06 s and there was no look at all: changes in folders that are left out do
+not count.
+
 `meaning_measurements` times one round of the worker that prepares meaning search,
 in a folder where every passage already has its vector. With 240,001 passages
 (`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
