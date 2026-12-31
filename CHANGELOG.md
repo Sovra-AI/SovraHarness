@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.81.0] — 2026-12-31
+
+- **Find a setting by name.** Type “phone”, “password” or a language name in
+  Settings to see matching controls. Clear the search to browse the whole page
+  again without losing your draft instructions.
+
 ## [0.80.0] — 2026-12-31
 
 - **A calmer look.** Outlines are gone: panels, cards and buttons stand out by their tone.
@@ -6863,7 +6869,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.80.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.0...HEAD
+[0.81.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.80.0...v0.81.0
 [0.80.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.79.0...v0.80.0
 [0.79.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.2...v0.79.0
 [0.78.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.1...v0.78.2
