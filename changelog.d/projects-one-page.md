@@ -26,6 +26,9 @@
 - **See all** under Artifacts shows all of them again after `Show recordings`, and going
   back from **Share** leads to the board you shared from. The AI is told what is left and
   what is done, so it no longer counts finished tasks as open.
+- **Tasks from what stands in a file.** "Add a task to order the tea before the date in the
+  file" gives the AI the file and the board. It only got the file, and said that it could
+  not add tasks.
 - **The AI no longer says it changed a board when it did not.** "Remind me about the band"
   gave it no way to set the reminder, and it could answer that it had. Naming a task, or
   saying yes to what it offered, is now enough, and it is told when it can't change

@@ -315,6 +315,26 @@ pub(crate) fn asks_for_a_routine(prompt: &str, words: &[&str]) -> bool {
     begins || ends || makes
 }
 
+/// "Add a task to order the tea before the date in the file" is no question about the
+/// file. Only what the message begins with counts, and it has to name a task or board
+/// soon: "make a summary from the file for the board meeting" stays with the documents.
+fn begins_with_a_change(lower: &str) -> bool {
+    let mut said = words(lower)
+        .skip_while(|w| matches!(*w, "please" | "can" | "could" | "would" | "you" | "now"));
+    let near = match said.next() {
+        Some("add" | "create" | "make" | "set") => 5,
+        Some("put" | "move" | "mark" | "turn" | "remind") => usize::MAX,
+        _ => return false,
+    };
+    asks_to_change_board(lower)
+        && said.take(near).any(|w| {
+            matches!(
+                w,
+                "board" | "boards" | "task" | "tasks" | "card" | "cards" | "todo" | "todos"
+            )
+        })
+}
+
 /// When the person asks for an answer from their documents, use a fresh
 /// reader without unrelated chat context or other connected services.
 pub fn documents_only(prompt: &str) -> bool {
@@ -326,7 +346,7 @@ pub fn documents_only(prompt: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
-    if asks_for_a_routine(&prompt, &line) {
+    if asks_for_a_routine(&prompt, &line) || begins_with_a_change(&prompt) {
         return false;
     }
     let mut source = false;
@@ -811,6 +831,20 @@ mod tests {
             "Ask files: total for 2026?",
         ] {
             assert!(documents_only(q), "{q}");
+        }
+        for q in [
+            "What do the files say about the tasks we started?",
+            "Make a summary from the file for the board meeting",
+            "Which task in the file should I add first?",
+        ] {
+            assert!(documents_only(q), "{q}");
+        }
+        for q in [
+            "Add a task to order the tea before the date in the file",
+            "Please make three tasks from the plan in the file",
+            "Can you put what the file says we need on the party board?",
+        ] {
+            assert!(!documents_only(q) && asks_to_change_board(q), "{q}");
         }
         for q in [
             "Show the board",

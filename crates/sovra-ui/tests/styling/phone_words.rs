@@ -278,7 +278,7 @@ fn a_message_that_was_not_carried_out_gives_way_too(cx: &mut TestAppContext) {
         ),
         (
             "/project-task buy milk",
-            "@ Add todo to buy milk",
+            "@ Add a task to buy milk",
             "Choose a project",
         ),
     ];
