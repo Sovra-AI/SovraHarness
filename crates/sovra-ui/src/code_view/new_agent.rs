@@ -1256,7 +1256,9 @@ impl CodeView {
                         ),
                 )
                 .children((own_screen && takes_model).then(|| {
-                    labelled(
+                    // `labelled` grows along its row: a row of its own keeps that
+                    // growth sideways.
+                    h_flex().w_full().min_w_0().child(labelled(
                         "code-new-agent-engine-model-field",
                         "Its model (optional)",
                         Input::new(&self.new_agent.engine_model)
@@ -1266,7 +1268,7 @@ impl CodeView {
                             ))
                             .size_full(),
                         cx,
-                    )
+                    ))
                 }))
                 .into_any_element(),
         )

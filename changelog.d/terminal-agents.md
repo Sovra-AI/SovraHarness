@@ -4,4 +4,5 @@
   whether each one is working, waiting for you or finished, and what it is
   working on. A message sent to such a session is typed into the program, Stop
   sends it Esc, and a program that has ended is carried on from where it left
-  off.
+  off. **New session** offers **Use its own screen** and the program's model;
+  see [Use its own screen](docs/code-tab.md#use-its-own-screen).

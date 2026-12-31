@@ -117,7 +117,8 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .flex_shrink_0()
-            .flex_wrap()
+            // One line at every size: what it is working on gives way, so the
+            // program's screen keeps the room.
             .items_center()
             .gap(t.space.small)
             .child(
@@ -169,16 +170,14 @@ impl CodeView {
             v_flex()
                 .id("code-program-idle")
                 .test_support()
-                .size_full()
+                .w_full()
+                .flex_grow(1.)
                 .min_w_0()
                 .items_center()
                 .justify_center()
-                .p(t.space.large)
+                .p(t.space.small)
                 .child(agents::caption(
-                    format!(
-                        "{program} is not running. Resume carries on where it left off, \
-                         in this session's folder."
-                    ),
+                    format!("{program} is not running. Resume carries on where it left off."),
                     cx,
                 ))
                 .into_any_element()
@@ -192,7 +191,7 @@ impl CodeView {
             .min_w_0()
             .min_h_0()
             .gap(t.space.small)
-            .p(t.space.large)
+            .p(t.space.small)
             .child(status)
             .child(
                 v_flex()
@@ -202,6 +201,9 @@ impl CodeView {
                     .min_w_0()
                     .min_h_0()
                     .flex_grow(1.)
+                    // Until the program has drawn at the size this box has, its
+                    // rows may be more than fit.
+                    .overflow_hidden()
                     .bg(t.code_background)
                     .rounded(t.radius.small)
                     .border_1()

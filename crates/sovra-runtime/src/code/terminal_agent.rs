@@ -20,8 +20,8 @@ const LOOK: Duration = Duration::from_millis(500);
 const NOTHING_TO_CARRY_ON_MS: u64 = 8_000;
 /// How long after a message its Enter is typed.
 const ENTER_AFTER: Duration = Duration::from_millis(150);
-/// A program draws its screen again when its terminal changes size. For this long
-/// after that, a changed screen is the new size and not work.
+/// A program draws its screen again when its terminal changes size, and shows what
+/// the person types. For this long after either, a changed screen is not work.
 const REDRAWN_MS: u64 = 1_500;
 /// The size a program starts with before the page has said how much room it has.
 pub(super) const START_SIZE: (u16, u16) = (120, 36);
@@ -37,7 +37,8 @@ pub(super) struct TerminalRun {
     /// them does, every few seconds): only a screen that changed is work.
     shows: Option<u64>,
     changed_ms: Option<u64>,
-    /// When its terminal last changed size.
+    /// When its terminal last changed size or the person last typed into it:
+    /// the screen changes then without the program doing any work.
     resized_ms: Option<u64>,
     /// How many bells had rung when the person last typed into it.
     bells_answered: u32,
@@ -269,6 +270,8 @@ impl Actor {
             && let Some(open) = self.consoles.get(&(session_id.to_owned(), AGENT))
         {
             run.bells_answered = open.heard().bells;
+            // What the person types shows on the screen: that is not work.
+            run.resized_ms = Some(console::now_ms());
         }
     }
 

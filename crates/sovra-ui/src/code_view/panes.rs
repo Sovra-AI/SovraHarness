@@ -1286,7 +1286,7 @@ impl CodeView {
             .children(
                 actions.map(|actions| div().w_full().min_w_0().flex_shrink_0().child(actions)),
             )
-            .child(self.pane_foot(row, cx));
+            .child(self.pane_foot(row, own_screen, cx));
         let mut pane = div()
             .id(SharedString::from(format!("code-agent-card-{}", row.id)))
             .test_support()
@@ -1831,7 +1831,7 @@ impl CodeView {
     }
 
     /// The facts in a line, and what can be done with the agent besides opening it.
-    fn pane_foot(&self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
+    fn pane_foot(&self, row: &SessionRow, own_screen: bool, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let mut facts = Vec::new();
         if let Some((done, total)) = row.plan {
@@ -1844,7 +1844,11 @@ impl CodeView {
         }
         // How much it asks, the same words as under its message box and in More.
         // Asking first is how every agent starts, so only another mode is said.
-        if let Some(mode) = row.mode.filter(|mode| *mode != PermissionMode::Manual) {
+        // A program in its own screen asks in its own way: Sovra's mode is not its.
+        if let Some(mode) = row
+            .mode
+            .filter(|mode| !own_screen && *mode != PermissionMode::Manual)
+        {
             facts.push(mode.label().to_owned());
         }
         facts.extend(

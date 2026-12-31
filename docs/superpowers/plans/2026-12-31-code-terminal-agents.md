@@ -1,6 +1,6 @@
 # Code terminal agents (Phase 0 and Phase 1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** A coding program's own terminal interface (Claude Code, Codex, Grok, OpenCode, Antigravity) runs inside Sovra as a numbered, tracked session that gets every key and shows whether it is working or waiting for the person.
 
@@ -88,27 +88,27 @@ Not yet confirmed, so not relied on in Phase 1: a per-process hook or notify opt
 
 **Files:** `crates/sovra-runtime/src/code/console.rs`, `crates/sovra-runtime/src/code.rs`, tests in `crates/sovra-runtime/src/code/tests.rs`.
 
-- [ ] `ScreenInfo` counts bells (`vt100::Callbacks::audible_bell`) and records the time of the last output. Test with a parser fed `\x07`.
-- [ ] `StartAgent` with `Surface::Terminal`: create the session and worktree as today, then open console `AGENT` with `Console::run`. The program is started through the person's login shell (`$SHELL -l -i -c 'exec …'`) so it has the same `PATH` as their own terminal; every argument is shell-quoted by one tested function.
-- [ ] A watcher per terminal session folds signals every 500 ms and sends `CodeEvent::TerminalAgent` only when the state or the line changes.
-- [ ] `Send` to a terminal session types the text followed by Enter into console `AGENT`; `Stop` sends Esc; archive ends the program.
-- [ ] After the program ends, or after Sovra restarts, the session shows Ended with **Resume**, which runs the resume command in the same folder.
-- [ ] Discovery: a program started this way is not listed again as an outside session. Test in `live_agents_tests.rs`.
-- [ ] Commit `✨ feat(code): run a coding program's own terminal as a session`.
+- [x] `ScreenInfo` counts bells (`vt100::Callbacks::audible_bell`) and records the time of the last output. Test with a parser fed `\x07`.
+- [x] `StartAgent` with `Surface::Terminal`: create the session and worktree as today, then open console `AGENT` with `Console::run`. The program is started through the person's login shell (`$SHELL -l -i -c 'exec …'`) so it has the same `PATH` as their own terminal; every argument is shell-quoted by one tested function.
+- [x] A watcher per terminal session folds signals every 500 ms and sends `CodeEvent::TerminalAgent` only when the state or the line changes.
+- [x] `Send` to a terminal session types the text followed by Enter into console `AGENT`; `Stop` sends Esc; archive ends the program.
+- [x] After the program ends, or after Sovra restarts, the session shows Ended with **Resume**, which runs the resume command in the same folder.
+- [x] Discovery: a program started this way is not listed again as an outside session. Test in `live_agents_tests.rs`.
+- [x] Commit `✨ feat(code): run a coding program's own terminal as a session`.
 
 ## Task 5: The session page and panes (ui)
 
 **Files:** new `crates/sovra-ui/src/code_view/terminal_agent.rs`, `code_view.rs`, `panes.rs`, `new_agent.rs`, tests `crates/sovra-ui/tests/styling/code_terminal_agent.rs` (with its `mod` line).
 
-- [ ] A terminal session's page is its terminal, filling the area the conversation and message box take today, with the same top bar.
-- [ ] Live panes show a terminal session's screen tail and state; its message box types into the program.
-- [ ] New session: after choosing a program, a choice **Its own screen** (default) or **Sovra's conversation**, and the program's model as free text with the common names offered.
-- [ ] Layout tests at 640×420, 2560 px and 200% text, both themes.
-- [ ] Commit `✨ feat(code): open and watch a coding program's own screen`.
+- [x] A terminal session's page is its terminal, filling the area the conversation and message box take today, with the same top bar.
+- [x] Live panes show a terminal session's screen tail and state; its message box types into the program.
+- [x] New session: after choosing a program, a choice **Its own screen** (default) or **Sovra's conversation**, and the program's model as free text with the common names offered.
+- [x] Layout tests at 640×420, 2560 px and 200% text, both themes.
+- [x] Commit `✨ feat(code): open and watch a coding program's own screen`.
 
 ## Task 6: Docs, skill, gates
 
-- [ ] `docs/coding-agents.md`, `docs/code-tab.md`, `docs/terminal.md`, `docs/remote-control.md` (phones do not see this terminal yet), Skills entry with a `/shortcut`, `changelog.d/terminal-agents.md`.
-- [ ] `scripts/pr-ci` (the full lean gate) through the queue.
-- [ ] Live through Development MCP with all six at once: Claude Code on Haiku, Claude Code on Sonnet, Codex, Grok, OpenCode and Antigravity, each in its own worktree of one test repository. Check: each has a number and a state; Esc, Tab and Shift+Tab work in each; the count of those waiting matches what is on screen; "next that needs you" visits each waiting one.
-- [ ] `cargo xtask pr`.
+- [x] `docs/coding-agents.md`, `docs/code-tab.md`, `docs/terminal.md`, `docs/remote-control.md` (phones do not see this terminal yet), Skills entry with a `/shortcut`, `changelog.d/terminal-agents.md`.
+- [x] `scripts/pr-ci` (the full lean gate) through the queue.
+- [x] Live through Development MCP with all six at once: Claude Code on Haiku, Claude Code on Sonnet, Codex, Grok, OpenCode and Antigravity, each in its own worktree of one test repository. Check: each has a number and a state; Esc, Tab and Shift+Tab work in each; the count of those waiting matches what is on screen; "next that needs you" visits each waiting one.
+- [x] `cargo xtask pr`.

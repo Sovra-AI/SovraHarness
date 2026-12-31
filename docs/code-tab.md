@@ -328,6 +328,42 @@ If that helper is not on this computer yet, what happens depends on the helper:
 - **Antigravity** uses Google’s own command-line program. **Set up** opens
   [Google’s instructions](https://antigravity.google/docs/getting-started/?tab=cli).
 
+### Use its own screen
+
+Claude, Codex, Grok, OpenCode and Antigravity each have their own screen, the one
+you get by typing `claude` or `codex` in a terminal. A session can run that screen
+inside Sovra. **New session** has **Use its own screen** for these five, switched
+on to begin with. Switch it off and the helper answers in Sovra's conversation
+instead, like Sovra's own helper.
+
+- **Its model (optional)** takes the model's name as that program writes it, for
+  example `haiku` or `sonnet` for Claude. Leave it empty for the program's usual
+  model. OpenCode has no such box: choose its model inside OpenCode with `/models`.
+- The program is found the same way Sovra finds it for conversations, and signs in
+  with its own account. Its own questions, such as whether to trust the folder,
+  appear in its screen for you to answer there.
+- Every key goes to the program while its screen has the keyboard, including Esc,
+  Tab, Shift+Tab and Shift+Enter, so its own shortcuts and commands work.
+- Above the screen Sovra says **Working…**, **Waiting for you**, **Asked for you**
+  (it rang for you), **Finished** or **Ended with a problem**, and what it is
+  working on: the title the program gives its window, or your first request. A
+  screen that only repaints itself, or shows what you type, does not count as
+  working.
+- The session counts in **needs you** like any other while its program waits, so
+  **Go to the next that needs you** and the numbers on the project reach it.
+- In **Sessions → Live panes** its pane shows the same screen. The pane's message
+  box types your message into the program and presses Enter; **Stop** sends it Esc.
+  [One message to several sessions](coding-agents.md#one-message-to-several-sessions)
+  types it into each.
+- **End** closes the program. After that, or after Sovra restarts, the page says
+  the program is not running and **Resume** starts it again on the newest
+  conversation it had in that session's folder. If it has none there, it starts
+  fresh. A model typed when the session began is not remembered for **Resume**.
+- Sovra's own controls for how much a helper asks do not apply: the program asks
+  and remembers in its own way.
+- On a phone the session is listed with its name and counts in what needs you. Its
+  screen is on the computer.
+
 To set up a helper that has a Sovra plugin, follow these steps.
 
 1. Open **Plugins → Made by Sovra** and install the one you want.

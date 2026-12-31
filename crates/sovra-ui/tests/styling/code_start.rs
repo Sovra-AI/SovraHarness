@@ -829,6 +829,7 @@ fn switching_project_in_new_agent_uses_its_own_helper_and_permissions(cx: &mut T
         CodeCommand::StartAgent(AgentStart {
             folder: "/projects/shop".into(),
             engine: Some("codex".into()),
+            surface: sovra_core::code::Surface::Terminal,
             ..start(false, StartingPoint::Ask)
         })
     );
@@ -893,6 +894,7 @@ fn helper_discovery_keeps_the_mode_and_helper_chosen_for_this_project(cx: &mut T
         CodeCommand::StartAgent(AgentStart {
             mode: PermissionMode::Plan,
             engine: Some("codex".into()),
+            surface: sovra_core::code::Surface::Terminal,
             ..start(false, StartingPoint::Ask)
         })
     );
