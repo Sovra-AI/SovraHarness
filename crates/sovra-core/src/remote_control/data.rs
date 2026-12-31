@@ -1650,7 +1650,7 @@ mod tests {
 
     #[test]
     fn messages_include_media_items_for_inline_and_saved_artifacts() {
-        let mut message = ChatMessage {
+        let mut message = ChatMessage::from(crate::MessageParts {
             id: "msg-1".into(),
             role: MessageRole::Assistant,
             author: "Sovra".into(),
@@ -1686,7 +1686,7 @@ mod tests {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
-        };
+        });
         let thread = ChatThread {
             id: "chat-42".into(),
             title: "Kitchen planning".into(),

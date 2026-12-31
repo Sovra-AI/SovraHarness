@@ -598,7 +598,7 @@ fn saved_and_followed(desk: &Desk) -> (Vec<(String, Vec<String>)>, Vec<RunId>) {
     for command in std::iter::from_fn(|| desk.commands.try_recv().ok()) {
         match command {
             Command::SaveChatThread { thread } => {
-                let says = thread.messages.into_iter().map(|line| line.text);
+                let says = thread.messages.iter().map(|line| line.text.clone());
                 saved.push((thread.id, says.collect()));
             }
             Command::FollowWorkflowRuns { runs: of } => runs.extend(of),

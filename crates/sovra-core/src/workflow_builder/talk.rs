@@ -233,9 +233,17 @@ pub fn sounds_like_every_time(message: &str) -> bool {
 /// too ([`regular`]). Anything else for every day may be for the web or another person, and
 /// is an ordinary message.
 pub fn asks_in_plain_words(message: &str) -> bool {
-    if !is_only_words(message) {
-        return false;
-    }
+    kind_and_asks(message).1
+}
+
+/// What `message` is, and whether it [`asks_in_plain_words`].
+fn kind_and_asks(message: &str) -> (Message, bool) {
+    let kind = Message::of(message);
+    let asks = matches!(kind, Message::Words) && words_ask_for_one(message);
+    (kind, asks)
+}
+
+fn words_ask_for_one(message: &str) -> bool {
     let lower = typed(message).to_lowercase();
     let words: Vec<&str> = lower
         .split(|letter: char| !letter.is_alphanumeric())
@@ -397,6 +405,15 @@ const WHEN: [&str; 62] = [
 /// skill or spoke with somebody else, and, for a change, once they answered the
 /// plan it was about.
 pub fn still_planning(chat: &[ChatMessage]) -> Option<OpenAsk> {
+    still_planning_by(chat, kind_and_asks)
+}
+
+/// `read` is asked once about each message on the way back. In a long chat with no word of a
+/// workflow that is all of them, and to read one is nearly all this costs.
+fn still_planning_by(
+    chat: &[ChatMessage],
+    mut read: impl FnMut(&str) -> (Message, bool),
+) -> Option<OpenAsk> {
     let mut said = Vec::new();
     let mut end = chat.len();
     while let Some(at) = chat[..end]
@@ -407,14 +424,19 @@ pub fn still_planning(chat: &[ChatMessage]) -> Option<OpenAsk> {
             return None;
         }
         let message = &chat[at];
+        let (kind, asks) = read(&message.text);
         // The answer was something else than a workflow, and it ended there.
-        if wants_it_done_in_any_way(&message.text) && !chat[at + 1..end].iter().any(is_a_question) {
+        if asks
+            && !names_a_workflow(typed(&message.text))
+            && !chat[at + 1..end].iter().any(is_a_question)
+        {
             return None;
         }
         said.push(message.text.as_str());
-        let kind = match Message::of(&message.text) {
-            Message::Words if asks_in_plain_words(&message.text) => Message::AsksFor(PlanAsk::New),
-            other => other,
+        let kind = if asks {
+            Message::AsksFor(PlanAsk::New)
+        } else {
+            kind
         };
         match kind {
             Message::CallsASkill => return None,

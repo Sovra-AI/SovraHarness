@@ -2309,6 +2309,9 @@ fn render_model_pill(
 }
 
 #[cfg(test)]
+mod long_chats;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use gpui_kit::component::{Root, Theme, ThemeMode};

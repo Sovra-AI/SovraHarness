@@ -388,6 +388,11 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   workflow writes in that chat or the chat is deleted, and before Sovra closes or locks. A
   phone that reads a saved chat can be that far behind. The window never holds a copy back
   itself: when Sovra is told to stop, nothing asks the window first.
+- **A copy of a chat shares its messages.** `ChatMessage` holds what is in it behind an `Arc`,
+  so the chat on screen, the same chat in the list and the copy sent away at each step hold
+  every message once. A message takes its parts for itself when it is written to while a copy
+  of it is around. Look before you write where a whole chat is gone through: `iter_mut()` alone
+  copies nothing, `&mut message.widgets` does (`stop_unfinished_boards` in `workspace.rs`).
 
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
@@ -562,25 +567,47 @@ What was measured and left as it is:
   to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
   be too slow, `code_view/rows.rs` shows the way.
 
-## Follow-up messages
+## Long chats
 
-The time to the first word of the same four short questions, asked in the app one after
-another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
-10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
-version 0.66.0.
+What a chat costs the window by how many messages are in it. Half of them are questions, and
+the answers have code, tables, lists and pictures. A piece is one or two words of a reply, and
+a step is one line more in its record of steps. Both include drawing the window. Processor time
+on one Linux development machine, the mean of 400 pieces, 100 steps, 60 letters and 10 changes
+between this chat and a short one, with this repository's crates built with `opt-level = 2`.
+Each number is the median of four such runs. "Before" is version 0.83.1.
 
-| Message | Before | After | Tokens it did not read again |
-| --- | --- | --- | --- |
-| First | 7.1 s | 6.0 s | none |
-| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
-| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
-| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
+| What happens | 20 messages, before | 2,000 messages, before | 20 messages, after | 2,000 messages, after |
+| --- | --- | --- | --- | --- |
+| A piece of a reply arrives | 2.6 ms | 6.8 ms | 2.7 ms | 2.7 ms |
+| A step of a reply arrives | 3.4 ms | 7.7 ms | 3.6 ms | 3.7 ms |
+| The chat is opened, or left for a short one | 17.8 ms | 29.0 ms | 17.9 ms | 17.7 ms |
+| The first message after Sovra was started | 6.5 ms | 17.4 ms | 7.0 ms | 8.4 ms |
+| A letter is typed | 1.0 ms | 1.1 ms | 1.0 ms | 1.0 ms |
 
-After each message Sovra also asks once what to remember. It used to ask three times.
+Three things went through the whole chat:
 
-With two small folders connected, 0.66.0 refused every question to this AI: "This request
-cannot fit the selected model's input budget". It guessed the size of a request too high.
-Now it goes by the size the AI itself reports, and answers from the folders.
+- Each step made two copies of all messages, one for the list of chats and one to be saved.
+  They share the messages now. A copy of 2,000 messages takes 0.02 ms and not 0.5 ms.
+- Each piece asked whether a plan for a workflow was still to come, which reads every message
+  of the person back to the first one: 1.8 ms each time. That is asked now only about a message that
+  needs an app (`AppsInChat::now`).
+- The first message after a start tried each number for its name against all messages. The
+  names are now gone through once (`next_free` in `workspace.rs`).
+
+What a piece costs now is drawing the rows near what is on screen. Two things still take
+longer in a longer chat. Sending a message reads the chat back to see whether it is about a
+workflow. While a workflow is open beside the chat, each drawing of the window asks the same:
+0.8 ms each time in a chat of 2,000 messages without a word of a workflow (it was 1.8 ms).
+
+Measure it again with
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo test -p sovra-ui --lib -- --ignored --nocapture what_a_long_chat_costs
+```
+
+The tests that count the work are `what_is_saved_at_each_step_holds_the_earlier_messages_once`
+in `chat_view/long_chats.rs`, `a_reply_copies_no_message_but_itself` in `workspace.rs` and
+`the_whole_chat_is_gone_through_only_for_a_message_that_needs_an_app` in `apps_in_chat.rs`.
 
 ## Chats with pictures
 
@@ -600,6 +627,26 @@ opens the chat and only leaves the previews out. The old form is still read. Mea
 `what_whole_chats_cost` in `sovra-store-surreal`, which also reads the chats of a large
 project: 200 chats of 100 messages take 0.08 to 0.1 seconds. That happens once when a project
 is opened, so it stays as it is.
+
+## Follow-up messages
+
+The time to the first word of the same four short questions, asked in the app one after
+another. The AI was qwen2.5-coder 7B in Ollama on one development machine, with about
+10,000 tokens a message, nearly all of them Sovra's instructions and tools. "Before" is
+version 0.66.0.
+
+| Message | Before | After | Tokens it did not read again |
+| --- | --- | --- | --- |
+| First | 7.1 s | 6.0 s | none |
+| Second | 7.0 s | 0.6 s | 9,401 of 9,903 |
+| Third | 7.0 s | 0.6 s | 9,401 of 9,932 |
+| Fourth | 6.9 s | 0.9 s | 9,401 of 10,195 |
+
+After each message Sovra also asks once what to remember. It used to ask three times.
+
+With two small folders connected, 0.66.0 refused every question to this AI: "This request
+cannot fit the selected model's input budget". It guessed the size of a request too high.
+Now it goes by the size the AI itself reports, and answers from the folders.
 
 ## Workflows between the window, the phone and the files
 

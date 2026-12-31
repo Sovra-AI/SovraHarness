@@ -2309,13 +2309,10 @@ impl WorkspaceState {
     /// conversation. The counter restarts every launch while restored messages keep
     /// their old ids, so skip any id that is already taken.
     fn fresh_message_id(&mut self, role: &str) -> String {
-        loop {
-            self.next_msg_seq += 1;
-            let id = format!("msg-{role}-{}", self.next_msg_seq);
-            if !self.messages.iter().any(|message| message.id == id) {
-                return id;
-            }
-        }
+        let kind = format!("msg-{role}-");
+        let ids = self.messages.iter().map(|message| message.id.as_str());
+        self.next_msg_seq = next_free(&kind, self.next_msg_seq, ids);
+        format!("{kind}{}", self.next_msg_seq)
     }
 
     /// The reply that new words belong to, once it has begun.
@@ -2394,13 +2391,16 @@ impl WorkspaceState {
     /// an answer that is still being written, and for an AI when none is ready.
     fn settle_plan(&mut self, event: &crate::workflow_builder::PlanEvent) -> Option<String> {
         let approved = self.workflow_plans.apply(event);
-        for widget in self
-            .messages
-            .iter_mut()
-            .flat_map(|message| &mut message.widgets)
-        {
-            if let AgUiWidget::WorkflowPlan(card) = widget {
-                card.settle(event);
+        let has_a_plan = |message: &ChatMessage| {
+            let mut widgets = message.widgets.iter();
+            widgets.any(|widget| matches!(widget, AgUiWidget::WorkflowPlan(_)))
+        };
+        // Only those are written to. The rest stays shared with the copies of this chat.
+        for message in self.messages.iter_mut().filter(|one| has_a_plan(one)) {
+            for widget in &mut message.widgets {
+                if let AgUiWidget::WorkflowPlan(card) = widget {
+                    card.settle(event);
+                }
             }
         }
         self.sync_active_thread();
@@ -2536,6 +2536,33 @@ impl WorkspaceState {
     }
 }
 
+/// The first number after `last` that none of `ids` has behind `kind`. The ids are gone
+/// through once: a long chat that was read back has a thousand of the first numbers taken.
+fn next_free<'a>(kind: &str, last: u64, ids: impl Iterator<Item = &'a str>) -> u64 {
+    let taken: std::collections::BTreeSet<u64> = ids
+        .filter_map(|id| id.strip_prefix(kind)?.parse().ok())
+        .filter(|number| *number > last)
+        .collect();
+    let mut free = last + 1;
+    for number in taken {
+        if number != free {
+            break;
+        }
+        free += 1;
+    }
+    free
+}
+
+/// Whether this is a record of steps, team or research board that is not finished.
+fn still_goes_on(widget: &AgUiWidget) -> bool {
+    match widget {
+        AgUiWidget::WorkLog(work) => !work.finished,
+        AgUiWidget::TeamActivity(team) => !team.finished,
+        AgUiWidget::ResearchBoard(board) => !board.finished,
+        _ => false,
+    }
+}
+
 /// Closes every record of steps, team or research board still marked as
 /// running. A run that failed or was stopped sends no final one, and one left
 /// open would read "in progress" for good and dock over later answers.
@@ -2545,7 +2572,11 @@ fn stop_unfinished_boards(messages: &mut Vec<ChatMessage>) {
     messages.retain(|message| {
         message.speaker.is_none() || !message.text.trim().is_empty() || !message.widgets.is_empty()
     });
-    for message in messages {
+    // Only those are written to. The rest stays shared with the copies of this chat.
+    for message in messages
+        .iter_mut()
+        .filter(|message| message.widgets.iter().any(still_goes_on))
+    {
         for widget in &mut message.widgets {
             match widget {
                 AgUiWidget::TeamActivity(activity) if !activity.finished => {
@@ -3005,6 +3036,122 @@ mod tests {
         assert_eq!(state.active_thread().unwrap().messages.len(), 1);
         state.apply_event(&Event::AgentCompleted { session_id });
         assert_eq!(state.active_thread().unwrap().messages, state.messages);
+    }
+
+    /// How many messages of `now` are held a second time, and not together with `before`.
+    fn copied(before: &[ChatMessage], now: &[ChatMessage]) -> usize {
+        let pairs = before.iter().zip(now);
+        now.len() - pairs.filter(|(old, new)| old.is_shared_with(new)).count()
+    }
+
+    /// A chat that was read back with `count` messages, on screen.
+    fn read_back(count: usize) -> WorkspaceState {
+        let mut state = WorkspaceState::new(1);
+        let mut thread = ChatThread::new(state.session_id.clone(), Timestamp(1));
+        thread.messages = (1..=count)
+            .map(|at| {
+                let widgets = vec![AgUiWidget::WorkLog(crate::work::WorkActivity {
+                    finished: true,
+                    ..Default::default()
+                })];
+                if at % 2 == 1 {
+                    ChatMessage::user(format!("msg-user-{at}"), "And then?", "Earlier")
+                } else {
+                    ChatMessage::assistant(
+                        format!("msg-assistant-{at}"),
+                        "Then.",
+                        "Earlier",
+                        widgets,
+                    )
+                }
+            })
+            .collect();
+        state.apply_event(&Event::ChatHistoryLoaded {
+            threads: vec![thread],
+        });
+        assert_eq!(state.messages.len(), count);
+        state
+    }
+
+    #[test]
+    fn a_reply_copies_no_message_but_itself() {
+        let mut state = read_back(100);
+        let session_id = state.session_id.clone();
+        state.submit_prompt("And the door?");
+        let work = |finished| Event::AgUi {
+            session_id: session_id.clone(),
+            event: crate::AgUiEvent::ActivitySnapshot {
+                message_id: "work".into(),
+                activity: crate::LiveActivity::Work(crate::work::WorkActivity {
+                    finished,
+                    ..Default::default()
+                }),
+            },
+        };
+        let piece = |text: &str| Event::AgentChunk {
+            session_id: session_id.clone(),
+            text: text.into(),
+        };
+        let mut saved = state.active_thread().unwrap().clone();
+        for event in [piece("Look"), work(false), piece("ing"), work(false)] {
+            state.apply_event(&event);
+            let thread = state.active_thread().unwrap();
+            assert!(copied(&saved.messages, &state.messages) <= 1, "{event:?}");
+            assert!(copied(&thread.messages, &state.messages) <= 1, "{event:?}");
+            saved = thread.clone();
+        }
+        // What was sent away to be saved is as it was then.
+        state.apply_event(&piece(" at it."));
+        assert_eq!(saved.messages.last().unwrap().text, "Looking");
+        // Stop closes the record of this reply, and leaves the ones before it alone.
+        state.interrupt_generation();
+        assert!(copied(&saved.messages, &state.messages) <= 1);
+        assert_eq!(state.messages.last().unwrap().text, "Looking at it.");
+        assert_eq!(state.active_thread().unwrap().messages, state.messages);
+    }
+
+    #[test]
+    fn news_of_a_plan_copies_no_message_without_one() {
+        let mut state = read_back(100);
+        let saved = state.active_thread().unwrap().messages.clone();
+        state.apply_event(&Event::WorkflowPlan(crate::workflow_builder::PlanEvent {
+            session_id: state.session_id.clone(),
+            plan: crate::workflow_builder::PlanId::new("a"),
+            standing: crate::workflow_builder::PlanStanding::Waiting,
+            assumptions: None,
+        }));
+        assert_eq!(copied(&saved, &state.messages), 0);
+    }
+
+    #[test]
+    fn opening_a_chat_holds_its_messages_once() {
+        let mut state = read_back(100);
+        let long = state.session_id.clone();
+        let listed = state.active_thread().unwrap().messages.clone();
+        state.start_new_chat();
+        assert!(state.select_thread(&long));
+        assert_eq!(copied(&listed, &state.messages), 0);
+    }
+
+    #[test]
+    fn a_free_number_is_found_in_one_look_at_the_ids() {
+        let ids: Vec<String> = (1..=1_000)
+            .map(|at| format!("msg-{}-{at}", ["user", "assistant"][at % 2]))
+            .chain(["msg-user-1005", "msg-user-", "msg-user-x", "saved"].map(String::from))
+            .collect();
+        let looked = std::cell::Cell::new(0);
+        let seen = || {
+            let ids = ids.iter().map(String::as_str);
+            ids.inspect(|_| looked.set(looked.get() + 1))
+        };
+        assert_eq!(next_free("msg-user-", 0, seen()), 1);
+        assert_eq!(next_free("msg-user-", 1, seen()), 3);
+        assert_eq!(next_free("msg-user-", 999, seen()), 1_001);
+        assert_eq!(next_free("msg-user-", 1_004, seen()), 1_006);
+        assert_eq!(looked.get(), 4 * ids.len());
+        let taken: Vec<String> = (1..=1_000).map(|at| format!("msg-user-{at}")).collect();
+        let taken = taken.iter().map(String::as_str);
+        assert_eq!(next_free("msg-user-", 0, taken), 1_001);
     }
 
     #[test]
