@@ -373,7 +373,8 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
     let dark = mode.is_dark();
     let pick = |in_dark: f32, in_light: f32| if dark { in_dark } else { in_light };
     let canvas = colour(p.canvas);
-    let surface = colour(p.surface);
+    // Cards here are full of small coloured words, which read best on white.
+    let surface = colour(if dark { p.surface } else { WHITE });
     let kinds = KINDS.map(|(in_dark, in_light)| {
         let ink = colour(if dark { in_dark } else { in_light });
         KindTone {
@@ -486,8 +487,8 @@ pub(super) fn board(mode: ThemeMode) -> BoardTokens {
         name_least: rem(150.),
         canvas,
         surface,
-        raise: if dark { colour(0x22_23_2b) } else { surface },
-        hover: colour(if dark { p.hover } else { 0xf1_f1_f7 }),
+        raise: if dark { colour(0x0025_2132) } else { surface },
+        hover: colour(if dark { p.hover } else { p.side }),
         line: edge(0.09, 0.11),
         wire_ink: edge(0.17, 0.22),
         wire_done: colour(if dark { 0x5f_dc_8c } else { 0x12_75_36 }).alpha(pick(0.55, 0.5)),

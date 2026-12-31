@@ -168,7 +168,7 @@ fn render(
         .min_w_0()
         .gap(t.space.medium)
         .p(t.space.large)
-        .sovra_surface(Surface::Glass, cx)
+        .sovra_surface(Surface::Matte, cx)
         .child(header(&github.state, cx))
         .children(github.notice.clone().map(|notice| {
             div()
@@ -684,7 +684,9 @@ fn approval_card(card: &GitHubApproval, waiting: usize, cx: &App) -> impl IntoEl
                         .max_h(gpui_kit::relative(t.layout.approval_card_share))
                         .overflow_y_scroll()
                         .p(t.space.small)
-                        .sovra_surface(Surface::Glass, cx)
+                        // Set apart from the card: these are not Sovra's own words.
+                        .sovra_surface(Surface::Canvas, cx)
+                        .rounded(t.radius.input)
                         .sovra_text(TextRole::Body, cx)
                         .font_family(cx.theme().mono_font_family.clone())
                         .child(content.clone()),

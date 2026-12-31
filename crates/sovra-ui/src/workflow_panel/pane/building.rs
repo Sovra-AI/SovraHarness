@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -475,7 +475,7 @@ impl WorkflowPane {
                 t.board.you_soft,
             )
         } else {
-            (IconName::MessageSquare, t.text_secondary, cx.theme().border)
+            (IconName::MessageSquare, t.text_secondary, design::unseen())
         };
         Some(
             h_flex()

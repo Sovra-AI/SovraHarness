@@ -750,7 +750,7 @@ impl TeamView {
                         };
                         let template_label =
                             format!("{}, {}. {}", template.name, template.role, description);
-                        card_shell(("team-template", index), Surface::Glass, cx)
+                        card_shell(("team-template", index), Surface::Matte, cx)
                             .test_support()
                             .child(
                                 div()
@@ -770,7 +770,7 @@ impl TeamView {
                             )
                     }))
                     .child(
-                        card_shell("team-template-blank", Surface::Glass, cx)
+                        card_shell("team-template-blank", Surface::Matte, cx)
                             .test_support()
                             .child(
                                 v_flex()
@@ -926,7 +926,7 @@ fn member_card(
         if open {
             Surface::Elevated
         } else {
-            Surface::Glass
+            Surface::Matte
         },
         cx,
     )
@@ -1245,8 +1245,9 @@ pub(crate) fn composer_team_button(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let team = shell.state.room.is_team_chat();
-    let button = design::button(
+    let button = design::menu_row(
         "composer-team-mode",
+        Some(gpui_kit::assets::IconName::Users),
         if team {
             "Only Sovra in this chat"
         } else {
@@ -1254,11 +1255,6 @@ pub(crate) fn composer_team_button(
         },
         cx,
     )
-    .w_full()
-    .justify_start()
-    .icon(gpui_kit::component::Icon::new(
-        gpui_kit::assets::IconName::Users,
-    ))
     .selected(team)
     .accessibility_label(if team {
         "Helpers are in this chat. Click so only Sovra answers"

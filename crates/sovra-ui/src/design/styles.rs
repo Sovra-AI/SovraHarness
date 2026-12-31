@@ -2,15 +2,15 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
 };
 use gpui_kit::{
     AnyElement, AnyView, App, Div, ElementId, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Rems, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, div,
-    prelude::FluentBuilder as _, px, relative, rems, svg,
+    IntoElement, ListState, ParentElement as _, Pixels, Rems, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled, Svg, TestSupportExt as _, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rems, svg,
 };
 
 use super::tokens;
@@ -43,6 +43,8 @@ pub enum TextRole {
     Caption,
     /// What a page is about, over its one field.
     Hero,
+    /// What Sovra itself says in an empty chat.
+    Speech,
     /// The name of the one thing a pane is about.
     Title,
     /// The name of a step, of a workflow in a list and of a choice.
@@ -67,23 +69,28 @@ pub trait SovraStyled: Styled + Sized {
             Surface::HeroBanner => t.hero_banner_background,
             Surface::NavActive => t.nav_active_background,
         };
-        let element = self.bg(background).text_color(cx.theme().foreground);
+        let mut element = self.bg(background).text_color(cx.theme().foreground);
+        // A tone tells a surface apart, never an outline. The hairline stays in the
+        // layout, unseen, for a page that colours it to say "selected" or "wrong". A
+        // colour the page gave before this call stays.
+        let calm = match surface {
+            Surface::Glass => t.glass_edge,
+            _ => unseen(),
+        };
+        let edge = element.style().border_color.unwrap_or(calm);
+        let element = match surface {
+            Surface::Canvas | Surface::Chrome | Surface::NavActive => element,
+            _ => element.border_1().border_color(edge),
+        };
         match surface {
             Surface::Canvas | Surface::Chrome => element,
-            Surface::Subtle | Surface::UserBubble | Surface::Matte | Surface::HeroBanner => element
-                .rounded(t.radius.card)
-                .border_1()
-                .border_color(t.material_border),
             Surface::NavActive => element.rounded(t.radius.input),
-            Surface::Glass => element
-                .rounded(t.radius.card)
-                .border_1()
-                .border_color(t.material_border)
-                .shadow(vec![t.material_shadow]),
+            Surface::Subtle | Surface::UserBubble | Surface::Matte | Surface::HeroBanner => {
+                element.rounded(t.radius.card)
+            }
+            Surface::Glass => element.rounded(t.radius.card).shadow(vec![t.glass_shadow]),
             Surface::Elevated => element
                 .rounded(t.radius.panel)
-                .border_1()
-                .border_color(t.material_border_strong)
                 .shadow(vec![t.elevated_shadow]),
         }
     }
@@ -98,6 +105,7 @@ pub trait SovraStyled: Styled + Sized {
             TextRole::Reading => (1.0, 1.7, FontWeight::NORMAL),
             TextRole::Caption => (0.75, 1.5, FontWeight::NORMAL),
             TextRole::Hero => (2.0625, 1.2, FontWeight::SEMIBOLD),
+            TextRole::Speech => (1.75, 1.28, FontWeight::MEDIUM),
             TextRole::Title => (1.125, 1.35, FontWeight::SEMIBOLD),
             TextRole::Item => (1.0, 1.35, FontWeight::MEDIUM),
             TextRole::Detail => (0.84375, 1.45, FontWeight::NORMAL),
@@ -144,6 +152,9 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App
     button
         .cursor_pointer()
         .rounded(t.radius.button)
+        // The toolkit draws its field outline around a plain button, also under the mouse
+        // and while pressed. The tone is enough.
+        .border_0()
         .min_h(t.layout.control_height)
         .max_w_full()
         .min_w_0()
@@ -179,6 +190,112 @@ pub fn title_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx
         .h_full()
         .sovra_text(TextRole::Caption, cx)
         .line_height(relative(1.0))
+}
+
+/// A row of a menu: its picture and its words, from the start of the line.
+pub(crate) fn menu_row(
+    id: impl Into<ElementId>,
+    icon: Option<IconName>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let label = label.into();
+    button(id, "", cx)
+        .ghost()
+        .w_full()
+        .accessibility_label(label.clone())
+        .child(
+            row_line(cx)
+                .children(icon.map(|icon| Icon::new(icon).small().flex_shrink_0()))
+                .child(div().min_w_0().truncate().child(label)),
+        )
+}
+
+/// What a button as wide as its menu holds. The toolkit centres it whatever the button asks
+/// for, so this is as wide as the button and starts at the start of the line.
+pub(crate) fn row_line(cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(tokens(cx).space.small)
+        .when(super::is_rtl(cx), Styled::flex_row_reverse)
+}
+
+/// The colour of an edge that keeps its place in the layout and is not seen.
+pub(crate) fn unseen() -> Hsla {
+    gpui_kit::transparent_black()
+}
+
+/// Fades a list or a page out under a bar, a title or the message box, instead of cutting its
+/// words off. Put it after what scrolls in a `relative` pane; presses go through it. It is
+/// not there while the page stands at that end, or its first or last line would stay faint.
+/// A page knows where it stands only once it is laid out, so this asks when it is painted.
+pub fn scroll_edge<S: Scrolls>(end: ScrollEnd, page: &S, cx: &App) -> impl IntoElement + use<S> {
+    let t = tokens(cx);
+    let page = page.clone();
+    let fade = linear_gradient(
+        match end {
+            ScrollEnd::Top => 180.,
+            ScrollEnd::Bottom => 0.,
+        },
+        linear_color_stop(t.canvas, 0.),
+        linear_color_stop(t.canvas.alpha(0.), 1.),
+    );
+    let edge = canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            if page.goes_on(end) {
+                window.paint_quad(fill(bounds, fade));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .right_0()
+    .h(t.space.large);
+    match end {
+        ScrollEnd::Top => edge.top_0(),
+        ScrollEnd::Bottom => edge.bottom_0(),
+    }
+}
+
+/// What [`scroll_edge`] can fade: a `list`, or a page with a `ScrollHandle`.
+pub trait Scrolls: Clone + 'static {
+    /// Whether there is more of it past this end of what is in sight.
+    fn goes_on(&self, end: ScrollEnd) -> bool;
+}
+
+impl Scrolls for ListState {
+    fn goes_on(&self, end: ScrollEnd) -> bool {
+        match end {
+            ScrollEnd::Top => {
+                let top = self.logical_scroll_top();
+                top.item_ix > 0 || top.offset_in_item > px(0.)
+            }
+            ScrollEnd::Bottom => {
+                !self.is_following_tail() && self.is_scrolled_to_end() != Some(true)
+            }
+        }
+    }
+}
+
+impl Scrolls for ScrollHandle {
+    fn goes_on(&self, end: ScrollEnd) -> bool {
+        // A page at its start may stand at minus nothing, which counts as less than nothing.
+        let hidden = match end {
+            ScrollEnd::Top => -self.offset().y,
+            ScrollEnd::Bottom => self.max_offset().y + self.offset().y,
+        };
+        hidden > px(0.5)
+    }
+}
+
+/// Which end of a page [`scroll_edge`] fades.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollEnd {
+    Top,
+    Bottom,
 }
 
 /// Full-pane dim scrim for in-page modal dialogs.
@@ -218,6 +335,52 @@ pub fn primary_button(
     button(id, label, cx)
         .primary()
         .shadow(vec![t.button_shadow])
+}
+
+/// A button in the bubble Sovra speaks in: the one to press is filled, the other is words.
+pub(crate) fn speech_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    filled: bool,
+    cx: &App,
+) -> Button {
+    let t = tokens(cx);
+    if filled {
+        solid_button(id, label, t.speech_foreground, t.speech, cx)
+    } else {
+        solid_button(id, label, t.speech, t.speech_foreground, cx)
+    }
+}
+
+/// A button that floats over text or a picture. A plain button is a veil, and what is
+/// behind it would show through its words.
+pub(crate) fn floating_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Button {
+    let t = tokens(cx);
+    solid_button(id, label, t.elevated, cx.theme().foreground, cx).shadow(vec![t.button_shadow])
+}
+
+/// A button with a ground of its own in every state.
+fn solid_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    ground: Hsla,
+    ink: Hsla,
+    cx: &App,
+) -> Button {
+    button(id, label, cx)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .color(ground)
+                .foreground(ink)
+                .hover(ground.blend(ink.alpha(0.1)))
+                .active(ground.blend(ink.alpha(0.18))),
+        )
+        // The toolkit thins a colour of our own at rest, so the ground is given again.
+        .bg(ground)
 }
 
 /// The skills shortcut, drawn as a book in a pill. Callers keep the `/` character
@@ -670,6 +833,53 @@ mod tests {
                 assert_eq!(height("beside"), height("free"), "at {percent}%");
             })
             .expect("the window is open");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_page_goes_on_where_there_is_more_of_it(cx: &mut gpui_kit::TestAppContext) {
+        struct Page(ScrollHandle, Pixels);
+        impl Render for Page {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .relative()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("page")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.0)
+                            .child(div().h(self.1)),
+                    )
+                    .child(scroll_edge(ScrollEnd::Top, &self.0, cx))
+                    .child(scroll_edge(ScrollEnd::Bottom, &self.0, cx))
+            }
+        }
+        let (client, _, _) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        // How long the page is, how far it is scrolled, and at which ends it goes on.
+        for (length, scrolled, top, bottom) in [
+            (300., 0., false, false),
+            (1000., 0., false, true),
+            (1000., 200., true, true),
+            (1000., 5000., true, false),
+        ] {
+            let handle = ScrollHandle::new();
+            let page = handle.clone();
+            let window = cx.open_window(size(px(600.), px(400.)), |window, cx| {
+                let view = cx.new(|_| Page(page, px(length)));
+                Root::new(view, window, cx)
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                handle.set_offset(gpui_kit::point(px(0.), px(-scrolled)));
+                window.refresh();
+                window.render_frame(cx);
+            })
+            .expect("the window is open");
+            let goes_on = [ScrollEnd::Top, ScrollEnd::Bottom].map(|end| handle.goes_on(end));
+            assert_eq!(goes_on, [top, bottom], "{length} long, at {scrolled}");
         }
     }
 

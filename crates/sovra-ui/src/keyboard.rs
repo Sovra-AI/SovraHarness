@@ -194,7 +194,9 @@ impl Waits {
 
 /// Makes `area` the place for the keyboard when `input`, the box in it, is no safe one: it has
 /// words, and Enter does something with them. `place` is no tab stop, and Tab goes on from it to
-/// the box. So does a press beside the words, and a letter: a person who types on is heard.
+/// the box. So does a press beside the words, and a letter: a person who types on is heard. Up
+/// and down go there too, and count there, because a list that is open over the box is worked
+/// from it.
 ///
 /// `name` is what a screen reader says. Give it only while the area has the keyboard: the box has
 /// a name already, and a phone reads every name on the page.
@@ -209,6 +211,9 @@ where
     M: InputModeKind,
 {
     let (place, pressed, typed) = (place.clone(), input.clone(), input.clone());
+    let arrow = |key: &KeyDownEvent| {
+        matches!(key.keystroke.key.as_str(), "up" | "down") && !key.keystroke.modifiers.modified()
+    };
     area.track_focus(&place)
         .when_some(name, |area, name| area.role(Role::Group).aria_label(name))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -216,9 +221,17 @@ where
             window.prevent_default();
         })
         .on_key_down(move |key, window, cx| {
-            if place.is_focused(window)
-                && let Some(letter) = letter(key)
-            {
+            if !place.is_focused(window) {
+                return;
+            }
+            if arrow(key) {
+                typed.read(cx).focus_handle(cx).focus(window, cx);
+                cx.stop_propagation();
+                let pressed = key.keystroke.clone();
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_keystroke(pressed, cx);
+                });
+            } else if let Some(letter) = letter(key) {
                 typed.update(cx, |input, cx| {
                     input.focus_handle(cx).focus(window, cx);
                     input.insert(letter.to_owned(), window, cx);

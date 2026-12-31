@@ -307,7 +307,7 @@ fn buttons(question: Option<Question>, cx: &App) -> impl IntoElement + use<> {
             design::primary_button(id, "Keep working", cx)
         } else {
             // The person asked to quit, not to close: say what it does to the window.
-            design::button(id, "Close window", cx).outline()
+            design::button(id, "Close window", cx)
         };
         button.on_click(|_, window, cx| keep_working(window, cx))
     };

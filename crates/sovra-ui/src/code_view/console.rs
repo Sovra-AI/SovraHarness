@@ -906,7 +906,7 @@ impl CodeView {
                 // A press here is for the button, not the start of a new selection.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    design::button(
+                    design::floating_button(
                         place.id("code-console-copy", "pane-console-copy", mark),
                         if copied { "Copied" } else { "Copy" },
                         cx,
@@ -1374,7 +1374,7 @@ impl CodeView {
             .border_color(if within {
                 cx.theme().ring
             } else {
-                t.material_border
+                design::unseen()
             })
             .sovra_surface(Surface::Subtle, cx)
             .child(header)

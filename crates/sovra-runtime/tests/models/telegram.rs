@@ -43,6 +43,8 @@ impl MessagingChannel for ScriptedBot {
                 "Telegram does not accept this token.".into(),
             ));
         }
+        // First, or what is said right after "connected" goes to the connection before this one.
+        *self.sink.lock().unwrap() = Some(events.clone());
         events(ChannelEvent::Connected {
             device: LinkedDevice {
                 phone_display: "@sovra_test_bot".into(),
@@ -51,7 +53,6 @@ impl MessagingChannel for ScriptedBot {
                 linked_at: sovra_core::Timestamp(0),
             },
         });
-        *self.sink.lock().unwrap() = Some(events);
         Ok(self.session.clone())
     }
 

@@ -414,8 +414,6 @@ impl CodeView {
             .gap(t.space.small)
             .p(t.space.medium)
             .rounded(t.radius.card)
-            .border_1()
-            .border_color(t.material_border)
             .sovra_surface(Surface::Subtle, cx)
             .child(
                 div()
@@ -445,7 +443,7 @@ impl CodeView {
                     .bg(t.chat.composer_background)
                     .rounded(t.chat.composer_radius)
                     .border_1()
-                    .border_color(t.chat.composer_border)
+                    .border_color(cx.theme().input)
                     .child(
                         Textarea::new(&self.several.message)
                             .aria_label("What the sessions should know")

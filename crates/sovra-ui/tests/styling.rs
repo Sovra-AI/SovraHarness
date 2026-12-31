@@ -48,6 +48,8 @@ mod history_skill_pill;
 mod keyboard_in_sight;
 #[path = "styling/knowledge_profile.rs"]
 mod knowledge_profile;
+#[path = "styling/look.rs"]
+mod look;
 #[path = "styling/media_cards.rs"]
 mod media_cards;
 #[path = "styling/memory_citations.rs"]
@@ -100,6 +102,8 @@ mod training;
 mod unsent;
 #[path = "styling/voice.rs"]
 mod voice;
+#[path = "styling/welcome.rs"]
+mod welcome;
 #[path = "styling/whatsapp_link.rs"]
 mod whatsapp_link;
 #[path = "styling/workflow_apps.rs"]
@@ -179,7 +183,7 @@ fn both_modes_keep_native_components_and_product_surfaces_readable(cx: &mut Test
             for background in [
                 t.canvas,
                 t.chrome,
-                t.glass,
+                t.canvas.blend(t.glass),
                 t.subtle,
                 t.matte,
                 t.elevated,
@@ -237,9 +241,9 @@ fn both_modes_keep_native_components_and_product_surfaces_readable(cx: &mut Test
                     contrast(tone.foreground, tone.background)
                 );
                 assert!(
-                    contrast(tone.foreground, t.glass) >= 3.0,
+                    contrast(tone.foreground, t.matte) >= 3.0,
                     "{mode:?}: {name} tile ink on a card {}",
-                    contrast(tone.foreground, t.glass)
+                    contrast(tone.foreground, t.matte)
                 );
             }
             for token in [

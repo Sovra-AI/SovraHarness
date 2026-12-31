@@ -3,6 +3,7 @@
 //! GPUI components read `cx.theme()`; app-owned surfaces use [`tokens`] and
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
+mod logo;
 mod moments;
 mod palette;
 mod paragraph;
@@ -26,6 +27,7 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, highlighter::HighlightT
 use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
+pub(crate) use logo::logo;
 pub use paragraph::paragraph;
 pub use popup::{PopupSide, Spot, popup};
 pub use responsive::{
@@ -45,13 +47,14 @@ pub use sight::{
 pub(crate) use spinner::redraw_with_spinners;
 pub use spinner::{spinner, status_icon, with_status_icon};
 pub use styles::{
-    FitsPane, SovraStyled, Surface, TextRole, action_button, bar_button, button, calm_button,
-    markdown_style, modal_scrim, page_header, primary_button, quiet_icon_button, round_icon_button,
-    text_button, title_button,
+    FitsPane, ScrollEnd, Scrolls, SovraStyled, Surface, TextRole, action_button, bar_button,
+    button, calm_button, markdown_style, modal_scrim, page_header, primary_button,
+    quiet_icon_button, round_icon_button, scroll_edge, text_button, title_button,
 };
 pub(crate) use styles::{
-    announced, filling_button, quiet_button, resting, says, sign, slash_pill,
-    text_with_slash_pills, under_switch, whole_words, with_soft_corners,
+    announced, filling_button, floating_button, menu_row, quiet_button, resting, row_line, says,
+    sign, slash_pill, speech_button, text_with_slash_pills, under_switch, unseen, whole_words,
+    with_soft_corners,
 };
 pub use tokens::{
     AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
