@@ -652,7 +652,7 @@ including corresponding folders in linked Git worktrees. It reads a saved sessio
 background job or a helper's record again only when that file has changed. It starts Git
 for a project only when a worktree or branch has changed there, and otherwise every ten
 minutes. A worktree made in a terminal can take up to
-half a minute to appear; the button **Find terminal agents again** looks at once. When you open
+half a minute to appear; **Refresh** looks at once. When you open
 a checkout as a project it takes priority. The overview reads available
 session information locally. Opening a row leaves the original program
 and conversation alone. **Git** links open helpers to their worktrees.
