@@ -44,7 +44,7 @@ pub(super) fn detect(
         let count = usize::try_from(remaining.min(BUFFER_BYTES as u64)).expect("bounded read");
         used = file.read(&mut buffer[..count]).map_err(|e| io_error(&e))?;
         if used == 0 {
-            return Err(changed());
+            return Err(changing());
         }
         root.progress.bytes_read = root.progress.bytes_read.saturating_add(used as u64);
         remaining -= used as u64;
@@ -54,7 +54,7 @@ pub(super) fn detect(
         }
     }
     if file.read(&mut buffer[..1]).map_err(|e| io_error(&e))? != 0 {
-        return Err(changed());
+        return Err(changing());
     }
     let encoding = detector.guess(None, Utf8Detection::Allow);
     Ok((encoding != encoding_rs::UTF_8).then_some(encoding))

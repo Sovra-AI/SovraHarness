@@ -213,12 +213,12 @@ impl Scan<'_> {
                 return Ok(true);
             }
             if second.as_ref() != Some(&source) {
-                return Err(changed());
+                return Err(changing());
             }
         }
         let after = file.metadata().map_err(|e| io_error(&e))?;
         if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
-            return Err(changed());
+            return Err(changing());
         }
         if self.observer.cancelled() {
             return Ok(true);
@@ -232,10 +232,6 @@ impl Scan<'_> {
         }
         Ok(true)
     }
-}
-
-fn changed() -> IndexError {
-    IndexError("The file changed while being read. Refresh the folder to retry.".into())
 }
 
 /// None means non-text, invalid/incomplete Unicode or cancellation. Source bytes
@@ -340,7 +336,7 @@ fn stream_with(
             .read(&mut buffer[carry..carry + count])
             .map_err(|e| io_error(&e))?;
         if read == 0 {
-            return Err(changed());
+            return Err(changing());
         }
         hash.update(&buffer[carry..carry + read]);
         root.progress.bytes_read = root.progress.bytes_read.saturating_add(read as u64);
@@ -352,7 +348,7 @@ fn stream_with(
         }
     }
     if file.read(&mut buffer[..1]).map_err(|e| io_error(&e))? != 0 {
-        return Err(changed());
+        return Err(changing());
     }
     let mut encoded = String::with_capacity(64);
     for byte in hash.finalize() {

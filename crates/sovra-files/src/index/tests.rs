@@ -198,6 +198,7 @@ fn former_scan_budget_thresholds_do_not_prevent_the_next_file() {
             activity,
             report: &mut report,
             expected: None,
+            readings: &readings::Readings::default(),
         },
     )
     .unwrap();

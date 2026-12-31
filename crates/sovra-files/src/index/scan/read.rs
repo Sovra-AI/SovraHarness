@@ -20,7 +20,7 @@ use sovra_core::file_index::{
     ScanCancellationWatch, ScanObserver,
 };
 
-use super::{Job, Outcome, ReadFile, Shared, Tally, identity};
+use super::{Job, Outcome, ReadFile, Refusal, Shared, Tally, identity};
 use crate::index::{digest, io_error};
 
 /// What every reader needs to know about the folder being scanned.
@@ -107,7 +107,7 @@ fn read(
             note,
             notice: NoticeKind::Unreadable,
             tally: Tally::Skipped,
-            undecoded: false,
+            why: Refusal::Other,
         });
     }
     let path = job.path.clone();
@@ -123,7 +123,7 @@ fn read(
             note: refused.error.to_string(),
             notice: NoticeKind::Failed,
             tally: Tally::Failed,
-            undecoded: refused.undecoded,
+            why: refused.why,
         }),
     }
 }
@@ -169,16 +169,17 @@ fn looks_like_text(job: &mut Job) -> bool {
 /// Why a file was not read.
 struct Refused {
     error: IndexError,
-    /// The whole file was read, and its contents are what stood in the way.
-    undecoded: bool,
+    why: Refusal,
 }
 
 impl From<IndexError> for Refused {
     fn from(error: IndexError) -> Self {
-        Self {
-            error,
-            undecoded: false,
-        }
+        let why = if super::is_changing(&error) {
+            Refusal::Changing
+        } else {
+            Refusal::Other
+        };
+        Self { error, why }
     }
 }
 
@@ -264,7 +265,7 @@ fn read_and_prepare(
         )
         .map_err(|error| Refused {
             error,
-            undecoded: true,
+            why: Refusal::Undecoded,
         })?;
         Some(prepared)
     };
@@ -462,7 +463,7 @@ mod tests {
         let Err(refused) = read_and_prepare(&context, &shared, None, job, &work) else {
             panic!("a made-up file must not be read");
         };
-        assert!(!refused.undecoded);
+        assert!(refused.why == Refusal::Other);
         assert!(
             refused.error.0.contains("its size states"),
             "{}",
