@@ -450,7 +450,7 @@ group's side.
   is made for each run and is never saved: after a restart, nothing is shared
   until a run is started with the group again.
 - **Helping.** On **Groups → AI & Settings**, under **Shared AI & Training**,
-  computer**, **Help the group train** lets this computer help a run a group
+  **Help train group models when idle** lets this computer help a run a group
   member started with the group. It is off until you turn it on and it is
   remembered across restarts. With it on, this computer helps by itself only
   while it is idle: not training its own model, not holding a run it started

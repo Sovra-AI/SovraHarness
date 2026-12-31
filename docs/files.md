@@ -199,9 +199,10 @@ and report unsupported or oversized content explicitly. Folder inclusion control
 inventory filters and saved-text previews are in **Knowledge → Files**. See
 [folder indexing](skills-and-file-knowledge.md).
 
-Open **Knowledge**, then **Files**. **Search your knowledge** stays on the page.
-**Files**, **Relationships & categories**, **About you**, **People**, and **Guide**
-stay closed until opened. **Overview** closes them. Use **Add folders**, **Browse all
+Open **Knowledge**, then **Files**. **Search your knowledge** stays on the page,
+with **Files** below it. Secondary tools sit behind **More in Knowledge** (closed
+until opened): **What has happened**, **Relationships & categories**, **About you**,
+**People**, and **Guide**. **Overview** folds them back up. Use **Add folders**, **Browse all
 files**, or a folder's **Browse files** and **Scan report**. **Search files** shows
 up to 20 saved passages. **Save this answer** keeps the file, the lines, the wording
 (at most 32,768 bytes), and the day (on your own clock) that version was read. The

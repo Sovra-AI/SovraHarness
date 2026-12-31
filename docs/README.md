@@ -53,8 +53,6 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 ## Develop and test
 
 - [Roadmap](roadmap.md): the only list of work that is still open. No dates.
-- [Workflows implementation plan](superpowers/plans/2026-12-24-workflows-implementation-plan.md): the order of work in ten waves and the owner's decisions for Workflows, dated 2026-12-24. Not on `main`.
-- [Agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md): the longer reasoning behind it, dated 2026-12-23 and combined on 2026-12-24, for durable workflows, safety enforced by design, undo, approvals, deployment and regulated use, with its [research](superpowers/plans/2026-12-23-agentic-workflows-research.md) and an [attack review](superpowers/plans/2026-12-24-workflow-attack-review.md) of its safety rules. Not built.
 - [Contributing](../CONTRIBUTING.md): issues, branches, pull requests, and required checks.
 - [Native development](development.md): prerequisites, manual launch, and build caches.
 - [Performance](performance.md): measure speed, find what is slow, and keep it fast. Local benchmarks and profiles, not a product speed guarantee.
@@ -70,9 +68,9 @@ for installation and the [changelog](../CHANGELOG.md) for release history.
 
 - [Architecture](architecture.md): crate boundaries and the Command/Event protocol.
 - [Agent loop](agent-loop.md): delegation, limits, and streamed progress.
-- [OpenCode feature parity](opencode-feature-parity.md): historical comparison with OpenCode 2.4.1 at the recorded baseline (Sovra `main` at `2cd60d4`, 2026-12-08), not a fresh check of later commits. Current use is [Code tab](code-tab.md).
-- [OpenCode implementation audit](opencode-implementation-audit.md): historical source-backed findings and acceptance scenarios from the recorded audit baseline.
-- [OpenCode implementation progress](opencode-implementation-progress.md): historical finding-by-finding ledger for the audit baseline, including that batch's benchmarks and checks. A failed check there is not the current `main` CI result. Current use is [Code tab](code-tab.md).
+- [Workflow internals](workflow-internals.md): how Workflows are stored, scheduled, checked, undone and run.
+- [WebAssembly plugin sandbox](wasm-plugin-sandbox.md): how plugin code tools are approved, boxed and bounded.
+- [Advanced sign-in](advanced-sign-in.md): verification status for optional browser and project sign-in flows.
 - [Memory capture and recall](memory-capture-and-recall.md): evidence, extraction, retrieval, and withdrawal.
 - [Data mining](data-mining.md): how a recorded activity becomes a candidate pattern, the floors, and the plugin answer.
 - [File understanding](file-ontology.md): classification and bounded folder scanning.

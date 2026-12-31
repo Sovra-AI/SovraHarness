@@ -308,9 +308,11 @@ have done its work or not. The AI gets the words of the chat with your next mess
 and not those steps. So read them first, then say what is left to do. When the reply
 was building a [workflow](workflows.md#say-what-you-want), what was made is kept. Open the
 workflow and say in the chat beside it what is missing.
-The steps read the same when you press **Stop** in the middle of one. Sovra saves the chat at each
-step, so words written after the last one are not kept. Leaving a chat and coming
-back to it stops nothing.
+The steps read the same when you press **Stop** in the middle of one. While a
+reply runs through many steps, Sovra saves the chat at most every 5 seconds (or
+ten times as long as the last save took); your message, the end of a reply, a
+failure, **Stop**, closing, and locking save right away. Leaving a chat and
+coming back to it stops nothing.
 
 ## Ollama
 

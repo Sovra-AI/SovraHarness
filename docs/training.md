@@ -157,8 +157,8 @@ offered for it. To give a finished Large model to the group, press
 
 ### On a computer that helps
 
-1. Open **Groups → Borrow an AI** and, under **Your choices for this
-   computer**, turn on **Help the group train**. It is off until you turn it
+1. Open **Groups → AI & Settings** and, under **Shared AI & Training**,
+   turn on **Help train group models when idle**. It is off until you turn it
    on, and it stays as you left it when Sovra restarts.
 2. That is all. Sovra looks only while this computer is idle: the switch is
    on and **Stop helping** has not been pressed since this start, it is not

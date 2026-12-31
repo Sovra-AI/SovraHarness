@@ -256,6 +256,7 @@ claims that a design system prescribes this exact palette or layout.
   inspector yields its width on compact windows.
 - **Schedules:** the same page/card rhythm, a swimlane of past and upcoming runs,
   and a “now” marker. Repeating tasks run in the background; pause one anytime.
+- **Artifacts gallery:** saved items render as first pages inside soft frames on plain ground (`Surface::Matte`), never glass; search, tabs, filters, and open-item controls float on one `Surface::Glass` bar with `design::scroll_edge` fading the gallery beneath it. Gallery dimensions live in `crates/sovra-ui/src/design/library.rs`. A **Make something new** row starts documents, checklists, tables, web pages, pictures, diagrams, and programs in Chat.
 - **Agent cards and forms:** shared matte surfaces, section typography and native
   actions inherit the same system. Reserve shadows for floating material, not
   every repeated row.

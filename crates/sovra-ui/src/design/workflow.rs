@@ -49,8 +49,9 @@ pub struct KindTones {
 }
 
 /// The board a workflow is on: cards one under the other, joined by a line
-/// with a **+** on it. Sizes and colours are the ones of the design in
-/// `docs/superpowers/plans/2026-12-28-workflows-made-simple.md`.
+/// with a **+** on it. Behaviour and visuals are documented in
+/// `docs/workflows.md`, `docs/workflow-internals.md`, and `docs/styling.md`
+/// (*Workflow picture*).
 #[derive(Debug, Clone)]
 pub struct BoardTokens {
     pub kinds: KindTones,
