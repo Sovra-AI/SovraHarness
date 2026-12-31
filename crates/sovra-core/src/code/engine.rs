@@ -596,6 +596,87 @@ pub fn engine(id: &str) -> Option<&'static CodeEngine> {
     ENGINES.iter().find(|engine| engine.id == id)
 }
 
+/// How one engine's own terminal interface is started, as its `--help` prints it.
+struct TuiRow {
+    engine: &'static str,
+    /// A program name looked up on the person's `PATH`, never a path.
+    program: &'static str,
+    /// Comes before the model's name. Always ahead of everything else: Codex only
+    /// takes it before its `resume` subcommand.
+    model: &'static str,
+    /// Comes before the first request; `None` where the request is given bare.
+    prompt: Option<&'static str>,
+    /// Comes before the id of the conversation to carry on.
+    resume: &'static str,
+}
+
+/// One row per engine that has a terminal interface Sovra can run.
+const TUI: &[TuiRow] = &[
+    TuiRow {
+        engine: "claude",
+        program: "claude",
+        model: "--model",
+        prompt: None,
+        resume: "--resume",
+    },
+    TuiRow {
+        engine: "codex",
+        program: "codex",
+        model: "-m",
+        prompt: None,
+        resume: "resume",
+    },
+    TuiRow {
+        engine: "grok",
+        program: "grok",
+        model: "-m",
+        prompt: None,
+        resume: "-r",
+    },
+    TuiRow {
+        engine: "opencode",
+        program: "opencode",
+        model: "--model",
+        prompt: Some("--prompt"),
+        resume: "--session",
+    },
+    TuiRow {
+        engine: "antigravity",
+        program: "agy",
+        model: "--model",
+        prompt: Some("-i"),
+        resume: "--conversation",
+    },
+];
+
+/// The program and arguments that open `engine`'s own terminal interface: with a
+/// first request, or carrying on the conversation `resume` names, where the request
+/// is not sent again. Blank text counts as not given. `None` for an engine Sovra has
+/// no terminal command for. The words are separate arguments, never a shell line:
+/// whoever runs them through a shell quotes each one.
+pub fn tui_command(
+    engine: &str,
+    prompt: Option<&str>,
+    model: Option<&str>,
+    resume: Option<&str>,
+) -> Option<Vec<String>> {
+    fn given(text: Option<&str>) -> Option<&str> {
+        text.map(str::trim).filter(|text| !text.is_empty())
+    }
+    let row = TUI.iter().find(|row| row.engine == engine)?;
+    let mut command = vec![row.program];
+    if let Some(model) = given(model) {
+        command.extend([row.model, model]);
+    }
+    if let Some(id) = given(resume) {
+        command.extend([row.resume, id]);
+    } else if let Some(prompt) = given(prompt) {
+        command.extend(row.prompt);
+        command.push(prompt);
+    }
+    Some(command.into_iter().map(str::to_owned).collect())
+}
+
 /// The engine an official plugin sets up, by the plugin's repository.
 pub fn engine_for_plugin(repository: &str) -> Option<&'static CodeEngine> {
     ENGINES.iter().find(|engine| {
@@ -1320,6 +1401,89 @@ mod tests {
             engine_mode(&["build".to_owned()], PermissionMode::Auto),
             None
         );
+    }
+
+    #[test]
+    fn every_engine_has_a_terminal_command() {
+        let words = |line: &str| -> Option<Vec<String>> {
+            Some(line.split('|').map(str::to_owned).collect())
+        };
+        // (engine, with a request and a model, carried on, carried on with a model)
+        let rows = [
+            (
+                "claude",
+                "claude|--model|m|fix it",
+                "claude|--resume|abc",
+                "claude|--model|m|--resume|abc",
+            ),
+            (
+                "codex",
+                "codex|-m|m|fix it",
+                "codex|resume|abc",
+                "codex|-m|m|resume|abc",
+            ),
+            (
+                "grok",
+                "grok|-m|m|fix it",
+                "grok|-r|abc",
+                "grok|-m|m|-r|abc",
+            ),
+            (
+                "opencode",
+                "opencode|--model|m|--prompt|fix it",
+                "opencode|--session|abc",
+                "opencode|--model|m|--session|abc",
+            ),
+            (
+                "antigravity",
+                "agy|--model|m|-i|fix it",
+                "agy|--conversation|abc",
+                "agy|--model|m|--conversation|abc",
+            ),
+        ];
+        assert_eq!(rows.len(), ENGINES.len(), "a row for every engine");
+        for (id, start, resume, resume_on) in rows {
+            assert!(engine(id).is_some(), "{id} is an engine Sovra knows");
+            assert_eq!(
+                tui_command(id, Some("fix it"), Some("m"), None),
+                words(start),
+                "{id}"
+            );
+            assert_eq!(
+                tui_command(id, None, None, Some("abc")),
+                words(resume),
+                "{id}"
+            );
+            // Carrying on never sends the first request again.
+            assert_eq!(
+                tui_command(id, Some("fix it"), Some("m"), Some("abc")),
+                words(resume_on),
+                "{id}"
+            );
+            let program = words(start).map(|words| words[..1].to_vec());
+            assert_eq!(tui_command(id, None, None, None), program, "{id}");
+            assert_eq!(
+                tui_command(id, Some("  \n"), Some(" "), Some("")),
+                program,
+                "{id}: blank text is not given"
+            );
+        }
+        assert_eq!(
+            tui_command("opencode", Some("fix it"), None, None),
+            words("opencode|--prompt|fix it")
+        );
+        assert_eq!(
+            tui_command("claude", Some("fix it\nand test it"), None, None),
+            words("claude|fix it\nand test it"),
+            "a request stays one argument"
+        );
+    }
+
+    #[test]
+    fn an_unknown_engine_has_no_terminal_command() {
+        assert_eq!(tui_command("emacs", Some("fix it"), None, None), None);
+        assert_eq!(tui_command("", None, None, Some("abc")), None);
+        assert_eq!(tui_command("Claude", None, None, None), None);
     }
 
     #[test]
