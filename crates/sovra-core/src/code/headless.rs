@@ -460,6 +460,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::AgentNotStarted { .. }
         | CodeEvent::AgentsTold { .. }
         | CodeEvent::AskedByPhone
+        | CodeEvent::OpenedByPhone { .. }
         | CodeEvent::Error(_) => None,
     }
 }
