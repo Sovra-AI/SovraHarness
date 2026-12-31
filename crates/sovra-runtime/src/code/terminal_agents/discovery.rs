@@ -10,13 +10,23 @@ use std::{
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 use {
+    super::labels::Known,
     sovra_core::code::GitWorktree,
     std::{
-        collections::{BTreeMap, BTreeSet},
-        sync::{Mutex, PoisonError},
-        time::{Duration, Instant},
+        collections::{BTreeSet, HashMap},
+        sync::LazyLock,
     },
 };
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod worktrees;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) use worktrees::Trees;
+
+/// No terminal tools are looked for here, so there are no lists to keep.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[derive(Clone, Default)]
+pub(super) struct Trees;
 
 #[cfg(target_os = "linux")]
 pub(super) fn terminal_ancestor(pid: u32) -> Option<Agent> {
@@ -29,18 +39,8 @@ pub(super) fn codex_daemon_ancestor(pid: u32) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn antigravity_daemons() -> Vec<u32> {
-    linux::antigravity_daemons()
-}
-
-#[cfg(target_os = "linux")]
 pub(super) fn antigravity_daemon_ancestor(pid: u32) -> bool {
     linux::antigravity_daemon_ancestor(pid)
-}
-
-#[cfg(not(target_os = "linux"))]
-pub(super) fn antigravity_daemons() -> Vec<u32> {
-    Vec::new()
 }
 
 #[cfg(target_os = "linux")]
@@ -88,16 +88,16 @@ pub(super) async fn scan(
             })
             .collect::<Vec<_>>();
         #[cfg(target_os = "linux")]
-        let agents = linux::all(config.as_deref());
+        let (agents, servers) = linux::all(config.as_deref());
         #[cfg(target_os = "macos")]
-        let agents = {
+        let (agents, servers) = {
             drop(config);
-            Vec::<Agent>::new()
+            (Vec::<Agent>::new(), Vec::new())
         };
-        (projects, agents)
+        (projects, agents, servers)
     })
     .await;
-    let Ok((projects, agents)) = canonical else {
+    let Ok((projects, agents, servers)) = canonical else {
         return Vec::new();
     };
     #[cfg(target_os = "macos")]
@@ -116,10 +116,10 @@ pub(super) async fn scan(
     // sessions. A history index can be absent, locked or of a newer version.
     let fallback = live.clone();
     tokio::task::spawn_blocking(move || {
-        let paths = scopes.paths();
+        let paths = super::folders::Folders::new(scopes.paths());
         let mut more = super::cli_activity::collect(&home, &variables, &paths, &mut live);
         more.extend(super::google_open::collect(
-            &home, &variables, &paths, &mut live,
+            &home, &variables, &paths, &servers, &mut live,
         ));
         live.extend(more.into_iter().filter_map(|agent| scopes.attach(agent)));
         finish(live)
@@ -128,44 +128,13 @@ pub(super) async fn scan(
     .unwrap_or(fallback)
 }
 
-/// Each project's worktrees as Git last listed them. A scan runs every few seconds;
-/// starting Git for every project each time cost far more than the rest of it, and
-/// worktrees come and go a few times a day. Anything the person does asks again.
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
-#[derive(Clone, Default)]
-pub(super) struct Trees(Arc<Mutex<BTreeMap<PathBuf, Listed>>>);
-
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
-type Listed = (Instant, Vec<GitWorktree>);
-
-/// No terminal tools are looked for here, so there are no lists to keep.
-#[cfg(not(any(target_os = "linux", target_os = "macos", test)))]
-#[derive(Clone, Default)]
-pub(super) struct Trees;
-
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
-impl Trees {
-    const KEEP: Duration = Duration::from_secs(30);
-
-    fn get(&self, folder: &Path) -> Option<Vec<GitWorktree>> {
-        let lists = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let (listed, trees) = lists.get(folder)?;
-        (listed.elapsed() < Self::KEEP).then(|| trees.clone())
-    }
-
-    fn put(&self, folder: PathBuf, trees: Vec<GitWorktree>) {
-        let mut lists = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        lists.retain(|_, (listed, _)| listed.elapsed() < Self::KEEP);
-        lists.insert(folder, (Instant::now(), trees));
-    }
-}
-
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Scopes {
     // A direct project wins over a sibling at the same depth.
-    roots: BTreeMap<PathBuf, String>,
-    branches: BTreeMap<PathBuf, Option<String>>,
+    roots: HashMap<PathBuf, String>,
+    branches: HashMap<PathBuf, Option<String>>,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
@@ -191,11 +160,15 @@ impl Scopes {
         }
     }
 
+    /// In the same order every time, so that a scan can tell that they are the same.
     fn paths(&self) -> Vec<String> {
-        self.roots
+        let mut paths = self
+            .roots
             .keys()
             .filter_map(|p| p.to_str().map(str::to_owned))
-            .collect()
+            .collect::<Vec<_>>();
+        paths.sort_unstable();
+        paths
     }
 
     fn attach(&self, mut agent: Agent) -> Option<Agent> {
@@ -227,10 +200,11 @@ impl Scopes {
 
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 fn finish(mut agents: Vec<Agent>) -> Vec<Agent> {
+    static LABELS: LazyLock<Known> = LazyLock::new(Known::default);
     let mut seen = BTreeSet::new();
     let mut ids = BTreeSet::new();
     agents.sort_by_key(|agent| (agent.saved, std::cmp::Reverse(agent.updated_at)));
-    agents.retain_mut(|agent| {
+    agents.retain(|agent| {
         if agent.id.is_empty() || !ids.insert(agent.id.clone()) {
             return false;
         }
@@ -242,9 +216,9 @@ fn finish(mut agents: Vec<Agent>) -> Vec<Agent> {
                 return false;
             }
         }
-        agent.check_labels();
         true
     });
+    LABELS.check(&mut agents);
     agents
 }
 
@@ -252,20 +226,30 @@ fn finish(mut agents: Vec<Agent>) -> Vec<Agent> {
 async fn scopes(projects: &[(PathBuf, String)], known: &Trees, fresh: bool) -> Scopes {
     use super::super::git;
     use futures::{StreamExt as _, stream};
+    use std::time::Duration;
+    use worktrees::Look;
     let mut result = Scopes::default();
     for (folder, name) in projects {
         result.include(folder, name, &[]);
     }
     let mut wanted = Vec::new();
     for (folder, name) in projects {
-        match known.get(folder).filter(|_| !fresh) {
+        match known.recent(folder).filter(|_| !fresh) {
             Some(trees) => result.include(folder, name, &trees),
             None => wanted.push((folder.clone(), name.clone())),
         }
     }
     let mut queries = stream::iter(wanted)
         .map(|(folder, name)| async move {
-            let trees = match git::git_env(
+            let (lists, at) = (known.clone(), folder.clone());
+            let marks = match tokio::task::spawn_blocking(move || lists.look(&at, fresh)).await {
+                Ok(Look::Same(trees)) => return (folder, name, trees),
+                Ok(Look::Ask(marks)) => marks,
+                Err(_) => None,
+            };
+            #[cfg(test)]
+            super::testing::git_started();
+            let (marks, trees) = match git::git_env(
                 &folder,
                 &[("GIT_ALLOW_PROTOCOL", ""), ("GIT_NO_LAZY_FETCH", "1")],
                 &[
@@ -282,9 +266,12 @@ async fn scopes(projects: &[(PathBuf, String)], known: &Trees, fresh: bool) -> S
             )
             .await
             {
-                Ok((true, data, _)) => GitWorktree::parse_list(&data),
-                _ => Vec::new(),
+                Ok((true, data, _)) => (marks, GitWorktree::parse_list(&data)),
+                Ok((false, _, error)) if git::turned_down(&error) => (marks, Vec::new()),
+                // Stopped, refused or not installed: ask again soon.
+                _ => (None, Vec::new()),
             };
+            known.put(folder.clone(), marks, trees.clone());
             (folder, name, trees)
         })
         .buffered(4);
@@ -294,7 +281,6 @@ async fn scopes(projects: &[(PathBuf, String)], known: &Trees, fresh: bool) -> S
         tokio::time::timeout_at(deadline, queries.next()).await
     {
         result.include(&folder, &name, &trees);
-        known.put(folder, trees);
     }
     result
 }
@@ -494,6 +480,7 @@ mod linux {
     use nix::unistd::Uid;
     use serde::Deserialize;
     use std::{
+        collections::HashMap,
         fs,
         io::Read as _,
         os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
@@ -526,6 +513,28 @@ mod linux {
                 .filter(|p| *p > 1 && *p != *at)
         })
         .take(64)
+    }
+
+    /// Whose child each process is, looked up once for all the tools of one scan:
+    /// the same few shells and windows started most of them.
+    #[derive(Default)]
+    struct Family(HashMap<u32, (Option<u32>, bool)>);
+
+    impl Family {
+        /// The processes `pid` comes from, and itself, with whether each is Sovra.
+        fn of(&mut self, pid: u32) -> impl Iterator<Item = (u32, bool)> {
+            let mut next = Some(pid);
+            std::iter::from_fn(move || {
+                let at = next?;
+                let (parent, ours) = *self
+                    .0
+                    .entry(at)
+                    .or_insert_with(|| (ancestors(at).nth(1), sovra(at)));
+                next = parent;
+                Some((at, ours))
+            })
+            .take(64)
+        }
     }
 
     fn sovra(pid: u32) -> bool {
@@ -602,18 +611,6 @@ mod linux {
         found
     }
 
-    pub(super) fn antigravity_daemons() -> Vec<u32> {
-        let Ok(entries) = fs::read_dir("/proc") else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-            .filter(|pid| antigravity_server(*pid) && !ancestors(*pid).any(sovra))
-            .take(32)
-            .collect()
-    }
-
     fn valid_terminal(path: &Path) -> bool {
         let Some(name) = path.to_str() else {
             return false;
@@ -623,17 +620,19 @@ mod linux {
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     }
 
-    fn read_agent(pid: u32, config: Option<&Path>) -> Option<Agent> {
+    /// The program of a process that may be one of the tools.
+    fn tool(pid: u32) -> Option<PathBuf> {
+        fs::read_link(path(pid).join("exe"))
+            .ok()
+            .filter(|exe| runtime(exe) || native(exe).is_some())
+    }
+
+    fn read_agent(pid: u32, config: Option<&Path>, family: &mut Family) -> Option<Agent> {
         let base = path(pid);
-        let tool = || {
-            fs::read_link(base.join("exe"))
-                .ok()
-                .filter(|exe| runtime(exe) || native(exe).is_some())
-        };
         // Nearly every process is no tool at all, and one look says so.
-        tool()?;
+        tool(pid)?;
         let identity = stat(pid)?;
-        let exe = tool()?;
+        let exe = tool(pid)?;
         let terminal = fs::read_link(base.join("fd/0")).ok()?;
         if !valid_terminal(&terminal) {
             return None;
@@ -648,7 +647,7 @@ mod linux {
         if !folder.starts_with('/')
             || folder.ends_with(" (deleted)")
             || folder.chars().any(char::is_control)
-            || ancestors(pid).any(sovra)
+            || family.of(pid).any(|(_, ours)| ours)
         {
             return None;
         }
@@ -686,24 +685,35 @@ mod linux {
             .take_while(|at| {
                 !app_server(*at) && !antigravity_server(*at) && (*at == pid || !sovra(*at))
             })
-            .find_map(|at| read_agent(at, claude_dir.as_deref()))
+            .find_map(|at| read_agent(at, claude_dir.as_deref(), &mut Family::default()))
     }
 
-    pub(super) fn all(config: Option<&Path>) -> Vec<Agent> {
+    /// The tools that run in a terminal, and Antigravity's servers, which have none.
+    pub(super) fn all(config: Option<&Path>) -> (Vec<Agent>, Vec<u32>) {
+        let mut servers = Vec::new();
+        let mut family = Family::default();
         let Ok(entries) = fs::read_dir("/proc") else {
-            return Vec::new();
+            return (Vec::new(), servers);
         };
         let mut tools = entries
             .flatten()
             .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-            .filter_map(|pid| read_agent(pid, config))
+            .filter_map(|pid| {
+                if native(&tool(pid)?) == Some(Provider::Antigravity) && antigravity_server(pid) {
+                    if servers.len() < 32 && !family.of(pid).any(|(_, ours)| ours) {
+                        servers.push(pid);
+                    }
+                    return None;
+                }
+                read_agent(pid, config, &mut family)
+            })
             .take(256)
             .collect::<Vec<_>>();
         // Some package managers keep a Node parent alive on the same tty as
         // the agent binary. The binary must be the card (and the hook owner).
         let mut wrappers = std::collections::BTreeSet::new();
         for child in &tools {
-            for parent in ancestors(child.pid).skip(1) {
+            for (parent, _) in family.of(child.pid).skip(1) {
                 if tools.iter().any(|a| {
                     a.pid == parent && a.provider == child.provider && a.terminal == child.terminal
                 }) {
@@ -713,7 +723,7 @@ mod linux {
         }
         tools.retain(|a| !wrappers.contains(&a.pid));
         tools.sort_by_key(|a| a.pid);
-        tools
+        (tools, servers)
     }
 
     #[derive(Deserialize)]
@@ -791,12 +801,29 @@ mod linux {
         }
         serde_json::from_reader(file.take(32768)).ok()
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_family_is_looked_up_once_and_says_who_a_process_comes_from() {
+            let me = std::process::id();
+            let right = ancestors(me).map(|at| (at, sovra(at))).collect::<Vec<_>>();
+            assert_eq!(right[0], (me, true));
+            let mut family = Family::default();
+            for _ in 0..2 {
+                assert_eq!(family.of(me).collect::<Vec<_>>(), right);
+            }
+            assert_eq!(family.0.len(), right.len());
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{Agent, BTreeMap, Duration, Path, interactive, native, runtime};
-    use std::process::Stdio;
+    use super::{Agent, Path, interactive, native, runtime};
+    use std::{collections::BTreeMap, process::Stdio, time::Duration};
     use tokio::io::AsyncReadExt as _;
 
     // Never use a shell or a project-provided executable. A blocked lsof must

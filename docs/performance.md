@@ -527,6 +527,41 @@ in GPUI. After **Training** has been opened once, the graphics library keeps one
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
 
+### Looking for other coding agents
+
+Sovra looks every 5 seconds for Claude, Codex, Grok, Antigravity, Gemini and OpenCode in
+the open projects, also while nobody looks: notifications and paired phones need it. One
+look in a made-up home folder where nothing changed, with 100 projects of three worktrees
+each, 256 Claude jobs and 300 saved sessions of each program, in a development build on one
+busy Linux machine with 940 processes:
+
+| One look | Before | Now |
+| --- | --- | --- |
+| Files and databases opened | 1,418 | 2 |
+| Git started, in the measured minute | 100 times | 0 |
+| Processor time, Git included | 200 to 240 ms | about 60 ms |
+
+What keeps it that way, in `crates/sovra-runtime/src/code/terminal_agents/`:
+
+- **A file is read again only when its size or times changed** (`cli_activity/remembered.rs`),
+  and a folder is listed again only when a name came or went. One that changed in the last
+  2 seconds is read every time.
+- **A database is asked again only when somebody wrote to it** (`databases.rs`), or when
+  that was less than 30 seconds ago. An answer that was refused or cut short is never kept.
+- **Git is asked about worktrees only when `HEAD`, the list of worktrees or a worktree's
+  folder changed** (`discovery/worktrees.rs`). That is looked at every 30 seconds, as often
+  as Git was started before. Git also goes by settings Sovra does not look at, so it is
+  asked every 10 minutes in any case, and at once when the person does something.
+- **Labels are checked for secrets once**, until they change (`labels.rs`).
+
+About 9 of the milliseconds are Linux saying which programs run. The tests in
+`tick_tests.rs` hold the number of files, those in `worktrees.rs` how often Git starts and
+that every kind of change is seen. To measure it again, which takes a minute:
+
+```sh
+cargo test -p sovra-runtime --lib tick_tests::what_a_look_costs -- --ignored --nocapture
+```
+
 ## Memory on Linux
 
 Sovra asks for its own memory through [jemalloc](https://github.com/tikv/jemallocator)
@@ -561,6 +596,8 @@ closed. **Do not make it smaller** through `surrealkv_max_memtable_size` with Su
 each time the buffer is full, the save that filled it is lost if Sovra is killed before the
 next one is written ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)),
 and a smaller size on an existing folder lost 268 of 300 chats' newest version in a test.
+
+||||||| parent of 349b7d44 (⚡ perf(code): a look for other coding agents that finds nothing new costs little)
 
 ## Workflow screens
 
