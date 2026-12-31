@@ -716,6 +716,8 @@ async fn a_goal_start_that_cannot_be_sent_keeps_the_paused_goal_and_not_the_word
             own_copy: false,
             starting_point: sovra_core::code::starting_point::StartingPoint::Never,
             feature: None,
+            surface: sovra_core::code::Surface::Transcript,
+            engine_model: None,
         }),
     );
     let CodeEvent::Opened(started) =

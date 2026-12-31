@@ -94,6 +94,7 @@ fn agent(id: &str, title: &str, engine: Option<&str>) -> CodeSessionSummary {
         language: None,
         worktree_root: None,
         project: None,
+        surface: sovra_core::code::Surface::Transcript,
     }
 }
 
@@ -396,6 +397,8 @@ fn a_new_agent_starts_from_one_box_and_gets_its_own_copy_when_one_is_busy(cx: &m
                 mode: PermissionMode::Manual,
                 own_copy: true,
                 starting_point: sovra_core::code::starting_point::StartingPoint::Ask,
+                surface: sovra_core::code::Surface::Transcript,
+                engine_model: None,
             })
         );
         // It could not start: the words come back and the reason is said.

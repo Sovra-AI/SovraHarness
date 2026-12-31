@@ -852,7 +852,9 @@ impl CodeRuntime {
                             | CodeCommand::NewWorktree { .. }
                             | CodeCommand::RemoveWorktree { .. }
                     );
-                actor.dispatch(command).await;
+                // A start now carries more, which took this future past the size
+                // that is kept on the stack.
+                Box::pin(actor.dispatch(command)).await;
                 if follow {
                     actor.follow_terminal_projects(refresh).await;
                 }
@@ -5150,7 +5152,7 @@ impl Actor {
         }
         // What was asked of this session while it stopped or was saved, in order.
         for command in run.deferred {
-            self.dispatch(command).await;
+            Box::pin(self.dispatch(command)).await;
         }
     }
 
@@ -7014,6 +7016,7 @@ impl Actor {
                 .filter_map(|saved| saved.worktree_root.as_ref())
                 .find(|root| folder_path.starts_with(root))
                 .cloned(),
+            surface: sovra_core::code::Surface::Transcript,
         };
         if let Some(like) = like {
             session.title = like.title;

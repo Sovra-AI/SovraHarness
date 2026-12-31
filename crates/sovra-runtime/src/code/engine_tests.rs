@@ -743,6 +743,7 @@ fn two_agents() -> sovra_core::code::agent_talk::Briefing {
         thinking: sovra_core::ai_tiers::ThinkingLevel::default(),
         engine: None,
         agent: None,
+        surface: sovra_core::code::Surface::Transcript,
     };
     let mut board = AgentBoard::default();
     let now = sovra_core::Timestamp(1);

@@ -402,6 +402,8 @@ impl AgentOperation {
                     own_copy: *own_copy,
                     starting_point: StartingPoint::Never,
                     feature: None,
+                    surface: crate::code::Surface::Transcript,
+                    engine_model: None,
                 })
             }
         })

@@ -145,6 +145,8 @@ async fn begin(
             own_copy,
             starting_point: StartingPoint::Ask,
             feature: goal.and_then(Feature::new),
+            surface: sovra_core::code::Surface::Transcript,
+            engine_model: None,
         }),
     );
     match event(client, |event| matches!(event, CodeEvent::Opened(_))).await {

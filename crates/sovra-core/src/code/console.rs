@@ -15,6 +15,11 @@ pub const PANE_ROWS: u16 = 20;
 /// The number of an agent's first terminal. Terminals are numbered from here and a
 /// closed one's number is given to the next that opens.
 pub const FIRST: u32 = 1;
+/// The terminal that runs a terminal session's own program
+/// ([`super::Surface::Terminal`]) instead of a shell. Below [`FIRST`], so
+/// [`next_number`] never hands it out and the person's own terminals keep their
+/// numbers beside it.
+pub const AGENT: u32 = 0;
 /// Most terminals one agent keeps open, and most open in all: each is a running
 /// shell with its history in memory.
 pub const MAX_PER_AGENT: usize = 4;
@@ -881,6 +886,21 @@ mod tests {
         assert_eq!(next_number([1, 2]), 3);
         assert_eq!(next_number([1, 3]), 2);
         assert_eq!(next_number([2, 3]), 1);
+    }
+
+    #[test]
+    fn the_programs_own_terminal_is_never_given_to_another() {
+        const { assert!(AGENT < FIRST) };
+        assert_ne!(next_number([]), AGENT);
+        // Open or not, it takes no number from the person's own terminals.
+        assert_eq!(next_number([AGENT]), FIRST);
+        assert_eq!(next_number([AGENT, 1, 2]), 3);
+        let mut open = vec![AGENT];
+        for _ in 0..MAX_OPEN {
+            let number = next_number(open.iter().copied());
+            assert_ne!(number, AGENT);
+            open.push(number);
+        }
     }
 
     #[test]

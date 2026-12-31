@@ -68,21 +68,21 @@ Not yet confirmed, so not relied on in Phase 1: a per-process hook or notify opt
 
 **Files:** `crates/sovra-core/src/code/engine.rs`, tests beside it.
 
-- [ ] Test `every_engine_has_a_terminal_command`: for each of `claude`, `codex`, `grok`, `opencode`, `antigravity`, `tui_command(id, Some("fix it"), Some("m"), None)` equals the row in the table above, and `tui_command(id, None, None, Some("abc"))` equals the resume form. An unknown id gives `None`.
-- [ ] Implement `pub fn tui_command(engine: &str, prompt: Option<&str>, model: Option<&str>, resume: Option<&str>) -> Option<Vec<String>>` as one data row per engine.
-- [ ] Commit `✨ feat(code): the terminal command for each coding program`.
+- [x] Test `every_engine_has_a_terminal_command`: for each of `claude`, `codex`, `grok`, `opencode`, `antigravity`, `tui_command(id, Some("fix it"), Some("m"), None)` equals the row in the table above, and `tui_command(id, None, None, Some("abc"))` equals the resume form. An unknown id gives `None`.
+- [x] Implement `pub fn tui_command(engine: &str, prompt: Option<&str>, model: Option<&str>, resume: Option<&str>) -> Option<Vec<String>>` as one data row per engine.
+- [x] Commit `✨ feat(code): the terminal command for each coding program`.
 
 ## Task 3: Surface and terminal state (core)
 
 **Files:** `crates/sovra-core/src/code/mod.rs`, new `terminal_state.rs`, `board.rs`, `console.rs`.
 
-- [ ] `pub enum Surface { Transcript, Terminal }`, serde default `Transcript`, on `CodeSessionSummary` and `AgentStart`. Test: a session file saved without the field reads as `Transcript`.
-- [ ] `AgentStart.engine_model: Option<String>` (the program's own model name, for example `haiku`).
-- [ ] `console::AGENT: u32 = 0`, never handed out by `next_number`. Test.
-- [ ] `terminal_state.rs`: `pub enum TerminalState { Starting, Working, Waiting { rang: bool }, Ended { ok: bool } }` and `pub fn fold(signals: &Signals, now_ms: u64) -> TerminalState` where `Signals { last_output_ms, bells_seen, bells_answered, ended: Option<bool>, started_ms }`. Rules, each with a test: output within 2,000 ms is `Working`; quiet for 2,000 ms or more is `Waiting`; a bell since the person last typed sets `rang`; an exit wins over everything; before any output it is `Starting`.
-- [ ] `pub fn working_on(title: &str, request: &str) -> String`: the program's window title when it set one, else the first line of the request, at most 80 characters. Tests.
-- [ ] `CodeEvent::TerminalAgent { session_id, state, working_on }`; `board.rs` maps `Waiting` to the card's needs-you state and `Working` to working. Tests in `board_tests.rs`.
-- [ ] Commit `✨ feat(code): a session can be a program's own terminal`.
+- [x] `pub enum Surface { Transcript, Terminal }`, serde default `Transcript`, on `CodeSessionSummary` and `AgentStart`. Test: a session file saved without the field reads as `Transcript`.
+- [x] `AgentStart.engine_model: Option<String>` (the program's own model name, for example `haiku`).
+- [x] `console::AGENT: u32 = 0`, never handed out by `next_number`. Test.
+- [x] `terminal_state.rs`: `pub enum TerminalState { Starting, Working, Waiting { rang: bool }, Ended { ok: bool } }` and `pub fn fold(signals: &Signals, now_ms: u64) -> TerminalState` where `Signals { last_output_ms, bells_seen, bells_answered, ended: Option<bool>, started_ms }`. Rules, each with a test: output within 2,000 ms is `Working`; quiet for 2,000 ms or more is `Waiting`; a bell since the person last typed sets `rang`; an exit wins over everything; before any output it is `Starting`.
+- [x] `pub fn working_on(title: &str, request: &str) -> String`: the program's window title when it set one, else the first line of the request, at most 80 characters. Tests.
+- [x] `CodeEvent::TerminalAgent { session_id, state, working_on }`; `board.rs` maps `Waiting` to the card's needs-you state and `Working` to working. Tests in `board_tests.rs`.
+- [x] Commit `✨ feat(code): a session can be a program's own terminal`.
 
 ## Task 4: Run and watch the program (runtime)
 

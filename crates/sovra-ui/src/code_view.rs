@@ -1682,6 +1682,7 @@ impl CodeView {
             | CodeEvent::Folder { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
+            | CodeEvent::TerminalAgent { .. }
             | CodeEvent::Integration(_)
             | CodeEvent::GitMap(_)
             | CodeEvent::Git { .. }

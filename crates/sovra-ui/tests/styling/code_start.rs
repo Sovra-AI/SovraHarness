@@ -48,6 +48,8 @@ fn start(own_copy: bool, starting_point: StartingPoint) -> AgentStart {
         mode: PermissionMode::Manual,
         own_copy,
         starting_point,
+        surface: sovra_core::code::Surface::Transcript,
+        engine_model: None,
     }
 }
 

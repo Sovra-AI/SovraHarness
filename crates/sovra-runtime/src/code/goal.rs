@@ -671,6 +671,7 @@ mod tests {
             language: None,
             worktree_root: None,
             project: None,
+            surface: sovra_core::code::Surface::Transcript,
         };
         actor.book.sessions.push(session.clone());
         actor.book.goal_serial = 1;

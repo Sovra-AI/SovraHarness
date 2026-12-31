@@ -364,6 +364,8 @@ impl CodeView {
             own_copy,
             // The person is asked before a starting point is saved.
             starting_point: StartingPoint::Ask,
+            surface: sovra_core::code::Surface::Transcript,
+            engine_model: None,
         };
         self.new_agent.started = Some(StartedAgent {
             title: start.title(),
