@@ -30,11 +30,11 @@ settings live outside the folder the installer replaces.
 - **From your workflow "Morning note".** What a workflow's own step says stands
   under that title, which Sovra writes. One workflow keeps at most five of these.
   A question a workflow asks is `Your workflow "Morning note" needs you`.
-- **Project reminders.** Give a [board card](projects.md#track-tasks-and-link-code)
-  a reminder, or write `Todo: Call Malik tomorrow at 9am` in meeting notes
-  and save it as a card. The computer checks its local clock every five
+- **Project reminders.** Give a [task](projects.md#track-tasks-and-link-code)
+  a reminder, or write `Action: Call Malik tomorrow at 9am` in meeting notes
+  and save it as a task. The computer checks its local clock every five
   seconds while Sovra runs and catches up when it starts again. **Open board**
-  takes you to that project. A completed or archived card does not alert.
+  takes you to that project. A completed or archived task does not alert.
   A paired phone gets the same bell item when it refreshes. The notification
   shows the project name, task and reminder time.
 - **The Update pill.** Only while a downloaded version waits: a small **Update**
