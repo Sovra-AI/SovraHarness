@@ -112,7 +112,7 @@ Add public/private GitHub plugins or a folder.
 | [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
 | [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
 | [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux computer pool (not normal Windows or Mac). |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux computer pool (not a normal Windows or Mac). |
 | [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files. |
 | [Claude](https://github.com/Sovra-AI/sovra-claude) | Use Claude for coding in your projects. |
 | [Codex](https://github.com/Sovra-AI/sovra-codex) | Use Codex for coding in your projects. |
@@ -323,9 +323,9 @@ Found a bug? [Report it](docs/bug-reports.md). Helping out? Read [Contributing](
 
 ## License
 
-Free to use with commercial limits under [LICENSE](LICENSE) (Sustainable Use License, fair-code, not OSI open-source).
+Sovra is free to use, with limits on commercial use. [LICENSE](LICENSE) is Sovra's Sustainable Use License, a fair-code license, not an OSI open-source license.
 
-It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in the folder, are under [LICENSE_EE.md](LICENSE_EE.md).
+It covers only source on `main`. Files with `.ee.` in the name, or `.ee` in the folder, are under [LICENSE_EE.md](LICENSE_EE.md).
 
 <br>
 
