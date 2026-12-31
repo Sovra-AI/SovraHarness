@@ -2235,6 +2235,68 @@ fn the_question_about_a_project_comes_into_sight(cx: &mut TestAppContext) {
     }
 }
 
+/// A press starts the sentence and sends nothing; words the person typed stay.
+#[gpui_kit::test]
+fn something_new_starts_a_sentence_in_chat(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 794.);
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+            "plan",
+            ArtifactKind::Checklist,
+            "List",
+            1,
+        )])))
+        .unwrap();
+    settle(cx);
+    let words = |window: &gpui_kit::Window| {
+        window
+            .find_by_label("Message Sovra")
+            .value()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        let artifacts = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+            window.render_frame(cx);
+            window.render_frame(cx);
+        };
+        artifacts(window, cx);
+        assert!(
+            window.find("artifact-makes").bounds().bottom()
+                <= window.find(("artifact-card", 0usize)).bounds().top()
+        );
+        window.click(("artifact-make", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert_eq!(words(window), "Write a document about ");
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("My own words", window, cx);
+        });
+        artifacts(window, cx);
+        window.click(("artifact-make", 1usize), cx);
+        window.render_frame(cx);
+        assert_eq!(words(window), "My own words");
+        artifacts(window, cx);
+        window.click("library-more", cx);
+        window.render_frame(cx);
+        window.click("artifact-favorites", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("artifact-makes").is_none(),
+            "it gives way to a filter"
+        );
+    })
+    .unwrap();
+    assert!(
+        !drain(&commands).iter().any(|command| matches!(
+            command,
+            Command::RunPrompt { .. } | Command::RunWithFiles { .. }
+        )),
+        "nothing is sent by it"
+    );
+}
+
 /// What was said about the last thing goes when the person does the next one.
 #[gpui_kit::test]
 fn a_notice_goes_when_the_person_goes_on(cx: &mut TestAppContext) {

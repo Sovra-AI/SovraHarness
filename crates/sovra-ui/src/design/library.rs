@@ -1,52 +1,97 @@
-//! The look of the Artifacts library: its rows, and the plain words that choose
-//! what is listed.
+//! The look of the Artifacts gallery: how large its pictures are, and the
+//! plain words that choose what is listed.
 
 use gpui_kit::component::button::{ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, button::Button};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    App, Bounds, ElementId, Hsla, IntoElement, Pixels, Rems, ScrollHandle, SharedString,
-    Styled as _, canvas, point,
+    App, Bounds, ElementId, Hsla, IntoElement, Pixels, Rems, ScrollHandle, SharedString, Styled,
+    canvas, point,
 };
 
 use super::{TextRole, button, scroll_by, styles::SovraStyled as _, tokens};
 
-/// Sizes only the library uses.
+/// Sizes only the gallery uses.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LibraryTokens {
-    /// The project or folder of a piece, beside its name.
-    pub place: Rems,
-    /// When it changed, at the end of its row.
-    pub when: Rems,
-    /// The least the search field is wide.
-    pub search: Rems,
+    /// How tall the picture of a piece is.
+    pub picture: Rems,
+    /// The same where tiles stand one under the other, so that the name of the
+    /// piece is in sight too in a small window with large text.
+    pub picture_low: Rems,
+    /// How far down its frame a page begins, and while the pointer is on it.
+    pub page_top: Rems,
+    pub page_top_lit: Rems,
+    pub frame_radius: Rems,
+    /// The frame that shows beside a page, and beside a narrow one.
+    pub page_side: Rems,
+    pub page_side_narrow: Rems,
+    /// The coloured part of what makes something new.
+    pub make: Rems,
+    /// The least one of those is wide.
+    pub make_least: Rems,
+    /// The sign in a picture that has no words of its own to show.
+    pub sign: Rems,
+    /// The least a tile is wide.
+    pub tile: Rems,
     /// The details beside an open piece.
     pub side: Rems,
-    /// What opens from the bar over the list.
+    /// What opens from the bar over the gallery.
     pub panel: Rems,
-    /// The least height that is still of use under its button.
-    pub panel_least: Rems,
 }
 
 pub(crate) const LIBRARY: LibraryTokens = LibraryTokens {
-    place: Rems(8.),
-    when: Rems(6.5),
-    search: Rems(14.),
+    picture: Rems(12.5),
+    picture_low: Rems(7.),
+    page_top: Rems(2.25),
+    page_top_lit: Rems(1.5),
+    frame_radius: Rems(1.),
+    page_side: Rems(1.5),
+    page_side_narrow: Rems(4.),
+    make: Rems(5.),
+    make_least: Rems(5.5),
+    sign: Rems(2.),
+    tile: Rems(14.),
     side: Rems(19.),
     panel: Rems(27.),
-    panel_least: Rems(11.),
 };
 
-/// A row's ground while the pointer is on it.
-pub(crate) fn row_lit(cx: &App) -> Hsla {
-    cx.theme().foreground.alpha(0.05)
+/// The most tiles side by side: more would make each too small to read.
+pub(crate) const MOST_TILES: usize = 4;
+
+/// A page as it lies in its frame: its ground and its ink. Paper is light in both
+/// themes, and a little dimmed in the dark one. What a program reads is on a dark page.
+pub(crate) fn page(for_a_program: bool, cx: &App) -> (Hsla, Hsla) {
+    use super::palette::{WHITE, colour, palette};
+    use gpui_kit::component::ThemeMode::{Dark, Light};
+    if for_a_program {
+        let p = palette(Dark);
+        return (colour(p.side), colour(p.text));
+    }
+    let paper = if cx.theme().mode.is_dark() {
+        colour(WHITE).blend(colour(palette(Dark).canvas).alpha(0.14))
+    } else {
+        colour(WHITE)
+    };
+    (paper, colour(palette(Light).text))
 }
 
-/// The part of a row that is pressed. The row lights up as a whole, so this has
-/// no ground of its own.
-pub(crate) fn row_button(id: impl Into<ElementId>, cx: &App) -> Button {
+/// The ground and the sign of what makes one kind of thing. Colour is for making
+/// something: what a person made stays calm.
+pub(crate) fn make_tone(tone: super::workflow::KindTone, cx: &App) -> (Hsla, Hsla) {
+    let strong = if cx.theme().mode.is_dark() { 0.3 } else { 0.16 };
+    (tokens(cx).canvas.blend(tone.ink.alpha(strong)), tone.ink)
+}
+
+/// A picture's ground while the pointer is on its tile.
+pub(crate) fn lifted(ground: Hsla, ink: Hsla) -> Hsla {
+    ground.blend(ink.opacity(0.07))
+}
+
+/// A press whose look is what it holds: it has no ground of its own.
+pub(crate) fn plain_button(id: impl Into<ElementId>, cx: &App) -> Button {
     let none = super::unseen();
-    button(id, "", cx)
+    Styled::rounded(button(id, "", cx), LIBRARY.frame_radius)
         .custom(
             ButtonCustomVariant::new(cx)
                 .color(none)

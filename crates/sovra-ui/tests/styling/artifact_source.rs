@@ -199,8 +199,12 @@ fn assert_source(
     let blurb = window.find(blurb_id);
     let label = blurb.label().unwrap_or_default();
     assert!(
-        label.ends_with(" lines") && !label.contains("fn main"),
-        "a program is told in words, not shown as code, at {where_}: {label}"
+        label.contains("fn main") && label.contains("Cyber Council"),
+        "source dropped the program at {where_}: {label}"
+    );
+    assert!(
+        label.lines().count() > 2,
+        "the program is one smashed line at {where_}: {label}"
     );
     let bounds = blurb.bounds();
     assert!(

@@ -344,6 +344,14 @@ impl ArtifactsView {
             .into_any_element()
     }
 
+    /// Whether only some of the library is listed.
+    pub(super) fn narrowed(&self, cx: &Context<Self>) -> bool {
+        self.projects.scope.is_some()
+            || self.projects.section.is_some()
+            || self.has_file_filters()
+            || !self.search.read(cx).value().trim().is_empty()
+    }
+
     pub(super) fn has_file_filters(&self) -> bool {
         self.filter.kind.is_some() || self.filter.collection.is_some() || self.filter.favorites_only
     }
@@ -713,35 +721,33 @@ pub(super) fn places(projects: &[&Project]) -> Option<String> {
     })
 }
 
-pub(super) fn entry_row(
+pub(super) fn card(
     entry: Entry<'_>,
     index: usize,
     read_as: &ReadAs,
-    narrow: bool,
+    low: bool,
     cx: &Context<ArtifactsView>,
 ) -> AnyElement {
     if let Destination::Saved(a) = entry.destination {
-        return artifact_row(a, &entry.projects, index, read_as, narrow, cx);
+        return artifact_card(a, &entry.projects, index, read_as, low, cx);
     }
     let Some(project) = entry.projects.first() else {
         return div().into_any_element();
     };
     let id = project.id.clone();
-    let when = entry
-        .changed_at()
-        .map(|at| read_as.zone.short_ago_words(at, now()));
     let title = entry.title.into_owned();
     let look = match entry.destination {
         Destination::Saved(_) => unreachable!("saved work uses its original card"),
         Destination::Source(kind, source_index, path) => {
             let path = path.to_owned();
-            let (icon, says) = match kind {
-                SourceKind::Note => (IconName::StickyNote, "A note in a project"),
-                SourceKind::Folder => (IconName::FolderOpen, "A folder on this computer"),
-                SourceKind::File => (IconName::FileText, "A file on this computer"),
+            let (icon, says, sign) = match kind {
+                SourceKind::Note => (IconName::StickyNote, "Project note", "A note in a project"),
+                SourceKind::Folder => (IconName::FolderOpen, "Folder", "A folder on this computer"),
+                SourceKind::File => (IconName::FileText, "Document", "A file on this computer"),
             };
             Look {
                 icon,
+                sign,
                 says: says.to_owned(),
                 opens: format!("Open {title} in {}", project.name),
                 open_id: "library-open",
@@ -768,7 +774,8 @@ pub(super) fn entry_row(
             let meeting = meeting.to_owned();
             Look {
                 icon: IconName::Calendar,
-                says: "Notes from a meeting".into(),
+                sign: "Notes from a meeting",
+                says: "Meeting notes".into(),
                 opens: format!("Open {title} in {}", project.name),
                 open_id: "library-open",
                 open: Box::new(cx.listener(move |view, _, window, cx| {
@@ -789,7 +796,8 @@ pub(super) fn entry_row(
                     RecordingSource::Microphone => IconName::Mic,
                     RecordingSource::System => IconName::Music,
                 },
-                says: format!("Plays in your media player · {}", recording.size_label()),
+                sign: "Plays in your media player",
+                says: format!("{} · On this computer", recording.size_label()),
                 opens: format!("Play {title} from {}", project.name),
                 open_id: "library-play",
                 open: Box::new(cx.listener(move |view, _, _, cx| {
@@ -838,26 +846,34 @@ pub(super) fn entry_row(
         .accessibility_label(format!("View project {}", project.name))
         .on_click(cx.listener(move |view, _, _, cx| view.go_to_project(&project_id, cx))),
     );
-    row::row(
-        row::Row {
-            ids: row::RowIds {
-                row: ("library-item", index).into(),
+    let words = vec![
+        tile::name(("library-item-title", index), &title, false, cx),
+        tile::caption(
+            ("library-item-meta", index),
+            places(&entry.projects).map_or_else(
+                || look.says.clone(),
+                |place| format!("{} · {place}", look.says),
+            ),
+            cx,
+        ),
+    ];
+    tile::tile(
+        tile::Tile {
+            ids: tile::TileIds {
+                tile: ("library-item", index).into(),
+                picture: ("library-item-picture", index).into(),
                 open: (look.open_id, index).into(),
-                name: ("library-item-title", index).into(),
-                gist: ("library-item-meta", index).into(),
-                place: ("library-project", index).into(),
-                when: ("library-item-when", index).into(),
+                words: ("library-item-words", index).into(),
             },
-            icon: look.icon,
-            name: title.clone(),
-            favorite: false,
-            gist: look.says,
-            notice: None,
-            place: places(&entry.projects),
-            when,
+            picture: tile::Picture {
+                glance: &Glance::Sign(look.sign),
+                title: &title,
+                icon: look.icon,
+            },
             opens: look.opens,
+            words,
             quick,
-            narrow,
+            low,
         },
         look.open,
         cx,
@@ -873,7 +889,8 @@ type Pressed = Box<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
 /// How something that lives in a project is shown, and what opens it.
 struct Look {
     icon: IconName,
-    /// What it is, as there is no text of it to show here.
+    /// What its picture says, as there is no text of it to show here.
+    sign: &'static str,
     says: String,
     opens: String,
     open_id: &'static str,

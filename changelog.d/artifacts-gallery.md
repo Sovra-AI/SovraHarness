@@ -1,7 +1,10 @@
-- **Artifacts is a clean list you can look through quickly.** Your things stand under
-  Today, Yesterday, Last 7 days and earlier months, with no boxes around them. Under
-  each name are a few words from inside it, such as how far a checklist is and what
-  comes next. Press anywhere on an item to open it.
+- **Artifacts is a gallery you can recognise things in.** The first page of each saved
+  item peeks out of a soft frame: lines of a letter, rows of a table, ticks on a list,
+  the steps of a workflow. Its name and when it was edited stand below. Press anywhere
+  on it to open it.
+- **Make something new, right from Artifacts.** One press for a document, checklist, table,
+  web page, picture, diagram or program opens Chat with the start of a sentence for you
+  to finish. A message you had not sent is never written over.
 - **Search and buttons float over your work.** They stay in reach on one see-through glass bar while
   the page scrolls under it. Where that would hide too much, in a low window or with
   large text, the bar scrolls away with the page. The order, favorites, folders and types
