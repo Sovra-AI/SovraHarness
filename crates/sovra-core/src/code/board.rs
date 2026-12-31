@@ -686,13 +686,12 @@ impl AgentCard {
     /// for the person.
     fn terminal(&mut self, state: TerminalState, working_on: &str, now: Timestamp) {
         let line = short(working_on, MAX_LINE);
-        let (stands, otherwise) = match state {
-            TerminalState::Starting => (AgentState::Working, "Starting…"),
-            TerminalState::Working => (AgentState::Working, "Working…"),
-            TerminalState::Waiting { rang: true } => (AgentState::NeedsYou, "Asked for you"),
-            TerminalState::Waiting { rang: false } => (AgentState::NeedsYou, "Waiting for you"),
-            TerminalState::Ended { ok: true } => (AgentState::Finished, "Finished"),
-            TerminalState::Ended { ok: false } => (AgentState::Stuck, "Ended with a problem"),
+        let otherwise = state.words();
+        let stands = match state {
+            TerminalState::Starting | TerminalState::Working => AgentState::Working,
+            TerminalState::Waiting { .. } => AgentState::NeedsYou,
+            TerminalState::Ended { ok: true } => AgentState::Finished,
+            TerminalState::Ended { ok: false } => AgentState::Stuck,
         };
         self.turn = match state {
             TerminalState::Starting | TerminalState::Working => true,

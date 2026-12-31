@@ -24,6 +24,29 @@ pub enum TerminalState {
     Ended { ok: bool },
 }
 
+impl TerminalState {
+    /// The state in a few plain words, for where the program has given no line of
+    /// its own.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Starting => "Starting…",
+            Self::Working => "Working…",
+            Self::Waiting { rang: true } => "Asked for you",
+            Self::Waiting { rang: false } => "Waiting for you",
+            Self::Ended { ok: true } => "Finished",
+            Self::Ended { ok: false } => "Ended with a problem",
+        }
+    }
+
+    /// Whether the program is still there to be typed into.
+    pub fn runs(self) -> bool {
+        match self {
+            Self::Starting | Self::Working | Self::Waiting { .. } => true,
+            Self::Ended { .. } => false,
+        }
+    }
+}
+
 /// What a terminal reports about the program running in it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Signals {

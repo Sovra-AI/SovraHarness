@@ -3,6 +3,7 @@
 //! screen shows.
 
 mod page;
+mod session;
 
 use super::*;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,8 +13,8 @@ use gpui_kit::{
 };
 pub(super) use page::TerminalPage;
 use sovra_core::code::console::{
-    ConsoleScreen, ConsoleSelection, ConsoleSpan, FIRST, MAX_PER_AGENT, PANE_ROWS, PaneWidth,
-    cell_at, fit, key_bytes, next_number, pane_cols, paste_bytes, row_spans_selected,
+    AGENT, ConsoleScreen, ConsoleSelection, ConsoleSpan, FIRST, MAX_PER_AGENT, PANE_ROWS,
+    PaneWidth, cell_at, fit, key_bytes, next_number, pane_cols, paste_bytes, row_spans_selected,
     shifted_key_bytes,
 };
 
@@ -125,7 +126,13 @@ impl CodeView {
             .upgrade()
             .and_then(|shell| {
                 let open = shell.read(cx).state.code.consoles.get(session_id)?;
-                Some(open.keys().copied().collect())
+                // A session's own program is its page, not one of its terminals.
+                Some(
+                    open.keys()
+                        .copied()
+                        .filter(|&number| number != AGENT)
+                        .collect(),
+                )
             })
             .unwrap_or_default()
     }

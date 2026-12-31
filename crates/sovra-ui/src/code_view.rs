@@ -3273,6 +3273,9 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
+        if session.surface == sovra_core::code::Surface::Terminal {
+            return self.program_page(&session, window, cx);
+        }
         self.read_place(&session.id, snapshot);
         let transcript = self.session_transcript(&session.id, cx);
         let transcript = transcript.as_deref();

@@ -353,6 +353,23 @@ impl CodeView {
         self.new_agent.saved = None;
         // Kept in its box: the next agent started here joins the same goal.
         let feature = Feature::new(self.new_agent.goal.read(cx).value().as_ref());
+        let surface = if engine.as_deref().is_some_and(has_own_screen)
+            && self.new_agent.own_screen.unwrap_or(true)
+        {
+            sovra_core::code::Surface::Terminal
+        } else {
+            sovra_core::code::Surface::Transcript
+        };
+        let engine_model = (surface == sovra_core::code::Surface::Terminal)
+            .then(|| {
+                self.new_agent
+                    .engine_model
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|model| !model.is_empty());
         let start = AgentStart {
             name,
             create_folder: false,
@@ -364,8 +381,8 @@ impl CodeView {
             own_copy,
             // The person is asked before a starting point is saved.
             starting_point: StartingPoint::Ask,
-            surface: sovra_core::code::Surface::Transcript,
-            engine_model: None,
+            surface,
+            engine_model,
         };
         self.new_agent.started = Some(StartedAgent {
             title: start.title(),
@@ -758,6 +775,7 @@ impl CodeView {
                     }),
             )
             .child(self.helper_list(&chosen, window, cx))
+            .children(self.screen_choice(&chosen, cx))
             .child(
                 h_flex()
                     .w_full()
@@ -1162,6 +1180,78 @@ impl CodeView {
 }
 
 /// Its own copy, or the project's own folder, with what that means.
+/// Whether Sovra can run this helper's own screen.
+fn has_own_screen(engine: &str) -> bool {
+    sovra_core::code::engine::tui_command(engine, None, None, None).is_some()
+}
+
+impl CodeView {
+    /// For another company's program: whether it runs in its own screen, and the
+    /// model it should use there. Sovra's own helper has neither.
+    fn screen_choice(&self, chosen: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !has_own_screen(chosen) {
+            return None;
+        }
+        let t = design::tokens(cx);
+        let name = sovra_core::code::engine::engine_name(Some(chosen));
+        let own_screen = self.new_agent.own_screen.unwrap_or(true);
+        let hint = if own_screen {
+            format!(
+                "{name} runs here as it does in your own terminal, with all of its own \
+                 commands and keys. Sovra shows when it is working and when it waits for you."
+            )
+        } else {
+            format!("{name} answers in Sovra's conversation, like Sovra's own helper.")
+        };
+        Some(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .gap(t.space.hair)
+                        .child(
+                            gpui_kit::component::switch::Switch::new("code-new-agent-screen")
+                                .label("Use its own screen")
+                                .checked(own_screen)
+                                .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                                    view.new_agent.own_screen = Some(*checked);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .id("code-new-agent-screen-hint")
+                                .test_support()
+                                .role(Role::Note)
+                                .aria_label(hint.clone())
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Caption, cx)
+                                .text_color(t.text_secondary)
+                                .child(hint),
+                        ),
+                )
+                .children(own_screen.then(|| {
+                    labelled(
+                        "code-new-agent-engine-model-field",
+                        "Its model (optional)",
+                        Input::new(&self.new_agent.engine_model)
+                            .id("code-new-agent-engine-model")
+                            .aria_label(format!(
+                                "The model {name} should use, as {name} names it, optional"
+                            ))
+                            .size_full(),
+                        cx,
+                    )
+                }))
+                .into_any_element(),
+        )
+    }
+}
+
 fn copy_choice(own_copy: bool, busy: bool, cx: &mut Context<CodeView>) -> AnyElement {
     let t = design::tokens(cx);
     let hint = match (own_copy, busy) {
@@ -1270,6 +1360,11 @@ pub(super) struct NewAgent {
     elsewhere: bool,
     pub(super) folder: Entity<InputState>,
     engine: Option<String>,
+    /// Whether another company's program runs in its own screen (the usual way)
+    /// or answers in Sovra's conversation. `None` is the usual way.
+    own_screen: Option<bool>,
+    /// The program's own name for the model it should use, when the person gave one.
+    engine_model: Entity<InputState>,
     mode: Option<PermissionMode>,
     /// The person's own choice; `None` decides from who else is working there.
     pub(super) own_copy: Option<bool>,
@@ -1323,6 +1418,9 @@ impl NewAgent {
             elsewhere: false,
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("~/Projects/my-app")),
             engine: None,
+            own_screen: None,
+            engine_model: cx
+                .new(|cx| InputState::new(window, cx).placeholder("The program's usual model")),
             mode: None,
             own_copy: None,
             refresh: true,
