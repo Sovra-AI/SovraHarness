@@ -1342,6 +1342,12 @@ fn saving_a_reply_and_browsing_the_library(cx: &mut TestAppContext) {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
         window.render_frame(cx);
         assert!(window.find(("artifact-card", 2usize)).visible());
+        assert!(
+            window.try_find(("artifact-kind", 3usize)).is_none(),
+            "the choices wait behind Sort and filter"
+        );
+        window.click("library-more", cx);
+        window.render_frame(cx);
         window.click(("artifact-kind", 3usize), cx);
         window.render_frame(cx);
         assert!(window.find(("artifact-card", 0usize)).visible());
@@ -1351,11 +1357,19 @@ fn saving_a_reply_and_browsing_the_library(cx: &mut TestAppContext) {
         );
         window.click("artifact-kind-all", cx);
         window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
         window.click(("artifact-open", 2usize), cx);
         window.render_frame(cx);
         assert!(window.find("artifact-detail").visible());
         assert!(window.find("artifact-open-browser").visible());
         window.click("artifact-open-browser", cx);
+        assert!(
+            window.try_find("artifact-delete").is_none(),
+            "Delete is one press further than the rest"
+        );
+        window.click("artifact-more", cx);
+        window.render_frame(cx);
         window.click("artifact-delete", cx);
         window.render_frame(cx);
         window.click("artifact-delete", cx);
@@ -1523,6 +1537,8 @@ fn no_results_can_clear_combined_filters_without_losing_saved_work(cx: &mut Test
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
         window.render_frame(cx);
+        window.click("library-more", cx);
+        window.render_frame(cx);
         window.click(("artifact-folder", 1usize), cx);
         window.click("artifact-favorites", cx);
         window.click(("artifact-kind", 0usize), cx);
@@ -1573,7 +1589,24 @@ fn large_library_pages_folders_and_favorites(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(!window.find_all(("artifact-card", 23usize)).is_empty());
         assert!(window.find_all(("artifact-card", 24usize)).is_empty());
+        // It is under the last row, where a person is after looking through them.
+        let below = window.find("artifact-page-next").bounds().bottom()
+            - window.find("sovra-artifacts-view").bounds().bottom();
+        if below > px(0.) {
+            window.scroll(
+                "sovra-artifacts-view",
+                ScrollDelta::Pixels(point(px(0.), -below - px(16.))),
+                cx,
+            );
+            window.render_frame(cx);
+        }
         window.click("artifact-page-next", cx);
+        window.render_frame(cx);
+        assert!(
+            window.find(("artifact-card", 24usize)).visible(),
+            "the next page starts at its top"
+        );
+        window.click("library-more", cx);
         window.render_frame(cx);
         assert!(!window.find_all(("artifact-card", 24usize)).is_empty());
         assert!(window.find_all(("artifact-card", 0usize)).is_empty());
@@ -2210,6 +2243,191 @@ fn artifact_link_confirm_cancel_and_remove(cx: &mut TestAppContext) {
         })
         .unwrap();
     }
+}
+
+/// The question a press leads to comes up lower down, and has to be seen.
+#[gpui_kit::test]
+fn the_question_about_a_project_comes_into_sight(cx: &mut TestAppContext) {
+    use sovra_core::projects::{ProjectBook, ProjectEvent};
+    for (width, height) in [(1280., 794.), (1500., 1050.), (640., 420.)] {
+        let (window, shell, _commands, events) = open(cx, width, height);
+        let projects = (0..8)
+            .map(|n| {
+                ProjectBook::default()
+                    .create(&format!("p{n}"), &format!("Kitchen {n}"), Timestamp(10 + n))
+                    .unwrap()
+            })
+            .collect();
+        events
+            .send_blocking(Event::Projects(ProjectEvent::Loaded(projects)))
+            .unwrap();
+        let words = "A line of the plan.\n\n".repeat(60);
+        events
+            .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+                "plan",
+                ArtifactKind::Document,
+                &words,
+                1,
+            )])))
+            .unwrap();
+        settle(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.select_tab(NavTab::Artifacts, cx);
+                shell.open_artifact("plan", cx);
+            });
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            let bring =
+                |window: &mut gpui_kit::Window, id: gpui_kit::ElementId, cx: &mut gpui_kit::App| {
+                    let page = window.find("sovra-artifacts-view").bounds();
+                    let by = page.center().y - window.find(id).bounds().center().y;
+                    window.scroll(
+                        "sovra-artifacts-view",
+                        ScrollDelta::Pixels(point(px(0.), by)),
+                        cx,
+                    );
+                    window.render_frame(cx);
+                };
+            bring(window, "artifact-link-project".into(), cx);
+            window.click("artifact-link-project", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            window.click(("artifact-link-choice", 0usize), cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            let page = window.find("sovra-artifacts-view").bounds();
+            for id in ["artifact-link-confirm", "artifact-link-cancel"] {
+                let button = window.find(id);
+                assert!(
+                    button.visible(),
+                    "{id} at {width}×{height}: {:?} in the list {:?} in {page:?}",
+                    button.bounds(),
+                    window.find("artifact-link-picker").bounds()
+                );
+                assert!(
+                    button.bounds().top() >= page.top()
+                        && button.bounds().bottom() <= page.bottom(),
+                    "{id} at {width}×{height}: {:?} is outside {page:?}",
+                    button.bounds()
+                );
+            }
+            window.click("artifact-link-cancel", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("artifact-link-confirm").is_none());
+        })
+        .unwrap();
+    }
+}
+
+/// A press starts the sentence and sends nothing; words the person typed stay.
+#[gpui_kit::test]
+fn something_new_starts_a_sentence_in_chat(cx: &mut TestAppContext) {
+    let (window, shell, commands, events) = open(cx, 1280., 794.);
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![artifact(
+            "plan",
+            ArtifactKind::Checklist,
+            "List",
+            1,
+        )])))
+        .unwrap();
+    settle(cx);
+    let words = |window: &gpui_kit::Window| {
+        window
+            .find_by_label("Message Sovra")
+            .value()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    cx.update_window(window.into(), |_, window, cx| {
+        let artifacts = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+            window.render_frame(cx);
+            window.render_frame(cx);
+        };
+        artifacts(window, cx);
+        assert!(
+            window.find("artifact-makes").bounds().bottom()
+                <= window.find(("artifact-card", 0usize)).bounds().top()
+        );
+        window.click(("artifact-make", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
+        assert_eq!(words(window), "Write a document about ");
+        artifacts(window, cx);
+        window.click(("artifact-make", 2usize), cx);
+        window.render_frame(cx);
+        assert_eq!(words(window), "Make a table of ", "nobody wrote the first");
+        shell.update(cx, |shell, cx| {
+            shell.fill_composer_draft("My own words", window, cx);
+        });
+        artifacts(window, cx);
+        window.click(("artifact-make", 1usize), cx);
+        window.render_frame(cx);
+        assert_eq!(words(window), "My own words");
+        artifacts(window, cx);
+        window.click("library-more", cx);
+        window.render_frame(cx);
+        window.click("artifact-favorites", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("artifact-makes").is_none(),
+            "it gives way to a filter"
+        );
+        window.click("artifact-favorites", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("artifact-makes").is_some(),
+            "and is back without it"
+        );
+    })
+    .unwrap();
+    assert!(
+        !drain(&commands).iter().any(|command| matches!(
+            command,
+            Command::RunPrompt { .. } | Command::RunWithFiles { .. }
+        )),
+        "nothing is sent by it"
+    );
+}
+
+/// What was said about the last thing goes when the person does the next one.
+#[gpui_kit::test]
+fn a_notice_goes_when_the_person_goes_on(cx: &mut TestAppContext) {
+    let (window, shell, _commands, events) = open(cx, 1280., 794.);
+    let piece = artifact("plan", ArtifactKind::Checklist, "List", 1);
+    let saved = |events: &async_channel::Sender<Event>| {
+        events
+            .send_blocking(Event::Artifacts(ArtifactEvent::Saved(Box::new(
+                piece.clone(),
+            ))))
+            .unwrap();
+    };
+    saved(&events);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+        window.render_frame(cx);
+        assert!(window.find("artifacts-notice").visible());
+        window.click(("artifact-open", 0usize), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifacts-notice").is_none());
+    })
+    .unwrap();
+    saved(&events);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("artifacts-notice").visible());
+        window.click("artifact-back", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("artifacts-notice").is_none());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

@@ -3,6 +3,7 @@
 //! GPUI components read `cx.theme()`; app-owned surfaces use [`tokens`] and
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
+pub(crate) mod library;
 mod logo;
 mod moments;
 mod palette;

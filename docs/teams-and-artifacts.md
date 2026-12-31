@@ -59,11 +59,32 @@ is unsure hands the chat back. A turn stays within three rounds and eight
 replies. A helper can pass without showing protocol text. Team replies retain
 their authorship; see [team memory](memory-capture-and-recall.md#one-team-turn).
 
-In **Artifacts**, use folders, favorites, search, and sorting to find saved work.
-Editing keeps versions. **← All saved work** and **Cancel** ask before
+**Artifacts** is a gallery. Each tile is a frame with the first page of the item
+in it: the start of a letter, the first rows of a table, what is ticked on a list, or
+the steps of a workflow. A web page, picture or diagram says that it opens in your
+browser. Under it stand its name, when it was edited, and its project or folder. Press
+a tile to open it. The speech bubble in its corner is **Show in chat**.
+
+**Make something new** offers a document, checklist, table, web page, picture, diagram
+or program. Pressing one opens Chat with the start of a sentence for you to finish;
+nothing is sent until you send it. A message you had not sent stays, and Sovra asks. The
+row stands over your things, or under them in a small window, and gives way to a search
+or a filter.
+
+Search, the tabs and **Sort and filter** stay on one bar while the gallery scrolls
+under it. In a low window or with large text the bar scrolls away with the page.
+
+An open item has one row of buttons on the same bar, over its name: what it is mainly for (such
+as **Edit**, **Open in browser** or **Open workflow**), **Copy**, **Show in chat**
+and **Save to my computer**. **…** holds **Delete**. Favorites, the folder,
+projects, sharing and **OK to train on** are in the details beside the item, or
+under it in a small window.
+
+Editing keeps versions. **All artifacts** and **Cancel** ask before
 discarding unsaved edits (**Keep editing** or **Discard changes**); a failed
 save keeps the draft. Written kinds can be marked **OK to train on**.
-Deletion is soft and asks for confirmation.
+Deletion is soft and asks for confirmation. Deleting a workflow is final, so it
+first says what goes with it.
 See the website section below for browser previews and build requirements.
 
 **Artifacts → Records → Decisions** keeps a company decision as its own record, with
@@ -76,8 +97,8 @@ Open **Artifacts → Library** in the main navigation. Use **All projects** to p
 or choose **Recordings**, **Files**, **Notes**, **Meetings** or **Saved work**
 to narrow the list. Categories appear when they contain items. Search by name,
 text or project. To look inside the files of a folder, use **Ask files** in its project.
-Use **Sort & filter** for more choices. Favorites, folders and document types
-apply to saved work. Play audio inline right on the computer (streaming WAV
+Use **Sort and filter** for the order, favorites, folders and document types. It opens
+over the page; **Done**, **Escape** or a press outside closes it. The last three apply to saved work. Play audio inline right on the computer (streaming WAV
 playback), press **Expand** to open a full-screen viewer (**Escape** or
 **Close** returns), or choose **Show in chat** on a recording, saved artifact,
 or project document to display it as a type-aware card in chat. On a paired

@@ -92,6 +92,8 @@ fn a_saved_workflow_reads_as_its_steps_and_opens_in_its_own_place(cx: &mut TestA
                 window.render_frame(cx);
 
                 // Listed under its own kind, with the plain word for it.
+                window.click("library-more", cx);
+                window.render_frame(cx);
                 let chip = window.find(("artifact-kind", kind_index));
                 assert_eq!(chip.label(), Some("Workflows (1)"), "{where_}");
                 // At double size in the smallest window the chips wrap below
@@ -153,9 +155,8 @@ fn a_saved_workflow_reads_as_its_steps_and_opens_in_its_own_place(cx: &mut TestA
                     window.try_find("artifact-edit").is_none(),
                     "a workflow is not typed over on this page at {where_}"
                 );
-                // Copying and deleting are still offered. In the smallest
-                // window they sit below the steps, reached by scrolling.
-                for id in ["artifact-copy", "artifact-delete"] {
+                // Copying is still offered, and deleting behind the menu.
+                for id in ["artifact-copy", "artifact-more"] {
                     assert!(window.try_find(id).is_some(), "{id} at {where_}");
                 }
                 // The button that stands out is above the steps. At double size
@@ -216,6 +217,60 @@ fn a_saved_workflow_reads_as_its_steps_and_opens_in_its_own_place(cx: &mut TestA
 
 /// A workflow Sovra cannot read is not hidden: it shows the text it was saved as.
 #[gpui_kit::test]
+fn the_question_before_a_delete_is_in_sight_from_far_down(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("the shell is built with its window");
+    let mut long = workflow();
+    long.content = "{ \"half\": a file\n".repeat(400);
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![long])))
+        .expect("the scripted runtime is listening");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Artifacts, cx);
+            shell.open_artifact("art-2-0", cx);
+        });
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        window.scroll(
+            "sovra-artifacts-view",
+            ScrollDelta::Pixels(point(px(0.), px(-1500.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let page = window.find("sovra-artifacts-view").bounds();
+        assert!(window.find("artifact-title").bounds().bottom() < page.top());
+        window.click("artifact-more", cx);
+        window.render_frame(cx);
+        window.click("artifact-delete", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let question = window.find("artifact-delete-history").bounds();
+        let yes = window.find("artifact-delete-yes").bounds();
+        let bar = window.find("artifact-bar").bounds();
+        assert!(
+            question.top() >= bar.bottom() && yes.bottom() <= page.bottom(),
+            "{question:?} {yes:?}"
+        );
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
 fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| {
@@ -250,8 +305,12 @@ fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
 
         // Before the last press of Delete, what goes with it is said.
         assert!(window.try_find("artifact-delete-history").is_none());
+        window.click("artifact-more", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("artifact-delete").label(), Some("Delete"));
         window.click("artifact-delete", cx);
         window.render_frame(cx);
+        assert!(window.try_find("artifact-more-menu").is_none());
         assert_eq!(
             window.find("artifact-delete-history").label(),
             Some(
@@ -260,12 +319,12 @@ fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
                  does its chat."
             )
         );
-        // Where Delete was there is now the way to keep it.
+        // The question stands on the page, with the way to keep it first.
         assert_eq!(window.find("artifact-delete").label(), Some("Keep it"));
         window.click("artifact-delete", cx);
         window.render_frame(cx);
         assert!(window.try_find("artifact-delete-history").is_none());
-        assert_eq!(window.find("artifact-delete").label(), Some("Delete"));
+        assert!(window.try_find("artifact-delete").is_none());
     })
     .expect("the window is open");
     let deletes = || {
@@ -277,6 +336,8 @@ fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
     };
     assert_eq!(deletes(), 0, "keeping it deletes nothing");
     cx.update_window(window.into(), |_, window, cx| {
+        window.click("artifact-more", cx);
+        window.render_frame(cx);
         window.click("artifact-delete", cx);
         window.render_frame(cx);
         window.click("artifact-delete-yes", cx);
@@ -325,7 +386,7 @@ fn pressing_delete_again_in_the_same_place_deletes_no_workflow(cx: &mut TestAppC
                     window.render_frame(cx);
                 }
                 let page = window.find("sovra-artifacts-view").bounds();
-                let below = window.find("artifact-delete").bounds().bottom() - page.center().y;
+                let below = window.find("artifact-more").bounds().bottom() - page.center().y;
                 if below > px(0.) {
                     window.scroll(
                         "sovra-artifacts-view",
@@ -334,9 +395,12 @@ fn pressing_delete_again_in_the_same_place_deletes_no_workflow(cx: &mut TestAppC
                     );
                     window.render_frame(cx);
                 }
+                window.click("artifact-more", cx);
+                window.render_frame(cx);
+                // Where Delete is in the menu, not where the question comes.
+                let position = window.find("artifact-delete").bounds().center();
                 window.click("artifact-delete", cx);
                 window.render_frame(cx);
-                let position = window.find("artifact-delete").bounds().center();
                 let modifiers = window.modifiers();
                 let (button, click_count) = (MouseButton::Left, again);
                 window.dispatch_event(
@@ -362,8 +426,12 @@ fn pressing_delete_again_in_the_same_place_deletes_no_workflow(cx: &mut TestAppC
                 );
                 window.render_frame(cx);
                 // A double click leaves the question on the screen.
-                let asks = window.try_find("artifact-delete-history").is_some();
-                assert_eq!(asks, again == 2, "{where_}");
+                if again == 2 {
+                    assert!(
+                        window.try_find("artifact-delete-history").is_some(),
+                        "{where_}"
+                    );
+                }
                 window.remove_window();
             })
             .expect("the window is open");
