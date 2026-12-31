@@ -69,7 +69,7 @@ Add keys under **Models → API keys**. They stay in your keychain. [Attach file
 
 [Chat reconnects automatically](docs/models.md#if-your-internet-drops-during-a-reply).
 
-Name computers in **Settings**. [Switch computers](docs/remote-control.md) or [send messages from your phone](docs/remote-control.md#sending-a-message-from-your-phone).
+Name computers in **Settings → This computer**. [Switch computers](docs/remote-control.md) or [send phone messages](docs/remote-control.md#sending-a-message-from-your-phone).
 
 [Sessions by provider](docs/coding-agents.md#the-sessions-page) · [Git](docs/coding-agents.md#how-projects-and-git-fit-together) · [Terminal](docs/code-tab.md#project-terminal) · [Live preview](docs/code-tab.md#see-your-project-running) · [SQLite or MySQL](docs/local-storage.md)
 
@@ -267,7 +267,7 @@ The enforced dependency rules are in [xtask/src/deps.rs](xtask/src/deps.rs).
   [This repository as a plugin](docs/plugins.md#this-repository-as-a-plugin).
 
 - [Alpha server sign-in and stats sharing](docs/login-and-server-alpha.md): connect
-  an optional enterprise server in Settings. A future plugin can prepare counters;
+  an optional enterprise server in **Settings → Advanced**. A future plugin can prepare counters;
   you review them before sending. No central server or automatic tracking is bundled.
 
 Advanced sign-in is in development. It connects existing services through the

@@ -12,13 +12,14 @@ does not identify the connected MCP client. Click the button to verify the
 assistant, **Agent session**, Sovra process ID, goal and what to test.
 Press **Done** to return,
 or **Settings** to manage access. Release builds skip these details and open
-Settings directly. Turn Development mode off there to revoke
+Settings directly. Both paths filter Settings to **Development mode**. Clear the
+search to see all settings. Turn Development mode off to revoke
 control immediately, close connections, and remove the local endpoint. The next
 manual `cargo xtask dev` starts it on again.
 
 Ordinary binaries and release/packaged builds always **start with mode off**, even
 if a previous development run left a saved on preference or `SOVRA_DEV=1` is set
-for a release binary. Enable it explicitly in **Settings → Development mode**
+for a release binary. Enable it explicitly in **Settings → Advanced → Development mode**
 when needed in those builds. The stdio bridge cannot enable its own access.
 This startup policy does not change credential storage: releases always use the
 OS keychain, and all development transport authentication and limits still apply.

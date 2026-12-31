@@ -86,6 +86,15 @@ Theme and token tests check contrast and scale behavior. Motion tokens honor
 `cx.reduce_motion()`. This does not establish automatic synchronization with every
 operating system's accessibility settings.
 
+### Settings
+
+Settings uses one reading column with plain sections under headings. The
+search field uses the shared `Glass` surface and keeps the native focus ring.
+In a tall pane the title and search stay visible. In a short pane, including
+at large text sizes, they scroll with the page. Search filters the existing
+controls using labels and everyday terms. Drafts live in the view so hiding
+a section keeps its input intact.
+
 ## Checks
 
 `cargo xtask ci` includes `check-styles`, which rejects common raw colour constructors

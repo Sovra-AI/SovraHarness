@@ -2975,6 +2975,24 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// A previous search must never hide the switch that revokes access.
+    pub(crate) fn open_development_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(NavTab::Settings, cx);
+        self.models.update(cx, |models, cx| {
+            models.settings_search.update(cx, |input, cx| {
+                input.set_value("Development mode", window, cx);
+            });
+            models
+                .settings_scroll
+                .set_offset(gpui_kit::Point::default());
+            cx.notify();
+        });
+    }
+
     pub(crate) fn open_security_settings(
         &mut self,
         prompt: Option<String>,
