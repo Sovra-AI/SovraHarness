@@ -2374,6 +2374,12 @@ fn something_new_starts_a_sentence_in_chat(cx: &mut TestAppContext) {
             window.try_find("artifact-makes").is_none(),
             "it gives way to a filter"
         );
+        window.click("artifact-favorites", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("artifact-makes").is_some(),
+            "and is back without it"
+        );
     })
     .unwrap();
     assert!(

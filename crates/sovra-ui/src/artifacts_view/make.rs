@@ -67,6 +67,7 @@ impl ArtifactsView {
                     .accessibility_label(if words.is_empty() {
                         "Make something else".to_owned()
                     } else {
+                        let name = if name == "Code" { "program" } else { name };
                         format!("Make a new {}", name.to_lowercase())
                     })
                     .child(

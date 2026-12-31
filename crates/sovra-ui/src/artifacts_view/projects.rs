@@ -354,10 +354,14 @@ impl ArtifactsView {
             .into_any_element()
     }
 
-    /// Whether only some of the library is listed.
+    /// Whether only some of the library is listed. **Saved work** is what is made here,
+    /// and a filter that is taken off leaves the person there, so it does not count.
     pub(super) fn narrowed(&self, cx: &Context<Self>) -> bool {
         self.projects.scope.is_some()
-            || self.projects.section.is_some()
+            || self
+                .projects
+                .section
+                .is_some_and(|section| section != Section::Saved)
             || self.has_file_filters()
             || !self.search.read(cx).value().trim().is_empty()
     }
