@@ -155,7 +155,7 @@ impl SemanticMemory {
         &self,
         query: &MemorySearch,
         now: Timestamp,
-    ) -> Result<Vec<sovra_core::Fact>, MemoryError> {
+    ) -> Result<Vec<(sovra_core::Fact, f64)>, MemoryError> {
         if !self.allowed() {
             return Ok(Vec::new());
         }
@@ -170,10 +170,7 @@ impl SemanticMemory {
         if !self.allowed() || revision != *self.changes.borrow() {
             return Ok(Vec::new());
         }
-        let vectors = embedder
-            .embed(std::slice::from_ref(&query.text))
-            .await
-            .map_err(|error| MemoryError::Backend(error.to_string()))?;
+        let vectors = embed_texts(&embedder, &setting.target, vec![query.text.clone()]).await?;
         if !self.allowed() || revision != *self.changes.borrow() {
             return Ok(Vec::new());
         }
@@ -187,7 +184,10 @@ impl SemanticMemory {
         if !self.allowed() || revision != *self.changes.borrow() {
             return Ok(Vec::new());
         }
-        Ok(hits.into_iter().map(|hit| hit.fact).collect())
+        Ok(hits
+            .into_iter()
+            .map(|hit| (hit.fact, hit.similarity))
+            .collect())
     }
 
     /// One page of saved details. Returns where the next page starts and
@@ -219,10 +219,7 @@ impl SemanticMemory {
             return Ok(None);
         }
         let texts: Vec<_> = inputs.iter().map(|input| input.text.clone()).collect();
-        let vectors = embedder
-            .embed(&texts)
-            .await
-            .map_err(|error| MemoryError::Backend(error.to_string()))?;
+        let vectors = embed_texts(&embedder, &setting.target, texts).await?;
         if !valid() {
             return Ok(None);
         }
@@ -238,6 +235,27 @@ impl SemanticMemory {
             .commit_memory_vectors(setting, policy, vectors)
             .await?;
         Ok(Some((next, true)))
+    }
+}
+
+/// Runs local built-in embedding inference on the blocking thread pool so CPU
+/// work never stalls async workers; external HTTP services stay async.
+async fn embed_texts(
+    embedder: &Arc<dyn TextEmbedder>,
+    target: &MemorySearchHelper,
+    texts: Vec<String>,
+) -> Result<Vec<sovra_core::file_index::semantic::EmbeddingVector>, MemoryError> {
+    if target.is_built_in() {
+        let embedder = embedder.clone();
+        tokio::task::spawn_blocking(move || futures::executor::block_on(embedder.embed(&texts)))
+            .await
+            .map_err(|error| MemoryError::Backend(error.to_string()))?
+            .map_err(|error| MemoryError::Backend(error.to_string()))
+    } else {
+        embedder
+            .embed(&texts)
+            .await
+            .map_err(|error| MemoryError::Backend(error.to_string()))
     }
 }
 
@@ -364,6 +382,10 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
                 pass_revision = revision.filter(|revision| *revision != 0);
             }
         }
+        let is_built_in = state
+            .setting
+            .as_ref()
+            .is_some_and(|setting| setting.target.is_built_in());
         if let Some(setting) = &state.setting
             && !resting
             && matches!(
@@ -423,6 +445,11 @@ async fn run(service: Arc<SemanticMemory>, events: Sender<Event>) {
                     .await;
                 }
             }
+        }
+        if cursor.is_some() && failure.is_none() && is_built_in {
+            // Local built-in model needs no rate-limit sleep between batches.
+            tokio::task::yield_now().await;
+            continue;
         }
         let delay = if cursor.is_some() && failure.is_none() {
             Duration::from_millis(250)

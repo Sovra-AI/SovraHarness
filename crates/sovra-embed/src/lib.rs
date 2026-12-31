@@ -19,7 +19,7 @@ use sovra_core::file_index::{
 };
 
 use crate::table::Table;
-use crate::wordpiece::WordPiece;
+use crate::wordpiece::{WordPiece, WordPieceScratch};
 
 /// Embedding contract id: model, pinned revision and encoding. A different model
 /// means a different id, so stores prepare a new index instead of mixing vectors.
@@ -28,8 +28,13 @@ pub const MODEL_ID: &str = "potion-retrieval-32M@6fc8051-int8";
 /// Output dimension of the bundled model.
 pub const DIMENSION: usize = 512;
 
-/// The `Model2Vec` default token budget per text.
+/// The `Model2Vec` default token budget per short text (pinned by `tests/golden.json`).
+#[cfg(test)]
 const MAX_TOKENS: usize = 512;
+
+/// Extended token budget for long chunks so static embeddings see the entire chunk
+/// (beyond the first 512 tokens) without altering output for texts `<= 512` tokens.
+const LONG_MAX_TOKENS: usize = 2048;
 
 // Statics, not consts: a const is copied into each place that names it and into the
 // crate's metadata, at 33 MB a copy.
@@ -80,11 +85,29 @@ impl BundledEmbedder {
     /// One text as a unit vector. Text the model has no words for (another script,
     /// only emoji) gets a direction of its own, so it only matches the same text.
     pub fn embed_text(&self, text: &str) -> Vec<f32> {
-        let vector = self.table.pool(&self.wordpiece().encode(text, MAX_TOKENS));
-        if vector.iter().any(|value| *value != 0.0) {
-            vector
-        } else {
-            own_direction(text, self.table.dim())
+        let mut ids = Vec::new();
+        let mut scratch = WordPieceScratch::default();
+        let mut vector = Vec::with_capacity(self.table.dim());
+        self.embed_text_with_scratch(self.wordpiece(), text, &mut ids, &mut scratch, &mut vector);
+        vector
+    }
+
+    fn embed_text_with_scratch(
+        &self,
+        wordpiece: &WordPiece,
+        text: &str,
+        ids: &mut Vec<u32>,
+        scratch: &mut WordPieceScratch,
+        vector: &mut Vec<f32>,
+    ) {
+        wordpiece.encode_into(text, LONG_MAX_TOKENS, ids, scratch);
+        if ids.is_empty() {
+            own_direction_into(text, self.table.dim(), vector);
+            return;
+        }
+        self.table.pool_into(ids, vector);
+        if !vector.iter().any(|value| *value != 0.0) {
+            own_direction_into(text, self.table.dim(), vector);
         }
     }
 }
@@ -94,38 +117,49 @@ impl TextEmbedder for BundledEmbedder {
     // Static embeddings are symmetric: questions and saved details share one encoder.
     // A lookup and a mean per text, so there is nothing to wait for or hand off.
     async fn embed(&self, input: &[String]) -> Result<Vec<EmbeddingVector>, IndexError> {
-        input
-            .iter()
-            .map(|text| EmbeddingVector::new(self.embed_text(text)))
-            .collect()
+        if input.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wordpiece = self.wordpiece();
+        let mut ids = Vec::new();
+        let mut scratch = WordPieceScratch::default();
+        let mut out = Vec::with_capacity(input.len());
+        for text in input {
+            let mut vector = Vec::with_capacity(self.table.dim());
+            self.embed_text_with_scratch(wordpiece, text, &mut ids, &mut scratch, &mut vector);
+            out.push(EmbeddingVector::from_unit_norm(vector)?);
+        }
+        Ok(out)
     }
 }
 
 /// A repeatable unit vector chosen by the text alone. Directions picked this way sit
 /// about 0.04 from any other vector in 512 dimensions, far under the match floor, so
 /// such text is kept and found again by the same words, never by something else.
-fn own_direction(text: &str, dim: usize) -> Vec<f32> {
+fn own_direction_into(text: &str, dim: usize, values: &mut Vec<f32>) {
     // FNV-1a over the bytes seeds a SplitMix64 stream; neither needs to be secret.
     let mut state = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     });
-    let mut values: Vec<f32> = (0..dim)
-        .map(|_| {
-            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut mixed = state;
-            mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            mixed ^= mixed >> 31;
-            // The top 16 bits, centred: a value in -1.0..1.0 that is never exactly zero.
-            let top = u16::try_from(mixed >> 48).unwrap_or(u16::MAX);
-            (f32::from(top) - 32767.5) / 32767.5
-        })
-        .collect();
-    let norm = values.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-12);
-    for value in &mut values {
-        *value /= norm;
+    values.clear();
+    values.reserve(dim);
+    let mut norm_sq = 0.0_f32;
+    for _ in 0..dim {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^= mixed >> 31;
+        // The top 16 bits, centred: a value in -1.0..1.0 that is never exactly zero.
+        let top = u16::try_from(mixed >> 48).unwrap_or(u16::MAX);
+        let value = (f32::from(top) - 32767.5) / 32767.5;
+        norm_sq += value * value;
+        values.push(value);
     }
-    values
+    let inv_norm = 1.0_f32 / norm_sq.sqrt().max(1e-12);
+    for value in values {
+        *value *= inv_norm;
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +248,21 @@ mod tests {
         bytes.extend([1_u8, 0]);
         assert!(BundledEmbedder::from_parts("tea\n", Vec::leak(bytes)).is_none());
         assert!(BundledEmbedder::from_parts("tea\n", b"not a table").is_none());
+    }
+
+    #[test]
+    fn keyword_past_token_512_is_included_in_long_chunk_pooling() {
+        let embedder = toy();
+        let mut long_text = "tea ".repeat(700);
+        long_text.push_str("bicycle");
+        let long_vec = embedder.embed_text(&long_text);
+        let tea_only = embedder.embed_text(&"tea ".repeat(700));
+        let query = embedder.embed_text("bicycle");
+        assert!(
+            cosine(&long_vec, &query) > 0.0,
+            "keyword at token #701 must contribute to pooled vector"
+        );
+        assert!(cosine(&long_vec, &query) > cosine(&tea_only, &query));
     }
 }
 

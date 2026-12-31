@@ -1075,6 +1075,10 @@ impl<'a> PassageContext<'a> {
     }
 }
 
+/// Maximum byte length of a stored passage prefix (`Source: ` + clamped path + `Section: `
+/// + clamped heading + newlines) even when every character uses 4-byte UTF-8.
+pub const MAX_PASSAGE_PREFIX_BYTES: usize = 8 + 180 * 4 + 1 + 9 + 160 * 4 + 2;
+
 fn format_passage(path: &str, section: Option<&str>, body: &str) -> String {
     let mut prefix = format!("Source: {}\n", clamp_chars(path, 180));
     if let Some(section) = section {
@@ -1091,9 +1095,12 @@ fn format_passage(path: &str, section: Option<&str>, body: &str) -> String {
     text.push_str(body);
     let max = semantic::MAX_EMBEDDING_TEXT_BYTES;
     if text.len() > max {
+        // Keep the full source/section prefix if room allows; otherwise clamp prefix safely
+        // on a char boundary so neither field produces invalid UTF-8 or starves the body.
         let room = max.saturating_sub(prefix.len());
         let end = body.floor_char_boundary(room.min(body.len()));
-        text = prefix;
+        text.clear();
+        text.push_str(&prefix[..prefix.floor_char_boundary(max.min(prefix.len()))]);
         text.push_str(&body[..end]);
     }
     text
@@ -1611,5 +1618,18 @@ exact words"
         assert_ne!(state.passages[0].text, reading.wording);
         state.apply(&IndexEvent::Roots(vec![]));
         assert_eq!(state.saved_answers.as_slice(), []);
+    }
+
+    #[test]
+    fn non_ascii_path_and_heading_leave_full_room_for_safe_chunk_bodies() {
+        let path = "📁".repeat(200);
+        let section = "漢".repeat(200);
+        let body = "🦀".repeat(1600); // 6,400 UTF-8 bytes
+        let stored = format_passage(&path, Some(&section), &body);
+        assert!(stored.len() <= semantic::MAX_EMBEDDING_TEXT_BYTES);
+        assert_eq!(passage_wording(&stored), body);
+        const {
+            assert!(MAX_PASSAGE_PREFIX_BYTES <= semantic::MAX_EMBEDDING_TEXT_BYTES - 6_656);
+        }
     }
 }

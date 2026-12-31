@@ -102,6 +102,7 @@ impl SurrealStore {
              LET $policy = (SELECT * FROM ONLY meta:remembering);
              IF $policy.enabled != $enabled {
                  UPDATE meta:remembering SET enabled = $enabled, generation += 1;
+                 UPDATE meta:memory_facts SET revocation_revision = (revocation_revision ?? 0) + 1;
                  IF !$enabled {
                      UPDATE memory_job SET state = 'cancelled', token = NONE
                          WHERE state IN ['pending', 'processing'];
@@ -401,6 +402,9 @@ impl SurrealStore {
                     UPSERT type::record('memory_alias', type::string($selected) + ':' + $write.alias_key)
                         SET fact = $selected, content = $write.data.content, entities = $write.data.entities,
                             created_at = $saved.created_at, valid_at = $saved.valid_at;
+                    IF !($job_id->produced->fact CONTAINS $selected) {{
+                        RELATE ($job_id)->produced->($selected);
+                    }};
                     UPDATE $job_id SET fact_ids = array::union(fact_ids, [$selected]);
                 }};
                 UPDATE $job_id SET state = IF $finished {{ 'complete' }} ELSE {{ 'pending' }},

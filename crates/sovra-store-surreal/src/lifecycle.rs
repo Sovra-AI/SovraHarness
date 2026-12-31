@@ -319,12 +319,17 @@ impl SurrealStore {
             content: text.clone(),
             occurred_at: at,
         };
+        // Preserve existing entities on manual fact edits instead of wiping them.
+        // Keep the superseded fact's vector row for historical `valid_at`/`known_at` recall.
+        let entities = if let Some(ref target) = replaces {
+            self.exact_fact(target).await?.entities
+        } else {
+            Vec::new()
+        };
         let write = facts::prepare(
             NewFact {
                 content: text,
-                // Old entities and embeddings describe the replaced text. A
-                // manual edit must not inherit those unverified interpretations.
-                entities: Vec::new(),
+                entities,
                 embedding: None,
                 source: None,
                 valid_at: Some(Timestamp(at)),

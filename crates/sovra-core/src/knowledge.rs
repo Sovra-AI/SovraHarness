@@ -140,7 +140,7 @@ pub fn memory_explanation() -> MemoryExplanation {
         ],
         search: SearchPicture {
             heading: "How Sovra finds a memory",
-            summary: "Sovra searches the words in saved details. You can also turn on optional meaning search in Memories to help find related wording. Searches can miss things; open a saved detail to check its source.",
+            summary: "Sovra searches the words in saved details and uses built-in offline meaning search by default in About you and Files. Searches can still miss things; open a saved detail to check its source.",
         },
         times: &[
             TimeNote {
@@ -171,9 +171,13 @@ mod tests {
     fn help_distinguishes_default_word_search_from_optional_meaning_search() {
         let summary = memory_explanation().search.summary;
         assert!(summary.contains("words"));
-        assert!(summary.contains("optional"));
-        assert!(summary.contains("turn on"));
-        assert!(summary.contains("can miss"));
+        assert!(summary.contains("offline"));
+        assert!(summary.contains("meaning"));
+        assert!(summary.contains("by default"));
+        assert!(summary.contains("About you"));
+        assert!(summary.contains("Files"));
+        assert!(summary.contains("can still miss"));
+        assert!(!summary.contains("in Memories"));
     }
 
     #[test]

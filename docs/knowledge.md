@@ -8,7 +8,9 @@ the helper built into Sovra, on this computer, so no service setup is needed. Wo
 matches still work while meaning search is preparing, and if you turn it off on a
 folder under **Files**. **Add folders** is beside search, with a short
 folder-status summary. Results show the source and a short excerpt. **Show
-connections and analysis** opens the optional evidence map and measurements. Below
+connections and analysis** opens the optional evidence map and measurements.
+In the top header bar beside **Overview**, **Knowledge map** opens the global
+map in one click. Below
 search, **Files** shows folder activity. Secondary tools sit behind **More in
 Knowledge** (closed by default): **What has happened**, **Relationships &
 categories** (how things in your files connect and what kind each file is, plus
@@ -122,7 +124,8 @@ Use **Read full original message** when the excerpt is shortened (**Show shorter
 excerpt** folds it again), **Read original record**, **Read original message**,
 **Browse supporting records**, or **View linked details** where offered to move
 between an interpretation and its evidence.
-The **Saved details** citation card in chat opens the same Knowledge records.
+**What Sovra checked** citation cards in chat open the same Knowledge records
+and show how many sources were used.
 A citation is a navigation aid, not proof that a reply is correct.
 
 **Find related memories in chat**, at the bottom of **About you**, finds a saved
@@ -138,7 +141,7 @@ leaves matching words only, and it stays off until you choose again.
 
 ## Open the knowledge map
 
-Choose **Knowledge → Relationships & categories → Open knowledge map**. The map opens without a search. Each connected folder shows how many files the last scan found, with counts for its file kinds and life areas. Finding totals sit on their own points. Beside **Knowledge map**, a line reads how many **points drawn** and **connections drawn** are in the current view. In a narrow window that line is inside **Filters**. The graph fills the workspace. Open **Search and filters** (**Filters** in a
+Choose **Knowledge map** in the Knowledge top header bar (or **Knowledge → Relationships & categories → Open knowledge map**). The map opens without a search. Each connected folder shows how many files the last scan found, with counts for its file kinds and life areas. Finding totals sit on their own points. Beside **Knowledge map**, a line reads how many **points drawn** and **connections drawn** are in the current view. In a narrow window that line is inside **Filters**. The graph fills the workspace. Open **Search and filters** (**Filters** in a
 narrow window) for the coloured collection buttons — **Files**, **Findings**, **Relationships**, **About you**, **Saved work**, **People**, **Group knowledge** and **Projects** — and the other display controls. Each collection can be shown or hidden on its own. **Back to Knowledge** restores
 the regular workspace. In a narrow window the visible label is **Back**; its name is still **Back to Knowledge**.
 
@@ -209,7 +212,7 @@ matching passage and its line range. Mask image inputs are limited to one millio
 pixels (1,048,576), with opaque black as foreground and white or transparent as
 background. SVG uses rendered pixels.
 
-Under **Search options**, **Custom rules for experts** also accepts JSON. This example defines a table profile,
+Under **Search options**, **Advanced rules (optional)** also accepts JSON. This example defines a table profile,
 an hourly window, and a property whose object must be a grower.
 
 ```json
@@ -234,7 +237,7 @@ covers a subset of UCUM, and word matching uses language-specific stemmers.
 ## Explore the connections
 
 **Found in your files** sits inside **Relationships & categories** and shows the live file and finding counts as Sovra analyzes
-granted folders locally. **See relationships** scrolls to the start of that section.
+granted folders locally.
 Previously indexed folders catch up from their saved passages.
 
 **Relationships & categories** reads from top to bottom:
@@ -317,10 +320,15 @@ replaces it when she says she moved to Porto. Lisbon remains **Kept as history**
 kept history (Maya and Lisbon), each labelled **Current belief** or **Kept as
 history**.
 
-**How Sovra finds a memory** says Sovra searches the words in saved details, and
-that a search can miss things, so open a saved detail and check its source. That
-note still tells you to turn meaning search on “in Memories”. Open **About you**
-and use **Find related memories in chat**.
+**How Sovra finds a memory** explains that Sovra searches the words in saved
+details and uses built-in offline meaning search by default in **About you** and
+**Files**, and that searches can still miss things, so open a saved detail and
+check its source. Open **About you** and use **Find related memories in chat**
+to switch meaning search providers or turn it off.
+
+Before file passages, personal memories, or outbound group answers are stored
+or shared, Sovra's deterministic secret scanner checks for recognizable API
+keys, private keys, JWTs, and high-entropy credential assignments.
 
 **Show the times Sovra keeps** opens four moments: **When Sovra wrote it down**,
 **When it became true**, **When it stopped being true**, and **When a newer

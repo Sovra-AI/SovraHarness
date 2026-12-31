@@ -848,10 +848,12 @@ pub(crate) fn render_memory_recall_card(
     use sovra_core::{MemoryAction, MemoryCitationTarget};
     let t = design::tokens(cx);
     let primary = cx.theme().primary;
+    let source_word = if refs.len() == 1 { "source" } else { "sources" };
+    let summary = format!("What Sovra checked · {} {source_word}", refs.len());
     v_flex()
         .id(("memory-recall-card", message_index))
         .test_support()
-        .aria_label("Saved details")
+        .aria_label(summary)
         .w_full()
         .min_w_0()
         .max_w(t.layout.card_max_width)
@@ -860,13 +862,20 @@ pub(crate) fn render_memory_recall_card(
         .gap(t.space.small)
         .child(
             h_flex()
+                .flex_wrap()
                 .gap(t.space.small)
                 .items_center()
                 .child(Icon::new(IconName::Bookmark).small().text_color(primary))
                 .child(
                     div()
                         .sovra_text(TextRole::SectionTitle, cx)
-                        .child("Saved details"),
+                        .child("What Sovra checked"),
+                )
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child(format!("{} {source_word}", refs.len())),
                 ),
         )
         .child(
@@ -875,7 +884,7 @@ pub(crate) fn render_memory_recall_card(
                 .test_support()
                 .sovra_text(TextRole::Caption, cx)
                 .text_color(t.text_secondary)
-                .child("Open a row to check the original."),
+                .child("Saved details used for this reply. Open a row to check the original."),
         )
         .children(refs.iter().enumerate().map(|(number, item)| {
             let action = match &item.target {

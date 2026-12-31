@@ -4,7 +4,7 @@ use crate::remembering::MemoryControl;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use sovra_core::{
     Episode, Fact, MAX_MEMORY_PRIMARY_ITEMS, MemoryContext, MemoryError, MemoryReader,
-    MemorySearch, MemoryStore, RecalledFact, Timestamp, fuse_rrf,
+    MemorySearch, MemoryStore, RecalledFact, Timestamp, fuse_hybrid,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -161,17 +161,17 @@ impl Reader {
         deadline: Instant,
     ) -> Result<MemoryContext, MemoryError> {
         let policy = self.store.memory_policy().await?;
-        let revision = self.store.memory_revision().await?;
+        let revocation = self.store.memory_revocation_revision().await?;
         if !policy.enabled || !self.allowed() {
             return Ok(MemoryContext::default());
         }
         let projects = self.projects().await?;
-        if revision != 0
+        if revocation != 0
             && let Ok(last) = self.last.lock()
             && let Some(reuse) = last.as_ref()
             && reuse.query == query
             && reuse.generation == policy.generation
-            && reuse.revision == revision
+            && reuse.revision == revocation
             && Arc::ptr_eq(&reuse.projects, &projects)
         {
             return Ok(reuse.context.clone());
@@ -184,7 +184,7 @@ impl Reader {
             *last = Some(Reuse {
                 query,
                 generation: policy.generation,
-                revision,
+                revision: revocation,
                 projects,
                 context: context.clone(),
             });
@@ -211,7 +211,7 @@ impl Reader {
         deadline: Instant,
     ) -> Result<Vec<MemoryContext>, MemoryError> {
         let policy = self.store.memory_policy().await?;
-        let revision = self.store.memory_revision().await?;
+        let revocation = self.store.memory_revocation_revision().await?;
         let count = queries.len();
         if !policy.enabled || !self.allowed() {
             return Ok(vec![MemoryContext::default(); count]);
@@ -235,7 +235,7 @@ impl Reader {
         if !self.allowed()
             || !final_policy.enabled
             || final_policy.generation != policy.generation
-            || self.store.memory_revision().await? != revision
+            || self.store.memory_revocation_revision().await? != revocation
         {
             return Ok(vec![MemoryContext::default(); count]);
         }
@@ -262,6 +262,7 @@ impl Reader {
             .iter()
             .any(|project| !project.chats.is_empty());
         let revision = self.store.memory_revision().await?;
+        let revocation = self.store.memory_revocation_revision().await?;
         let semantic = async {
             match &self.semantics {
                 Some(service) => {
@@ -328,15 +329,15 @@ impl Reader {
         if lexical.is_err() || sources.is_err() || standing.is_err() {
             context.notice = Some("Some saved evidence could not be checked. Available evidence is included; missing results do not prove a detail was never saved.".into());
         }
-        let mut legs = lexical.unwrap_or_default();
-        match semantic {
-            Ok(Ok(facts)) => legs.push(facts),
-            Ok(Err(())) | Err(_) => {
-                context.notice.get_or_insert_with(|| {
-                    "Search by meaning was unavailable; matching words were still checked.".into()
-                });
-            }
-        }
+        let lexical_legs = lexical.unwrap_or_default();
+        let semantic_hits = if let Ok(Ok(hits)) = semantic {
+            hits
+        } else {
+            context.notice.get_or_insert_with(|| {
+                "Search by meaning was unavailable; matching words were still checked.".into()
+            });
+            Vec::new()
+        };
         // Reserve evidence space even when the extractor omitted the relevant detail.
         // An earlier helper reply that found nothing is not evidence; shown
         // again it was repeated instead of reading the files beside the question.
@@ -350,7 +351,15 @@ impl Reader {
             context.push_source(source);
         }
         // More than are used: details kept to another project drop out below.
-        let hits = fuse_rrf(legs, FUSED);
+        let historical = query.valid_at.is_some() || query.known_at.is_some();
+        let hits = fuse_hybrid(
+            lexical_legs,
+            semantic_hits,
+            &query.text,
+            now,
+            historical,
+            FUSED,
+        );
         let Standing {
             background,
             profile,
@@ -479,7 +488,7 @@ impl Reader {
         if !self.allowed()
             || !final_policy.enabled
             || final_policy.generation != policy.generation
-            || self.store.memory_revision().await? != revision
+            || self.store.memory_revocation_revision().await? != revocation
         {
             return Ok(MemoryContext::default());
         }
@@ -601,3 +610,168 @@ impl MemoryReader for Reader {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod revocation_fence_tests {
+    use super::*;
+    use sovra_core::{
+        EpisodeId, EpisodeKind, FactId, MemoryCandidate, MemoryClaim, MemoryExtractedChunk,
+        MemoryExtraction, MemoryInput, MemoryJob, MemoryPolicy, NewEpisode, NewFact, RecallQuery,
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Store whose additive `memory_revision` advances during `memory_episodes`
+    /// (simulating background extraction completing mid-recall) while
+    /// `memory_revocation_revision` stays unchanged.
+    struct AdditiveRaceStore {
+        revision: AtomicU64,
+        revocation: AtomicU64,
+        fact: Fact,
+        episode: Episode,
+    }
+
+    #[async_trait::async_trait]
+    impl MemoryStore for AdditiveRaceStore {
+        async fn health(&self) -> Result<(), MemoryError> {
+            Ok(())
+        }
+        async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
+            Ok(MemoryPolicy {
+                enabled: true,
+                generation: 0,
+            })
+        }
+        async fn memory_revision(&self) -> Result<u64, MemoryError> {
+            Ok(self.revision.load(Ordering::SeqCst))
+        }
+        async fn memory_revocation_revision(&self) -> Result<u64, MemoryError> {
+            Ok(self.revocation.load(Ordering::SeqCst))
+        }
+        async fn set_memory_enabled(&self, _: bool) -> Result<MemoryPolicy, MemoryError> {
+            self.memory_policy().await
+        }
+        async fn memory_episodes(&self, ids: &[EpisodeId]) -> Result<Vec<Episode>, MemoryError> {
+            // Simulate an unrelated additive fact finishing mid-recall.
+            self.revision.fetch_add(1, Ordering::SeqCst);
+            Ok(if ids.contains(&self.episode.id) {
+                vec![self.episode.clone()]
+            } else {
+                Vec::new()
+            })
+        }
+        async fn recall(&self, query: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
+            let matches = query
+                .text
+                .as_deref()
+                .is_none_or(|t| self.fact.content.to_lowercase().contains(&t.to_lowercase()));
+            Ok(if matches {
+                vec![RecalledFact {
+                    fact: self.fact.clone(),
+                    score: 1.0,
+                }]
+            } else {
+                Vec::new()
+            })
+        }
+        async fn enqueue_memory(&self, _: MemoryInput) -> Result<EpisodeId, MemoryError> {
+            unreachable!()
+        }
+        async fn claim_memory(&self, _: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
+            Ok(None)
+        }
+        async fn save_memory_extraction(
+            &self,
+            _: &MemoryClaim,
+            _: &MemoryExtractedChunk,
+            _: Timestamp,
+        ) -> Result<(), MemoryError> {
+            unreachable!()
+        }
+        async fn complete_memory(
+            &self,
+            _: &MemoryClaim,
+            _: Vec<MemoryCandidate>,
+            _: &str,
+            _: Timestamp,
+        ) -> Result<Vec<FactId>, MemoryError> {
+            unreachable!()
+        }
+        async fn fail_memory(
+            &self,
+            _: &MemoryClaim,
+            _: &str,
+            _: Timestamp,
+        ) -> Result<(), MemoryError> {
+            unreachable!()
+        }
+        async fn memory_job(&self, _: &EpisodeId) -> Result<MemoryJob, MemoryError> {
+            unreachable!()
+        }
+        async fn record_episode(&self, _: NewEpisode) -> Result<EpisodeId, MemoryError> {
+            unreachable!()
+        }
+        async fn episode(&self, _: &EpisodeId) -> Result<Episode, MemoryError> {
+            unreachable!()
+        }
+        async fn recent_episodes(&self, _: &str, _: usize) -> Result<Vec<Episode>, MemoryError> {
+            Ok(Vec::new())
+        }
+        async fn save_fact(&self, _: NewFact) -> Result<FactId, MemoryError> {
+            unreachable!()
+        }
+        async fn invalidate_fact(&self, _: &FactId, _: Timestamp) -> Result<(), MemoryError> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn additive_extraction_mid_recall_does_not_discard_valid_evidence() {
+        let ep = Episode {
+            id: EpisodeId("episode:1".into()),
+            session_id: "chat-1".into(),
+            kind: EpisodeKind::UserMessage,
+            content: "I prefer oolong tea.".into(),
+            occurred_at: Timestamp(1),
+        };
+        let fact = Fact {
+            id: FactId("fact:1".into()),
+            content: "User prefers oolong tea".into(),
+            entities: vec!["user".into()],
+            source: Some(ep.id.clone()),
+            replaces: None,
+            extraction: Some(MemoryExtraction {
+                model: "test".into(),
+                evidence: ep.content.clone(),
+            }),
+            created_at: Timestamp(2),
+            valid_at: None,
+            invalid_at: None,
+            expired_at: None,
+            stopped_at: None,
+        };
+        let store: Arc<dyn MemoryStore> = Arc::new(AdditiveRaceStore {
+            revision: AtomicU64::new(1),
+            revocation: AtomicU64::new(1),
+            fact,
+            episode: ep,
+        });
+        let control = MemoryControl::new();
+        control.publish(true, None, false);
+        let r = reader(Some(&store), &control, None, crate::projects::Viewer::Owner).unwrap();
+        let ctx = r
+            .search(MemorySearch {
+                text: "oolong tea".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            ctx.memories.len(),
+            1,
+            "additive fact advancing memory_revision must not cause silent amnesia"
+        );
+        assert_eq!(ctx.memories[0].statement, "User prefers oolong tea");
+        assert!(store.memory_revision().await.unwrap() > 1);
+        assert_eq!(store.memory_revocation_revision().await.unwrap(), 1);
+    }
+}

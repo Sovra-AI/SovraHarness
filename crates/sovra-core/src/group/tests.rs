@@ -1631,7 +1631,9 @@ fn the_owner_sees_recent_questions_newest_first_and_answering_starts_off() {
         FederatedSettings::default(),
         FederatedSettings {
             answer: false,
-            ask: false
+            ask: false,
+            allowed_topics: Vec::new(),
+            redact_secrets: true,
         }
     );
     let old_record: GroupRecord = serde_json::from_str(
@@ -1639,12 +1641,58 @@ fn the_owner_sees_recent_questions_newest_first_and_answering_starts_off() {
     )
     .expect("records saved before federated recall still load");
     assert_eq!(old_record.federated, FederatedSettings::default());
+    assert!(old_record.federated.redact_secrets);
+    assert_eq!(old_record.federated.allowed_topics, Vec::<String>::new());
+    assert_eq!(old_record.asks, Vec::new());
+
+    // Persisted ask history round-trips on GroupRecord.
+    let mut with_asks = old_record;
+    with_asks.asks = log.clone();
+    let encoded = serde_json::to_string(&with_asks).expect("encodes record with asks");
+    let decoded: GroupRecord = serde_json::from_str(&encoded).expect("decodes record with asks");
+    assert_eq!(decoded.asks.len(), MAX_ASK_LOG);
+    assert_eq!(decoded.asks[0], log[0]);
+
+    // Topic scoping and secret blocking on outbound federated answers.
+    let candidates = vec![
+        ("My dentist is Dr Patel".to_owned(), Timestamp(1)),
+        (
+            "My api key is ghp_1234567890abcdefghijklmnop for the dentist portal".to_owned(),
+            Timestamp(2),
+        ),
+        ("My favorite tea is Earl Grey".to_owned(), Timestamp(3)),
+    ];
+    let scoped = FederatedSettings {
+        answer: true,
+        ask: false,
+        allowed_topics: vec!["Dentist".into()],
+        redact_secrets: true,
+    };
+    let filtered = federated_items_filtered(candidates.clone(), "Mum", &scoped);
+    assert_eq!(filtered.len(), 1);
+    assert!(filtered[0].statement.contains("Dr Patel"));
+    assert!(!filtered[0].statement.contains("ghp_"));
+
+    let unscoped_safe = FederatedSettings {
+        answer: true,
+        ask: false,
+        allowed_topics: Vec::new(),
+        redact_secrets: true,
+    };
+    let safe_items = federated_items_filtered(candidates, "Mum", &unscoped_safe);
+    assert_eq!(safe_items.len(), 2);
+    assert!(
+        safe_items
+            .iter()
+            .all(|item| !item.statement.contains("ghp_"))
+    );
 
     let mut view = GroupsView::default();
     view.apply(GroupEvent::Federated {
         settings: FederatedSettings {
             answer: true,
             ask: false,
+            ..FederatedSettings::default()
         },
         recent: log.clone(),
     });

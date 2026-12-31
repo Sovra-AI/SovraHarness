@@ -4,7 +4,7 @@
 //!
 //! 1. **Format** — the IANA media type the extractor detected (stored per version).
 //! 2. **Kind** — [`FileKind`]: what sort of thing the file is for a person ("Photos &
-//!    pictures"). Every concept carries `exactMatch`/`closeMatch` links to the DCMI Type
+//!    pictures"). Every concept carries `broader`/`closeMatch` links to the DCMI Type
 //!    Vocabulary, schema.org and the NEPOMUK file ontologies (NFO/NMO) so the index can
 //!    be exported or reasoned over with standard tools.
 //! 3. **Life area** — [`LifeArea`]: what the file is about in everyday terms ("Money",
@@ -256,6 +256,23 @@ impl FileKind {
     /// their wording is noise; a relationship a table names outright still counts.
     pub const fn sentences_describe_the_world(self) -> bool {
         !matches!(self, Self::Code | Self::App | Self::Archive | Self::Data)
+    }
+
+    /// Search cue words (`skos:altLabel`) associated with this kind.
+    pub fn alt_labels(self) -> &'static [&'static str] {
+        self.concept().alt_labels
+    }
+
+    /// Look up a kind whose singular, plural, or `alt_labels` matches a single word.
+    pub fn from_alt_label(label: &str) -> Option<Self> {
+        let lower = label.trim().to_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        KINDS.iter().find_map(|c| {
+            (c.singular == lower || c.plural == lower || c.alt_labels.contains(&lower.as_str()))
+                .then_some(c.kind)
+        })
     }
 
     /// Full DCMI Type IRI (`skos:broader`).
@@ -902,6 +919,11 @@ impl LifeArea {
         self.concept().pref_label
     }
 
+    /// Search cue words associated with this life area.
+    pub fn cues(self) -> &'static [&'static str] {
+        self.concept().cues
+    }
+
     /// Full IPTC Media Topic IRI (`skos:closeMatch`), where one fits.
     pub fn iptc_iri(self) -> Option<String> {
         self.concept()
@@ -909,6 +931,40 @@ impl LifeArea {
             .and_then(|code| code.strip_prefix("medtop:"))
             .map(|code| format!("http://cv.iptc.org/newscodes/mediatopic/{code}"))
     }
+}
+
+/// Match kinds mentioned by a natural-language search query via `pref_label`,
+/// count nouns, and SKOS `alt_labels` (whole-word/phrase matching).
+pub fn matching_kinds(query: &str) -> Vec<FileKind> {
+    let lower = query.to_lowercase();
+    let tokens = words(&lower);
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    KINDS
+        .iter()
+        .filter(|c| {
+            contains_phrase(&tokens, c.singular)
+                || contains_phrase(&tokens, c.plural)
+                || c.alt_labels.iter().any(|alt| contains_phrase(&tokens, alt))
+        })
+        .map(|c| c.kind)
+        .collect()
+}
+
+/// Match life areas mentioned by a natural-language search query via `cues`
+/// (whole-word/phrase matching).
+pub fn matching_areas(query: &str) -> Vec<LifeArea> {
+    let lower = query.to_lowercase();
+    let tokens = words(&lower);
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    AREAS
+        .iter()
+        .filter(|c| c.cues.iter().any(|cue| contains_phrase(&tokens, cue)))
+        .map(|c| c.area)
+        .collect()
 }
 
 /// Guess a life area from folder and file names alone (English plus common French, German,
@@ -1231,5 +1287,28 @@ mod wording_tests {
             life_area("lecture notes week 3.pdf"),
             Some(LifeArea::Learning)
         );
+    }
+
+    #[test]
+    fn alt_labels_and_cues_power_kind_and_area_search_matching() {
+        assert_eq!(
+            FileKind::from_alt_label("screenshot"),
+            Some(FileKind::Photo)
+        );
+        assert_eq!(FileKind::from_alt_label("INVOICE"), Some(FileKind::Bill));
+        assert_eq!(
+            FileKind::from_alt_label("spreadsheet"),
+            Some(FileKind::Spreadsheet)
+        );
+        assert_eq!(FileKind::from_alt_label("unknownword"), None);
+        assert!(FileKind::Bill.alt_labels().contains(&"payslip"));
+        assert!(LifeArea::Money.cues().contains(&"invoice"));
+
+        assert_eq!(matching_kinds("find my screenshots"), vec![]);
+        assert!(matching_kinds("find a screenshot").contains(&FileKind::Photo));
+        assert!(matching_kinds("show my tax invoice").contains(&FileKind::Bill));
+        assert!(matching_kinds("voice memo from dad").contains(&FileKind::Audio));
+        assert!(matching_areas("where is my dentist prescription").contains(&LifeArea::Health));
+        assert!(matching_areas("my boarding pass for Spain").contains(&LifeArea::Travel));
     }
 }

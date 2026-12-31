@@ -13,8 +13,13 @@ sovra-core = { workspace = true }
 unicode-normalization = { workspace = true }
 
 [dev-dependencies]
+divan = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[[bench]]
+name = "embed"
+harness = false
 
 [lints]
 workspace = true

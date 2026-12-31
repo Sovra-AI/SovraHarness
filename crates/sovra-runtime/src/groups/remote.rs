@@ -108,7 +108,7 @@ async fn build_view(host: &Host, target: Option<&Arc<Groups>>) -> GroupsView {
     view.live_projects = shared.live_projects;
     view.file_progress.clone_from(&inner.file_progress);
     view.last_seen.clone_from(&inner.last_seen);
-    view.federated = inner.record.federated;
+    view.federated = inner.record.federated.clone();
     view.work = inner.record.work;
     view.training_help = inner.record.help_train;
     view.pending_invites = inner.invites.pending(now());

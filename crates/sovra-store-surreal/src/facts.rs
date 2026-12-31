@@ -24,6 +24,7 @@ pub(super) struct FactWrite {
 struct EntityLink {
     id: RecordId,
     name: String,
+    name_lower: String,
 }
 
 #[derive(Debug, SurrealValue)]
@@ -58,10 +59,14 @@ pub(super) fn prepare(
     let entities = fact
         .entities
         .iter()
-        .filter(|name| seen.insert((*name).clone()))
-        .map(|name| EntityLink {
-            id: RecordId::new("entity", format!("name:{name}")),
-            name: name.clone(),
+        .filter_map(|raw| {
+            let trimmed = raw.trim();
+            let lower = trimmed.to_lowercase();
+            seen.insert(lower.clone()).then(|| EntityLink {
+                id: RecordId::new("entity", format!("name:{lower}")),
+                name: trimmed.to_owned(),
+                name_lower: lower,
+            })
         })
         .collect();
     Ok(FactWrite {
@@ -98,9 +103,12 @@ IF $data.embed_model != NONE {
 LET $target = $write.id ?? type::record('fact', rand::ulid());
 LET $created = (CREATE ONLY $target CONTENT $data RETURN VALUE id);
 FOR $entity IN $write.entities {
-    LET $existing = (SELECT VALUE id FROM entity WHERE name = $entity.name LIMIT 1)[0];
+    LET $by_lower = (SELECT VALUE id FROM entity WHERE name_lower = $entity.name_lower LIMIT 1)[0];
+    LET $existing = IF $by_lower != NONE { $by_lower } ELSE {
+        (SELECT VALUE id FROM entity WHERE name_lower IS NONE AND string::lowercase(name) = $entity.name_lower LIMIT 1)[0]
+    };
     LET $target = $existing ?? $entity.id;
-    UPSERT $target SET name = $entity.name;
+    UPSERT $target SET name = name ?? $entity.name, name_lower = $entity.name_lower;
     RELATE $created->mentions->$target;
 };
 IF $write.source != NONE {
@@ -111,6 +119,7 @@ IF $write.replaces != NONE {
     LET $changed = (UPDATE $write.replaces SET invalid_at = $data.valid_at, expired_at = $data.created_at
         WHERE stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE RETURN VALUE id);
     IF array::len($changed) != 1 { THROW 'memory correction is stale or missing'; };
+    UPDATE meta:memory_facts SET revocation_revision = (revocation_revision ?? 0) + 1;
     RELATE $created->supersedes->($write.replaces);
 };
 ";

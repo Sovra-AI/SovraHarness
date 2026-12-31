@@ -389,7 +389,7 @@ The default unlock mode asks for the passphrase on every launch; optional OS
 keychain auto-unlock is unavailable in `SOVRA_DEV=1` debug launches so
 plaintext `dev-credentials/` is never used for vault keys.
 
-When enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and
+When enabled, `memory/` is tightened to `0700` on Unix and `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
 disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
 their runs are in it, and an entry of a run is in that file before the run acts
@@ -405,7 +405,8 @@ encrypted `attachments/`, `code/snapshots/`, `code/` sessions/conversations/
 `workflow-records/` (what workflows' file steps did: names of files and folders,
 and a mark of their content), `storage/places.json`,
 `terminal/settings.json`, `remote-control/phones.json`, `plugins/`, and
-`groups/` (each group record in `groups.db` is one sealed blob while
+`groups/` (directory tightened to `0700` on Unix; each group record in
+`groups.db` is one sealed blob while
 encryption is on, the plain tables are removed, and the database file is
 rewritten so those names are not left in free space or the write-ahead log;
 if SQLite cannot be opened, the `group*.json` files are encrypted instead). Turning encryption
@@ -583,8 +584,16 @@ exchange bound to both peer keys, and audit origins are scoped by
 (`AdkHarness::through_group`) disable tools and strip personal profile, private
 memory recall, indexed files, and other groups' notes before leaving the
 machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the
-lending peer. Removal still cannot erase plaintext already received or saved
-outside the group store. Evidence:
+lending peer. Outbound federated recall answers are filtered through the pure-Rust
+deterministic secret scanner (`sovra_core::secrets_scan::contains_secret`) when
+`redact_secrets` is on (default `true`), support an optional `allowed_topics`
+allow-list, and persist the owner's ask audit log (up to `MAX_ASK_LOG = 30`
+recent questions) across restarts in both SQLite and JSON stores. Cross-group
+recall preserves explicit group and space/department attribution (`Family`,
+`Work · Legal`, `Work · Direct`) on every `GroupEvidence` item. Retrieved
+passages and memories inserted into prompts or the Code tab are framed as
+untrusted data rather than instructions. Removal still cannot erase plaintext
+already received or saved outside the group store. Evidence:
 [lane-key policy](../crates/sovra-core/src/group/lane_keys.rs),
 [SQLite and blob store](../crates/sovra-mesh/src/sqlite_store.rs),
 [borrowed AI isolation](../crates/sovra-adk/src/group_work.rs).

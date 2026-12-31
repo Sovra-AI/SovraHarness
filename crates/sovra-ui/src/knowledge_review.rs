@@ -10,14 +10,39 @@ use gpui_kit::{
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
 use sovra_core::file_index::{IndexCommand, IndexState, graph::KnowledgeProposal};
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use time::OffsetDateTime;
 
 fn date(value: Option<u64>) -> String {
     value
         .and_then(|v| i64::try_from(v).ok())
         .and_then(|v| OffsetDateTime::from_unix_timestamp(v).ok())
-        .and_then(|v| v.format(&Rfc3339).ok())
-        .unwrap_or_else(|| "Unknown".into())
+        .map_or_else(
+            || "Unknown".into(),
+            |dt| {
+                let month = match dt.month() {
+                    time::Month::January => "Jan",
+                    time::Month::February => "Feb",
+                    time::Month::March => "Mar",
+                    time::Month::April => "Apr",
+                    time::Month::May => "May",
+                    time::Month::June => "Jun",
+                    time::Month::July => "Jul",
+                    time::Month::August => "Aug",
+                    time::Month::September => "Sep",
+                    time::Month::October => "Oct",
+                    time::Month::November => "Nov",
+                    time::Month::December => "Dec",
+                };
+                format!(
+                    "{} {} {}, {:02}:{:02} UTC",
+                    dt.day(),
+                    month,
+                    dt.year(),
+                    dt.hour(),
+                    dt.minute()
+                )
+            },
+        )
 }
 
 pub(crate) fn render(state: &IndexState, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
@@ -112,7 +137,12 @@ fn card(
     for (index, relation) in proposal.draft.relations.iter().enumerate() {
         let confidence = relation.confidence.map_or_else(
             || "Not supplied".into(),
-            |v| format!("{:.0}% (model estimate, uncalibrated)", v.value() * 100.),
+            |v| {
+                format!(
+                    "{:.0}% (helper estimate — check the source)",
+                    v.value() * 100.
+                )
+            },
         );
         let valid = relation.valid_time.as_ref();
         let triple = format!(
@@ -498,7 +528,7 @@ mod tests {
 
     #[test]
     fn review_dates_are_calendar_dates_and_unknown_is_explicit() {
-        assert_eq!(date(Some(0)), "1970-01-01T00:00:00Z");
+        assert_eq!(date(Some(0)), "1 Jan 1970, 00:00 UTC");
         assert_eq!(date(None), "Unknown");
         assert_eq!(date(Some(u64::MAX)), "Unknown");
     }

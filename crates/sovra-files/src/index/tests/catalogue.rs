@@ -136,11 +136,18 @@ fn inventory_exposes_every_saved_text_part_without_mixing_replaced_or_revoked_ve
     assert!(entry.passage_count > 3);
     let count = u32::try_from(entry.passage_count).unwrap();
     let mut recovered = String::new();
+    let mut prev_end_line: Option<u32> = None;
     for ordinal in 0..count {
         let passage = store.read(&entry.passage_at(ordinal).unwrap()).unwrap();
         assert!(passage.text.len() <= sovra_core::file_index::semantic::MAX_EMBEDDING_TEXT_BYTES);
         assert!(passage.text.contains("Source: notes.txt"));
-        recovered.push_str(without_passage_context(&passage.text));
+        let mut wording = without_passage_context(&passage.text);
+        if let Some(prev_end) = prev_end_line {
+            let skip = overlap_prefix_len(&recovered, prev_end, wording, passage.start_line);
+            wording = &wording[skip..];
+        }
+        prev_end_line = Some(passage.end_line);
+        recovered.push_str(wording);
     }
     assert_eq!(recovered, text);
     let last = entry.passage_at(count - 1).unwrap();

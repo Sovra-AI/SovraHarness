@@ -126,6 +126,8 @@ impl FileGroupStore {
         let write = |error: std::io::Error| GroupStoreError::Write(error.to_string());
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(write)?;
+            #[cfg(unix)]
+            set_dir_mode(dir);
         }
         // A name of its own for every save, so two saves that overlap never
         // write into each other's unfinished file.
@@ -284,5 +286,49 @@ impl GroupStores for FileGroupStores {
             &format!("{MORE_PREFIX}{hex}{MORE_SUFFIX}"),
             self.vault.clone(),
         )))
+    }
+}
+
+#[cfg(unix)]
+fn set_dir_mode(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_group_store_enforces_owner_only_dir_and_file_modes() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "sovra-mesh-file-perms-{}-{}",
+            std::process::id(),
+            NEXT_SAVE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("creates dir");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("sets permissive mode");
+
+        let store = FileGroupStore::new(&dir);
+        store
+            .save(&GroupRecord::default())
+            .await
+            .expect("saves group record");
+
+        let dir_mode = fs::metadata(&dir).expect("dir exists").permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700, "groups directory must be owner-only 0700");
+
+        let file_mode = fs::metadata(dir.join("group.json"))
+            .expect("file exists")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(file_mode, 0o600, "group.json must be owner-only 0600");
+
+        fs::remove_dir_all(&dir).expect("cleans up");
     }
 }

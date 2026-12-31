@@ -131,6 +131,24 @@ impl EmbeddingVector {
         Ok(Self(scaled.into_iter().map(|v| v / norm).collect()))
     }
 
+    /// Accepts a vector produced by a trusted local encoder that already L2-normalized it,
+    /// validating finiteness and unit length without a second allocation/pass when valid.
+    pub fn from_unit_norm(values: Vec<f32>) -> Result<Self, IndexError> {
+        if values.is_empty()
+            || values.len() > MAX_EMBEDDING_DIMENSIONS
+            || values.iter().any(|v| !v.is_finite())
+        {
+            return Err(IndexError(
+                "The embedding must contain 1–4,096 finite values.".into(),
+            ));
+        }
+        let norm_sq: f32 = values.iter().map(|v| v * v).sum();
+        if norm_sq.is_finite() && (norm_sq - 1.0).abs() <= 1e-3 {
+            return Ok(Self(values));
+        }
+        Self::new(values)
+    }
+
     pub fn values(&self) -> &[f32] {
         &self.0
     }
@@ -147,6 +165,43 @@ impl EmbeddingVector {
             .sum::<f64>()
             .clamp(-1., 1.))
     }
+}
+
+/// Safe, auto-vectorizable dot product between a unit-normalized `query` and a raw
+/// little-endian `f32` embedding blob. Returns `None` on empty input, mismatched length,
+/// or non-finite output.
+pub fn dot_le_blob_normalized(query: &[f32], blob: &[u8]) -> Option<f32> {
+    if query.is_empty() || blob.len() != query.len().checked_mul(4)? {
+        return None;
+    }
+    let (q_chunks, q_rem) = query.as_chunks::<8>();
+    let (b_chunks, b_rem) = blob.as_chunks::<32>();
+    let (mut s0, mut s1, mut s2, mut s3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    let (mut s4, mut s5, mut s6, mut s7) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    for (qc, bc) in q_chunks.iter().zip(b_chunks) {
+        let v0 = f32::from_le_bytes([bc[0], bc[1], bc[2], bc[3]]);
+        let v1 = f32::from_le_bytes([bc[4], bc[5], bc[6], bc[7]]);
+        let v2 = f32::from_le_bytes([bc[8], bc[9], bc[10], bc[11]]);
+        let v3 = f32::from_le_bytes([bc[12], bc[13], bc[14], bc[15]]);
+        let v4 = f32::from_le_bytes([bc[16], bc[17], bc[18], bc[19]]);
+        let v5 = f32::from_le_bytes([bc[20], bc[21], bc[22], bc[23]]);
+        let v6 = f32::from_le_bytes([bc[24], bc[25], bc[26], bc[27]]);
+        let v7 = f32::from_le_bytes([bc[28], bc[29], bc[30], bc[31]]);
+        s0 += qc[0] * v0;
+        s1 += qc[1] * v1;
+        s2 += qc[2] * v2;
+        s3 += qc[3] * v3;
+        s4 += qc[4] * v4;
+        s5 += qc[5] * v5;
+        s6 += qc[6] * v6;
+        s7 += qc[7] * v7;
+    }
+    let mut tail = 0.0_f32;
+    for (&q, bc) in q_rem.iter().zip(b_rem.as_chunks::<4>().0) {
+        tail += q * f32::from_le_bytes(*bc);
+    }
+    let dot = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7)) + tail;
+    dot.is_finite().then(|| dot.clamp(-1.0, 1.0))
 }
 
 #[async_trait::async_trait]
@@ -232,13 +287,59 @@ pub fn empty_result_notice() -> &'static str {
     "No indexed passage matched this question. That is not proof the fact is absent."
 }
 
-/// Fuse lexical and vector rankings. Passages both methods rank are preferred.
-/// Notices stay in plain language and never claim a partial index is fully vectorised.
+/// Fuse lexical and vector rankings with balanced equal weights.
+/// Passages both methods rank are preferred. Notices stay in plain language and
+/// never claim a partial index is fully vectorised.
 pub fn retrieval_report(
     lexical: Vec<IndexPassage>,
     semantic: Vec<SemanticLeg>,
     limit: usize,
     vector_configured: bool,
+) -> SearchReport {
+    retrieval_report_with_weights(lexical, semantic, limit, vector_configured, 1.0, 1.0)
+}
+
+/// Fuse lexical and vector rankings with query-adaptive weights: identifier/code-heavy
+/// queries tilt toward exact lexical matches while natural-language queries stay balanced.
+pub fn retrieval_report_for_query(
+    query: &str,
+    lexical: Vec<IndexPassage>,
+    semantic: Vec<SemanticLeg>,
+    limit: usize,
+    vector_configured: bool,
+) -> SearchReport {
+    let (lex_weight, sem_weight) = query_fusion_weights(query);
+    retrieval_report_with_weights(
+        lexical,
+        semantic,
+        limit,
+        vector_configured,
+        lex_weight,
+        sem_weight,
+    )
+}
+
+fn query_fusion_weights(query: &str) -> (f64, f64) {
+    let identifier_heavy = query.split_whitespace().any(|token| {
+        let token = token.trim_end_matches(['.', ',', ';', '!', '?']);
+        token
+            .chars()
+            .any(|c| c.is_numeric() || matches!(c, '-' | '_' | '/' | '.' | '"' | ':' | '\\'))
+    });
+    if identifier_heavy {
+        (1.5, 0.6)
+    } else {
+        (1.0, 1.0)
+    }
+}
+
+fn retrieval_report_with_weights(
+    lexical: Vec<IndexPassage>,
+    semantic: Vec<SemanticLeg>,
+    limit: usize,
+    vector_configured: bool,
+    lexical_weight: f64,
+    semantic_weight: f64,
 ) -> SearchReport {
     let mut notices = Vec::new();
     if !vector_configured {
@@ -260,9 +361,14 @@ pub fn retrieval_report(
             notices.push(vector_partial_notice(embedded, total));
         }
     }
-    let mut legs = vec![lexical];
-    legs.extend(semantic.into_iter().map(|leg| leg.passages));
-    let passages = fuse_passages(legs, limit);
+    let mut legs = Vec::with_capacity(1 + semantic.len());
+    legs.push((lexical_weight, lexical));
+    legs.extend(
+        semantic
+            .into_iter()
+            .map(|leg| (semantic_weight, leg.passages)),
+    );
+    let passages = fuse_passages_weighted(legs, limit);
     if passages.is_empty() {
         notices.push(empty_result_notice().to_owned());
     }
@@ -296,7 +402,13 @@ pub fn answer_from_index(
             }
         }
     }
-    let mut report = retrieval_report(lexical, legs, super::MAX_SEARCH_RESULTS, configured);
+    let mut report = retrieval_report_for_query(
+        &query.text,
+        lexical,
+        legs,
+        super::MAX_SEARCH_RESULTS,
+        configured,
+    );
     let references: Vec<PassageRef> = report
         .passages
         .iter()
@@ -334,9 +446,20 @@ fn ranked_leg(
 /// Each retrieval method gets one vote per passage. Raw BM25 and cosine scores
 /// have different scales, so only their ranks participate (RRF k=60).
 pub fn fuse_passages(legs: Vec<Vec<IndexPassage>>, limit: usize) -> Vec<IndexPassage> {
-    let mut scores = std::collections::BTreeMap::new();
-    for leg in legs {
-        let mut seen = std::collections::BTreeSet::new();
+    fuse_passages_weighted(legs.into_iter().map(|leg| (1.0, leg)).collect(), limit)
+}
+
+/// Weighted reciprocal rank fusion (RRF k=60). Each `(weight, leg)` votes once per passage.
+pub fn fuse_passages_weighted(
+    legs: Vec<(f64, Vec<IndexPassage>)>,
+    limit: usize,
+) -> Vec<IndexPassage> {
+    use std::collections::BTreeMap;
+    use std::collections::btree_map::Entry;
+    type Key = (String, String, String, u32);
+
+    let mut scores: BTreeMap<Key, (f64, IndexPassage, usize)> = BTreeMap::new();
+    for (leg_idx, (weight, leg)) in legs.into_iter().enumerate() {
         for (rank, passage) in leg.into_iter().take(super::MAX_SEARCH_RESULTS).enumerate() {
             let r = &passage.reference;
             let key = (
@@ -345,19 +468,28 @@ pub fn fuse_passages(legs: Vec<Vec<IndexPassage>>, limit: usize) -> Vec<IndexPas
                 r.version_id.clone(),
                 r.ordinal,
             );
-            if seen.insert(key.clone()) {
-                let entry = scores.entry(key).or_insert((0., passage));
-                entry.0 += 1.
-                    / (61. + f64::from(u32::try_from(rank).expect("bounded result rank fits u32")));
+            let contribution = weight
+                / (61. + f64::from(u32::try_from(rank).expect("bounded result rank fits u32")));
+            match scores.entry(key) {
+                Entry::Occupied(mut occupied) => {
+                    let entry = occupied.get_mut();
+                    if entry.2 != leg_idx {
+                        entry.0 += contribution;
+                        entry.2 = leg_idx;
+                    }
+                }
+                Entry::Vacant(vacant) => {
+                    vacant.insert((contribution, passage, leg_idx));
+                }
             }
         }
     }
     let mut scores: Vec<_> = scores.into_iter().collect();
-    scores.sort_by(|(ka, (a, _)), (kb, (b, _))| b.total_cmp(a).then_with(|| ka.cmp(kb)));
+    scores.sort_by(|(ka, (a, _, _)), (kb, (b, _, _))| b.total_cmp(a).then_with(|| ka.cmp(kb)));
     scores
         .into_iter()
         .take(limit)
-        .map(|(_, (_, passage))| passage)
+        .map(|(_, (_, passage, _))| passage)
         .collect()
 }
 
@@ -554,5 +686,76 @@ mod tests {
         );
         connection.kind = ProviderKind::Anthropic;
         assert!(EmbeddingTarget::for_embeddings(&connection, &model).is_none());
+    }
+
+    #[test]
+    fn dot_le_blob_normalized_matches_cosine_for_512d_and_768d() {
+        for dim in [512_usize, 768_usize, 515_usize] {
+            #[allow(clippy::cast_precision_loss, reason = "test dims <= 768 fit in f32")]
+            let raw_a: Vec<f32> = (0..dim).map(|i| ((i as f32) * 0.17).sin()).collect();
+            #[allow(clippy::cast_precision_loss, reason = "test dims <= 768 fit in f32")]
+            let raw_b: Vec<f32> = (0..dim).map(|i| ((i as f32) * 0.31).cos()).collect();
+            let a = EmbeddingVector::new(raw_a).unwrap();
+            let b = EmbeddingVector::new(raw_b).unwrap();
+            let blob: Vec<u8> = b.values().iter().flat_map(|v| v.to_le_bytes()).collect();
+            let expected = a.cosine(&b).unwrap();
+            let actual = f64::from(dot_le_blob_normalized(a.values(), &blob).unwrap());
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "dim={dim}: actual={actual} expected={expected}"
+            );
+            // Wrong length and empty inputs are rejected.
+            assert!(dot_le_blob_normalized(a.values(), &blob[..blob.len() - 1]).is_none());
+            assert!(dot_le_blob_normalized(&[], &[]).is_none());
+            // NaN in blob is rejected.
+            let mut bad = blob.clone();
+            bad[..4].copy_from_slice(&f32::NAN.to_le_bytes());
+            assert!(dot_le_blob_normalized(a.values(), &bad).is_none());
+        }
+    }
+
+    #[test]
+    fn from_unit_norm_accepts_unit_vectors_and_normalizes_non_unit_vectors() {
+        let unit = EmbeddingVector::from_unit_norm(vec![0.6, 0.8]).unwrap();
+        assert_eq!(unit.values(), &[0.6, 0.8]);
+        let scaled = EmbeddingVector::from_unit_norm(vec![3.0, 4.0]).unwrap();
+        assert!((scaled.values()[0] - 0.6).abs() < 1e-5);
+        assert!((scaled.values()[1] - 0.8).abs() < 1e-5);
+        assert!(EmbeddingVector::from_unit_norm(vec![0.0, 0.0]).is_err());
+        assert!(EmbeddingVector::from_unit_norm(vec![f32::NAN, 1.0]).is_err());
+    }
+
+    #[test]
+    fn query_adaptive_fusion_tilts_toward_lexical_on_identifiers() {
+        let lex = passage("lex");
+        let sem = passage("sem");
+        let id_report = retrieval_report_for_query(
+            "Find ZX-ORCHID-991.",
+            vec![lex.clone()],
+            vec![SemanticLeg {
+                passages: vec![sem.clone()],
+                embedded: 1,
+                total: 1,
+                unavailable: None,
+            }],
+            2,
+            true,
+        );
+        assert_eq!(id_report.passages[0], lex);
+        assert_eq!(id_report.passages[1], sem);
+
+        let nl_report = retrieval_report_for_query(
+            "Find running costs.",
+            vec![lex],
+            vec![SemanticLeg {
+                passages: vec![sem],
+                embedded: 1,
+                total: 1,
+                unavailable: None,
+            }],
+            2,
+            true,
+        );
+        assert_eq!(nl_report.passages.len(), 2);
     }
 }

@@ -1031,6 +1031,7 @@ async fn serve(
                     memory_control.clone(),
                     memory_semantic.service.clone(),
                 )
+                .with_groups(groups.knowledge.clone())
             }),
             show_unfinished: presence.is_some(),
             vault: vault_cipher.clone(),
@@ -1095,6 +1096,7 @@ async fn serve(
             files: index,
             memory: memory.clone(),
             control: memory_control.clone(),
+            semantics: memory_semantic.service.clone(),
             artifacts: artifact_library.clone(),
         },
         events.clone(),
@@ -2044,6 +2046,11 @@ async fn serve(
                     &handle,
                     files::FilePrompt {
                         messaging: connections.messaging(&session_id),
+                        artifact_saver: if connections.private_access(&session_id) {
+                            Some(artifact_library.saver(&session_id, memory_control.projects()))
+                        } else {
+                            None
+                        },
                         google: google.tools().await,
                         github: github.tools().await,
                         microsoft: microsoft.tools().await,
@@ -2530,6 +2537,7 @@ async fn serve(
     memory_semantic.stop().await;
     chat_history.stop().await;
     projects.stop().await;
+    file_index.stop().await;
     remote_control.stop().await;
     if let Some(worker) = development {
         worker.stop().await;

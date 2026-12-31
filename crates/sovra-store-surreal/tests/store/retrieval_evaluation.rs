@@ -146,3 +146,369 @@ async fn longmemeval_source_retrieval_measurements() {
     report["status"] = json!("complete");
     std::fs::write(output, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
 }
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "small evaluation counts fit in f64"
+)]
+fn reciprocal_rank(expected: &BTreeSet<String>, returned: &[String]) -> f64 {
+    returned
+        .iter()
+        .position(|id| expected.contains(id))
+        .map_or(0.0, |idx| 1.0 / ((idx + 1) as f64))
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "small evaluation counts fit in f64"
+)]
+fn ndcg_at_k(expected: &BTreeSet<String>, returned: &[String], k: usize) -> f64 {
+    if expected.is_empty() {
+        return 0.0;
+    }
+    let dcg: f64 = returned
+        .iter()
+        .take(k)
+        .enumerate()
+        .filter(|(_, id)| expected.contains(*id))
+        .map(|(idx, _)| 1.0 / ((idx + 2) as f64).log2())
+        .sum();
+    let ideal_hits = expected.len().min(k);
+    let idcg: f64 = (0..ideal_hits)
+        .map(|idx| 1.0 / ((idx + 2) as f64).log2())
+        .sum();
+    if idcg == 0.0 { 0.0 } else { dcg / idcg }
+}
+
+/// Real embedded `SurrealDB` evaluation suite covering hybrid lexical+semantic
+/// fusion, bi-temporal validity, abstention, stemmed snippet centering,
+/// case-insensitive entity normalization, and sparse-entity semantic recall.
+#[allow(clippy::too_many_arguments, reason = "test helper")]
+async fn add(
+    store: &SurrealStore,
+    setting: &sovra_core::MemorySemanticSetting,
+    policy: sovra_core::MemoryPolicy,
+    key: &str,
+    content: &str,
+    entities: &[&str],
+    occurred_at: i64,
+    valid_at: i64,
+    replaces: Option<sovra_core::FactId>,
+    vec: [f32; 4],
+) -> sovra_core::FactId {
+    use sovra_core::{MemoryVector, file_index::semantic::EmbeddingVector};
+    let ep = store
+        .enqueue_memory(MemoryInput {
+            key: key.into(),
+            episode: NewEpisode {
+                session_id: "eval-chat".into(),
+                kind: EpisodeKind::UserMessage,
+                content: content.into(),
+                occurred_at: Timestamp(occurred_at),
+            },
+        })
+        .await
+        .expect("enqueue eval episode");
+    let mut nf = fact(content, entities, None);
+    nf.source = Some(ep);
+    nf.valid_at = Some(Timestamp(valid_at));
+    nf.replaces = replaces;
+    let fid = store.save_fact(nf).await.expect("save eval fact");
+    store
+        .commit_memory_vectors(
+            setting,
+            policy,
+            vec![MemoryVector {
+                fact_id: fid.clone(),
+                vector: EmbeddingVector::new(vec.to_vec()).expect("valid eval vector"),
+            }],
+        )
+        .await
+        .expect("commit eval vector");
+    fid
+}
+
+#[tokio::test]
+async fn hybrid_retrieval_evaluation_meets_quality_thresholds() {
+    use sovra_core::{MemorySearchHelper, file_index::semantic::EmbeddingVector, fuse_hybrid};
+
+    let store = open_store().await;
+    let helper = MemorySearchHelper::BuiltIn {
+        model: "eval-embed@1".into(),
+    };
+    let setting = store
+        .configure_memory_semantics(Some(helper))
+        .await
+        .unwrap()
+        .setting
+        .unwrap();
+    let policy = store.memory_policy().await.unwrap();
+
+    // Check additive revision split.
+    let rev_before = store.memory_revision().await.unwrap();
+    let revoc_before = store.memory_revocation_revision().await.unwrap();
+
+    // Dimension 0 = food/snacks, Dim 1 = gardening, Dim 2 = travel/city, Dim 3 = distractors.
+    let peanut = add(
+        &store,
+        &setting,
+        policy,
+        "peanut",
+        "I have a severe peanut allergy so I carry almonds instead.",
+        &["user"],
+        10,
+        10,
+        None,
+        [0.98, 0.05, 0.05, 0.0],
+    )
+    .await;
+    assert!(store.memory_revision().await.unwrap() > rev_before);
+    assert_eq!(
+        store.memory_revocation_revision().await.unwrap(),
+        revoc_before,
+        "additive fact write must not increment revocation_revision"
+    );
+
+    let filler = "Daily routine notes without anything relevant. ".repeat(45);
+    let garden_text = format!("{filler} We expanded the vegetable garden behind the shed.");
+    let garden = add(
+        &store,
+        &setting,
+        policy,
+        "garden",
+        &garden_text,
+        &["Garden"],
+        20,
+        20,
+        None,
+        [0.05, 0.98, 0.05, 0.0],
+    )
+    .await;
+    // Case-insensitive entity normalization preserves original display name "Garden".
+    let garden_tool = add(
+        &store,
+        &setting,
+        policy,
+        "garden_tool",
+        "I keep the brass trowel beside the garden bench.",
+        &["garden"],
+        25,
+        25,
+        None,
+        [0.05, 0.92, 0.05, 0.0],
+    )
+    .await;
+    let old_city = add(
+        &store,
+        &setting,
+        policy,
+        "old_city",
+        "I live in Rome.",
+        &["user"],
+        30,
+        30,
+        None,
+        [0.0, 0.05, 0.96, 0.0],
+    )
+    .await;
+    // Superseding a fact DOES advance revocation_revision.
+    let new_city = add(
+        &store,
+        &setting,
+        policy,
+        "new_city",
+        "I moved to Lisbon.",
+        &["user"],
+        40,
+        40,
+        Some(old_city.clone()),
+        [0.0, 0.05, 0.99, 0.0],
+    )
+    .await;
+    assert!(store.memory_revocation_revision().await.unwrap() > revoc_before);
+
+    // Add lexical-only distractors that share generic words ("snack", "trip", "carry", "notes").
+    for i in 0..5 {
+        add(
+            &store,
+            &setting,
+            policy,
+            &format!("noise_{i}"),
+            &format!("Quick notes about packing a light snack pouch number {i} for the weekend."),
+            &["user"],
+            50 + i,
+            50 + i,
+            None,
+            [0.0, 0.0, 0.0, 1.0],
+        )
+        .await;
+    }
+
+    // Use `i64::MAX` as `now` (matching `tests/store/semantic.rs`) because `save_fact`
+    // stamps `created_at` with wall-clock milliseconds while fixture `valid_at` values are small.
+    let now = Timestamp(i64::MAX);
+    let mut mrr_sum = 0.0;
+    let mut recall4_sum = 0.0;
+    let mut ndcg10_sum = 0.0;
+    let mut scored_cases = 0usize;
+
+    // Case 1: semantic-only conceptual query ("safe snack?") should rank peanut #1 despite 5 lexical distractors.
+    {
+        let query = MemorySearch {
+            text: "What snack is safe to carry?".into(),
+            ..Default::default()
+        };
+        let lex_legs = {
+            let mut legs = Vec::new();
+            for term in query.terms() {
+                let hits = store.recall(query.query(term, now)).await.unwrap();
+                legs.push(hits.into_iter().map(|h| h.fact).collect());
+            }
+            legs
+        };
+        let sem_hits = store
+            .semantic_memories(
+                &setting,
+                &EmbeddingVector::new(vec![0.99, 0.0, 0.0, 0.0]).unwrap(),
+                query.clone(),
+                now,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|h| (h.fact, h.similarity))
+            .collect();
+        let fused = fuse_hybrid(lex_legs, sem_hits, &query.text, now, false, 10);
+        let returned: Vec<String> = fused.into_iter().map(|r| r.fact.id.0).collect();
+        let expected = BTreeSet::from([peanut.0.clone()]);
+        mrr_sum += reciprocal_rank(&expected, &returned);
+        recall4_sum += recall(&expected, &returned, 4).unwrap();
+        ndcg10_sum += ndcg_at_k(&expected, &returned, 10);
+        scored_cases += 1;
+    }
+
+    // Case 2: stemmed source snippet query ("gardening") matches "garden" and centers past byte 1500.
+    {
+        let query = MemorySearch {
+            text: "gardening".into(),
+            ..Default::default()
+        };
+        let sources = store.search_memory_sources(query, now).await.unwrap();
+        let garden_src = sources
+            .iter()
+            .find(|s| s.quote.contains("vegetable garden"))
+            .expect("stemmed source should match 'garden'");
+        assert!(
+            garden_src.start > 1500,
+            "snippet should center near match, got start={}",
+            garden_src.start
+        );
+        let returned: Vec<String> = store
+            .semantic_memories(
+                &setting,
+                &EmbeddingVector::new(vec![0.0, 0.99, 0.0, 0.0]).unwrap(),
+                MemorySearch {
+                    text: "gardening".into(),
+                    entity: Some("Garden".into()),
+                    ..Default::default()
+                },
+                now,
+            )
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|h| h.fact.id.0)
+            .collect();
+        let expected = BTreeSet::from([garden.0.clone()]);
+        mrr_sum += reciprocal_rank(&expected, &returned);
+        recall4_sum += recall(&expected, &returned, 4).unwrap();
+        ndcg10_sum += ndcg_at_k(&expected, &returned, 10);
+        scored_cases += 1;
+        // Also ensure the lower-cased entity fact still exists and was stored cleanly.
+        assert!(store.memory_fact(&garden_tool).await.unwrap().is_current());
+    }
+
+    // Case 3: bi-temporal current belief vs historical belief.
+    {
+        let current_city = store
+            .semantic_memories(
+                &setting,
+                &EmbeddingVector::new(vec![0.0, 0.0, 1.0, 0.0]).unwrap(),
+                MemorySearch {
+                    text: "Where do I live?".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .await
+            .unwrap();
+        let returned_cur: Vec<String> = current_city.into_iter().map(|h| h.fact.id.0).collect();
+        assert!(!returned_cur.contains(&old_city.0));
+        let expected_cur = BTreeSet::from([new_city.0.clone()]);
+        mrr_sum += reciprocal_rank(&expected_cur, &returned_cur);
+        recall4_sum += recall(&expected_cur, &returned_cur, 4).unwrap();
+        ndcg10_sum += ndcg_at_k(&expected_cur, &returned_cur, 10);
+        scored_cases += 1;
+
+        // Historical lookup at valid_at=35 returns the old belief (Rome), not Lisbon.
+        let past_city = store
+            .recall(
+                MemorySearch {
+                    text: "Rome".into(),
+                    valid_at: Some(Timestamp(35)),
+                    ..Default::default()
+                }
+                .query("Rome".into(), now),
+            )
+            .await
+            .unwrap();
+        assert!(past_city.iter().any(|h| h.fact.id == old_city));
+    }
+
+    // Abstention cases: irrelevant queries must return 0 hits (0% false positives).
+    let abstention_queries = [
+        "quantum entanglement superconductivity",
+        "submarine periscope calibration",
+        "glacier crevasse telemetry",
+    ];
+    let mut abstention_false_positives = 0usize;
+    for q in abstention_queries {
+        let search = MemorySearch {
+            text: q.into(),
+            ..Default::default()
+        };
+        let mut lex_hits = Vec::new();
+        for term in search.terms() {
+            lex_hits.extend(store.recall(search.query(term, now)).await.unwrap());
+        }
+        let src_hits = store.search_memory_sources(search, now).await.unwrap();
+        if !lex_hits.is_empty() || !src_hits.is_empty() {
+            abstention_false_positives += 1;
+        }
+    }
+
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "small evaluation counts fit in f64"
+    )]
+    let n = scored_cases as f64;
+    let mrr = mrr_sum / n;
+    let recall4 = recall4_sum / n;
+    let ndcg10 = ndcg10_sum / n;
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "small evaluation counts fit in f64"
+    )]
+    let abstention_fp_rate = abstention_false_positives as f64 / abstention_queries.len() as f64;
+
+    assert!(mrr >= 0.90, "expected MRR >= 0.90, got {mrr:.3}");
+    assert!(
+        recall4 >= 0.95,
+        "expected Recall@4 >= 0.95, got {recall4:.3}"
+    );
+    assert!(ndcg10 >= 0.90, "expected NDCG@10 >= 0.90, got {ndcg10:.3}");
+    assert_eq!(
+        abstention_fp_rate, 0.0,
+        "expected 0% abstention false-positive rate, got {abstention_fp_rate:.3}"
+    );
+}

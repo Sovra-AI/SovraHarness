@@ -609,6 +609,7 @@ fn prepare(
         return Err(error());
     }
     let config = request.config.get_or_insert_default();
+    config.extensions.remove(crate::recall::SKIP_RECALL_EXT);
     if config.cached_content.is_some() {
         return Err(error());
     }
@@ -670,10 +671,7 @@ fn prepare(
             tracing::debug!(tool = name, "left out an optional tool to fit the model");
             continue;
         }
-        let memories = evidence.as_ref().map_or(0, |value| {
-            value["memories"].as_array().map_or(0, Vec::len)
-                + value["sources"].as_array().map_or(0, Vec::len)
-        });
+        let memories = evidence.as_ref().map_or(0, memory_item_count);
         let folder_items = folder_evidence.as_ref().map_or(0, |value| {
             value["passages"].as_array().map_or(0, Vec::len)
                 + value["findings"].as_array().map_or(0, Vec::len)
@@ -801,23 +799,101 @@ fn prepare(
     }
 }
 
-fn trim_memory_item(data: &mut serde_json::Value) -> adk_core::Result<()> {
-    if let Some(sources) = data["sources"]
-        .as_array_mut()
-        .filter(|sources| !sources.is_empty())
-    {
-        sources.pop();
+const MEMORY_TRIM_PRIORITY: &[&str] = &["group", "background", "about_you", "sources", "memories"];
+
+fn count_evidence_items(evidence: &serde_json::Value) -> usize {
+    MEMORY_TRIM_PRIORITY
+        .iter()
+        .map(|field| evidence[*field].as_array().map_or(0, Vec::len))
+        .sum()
+}
+
+fn memory_item_count(data: &serde_json::Value) -> usize {
+    if let Some(lookups) = data.get("lookups").and_then(serde_json::Value::as_array) {
+        lookups
+            .iter()
+            .map(|entry| count_evidence_items(&entry["evidence"]))
+            .sum()
     } else {
-        data["memories"].as_array_mut().ok_or_else(error)?.pop();
+        count_evidence_items(data)
     }
-    if !data["notice"]
+}
+
+fn ensure_memory_notice(evidence: &mut serde_json::Value) {
+    if !evidence["notice"]
         .as_str()
         .is_some_and(|notice| notice.contains(NOTICE))
     {
-        data["notice"] = data["notice"]
+        evidence["notice"] = evidence["notice"]
             .as_str()
             .map_or_else(|| NOTICE.to_owned(), |old| format!("{old} {NOTICE}"))
             .into();
+    }
+}
+
+fn pop_evidence_field(evidence: &mut serde_json::Value, field: &str) -> bool {
+    let popped = evidence[field]
+        .as_array_mut()
+        .filter(|items| !items.is_empty())
+        .and_then(Vec::pop)
+        .is_some();
+    if popped {
+        ensure_memory_notice(evidence);
+    }
+    popped
+}
+
+fn trim_memory_item(data: &mut serde_json::Value) -> adk_core::Result<()> {
+    if !data.is_object() {
+        return Err(error());
+    }
+    if let Some(lookups) = data
+        .get_mut("lookups")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        let mut trimmed = false;
+        for field in MEMORY_TRIM_PRIORITY {
+            let candidate = lookups
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, entry)| {
+                    entry["evidence"][*field]
+                        .as_array()
+                        .is_some_and(|items| !items.is_empty())
+                })
+                .max_by_key(|(index, entry)| {
+                    (
+                        serde_json::to_vec(&entry["evidence"])
+                            .map_or(usize::MAX, |bytes| bytes.len()),
+                        *index,
+                    )
+                })
+                .map(|(_, entry)| entry);
+            if let Some(entry) = candidate {
+                trimmed = pop_evidence_field(&mut entry["evidence"], field);
+                if trimmed {
+                    break;
+                }
+            }
+        }
+        if !trimmed
+            && lookups
+                .last()
+                .is_some_and(|entry| count_evidence_items(&entry["evidence"]) == 0)
+        {
+            lookups.pop();
+        }
+        return Ok(());
+    }
+    let mut trimmed = false;
+    for field in MEMORY_TRIM_PRIORITY {
+        if pop_evidence_field(data, field) {
+            trimmed = true;
+            break;
+        }
+    }
+    if !trimmed {
+        ensure_memory_notice(data);
     }
     Ok(())
 }
@@ -2049,5 +2125,262 @@ mod tests {
         let text = serde_json::to_string(&request).unwrap();
         assert!(text.contains("Question"));
         assert!(!text.contains("FINDING_ONE"));
+    }
+
+    #[test]
+    fn memory_trims_group_background_about_you_sources_then_memories_in_order() {
+        let mut data = json!({
+            "group": ["G1"],
+            "background": ["B1"],
+            "about_you": ["A1"],
+            "sources": ["S1"],
+            "memories": ["M1"],
+            "notice": null
+        });
+        assert_eq!(memory_item_count(&data), 5);
+        for expected_remaining in [4, 3, 2, 1, 0] {
+            trim_memory_item(&mut data).unwrap();
+            assert_eq!(memory_item_count(&data), expected_remaining);
+            assert!(
+                data["notice"]
+                    .as_str()
+                    .is_some_and(|notice| notice.contains(NOTICE))
+            );
+            match expected_remaining {
+                4 => {
+                    assert_eq!(
+                        data["group"].as_array().unwrap(),
+                        &[] as &[serde_json::Value]
+                    );
+                    assert_eq!(data["background"].as_array().unwrap().len(), 1);
+                }
+                3 => {
+                    assert_eq!(
+                        data["background"].as_array().unwrap(),
+                        &[] as &[serde_json::Value]
+                    );
+                    assert_eq!(data["about_you"].as_array().unwrap().len(), 1);
+                }
+                2 => {
+                    assert_eq!(
+                        data["about_you"].as_array().unwrap(),
+                        &[] as &[serde_json::Value]
+                    );
+                    assert_eq!(data["sources"].as_array().unwrap().len(), 1);
+                }
+                1 => {
+                    assert_eq!(
+                        data["sources"].as_array().unwrap(),
+                        &[] as &[serde_json::Value]
+                    );
+                    assert_eq!(data["memories"].as_array().unwrap().len(), 1);
+                }
+                0 => {
+                    assert_eq!(
+                        data["memories"].as_array().unwrap(),
+                        &[] as &[serde_json::Value]
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn about_you_background_and_group_trim_cleanly_under_a_tight_budget() {
+        let mut request = LlmRequest::new(
+            "test",
+            vec![Content::new("user").with_text("CURRENT QUESTION")],
+        );
+        mark_memory(&mut request, 0).unwrap();
+        request.contents.insert(
+            0,
+            Content::new("system")
+                .with_text("Memory guidance")
+                .with_text(
+                    json!({
+                        "group": ["GROUP_NOTE ".repeat(600)],
+                        "background": ["BG_NOTE ".repeat(600)],
+                        "about_you": ["ABOUT_NOTE ".repeat(600)],
+                        "sources": [],
+                        "memories": ["KEEP_ME"],
+                        "notice": null
+                    })
+                    .to_string(),
+                ),
+        );
+        prepare(&mut request, budget(4096), None, NotePlace::BeforeMessage).unwrap();
+        assert!(units(&request).unwrap() <= budget(4096).allowance(None).unwrap().input_units);
+        let text = serde_json::to_string(&request).unwrap();
+        assert!(text.contains("CURRENT QUESTION"));
+        assert!(text.contains("KEEP_ME"));
+        assert!(!text.contains("GROUP_NOTE"));
+        assert!(!text.contains("BG_NOTE"));
+    }
+
+    #[test]
+    fn multi_query_lookups_count_and_trim_by_priority_under_tight_budget() {
+        let mut data = json!({
+            "lookups": [
+                {
+                    "query": {"text": "q1"},
+                    "evidence": {
+                        "group": [],
+                        "background": [],
+                        "about_you": [],
+                        "sources": [],
+                        "memories": ["PRIMARY_MEM"],
+                        "notice": null
+                    }
+                },
+                {
+                    "query": {"text": "q2"},
+                    "evidence": {
+                        "group": ["SECONDARY_GROUP"],
+                        "background": ["SECONDARY_BG"],
+                        "about_you": ["SECONDARY_ABOUT"],
+                        "sources": [],
+                        "memories": [],
+                        "notice": null
+                    }
+                }
+            ]
+        });
+        assert_eq!(memory_item_count(&data), 4);
+        trim_memory_item(&mut data).unwrap();
+        assert_eq!(
+            data["lookups"][1]["evidence"]["group"].as_array().unwrap(),
+            &[] as &[serde_json::Value]
+        );
+        assert_eq!(
+            data["lookups"][0]["evidence"]["memories"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        trim_memory_item(&mut data).unwrap();
+        assert_eq!(
+            data["lookups"][1]["evidence"]["background"]
+                .as_array()
+                .unwrap(),
+            &[] as &[serde_json::Value]
+        );
+        trim_memory_item(&mut data).unwrap();
+        assert_eq!(
+            data["lookups"][1]["evidence"]["about_you"]
+                .as_array()
+                .unwrap(),
+            &[] as &[serde_json::Value]
+        );
+        assert_eq!(memory_item_count(&data), 1);
+
+        let mut request =
+            LlmRequest::new("test", vec![Content::new("user").with_text("Compare both")]);
+        mark_memory(&mut request, 0).unwrap();
+        request.contents.insert(
+            0,
+            Content::new("system")
+                .with_text("Memory guidance")
+                .with_text(
+                    json!({
+                        "lookups": [
+                            {
+                                "query": {"text": "first"},
+                                "evidence": {
+                                    "group": ["LOOKUP_G1 ".repeat(500)],
+                                    "background": ["LOOKUP_BG1 ".repeat(500)],
+                                    "about_you": ["LOOKUP_ABOUT1 ".repeat(500)],
+                                    "sources": [],
+                                    "memories": ["KEEP_Q1"],
+                                    "notice": null
+                                }
+                            },
+                            {
+                                "query": {"text": "second"},
+                                "evidence": {
+                                    "group": ["LOOKUP_G2 ".repeat(500)],
+                                    "background": [],
+                                    "about_you": [],
+                                    "sources": [],
+                                    "memories": [],
+                                    "notice": null
+                                }
+                            }
+                        ]
+                    })
+                    .to_string(),
+                ),
+        );
+        prepare(&mut request, budget(4096), None, NotePlace::BeforeMessage).unwrap();
+        assert!(units(&request).unwrap() <= budget(4096).allowance(None).unwrap().input_units);
+        let text = serde_json::to_string(&request).unwrap();
+        assert!(text.contains("Compare both"));
+        assert!(text.contains("KEEP_Q1"));
+        assert!(!text.contains("LOOKUP_G1"));
+        assert!(!text.contains("LOOKUP_G2"));
+    }
+
+    #[test]
+    fn untrusted_memory_and_file_evidence_never_stay_in_system_role() {
+        for place in [NotePlace::BeforeMessage, NotePlace::BeforeConversation] {
+            let mut request = LlmRequest::new(
+                "test",
+                vec![
+                    Content::new("user").with_text("INSTRUCTIONS"),
+                    Content::new("user").with_text("What is in my notes?"),
+                ],
+            );
+            lead_memory(
+                &mut request,
+                "Standing memory guidance".into(),
+                "Memory heading".into(),
+                json!({
+                    "group": ["UNTRUSTED_GROUP_NOTE"],
+                    "memories": ["UNTRUSTED_MEMORY_NOTE"],
+                    "sources": [],
+                    "background": [],
+                    "about_you": [],
+                    "notice": null
+                })
+                .to_string(),
+            )
+            .unwrap();
+            lead_file_evidence(
+                &mut request,
+                ["Standing file guidance".into()],
+                [
+                    "Passages heading".into(),
+                    json!({
+                        "passages": ["UNTRUSTED_FILE_PASSAGE"],
+                        "findings": [],
+                        "notices": []
+                    })
+                    .to_string(),
+                ],
+            )
+            .unwrap();
+            prepare(&mut request, budget(8192), None, place).unwrap();
+            for content in &request.contents {
+                let text = serde_json::to_string(&content.parts).unwrap();
+                if content.role == "system" {
+                    assert!(
+                        !text.contains("UNTRUSTED_GROUP_NOTE")
+                            && !text.contains("UNTRUSTED_MEMORY_NOTE")
+                            && !text.contains("UNTRUSTED_FILE_PASSAGE"),
+                        "untrusted data leaked into system role under {place:?}: {text}"
+                    );
+                }
+            }
+            let user_text: String = request
+                .contents
+                .iter()
+                .filter(|c| c.role == "user")
+                .map(|c| serde_json::to_string(&c.parts).unwrap())
+                .collect();
+            assert!(user_text.contains("UNTRUSTED_GROUP_NOTE"));
+            assert!(user_text.contains("UNTRUSTED_MEMORY_NOTE"));
+            assert!(user_text.contains("UNTRUSTED_FILE_PASSAGE"));
+        }
     }
 }
