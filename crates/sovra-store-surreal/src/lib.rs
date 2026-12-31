@@ -16,11 +16,13 @@
 //! [`SurrealStore`] and its clones, never by opening the folder twice.
 
 mod artifact_search;
+mod changes;
 mod decisions;
 mod encrypted;
 mod facts;
 mod ingestion;
 mod lifecycle;
+mod loading;
 mod profile;
 mod records;
 mod removal;
@@ -185,15 +187,17 @@ impl SurrealStore {
             .use_db(&config.database)
             .await
             .map_err(|e| unavailable(&e))?;
+        let mut loaded = encrypted::Loaded::default();
+        let mut before = changes::Definitions::default();
         if let Some(enc) = &encrypted
-            && let Some(ciphertext) = encrypted::read_encrypted_snapshot(&enc.dir)?
+            && let Some(saved) = encrypted::Saved::read(&enc.dir, &enc.vault)?
         {
-            let plaintext = zeroize::Zeroizing::new(
-                enc.vault
-                    .decrypt_strict(encrypted::VAULT_DOMAIN, encrypted::VAULT_AAD, &ciphertext)
-                    .map_err(encrypted::vault_error)?,
-            );
-            encrypted::import_surrealql(&db, plaintext).await?;
+            loaded = saved.load(&db).await?;
+            before = changes::definitions(&db).await?;
+        }
+        if encrypted.is_some() {
+            // Before the migrations, so that the rows they change are noted too.
+            changes::start_marking(&db).await?;
         }
         let store = Self {
             db,
@@ -202,6 +206,9 @@ impl SurrealStore {
             encrypted,
         };
         store.apply_schema_with_retries().await?;
+        if let Some(enc) = &store.encrypted {
+            store.keep_changes(enc, loaded, &before).await?;
+        }
         Ok(store)
     }
 
@@ -2399,6 +2406,8 @@ mod tests {
         assert_eq!(remote.address(), "ws://localhost:8000");
     }
 }
+#[cfg(test)]
+mod changes_tests;
 #[cfg(test)]
 mod crash_durability_tests;
 #[cfg(test)]

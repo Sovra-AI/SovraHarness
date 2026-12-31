@@ -2481,10 +2481,15 @@ async fn encrypted_on_disk_round_trips_all_tables_indexes_and_hides_plaintext() 
     populate_full_dataset(&store).await;
     drop(store);
 
-    // Inspect memory.sve1 on disk: must start with SVE1 and contain zero plaintext substrings.
+    // Inspect every file on disk: memory.sve1 must start with SVE1, and none may
+    // contain a plaintext substring.
     let snapshot_path = dir.join("memory.sve1");
     let raw = std::fs::read(&snapshot_path).expect("memory.sve1 written");
     assert!(sovra_core::vault::is_encrypted_blob(&raw));
+    let raw: Vec<u8> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flat_map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
     for secret in [
         "top-secret-chat-text",
         "top-secret-episode-text",
@@ -2496,7 +2501,7 @@ async fn encrypted_on_disk_round_trips_all_tables_indexes_and_hides_plaintext() 
     ] {
         assert!(
             !raw.windows(secret.len()).any(|w| w == secret.as_bytes()),
-            "plaintext substring `{secret}` leaked into memory.sve1"
+            "plaintext substring `{secret}` leaked onto the disk"
         );
     }
 
@@ -2561,12 +2566,16 @@ async fn migrate_plaintext_to_encrypted_and_back_preserves_all_data() {
     assert_full_dataset_present(&encrypted_store).await;
     drop(encrypted_store);
 
-    // Only memory.sve1 should remain in dir; no leftover plaintext SurrealKV files.
-    let entries: Vec<String> = std::fs::read_dir(&dir)
+    // Only memory.sve1 and its changes should remain in dir; no leftover plaintext
+    // SurrealKV files.
+    let mut entries: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(entries, vec!["memory.sve1".to_owned()]);
+    entries.sort();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries[0].starts_with("memory.changes-"), "{entries:?}");
+    assert_eq!(entries[1], "memory.sve1");
 
     // Reopen encrypted store and verify again.
     let mut enc_config = StoreConfig::encrypted_on_disk(&dir, vault.clone());

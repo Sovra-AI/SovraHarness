@@ -209,7 +209,9 @@ impl VaultCipher for AesGcmVaultCipher {
                 let mut full_aad = build_aad_prefix(FLAG_CHUNKED, domain, aad)?;
                 let aad_base_len = full_aad.len();
 
-                let mut plaintext = Vec::new();
+                // Room for all of it: growing it would copy it again and again, and
+                // leave each copy behind in memory.
+                let mut plaintext = Vec::with_capacity(rest.len());
                 let mut chunk_index: u32 = 0;
 
                 while !rest.is_empty() {

@@ -165,8 +165,8 @@ Sovra gives a step that is going about two seconds to finish before it locks.
 When local data encryption is enabled, Sovra encrypts:
 
 - `memory/` — `SurrealStore` runs in memory via `kv-mem` while unlocked and
-  persists atomically to `memory/memory.sve1`, leaving zero plaintext SurrealKV
-  files on disk while full BM25 and HNSW vector search continue working. This
+  persists atomically to `memory/memory.sve1` and a small file of newer changes
+  beside it, leaving zero plaintext SurrealKV files on disk while full BM25 and HNSW vector search continue working. This
   holds your [workflows](workflows.md), their versions and what their runs keep.
 - `attachments/` (managed chat attachments) and `code/snapshots/` (file rewind
   snapshots).

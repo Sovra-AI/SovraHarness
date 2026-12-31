@@ -129,7 +129,7 @@ pub(crate) fn in_folder(dir: PathBuf, vault: &SharedVaultCipher) -> Memory {
                     // Taken out, so that the database in memory goes away
                     // once it is written down.
                     match opened.take() {
-                        Some(store) => store.flush_encrypted().await,
+                        Some(store) => store.close_encrypted().await,
                         None => Ok(()),
                     }
                 })

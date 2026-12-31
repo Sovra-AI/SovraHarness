@@ -568,6 +568,42 @@ cargo nextest run -p sovra-files --run-ignored only --no-capture workflow_files:
 The second and the last write to the temporary folder. Where that is in memory, set
 `TMPDIR` to a folder on a disk, or the files say nothing about one.
 
+## Saving with local encryption on
+
+The database is in memory then, and what is on the disk is encrypted. Up to 0.78.2 every save
+wrote all of it again, so a save took longer the more Sovra remembered. Now a save adds only
+the rows that changed to a second file, and the whole one is written again when those have
+grown as large as it is, and when Sovra locks or closes. One saved entry of a workflow's run,
+the middle one of eleven, in an optimised build on one busy Linux development machine, with
+facts of about 1 KB that each have a vector of 768 numbers:
+
+| Saved facts | Size of the encrypted file | Before | Now | Not encrypted |
+| --- | --- | --- | --- | --- |
+| 0 | 15 KB | 4 ms | 4 ms | 1 ms |
+| 200 | 3.8 MB | 77 ms | 5 ms | 2 ms |
+| 2,000 | 36 MB | 0.5 s | 7 ms | 2 ms |
+| 10,000 | 179 MB | 2.9 s | 4 ms | 4 ms |
+
+- **It stays that way.** After 1,000 more entries one took 4 to 6 ms.
+- **Writing everything whole takes as long as a save did before:** 0.1 s with 200 facts and
+  2.6 s with 10,000. It happens after the changes have grown by the size of the whole file (4 MB
+  at least), so all of them together write about twice what they hold.
+- **Opening fills the database again**, from the text it was written down as. The rows are
+  read on four threads and handed over as values (`loading.rs`), and not as one text of up to
+  hundreds of megabytes. The rest of the time goes to the indexes. The middle one of five, each
+  in a program of its own:
+
+  | Saved facts | Before | Now | Most memory in use before | Now |
+  | --- | --- | --- | --- | --- |
+  | 200 | 0.20 s | 0.14 s | 110 MB | 112 MB |
+  | 2,000 | 1.8 s | 1.2 s | 320 MB | 240 MB |
+  | 10,000 | 10 s | 6.4 s | 1.2 GB | 0.73 GB |
+
+- The test `what_an_entry_costs_with_encryption_on` measures all of this. It leaves out the
+  encryption itself, and it has to run on many threads, as the app does: the database goes on
+  building its index of vectors beside what is measured. How it works:
+  [Workflow internals](workflow-internals.md#with-local-encryption-on).
+
 ## Schedules
 
 `cargo bench -p sovra-core --bench schedules` times a full schedule book: 100 tasks
