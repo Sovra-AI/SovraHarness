@@ -582,6 +582,25 @@ With two small folders connected, 0.66.0 refused every question to this AI: "Thi
 cannot fit the selected model's input budget". It guessed the size of a request too high.
 Now it goes by the size the AI itself reports, and answers from the folders.
 
+## Chats with pictures
+
+A chat is saved whole, over and over while a reply is written, and every picture in it has a
+small preview that is saved with it. One chat of 100 messages in a database on disk, the
+middle one of 15, in a development build on one Linux machine:
+
+| | No pictures | 20 pictures before | 20 pictures now |
+| --- | --- | --- | --- |
+| Size of what is saved | 68 KB | 2,860 KB | 1,113 KB |
+| Saving it | 4 ms | 138 ms | 87 ms |
+| Reading it | 1 ms | 116 ms | 63 ms |
+
+The preview of 40 KB was saved as a list of numbers, one for each byte. Now it is text
+(`files/saved_picture.rs`), under another name, so that a Sovra from before the change still
+opens the chat and only leaves the previews out. The old form is still read. Measured with
+`what_whole_chats_cost` in `sovra-store-surreal`, which also reads the chats of a large
+project: 200 chats of 100 messages take 0.08 to 0.1 seconds. That happens once when a project
+is opened, so it stays as it is.
+
 ## Workflows between the window, the phone and the files
 
 What a press on a workflow takes until its answer is there, on one Linux development

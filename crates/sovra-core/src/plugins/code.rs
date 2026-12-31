@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{PluginPackage, error, sha256_hex, short_text};
+use crate::base64;
 use crate::mcp::{McpToolInfo, ToolOffer};
 use crate::skills::SkillError;
 
@@ -93,7 +94,7 @@ impl CodeManifest {
         check_module(module)?;
         check_interface(module, !self.network.is_empty())?;
         Ok(PluginCode {
-            module: encode_base64(module),
+            module: base64::encode(module),
             module_sha256: sha256_hex(module),
             tools: self.tools,
             network: self.network,
@@ -122,7 +123,7 @@ impl PluginCode {
 
     /// The module bytes, checked to be a WebAssembly module within the size limit.
     pub fn module_bytes(&self) -> Result<Vec<u8>, SkillError> {
-        let module = decode_base64(&self.module)
+        let module = base64::decode(&self.module)
             .ok_or_else(|| error("The plugin's code is not stored correctly."))?;
         check_module(&module)?;
         Ok(module)
@@ -450,79 +451,6 @@ pub fn valid_host(host: &str) -> bool {
         )
 }
 
-const BASE64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn encode_base64(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let triple = chunk.iter().enumerate().fold(0_u32, |acc, (index, byte)| {
-            acc | (u32::from(*byte) << (16 - 8 * index))
-        });
-        for index in 0..4 {
-            if index <= chunk.len() {
-                let sextet = (triple >> (18 - 6 * index)) & 0x3f;
-                text.push(char::from(BASE64[sextet as usize]));
-            } else {
-                text.push('=');
-            }
-        }
-    }
-    text
-}
-
-/// Marks a byte that is not a base64 digit.
-const NOT_BASE64: u8 = 0xff;
-
-/// The value of each base64 digit, by byte, so decoding is one lookup per character.
-const BASE64_VALUES: [u8; 256] = {
-    let mut values = [NOT_BASE64; 256];
-    let mut index = 0;
-    while index < BASE64.len() {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "the index is below 64, the length of the alphabet"
-        )]
-        {
-            values[BASE64[index] as usize] = index as u8;
-        }
-        index += 1;
-    }
-    values
-};
-
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let bytes = text.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    let groups = bytes.len() / 4;
-    for (position, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let padding = chunk.iter().rev().take_while(|b| **b == b'=').count();
-        if padding > 2 || (padding > 0 && position + 1 != groups) {
-            return None;
-        }
-        let mut triple = 0_u32;
-        for (index, byte) in chunk[..4 - padding].iter().enumerate() {
-            let value = BASE64_VALUES[usize::from(*byte)];
-            if value == NOT_BASE64 {
-                return None;
-            }
-            triple |= u32::from(value) << (18 - 6 * index);
-        }
-        let [_, first, second, third] = triple.to_be_bytes();
-        // Only the one canonical spelling of each module is accepted: the bits a
-        // padded group does not use must be zero.
-        match padding {
-            0 => out.extend([first, second, third]),
-            1 if third == 0 => out.extend([first, second]),
-            2 if second == 0 && third == 0 => out.push(first),
-            _ => return None,
-        }
-    }
-    Some(out)
-}
-
 /// Largest request body plugin code may send, and largest reply it is given.
 pub const MAX_FETCH_BODY_BYTES: usize = 256 * 1024;
 pub const MAX_FETCH_REPLY_BYTES: usize = 1024 * 1024;
@@ -794,41 +722,6 @@ mod tests {
     }
 
     #[test]
-    fn base64_round_trips_every_length_and_rejects_other_spellings() {
-        for length in 0..40_u8 {
-            let bytes: Vec<u8> = (0..length).map(|i| i.wrapping_mul(37)).collect();
-            let text = encode_base64(&bytes);
-            assert_eq!(decode_base64(&text), Some(bytes), "{text}");
-        }
-        assert_eq!(encode_base64(b"Man"), "TWFu");
-        assert_eq!(encode_base64(b"Ma"), "TWE=");
-        assert_eq!(encode_base64(b"M"), "TQ==");
-        for bad in [
-            "TWF",
-            "TW=u",
-            "TQ==TWFu",
-            "TR==",
-            "T@Fu",
-            "====",
-            "TWE",
-            "TWF=",
-            "TQ=",
-            "T===",
-            "TW\u{e9}u",
-            "TWFu\n",
-            " TWFu",
-            "TQ=A",
-        ] {
-            assert_eq!(decode_base64(bad), None, "{bad}");
-        }
-        // Every byte value, at every position in a group, in a module-sized input.
-        let large: Vec<u8> = (0..200_000_u32)
-            .map(|i| i.to_le_bytes()[0] ^ i.to_le_bytes()[1].wrapping_mul(31))
-            .collect();
-        assert_eq!(decode_base64(&encode_base64(&large)), Some(large));
-    }
-
-    #[test]
     fn a_manifest_with_a_module_becomes_checked_code() {
         let manifest = CodeManifest::parse(
             br#"{"tools": [{"name": "add_days", "title": "Add days to a date",
@@ -848,7 +741,7 @@ mod tests {
         assert!(code.access_summary().contains("only: api.example.com"));
 
         let mut tampered = code;
-        tampered.module = encode_base64(b"\0asm\x01\0\0\x01");
+        tampered.module = base64::encode(b"\0asm\x01\0\0\x01");
         assert!(
             tampered.validate().is_err(),
             "the checksum covers the module"

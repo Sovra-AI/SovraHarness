@@ -2535,6 +2535,8 @@ mod tests {
 #[cfg(test)]
 mod changes_tests;
 #[cfg(test)]
+mod chats_cost_tests;
+#[cfg(test)]
 mod crash_durability_tests;
 #[cfg(test)]
 mod traversal_tests;
