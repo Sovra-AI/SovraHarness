@@ -270,6 +270,11 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# The built-in search helper does nothing but arithmetic, about fifteen times slower without
+# this. It works in the background for every file that is read, and it is quick to compile.
+[profile.dev.package.sovra-embed]
+opt-level = 3
+
 [profile.dev.build-override]
 opt-level = 2
 

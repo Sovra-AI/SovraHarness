@@ -230,6 +230,11 @@ Without the log, and with a build at work in `target`, `.git` and `node_modules`
 minutes took 0.06 s and there was no look at all: changes in folders that are left out do
 not count.
 
+The built-in search helper is compiled with all optimisations in a development build too
+(`profile.dev.package.sovra-embed` in the root `Cargo.toml`), because its work is
+arithmetic over every passage. Reading that repository for the first time took 159 s of
+processor time without it and 69 s with it, both measured side by side.
+
 `meaning_measurements` times one round of the worker that prepares meaning search,
 in a folder where every passage already has its vector. With 240,001 passages
 (`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
