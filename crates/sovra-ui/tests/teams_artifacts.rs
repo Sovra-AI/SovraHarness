@@ -2358,6 +2358,10 @@ fn something_new_starts_a_sentence_in_chat(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).workspace().active_tab, NavTab::Chat);
         assert_eq!(words(window), "Write a document about ");
+        artifacts(window, cx);
+        window.click(("artifact-make", 2usize), cx);
+        window.render_frame(cx);
+        assert_eq!(words(window), "Make a table of ", "nobody wrote the first");
         shell.update(cx, |shell, cx| {
             shell.fill_composer_draft("My own words", window, cx);
         });

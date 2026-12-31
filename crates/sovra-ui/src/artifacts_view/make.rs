@@ -105,6 +105,12 @@ impl ArtifactsView {
                         shell.update(cx, |shell, cx| {
                             shell.open_regular_chat(window, cx);
                             if !words.is_empty() {
+                                // The start of another sentence, still as it was put
+                                // there, is nobody's message to ask about.
+                                let held = shell.draft_in_the_box(cx);
+                                if MAKES.iter().any(|make| make.2.trim() == held.trim()) {
+                                    shell.rewrite_words("", window, cx);
+                                }
                                 shell.offer_words_to_sovra(words, window, cx);
                             }
                         });
