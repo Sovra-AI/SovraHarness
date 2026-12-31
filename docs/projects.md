@@ -332,6 +332,7 @@ reminder. A project always keeps one board.
 
 For a reminder, enter `tomorrow at 9am`, `Friday at 10`, `14:30` or `2030-05-14 09:00`. Sovra
 refuses a day it does not know, such as `next week at 9am`, and never picks another one.
+A reminder comes once. For something that comes back, set a new one or use a [schedule](schedules.md).
 A time alone means its next occurrence on the computer's clock. You can
 also type `@test add a task to call Malik tomorrow at 9am` or
 `Add a task to Design: Review layout` in chat.
