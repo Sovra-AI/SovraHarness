@@ -192,9 +192,9 @@ thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
 # Memory on Linux (sovra-app only): the system's own allocator keeps a pool per thread and
 # hands little back, so a long-open Sovra held gigabytes it no longer used. 0.8 or newer:
-# earlier ones carry a crash when a thread starts (tikv/jemallocator#182). Only Rust's own
-# memory goes through it; system libraries and graphics drivers keep theirs.
-tikv-jemallocator = { version = "0.8.0", default-features = false, features = ["background_threads_runtime_support"] }
+# earlier ones carry a crash when a thread starts (tikv/jemallocator#182). It answers `malloc`
+# too, as in Chrome and Firefox: SQLite fills the system's pools just as well.
+tikv-jemallocator = { version = "0.8.0", default-features = false, features = ["background_threads_runtime_support", "unprefixed_malloc_on_supported_platforms"] }
 # This computer's time zone, readable from any thread at any moment, so a
 # daylight-saving change is seen while the app stays open (sovra-runtime only).
 # Already compiled for other crates; Windows carries its own zone data, so the
