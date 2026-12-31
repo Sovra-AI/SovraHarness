@@ -391,8 +391,20 @@ plaintext `dev-credentials/` is never used for vault keys.
 
 When enabled, `memory/` is tightened to `0700` on Unix and `SurrealStore` runs in memory via `kv-mem` while unlocked and
 persists atomically to `memory/memory.sve1` (zero plaintext SurrealKV files on
-disk while encrypted, preserving BM25 and HNSW vector search). Workflows and
-their runs are in it, and an entry of a run is in that file before the run acts
+disk while encrypted, preserving BM25 and HNSW vector search). What changed since
+is added to one `memory/memory.changes-….sve1` beside it: each addition is an
+`SVE1` envelope of its own, bound as associated data to the SHA-256 of the
+`memory.sve1` it belongs to and to its place in the line. An addition that was
+altered, moved, left out in the middle or taken from another file is refused, and
+so is either file without the other; nothing is deleted then. Additions taken off
+the *end*, or the last one when it was altered, cannot be told from one that a
+crash cut short, and are passed over; nor can both files put back to an older
+copy be told. The number and size of the additions since the last
+whole writing can be seen by somebody who has the folder. Everything is written
+whole again when Sovra locks or closes, so text that was deleted or edited is in
+neither file after that. After a crash, or when that last writing fails, it stays
+there, encrypted, until the next one. Workflows and
+their runs are in it, and an entry of a run is on the disk before the run acts
 on it. While Sovra is locked or nobody is signed in, no run starts, goes on or is answered: the service
 that runs workflows ends, lets go of the store and starts again once somebody
 may use Sovra again (`WorkflowDoor`). In

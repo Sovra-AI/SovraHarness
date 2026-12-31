@@ -104,6 +104,12 @@ pub enum Command {
     SaveChatThread {
         thread: Box<ChatThread>,
     },
+    /// The same between two steps of a reply that goes on: whatever is saved next holds
+    /// this too, so it may be written a little later. Never lost when Sovra closes or
+    /// locks before that.
+    SaveChatStep {
+        thread: Box<ChatThread>,
+    },
     /// Soft-delete a conversation thread in persistent storage.
     DeleteChatThread {
         session_id: String,

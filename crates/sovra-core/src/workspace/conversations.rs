@@ -112,9 +112,33 @@ impl WorkspaceState {
         self.session_id.clone_from(&thread.id);
     }
 
+    /// Ends every reply that still goes, as **Stop** does, and says whose they were. What
+    /// there is of each is in its thread then, to be saved, and what is still on its way
+    /// is not taken in.
+    pub fn interrupt_every_reply(&mut self) -> Vec<String> {
+        let mut replying: Vec<String> = self
+            .background_conversations
+            .iter()
+            .filter(|(_, run)| run.generating)
+            .map(|(session, _)| session.clone())
+            .collect();
+        if self.is_generating {
+            replying.push(self.session_id.clone());
+        }
+        for session in &replying {
+            self.in_conversation(session, Self::interrupt_generation);
+        }
+        replying
+    }
+
     /// Fold into the event's existing, non-deleted conversation, keeping the
     /// selected pane unchanged. Unknown sessions never create phantom chats.
     pub fn apply_event(&mut self, event: &Event) -> Option<Command> {
+        // Locking cleared the chats. The late words of a reply would begin the open one
+        // anew, without its question, and that would be saved over the whole one.
+        if self.vault.locked && event.session_id().is_some() {
+            return None;
+        }
         let fold = |state: &mut Self| {
             state
                 .fold_event(event)

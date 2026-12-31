@@ -55,7 +55,7 @@ accounts, memory or connections.
 | Path within app data | Contents |
 | --- | --- |
 | `vault.json` | Present only when opt-in local data encryption (`SVE1`) is enabled. Owner-only (`0600` on Unix / owner-only DACL on Windows) manifest holding Argon2id parameters, salt, wrapped DEK slots (passphrase, recovery key, and optional OS keychain), and unlock/auto-lock settings. |
-| `memory/` | Embedded memory database and persisted workspace records. Runs as a local SurrealKV directory by default; when opt-in local data encryption is enabled, runs in memory while unlocked and persists atomically as `memory/memory.sve1` with zero plaintext SurrealKV files on disk. Workflows and their runs are in it. |
+| `memory/` | Embedded memory database and persisted workspace records. Runs as a local SurrealKV directory by default; when opt-in local data encryption is enabled, runs in memory while unlocked and persists atomically as `memory/memory.sve1`, with what changed since in one `memory/memory.changes-….sve1` beside it, and zero plaintext SurrealKV files on disk. Workflows and their runs are in it. |
 | `workflow-records/` | What a workflow's file steps did, one small file for each, so that none is done twice: names of files and folders, and a mark of their content (encrypted when local encryption is enabled) |
 | `models/` | Connection metadata and preferences (`connections.json`, encrypted when local encryption is enabled) and cached catalogs (`catalogs/`) |
 | `attachments/` | Managed chat attachments (encrypted when local encryption is enabled) |
@@ -131,8 +131,9 @@ Exit codes: 0 done, 1 not running, 2 usage error or nobody to ask, 3 no answer,
 
 Quit the app (not only its window) before taking a filesystem copy of its data.
 When opt-in local data encryption (`SVE1`) is enabled, include `vault.json` and
-`memory/memory.sve1` together with the rest of the app-data folder, and store
-your one-time recovery key separately from the backup; without `vault.json` and
+the whole `memory/` folder together with the rest of the app-data folder. The
+two files in `memory/` belong together: `memory.sve1` does not open without the
+`memory.changes-….sve1` of the same moment. Store your one-time recovery key separately from the backup; without `vault.json` and
 either your passphrase or recovery key, encrypted files cannot be opened. Keep
 backups private even when local encryption is on: external-process stores
 (`chrome-profile`, `local-databases/`, `whatsapp/session.sqlite`,

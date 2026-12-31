@@ -111,7 +111,8 @@ profile in the sidebar). See
   terminal rules, paired phones and projects are read after unlocking.
 - **Covered stores when enabled:** `memory/` (directory tightened to `0700` on
   Unix; `SurrealStore` runs in memory
-  via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
+  via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`
+  and, for what changed since, to one `memory/memory.changes-….sve1` beside it,
   leaving zero plaintext SurrealKV files on disk while encrypted; workflows and
   their runs are in it), the records of workflows' file steps
   (`workflow-records/`: names of files and folders, and a mark of their content),

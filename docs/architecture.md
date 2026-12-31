@@ -113,8 +113,8 @@ The composition root opens embedded SurrealDB through `MemoryStore`; only
 `sovra-store-surreal` names that dependency. By default, the desktop uses a
 local SurrealKV directory. When opt-in local data encryption (`SVE1`) is
 enabled, `SurrealStore` runs in memory via `kv-mem` while unlocked and persists
-atomically to `memory/memory.sve1`, leaving zero plaintext SurrealKV files on
-disk while keeping full BM25 and HNSW vector search working. A remote database
+atomically to `memory/memory.sve1` and an encrypted file of newer changes beside
+it, leaving zero plaintext SurrealKV files on disk while keeping full BM25 and HNSW vector search working. A remote database
 service is not exposed as a desktop configuration option. The adapter owns
 schema application and migrations. Startup reports memory-store failures and
 can continue without memory.

@@ -11,7 +11,7 @@ use sovra_core::{
 use surrealdb::types::{RecordId, SurrealValue, ToSql};
 
 use super::{
-    SurrealStore, backend, parse_id,
+    SurrealStore, backend, changes, parse_id,
     schema::{self, semantic_table_name as table},
 };
 
@@ -110,9 +110,13 @@ impl SurrealStore {
             .ok_or_else(|| {
                 MemoryError::InvalidInput("Semantic memory generation exhausted.".into())
             })?;
-        let schema = target
+        let mut schema = target
             .as_ref()
             .map_or_else(String::new, |_| schema::semantic_table(generation));
+        if target.is_some() && self.encrypted.is_some() {
+            // With the table itself, so that no row of it changes unnoted.
+            schema.push_str(&changes::marking(&table(generation)));
+        }
         // Recorded so the next open sees these definitions as applied and leaves them be.
         let recorded = target
             .as_ref()

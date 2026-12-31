@@ -811,6 +811,41 @@ mod tests {
     }
 
     #[test]
+    fn newer_output_is_told_from_a_terminal_that_opens_ends_or_closes() {
+        use crate::code::{CodeEvent, CodeState};
+        let of = |session: &str, console, screen| CodeEvent::Console {
+            session_id: session.into(),
+            console,
+            screen,
+        };
+        let shows = |text: &str| {
+            Some(ConsoleScreen {
+                rows: vec![text.to_owned()],
+                ..ConsoleScreen::default()
+            })
+        };
+        let ended = || {
+            Some(ConsoleScreen {
+                ended: Some("The shell ended.".into()),
+                ..ConsoleScreen::default()
+            })
+        };
+        let mut state = CodeState::default();
+        assert!(!state.only_newer_output(&of("a", 1, shows("$ "))), "opens");
+        state.apply(&of("a", 1, shows("$ ")));
+        assert!(state.only_newer_output(&of("a", 1, shows("$ ls"))));
+        assert!(!state.only_newer_output(&of("a", 2, shows("$ "))), "opens");
+        assert!(!state.only_newer_output(&of("b", 1, shows("$ "))), "opens");
+        assert!(!state.only_newer_output(&of("a", 1, None)), "closes");
+        assert!(!state.only_newer_output(&of("a", 1, ended())), "ends");
+        state.apply(&of("a", 1, ended()));
+        // Scrolling back in what an ended one said.
+        assert!(state.only_newer_output(&of("a", 1, ended())));
+        assert!(!state.only_newer_output(&of("a", 1, shows("$ "))), "again");
+        assert!(!state.only_newer_output(&CodeEvent::Error("No.".into())));
+    }
+
+    #[test]
     fn terminals_are_numbered_from_one_and_reuse_a_closed_number() {
         assert_eq!(next_number([]), 1);
         assert_eq!(next_number([1, 2]), 3);

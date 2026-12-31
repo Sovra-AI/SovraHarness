@@ -682,10 +682,23 @@ impl ModelActor {
         Ok(())
     }
 
-    /// Loads Laya in the background when it is the chosen sorter and downloaded, so
+    /// Whether messages are sorted by Laya. It takes about 1.3 GB of memory.
+    fn sorts_with_laya(&self) -> bool {
+        let routing = &self.saved.preferences.tier_routing;
+        routing.enabled && routing.sorter == Sorter::Laya
+    }
+
+    /// Lets Laya's memory go when no message is sorted by it.
+    fn let_idle_laya_go(&self) {
+        if !self.sorts_with_laya() {
+            self.laya.forget();
+        }
+    }
+
+    /// Loads Laya in the background when it sorts the messages and is downloaded, so
     /// the first message does not wait for it.
     fn preload_laya(&mut self) {
-        if self.saved.preferences.tier_routing.sorter != Sorter::Laya
+        if !self.sorts_with_laya()
             || !self.laya.installed()
             || self.laya.is_loaded()
             // One load at a time: every extra one reads the whole model again
@@ -799,6 +812,10 @@ impl ModelActor {
                 Ok(())
             }
         };
+        if self.laya.is_loaded() && !self.sorts_with_laya() {
+            self.let_idle_laya_go();
+            self.emit(ModelEvent::LayaStatus(self.laya.status())).await;
+        }
         self.preload_laya();
         self.emit(ModelEvent::PreferencesChanged(
             self.saved.preferences.clone(),
@@ -1814,6 +1831,8 @@ impl ModelActor {
             }
             Completed::LayaLoaded(result) => {
                 self.laya_loading = false;
+                // Switched off, or another sorter chosen, while it was loading.
+                self.let_idle_laya_go();
                 let status = match result {
                     Ok(()) => self.laya.status(),
                     Err(message) => {
@@ -1826,6 +1845,8 @@ impl ModelActor {
                 self.emit(ModelEvent::LayaStatus(status)).await;
             }
             Completed::TierTest { prompt, decision } => {
+                // A question can be tried while sorting is off.
+                self.let_idle_laya_go();
                 self.emit(ModelEvent::LayaStatus(self.laya.status())).await;
                 self.emit(ModelEvent::TierTested { prompt, decision }).await;
             }

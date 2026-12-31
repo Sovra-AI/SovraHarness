@@ -190,10 +190,12 @@ Every message is sorted before it is sent:
   executable through the pure-Rust [`laya-candle`](https://crates.io/crates/laya-candle)
   port; there is no server, Python or separate program. **Download Laya** fetches its
   files once (about 680 MB, fixed revision, SHA-256 checked) into the app data folder.
-  It loads in about two seconds and rates a message in roughly a quarter of a second
-  on a laptop processor. The quick rules still decide unmistakable cases, a firm
-  "complex" verdict is never lowered, and if Laya is missing, unsure, or takes longer
-  than 1.5 seconds, the quick rules answer instead. Laya's raw checkpoints are not
+  It loads in about two seconds, takes about 1.3 GB of memory while messages are sorted
+  by it, and rates a message in roughly a quarter of a second on a laptop processor.
+  The memory is free again when you switch sorting off or choose the quick rules.
+  The quick rules still decide unmistakable cases, a firm "complex" verdict is never
+  lowered, and if Laya is missing, unsure, or takes longer than 1.5 seconds, the quick
+  rules answer instead. Laya's raw checkpoints are not
   tuned for difficulty, so Sovra maps its scores onto the three tiers using bands
   measured on real prompts.
 
