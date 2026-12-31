@@ -13,6 +13,10 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.83.1] — 2026-12-31
+
+- **Refreshed documentation and README screenshots.** Updated `README.md`, `docs/README.md`, `AGENTS.md`, and user and technical guides to match SovraHarness 0.83.0, replaced all five README screenshots with fresh captures of the current interface, and removed stale implementation plans, historical OpenCode audit files and benchmarks, the one-off Supabase verification log, and unused download badge SVGs.
+
 ## [0.83.0] — 2026-12-31
 
 - **A project is one calm page.** Boards, chats, files and notes, meetings and artifacts
@@ -7000,7 +7004,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...HEAD
+[0.83.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.0...v0.83.1
 [0.83.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.82.0...v0.83.0
 [0.82.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.1...v0.82.0
 [0.81.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.0...v0.81.1
