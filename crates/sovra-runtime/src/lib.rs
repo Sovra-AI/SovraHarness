@@ -89,12 +89,12 @@ mod training;
 pub mod workflow_actions;
 mod workflow_builder;
 mod workflow_desk;
+mod workflow_door;
 mod workflow_runs;
+mod workflow_store;
 mod workflow_talk;
-pub use workflow_runs::{
-    WorkflowActions, WorkflowServices, WorkflowStoreGiver, WorkflowStoreTaker,
-    workflow_store_handoff,
-};
+pub use workflow_runs::{WorkflowActions, WorkflowServices};
+pub use workflow_store::{WorkflowStoreGiver, WorkflowStoreTaker, workflow_store_handoff};
 mod vault;
 pub mod workflows;
 pub use ai_tiers::LayaSetup;
@@ -734,7 +734,13 @@ async fn serve(
         .map_or_else(sovra_core::SharedVaultCipher::plaintext, |cfg| {
             cfg.cipher.clone()
         });
-    let access_gate = vault::WorkspaceAccessGate::new();
+    // Workflows run only while Sovra is unlocked and somebody may use it.
+    let workflow_door = workflow_door::WorkflowDoor::new(
+        workflow_services
+            .as_ref()
+            .map(|services| services.store.place()),
+    );
+    let access_gate = vault::WorkspaceAccessGate::new(workflow_door.clone());
     let runtime_file_targets = vault_config
         .as_ref()
         .map(|cfg| {
@@ -951,6 +957,7 @@ async fn serve(
         artifact_library.clone(),
         workflow_files,
         mcp.workflow_actions(),
+        workflow_door.clone(),
         workflow_desk::DeskTells {
             events: events.clone(),
             turned_off: workflow_turned_off,
@@ -1202,6 +1209,7 @@ async fn serve(
         },
         workflow_talk,
         mcp.workflow_actions(),
+        workflow_door,
         events.clone(),
         &handle,
     );
@@ -1319,6 +1327,12 @@ async fn serve(
     let mut vault_runtime = {
         let auth_reload = auth.reloader();
         let chat_reload = chat_history.loader();
+        let apps_unlocked = mcp.unlocked();
+        let models_unlocked = models.as_ref().map(models::ModelsRuntime::unlocked);
+        let links_unlocked = connections.unlocked();
+        let rules_unlocked = terminal.unlocked();
+        let phones_unlocked = remote_control.unlocked();
+        let projects_unlocked = projects.unlocked();
         let control_unlock = memory_control.clone();
         let remote_lock = remote_control.clone_lock_notifier();
         let control_lock = memory_control.clone();
@@ -1327,6 +1341,14 @@ async fn serve(
             vault::VaultHooks {
                 on_unlock: Arc::new(move || {
                     control_unlock.invalidate_recall();
+                    apps_unlocked();
+                    if let Some(models) = &models_unlocked {
+                        models();
+                    }
+                    links_unlocked();
+                    rules_unlocked();
+                    phones_unlocked();
+                    projects_unlocked();
                     auth_reload();
                     chat_reload();
                 }),

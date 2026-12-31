@@ -41,7 +41,7 @@ pub(crate) fn started_words(
             by: Who::Me, from, ..
         } if from.words().is_none() => None,
         StartedBy::ByHand { .. } => Some(started_by.words()),
-        StartedBy::AtATime { due_at } => Some(match started_at {
+        StartedBy::AtATime { due_at, .. } => Some(match started_at {
             // The time stands beside it. One that was late says so in full.
             Some(started) if started.0.div_euclid(60_000) != due_at.0.div_euclid(60_000) => {
                 started_by.words_at(started, zone)
@@ -258,7 +258,10 @@ mod tests {
         assert!(
             started_words(&phone, Some(NOW), &zone).is_some_and(|said| said.contains("Kitchen"))
         );
-        let itself = StartedBy::AtATime { due_at: ago(9) };
+        let itself = StartedBy::AtATime {
+            due_at: ago(9),
+            held: None,
+        };
         assert_eq!(
             started_words(&itself, Some(ago(9)), &zone).as_deref(),
             Some("Started by itself")

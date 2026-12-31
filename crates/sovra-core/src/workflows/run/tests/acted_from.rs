@@ -441,7 +441,8 @@ fn a_history_says_which_chat_a_run_was_started_from_and_only_then() {
     }
     assert_eq!(
         StartedBy::AtATime {
-            due_at: Timestamp(1)
+            due_at: Timestamp(1),
+            held: None,
         }
         .chat(),
         None

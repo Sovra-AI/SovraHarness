@@ -1277,6 +1277,28 @@ impl Desk {
         );
         self.tell(cx, Event::AgentCompleted { session_id });
     }
+
+    /// The workflow the message that was just sent is about.
+    fn told(&self) -> Option<WorkflowId> {
+        let sent = self.sent();
+        let found = sent.iter().find_map(|command| match command {
+            Command::RunPrompt {
+                context: Some(context),
+                ..
+            } => Some(context.open_workflow().cloned()),
+            _ => None,
+        });
+        found.unwrap_or_else(|| panic!("nothing was asked: {sent:?}"))
+    }
+
+    /// What the mark over the message box says, when it is on.
+    fn marked(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.with(cx, |window, _| {
+            window
+                .try_find("chat-about-workflow")
+                .map(|mark| mark.label().unwrap().to_owned())
+        })
+    }
 }
 
 /// "Yes, build it" is not the press. Sovra says where to press, and the button is
@@ -1324,17 +1346,6 @@ fn a_typed_yes_starts_nothing_and_brings_the_plan_into_sight(cx: &mut TestAppCon
 fn a_message_says_which_workflow_is_open_beside_it(cx: &mut TestAppContext) {
     let desk = desk(cx, (1600., 1000., 100), ThemeMode::Dark);
     let one = WorkflowId::from("w1");
-    let told = |desk: &Desk| {
-        let sent = desk.sent();
-        let found = sent.iter().find_map(|command| match command {
-            Command::RunPrompt {
-                context: Some(context),
-                ..
-            } => Some(context.open_workflow().cloned()),
-            _ => None,
-        });
-        found.unwrap_or_else(|| panic!("nothing was asked: {sent:?}"))
-    };
     desk.shows(cx, "a", &LINES, &[]);
     desk.stands(cx, "a", PlanStanding::Approved);
     let here = desk.session(cx);
@@ -1347,51 +1358,122 @@ fn a_message_says_which_workflow_is_open_beside_it(cx: &mut TestAppContext) {
     // The reply that built it is over.
     desk.replies(cx, "It counts your files.");
     let _ = desk.sent();
-    let marked = |desk: &Desk, cx: &mut TestAppContext| {
-        desk.with(cx, |window, _| {
-            window
-                .try_find("chat-about-workflow")
-                .map(|mark| mark.label().unwrap().to_owned())
-        })
-    };
-    let says = marked(&desk, cx).expect("the mark is on by itself");
+    let says = desk.marked(cx).expect("the mark is on by itself");
     assert!(
         says.starts_with("Your message is about the workflow \""),
         "{says}"
     );
     desk.says(cx, "Also list my letters");
-    assert_eq!(told(&desk), Some(one.clone()));
+    assert_eq!(desk.told(), Some(one.clone()));
     desk.replies(cx, "Done.");
     // Taken off, the chat is an ordinary one, until the person puts it on again.
     desk.with(cx, |window, cx| window.click("chat-about-workflow-off", cx));
-    assert_eq!(marked(&desk, cx), None);
+    assert_eq!(desk.marked(cx), None);
     let _ = desk.sent();
     desk.says(cx, "What is the weather like in this workflow?");
-    assert_eq!(told(&desk), None);
+    assert_eq!(desk.told(), None);
     desk.replies(cx, "Sunny.");
     desk.with(cx, |window, cx| window.click("chat-about-workflow-on", cx));
-    assert_eq!(marked(&desk, cx), Some(says));
+    assert_eq!(desk.marked(cx), Some(says));
     let _ = desk.sent();
     desk.says(cx, "Take the last step out");
-    assert_eq!(told(&desk), Some(one));
+    assert_eq!(desk.told(), Some(one));
     desk.replies(cx, "Done.");
     // While a new plan waits in the chat, what is written is for the plan.
     desk.shows(cx, "b", &LINES, &[]);
-    assert_eq!(marked(&desk, cx), None);
+    assert_eq!(desk.marked(cx), None);
     desk.stands(cx, "b", PlanStanding::Declined);
-    assert!(marked(&desk, cx).is_some());
+    assert!(desk.marked(cx).is_some());
     // Put away, it is not the one that is meant.
     desk.click(cx, "workflow-close");
     let _ = desk.sent();
     desk.says(cx, "And what is the weather like?");
-    assert_eq!(told(&desk), None);
+    assert_eq!(desk.told(), None);
+}
+
+/// Regression: where the pane covers the chat, **Back to chat** is the only way to write.
+/// It put the workflow away as **Close** does, so "add another block after hello" no longer
+/// said which workflow it was about, and every change was refused.
+#[gpui_kit::test]
+fn a_message_stays_about_the_workflow_that_covered_the_chat(cx: &mut TestAppContext) {
+    let one = WorkflowId::from("w1");
+    let back_to_chat = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.with(cx, |window, cx| window.click("workflow-close", cx));
+    };
+    for screen in [(640., 420., 100), (1065., 1456., 100), (1065., 1456., 200)] {
+        for went_back in [
+            "before it was there",
+            "while it was built",
+            "when it was done",
+        ] {
+            let context = format!("{screen:?}, went back {went_back}");
+            let desk = desk(cx, screen, ThemeMode::Dark);
+            desk.shows(cx, "a", &LINES, &[]);
+            desk.stands(cx, "a", PlanStanding::Approved);
+            let here = desk.session(cx);
+            if went_back == "before it was there" {
+                back_to_chat(&desk, cx);
+                assert_eq!(desk.marked(cx), None, "{context}: the plan is meant");
+            }
+            desk.helper_builds(cx, &here, "a", "w1");
+            if went_back == "while it was built" {
+                back_to_chat(&desk, cx);
+            }
+            desk.tell(
+                cx,
+                Event::WorkflowDesk(DeskEvent::Opened { view: draft("w1") }),
+            );
+            desk.stands(cx, "a", made(BuildReply::Ended));
+            desk.replies(cx, "It counts your files.");
+            if went_back == "when it was done" {
+                back_to_chat(&desk, cx);
+            }
+            let mark = desk.marked(cx);
+            assert!(mark.is_some(), "{context}: which workflow is not said");
+            let _ = desk.sent();
+            desk.says(cx, "Also list my letters");
+            assert_eq!(desk.told(), Some(one.clone()), "{context}");
+            desk.replies(cx, "Done.");
+
+            // Taken off it stays off, and it can be put on again.
+            desk.with(cx, |window, cx| window.click("chat-about-workflow-off", cx));
+            let _ = desk.sent();
+            desk.says(cx, "What is the weather like?");
+            assert_eq!(desk.told(), None, "{context}");
+            desk.replies(cx, "Sunny.");
+            desk.with(cx, |window, cx| window.click("chat-about-workflow-on", cx));
+            assert_eq!(desk.marked(cx), mark, "{context}");
+
+            // The way back to the picture stands there too.
+            desk.with(cx, |window, cx| {
+                window.click("chat-about-workflow-open", cx);
+            });
+            desk.tell(
+                cx,
+                Event::WorkflowDesk(DeskEvent::Opened { view: draft("w1") }),
+            );
+            desk.with(cx, |window, _| {
+                assert!(there(window, "workflow-close"), "{context}: not opened");
+            });
+            back_to_chat(&desk, cx);
+            assert_eq!(desk.marked(cx), mark, "{context}");
+
+            // A workflow that is gone is not what anything is about.
+            desk.tell(
+                cx,
+                Event::WorkflowDesk(DeskEvent::Deleted { id: one.clone() }),
+            );
+            assert_eq!(desk.marked(cx), None, "{context}: deleted");
+        }
+    }
 }
 
 /// The mark is one line at the message box, also with a long name, large text and a
 /// narrow chat, and its cross can be reached.
 #[gpui_kit::test]
 fn the_mark_of_a_workflow_fits_over_the_message_box(cx: &mut TestAppContext) {
-    for screen in [(2560., 1440., 100), (1280., 820., 100), (1600., 1000., 200)] {
+    let wide = [(2560., 1440., 100), (1280., 820., 100), (1600., 1000., 200)];
+    for screen in wide.into_iter().chain(SIZES) {
         for mode in MODES {
             let desk = desk(cx, screen, mode);
             desk.shows(cx, "a", &LINES, &[]);
@@ -1403,10 +1485,16 @@ fn the_mark_of_a_workflow_fits_over_the_message_box(cx: &mut TestAppContext) {
             desk.tell(cx, Event::WorkflowDesk(DeskEvent::Opened { view }));
             desk.stands(cx, "a", made(BuildReply::Ended));
             desk.replies(cx, "It counts your files.");
-            desk.with(cx, |window, _| {
-                if !there(window, "chat-composer-input") {
-                    return;
+            // Where the workflow covers the chat, the mark is there after Back to chat, with
+            // the way back to the workflow in it.
+            let covered = desk.with(cx, |window, cx| {
+                let covered = !there(window, "chat-composer-input");
+                if covered {
+                    window.click("workflow-close", cx);
                 }
+                covered
+            });
+            desk.with(cx, |window, _| {
                 let area = window.find("sovra-composer-container").bounds();
                 let mark = window.find("chat-about-workflow").bounds();
                 let cross = window.find("chat-about-workflow-off");
@@ -1416,7 +1504,15 @@ fn the_mark_of_a_workflow_fits_over_the_message_box(cx: &mut TestAppContext) {
                     "{words}"
                 );
                 let cross = cross.bounds();
-                for one in [mark, cross] {
+                assert_eq!(there(window, "chat-about-workflow-open"), covered);
+                let open = covered.then(|| window.find("chat-about-workflow-open").bounds());
+                if let Some(open) = open {
+                    assert!(
+                        open.size.width > px(0.) && open.right() <= cross.left() + px(1.),
+                        "{screen:?}: {open:?} beside {cross:?}"
+                    );
+                }
+                for one in [Some(mark), Some(cross), open].into_iter().flatten() {
                     assert!(
                         one.left() >= area.left() - px(1.) && one.right() <= area.right() + px(1.),
                         "{screen:?}: {one:?} in {area:?}"

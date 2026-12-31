@@ -198,7 +198,7 @@ pub(crate) fn question_then_timer() -> Definition {
 }
 
 /// The entry that starts `run`, as its first driver writes it.
-fn first_entry(
+pub(crate) fn first_entry(
     definition: &Definition,
     run: &str,
     trigger: &TriggerEventId,
@@ -226,7 +226,7 @@ fn index_of(entries: &[JournalEntry]) -> RunIndex {
 }
 
 /// Starts `run` in the store and returns its first entry.
-async fn begin(
+pub(crate) async fn begin(
     store: &SurrealStore,
     definition: &Definition,
     run: &str,
@@ -251,7 +251,7 @@ async fn begin(
 
 /// What a driver does with every entry: check it, then write it with the index
 /// of the state it leads to.
-async fn write(
+pub(crate) async fn write(
     store: &SurrealStore,
     run: &RunId,
     owner: u64,
@@ -977,7 +977,7 @@ async fn the_index_holds_every_moment_the_run_must_be_looked_at() {
 /// likely to change: exact numbers, values left out and values written as
 /// null, lists inside groups, letters outside ASCII, and characters that need
 /// escaping.
-fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
+pub(crate) fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
     let Step::Do(only) = &definition.steps[1] else {
         panic!("the second step is the action");
     };
@@ -1007,6 +1007,7 @@ fn one_of_every_kind(run: &RunId, definition: &Definition) -> Vec<RunEvent> {
         ]),
         StartedBy::AtATime {
             due_at: Timestamp(i64::MIN),
+            held: None,
         },
     )
     .expect("the checker lets this workflow start");

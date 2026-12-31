@@ -304,15 +304,13 @@ fn a_card_with_two_paths_moves_and_goes_as_one() {
 fn a_chip_says_what_it_is_and_which_when_there_are_two() {
     let board = of(&checks_in());
     let reply = board.card(&id("reply")).unwrap();
+    assert_eq!(reply.line, [Piece::Words("Reply warmly".to_owned())]);
     assert_eq!(
-        reply.line,
-        [
-            Piece::Words("Reply warmly Looks at ".to_owned()),
-            Piece::Chip {
-                words: "your answer to \u{201c}Why?\u{201d}".to_owned(),
-                hue: Hue::Ask
-            }
-        ]
+        reply.looks_at,
+        [Piece::Chip {
+            words: "your answer to \u{201c}Why?\u{201d}".to_owned(),
+            hue: Hue::Ask
+        }]
     );
     // With one question there is nothing to tell apart.
     let mut workflow = Definition::draft(WorkflowId::from("w"), "Mine");

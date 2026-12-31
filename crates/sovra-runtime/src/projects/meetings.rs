@@ -72,6 +72,7 @@ impl Meetings {
             writing: std::sync::Mutex::new(()),
             telling: Arc::new(tokio::sync::Mutex::new(())),
             asked: std::sync::atomic::AtomicBool::new(true),
+            wake: tokio::sync::Notify::new(),
         }))
     }
 
@@ -388,6 +389,7 @@ async fn a_timed_out_meeting_in_a_stalled_queue_releases_the_project_lock() {
         writing: std::sync::Mutex::new(()),
         telling: Arc::default(),
         asked: std::sync::atomic::AtomicBool::new(false),
+        wake: tokio::sync::Notify::new(),
     });
     let draft = MeetingDraft {
         id: "m1".into(),

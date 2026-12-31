@@ -183,7 +183,7 @@ fn ran(computer: &Computer, id: &WorkflowId) -> Vec<Timestamp> {
         .listed(id)
         .into_iter()
         .filter_map(|run| match run.started_by {
-            Some(StartedBy::AtATime { due_at }) => {
+            Some(StartedBy::AtATime { due_at, .. }) => {
                 assert_eq!(run.trigger, TriggerEventId::at_a_time(due_at));
                 Some(due_at)
             }

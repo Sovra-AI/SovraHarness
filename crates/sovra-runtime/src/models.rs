@@ -253,6 +253,16 @@ impl ModelsRuntime {
         }
         let _ = self.commands.try_send(command);
     }
+
+    /// For when Sovra is unlocked: reads the settings if they could not be read before.
+    pub(crate) fn unlocked(&self) -> impl Fn() + Send + Sync + 'static {
+        let commands = self.commands.downgrade();
+        move || {
+            if let Some(commands) = commands.upgrade() {
+                let _ = commands.try_send(ModelCommand::Load);
+            }
+        }
+    }
 }
 
 /// Chooses the AI for one message by its difficulty. Cheap to clone.

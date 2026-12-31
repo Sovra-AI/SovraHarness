@@ -13,6 +13,7 @@ mod calls;
 mod database;
 mod endpoints;
 mod offered;
+pub(crate) use offered::FILE as OFFERED_FILE;
 mod pi_deployment;
 mod pi_discovery;
 mod pi_pairing;
@@ -120,6 +121,8 @@ enum Input {
     Command(McpCommand),
     /// Sovra started (see [`McpRuntime::begin`]).
     Begin,
+    /// Sovra was unlocked (see [`McpRuntime::unlocked`]).
+    Unlocked,
     Invoke {
         request: RemoteCall,
         reply: CallReply,
@@ -489,6 +492,17 @@ impl McpRuntime {
         let _ = self.inbox.try_send(Input::Begin);
     }
 
+    /// For when Sovra is unlocked: reads the saved list if it could not be read before,
+    /// so that a workflow which starts by itself has its connected apps.
+    pub(crate) fn unlocked(&self) -> impl Fn() + Send + Sync + 'static {
+        let inbox = self.inbox.downgrade();
+        move || {
+            if let Some(inbox) = inbox.upgrade() {
+                let _ = inbox.try_send(Input::Unlocked);
+            }
+        }
+    }
+
     /// What workflows may use, connected apps included, as it is at any moment.
     pub(crate) fn workflow_actions(&self) -> LiveActions {
         self.actions.clone()
@@ -598,6 +612,9 @@ struct Actor {
     in_actions: Option<Vec<McpService>>,
     /// The list was read when Sovra started, and no screen has asked for it yet.
     begun: Option<Begun>,
+    /// The saved services are not in `services`: Sovra is, or was, locked. They are read
+    /// before anything else is done once it is not (see [`Actor::input`]).
+    unread: bool,
     next_rpc: u64,
     /// One sign-in waiter per service, so several sign-ins can be open at once.
     listeners: HashMap<String, (u64, tokio::task::JoinHandle<()>)>,
@@ -857,6 +874,7 @@ impl Actor {
             actions: ActionsKeeper::new(),
             in_actions: None,
             begun: None,
+            unread: false,
             next_rpc: 1,
             listeners: HashMap::new(),
             connects: HashMap::new(),
@@ -901,7 +919,15 @@ impl Actor {
     }
 
     async fn input(&mut self, input: Input) {
+        // Whatever this is about, it is about the saved services, and not about the
+        // empty list Sovra has while it is locked.
+        if self.unread && !self.file_vault.is_locked() {
+            let problem = self.read_saved().await;
+            self.begun = Some(Begun { problem });
+        }
         match input {
+            // What there was to do is done above.
+            Input::Unlocked => {}
             Input::PiTrust {
                 request_id,
                 question,
@@ -1079,6 +1105,13 @@ impl Actor {
     /// Reads the saved services and has each connected. Gives back what to tell the
     /// person when the list could not be used, and tells nobody anything itself.
     async fn read_saved(&mut self) -> Option<String> {
+        // While Sovra is locked nothing is known of the services, and nobody is told that
+        // there are none: a workflow that uses one would be taken for a broken one.
+        self.unread = self.file_vault.is_locked();
+        if self.unread {
+            self.services.clear();
+            return None;
+        }
         let (entries, problem) = self.read_catalogue().await;
         let mut offered = self.read_offered().await;
         self.services = Vec::with_capacity(entries.len());
@@ -2738,7 +2771,37 @@ impl Actor {
             self.establish(&id, None, false, false);
             return;
         }
+        if let Some((_, page)) = self.listeners.remove(&id) {
+            page.abort();
+            let _ = page.await;
+            if self.introduce_again(&id).await {
+                return;
+            }
+        }
         self.continue_registration(&id).await;
+    }
+
+    /// The person pressed Sign in again while a sign-in page was open, so that page did
+    /// not help. The service may have forgotten Sovra, which only its page says: Sovra
+    /// introduces itself anew where it did so by itself before. A service that refuses
+    /// that still gets the introduction it had.
+    async fn introduce_again(&mut self, id: &str) -> bool {
+        let Some(server) = self.auth_of(id) else {
+            return false;
+        };
+        let Some(endpoint) = server.registration_endpoint else {
+            return false;
+        };
+        let by_itself = self
+            .read_secret(&server.issuer, "", SecretKind::Client)
+            .await
+            .and_then(|raw| serde_json::from_str::<SavedClient>(&raw).ok())
+            .is_some_and(|client| !client.by_person);
+        if by_itself {
+            self.register_dynamically(id, endpoint, server.offers_renewal)
+                .await;
+        }
+        by_itself
     }
 
     async fn remove(&mut self, id: String) {
@@ -3253,6 +3316,10 @@ impl Actor {
     }
 
     async fn save_catalogue(&mut self) {
+        // What was not read yet is not written over.
+        if self.unread {
+            return;
+        }
         let entries: Vec<CatalogueEntry> = self
             .services
             .iter()

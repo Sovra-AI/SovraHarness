@@ -335,6 +335,7 @@ mod tests {
             status: Outcome::Done.words(),
             started_by: Some(StartedBy::AtATime {
                 due_at: Timestamp(0),
+                held: None,
             }),
             started_at: Some(Timestamp(0)),
             ended_at: Some(Timestamp(65_000)),

@@ -285,6 +285,8 @@ impl Actor {
     async fn load(&mut self) {
         let Some(store) = &self.store else {
             self.loaded = true;
+            // Nobody has an account where none can be kept.
+            self.sync_access_gate();
             return;
         };
         match store.load_auth().await {

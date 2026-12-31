@@ -9,6 +9,7 @@ mod asked;
 mod changes;
 mod crashes;
 mod escapes;
+mod locked;
 mod said_yes_to;
 // Windows has no folder or file of the names these tests need.
 #[cfg(unix)]

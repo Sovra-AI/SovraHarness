@@ -6,7 +6,8 @@
 //! to a chat, and nothing here is asked of a service: a call waits for the connection.
 //!
 //! It is a file of its own beside the list of services. That list is written at every
-//! change of a connection, and the descriptions are far larger and change far less.
+//! change of a connection, and the descriptions are far larger and change far less. With
+//! local encryption on, it is encrypted as that list is.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -16,7 +17,7 @@ use sovra_core::mcp::McpToolInfo;
 
 use super::Actor;
 
-const FILE: &str = "services-offered.json";
+pub(crate) const FILE: &str = "services-offered.json";
 const VERSION: u32 = 1;
 
 pub(super) type Offered = BTreeMap<String, Vec<McpToolInfo>>;
@@ -39,8 +40,19 @@ impl Actor {
         let Some(path) = self.offered_path() else {
             return Offered::new();
         };
-        let Ok(bytes) = tokio::fs::read(&path).await else {
+        let Ok(kept) = tokio::fs::read(&path).await else {
             return Offered::new();
+        };
+        let bytes = match self.file_vault.decrypt_for(
+            crate::vault::DOMAIN_MCP,
+            FILE.as_bytes(),
+            &kept,
+        ) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                tracing::warn!(%error, "could not decrypt what connected services offered last");
+                return Offered::new();
+            }
         };
         match serde_json::from_slice::<OfferedFile>(&bytes) {
             Ok(file) if file.version == VERSION => file.services,
@@ -55,6 +67,10 @@ impl Actor {
         let Some(path) = self.offered_path() else {
             return;
         };
+        // What was not read yet is not written over.
+        if self.unread {
+            return;
+        }
         let file = OfferedFile {
             version: VERSION,
             services: self
@@ -64,8 +80,12 @@ impl Actor {
                 .map(|live| (live.service.id.clone(), live.service.tools.clone()))
                 .collect(),
         };
+        let vault = self.file_vault.clone();
         let written = tokio::task::spawn_blocking(move || {
             let bytes = serde_json::to_vec(&file).map_err(std::io::Error::other)?;
+            let bytes = vault
+                .encrypt_for(crate::vault::DOMAIN_MCP, FILE.as_bytes(), &bytes)
+                .map_err(std::io::Error::other)?;
             crate::terminal::replace_file(&path, &bytes)
         })
         .await

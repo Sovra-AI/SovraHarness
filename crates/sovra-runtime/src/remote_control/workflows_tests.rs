@@ -115,6 +115,7 @@ async fn a_workflow_whose_file_cannot_be_read_is_turned_off_and_said_to_be() {
         artifacts.clone(),
         None,
         crate::workflows::LiveActions::fixed(sovra_core::workflows::builtin_actions()),
+        crate::workflow_door::WorkflowDoor::open(),
         crate::workflow_desk::DeskTells {
             events: sender,
             turned_off,

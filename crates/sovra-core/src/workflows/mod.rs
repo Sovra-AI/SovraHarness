@@ -195,9 +195,9 @@ pub use summary::{
     people_words, result_words, sentences, step_in_short,
 };
 pub use timetable::{
-    CLOCK_SETTLES, ClockIs, ClockWatch, EVERYTHING_WAS_STOPPED, Look, MAX_NOT_STARTED_KEPT,
-    NextStart, NotStarted, SetTime, TIMETABLE_RECORD, Timetable, TurnWent, WhyNotStarted, look,
-    started_by_itself_words, time_on_the_clock,
+    CLOCK_SETTLES, ClockIs, ClockWatch, EVERYTHING_WAS_STOPPED, HeldTimes, HeldUp, Look,
+    MAX_NOT_STARTED_KEPT, NextStart, NotStarted, SetTime, TIMETABLE_RECORD, Timetable, TurnWent,
+    WhyNotStarted, look, started_by_itself_words, time_on_the_clock,
 };
 pub(crate) use trial_report::try_end;
 pub use trial_report::{

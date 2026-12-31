@@ -51,7 +51,7 @@ mod step_words;
 pub(crate) mod used_by;
 pub(crate) mod words;
 
-pub(crate) use about::about_strip;
+pub(crate) use about::{WentBack, about_strip};
 pub use apps::WorkflowApps;
 pub use board::{BoardEvent, BoardView, Changes, Fresh, RunOnBoard};
 

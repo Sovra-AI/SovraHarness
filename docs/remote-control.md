@@ -167,6 +167,8 @@ grant access through group membership or Development MCP. While Sovra is locked
 enabled) or signed out, paired-phone remote control is paused (`"Sovra is locked
 on this computer."` / requires unlocking and signing in locally first), and
 startup does not accept phone control until Sovra is unlocked and signed in.
+With local encryption on, the paired phones are read after unlocking, and Sovra
+listens for them from then on without anything to press.
 The ALPN is `sovra/remote-control/1`. `SOVRA_REMOTE_REACH=local` disables
 Internet discovery and relay use; the default allows encrypted relay fallback.
 See [Network access](network.md).

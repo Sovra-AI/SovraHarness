@@ -325,6 +325,9 @@ pub struct Shell {
     /// The workflow beside this chat that the person's messages are not about: they
     /// took the mark off (`workflow_panel/about.rs`).
     pub(crate) not_about: Option<(String, sovra_core::workflows::WorkflowId)>,
+    /// The chat the person went back to from a workflow that covered it, to write there
+    /// (`workflow_panel/about.rs`).
+    pub(crate) went_back: Option<crate::workflow_panel::WentBack>,
     /// The project a file was last dropped into from its chat. What came of
     /// it is said in that chat, and nowhere else.
     pub(crate) project_drop: Option<String>,
@@ -1522,6 +1525,7 @@ impl Shell {
                                     shell.history_overlay_open = false;
                                     shell.unlock.pending_focus_passphrase = true;
                                     shell.close_plugin_workspace();
+                                    shell.forget_workflows(cx);
                                 }
                                 sovra_core::VaultEvent::RecoveryKeyReady { .. } => {
                                     shell.unlock.recovery_saved_checked = false;
@@ -1608,6 +1612,8 @@ impl Shell {
                                     shell.login_add_password = false;
                                     shell.pending_setup_encryption = None;
                                     shell.vault_enabling_from_setup = false;
+                                    // Also when the account in use was removed.
+                                    shell.forget_workflows(cx);
                                 }
                                 sovra_core::AuthEvent::Failed { field, .. } => {
                                     shell.pending_setup_encryption = None;
@@ -2243,6 +2249,7 @@ impl Shell {
             studio: studio::Studio::default(),
             projects_view,
             not_about: None,
+            went_back: None,
             project_drop: None,
             records_view,
             saved_page: SavedPage::Work,
@@ -3012,6 +3019,21 @@ impl Shell {
         let _ = client.send(Command::Mcp(sovra_core::mcp::McpCommand::Load));
         let _ = client.send(Command::Schedule(ScheduleCommand::Load));
         let _ = client.send(Command::Group(sovra_core::group::GroupCommand::Load));
+        // How each one's runs stand is told without being asked for, as soon as
+        // workflows go on again.
+        self.list_workflows(cx);
+    }
+
+    /// The next person here does not read what the last one asked for, or find
+    /// that one's workflow open beside their chat.
+    fn forget_workflows(&mut self, cx: &mut Context<Self>) {
+        self.state.forget_workflows();
+        self.workflows.forget();
+        self.chat.plan_edits.clear();
+        self.close_workflow(cx);
+        self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
+        self.workflow_questions
+            .update(cx, |questions, _| questions.forget());
     }
 
     fn clear_login_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3293,14 +3315,7 @@ impl Shell {
             .send(Command::Auth(sovra_core::AuthCommand::SignOut));
         self.state.logout();
         self.close_plugin_workspace();
-        // The next person to sign in does not read what this one asked for,
-        // or find this one's workflow open beside their chat.
-        self.workflows.forget();
-        self.chat.plan_edits.clear();
-        self.close_workflow(cx);
-        self.workflow_pane.update(cx, |pane, _| pane.forget_typed());
-        self.workflow_questions
-            .update(cx, |questions, _| questions.forget());
+        self.forget_workflows(cx);
         self.refresh(cx);
     }
 

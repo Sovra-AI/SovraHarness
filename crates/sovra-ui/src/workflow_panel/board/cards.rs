@@ -44,6 +44,9 @@ impl BoardView {
         if !line.is_empty() {
             said.push(line);
         }
+        if !card.looks_at.is_empty() {
+            said.push(format!("Looks at {}", line_words(&card.looks_at)));
+        }
         said.extend(card.needs.iter().map(|need| format!("To fill in: {need}")));
         if let Some(fresh) = self.fresh.get(&card.step) {
             said.push(fresh.word().to_owned());
@@ -189,6 +192,16 @@ impl BoardView {
                     .into_any_element(),
             )
         };
+        let looks_at = (!open && card.needs.is_empty() && !card.looks_at.is_empty()).then(|| {
+            h_flex()
+                .id(named("workflow-looks-at", &card.step))
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .child(div().flex_shrink_0().child("Looks at\u{a0}"))
+                .children(look::short_line(&card.looks_at, cx))
+                .into_any_element()
+        });
         v_flex()
             .flex_1()
             .min_w_0()
@@ -202,7 +215,7 @@ impl BoardView {
                     .text_color(cx.theme().foreground)
                     .child(shown(card.title.clone())),
             )
-            .children(under.map(|under| {
+            .children(under.into_iter().chain(looks_at).map(|under| {
                 div()
                     .w_full()
                     .min_w_0()

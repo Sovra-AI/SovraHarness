@@ -1,14 +1,24 @@
 //! Integration tests for login security fixes and local data encryption (`VaultRuntime`).
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use sovra_core::auth::{AuthCommand, AuthEvent, AuthField, AuthProvider, AuthRecords};
+use sovra_core::connections::{
+    ConnectionCommand, ConnectionEvent, ConnectionsState, TelegramSettings, WhatsAppSettings,
+};
+use sovra_core::group::DeviceId;
+use sovra_core::models::{ModelConnection, ModelError, ModelEvent, ModelSecret, ProviderKind};
+use sovra_core::notifications::{
+    Inbox, Notification, NotificationCommand, NotificationEvent, NotificationKind, Priority,
+};
 use sovra_core::records::{RecordCommand, RecordEvent, RecordKind, RecordRow};
+use sovra_core::remote_control::{PairedPhone, RemoteEvent};
 use sovra_core::server::{ServerCommand, ServerStats};
+use sovra_core::terminal::{TerminalCommand, TerminalEvent};
 use sovra_core::vault::{
     AutoLockDuration, SharedVaultCipher, UnlockMode, VaultCommand, VaultEvent, is_encrypted_blob,
 };
@@ -17,14 +27,19 @@ use sovra_core::{
     MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryPolicy, MemoryStore,
     NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
 };
-use sovra_providers::vault::VaultManager;
-use sovra_runtime::{Client, JsonScheduleStore, RuntimeServices, TerminalConfig, VaultConfig};
+use sovra_providers::vault::{VaultManager, VaultMigrationState};
+use sovra_providers::{CredentialStore, ModelRepository, SavedModels};
+use sovra_runtime::{
+    Client, JsonScheduleStore, ModelsConfig, RemoteConfig, RuntimeServices, TerminalConfig,
+    VaultConfig,
+};
 
 const WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct TestMemoryState {
     auth: Option<AuthRecords>,
+    links: Option<ConnectionsState>,
     records: BTreeMap<(String, String), String>,
 }
 
@@ -114,6 +129,13 @@ impl MemoryStore for TestMemory {
     }
     async fn save_auth(&self, records: &AuthRecords) -> Result<(), MemoryError> {
         self.state.lock().expect("memory lock").auth = Some(records.clone());
+        Ok(())
+    }
+    async fn load_connections(&self) -> Result<Option<ConnectionsState>, MemoryError> {
+        Ok(self.state.lock().expect("memory lock").links.clone())
+    }
+    async fn save_connections(&self, links: &ConnectionsState) -> Result<(), MemoryError> {
+        self.state.lock().expect("memory lock").links = Some(links.clone());
         Ok(())
     }
     async fn list_decisions(
@@ -684,6 +706,13 @@ fn full_vault_lifecycle_enable_lock_throttle_unlock_recovery_and_disable() {
                 Box::pin(async move { Ok(store) })
             }
         }),
+        reopen_plaintext_memory: Arc::new({
+            let make_store = make_store.clone();
+            move || {
+                let store = make_store();
+                Box::pin(async move { Ok(store) })
+            }
+        }),
         migrate_memory_to_plaintext: Arc::new({
             let make_store = make_store.clone();
             move || {
@@ -974,7 +1003,7 @@ impl sovra_core::google::GoogleConnector for StubGoogleConnector {
 
     fn begin_sign_in(
         &self,
-        _services: &std::collections::BTreeSet<sovra_core::google::GoogleService>,
+        _services: &BTreeSet<sovra_core::google::GoogleService>,
         _login_hint: Option<&str>,
     ) -> Result<Box<dyn sovra_core::google::GoogleSignIn>, sovra_core::google::GoogleError> {
         Err(sovra_core::google::GoogleError::Failed("unused".into()))
@@ -1058,4 +1087,671 @@ fn saving_google_client_refreshes_auth_google_ready_without_restart() {
     });
 
     harness.shutdown();
+}
+
+const NEW_PASSPHRASE: &str = "a passphrase for this vault";
+
+/// A Sovra whose memory opens or not as `opens` says: unencrypted again after
+/// a failure, and encrypted.
+struct Fragile {
+    harness: Harness,
+    manager: VaultManager,
+    /// The store Sovra has open from the start, held here as somebody holds
+    /// it who is still reading.
+    reading: Option<Arc<dyn MemoryStore>>,
+    opens: Arc<AtomicBool>,
+    dir: tempfile::TempDir,
+}
+
+fn fragile() -> Fragile {
+    fragile_with(|_, _, _| Ok(()))
+}
+
+/// The same with `files` for what keeps files of its own. It is given how those are to be
+/// written, the folder, and whether they are to be encrypted now or brought back.
+fn fragile_with(
+    files: impl Fn(&SharedVaultCipher, &Path, bool) -> Result<(), String> + Send + Sync + 'static,
+) -> Fragile {
+    let dir = tempfile::tempdir().expect("a folder of its own");
+    let cipher = SharedVaultCipher::plaintext();
+    let state = Arc::new(Mutex::new(TestMemoryState::default()));
+    let opens = Arc::new(AtomicBool::new(true));
+    let store = {
+        let state = Arc::clone(&state);
+        move || Arc::new(TestMemory::sharing(Arc::clone(&state))) as Arc<dyn MemoryStore>
+    };
+    let opening = |while_it_opens: bool| -> sovra_runtime::VaultMemoryOp {
+        let (store, opens) = (store.clone(), Arc::clone(&opens));
+        Arc::new(move || {
+            let opened = if while_it_opens && !opens.load(Ordering::SeqCst) {
+                Err(MemoryError::Backend("the disk is broken".into()))
+            } else {
+                Ok(store())
+            };
+            Box::pin(async move { opened })
+        })
+    };
+    let manager = VaultManager::new(dir.path().to_path_buf(), None).with_kdf_params(19_456, 2, 1);
+    let first = store();
+    let config = VaultConfig {
+        data_dir: dir.path().to_path_buf(),
+        manager: manager.clone(),
+        cipher: cipher.clone(),
+        open_encrypted_memory: opening(true),
+        migrate_memory_to_encrypted: opening(true),
+        reopen_plaintext_memory: opening(true),
+        migrate_memory_to_plaintext: opening(true),
+        flush_encrypted_memory: Arc::new(|_| Box::pin(async { Ok(()) })),
+        migrate_adapters: Arc::new({
+            let folder = dir.path().to_path_buf();
+            move |encrypt| files(&cipher, &folder, encrypt)
+        }),
+    };
+    let harness = Harness::start(RuntimeServices {
+        memory: Some(Box::new({
+            let first = Arc::clone(&first);
+            move || Box::pin(async move { Ok(first) })
+        })),
+        vault: Some(config),
+        ..RuntimeServices::default()
+    });
+    harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+    Fragile {
+        harness,
+        manager,
+        reading: Some(first),
+        opens,
+        dir,
+    }
+}
+
+impl Fragile {
+    fn turn_on(&self) {
+        self.harness.send(Command::Vault(VaultCommand::Enable {
+            passphrase: NEW_PASSPHRASE.into(),
+            unlock_mode: UnlockMode::PassphraseEveryLaunch,
+            auto_lock: AutoLockDuration::Off,
+        }));
+    }
+
+    fn turn_off(&self) {
+        self.harness.send(Command::Vault(VaultCommand::Disable {
+            current_passphrase: NEW_PASSPHRASE.into(),
+        }));
+        self.harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::Status(status)) => {
+                (!status.enabled && !status.busy).then_some(())
+            }
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+
+    fn refused(&self) -> String {
+        self.harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::Failed { message }) => Some(message.clone()),
+            Event::Vault(VaultEvent::RecoveryKeyReady { .. }) => panic!("it was turned on"),
+            _ => None,
+        })
+    }
+
+    fn is_on(&self) {
+        self.harness.wait_for(|e| match e {
+            Event::Vault(VaultEvent::RecoveryKeyReady { .. }) => Some(()),
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+
+    /// An account can only be made where it can be saved.
+    fn makes_an_account(&self) {
+        self.harness.send(Command::Auth(AuthCommand::CreateAccount {
+            email: "somebody@example.com".into(),
+            password: "account login passphrase".into(),
+            full_name: "Somebody".into(),
+        }));
+        self.harness.wait_for(|e| match e {
+            Event::Auth(AuthEvent::SignedIn { .. }) => Some(()),
+            Event::Auth(AuthEvent::Failed { message, .. }) => panic!("{message}"),
+            _ => None,
+        });
+    }
+}
+
+#[test]
+fn encryption_waits_for_memory_that_is_in_use_and_leaves_it_there() {
+    let mut sovra = fragile();
+    sovra.turn_on();
+    let said = sovra.refused();
+    assert!(said.contains("Try again"), "{said}");
+    assert!(!sovra.manager.exists(), "the new key opens nothing");
+    sovra.makes_an_account();
+
+    sovra.reading = None;
+    sovra.turn_on();
+    sovra.is_on();
+    assert!(sovra.manager.exists());
+}
+
+#[test]
+fn a_new_key_is_kept_and_sovra_locked_when_memory_does_not_open_either_way() {
+    let mut sovra = fragile();
+    sovra.reading = None;
+    sovra.makes_an_account();
+    sovra.opens.store(false, Ordering::SeqCst);
+    sovra.turn_on();
+    sovra
+        .harness
+        .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+    let said = sovra.refused();
+    assert!(said.contains("the disk is broken"), "{said}");
+    // It may be all that opens what was saved.
+    assert!(sovra.manager.exists());
+
+    // Unlocking tries again, without a restart.
+    sovra.opens.store(true, Ordering::SeqCst);
+    sovra
+        .harness
+        .send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+            passphrase: NEW_PASSPHRASE.into(),
+        }));
+    // The account is read again while Sovra says that it is open: either may
+    // come first.
+    let (mut unlocked, mut signed_in) = (false, false);
+    sovra.harness.wait_for(|e| {
+        match e {
+            Event::Vault(VaultEvent::Unlocked) => unlocked = true,
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+            Event::Auth(AuthEvent::Loaded {
+                session: Some(_), ..
+            }) => signed_in = true,
+            _ => {}
+        }
+        (unlocked && signed_in).then_some(())
+    });
+}
+
+/// The computer's keychain, for as long as the test runs.
+#[derive(Default)]
+struct Keychain(Mutex<BTreeMap<String, ModelSecret>>);
+
+impl CredentialStore for Keychain {
+    fn get(&self, id: &str) -> Result<ModelSecret, ModelError> {
+        let kept = self.0.lock().expect("the keychain");
+        Ok(kept.get(id).cloned().unwrap_or_default())
+    }
+
+    fn set(&self, id: &str, secret: &ModelSecret) -> Result<(), ModelError> {
+        let mut kept = self.0.lock().expect("the keychain");
+        kept.insert(id.to_owned(), secret.clone());
+        Ok(())
+    }
+
+    fn delete(&self, id: &str) -> Result<(), ModelError> {
+        self.0.lock().expect("the keychain").remove(id);
+        Ok(())
+    }
+}
+
+/// Sovra stopped while it was turning encryption on, or off: some files are
+/// encrypted and some are not. Encryption is on, so the next unlocking
+/// encrypts what is left, whether a person or the keychain unlocks.
+#[test]
+fn a_stop_halfway_leaves_nothing_readable_after_the_next_unlocking() {
+    let halfway = [
+        VaultMigrationState::MigratingToEncrypted,
+        VaultMigrationState::MigratingToPlaintext,
+    ];
+    for (state, mode) in halfway.into_iter().flat_map(|state| {
+        [
+            (state, UnlockMode::PassphraseEveryLaunch),
+            (state, UnlockMode::OsKeychainAutoUnlock),
+        ]
+    }) {
+        let dir = tempfile::tempdir().expect("a folder of its own");
+        let data_dir = dir.path().to_path_buf();
+        let manager = VaultManager::new(data_dir.clone(), Some(Arc::new(Keychain::default())))
+            .with_kdf_params(19_456, 2, 1);
+        let (_, key, _) = manager
+            .create_vault(NEW_PASSPHRASE, mode, AutoLockDuration::Off, state)
+            .expect("a vault");
+        let services = data_dir.join("connected-services");
+        std::fs::create_dir_all(&services).expect("its folder");
+        let done = data_dir.join("schedules.json");
+        let left = [
+            services.join("services.json"),
+            services.join("services-offered.json"),
+        ];
+        let already = SharedVaultCipher::unlocked(key)
+            .encrypt_for("schedules", b"schedules.json", b"{\"schedules\":[]}")
+            .expect("it is encrypted");
+        std::fs::write(&done, &already).expect("written");
+        for path in &left {
+            std::fs::write(path, b"{\"said\":\"Quokka\"}").expect("written");
+        }
+
+        let store = || Arc::new(TestMemory::new()) as Arc<dyn MemoryStore>;
+        let opening = move || -> sovra_runtime::VaultMemoryOp {
+            Arc::new(move || Box::pin(async move { Ok(store()) }))
+        };
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let mut harness = Harness::start(RuntimeServices {
+            memory: Some(Box::new(move || Box::pin(async move { Ok(store()) }))),
+            vault: Some(VaultConfig {
+                data_dir: data_dir.clone(),
+                manager: manager.clone(),
+                cipher: SharedVaultCipher::plaintext(),
+                open_encrypted_memory: opening(),
+                migrate_memory_to_encrypted: opening(),
+                reopen_plaintext_memory: opening(),
+                migrate_memory_to_plaintext: opening(),
+                flush_encrypted_memory: Arc::new(|_| Box::pin(async { Ok(()) })),
+                migrate_adapters: Arc::new({
+                    let asked = Arc::clone(&asked);
+                    move |encrypt| {
+                        asked.lock().expect("what was asked").push(encrypt);
+                        Ok(())
+                    }
+                }),
+            }),
+            ..RuntimeServices::default()
+        });
+        harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+        if mode == UnlockMode::PassphraseEveryLaunch {
+            assert!(asked.lock().expect("what was asked").is_empty());
+            harness.send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+                passphrase: NEW_PASSPHRASE.into(),
+            }));
+            harness.wait_for(|e| match e {
+                Event::Vault(VaultEvent::Unlocked) => Some(()),
+                Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+                _ => None,
+            });
+        }
+        harness.shutdown();
+
+        for path in &left {
+            let kept = std::fs::read(path).expect("it is still there");
+            assert!(is_encrypted_blob(&kept), "{state:?}, {mode:?}: {path:?}");
+        }
+        assert_eq!(*asked.lock().expect("what was asked"), [true]);
+        let manifest = manager.load_manifest().expect("read").expect("it is on");
+        assert_eq!(manifest.state, VaultMigrationState::Active);
+    }
+}
+
+/// Turning encryption on fails at a file, and so does bringing that file back. It is
+/// encrypted then, and the key is all that opens it.
+#[test]
+fn a_new_key_is_kept_while_a_file_could_not_be_brought_back() {
+    let stuck = Arc::new(AtomicBool::new(true));
+    let mut sovra = fragile_with({
+        let stuck = Arc::clone(&stuck);
+        move |cipher, folder, encrypt| {
+            let file = folder.join("theirs");
+            let kept = std::fs::read(&file).map_err(|error| error.to_string())?;
+            let is_stuck = stuck.load(Ordering::SeqCst);
+            if encrypt != is_encrypted_blob(&kept) && (encrypt || !is_stuck) {
+                let other = if encrypt {
+                    cipher.encrypt_for("theirs", b"theirs", &kept)
+                } else {
+                    cipher.decrypt_for("theirs", b"theirs", &kept)
+                };
+                let other = other.map_err(|error| error.to_string())?;
+                std::fs::write(&file, other).map_err(|error| error.to_string())?;
+            }
+            if is_stuck {
+                return Err("the disk is full".into());
+            }
+            Ok(())
+        }
+    });
+    sovra.reading = None;
+    let file = sovra.dir.path().join("theirs");
+    std::fs::write(&file, "what was saved").unwrap();
+    sovra.makes_an_account();
+    sovra.turn_on();
+    let said = sovra.refused();
+    assert!(said.contains("the disk is full"), "{said}");
+    assert!(said.contains("encryption stays on"), "{said}");
+    assert!(is_encrypted_blob(&std::fs::read(&file).unwrap()));
+    assert!(sovra.manager.exists(), "only the key opens that file");
+
+    // Sovra goes on, and the next unlocking finishes it.
+    stuck.store(false, Ordering::SeqCst);
+    sovra.harness.send(Command::Vault(VaultCommand::Lock));
+    sovra
+        .harness
+        .wait_for(|e| matches!(e, Event::Vault(VaultEvent::Locked)).then_some(()));
+    sovra
+        .harness
+        .send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+            passphrase: NEW_PASSPHRASE.into(),
+        }));
+    sovra.harness.wait_for(|e| match e {
+        Event::Vault(VaultEvent::Unlocked) => Some(()),
+        Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+        _ => None,
+    });
+    sovra.turn_off();
+    assert_eq!(std::fs::read(&file).unwrap(), b"what was saved");
+    assert!(!sovra.manager.exists());
+}
+
+/// Something is saved after its file was brought back and before the key is gone. It must
+/// not be left encrypted with a key that nobody has.
+#[test]
+fn what_is_saved_while_encryption_is_turned_off_can_be_read_afterwards() {
+    let mut sovra = fragile_with(|cipher, folder, encrypt| {
+        if encrypt {
+            return Ok(());
+        }
+        // The files of the runtime are done by now.
+        let saved = cipher.encrypt_for("schedules", b"schedules.json", b"saved meanwhile");
+        let saved = saved.map_err(|error| error.to_string())?;
+        std::fs::write(folder.join("schedules.json"), saved).map_err(|error| error.to_string())
+    });
+    sovra.reading = None;
+    sovra.turn_on();
+    sovra.is_on();
+    sovra.turn_off();
+    let file = sovra.dir.path().join("schedules.json");
+    assert_eq!(std::fs::read(file).unwrap(), b"saved meanwhile");
+}
+
+/// Everything a person set up, encrypted on the disk, and a Sovra that opens on it locked.
+struct Saved {
+    dir: tempfile::TempDir,
+    manager: VaultManager,
+    key: SharedVaultCipher,
+    memory: Arc<Mutex<TestMemoryState>>,
+}
+
+impl Saved {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("a folder of its own");
+        let manager =
+            VaultManager::new(dir.path().to_path_buf(), None).with_kdf_params(19_456, 2, 1);
+        let (_, key, _) = manager
+            .create_vault(
+                NEW_PASSPHRASE,
+                UnlockMode::PassphraseEveryLaunch,
+                AutoLockDuration::Off,
+                VaultMigrationState::Active,
+            )
+            .expect("a vault");
+        let saved = Self {
+            dir,
+            manager,
+            key: SharedVaultCipher::unlocked(key),
+            memory: Arc::default(),
+        };
+        saved.memory.lock().expect("memory lock").links = Some(ConnectionsState {
+            telegram_settings: quiet(),
+            ..ConnectionsState::default()
+        });
+        saved
+            .models(saved.key.clone())
+            .save(&SavedModels {
+                connections: vec![ModelConnection::new("ollama", ProviderKind::Ollama)],
+                ..SavedModels::default()
+            })
+            .expect("the models are saved");
+        let mut inbox = Inbox::default();
+        inbox.post(notice("kept", "From before"), now());
+        saved.write("notifications", "notifications", "inbox.json", &inbox);
+        let phone = PairedPhone {
+            device: DeviceId([9; 32]),
+            name: "Pixel".into(),
+        };
+        saved.write("remote-control", "remote-control", "phones.json", &[phone]);
+        let rules =
+            serde_json::json!({ "version": 1, "policy": { "enabled": false, "rules": [] } });
+        saved.write("terminal", "terminal", "settings.json", &rules);
+        saved
+    }
+
+    fn models(&self, cipher: SharedVaultCipher) -> ModelRepository {
+        let keys = Arc::new(Keychain::default());
+        ModelRepository::new(self.dir.path().join("models"), keys, BTreeMap::new())
+            .with_vault(cipher)
+    }
+
+    fn write(
+        &self,
+        folder: &str,
+        domain: &str,
+        name: &str,
+        what: &(impl serde::Serialize + ?Sized),
+    ) {
+        let folder = self.dir.path().join(folder);
+        private_folder(&folder);
+        let plain = serde_json::to_vec(what).expect("JSON");
+        let sealed = self.key.encrypt_for(domain, name.as_bytes(), &plain);
+        private_file(&folder.join(name), &sealed.expect("encrypted"));
+    }
+
+    fn read<T: serde::de::DeserializeOwned>(&self, folder: &str, domain: &str, name: &str) -> T {
+        let sealed = std::fs::read(self.dir.path().join(folder).join(name)).expect("it is there");
+        assert!(is_encrypted_blob(&sealed), "{name}");
+        let plain = self.key.decrypt_for(domain, name.as_bytes(), &sealed);
+        serde_json::from_slice(&plain.expect("the same key")).expect("JSON")
+    }
+
+    fn opens(&self) -> Harness {
+        let cipher = SharedVaultCipher::plaintext();
+        let opening = || -> sovra_runtime::VaultMemoryOp {
+            let state = Arc::clone(&self.memory);
+            Arc::new(move || {
+                let store = Arc::new(TestMemory::sharing(Arc::clone(&state)));
+                Box::pin(async move { Ok(store as Arc<dyn MemoryStore>) })
+            })
+        };
+        let root = self.dir.path();
+        let harness = Harness::start(RuntimeServices {
+            memory: Some(Box::new({
+                let opening = opening();
+                move || opening()
+            })),
+            models: Some(ModelsConfig {
+                repository: self.models(cipher.clone()),
+                readiness: None,
+                hardware: None,
+                providers: Vec::new(),
+                laya: None,
+            }),
+            notifications: Some(root.join("notifications")),
+            remote_control: Some(RemoteConfig {
+                directory: root.join("remote-control"),
+                qr: Arc::new(|_| Vec::new()),
+                transport: Arc::new(|_| Box::pin(async { Err("no network here".to_owned()) })),
+            }),
+            terminal: Some(TerminalConfig {
+                settings_path: root.join("terminal").join("settings.json"),
+                working_dir: root.to_path_buf(),
+                login_shell: None,
+                search_path: std::env::var_os("PATH"),
+                use_login_env: false,
+            }),
+            vault: Some(VaultConfig {
+                data_dir: root.to_path_buf(),
+                manager: self.manager.clone(),
+                cipher,
+                open_encrypted_memory: opening(),
+                migrate_memory_to_encrypted: opening(),
+                reopen_plaintext_memory: opening(),
+                migrate_memory_to_plaintext: opening(),
+                flush_encrypted_memory: Arc::new(|_| Box::pin(async { Ok(()) })),
+                migrate_adapters: Arc::new(|_| Ok(())),
+            }),
+            ..RuntimeServices::default()
+        });
+        harness.wait_for(|e| matches!(e, Event::Ready { .. }).then_some(()));
+        harness
+    }
+}
+
+/// How a person set up their chat link, unlike what a new one starts with.
+fn quiet() -> TelegramSettings {
+    TelegramSettings {
+        auto_reply_enabled: false,
+        ..TelegramSettings::default()
+    }
+}
+
+fn now() -> Timestamp {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    Timestamp(i64::try_from(since.expect("after 1970").as_millis()).expect("a time"))
+}
+
+fn notice(key: &str, title: &str) -> Notification {
+    let kind = NotificationKind::General;
+    Notification::new(key, kind, Priority::Normal, title, "Words.", now())
+}
+
+fn private_folder(folder: &Path) {
+    std::fs::create_dir_all(folder).expect("its folder");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).expect("private");
+    }
+}
+
+fn private_file(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).expect("written");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).expect("private");
+    }
+}
+
+/// Regression: with a passphrase, every start is a locked one. What could not be read then
+/// was taken for empty: after unlocking there was no AI model, no linked chat, no paired
+/// phone, a terminal that had been turned off was on, and the next change was saved over
+/// what was there.
+#[test]
+fn what_a_person_set_up_is_there_after_a_start_that_was_locked() {
+    let saved = Saved::new();
+    let mut harness = saved.opens();
+    harness.send(Command::Vault(VaultCommand::UnlockWithPassphrase {
+        passphrase: NEW_PASSPHRASE.into(),
+    }));
+    let mut missing = BTreeSet::from(["models", "phones", "notifications", "terminal rules"]);
+    let by = Instant::now() + Duration::from_secs(20);
+    while !missing.is_empty() {
+        let Ok(event) = harness
+            .events
+            .recv_timeout(by.saturating_duration_since(Instant::now()))
+        else {
+            panic!("not there after unlocking: {missing:?}");
+        };
+        let there = match &event {
+            Event::Vault(VaultEvent::Failed { message }) => panic!("{message}"),
+            Event::Models(ModelEvent::Loaded { connections, .. }) => connections
+                .iter()
+                .any(|one| one.id == "ollama")
+                .then_some("models"),
+            Event::RemoteControl(event) => match event.as_ref() {
+                RemoteEvent::State(state) => {
+                    (state.error.is_none() && state.phones.len() == 1).then_some("phones")
+                }
+                _ => None,
+            },
+            Event::Notifications(NotificationEvent::Inbox(inbox)) => {
+                inbox.get("kept").map(|_| "notifications")
+            }
+            Event::Terminal(TerminalEvent::PolicyChanged(policy)) => {
+                (!policy.enabled).then_some("terminal rules")
+            }
+            _ => None,
+        };
+        if let Some(there) = there {
+            missing.remove(there);
+        }
+    }
+    harness.send(Command::Connections(ConnectionCommand::Load));
+    harness.wait_for(|event| match event {
+        Event::Connections(ConnectionEvent::Loaded(links)) => {
+            (links.telegram_settings == quiet()).then_some(())
+        }
+        _ => None,
+    });
+
+    // And a change afterwards is a change of what was there.
+    harness.send(Command::Connections(
+        ConnectionCommand::UpdateWhatsAppSettings {
+            settings: WhatsAppSettings {
+                auto_reply_enabled: false,
+                ..WhatsAppSettings::default()
+            },
+        },
+    ));
+    harness.send(Command::Terminal(TerminalCommand::SetEnabled(true)));
+    harness.send(Command::Notifications(NotificationCommand::MarkRead {
+        key: "kept".into(),
+    }));
+    harness.wait_for(|event| match event {
+        Event::Notifications(NotificationEvent::Inbox(inbox)) => {
+            inbox.get("kept").is_some_and(|one| one.read).then_some(())
+        }
+        _ => None,
+    });
+    harness.shutdown();
+    let links = saved.memory.lock().expect("memory lock").links.clone();
+    let links = links.expect("saved");
+    assert_eq!(links.telegram_settings, quiet());
+    assert!(
+        !links.settings.auto_reply_enabled,
+        "the change is saved too"
+    );
+    let inbox: Inbox = saved.read("notifications", "notifications", "inbox.json");
+    assert!(inbox.get("kept").is_some_and(|one| one.read), "{inbox:?}");
+}
+
+/// Nothing is saved over what could not be read, however Sovra ends.
+#[test]
+fn a_sovra_that_stays_locked_changes_nothing_that_is_saved() {
+    let saved = Saved::new();
+    let before = files_in(saved.dir.path());
+    let mut harness = saved.opens();
+    for command in [
+        Command::Terminal(TerminalCommand::SetEnabled(true)),
+        Command::Connections(ConnectionCommand::UpdateWhatsAppSettings {
+            settings: WhatsAppSettings::default(),
+        }),
+        Command::Notifications(NotificationCommand::MarkAllRead),
+    ] {
+        harness.send(command);
+    }
+    harness.send(Command::Ping);
+    harness.wait_for(|event| matches!(event, Event::Pong).then_some(()));
+    let closing = Instant::now();
+    harness.shutdown();
+    // Projects went on trying to read what is locked, and held Sovra open for ten seconds.
+    let closing = closing.elapsed();
+    assert!(closing < Duration::from_secs(5), "closing took {closing:?}");
+    let after = files_in(saved.dir.path());
+    for (path, bytes) in &before {
+        assert_eq!(after.get(path), Some(bytes), "{}", path.display());
+    }
+    let links = saved.memory.lock().expect("memory lock").links.clone();
+    assert_eq!(links.expect("saved").telegram_settings, quiet());
+}
+
+fn files_in(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![folder.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                found.insert(path.clone(), std::fs::read(&path).expect("a file"));
+            }
+        }
+    }
+    found
 }

@@ -158,9 +158,20 @@ struct Shared {
     /// The window has asked for its projects. Nothing is said about opening
     /// them before that.
     asked: std::sync::atomic::AtomicBool,
+    /// Ends the wait before the next try: Sovra was unlocked, or is closing.
+    wake: tokio::sync::Notify,
 }
 
 impl Shared {
+    /// Waits before the next try. Says no when Sovra is closing.
+    async fn try_again(&self) -> bool {
+        if self.saves.is_closed() {
+            return false;
+        }
+        let _ = tokio::time::timeout(RETRY, self.wake.notified()).await;
+        true
+    }
+
     fn asked(&self) -> bool {
         self.asked.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -924,6 +935,7 @@ impl ProjectsRuntime {
             writing: std::sync::Mutex::new(()),
             telling: Arc::default(),
             asked: std::sync::atomic::AtomicBool::new(false),
+            wake: tokio::sync::Notify::new(),
         });
         if shared.services.store.is_some() {
             shared.gate.publish(None);
@@ -1357,7 +1369,18 @@ impl ProjectsRuntime {
         self.jobs.abort_all();
         while self.jobs.join_next().await.is_some() {}
         self.saves.close();
+        self.shared.wake.notify_one();
         let _ = tokio::time::timeout(Duration::from_secs(10), &mut self.saver).await;
+    }
+
+    /// For when Sovra is unlocked: the projects can be read now.
+    pub(crate) fn unlocked(&self) -> impl Fn() + Send + Sync + 'static {
+        let shared = Arc::downgrade(&self.shared);
+        move || {
+            if let Some(shared) = shared.upgrade() {
+                shared.wake.notify_one();
+            }
+        }
     }
 }
 
@@ -1384,7 +1407,7 @@ async fn read_all(store: &dyn MemoryStore) -> Result<Vec<Project>, String> {
     }
 }
 
-/// Reads the saved projects, trying until it works, and opens the gate.
+/// Reads the saved projects, trying until it works or Sovra closes, and opens the gate.
 async fn open(shared: &Shared, store: &dyn MemoryStore) {
     let mut told = false;
     loop {
@@ -1404,7 +1427,9 @@ async fn open(shared: &Shared, store: &dyn MemoryStore) {
                     told = true;
                     shared.failed(None, NOT_OPEN.into()).await;
                 }
-                tokio::time::sleep(RETRY).await;
+                if !shared.try_again().await {
+                    return;
+                }
             }
         }
     }
@@ -1476,10 +1501,9 @@ async fn keep_saved(shared: Arc<Shared>, queue: Receiver<Write>) {
                         told = true;
                         shared.failed(Some(&project.id), NOT_SAVED.into()).await;
                     }
-                    if queue.is_closed() {
+                    if !shared.try_again().await {
                         break;
                     }
-                    tokio::time::sleep(RETRY).await;
                 }
             }
         }
