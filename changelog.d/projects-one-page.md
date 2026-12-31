@@ -17,6 +17,12 @@
 - **Project help you can read.** **Help** in a project begins with things to say in your
   own words, then lists what to type, one line for each kind of task. Above the message
   box stands "Uses 2 files and notes" instead of "2 switched on".
+- **A reminder on the right day.** `Add todo to call Malik on Friday at 10am` is for Friday.
+  It was set for the next 10 o'clock, whatever the day. A day Sovra can't tell, such as
+  "next week" or "yesterday", is refused with an example.
+- **"Delete task 3" puts the task away** and says how to bring it back. Sovra did not know
+  it, and the AI sent people in circles. A command without its end, such as `Create board:`,
+  says what is still missing.
 - **The AI no longer says it changed a board when it did not.** "Remind me about the band"
   gave it no way to set the reminder, and it could answer that it had. Naming a task, or
   saying yes to what it offered, is now enough, and it is told when it can't change

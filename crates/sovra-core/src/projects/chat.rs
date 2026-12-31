@@ -3,7 +3,7 @@
 mod controls;
 mod notes;
 mod operations;
-pub use controls::{PROJECT_HELP, ProjectAction, project_action};
+pub use controls::{PROJECT_HELP, ProjectAction, draft_hint, project_action};
 pub use notes::{NoteRequest, note_request};
 pub use operations::{OperationRequest, ProjectEdit, operation_request};
 

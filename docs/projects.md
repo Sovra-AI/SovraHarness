@@ -174,7 +174,7 @@ Without a title, the first few words become the name.
 | Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit task 1`, `Move task 1 to In progress`, `Move task 1 to board Design`, `Mark task 1 done` |
 | Change a board | `Open board Design`, `Rename board Design to Layout`, `Delete board Design` |
 | Adjust a reminder | `Set reminder for task 1 tomorrow at 9am`, `Clear reminder for task 1` |
-| Put away or bring back a task | `Archive task 1`, `List archived tasks`, `Restore task 1` |
+| Put away or bring back a task | `Archive task 1` or `Delete task 1` (the same: nothing is lost), `List archived tasks`, `Restore task 1` |
 | Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
 | Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Show recordings`, `Open artifact Quote`, `Link coding project` |
 | Update the project | `Rename project`, `Project instructions`, `Add chat` |
@@ -330,7 +330,8 @@ tasks go with it and can't be brought back, so move the ones you need first: a t
 **•••** has **Move to another board**, which keeps its number, details, column and
 reminder. A project always keeps one board.
 
-For a reminder, enter `tomorrow at 9am`, `14:30` or `2030-05-14 09:00`.
+For a reminder, enter `tomorrow at 9am`, `Friday at 10`, `14:30` or `2030-05-14 09:00`. Sovra
+refuses a day it does not know, such as `next week at 9am`, and never picks another one.
 A time alone means its next occurrence on the computer's clock. You can
 also type `@test add todo to call Malik tomorrow at 9am` or
 `Add todo to Design: Review layout` in chat.

@@ -35,7 +35,7 @@ pub(crate) use chat::asks_for_a_routine;
 pub use chat::{
     ChatProject, NoteRequest, OperationRequest, PROJECT_HELP, ProjectAction, ProjectEdit,
     ProjectGuidance, ProjectRequest, ProjectSection, asks_to_change_board, documents_only,
-    lets_change_board, note_request, operation_request, project_action,
+    draft_hint, lets_change_board, note_request, operation_request, project_action,
 };
 
 mod sharing;

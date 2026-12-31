@@ -88,6 +88,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // What was said about an earlier request has been read by now.
+        if self.state.chat_project().is_some() && self.state.projects.notice.take().is_some() {
+            self.refresh(cx);
+        }
         // Only the literal /agents is a project shortcut. /my-ais and the
         // other aliases still lead to model settings.
         let action = if text.trim().eq_ignore_ascii_case("/agents")
@@ -145,6 +149,11 @@ impl Shell {
                 let free = crate::remote_control_view::is_remote_input(cx);
                 self.phone_words.put(&self.state.session_id, prefix, free);
                 self.return_to_message_box(window, cx);
+                self.project_draft_notice(
+                    sovra_core::projects::draft_hint(prefix),
+                    window,
+                    cx,
+                );
             }
             Action::StopRecording => {
                 if !crate::remote_control_view::is_remote_input(cx)

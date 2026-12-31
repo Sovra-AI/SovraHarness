@@ -15,7 +15,7 @@ Or type one of these. They also work without an AI.\n\n\
 - Add: “Create board: Design”, “Add task to Design: Pick tiles”\n\
 - Change a task: “Move task 1 to In progress”, “Mark task 1 done”, “Rename task 1 to Check quote”, “Edit task 1”\n\
 - Be reminded: “Add todo to call Malik tomorrow at 9am”, “Set reminder for task 1 at 14:30”, “List reminders”\n\
-- Put away: “Archive task 1”, “List archived tasks”, “Restore task 1”\n\
+- Put away: “Archive task 1” or “Delete task 1”, “List archived tasks”, “Restore task 1”\n\
 - Change a board: “Rename board Design to Layout”, “Move task 1 to board Design”, “Delete board Layout”\n\n\
 **Notes and meetings**\n\n\
 - Notes: “Add note Budget: The limit is 500”, “Append to note Budget: Include delivery”, “Show notes”, “Show note Budget”, “Open note Budget”\n\
@@ -28,6 +28,16 @@ Or type one of these. They also work without an AI.\n\n\
 - Find: “Show chats”, “Show artifacts”, “Show recordings”, “Open artifact Plan”\n\
 - The project: “Project instructions”, “Rename project”, “Share project”, “Add chat”, “Open agents”, “Link coding project”\n\n\
 In any other chat, type @ and choose this project first.";
+
+/// What is still missing after the beginning of a command that Sovra wrote in the box.
+pub fn draft_hint(beginning: &str) -> &'static str {
+    match beginning {
+        "Create board: " => "Write the name of the new board, then send it.",
+        "Create meeting: " => "Write the name of the meeting, then send it.",
+        "Add note: " => "Write your note, then send it.",
+        _ => "Write what there is to do, then send it.",
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {

@@ -121,6 +121,12 @@ fn edit_card(text: &str) -> Option<ProjectEdit> {
         }
         return None;
     }
+    // A task is put away, never lost: the answer says how it comes back.
+    if matches!(command.as_str(), "delete" | "remove")
+        && let Some((id, "")) = card_number(rest.trim_end_matches(['.', '!']).trim_end())
+    {
+        return Some(ProjectEdit::Archive(id));
+    }
     let details = strip(rest, &["details for ", "details on "]);
     // Keep punctuation when it is part of a title or a description.
     let trimmed = rest.trim_end_matches(['.', '!']).trim_end();
@@ -454,7 +460,21 @@ impl Project {
     }
 
     pub fn named_board(&self, label: &str) -> Result<&crate::projects::ProjectBoard, ProjectError> {
-        let matches = self.board_by_name(label);
+        // "The Main board" is the board called "Main board" as well as one called "Main".
+        let matches = [
+            Some(label.trim().to_owned()),
+            Some(format!("{} board", label.trim())),
+            label
+                .trim()
+                .to_lowercase()
+                .strip_suffix(" board")
+                .map(ToOwned::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|name| self.board_by_name(&name))
+        .find(|found| !found.is_empty())
+        .unwrap_or_default();
         match matches.as_slice() {
             [board] => Ok(*board),
             [] => Err(ProjectError(
@@ -778,6 +798,12 @@ mod tests {
             ProjectEdit::Title(1, "It's done!".into())
         );
         assert_eq!(edit("Archive card 1!"), ProjectEdit::Archive(1));
+        assert_eq!(edit("Delete task 14"), ProjectEdit::Archive(14));
+        assert_eq!(edit("Please remove task #14."), ProjectEdit::Archive(14));
+        assert_eq!(
+            edit("Remove reminder for task 1"),
+            ProjectEdit::Reminder(1, None)
+        );
     }
 
     #[test]
@@ -888,6 +914,17 @@ mod tests {
             .unwrap();
         assert_eq!(p.board.cards, []);
         assert_eq!(p.board_by_name("Design")[0].cards[0].id, 1);
+        // What the empty first board offers to type names it with its last word.
+        for (typed, board) in [
+            ("Main", "Main board"),
+            ("main board", "Main board"),
+            ("Design", "Design"),
+            ("Design board", "Design"),
+        ] {
+            assert_eq!(p.named_board(typed).unwrap().name, board, "{typed}");
+        }
+        assert!(p.named_board("Garden board").is_err());
+        assert!(p.named_board("board").is_err());
     }
 
     #[test]
