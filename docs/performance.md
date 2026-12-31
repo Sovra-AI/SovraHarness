@@ -293,7 +293,9 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   many times a second and what they change. A new event of that kind belongs there.
 - **Nothing runs while nothing happens.** A timer that has nothing to do waits
   longer, and a scan reads again only the files that changed
-  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it.
+  (`cli_activity/remembered.rs`). Hardware is opened by the page that needs it. Laya,
+  about 1.3 GB, is in memory only while it sorts messages (`let_idle_laya_go` in
+  `models.rs`).
 
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
