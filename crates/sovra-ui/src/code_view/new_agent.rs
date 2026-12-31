@@ -76,6 +76,10 @@ impl CodeView {
 
     /// Who does the new agent's work: Sovra's own helper, or an engine by its id.
     pub(super) fn choose_new_agent_helper(&mut self, helper: &str) {
+        // A model's name belongs to the program it was typed for.
+        if self.new_agent.engine.as_deref() != Some(helper) {
+            self.new_agent.forget_model = true;
+        }
         self.new_agent.engine = Some(helper.to_owned());
     }
 
@@ -629,6 +633,8 @@ impl CodeView {
             self.new_agent.problem = None;
             self.new_agent.project = Some(board::project_of(session));
             self.new_agent.refresh = true;
+            // The next session chooses its own model.
+            self.new_agent.forget_model = true;
             // A question still open is about another start: the page stays for it.
             if started.follow && self.page == Page::New && self.new_agent.question.is_none() {
                 self.page = Page::Session;
@@ -676,6 +682,11 @@ impl CodeView {
                     .name
                     .update(cx, |input, cx| input.set_value(words.name, window, cx));
             }
+        }
+        if std::mem::take(&mut self.new_agent.forget_model) {
+            self.new_agent
+                .engine_model
+                .update(cx, |input, cx| input.set_value("", window, cx));
         }
         if let Some(goal) = self.new_agent.goal_next.take() {
             self.new_agent
@@ -1365,6 +1376,9 @@ pub(super) struct NewAgent {
     own_screen: Option<bool>,
     /// The program's own name for the model it should use, when the person gave one.
     engine_model: Entity<InputState>,
+    /// Empties that box on the next frame: another program was chosen, or a session
+    /// has started with what it held.
+    forget_model: bool,
     mode: Option<PermissionMode>,
     /// The person's own choice; `None` decides from who else is working there.
     pub(super) own_copy: Option<bool>,
@@ -1419,6 +1433,7 @@ impl NewAgent {
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("~/Projects/my-app")),
             engine: None,
             own_screen: None,
+            forget_model: false,
             engine_model: cx
                 .new(|cx| InputState::new(window, cx).placeholder("The program's usual model")),
             mode: None,

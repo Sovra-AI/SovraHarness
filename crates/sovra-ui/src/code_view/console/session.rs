@@ -46,6 +46,40 @@ impl CodeView {
         window.focus(&focus, cx);
     }
 
+    /// The program's screen in its session's pane on the Sessions page, where
+    /// several are watched side by side. It takes keys there like any terminal.
+    pub(in crate::code_view) fn program_pane(
+        &mut self,
+        row: &SessionRow,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let mark = pane_mark(row.number, AGENT);
+        let screen = self.terminal_screen(&row.id, AGENT, Place::Pane, cx);
+        let Some(screen) = screen else {
+            return agents::caption(
+                "This program is not running. Open the session and press Resume to carry on.",
+                cx,
+            )
+            .id(("code-program-pane-idle", mark))
+            .test_support()
+            .into_any_element();
+        };
+        v_flex()
+            .id(("code-program-pane", mark))
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .min_h_0()
+            .flex_grow(1.)
+            .bg(t.code_background)
+            .rounded(t.radius.small)
+            .border_1()
+            .border_color(t.material_border)
+            .child(self.terminal_box(&row.id, AGENT, Some(&screen), Place::Pane, mark, cx))
+            .into_any_element()
+    }
+
     /// The page of a session whose helper runs in its own screen.
     pub(in crate::code_view) fn program_page(
         &mut self,

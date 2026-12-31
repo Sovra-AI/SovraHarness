@@ -1124,6 +1124,10 @@ impl CodeView {
             .find(|session| session.id == row.id)
             .map(|session| self.draft(session, window, cx));
         let expanded = shape == Shape::Single && self.width_class != design::WidthClass::Compact;
+        // A helper that runs in its own screen shows that screen, not a conversation.
+        let own_screen = sessions.iter().any(|session| {
+            session.id == row.id && session.surface == sovra_core::code::Surface::Terminal
+        });
         let pane = self.pane_view(&row.id, cx);
         let handle = pane.handle.clone();
         let details = pane.details.unwrap_or(expanded && !needs_you);
@@ -1219,7 +1223,9 @@ impl CodeView {
             .child(status)
             .when(details, |card| card.child(self.agent_details(row, cx)))
             .children(self.unfinished_note("card", &row.id, cx))
-            .child(if let Some(input) = draft.as_ref().filter(|_| starting) {
+            .child(if own_screen {
+                self.program_pane(row, cx)
+            } else if let Some(input) = draft.as_ref().filter(|_| starting) {
                 Self::agent_starters(row, input, cx)
             } else {
                 self.pane_tail(row, cx)
