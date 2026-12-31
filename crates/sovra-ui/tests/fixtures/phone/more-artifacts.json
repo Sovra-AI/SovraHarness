@@ -597,7 +597,7 @@
     },
     {
       "target": "58d4506c281b5c05",
-      "label": "Make a new code",
+      "label": "Make a new program",
       "role": "Button",
       "visible": true,
       "bounds": {
@@ -1026,6 +1026,6 @@
     }
   ],
   "code_session": null,
-  "revision": "1ad26789ca85ce0b",
-  "view": "695514178b3b6f5e"
+  "revision": "bb3a501a1e38fc18",
+  "view": "05dfa4612aa53a7b"
 }
