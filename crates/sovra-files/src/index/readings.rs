@@ -43,6 +43,11 @@ impl Readings {
         }
     }
 
+    /// Notes that a scan of this folder ended before it had read all it was about to.
+    pub(super) fn forget(&self, root_id: &str) {
+        self.lock().retain(|(root, _), _| root != root_id);
+    }
+
     fn leave(&self, root_id: &str, path: &str, rest: Duration) {
         let now = Instant::now();
         let mut readings = self.lock();

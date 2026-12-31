@@ -189,6 +189,8 @@ detected legacy encodings such as Windows-1252/874, Shift-JIS, ISO-2022-JP and G
 This includes files beyond 20 MiB and text beyond 4 MiB. Its two-pass hash check and transaction prevent
 partial or changing sources from becoming current citations. A large text file that only grows
 while it is being read, as a log does, is read up to where it ended when the reading began.
+Half a letter at the end of a large Unicode text, which a program leaves that writes in
+blocks, is left out until the rest of it is there.
 Any other file that changes while it is being read keeps what was read from it before, and
 the scan report says so. Refresh reuses an unchanged version; cancellation retains the prior version. The decoder carries
 incomplete characters, surrogate pairs and encoding escape state across read

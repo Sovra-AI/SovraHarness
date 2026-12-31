@@ -650,6 +650,9 @@ impl FileIndex for LocalFileIndex {
             readings: &self.readings,
         };
         let result = scan::run(&mut db, &mut root, &self.directory, observer, start);
+        if observer.cancellation().is_some() || result.is_err() {
+            self.readings.forget(root_id);
+        }
         // One slow final file may finish between progress samples.
         root.progress.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match (observer.cancellation(), result) {

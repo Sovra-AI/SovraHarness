@@ -9,3 +9,6 @@
 - **A log that never stops growing can be searched.** A large text file was refused when a
   program added a line while Sovra read it, so a busy log was read by luck or never. It is
   now read up to where it ended when the reading began, and the rest at the next look.
+- **A log that ends in half a letter keeps its words.** Programs that write in blocks leave one
+  at the end, and Sovra took the whole log for text in an old encoding: “Größe” became
+  “GrÃ¶ÃŸe”. Now it leaves out the half letter until the rest is written.

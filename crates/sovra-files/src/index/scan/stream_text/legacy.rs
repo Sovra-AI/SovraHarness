@@ -3,9 +3,12 @@
 use super::*;
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 
+/// `ended`: nothing was added to the file since, so half a letter at its end speaks
+/// against an encoding.
 pub(super) fn detect(
     file: &mut impl std::io::Read,
     length: u64,
+    ended: bool,
     root: &mut IndexedRoot,
     observer: &dyn ScanObserver,
 ) -> Result<Option<&'static encoding_rs::Encoding>, IndexError> {
@@ -14,8 +17,7 @@ pub(super) fn detect(
     }
     let mut buffer = vec![0; BUFFER_BYTES];
     let prefix = usize::try_from(length.min(PREFIX_BYTES as u64)).expect("bounded prefix");
-    file.read_exact(&mut buffer[..prefix])
-        .map_err(|e| io_error(&e))?;
+    read_start(file, &mut buffer[..prefix])?;
     root.progress.bytes_read = root.progress.bytes_read.saturating_add(prefix as u64);
     let (unicode, bom) = Decoder::start(&buffer[..prefix]);
     // Explicit Unicode and conservative wide-text evidence must never fall back
@@ -36,7 +38,7 @@ pub(super) fn detect(
         {
             return Ok(None);
         }
-        detector.feed(&buffer[..used], remaining == 0);
+        detector.feed(&buffer[..used], ended && remaining == 0);
         if remaining == 0 {
             break;
         }

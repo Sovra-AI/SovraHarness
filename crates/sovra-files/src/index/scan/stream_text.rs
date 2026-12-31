@@ -34,14 +34,43 @@ struct AsItWas<'a> {
 }
 
 impl<'a> AsItWas<'a> {
-    fn from_start(file: &'a mut cap_std::fs::File, before: &Metadata) -> Result<Self, IndexError> {
+    fn from_start(file: &'a mut cap_std::fs::File, length: u64) -> Result<Self, IndexError> {
         file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
         Ok(Self {
             file,
-            length: before.len(),
-            left: before.len(),
+            length,
+            left: length,
         })
     }
+}
+
+/// Whether more was added to a file since.
+fn grew(file: &cap_std::fs::File, before: &Metadata) -> Result<bool, IndexError> {
+    let now = file.metadata().map_err(|e| io_error(&e))?;
+    Ok(now.len() > before.len())
+}
+
+/// How many bytes at the end belong to a letter that is not whole. A program that writes
+/// its log in blocks leaves one there until it writes the next.
+fn half_letter(file: &mut cap_std::fs::File, length: u64) -> Result<u64, IndexError> {
+    let mut prefix = vec![0; usize::try_from(length.min(PREFIX_BYTES as u64)).expect("bounded")];
+    read_start(&mut AsItWas::from_start(file, length)?, &mut prefix)?;
+    let mut end = [0; 4];
+    let Some(from) = length.checked_sub(end.len() as u64) else {
+        return Ok(0);
+    };
+    file.seek(SeekFrom::Start(from)).map_err(|e| io_error(&e))?;
+    read_start(file, &mut end)?;
+    let (decoder, bom) = Decoder::start(&prefix);
+    Ok(decoder.encoding.half_letter(end, length - bom as u64))
+}
+
+/// The first bytes of a file; there are fewer than it had when it was emptied since.
+fn read_start(file: &mut impl std::io::Read, bytes: &mut [u8]) -> Result<(), IndexError> {
+    file.read_exact(bytes).map_err(|e| match e.kind() {
+        std::io::ErrorKind::UnexpectedEof => changing(),
+        _ => io_error(&e),
+    })
 }
 
 impl std::io::Read for AsItWas<'_> {
@@ -73,41 +102,73 @@ impl Scan<'_> {
         path: &str,
         before: &Metadata,
     ) -> Result<bool, IndexError> {
+        let mut length = before.len();
         let mut visible = false;
+        let mut plain_letters = true;
         let mut escaped = false;
-        let mut first = stream_with(
-            &mut AsItWas::from_start(file, before)?,
-            before.len(),
-            self.root,
-            self.observer,
-            None,
-            Some(&mut escaped),
-            |text| {
-                visible |= !text.trim().is_empty();
-                Ok(())
-            },
-        )?;
-        if first.is_none()
-            && !self.observer.cancelled()
-            && let Some(encoding) = legacy::detect(
-                &mut AsItWas::from_start(file, before)?,
-                before.len(),
-                self.root,
-                self.observer,
-            )?
-        {
+        let mut first = None;
+        let mut half = 0;
+        for again in [false, true] {
+            if again {
+                if first.is_some() || self.observer.cancelled() {
+                    break;
+                }
+                // Read once more without the end when that is only half a letter so far.
+                // Without other letters beyond ASCII it may as well be a whole one in an
+                // old encoding, unless the rest is being written.
+                half = half_letter(file, length)?;
+                if half == 0 || (plain_letters && !grew(file, before)?) {
+                    break;
+                }
+                length -= half;
+            }
             visible = false;
-            first = stream_encoded(
-                &mut AsItWas::from_start(file, before)?,
-                before.len(),
+            first = stream_with(
+                &mut AsItWas::from_start(file, length)?,
+                length,
                 self.root,
                 self.observer,
-                Some(encoding),
+                None,
+                Some(&mut escaped),
                 |text| {
                     visible |= !text.trim().is_empty();
+                    plain_letters &= text.is_ascii();
                     Ok(())
                 },
             )?;
+        }
+        if first.is_none() {
+            length = before.len();
+        }
+        // Whether the encoding was guessed from a file that ends where it is cut.
+        let mut ended = false;
+        if first.is_none() && !self.observer.cancelled() {
+            ended = !grew(file, before)?;
+            if let Some(encoding) = legacy::detect(
+                &mut AsItWas::from_start(file, length)?,
+                length,
+                ended,
+                self.root,
+                self.observer,
+            )? {
+                visible = false;
+                first = stream_encoded(
+                    &mut AsItWas::from_start(file, length)?,
+                    length,
+                    self.root,
+                    self.observer,
+                    Some(encoding),
+                    |text| {
+                        visible |= !text.trim().is_empty();
+                        Ok(())
+                    },
+                )?;
+                // It may only be cut in the middle of a letter. The next try is at another
+                // place.
+                if first.is_none() && !self.observer.cancelled() && grew(file, before)? {
+                    return Err(changing());
+                }
+            }
         }
         // The escape sequence that announces ISO-2022-JP also turns up in terminal
         // logs and notes about encodings. When the Japanese reading did not hold,
@@ -116,8 +177,8 @@ impl Scan<'_> {
         if plain {
             visible = false;
             first = stream_with(
-                &mut AsItWas::from_start(file, before)?,
-                before.len(),
+                &mut AsItWas::from_start(file, length)?,
+                length,
                 self.root,
                 self.observer,
                 None,
@@ -132,6 +193,9 @@ impl Scan<'_> {
             return Ok(true);
         }
         let Some(source) = first.filter(|_| visible) else {
+            if half > 0 && grew(file, before)? {
+                return Err(changing());
+            }
             file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
             return Ok(false);
         };
@@ -234,8 +298,8 @@ impl Scan<'_> {
             };
             let mut again = false;
             let second = stream_with(
-                &mut AsItWas::from_start(file, before)?,
-                before.len(),
+                &mut AsItWas::from_start(file, length)?,
+                length,
                 self.root,
                 self.observer,
                 legacy,
@@ -261,9 +325,11 @@ impl Scan<'_> {
         // began gave the same bytes twice, or those of a saved version, so it is whole. It
         // is saved with the size it had then, and the next look finds the rest.
         let after = file.metadata().map_err(|e| io_error(&e))?;
-        let grew = after.len() > before.len();
-        if !grew && (before.len() != after.len() || before.modified().ok() != after.modified().ok())
-        {
+        let same = before.len() == after.len() && before.modified().ok() == after.modified().ok();
+        // An encoding that was guessed because the last letter seemed to be a whole one is
+        // wrong when that was only the first half of it.
+        let only_grew = after.len() > before.len() && !ended;
+        if !(same || only_grew) {
             return Err(changing());
         }
         if self.observer.cancelled() {
@@ -330,8 +396,7 @@ fn stream_with(
     }
     let mut buffer = vec![0_u8; BUFFER_BYTES + 3];
     let prefix = usize::try_from(length.min(PREFIX_BYTES as u64)).expect("bounded prefix");
-    file.read_exact(&mut buffer[..prefix])
-        .map_err(|e| io_error(&e))?;
+    read_start(file, &mut buffer[..prefix])?;
     root.progress.bytes_read = root.progress.bytes_read.saturating_add(prefix as u64);
     if buffer[..prefix].starts_with(b"%PDF-") {
         return Ok(None);
@@ -529,6 +594,7 @@ mod tests {
             let inferred = legacy::detect(
                 &mut std::io::Cursor::new(&bytes),
                 bytes.len() as u64,
+                true,
                 &mut root(),
                 &Observer,
             )
@@ -549,6 +615,7 @@ mod tests {
                 legacy::detect(
                     &mut std::io::Cursor::new(bytes),
                     bytes.len() as u64,
+                    true,
                     &mut root(),
                     &Observer
                 )

@@ -20,6 +20,35 @@ impl Encoding {
             Self::Legacy(encoding) => encoding.name(),
         }
     }
+
+    /// How many of the last bytes of a text belong to a letter that is not whole.
+    pub(super) fn half_letter(self, end: [u8; 4], length: u64) -> u64 {
+        let past = |unit: u64| length % unit;
+        match self {
+            Self::Utf8 => (1..=3)
+                .find(|half| {
+                    let half = std::str::from_utf8(&end[end.len() - half..]);
+                    half.is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+                })
+                .unwrap_or(0) as u64,
+            Self::Utf16 { little } => {
+                let odd = past(2);
+                let last = if odd == 0 {
+                    [end[2], end[3]]
+                } else {
+                    [end[1], end[2]]
+                };
+                let last = if little {
+                    u16::from_le_bytes(last)
+                } else {
+                    u16::from_be_bytes(last)
+                };
+                odd + 2 * u64::from((0xd800..=0xdbff).contains(&last))
+            }
+            Self::Utf32 { .. } => past(4),
+            Self::Legacy(_) => 0,
+        }
+    }
 }
 
 pub(super) struct Decoder {
