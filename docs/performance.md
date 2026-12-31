@@ -584,7 +584,7 @@ times, change a third of the files and read those again.
 | One search, on average | 87 ms | 90 ms |
 
 The whole app at rest with an empty data folder: 183 instead of 202 MB of its own memory,
-and its window opens as fast (0.8 s).
+and its window opens as fast (0.8 s). The program grows by half a megabyte.
 
 Only memory asked for by Rust code goes through it. SQLite, the system libraries and the
 graphics driver keep the system's. Putting them on it too held less still (116 instead of
@@ -596,6 +596,7 @@ closed. **Do not make it smaller** through `surrealkv_max_memtable_size` with Su
 each time the buffer is full, the save that filled it is lost if Sovra is killed before the
 next one is written ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)),
 and a smaller size on an existing folder lost 268 of 300 chats' newest version in a test.
+[The database](roadmap.md#the-database) on the roadmap says what a newer engine changes.
 
 ||||||| parent of 349b7d44 (⚡ perf(code): a look for other coding agents that finds nothing new costs little)
 
