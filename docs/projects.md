@@ -395,7 +395,7 @@ looks up to the AI you chose, as any chat does.
    to start or join one.
 2. Check who will get the copy. Choose **Everyone** or just one person.
    Everyone includes people who get permission to read the group later.
-3. Tick any **Saved work**, **Board as text** or chats you want to include.
+3. Tick any **Saved work**, **Tasks as text** or chats you want to include.
    All three start off, even when you update a copy.
 4. Press **See what they get**. Check the audience and read the actual text,
    using **Next** and **Previous** for long copies. Check for private details

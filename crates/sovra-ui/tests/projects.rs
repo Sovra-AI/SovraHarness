@@ -535,7 +535,7 @@ fn the_chat_says_what_it_uses_and_lets_the_person_choose(cx: &mut TestAppContext
             .unwrap_or_default()
             .to_string();
         assert!(
-            label.contains("Kitchen refit") && label.contains("2 switched on"),
+            label.contains("Kitchen refit") && label.contains("Uses 2 files and notes"),
             "{label}"
         );
     })

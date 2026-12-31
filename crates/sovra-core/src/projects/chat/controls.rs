@@ -5,26 +5,29 @@ use crate::projects::SourceKind;
 use std::path::{Component, PathBuf};
 
 pub const PROJECT_HELP: &str = "\
-**Capture an idea**\n\
-• `Add note Budget: The limit is 500` · `Show notes` · `Show note Budget`\n\
-• `Append to note Budget: Include delivery` · `Open note Budget`\n\n\
-**Run a meeting**\n\
-• `Create meeting: Weekly` · `Add note to meeting Weekly: Action: Call Malik`\n\
-• `Link note Budget to meeting Weekly` copies the note.\n\
-• `Show meeting Weekly` · `Add actions from meeting Weekly` · `Open meetings`\n\
-• `Record microphone` · `Record computer audio` · `Record screen` open recording options.\n\n\
-**Manage work**\n\
-• `Open agents` · `Bring up my board` · `Show boards` · `Open board Design`\n\
-• `Create board: Design` · `Rename board Design to Layout` · `Delete board Layout`\n\
-• `Show project status` · `Add todo to call Malik tomorrow at 9am` · `Add todo to Design: Review layout`\n\
-• `Move task 1 to In progress` · `Move task 1 to board Design` · `Set reminder for task 1 at 14:30`\n\
-• `Mark task 1 done` · `Rename task 1 to Check quote` · `Archive task 1` · `Restore task 1`\n\n\
-**Manage the project**\n\
-• `Add files` · `Add folder` or paste a full path after it to review on this computer.\n\
-• `Show sources` · `Open file Plan.pdf` · `Turn off source Plan.pdf` · `Refresh source Plan.pdf`\n\
-• `Add chat` · `Show chats` · `Show artifacts` · `Show recordings` · `Open artifact Plan` · `Link coding project`\n\
-• `Project instructions` · `Rename project` · `Share project` to choose a group and review a copy.\n\n\
-In any chat, type @ and choose your project before the request.";
+Say it in your own words, for example:\n\n\
+- Make a board for the party with three tasks: a band, invitations and balloons\n\
+- Remind me about the band on Friday at 10\n\
+- What do our files say about the budget?\n\n\
+Or type one of these. They also work without an AI.\n\n\
+**Boards and tasks**\n\n\
+- See them: “Show boards”, “Open board Design”, “Show project status”\n\
+- Add: “Create board: Design”, “Add task to Design: Pick tiles”\n\
+- Change a task: “Move task 1 to In progress”, “Mark task 1 done”, “Rename task 1 to Check quote”, “Edit task 1”\n\
+- Be reminded: “Add todo to call Malik tomorrow at 9am”, “Set reminder for task 1 at 14:30”, “List reminders”\n\
+- Put away: “Archive task 1”, “List archived tasks”, “Restore task 1”\n\
+- Change a board: “Rename board Design to Layout”, “Move task 1 to board Design”, “Delete board Layout”\n\n\
+**Notes and meetings**\n\n\
+- Notes: “Add note Budget: The limit is 500”, “Append to note Budget: Include delivery”, “Show notes”, “Show note Budget”, “Open note Budget”\n\
+- Meetings: “Create meeting: Weekly”, “Add note to meeting Weekly: Action: Call Malik”, “Show meeting Weekly”, “Open meetings”\n\
+- Tasks from a meeting: “Add actions from meeting Weekly”\n\
+- A note in a meeting: “Link note Budget to meeting Weekly”\n\
+- Recordings: “Record microphone”, “Record computer audio”, “Record screen”\n\n\
+**Files and the project**\n\n\
+- Files: “Add files”, “Add folder”, “Show sources”, “Open file Plan.pdf”, “Turn off source Plan.pdf”, “Refresh source Plan.pdf”\n\
+- Find: “Show chats”, “Show artifacts”, “Show recordings”, “Open artifact Plan”\n\
+- The project: “Project instructions”, “Rename project”, “Share project”, “Add chat”, “Open agents”, “Link coding project”\n\n\
+In any other chat, type @ and choose this project first.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
@@ -267,6 +270,27 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What the help says to type is understood, and it is easy to read.
+    #[test]
+    fn everything_the_help_offers_to_type_is_understood() {
+        let mut book = crate::projects::ProjectBook::default();
+        let project = book.create("k", "Kitchen", crate::Timestamp(1)).unwrap();
+        let examples: Vec<_> = PROJECT_HELP
+            .split('“')
+            .skip(1)
+            .filter_map(|rest| rest.split_once('”'))
+            .map(|(example, _)| example)
+            .collect();
+        assert!(examples.len() > 40, "{}", examples.len());
+        for example in examples {
+            assert!(
+                project.request(example).is_some() || project_action(example).is_some(),
+                "{example}"
+            );
+        }
+        assert!(!PROJECT_HELP.contains('`') && !PROJECT_HELP.contains('•'));
+    }
+
     #[test]
     fn only_explicit_requests_open_reviews_and_names_keep_their_spelling() {
         assert_eq!(

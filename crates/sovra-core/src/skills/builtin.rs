@@ -212,7 +212,7 @@ impl Skill {
             "project-meeting" => ("Create a meeting called Weekly and keep the first decision.".into(), "/project-meeting Weekly: The quote is approved.".into()),
             "project-help" => ("Show what I can do in this project.".into(), "/project-help".into()),
             "record" => ("Review microphone recording options for this project.".into(), "/record microphone".into()),
-            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
+            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the task.".into(),"/meetings Kitchen refit".into()),
             "projects" => (
                 "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a task: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
@@ -628,7 +628,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "meetings",
             "Meetings",
-            "Take notes in a project. Turn action lines and commitments into cards on its board. Add a time to a to-do for a reminder.",
+            "Take notes in a project. Turn action lines and commitments into tasks on its board. Add a time to a to-do for a reminder.",
             SkillAction::Meetings,
             &["meeting"],
         ),

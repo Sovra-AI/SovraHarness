@@ -469,6 +469,23 @@ fn project_command(text: &str) -> bool {
         || text.starts_with('/')
 }
 
+/// "Buy lamps, put it on the Design board and set it to in progress" is more than what a
+/// task is called. The helper understands it.
+fn says_more(lower: &str) -> bool {
+    words(lower).any(|word| matches!(word, "board" | "boards" | "column"))
+        || lower.contains("in progress")
+        || ["for each ", "for every ", "for all "]
+            .iter()
+            .any(|start| lower.starts_with(start))
+        || ["put", "set", "move", "mark", "remind", "add"]
+            .iter()
+            .any(|next| {
+                [", ", " and ", " then "]
+                    .iter()
+                    .any(|link| lower.contains(&format!("{link}{next} ")))
+            })
+}
+
 fn todo_title(text: &str) -> Option<&str> {
     let lower = text.to_ascii_lowercase();
     let rest = lower.strip_prefix("please ").unwrap_or(&lower);
@@ -486,9 +503,11 @@ fn todo_title(text: &str) -> Option<&str> {
             {
                 continue;
             }
+            // After a colon stands the task, whatever it says.
+            let exact = after.starts_with(':');
             let after = after.trim_start_matches(':').trim_start();
             let after = after.strip_prefix("to ").unwrap_or(after).trim_start();
-            if !after.is_empty() && !after.contains('\n') {
+            if !after.is_empty() && !after.contains('\n') && (exact || !says_more(after)) {
                 return Some(&text[text.len() - after.len()..]);
             }
         }
@@ -682,6 +701,31 @@ mod tests {
             "Mark the delivery card done",
         ] {
             assert!(asks_to_change_board(prompt));
+        }
+    }
+
+    #[test]
+    fn a_task_is_not_named_after_the_rest_of_the_sentence() {
+        for (typed, title) in [
+            ("Add a task to buy 20 lamps", Some("buy 20 lamps")),
+            (
+                "Add todo to call Malik and Sam tomorrow at 9am",
+                Some("call Malik and Sam tomorrow at 9am"),
+            ),
+            (
+                "Add a task: Paint the board, and set the table",
+                Some("Paint the board, and set the table"),
+            ),
+            (
+                "Add a task to buy 20 lamps, put it on the party board and set it to in progress",
+                None,
+            ),
+            ("Add a task to buy lamps and remind me tomorrow", None),
+            ("Add a task for every line in the meeting notes", None),
+            ("Add a task to the Design board", None),
+        ] {
+            assert_eq!(todo_title(typed), title, "{typed}");
+            assert!(title.is_some() || asks_to_change_board(typed), "{typed}");
         }
     }
 

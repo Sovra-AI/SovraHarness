@@ -14,6 +14,9 @@
   board that still has tasks asks first. In your own words, the AI can now also create a
   board, move a task to another board and set a reminder. Answers say "task" everywhere
   and name the board.
+- **Project help you can read.** **Help** in a project begins with things to say in your
+  own words, then lists what to type, one line for each kind of task. Above the message
+  box stands "Uses 2 files and notes" instead of "2 switched on".
 - **The AI no longer says it changed a board when it did not.** "Remind me about the band"
   gave it no way to set the reminder, and it could answer that it had. Naming a task, or
   saying yes to what it offered, is now enough, and it is told when it can't change

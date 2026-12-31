@@ -3815,7 +3815,7 @@
     },
     {
       "target": "7280229acd679362",
-      "label": "Take meeting notes and add to-dos\nTake notes in a project. Turn action lines and commitments into cards on its board. Add a time to a to-do for a reminder.\nOpen Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.",
+      "label": "Take meeting notes and add to-dos\nTake notes in a project. Turn action lines and commitments into tasks on its board. Add a time to a to-do for a reminder.\nOpen Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the task.",
       "role": "Note",
       "visible": false,
       "bounds": {

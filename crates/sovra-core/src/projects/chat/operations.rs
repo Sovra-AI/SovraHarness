@@ -332,7 +332,7 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
             ) && !board.is_empty()
             {
                 return Some(OperationRequest::AddToBoard {
-                    board: board.into(),
+                    board: the_board(board).unwrap_or(board).into(),
                     task: task.into(),
                     is_todo: false,
                 });
@@ -348,7 +348,7 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
             ) && !board.is_empty()
             {
                 return Some(OperationRequest::AddToBoard {
-                    board: board.into(),
+                    board: the_board(board).unwrap_or(board).into(),
                     task: task.into(),
                     is_todo: true,
                 });
@@ -957,6 +957,20 @@ mod tests {
                     edit(typed),
                     Some(ProjectEdit::DeleteBoard { .. } | ProjectEdit::RenameBoard { .. })
                 ),
+                "{typed}"
+            );
+        }
+        for typed in [
+            "Add a task to the Design board: Sketch",
+            "Add task to Design: Sketch",
+        ] {
+            assert_eq!(
+                operation_request(typed),
+                Some(OperationRequest::AddToBoard {
+                    board: "Design".into(),
+                    task: "Sketch".into(),
+                    is_todo: false
+                }),
                 "{typed}"
             );
         }

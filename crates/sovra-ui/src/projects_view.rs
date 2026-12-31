@@ -483,8 +483,9 @@ pub(crate) fn composer_strip(shell: &Shell, cx: &mut Context<Shell>) -> Option<A
     let project = shell.state.chat_project().filter(|p| p.is_active())?;
     let using = match project.in_use() {
         0 if project.sources.is_empty() => "Add files or notes".to_owned(),
-        0 => "File sources are off".to_owned(),
-        count => format!("{count} switched on"),
+        0 => "Files and notes are off".to_owned(),
+        1 => "Uses 1 file or note".to_owned(),
+        count => format!("Uses {count} files and notes"),
     };
     let add_id = project.id.clone();
     let adding = shell.state.projects.adding.as_ref() == Some(&project.id);
