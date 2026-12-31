@@ -19,6 +19,8 @@ pub enum OperationRequest {
     AddToBoard {
         board: String,
         task: String,
+        /// Whether a time at its end is a reminder. What was added as a "card" keeps
+        /// its words exactly.
         is_todo: bool,
     },
     Edit(ProjectEdit),
@@ -345,15 +347,8 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
     if let Some((head, body)) = text.split_once(':') {
         let task = body.trim();
         if !task.is_empty() && !task.contains('\n') {
-            if let Some(board) = strip(
-                head.trim(),
-                &[
-                    "add card to ",
-                    "add a card to ",
-                    "add task to ",
-                    "add a task to ",
-                ],
-            ) && !board.is_empty()
+            if let Some(board) = strip(head.trim(), &["add card to ", "add a card to "])
+                && !board.is_empty()
             {
                 return Some(OperationRequest::AddToBoard {
                     board: the_board(board).unwrap_or(board).into(),
@@ -364,6 +359,8 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
             if let Some(board) = strip(
                 head.trim(),
                 &[
+                    "add task to ",
+                    "add a task to ",
                     "add todo to ",
                     "add a todo to ",
                     "add to-do to ",
@@ -1030,7 +1027,7 @@ mod tests {
                 Some(OperationRequest::AddToBoard {
                     board: "Design".into(),
                     task: "Sketch".into(),
-                    is_todo: false
+                    is_todo: true
                 }),
                 "{typed}"
             );

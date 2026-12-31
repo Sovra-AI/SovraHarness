@@ -6,7 +6,7 @@ new changes by pulling the repository and rebuilding, not through the Update
 button.
 
 Sovra tells people about a few things while they are doing something else: a new
-version as soon as it is released, a project to-do that is due, a scheduled task that did not finish, and a coding
+version as soon as it is released, a project task that is due, a scheduled task that did not finish, and a coding
 agent that needs an answer, finished or got stuck. They
 appear behind a small bell at the top right of the window, on paired phones, and,
 for important news while Sovra is in the background, as the computer's own

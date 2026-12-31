@@ -83,11 +83,16 @@ impl ProjectsView {
             .toggled(open)
             .on_click(cx.listener(|view, _, _, cx| {
                 if view.panel == Panel::Share {
-                    view.go(Panel::Closed, cx);
+                    view.step_back(cx);
                     return;
                 }
                 view.picked(cx);
                 view.reset_share(cx);
+                view.shared_from = match view.panel {
+                    // What was open there is put away by leaving it.
+                    Panel::Reader | Panel::Name | Panel::About | Panel::Note => Panel::Closed,
+                    panel => panel,
+                };
                 view.go(Panel::Share, cx);
             }))
     }

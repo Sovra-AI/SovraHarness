@@ -149,11 +149,6 @@ impl Shell {
                 let free = crate::remote_control_view::is_remote_input(cx);
                 self.phone_words.put(&self.state.session_id, prefix, free);
                 self.return_to_message_box(window, cx);
-                self.project_draft_notice(
-                    sovra_core::projects::draft_hint(prefix),
-                    window,
-                    cx,
-                );
             }
             Action::StopRecording => {
                 if !crate::remote_control_view::is_remote_input(cx)

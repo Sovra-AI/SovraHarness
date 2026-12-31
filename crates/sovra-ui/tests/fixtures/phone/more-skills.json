@@ -3815,7 +3815,7 @@
     },
     {
       "target": "7280229acd679362",
-      "label": "Take meeting notes and add to-dos\nTake notes in a project. Turn action lines and commitments into tasks on its board. Add a time to a to-do for a reminder.\nOpen Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the task.",
+      "label": "Take meeting notes and add tasks\nTake notes in a project. Turn action lines and commitments into tasks on its board. Add a time to a task for a reminder.\nOpen Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the task.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -3869,7 +3869,7 @@
     },
     {
       "target": "20c6c5103fc73eb0",
-      "label": "Try in chat: Take meeting notes and add to-dos",
+      "label": "Try in chat: Take meeting notes and add tasks",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -3905,7 +3905,7 @@
     },
     {
       "target": "4e692aee999939b8",
-      "label": "Help and examples for Take meeting notes and add to-dos",
+      "label": "Help and examples for Take meeting notes and add tasks",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -3995,7 +3995,7 @@
     },
     {
       "target": "fd477c626f92d81a",
-      "label": "Add a project to-do\nPut a task on your project board. Include a day and time for a reminder. From another chat, try @test /todo Call Malik tomorrow at 9am.\nRemind me to call Malik tomorrow morning.",
+      "label": "Add a task to a project\nPut a task on your project board. Include a day and time for a reminder. From another chat, try @test /todo Call Malik tomorrow at 9am.\nRemind me to call Malik tomorrow morning.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -4061,7 +4061,7 @@
     },
     {
       "target": "3d2b90a43182de56",
-      "label": "Try in chat: Add a project to-do",
+      "label": "Try in chat: Add a task to a project",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -4085,7 +4085,7 @@
     },
     {
       "target": "0802550e7aa5f44f",
-      "label": "Help and examples for Add a project to-do",
+      "label": "Help and examples for Add a task to a project",
       "role": "Button",
       "visible": false,
       "bounds": {

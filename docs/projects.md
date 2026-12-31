@@ -171,7 +171,7 @@ Without a title, the first few words become the name.
 | --- | --- |
 | Check progress | `Show project status`, `Show board`, `Show boards`, `Show board Design`, `List reminders` |
 | Read or update a note | `Show notes`, `Show note Budget`, `Append to note Budget: Include delivery` |
-| Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit task 1`, `Move task 1 to In progress`, `Move task 1 to board Design`, `Mark task 1 done` |
+| Organize work | `Create board: Design`, `Add a task to call Malik tomorrow at 9am`, `Add a task to Design: Review layout`, `Edit task 1`, `Move task 1 to In progress`, `Move task 1 to board Design`, `Mark task 1 done` |
 | Change a board | `Open board Design`, `Rename board Design to Layout`, `Delete board Design` |
 | Adjust a reminder | `Set reminder for task 1 tomorrow at 9am`, `Clear reminder for task 1` |
 | Put away or bring back a task | `Archive task 1` or `Delete task 1` (the same: nothing is lost), `List archived tasks`, `Restore task 1` |
@@ -333,8 +333,8 @@ reminder. A project always keeps one board.
 For a reminder, enter `tomorrow at 9am`, `Friday at 10`, `14:30` or `2030-05-14 09:00`. Sovra
 refuses a day it does not know, such as `next week at 9am`, and never picks another one.
 A time alone means its next occurrence on the computer's clock. You can
-also type `@test add todo to call Malik tomorrow at 9am` or
-`Add todo to Design: Review layout` in chat.
+also type `@test add a task to call Malik tomorrow at 9am` or
+`Add a task to Design: Review layout` in chat.
 Check **Show board** or **Show boards** for the date and time. Edit the task to change
 or clear the reminder. When it comes due, check the [bell](notifications.md) on your
 computer or connected phone. Keep Sovra running on the computer for timely

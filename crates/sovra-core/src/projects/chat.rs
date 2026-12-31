@@ -3,7 +3,7 @@
 mod controls;
 mod notes;
 mod operations;
-pub use controls::{PROJECT_HELP, ProjectAction, draft_hint, project_action};
+pub use controls::{PROJECT_HELP, ProjectAction, project_action};
 pub use notes::{NoteRequest, note_request};
 pub use operations::{OperationRequest, ProjectEdit, operation_request};
 
@@ -543,7 +543,7 @@ impl Project {
         if let Some((prefix, title)) = raw.split_once(':')
             && matches!(
                 prefix.trim().to_ascii_lowercase().as_str(),
-                "add a card" | "add card" | "add a task" | "add task"
+                "add a card" | "add card"
             )
             && !title.trim().is_empty()
             && !title.contains('\n')

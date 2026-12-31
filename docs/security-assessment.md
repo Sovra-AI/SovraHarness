@@ -835,7 +835,7 @@ An authenticated paired phone can list projects and meetings, read a selected
 meeting and save notes and actions. Each save checks the meeting revision.
 Action detection runs locally. A project chat can read that project's meeting
 notes, while document-only lookups exclude them. The bell and system alerts
-may show project names, to-do titles and times on paired or locked devices.
+may show project names, task titles and times on paired or locked devices.
 Meeting records stay out of Group copies. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 

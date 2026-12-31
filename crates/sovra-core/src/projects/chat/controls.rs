@@ -14,7 +14,7 @@ Or type one of these. They also work without an AI.\n\n\
 - See them: “Show boards”, “Open board Design”, “Show project status”\n\
 - Add: “Create board: Design”, “Add task to Design: Pick tiles”\n\
 - Change a task: “Move task 1 to In progress”, “Mark task 1 done”, “Rename task 1 to Check quote”, “Edit task 1”\n\
-- Be reminded: “Add todo to call Malik tomorrow at 9am”, “Set reminder for task 1 at 14:30”, “List reminders”\n\
+- Be reminded: “Add a task to call Malik tomorrow at 9am”, “Set reminder for task 1 at 14:30”, “List reminders”\n\
 - Put away: “Archive task 1” or “Delete task 1”, “List archived tasks”, “Restore task 1”\n\
 - Change a board: “Rename board Design to Layout”, “Move task 1 to board Design”, “Delete board Layout”\n\n\
 **Notes and meetings**\n\n\
@@ -28,16 +28,6 @@ Or type one of these. They also work without an AI.\n\n\
 - Find: “Show chats”, “Show artifacts”, “Show recordings”, “Open artifact Plan”\n\
 - The project: “Project instructions”, “Rename project”, “Share project”, “Add chat”, “Open agents”, “Link coding project”\n\n\
 In any other chat, type @ and choose this project first.";
-
-/// What is still missing after the beginning of a command that Sovra wrote in the box.
-pub fn draft_hint(beginning: &str) -> &'static str {
-    match beginning {
-        "Create board: " => "Write the name of the new board, then send it.",
-        "Create meeting: " => "Write the name of the meeting, then send it.",
-        "Add note: " => "Write your note, then send it.",
-        _ => "Write what there is to do, then send it.",
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectAction {
@@ -154,7 +144,14 @@ fn opens_board(text: &str) -> bool {
     let name = after_any(rest, &["the", "my", "this"]).unwrap_or(rest);
     matches!(
         name,
-        "board" | "project board" | "kanban" | "kanban board" | "camban board" | "kanban view"
+        "board"
+            | "boards"
+            | "project board"
+            | "project boards"
+            | "kanban"
+            | "kanban board"
+            | "camban board"
+            | "kanban view"
     )
 }
 
@@ -195,7 +192,7 @@ pub fn project_action(input: &str) -> Option<ProjectAction> {
             A::Draft("Create board: ")
         }
         "new task" | "add card" | "add a task" | "new todo" | "add todo" | "add todo to"
-        | "add task" | "add to-do" | "add a to-do" => A::Draft("Add todo to "),
+        | "add task" | "add to-do" | "add a to-do" => A::Draft("Add a task to "),
         "manage sources" | "open sources" | "manage files" => A::Sources,
         "add to project" | "add to this project" => A::Add,
         "add coding project"
@@ -323,7 +320,12 @@ mod tests {
                 "{typed}"
             );
         }
-        for typed in ["Open the board", "Open my board", "Open the project board"] {
+        for typed in [
+            "Open the board",
+            "Open my board",
+            "Open boards",
+            "Open the project board",
+        ] {
             assert!(
                 !matches!(project_action(typed), Some(ProjectAction::OpenBoard(_))),
                 "{typed}"

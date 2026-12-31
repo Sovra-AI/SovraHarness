@@ -126,7 +126,7 @@ fn unsent_project_message_stays_with_its_project_and_can_be_sent_from_the_board(
         prompts(&page),
         [(
             "kitchen".to_owned(),
-            "Add todo to call Malik tomorrow at 9am".to_owned()
+            "Add a task to call Malik tomorrow at 9am".to_owned()
         )]
     );
 }
@@ -462,4 +462,38 @@ fn a_chat_search_stays_behind_when_a_command_opens_another_project(cx: &mut Test
         page.shows(cx, ("project-chat", 0usize)),
         "the kitchen's chat is not hidden by a search in the garden"
     );
+}
+
+/// "Show recordings" narrows the list. Asked for all of it later, all of it is there.
+#[gpui_kit::test]
+fn all_artifacts_are_listed_again_after_the_recordings(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Show recordings");
+    let chosen = |cx: &mut TestAppContext| {
+        cx.update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.find("project-filter-recordings").checked()
+        })
+        .expect("project window")
+    };
+    assert!(chosen(cx).is_some_and(|on| on), "only recordings");
+    press(&page, cx, "escape");
+    page.click(cx, "project-saved-tab");
+    assert!(chosen(cx).is_some_and(|on| !on), "everything");
+}
+
+/// A message about one request has nothing to say about the next one.
+#[gpui_kit::test]
+fn a_message_goes_with_the_next_request(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Open board Nowhere");
+    assert!(page.shows(cx, "projects-notice"));
+    ask_project(&page, cx, "Open meetings");
+    assert!(!page.shows(cx, "projects-notice"));
+    ask_project(&page, cx, "Open Main board");
+    assert!(page.shows(cx, "board-help") && !page.shows(cx, "projects-notice"));
+    ask_project(&page, cx, "Open project");
+    ask_project(&page, cx, "Open boards");
+    assert!(page.shows(cx, "board-help"));
+    assert_only_navigation(&page);
 }

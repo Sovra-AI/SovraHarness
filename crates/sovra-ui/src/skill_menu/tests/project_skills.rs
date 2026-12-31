@@ -72,7 +72,7 @@ fn mention_first_uses_the_selected_destination(cx: &mut TestAppContext) {
         shell.update(cx, |s, cx| s.submit_composer(window, cx));
     })
     .unwrap();
-    check_prompt(&commands, "one", "Add todo to Call Malik tomorrow at 9am");
+    check_prompt(&commands, "one", "Add a task to Call Malik tomorrow at 9am");
 }
 
 #[gpui_kit::test]

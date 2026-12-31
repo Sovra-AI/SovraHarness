@@ -165,12 +165,12 @@ impl SkillAction {
             Self::ProjectNote => format!("Add note {args}"),
             Self::ProjectMeeting if args.is_empty() => "Create meeting: ".into(),
             Self::ProjectMeeting => format!("Create meeting: {args}"),
-            Self::ProjectTask if args.is_empty() => "Add todo to ".into(),
+            Self::ProjectTask if args.is_empty() => "Add a task to ".into(),
             Self::ProjectTask => {
-                let command = format!("Add todo to {args}");
+                let command = format!("Add a task to {args}");
                 if command.len() > 512 || args.contains(['\r', '\n']) {
                     return Err(
-                        "Keep the to-do short and on one line. You can add details on the board.",
+                        "Keep the task short and on one line. You can add details on the board.",
                     );
                 }
                 command

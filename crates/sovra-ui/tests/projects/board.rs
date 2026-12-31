@@ -843,3 +843,37 @@ fn boards_fit_in_a_small_window_with_large_words(cx: &mut TestAppContext) {
         .unwrap();
     }
 }
+
+/// Somebody who never had a board reads what it is, until there is a task on it.
+#[gpui_kit::test]
+fn an_empty_project_says_what_a_board_is(cx: &mut TestAppContext) {
+    let (page, mut book) = show(cx);
+    page.click(cx, "project-overview");
+    assert!(page.shows(cx, "project-boards-first"));
+    let revision = book.get("kitchen").unwrap().board.revision;
+    let changed = book
+        .change_board("kitchen", revision, sketch(BoardColumn::ToDo), Timestamp(9))
+        .unwrap();
+    page.tell(cx, ProjectEvent::Changed(Box::new(changed)));
+    assert!(!page.shows(cx, "project-boards-first"));
+}
+
+/// **Share** is a side step: going back leads to what was open.
+#[gpui_kit::test]
+fn going_back_from_share_leads_to_the_board(cx: &mut TestAppContext) {
+    let (page, _) = show(cx);
+    for back in ["escape", "again"] {
+        page.click(cx, "project-share");
+        assert!(page.shows(cx, "project-share-groups") && !page.shows(cx, "board-help"));
+        if back == "escape" {
+            press(&page, cx, "escape");
+        } else {
+            page.click(cx, "project-share");
+        }
+        assert!(page.shows(cx, "board-help"), "{back}");
+    }
+    page.click(cx, "project-overview");
+    page.click(cx, "project-share");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "project-part-boards"));
+}

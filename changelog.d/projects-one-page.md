@@ -23,6 +23,9 @@
 - **"Delete task 3" puts the task away** and says how to bring it back. Sovra did not know
   it, and the AI sent people in circles. A command without its end, such as `Create board:`,
   says what is still missing.
+- **See all** under Artifacts shows all of them again after `Show recordings`, and going
+  back from **Share** leads to the board you shared from. The AI is told what is left and
+  what is done, so it no longer counts finished tasks as open.
 - **The AI no longer says it changed a board when it did not.** "Remind me about the band"
   gave it no way to set the reminder, and it could answer that it had. Naming a task, or
   saying yes to what it offered, is now enough, and it is told when it can't change
@@ -64,5 +67,7 @@
   long ID.
 - A message about a name that could not be used goes away when you try another one,
   cancel or go on to something else. After one menu and then another, Enter opens the one you closed last.
-- Tasks are called tasks everywhere in a project, no longer cards in one place and tasks
-  in the next. Typed commands with "card" still work.
+- Tasks are called tasks everywhere in a project, no longer cards in one place and to-dos
+  in the next. Typed commands with "card" and "todo" still work. A time at the end of
+  `Add a task to Design: Call Malik tomorrow at 9am` sets the reminder; it was taken for
+  part of the name.

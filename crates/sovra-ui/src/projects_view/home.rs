@@ -441,6 +441,15 @@ impl ProjectsView {
                 ))
             })
             .collect();
+        // Until the first task: what a board is, for somebody who never had one.
+        let first = (count == 1 && project.board.cards.is_empty()).then(|| {
+            parts::quiet(
+                "project-boards-first",
+                "A board is a list of tasks. Open it to add the first one.",
+                None,
+                cx,
+            )
+        });
         let new = parts::row(cx).child(design::in_sight(
             board::new_board_line("project-new-board", count, cx).on_click(cx.listener(
                 |view, _, window, cx| {
@@ -455,6 +464,7 @@ impl ProjectsView {
             more,
             cx,
         )
+        .children(first)
         .children(draft)
         .children(rows)
         .child(new)
@@ -533,10 +543,11 @@ impl ProjectsView {
         project: &Project,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let id = project.id.clone();
         // No number: this list also finds files, notes and meetings.
         let more = design::in_sight(
             parts::see_all("project-saved-tab", None, "artifacts", cx)
-                .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Saved, cx))),
+                .on_click(cx.listener(move |view, _, _, cx| view.artifacts_now(&id, cx))),
         );
         let rows = self.newest_saved(shown, project, SHOWN, cx);
         let none = rows.is_empty().then(|| {

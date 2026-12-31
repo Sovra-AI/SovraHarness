@@ -1715,6 +1715,11 @@ impl ProjectsView {
                 format!("Archive {title}"),
                 BoardAction::Archive { id },
             ))
+            .child(div().px(t.space.small).child(caption(
+                "board-archive-note",
+                "Archived tasks can be brought back.",
+                cx,
+            )))
             .when(!others.is_empty(), |menu| {
                 menu.child(div().px(t.space.small).pt(t.space.small).child(caption(
                     "board-card-boards",

@@ -163,7 +163,7 @@ pub fn task_with_reminder<'a>(
             let time = lower[split..].trim().trim_end_matches(['.', '!']);
             let reminder = parse_reminder(time, now, zone)?;
             if title[..split].trim().is_empty() {
-                return refuse("Write a to-do before the reminder time.");
+                return refuse("Write a task before the reminder time.");
             }
             return Ok((title[..split].trim(), Some(reminder)));
         }

@@ -135,6 +135,7 @@ impl ProjectsView {
     }
 
     pub(super) fn review_share(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
+        self.shared_from = Panel::Closed;
         self.go(Panel::Share, cx);
         self.reset_share(cx);
         if name.is_empty() {

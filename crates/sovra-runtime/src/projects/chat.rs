@@ -508,7 +508,10 @@ impl ChatProject for Session {
         }
         let saved = self.artifacts.project_items(p, 0, 9, 384).await;
         let cards: Vec<_> = p.all_cards().filter(|(_, c)| !c.archived).collect();
-        let active = cards.len();
+        let left: usize = p
+            .boards()
+            .map(sovra_core::projects::ProjectBoard::left)
+            .sum();
         let boards: Vec<_> = p
             .boards()
             .map(|b| {
@@ -516,7 +519,8 @@ impl ChatProject for Session {
                     "id": b.id,
                     "name": b.name,
                     "revision": b.revision,
-                    "active_cards": b.cards.iter().filter(|c| !c.archived).count()
+                    "tasks_left": b.left(),
+                    "tasks_done": b.cards.iter().filter(|c| !c.archived).count() - b.left()
                 })
             })
             .collect();
@@ -524,7 +528,7 @@ impl ChatProject for Session {
             "enabled_source_count":p.in_use(),"switched_off_count":p.sources.len()-p.in_use(),
             "sources":files.sources(p,0),"indexed_file_names":paths,
             "partial_listing":files.more||files.problem||paths.len()<files.names.len()||files.roots.iter().any(|r|r.status!=IndexStatus::Ready),
-            "board_revision":p.board.revision,"boards":boards,"active_cards":active,
+            "board_revision":p.board.revision,"boards":boards,"tasks_left":left,"tasks_done":cards.len() - left,
             "cards":cards.iter().take(12).map(|(b,c)|json!({"id":c.id,"board_id":b.id,"board_name":b.name,"title":c.title,"column":c.column,"reminder":c.reminder,"details_excerpt":clip(&c.details,180)})).collect::<Vec<_>>(),
             "saved_work":saved.as_ref().ok().map(|v|v.iter().take(8).collect::<Vec<_>>()),
             "saved_work_unavailable":saved.is_err(),"more_saved_work":saved.is_ok_and(|v|v.len()>8),

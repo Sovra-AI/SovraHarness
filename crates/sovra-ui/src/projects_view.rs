@@ -101,6 +101,8 @@ pub(crate) struct ProjectsView {
     menu: Option<Menu>,
     menu_scroll: gpui_kit::ScrollHandle,
     panel: Panel,
+    /// Where **Share** was pressed, and where going back from it leads.
+    shared_from: Panel,
     board: board::BoardState,
     reader: reader::Reader,
     meetings: meetings::MeetingsState,
@@ -666,6 +668,7 @@ impl ProjectsView {
             menu: None,
             menu_scroll: gpui_kit::ScrollHandle::new(),
             panel: Panel::Closed,
+            shared_from: Panel::Closed,
             board: board::BoardState::default(),
             reader: reader::Reader::default(),
             meetings: meetings::MeetingsState::default(),
@@ -1096,10 +1099,10 @@ impl ProjectsView {
             self.go(Panel::Saved, cx);
             return;
         }
-        let to = if self.panel == Panel::Reader {
-            self.reader.back()
-        } else {
-            Panel::Closed
+        let to = match self.panel {
+            Panel::Reader => self.reader.back(),
+            Panel::Share => std::mem::replace(&mut self.shared_from, Panel::Closed),
+            _ => Panel::Closed,
         };
         self.go(to, cx);
     }
