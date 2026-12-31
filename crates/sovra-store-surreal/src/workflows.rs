@@ -47,8 +47,7 @@ use sovra_core::workflows::{
 use sovra_core::{MemoryError, Timestamp};
 use surrealdb::IndexedResults;
 use surrealdb::method::IntoVariables;
-// `Value` is named by what `#[surreal(flatten)]` expands to.
-use surrealdb::types::{SurrealValue, Value};
+use surrealdb::types::SurrealValue;
 
 use crate::{SurrealStore, backend, schema, transaction_conflict};
 

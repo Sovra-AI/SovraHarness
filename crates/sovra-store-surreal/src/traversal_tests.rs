@@ -111,6 +111,18 @@ async fn plan(store: &SurrealStore, sql: &str, bindings: impl super::IntoVariabl
     .concat()
 }
 
+/// Stands for [`walks_edges`] in a list of what a plan must show.
+const WALKS_EDGES: &str = "edges";
+
+/// Whether a lookup went along the links from the record it was given.
+///
+/// `SurrealDB` 3 named this `GraphEdgeScan`. `SurrealDB` 4 has no step of that
+/// name: a plan says in its counts how many links were read.
+fn walks_edges(plan: &str) -> bool {
+    plan.matches("\"edges_scanned\": Number(Int(").count()
+        > plan.matches("\"edges_scanned\": Number(Int(0))").count()
+}
+
 const OLD_VERSIONS: &str = "SELECT VALUE id FROM fact WHERE id = $previous OR (->supersedes->fact.id) CONTAINS $anchor ORDER BY created_at DESC, id ASC LIMIT 3;";
 const OLD_RELATED: &str = "SELECT VALUE id FROM fact WHERE id != $anchor AND stopped_at IS NONE AND invalid_at IS NONE AND expired_at IS NONE
      AND (($source IS NOT NONE AND id IN (SELECT VALUE in FROM derived_from WHERE out = $source))
@@ -183,8 +195,8 @@ async fn the_details_around_one_detail_are_the_same_as_a_pass_over_every_detail(
     );
 
     for (sql, uses) in [
-        ("SELECT id FROM $anchor<-supersedes<-fact", "GraphEdgeScan"),
-        ("SELECT id FROM $source<-derived_from<-fact", "GraphEdgeScan"),
+        ("SELECT id FROM $anchor<-supersedes<-fact", WALKS_EDGES),
+        ("SELECT id FROM $source<-derived_from<-fact", WALKS_EDGES),
         (
             "SELECT VALUE <-mentions<-fact FROM entity WHERE name IN $subjects",
             "entity_name",
@@ -193,7 +205,7 @@ async fn the_details_around_one_detail_are_the_same_as_a_pass_over_every_detail(
             "LET $related = array::distinct(array::concat($source<-derived_from<-fact ?? [],
                  array::flatten((SELECT VALUE <-mentions<-fact FROM entity WHERE name IN $subjects))));
              SELECT id FROM $related WHERE id != $anchor ORDER BY created_at DESC, id ASC LIMIT 25",
-            "SourceExpr",
+            "Values",
         ),
     ] {
         let read = plan(
@@ -209,7 +221,10 @@ async fn the_details_around_one_detail_are_the_same_as_a_pass_over_every_detail(
             ),
         )
         .await;
-        assert!(read.contains(uses), "{sql}: {read}");
+        assert!(
+            read.contains(uses) || (uses == WALKS_EDGES && walks_edges(&read)),
+            "{sql}: {read}"
+        );
         assert!(!read.contains("TableScan"), "{sql}: {read}");
     }
 }
@@ -335,7 +350,7 @@ async fn details_of_one_source_and_sources_of_one_detail_are_the_same_as_before(
         ("fact", fact(13)),
     )
     .await;
-    assert!(read.contains("GraphEdgeScan"), "{read}");
+    assert!(walks_edges(&read), "{read}");
     assert!(!read.contains("TableScan"), "{read}");
     let jobs = plan(
         &store,
@@ -350,38 +365,34 @@ async fn details_of_one_source_and_sources_of_one_detail_are_the_same_as_before(
         ("fact", fact(104)),
     )
     .await;
-    assert!(produced.contains("GraphEdgeScan"), "{produced}");
+    assert!(walks_edges(&produced), "{produced}");
     assert!(!produced.contains("TableScan"), "{produced}");
 }
 
-/// The engine picks an index on the listed details of a job when one exists, and
-/// then finds nothing. Until that changes the lookup reads the job table once.
+/// `SurrealDB` 3 picked an index on the listed details of a job when one existed, and
+/// then found nothing. `SurrealDB` 4 finds the right jobs. It reads the job table for
+/// them, with an index or without one, so an index would only cost writes.
 #[tokio::test]
-async fn an_index_on_the_details_a_job_produced_cannot_be_trusted_on_this_engine() {
+async fn an_index_on_the_details_a_job_produced_changes_no_answer_on_this_engine() {
     let store = seeded().await;
     let lookup = "SELECT VALUE episode FROM memory_job WHERE fact_ids CONTAINS $fact";
     let mut right = rows(&store, lookup, ("fact", fact(104))).await;
     right.sort();
     assert_eq!(right.len(), 2);
-    let scanned = plan(&store, lookup, ("fact", fact(104))).await;
-    assert!(scanned.contains("TableScan"), "{scanned}");
-    store
-        .query(
-            "DEFINE INDEX probe ON memory_job FIELDS fact_ids.*;",
-            surrealdb::types::Object::default(),
-        )
-        .await
-        .unwrap();
-    let mut indexed = rows(&store, lookup, ("fact", fact(104))).await;
-    indexed.sort();
-    assert!(
-        plan(&store, lookup, ("fact", fact(104)))
+    for fields in ["fact_ids.*", "fact_ids"] {
+        store
+            .query(
+                &format!("DEFINE INDEX OVERWRITE probe ON memory_job FIELDS {fields};"),
+                surrealdb::types::Object::default(),
+            )
             .await
-            .contains("IndexScan")
-    );
-    // When this starts to fail the engine has been fixed: define the index in
-    // `schema.rs` and the three lookups by `fact_ids` stop reading every job.
-    assert_ne!(indexed, right);
+            .unwrap();
+        let mut indexed = rows(&store, lookup, ("fact", fact(104))).await;
+        indexed.sort();
+        assert_eq!(indexed, right, "{fields}");
+        let read = plan(&store, lookup, ("fact", fact(104))).await;
+        assert!(read.contains("TableScan"), "{fields}: {read}");
+    }
 }
 
 const OLD_REVOKE: &str = "UPDATE $version_sources SET revoked_at = revoked_at ?? $at;
@@ -698,7 +709,7 @@ async fn related_entity_profile_and_recent_recall_match_full_scans_and_use_index
     )
     .await;
     assert!(entity_plan.contains("entity_name_lower"), "{entity_plan}");
-    assert!(entity_plan.contains("GraphEdgeScan"), "{entity_plan}");
+    assert!(walks_edges(&entity_plan), "{entity_plan}");
     assert!(!entity_plan.contains("TableScan"), "{entity_plan}");
 
     let related_plan = plan(
@@ -708,7 +719,7 @@ async fn related_entity_profile_and_recent_recall_match_full_scans_and_use_index
         ("entity_lower", "subject3", "entity", "subject3"),
     )
     .await;
-    assert!(related_plan.contains("SourceExpr"), "{related_plan}");
+    assert!(related_plan.contains("Values"), "{related_plan}");
     assert!(!related_plan.contains("TableScan"), "{related_plan}");
 
     // `fact_active_created` (stopped_at, invalid_at, expired_at, created_at) was

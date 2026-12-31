@@ -405,9 +405,12 @@ impl SurrealStore {
         let defaults = StoreConfig::encrypted_on_disk(dir, vault.clone());
         let has_plaintext = has_plaintext_entries(dir)?;
         let (embedding_model, embedding_dimension) = if has_plaintext {
-            let plain_db = surrealdb::engine::any::connect(StoreConfig::on_disk(dir).address())
-                .await
-                .map_err(|e| unavailable(&e))?;
+            let plain_db = surrealdb::engine::any::connect((
+                StoreConfig::on_disk(dir).address(),
+                crate::engine_settings(),
+            ))
+            .await
+            .map_err(|e| unavailable(&e))?;
             plain_db
                 .use_ns(&defaults.namespace)
                 .use_db(&defaults.database)
@@ -505,7 +508,7 @@ impl SurrealStore {
             // Opened as any later start opens it: what is written waits for the
             // disk, and a workflow's journal goes on in this very database.
             let settings =
-                surrealdb::opt::Config::new().node_membership_refresh_interval(crate::HEARTBEAT);
+                crate::engine_settings().node_membership_refresh_interval(crate::HEARTBEAT);
             let db = surrealdb::engine::any::connect((defaults.address(), settings))
                 .await
                 .map_err(|e| unavailable(&e))?;

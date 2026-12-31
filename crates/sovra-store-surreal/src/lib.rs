@@ -146,6 +146,19 @@ impl StoreConfig {
 /// the engine says it opened with.
 const EVERY_COMMIT_SYNCED: &str = "sync=every";
 
+/// The engine's own opt-in for taking over a folder that `SurrealDB` 3.x wrote.
+///
+/// `SurrealDB` 4 refuses such a folder, unchanged, until its host asks for the
+/// upgrade. It is read only here and not from the address, where it has no
+/// effect. The upgrade cannot be undone: afterwards a Sovra built on 3.3.5
+/// refuses the folder. TRIAL: a release must copy the folder aside first.
+const UPGRADE_FROM_3X: &str = "experimental_upgrade_from_3x";
+
+/// What every opening of the engine is told, wherever in this crate it happens.
+fn engine_settings() -> surrealdb::opt::Config {
+    surrealdb::opt::Config::new().datastore_option(UPGRADE_FROM_3X, true)
+}
+
 /// The [`MemoryStore`] implementation backed by `SurrealDB`.
 #[derive(Debug, Clone)]
 pub struct SurrealStore {
@@ -177,7 +190,7 @@ impl SurrealStore {
         // The database marks itself alive with a write that waits for the disk, every
         // three seconds by default, for as long as Sovra is open. It counts as gone
         // after thirty, so this still leaves room for two that come late.
-        let settings = surrealdb::opt::Config::new().node_membership_refresh_interval(HEARTBEAT);
+        let settings = engine_settings().node_membership_refresh_interval(HEARTBEAT);
         let db = surrealdb::engine::any::connect((config.address(), settings))
             .await
             .map_err(|e| unavailable(&e))?;

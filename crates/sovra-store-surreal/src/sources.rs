@@ -482,6 +482,10 @@ fn search_statement(parameter: usize, index: &str) -> String {
     // Direct bind parameters let the pinned engine resolve score references.
     // Rank each term separately: common-word questions must not crowd out the
     // distinguishing term before core applies the shared evidence budget.
+    // `SurrealDB` 4 works a bare `WHERE $enabled` out before it plans the search. With
+    // memory paused nothing of the condition is left, and `search::score` is refused as a
+    // score without a search. No saved record is without an id, so `id IS NONE` keeps the
+    // condition one that is asked of a record, and still finds nothing while paused.
     format!(
         "SELECT id, session_id, kind, content, occurred_at, source_version, search::score(0) AS relevance,
             IF origin = 'assistant_output' {{
@@ -493,7 +497,7 @@ fn search_statement(parameter: usize, index: &str) -> String {
                         (expired_at IS NOT NONE AND expired_at <= $before)
                         OR (expired_at IS NONE AND invalid_at IS NOT NONE AND invalid_at <= $valid)]) > 0)) > 0
             }} ELSE {{ false }} AS support_changed FROM episode WITH INDEX {index}
-            WHERE $enabled
+            WHERE ($enabled OR id IS NONE)
             AND permission_scope = 'private' AND revoked_at IS NONE AND raw_withdrawn_at IS NONE
             AND ((origin = 'user_statement' AND kind IN ['user_message', 'note'])
                 OR (origin = 'assistant_output' AND kind = 'agent_message' AND dependency_complete = true
