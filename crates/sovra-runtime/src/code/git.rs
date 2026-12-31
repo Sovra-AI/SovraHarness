@@ -228,6 +228,7 @@ fn outside(stderr: &str) -> bool {
 
 /// Whether a failed call would fail again for as long as the folder stays as it is:
 /// it is in no repository, or this Git does not know the question.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn turned_down(stderr: &str) -> bool {
     outside(stderr) || too_old(stderr)
 }
