@@ -105,9 +105,10 @@ pub use capabilities::{
     Capability, ORCHESTRATOR_AGENT_ID, available_specialists, required_capabilities,
 };
 pub use chat_history::{
-    ChatHistoryFilter, ChatThread, ConversationKind, ConversationTopicIcon, GroupedHistory,
-    NEW_CHAT_TITLE, RecencyBucket, derive_chat_title, derive_message_preview, format_relative_time,
-    group_threads, infer_topic_icon, recency_bucket, sanitize_generated_title,
+    ChatHistoryFilter, ChatSummary, ChatThread, ConversationKind, ConversationTopicIcon,
+    GroupedHistory, NEW_CHAT_TITLE, RecencyBucket, derive_chat_title, derive_message_preview,
+    format_relative_time, group_threads, infer_topic_icon, recency_bucket,
+    sanitize_generated_title,
 };
 pub use chat_history::{group_threads_in, recency_bucket_in};
 pub use citations::sources_footer;

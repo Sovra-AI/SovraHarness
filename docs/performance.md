@@ -655,6 +655,37 @@ With two small folders connected, 0.66.0 refused every question to this AI: "Thi
 cannot fit the selected model's input budget". It guessed the size of a request too high.
 Now it goes by the size the AI itself reports, and answers from the folders.
 
+## Looks of a phone at the chats
+
+A connected phone asks for the list of chats and for the open chat every 1 to 20 seconds. A
+chat is saved whole, in one row, so reading its row is reading everything said in it. How many
+chats are read and parsed, counted in the store with 200 saved chats:
+
+| Look | Before | Now |
+| --- | --- | --- |
+| The list for the first time after Sovra opens or is unlocked | 200 | 200 |
+| The list again, nothing written since | 200 | 0 |
+| The list after something was written in one chat | 200 | 1 |
+| The open chat again, nothing written since | 1 | 0 |
+| The open chat after something was written in it | 1 | 1 |
+
+- **What was read for the last look is kept in the store** (`shown_chats.rs`): the lines of the
+  list, and the one chat that was opened last. It belongs to the opened database and goes with
+  it when Sovra locks.
+- **Whatever writes a chat goes through `writing_chat`**, which makes the next look read that
+  chat again. A new statement that changes `chat_thread` has to go through it too. The time a
+  chat was changed is no proof that it is the same: two changes can share one.
+- **What was read while the chat was being written is not kept**, nor what a look read that
+  began before a save and ended after it.
+- When the chat that was written is now the newest and was listed before, only its row is read.
+  Otherwise the store asks once more which chats are listed. The database then goes through
+  all their rows, but the text in them is neither handed over nor parsed.
+- `whatever_happens_to_the_chats_a_phone_is_told_the_same_as_before` compares the answers, to
+  the byte, with those worked out from whole chats.
+
+A look at the coding agents no longer copies the whole board first, nor the names of shared
+files only to count them.
+
 ## Workflows between the window, the phone and the files
 
 What a press on a workflow takes until its answer is there, on one Linux development

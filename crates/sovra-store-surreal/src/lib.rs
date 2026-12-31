@@ -29,6 +29,7 @@ mod removal;
 mod reply_dependencies;
 mod schema;
 mod semantic;
+mod shown_chats;
 mod sources;
 mod workflows;
 
@@ -156,6 +157,8 @@ pub struct SurrealStore {
     /// Last fact `created_at` handed out. Recency is ordered by this millisecond stamp,
     /// so two saves in the same millisecond must not tie; shared by clones of one store.
     last_fact_ms: Arc<AtomicI64>,
+    /// The chats a phone was shown last, so that only changed ones are read again.
+    shown: shown_chats::ShownChats,
     encrypted: Option<Arc<encrypted::EncryptedPersistence>>,
 }
 
@@ -203,6 +206,7 @@ impl SurrealStore {
             db,
             config,
             last_fact_ms: Arc::new(AtomicI64::new(0)),
+            shown: shown_chats::ShownChats::default(),
             encrypted,
         };
         store.apply_schema_with_retries().await?;
@@ -1216,43 +1220,20 @@ impl MemoryStore for SurrealStore {
             deleted_at: thread.deleted_at.map(Timestamp::millis),
             room_json,
         };
-        self.query(
+        let write = self.query(
             "UPSERT $record CONTENT $data;",
             ("record", record_id, "data", row),
-        )
-        .await?;
+        );
+        self.writing_chat(&thread.id, write).await?;
         self.maybe_flush_encrypted().await
     }
 
     async fn list_chat_threads(&self, limit: usize) -> Result<Vec<ChatThread>, MemoryError> {
-        // Pinned conversations are kept whatever their age: listing only the most
-        // recent ones made a pinned conversation unreachable once enough newer ones
-        // existed. Both reads walk the `updated_at` index; the rest of the list is
-        // the most recent of the others.
-        const FIELDS: &str = "session_id, title, kind, schedule_id, pinned, created_at, updated_at, \
-                 last_message_preview, messages_json, deleted_at, room_json";
-        let mut found = self
-            .query(
-                &format!(
-                    "SELECT {FIELDS} FROM chat_thread WHERE deleted_at IS NONE AND pinned = true \
-                     ORDER BY updated_at DESC LIMIT $limit; \
-                     SELECT {FIELDS} FROM chat_thread WHERE deleted_at IS NONE \
-                     ORDER BY updated_at DESC LIMIT $limit;"
-                ),
-                ("limit", i64::try_from(limit).unwrap_or(i64::MAX)),
-            )
+        let rows: Vec<ChatThreadRow> = self
+            .listed_chats(ChatThreadRow::FIELDS, limit, |row: &ChatThreadRow| {
+                (row.pinned, row.updated_at)
+            })
             .await?;
-        let mut rows: Vec<ChatThreadRow> = found.take(0).map_err(|e| backend(&e))?;
-        let recent: Vec<ChatThreadRow> = found.take(1).map_err(|e| backend(&e))?;
-        for row in recent {
-            if rows.len() >= limit {
-                break;
-            }
-            if !row.pinned {
-                rows.push(row);
-            }
-        }
-        rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at));
         rows.into_iter().map(ChatThreadRow::into_thread).collect()
     }
 
@@ -1268,15 +1249,29 @@ impl MemoryStore for SurrealStore {
             .transpose()
     }
 
+    async fn chat_summaries(
+        &self,
+        limit: usize,
+    ) -> Result<Arc<[sovra_core::ChatSummary]>, MemoryError> {
+        self.shown_list(limit).await
+    }
+
+    async fn shared_chat_thread(
+        &self,
+        session: &str,
+    ) -> Result<Option<Arc<ChatThread>>, MemoryError> {
+        self.shown_chat(session).await
+    }
+
     async fn delete_chat_thread(&self, session_id: &str, at: Timestamp) -> Result<(), MemoryError> {
         let record_id = self
             .record_key("chat_thread", "session_id", session_id)
             .await?;
-        self.query(
+        let write = self.query(
             "UPDATE $record SET deleted_at = $at;",
             ("record", record_id, "at", at.millis()),
-        )
-        .await?;
+        );
+        self.writing_chat(session_id, write).await?;
         self.maybe_flush_encrypted().await
     }
 
@@ -1523,7 +1518,12 @@ struct ChatThreadRow {
 }
 
 impl ChatThreadRow {
+    const FIELDS: &str = "session_id, title, kind, schedule_id, pinned, created_at, updated_at, \
+         last_message_preview, messages_json, deleted_at, room_json";
+
     fn into_thread(self) -> Result<ChatThread, MemoryError> {
+        #[cfg(test)]
+        shown_chats::tests::CHATS_READ.with(|read| read.set(read.get() + 1));
         let messages = serde_json::from_str(&self.messages_json)
             .map_err(|e| MemoryError::Backend(format!("deserialize chat messages: {e}")))?;
         let kind = match self.kind.as_str() {
