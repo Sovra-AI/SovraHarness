@@ -35,6 +35,12 @@ impl Followed {
         added
     }
 
+    /// The same runs, with nothing told of any yet: the screens forgot what
+    /// they were told.
+    pub(super) fn untold(&self) -> Self {
+        Self(self.0.keys().map(|run| (run.clone(), None)).collect())
+    }
+
     /// The runs `marked` is about.
     pub(super) fn among(&self, marked: &Marked) -> Vec<RunId> {
         let runs = self.0.keys().filter(|run| {

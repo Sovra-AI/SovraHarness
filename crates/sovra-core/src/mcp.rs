@@ -602,7 +602,7 @@ pub fn tool_alias(service_id: &str, tool: &str) -> String {
 
 /// Shown while a service's own sign-in page waits in the browser.
 pub const SIGN_IN_PAGE_IS_OPEN: &str = "Go on in your browser, on the sign-in page that just \
-    opened. If you can't find it, press Sign in again.";
+    opened. If you can't find it, or it says that something went wrong, press Sign in again.";
 
 /// Words shown for a failed connect. None of them name the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

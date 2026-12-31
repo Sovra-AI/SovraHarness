@@ -223,6 +223,8 @@ so. Look first, then choose.
 With a workflow open beside the chat, **About "Count my invoices"** stands over the
 message box. What you write is then about that workflow: "Start at ten instead of nine",
 or "What does it do?" Take the mark off with its cross to talk about something else.
+In a small window the mark stays when you press **Back to chat**, and **Open** in it leads
+back to the workflow.
 
 New and changed cards are marked, and Sovra says in the chat what the workflow does now.
 If you do not want the change, press **Undo** in the line **Sovra changed this.**, or
@@ -325,8 +327,9 @@ on, Sovra asks whether to run it now as well.
   change.
 - **Sovra has to be running.** You can close the window: Sovra goes on while a workflow
   has a time to come. If you quit Sovra, nothing starts until you open it again.
-- **If Sovra was closed or the computer was asleep**, the workflow runs once when Sovra is
-  back, about a minute after it opens, however many times were missed.
+- **If Sovra was closed or locked, you were signed out, or the computer was asleep**, the
+  workflow runs once when Sovra is back, about a minute later, however many times were missed.
+  The run says that it is late and why.
 
 ### When you change one that is switched on
 
@@ -437,6 +440,20 @@ a message from WhatsApp or Telegram, or a page that contains the shortcut.
 **Stop everything** on the Workflows page stops every run at once. Nothing starts after
 that until you press **Let workflows run again**. The page says who stopped them and
 where. Runs that were stopped stay stopped.
+
+## When Sovra is locked or you sign out
+
+If you lock Sovra or sign out, every run waits. None starts, goes on or takes an answer. You
+also cannot see, change or make a workflow then, here or on your phone. A step that is going
+gets about two seconds to finish.
+
+After you unlock Sovra and sign in, each run goes on where it was. If a step was cut off in the middle,
+Sovra looks at what it had done first. When it cannot tell, it asks you. If you use a workflow
+with a set time, choose an auto-lock time that suits it: Sovra does not count a workflow as you
+being there.
+
+If you [encrypt Sovra's data](login-and-server-alpha.md#opt-in-local-data-encryption), that
+covers your workflows, what their runs keep and the short record of each file step.
 
 ## On your phone
 

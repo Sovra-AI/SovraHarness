@@ -956,6 +956,10 @@ impl SurrealStore {
         statements: &str,
         bindings: impl IntoVariables,
     ) -> Result<Result<IndexedResults, Refusal>, WorkflowError> {
+        // With local encryption the database is in memory, and stays readable
+        // there for a moment after Sovra was locked.
+        self.ensure_unlocked()
+            .map_err(|error| not_kept(doing, &error))?;
         let bindings = surrealdb::types::Object::from(
             bindings
                 .into_variables()
@@ -1008,6 +1012,30 @@ impl SurrealStore {
         )))
     }
 
+    /// Runs statements that change something, and returns once the change is on
+    /// the disk. A plain database syncs every commit. An encrypted one is in
+    /// memory, so it is written down before anyone may rely on the change: a
+    /// step is carried out only after the entry that announces it is kept.
+    async fn workflow_change(
+        &self,
+        doing: &str,
+        statements: &str,
+        bindings: impl IntoVariables,
+    ) -> Result<Result<IndexedResults, Refusal>, WorkflowError> {
+        self.change_and_keep(self.workflow_query(doing, statements, bindings), |error| {
+            not_kept(doing, error)
+        })
+        .await
+    }
+
+    /// Returns once what was just read is on the disk: see
+    /// [`Self::nothing_unkept`].
+    async fn only_what_is_kept(&self, doing: &str) -> Result<(), WorkflowError> {
+        self.nothing_unkept()
+            .await
+            .map_err(|error| not_kept(doing, &error))
+    }
+
     /// One write of the port: the entry, the head and the index together.
     #[expect(
         clippy::too_many_arguments,
@@ -1039,9 +1067,20 @@ impl SurrealStore {
             index: index_bindings(run, index)?,
         };
         Ok(self
-            .workflow_query(doing, statements, bindings)
+            .workflow_change(doing, statements, bindings)
             .await?
             .map(|_| sealed))
+    }
+}
+
+/// What a database that could not be reached or written down means to a run.
+fn not_kept(doing: &str, error: &MemoryError) -> WorkflowError {
+    match error {
+        MemoryError::Unavailable(why) => unavailable(&format!("{doing}: {why}")),
+        MemoryError::InvalidInput(_)
+        | MemoryError::Backend(_)
+        | MemoryError::NotFound(_)
+        | MemoryError::EmbeddingMismatch { .. } => failed(doing, error),
     }
 }
 
@@ -1058,7 +1097,7 @@ impl WorkflowStore for SurrealStore {
         // One statement is one transaction: two callers at once collide on the
         // row, and the loser is run again on the number the winner left.
         let mut response = self
-            .workflow_query(
+            .workflow_change(
                 DOING,
                 "UPSERT workflow_counter:owner SET issued = (issued ?? 0) + 1 RETURN issued;",
                 surrealdb::types::Object::default(),
@@ -1122,6 +1161,7 @@ impl WorkflowStore for SurrealStore {
                     response.take(0).map_err(|error| failed(DOING, &error))?;
                 let earlier = earlier
                     .ok_or_else(|| failed(DOING, &"the run this event started is not recorded"))?;
+                self.only_what_is_kept(DOING).await?;
                 tracing::debug!(%run, %workflow, earlier = %earlier, "workflow event already used");
                 Ok(StartClaim::AlreadyUsed {
                     run: RunId::new(earlier),
@@ -1176,9 +1216,10 @@ impl WorkflowStore for SurrealStore {
     }
 
     async fn load(&self, run: &RunId) -> Result<StoredJournal, WorkflowError> {
-        self.read_rows("reading a run", run)
-            .await?
-            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
+        const DOING: &str = "reading a run";
+        let rows = self.read_rows(DOING, run).await?;
+        self.only_what_is_kept(DOING).await?;
+        rows.ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
             .journal()
     }
 
@@ -1197,8 +1238,9 @@ impl WorkflowStore for SurrealStore {
             )
             .await?
             .map_err(|refusal| unexpected(DOING, refusal))?;
-        Self::rows_of(DOING, response)?
-            .ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
+        let rows = Self::rows_of(DOING, response)?;
+        self.only_what_is_kept(DOING).await?;
+        rows.ok_or_else(|| WorkflowError::NotFound(run.to_string()))?
             .journal()
     }
 
@@ -1430,7 +1472,7 @@ impl WorkflowStore for SurrealStore {
             Forget::EvenUnfinished => true,
         };
         let removed = self
-            .workflow_query(
+            .workflow_change(
                 DOING,
                 FORGET_RUN,
                 (

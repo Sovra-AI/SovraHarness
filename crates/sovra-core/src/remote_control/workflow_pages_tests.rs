@@ -1245,7 +1245,7 @@ fn a_page_of_runs_says_how_each_went_and_where_the_next_begins() {
 #[test]
 fn runs_that_started_by_themselves_say_when_and_why_one_was_late() {
     let by_itself = |run: &str, due_at: Timestamp, late: i64| RunRow {
-        started_by: Some(StartedBy::AtATime { due_at }),
+        started_by: Some(StartedBy::AtATime { due_at, held: None }),
         started_at: Some(Timestamp(due_at.0 + late)),
         ended_at: Some(Timestamp(due_at.0 + late + 4_000)),
         ..run_row_of(run, false)
@@ -1272,7 +1272,7 @@ fn runs_that_started_by_themselves_say_when_and_why_one_was_late() {
     let since = days_ago(7);
     let not_run = [
         not_started(days_ago(3), WhyNotStarted::StillGoing),
-        not_started(days_ago(5), WhyNotStarted::Missed { since }),
+        not_started(days_ago(5), WhyNotStarted::Missed { since, held: None }),
     ];
     let next = runs[3].cursor();
     let page = RunsShown {
@@ -1387,7 +1387,7 @@ impl Carried {
             run.clone(),
             TriggerEventId::at_a_time(due_at),
             BTreeMap::new(),
-            StartedBy::AtATime { due_at },
+            StartedBy::AtATime { due_at, held: None },
         );
         Self::begun(definition, run, first.unwrap())
     }

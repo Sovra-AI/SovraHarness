@@ -6,6 +6,14 @@
 //!   after that. Nothing here holds the app up while that happens, and a
 //!   command that arrives first is told "Sovra is still starting up. Try again
 //!   in a moment."
+//! - **It waits outside while the door is shut.** While Sovra is locked, while
+//!   nobody is signed in, and while the saved data is being moved, there is no
+//!   service and no driver: nothing starts, goes on, comes due, is answered or
+//!   is read, and whoever asks is told why in a sentence. When the door shuts,
+//!   a step that is going has a moment to end and be written down, and is cut
+//!   off after it, as when Sovra closes. When the door opens, the service
+//!   starts again as Sovra does: runs go on from what they wrote down, and a
+//!   set time that has passed is dealt with as one that was missed.
 //! - **One loop, and nothing slow in it.** Starting, stopping and answering
 //!   each run as a task of their own, so a start that waits never holds up a
 //!   stop. Reads are done together, a moment after something changed.
@@ -52,14 +60,15 @@ use sovra_core::workflow_files::WorkflowFiles;
 use sovra_core::workflow_runs::{
     LatestRun, MAX_NOT_RUN_SHOWN, MAX_QUESTIONS_SHOWN, MAX_RUNS_SHOWN, MadeFrom, NotRunRow,
     QuestionRow, RunRefusal, RunRow, RunWatch, RunsStanding, STARTING_UP, SetTimeRow, StartAnswer,
-    StopWhat, TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WorkflowCommand, WorkflowEvent,
-    WorkflowRuns as ListedRuns, may_try_now, next_starts, press_is_sound, room_for_a_try,
+    StopWhat, TriesSoFar, TryAnswer, WAITING_ITS_TURN, WhyNot, WhyWaiting, WorkflowCommand,
+    WorkflowEvent, WorkflowRuns as ListedRuns, may_try_now, next_starts, press_is_sound,
+    room_for_a_try,
 };
 use sovra_core::workflows::{
-    ActedFrom, ActionRunner, Definition, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome, RunCursor,
-    RunEvent, RunId, RunIndex, RunListing, StartedBy, Step, StepId, TriggerEventId, TurnWent,
-    WaitAbout, WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore, runner_gaps,
-    shared_builtin_actions, trial_result,
+    ActedFrom, ActionRunner, Definition, HeldTimes, MAX_RUNS_LISTED, OnExpiry, OpenWait, Outcome,
+    RunCursor, RunEvent, RunId, RunIndex, RunListing, StartedBy, Step, StepId, TriggerEventId,
+    TurnWent, WaitAbout, WaitId, Who, WhyNotStarted, WorkflowError, WorkflowId, WorkflowStore,
+    runner_gaps, shared_builtin_actions, trial_result,
 };
 use sovra_core::{MemoryStore, Timestamp};
 use tokio::sync::{oneshot, watch};
@@ -73,6 +82,8 @@ pub(crate) use self::reader::{OpenQuestions, OpenedRun, RunsNotRead, RunsReader}
 use self::set_times::{DueStart, DueWent, SavedTimes, SetTimes};
 use self::watched::{Turn, Watched};
 use crate::workflow_desk::{DeskDefinitions, DeskReader, PressedRun, RunDoor, turned_off_at};
+use crate::workflow_door::{Inside, WorkflowDoor};
+use crate::workflow_store::WorkflowStoreTaker;
 use crate::workflow_talk::WorkflowTalk;
 use crate::workflows::{
     DriverError, DriverPorts, DriverSettings, LiveActions, NotRunWhy, Notice, Notices, RunChange,
@@ -97,6 +108,10 @@ const ROWS_WAIT: Duration = Duration::from_secs(1);
 const READ_AT_ONCE: usize = 8;
 /// How long stopping waits for a command that is being carried out.
 const STOP_WAIT: Duration = Duration::from_secs(5);
+/// When the door shuts: how long the commands that are being carried out have
+/// to end, and after them how long a step that is going has.
+const COMMANDS_END: Duration = Duration::from_secs(1);
+const STEPS_END: Duration = Duration::from_secs(2);
 /// How long the driver waits at the start for the connected apps to be read. It is one
 /// small file, unless the computer keeps Sovra from it.
 const APPS_WAIT: Duration = Duration::from_secs(10);
@@ -140,48 +155,6 @@ const NOT_WRITTEN_DOWN: &str = "Sovra could not write this down yet. Everything 
 // What the composition root hands over
 // ---------------------------------------------------------------------------
 
-/// The giving end of [`workflow_store_handoff`].
-#[derive(Debug, Clone)]
-pub struct WorkflowStoreGiver(Sender<Arc<dyn WorkflowStore>>);
-
-/// The store runs are kept in, once whoever opens the database has it.
-#[derive(Debug)]
-pub struct WorkflowStoreTaker(Receiver<Arc<dyn WorkflowStore>>);
-
-/// A way to hand the runtime the store workflow runs are kept in, later.
-///
-/// The database is opened by the runtime, inside the memory factory, and one
-/// opening serves both memory and workflow runs: a folder has one owner at a
-/// time. So the composition root cannot have the store when it describes the
-/// services. It puts the taker in [`WorkflowServices`] and the giver inside
-/// its memory factory, which gives a clone of the opened store. Dropping the
-/// giver without giving tells the runtime there is none.
-pub fn workflow_store_handoff() -> (WorkflowStoreGiver, WorkflowStoreTaker) {
-    let (giver, taker) = async_channel::bounded(1);
-    (WorkflowStoreGiver(giver), WorkflowStoreTaker(taker))
-}
-
-impl WorkflowStoreGiver {
-    /// Hands the store over. The first one given is the one used.
-    pub fn give(&self, store: Arc<dyn WorkflowStore>) {
-        let _ = self.0.try_send(store);
-    }
-}
-
-impl WorkflowStoreTaker {
-    /// A store that is there already.
-    pub fn ready(store: Arc<dyn WorkflowStore>) -> Self {
-        let (giver, taker) = workflow_store_handoff();
-        giver.give(store);
-        taker
-    }
-
-    /// The store, or `None` when whoever was to give one has gone.
-    async fn take(self) -> Option<Arc<dyn WorkflowStore>> {
-        self.0.recv().await.ok()
-    }
-}
-
 /// What carries a workflow's actions out.
 pub enum WorkflowActions {
     /// The built-in actions, carried out for real. The runtime builds their
@@ -219,6 +192,8 @@ impl WorkflowServices {
 }
 
 /// What the service is started with, once the runtime has built the runner.
+/// It is started with the same again each time the door opens.
+#[derive(Clone)]
 pub(crate) struct BringUp {
     pub(crate) store: WorkflowStoreTaker,
     pub(crate) runner: Arc<dyn ActionRunner>,
@@ -274,68 +249,21 @@ impl WorkflowRuns {
         desk: FromTheDesk,
         talk: WorkflowTalk,
         actions: LiveActions,
+        door: WorkflowDoor,
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
-        let FromTheDesk {
-            reader: desk,
-            run_door,
-            turned_off,
-        } = desk;
         let (messages, inbox) = async_channel::bounded(QUEUE);
-        let definitions = Arc::new(DeskDefinitions::new(desk.clone()));
-        let (ready, started) = oneshot::channel();
-        let settings = services
-            .as_ref()
-            .map_or_else(DriverSettings::default, |services| services.settings);
-        let given = services.as_ref();
-        let parts = Parts {
+        let keeper = Keeper {
+            services,
             desk,
-            run_door,
             talk,
-            definitions,
+            actions,
+            door,
             events: events.clone(),
-            catalogue: actions,
-            clock: given
-                .and_then(|services| services.clock.clone())
-                .unwrap_or_else(|| WorkflowClock::system(crate::local_zone)),
-            one_try_at_a_time: Arc::default(),
-            times: SavedTimes::new(given.and_then(|services| services.records.clone())),
-        };
-        let driver = match services {
-            Some(services) => {
-                handle.spawn(bring_up(services, parts.clone(), ready));
-                Driver::Starting
-            }
-            None => Driver::Absent(NOT_SET_UP),
-        };
-        let service = Service {
-            driver,
-            parts,
-            watched: Watched::default(),
-            on_their_way: OnTheirWay::default(),
-            listed: None,
-            marked: Marked::default(),
-            told_questions: None,
-            told_standing: None,
-            told_latest: BTreeMap::new(),
-            told_from: None,
-            followed: Followed::default(),
-            turned_off_early: BTreeMap::new(),
-            store: None,
-            settings,
-            asking: BTreeMap::new(),
-            in_chats: InChats::default(),
-            untold: BTreeMap::new(),
-            look_at: BTreeSet::new(),
-            looking: JoinSet::new(),
-            jobs: JoinSet::new(),
-            starting_by_the_clock: JoinSet::new(),
-            set_times: watch::channel(BTreeMap::new()).1,
             messages: messages.clone(),
-            notices: None,
         };
-        let task = handle.spawn(service.run(inbox, turned_off, started));
+        let task = handle.spawn(keeper.keep(inbox));
         Self {
             messages,
             events,
@@ -384,14 +312,241 @@ impl WorkflowRuns {
     }
 }
 
+/// What outlives the service when the door shuts. It is a few numbers and
+/// nothing of what any workflow or run says.
+#[derive(Default)]
+struct AtTheDoor {
+    /// What the screens show, shown again once the door is open.
+    watched: Watched,
+    listed: Option<WorkflowId>,
+    /// The runs that lines in chats are about.
+    followed: Followed,
+    /// Workflows turned off with no driver to stop their runs.
+    turned_off: BTreeMap<WorkflowId, TurnedOff>,
+    /// Tries whose end the desk has not been told of.
+    untold: BTreeMap<RunId, WorkflowId>,
+    /// What was asked after the door had shut. It is not done.
+    too_late: Option<Message>,
+    shut_at: Option<Timestamp>,
+}
+
+/// Has the service there while the door is open, and speaks for it while it
+/// is not.
+struct Keeper {
+    services: Option<BringUp>,
+    desk: FromTheDesk,
+    talk: WorkflowTalk,
+    actions: LiveActions,
+    door: WorkflowDoor,
+    events: Sender<Event>,
+    messages: Sender<Message>,
+}
+
+impl Keeper {
+    /// Until Sovra closes.
+    async fn keep(self, inbox: Receiver<Message>) {
+        let mut waiting = AtTheDoor::default();
+        // When workflows had to wait, for a time that passes meanwhile.
+        let mut held = HeldTimes::default();
+        while let Some(inside) = self.go_in(&inbox, &mut waiting, &mut held).await {
+            let service = self.service(waiting, Arc::new(held.clone()));
+            let shut = service.run(&inbox, &self.desk.turned_off, &self.door).await;
+            // Everything it had open is let go of by now.
+            drop(inside);
+            let Some(left) = shut else { return };
+            waiting = left;
+            if self.window_forgets() {
+                waiting.watched = Watched::default();
+                waiting.listed = None;
+            }
+            tracing::info!(why = ?self.door.why_shut(), "workflows wait");
+        }
+    }
+
+    /// Whether a window that showed a run does not any more. Whoever unlocks
+    /// Sovra or signs in next begins with nothing open.
+    fn window_forgets(&self) -> bool {
+        match self.door.why_shut() {
+            Some(WhyWaiting::Locked | WhyWaiting::SignedOut) => true,
+            Some(WhyWaiting::MovingData | WhyWaiting::StartingUp) | None => false,
+        }
+    }
+
+    /// Waits until the door is open, and answers whoever asks meanwhile.
+    /// `None` when Sovra closes.
+    async fn go_in(
+        &self,
+        inbox: &Receiver<Message>,
+        waiting: &mut AtTheDoor,
+        held: &mut HeldTimes,
+    ) -> Option<Inside> {
+        let clock = self.clock();
+        let mut since = waiting.shut_at.take().unwrap_or_else(|| clock.now());
+        let mut why = self.door.why_shut();
+        if let Some(message) = waiting.too_late.take() {
+            self.turn_away(message, waiting).await;
+        }
+        let mut desk_open = true;
+        loop {
+            tokio::select! {
+                // In first, so that nobody is turned away from an open door.
+                biased;
+                inside = self.door.enter() => {
+                    note(held, since, clock.now(), why);
+                    return Some(inside);
+                }
+                other = self.door.no_longer(why) => {
+                    let now = clock.now();
+                    note(held, since, now, why);
+                    (since, why) = (now, other);
+                }
+                turned_off = self.desk.turned_off.recv(), if desk_open => match turned_off {
+                    Ok((id, how)) => {
+                        waiting.turned_off.insert(id, how);
+                    }
+                    Err(_) => desk_open = false,
+                },
+                message = inbox.recv() => match message {
+                    Ok(message) => self.turn_away(message, waiting).await,
+                    Err(_) => return None,
+                },
+            }
+        }
+    }
+
+    fn clock(&self) -> WorkflowClock {
+        self.services
+            .as_ref()
+            .and_then(|services| services.clock.clone())
+            .unwrap_or_else(|| WorkflowClock::system(crate::local_zone))
+    }
+
+    /// Why nothing can be done now, in the words a person is told.
+    fn why(&self) -> &'static str {
+        let Some(services) = &self.services else {
+            return NOT_SET_UP;
+        };
+        // None: it has opened since.
+        let why = self.door.why_shut().unwrap_or(WhyWaiting::StartingUp);
+        // Without the database nobody will find out who is signed in.
+        if why == WhyWaiting::StartingUp && services.store.has_none() {
+            return NO_STORE;
+        }
+        why.words()
+    }
+
+    async fn turn_away(&self, message: Message, waiting: &mut AtTheDoor) {
+        let why = self.why();
+        match message {
+            Message::Command { command, reply } => {
+                if !self.window_forgets() {
+                    remember(&command, &mut waiting.watched, &mut waiting.listed);
+                }
+                let refusal = WorkflowEvent::Refused(command.refused(WhyNot::NotNow, why));
+                if let Some(reply) = reply {
+                    let _ = reply.send(refusal.clone());
+                }
+                let _ = self.events.send(Event::Workflow(refusal)).await;
+            }
+            Message::Read(read) => read.refuse(if why == STARTING_UP {
+                RunsNotRead::Starting
+            } else {
+                RunsNotRead::Unavailable(why)
+            }),
+            Message::Follow { runs } => {
+                waiting.followed.add(runs);
+            }
+            // Whoever minds the set times has ended with the service, and
+            // plans again when the next one does.
+            Message::Due { .. } | Message::NotStarted { .. } => {}
+        }
+    }
+
+    /// A service that begins as Sovra does: with nothing read, and its driver
+    /// still to come up.
+    fn service(&self, waiting: AtTheDoor, held: Arc<HeldTimes>) -> Service {
+        let given = self.services.as_ref();
+        let parts = Parts {
+            desk: self.desk.reader.clone(),
+            run_door: self.desk.run_door.clone(),
+            talk: self.talk.clone(),
+            definitions: Arc::new(DeskDefinitions::new(self.desk.reader.clone())),
+            events: self.events.clone(),
+            catalogue: self.actions.clone(),
+            clock: self.clock(),
+            held,
+            one_try_at_a_time: Arc::default(),
+            times: SavedTimes::new(given.and_then(|services| services.records.clone())),
+        };
+        let mut coming_up = JoinSet::new();
+        let driver = match given {
+            Some(services) => {
+                coming_up.spawn(bring_up(services.clone(), parts.clone()));
+                Driver::Starting
+            }
+            None => Driver::Absent(NOT_SET_UP),
+        };
+        Service {
+            driver,
+            coming_up,
+            parts,
+            watched: waiting.watched,
+            on_their_way: OnTheirWay::default(),
+            listed: waiting.listed,
+            marked: Marked::default(),
+            told_questions: None,
+            told_standing: None,
+            told_latest: BTreeMap::new(),
+            told_from: None,
+            followed: waiting.followed,
+            turned_off_early: waiting.turned_off,
+            store: None,
+            settings: given.map_or_else(DriverSettings::default, |services| services.settings),
+            asking: BTreeMap::new(),
+            in_chats: InChats::default(),
+            // One may have ended with nobody left to hear of it.
+            look_at: waiting.untold.keys().cloned().collect(),
+            untold: waiting.untold,
+            looking: JoinSet::new(),
+            jobs: JoinSet::new(),
+            starting_by_the_clock: JoinSet::new(),
+            set_times: watch::channel(BTreeMap::new()).1,
+            messages: self.messages.clone(),
+            notices: None,
+        }
+    }
+}
+
+fn note(held: &mut HeldTimes, since: Timestamp, until: Timestamp, why: Option<WhyWaiting>) {
+    if let Some(why) = why {
+        held.note(since, until, why);
+    }
+}
+
+/// What a screen asked to be shown is remembered, and shown once the driver
+/// is up without being asked for again. A change is not remembered: a person
+/// presses again.
+fn remember(command: &WorkflowCommand, watched: &mut Watched, listed: &mut Option<WorkflowId>) {
+    match command {
+        WorkflowCommand::OpenRun { run } => watched.open(run.clone()),
+        WorkflowCommand::ListRuns { workflow } => *listed = Some(workflow.clone()),
+        WorkflowCommand::RunNow { .. }
+        | WorkflowCommand::TryNow { .. }
+        | WorkflowCommand::StopRun { .. }
+        | WorkflowCommand::StopWorkflow { .. }
+        | WorkflowCommand::StopEverything { .. }
+        | WorkflowCommand::ResumeEverything { .. }
+        | WorkflowCommand::Answer { .. }
+        | WorkflowCommand::FinishWaitNow { .. }
+        | WorkflowCommand::MoreRuns { .. }
+        | WorkflowCommand::ListQuestions => {}
+    }
+}
+
 /// Starts the driver once its store is there. A store that cannot be reached
 /// is tried again, so a database that is slow to open does not leave Sovra
 /// without workflows until it is restarted.
-async fn bring_up(
-    services: BringUp,
-    parts: Parts,
-    ready: oneshot::Sender<Result<Up, &'static str>>,
-) {
+async fn bring_up(services: BringUp, parts: Parts) -> Result<Up, &'static str> {
     let BringUp {
         store,
         runner,
@@ -401,8 +556,7 @@ async fn bring_up(
     } = services;
     let Some(store) = store.take().await else {
         tracing::warn!("no store for workflow runs was handed over; workflows cannot run");
-        let _ = ready.send(Err(NO_STORE));
-        return;
+        return Err(NO_STORE);
     };
     let gaps = runner_gaps(&shared_builtin_actions(), runner.as_ref());
     if !gaps.is_empty() {
@@ -449,13 +603,12 @@ async fn bring_up(
         }
         match WorkflowDriver::start(ports.clone()).await {
             Ok(driver) => {
-                let _ = ready.send(Ok(Up {
+                return Ok(Up {
                     driver,
                     store,
                     left,
                     stopped,
-                }));
-                return;
+                });
             }
             Err(error) => {
                 tracing::warn!(%error, "the workflow driver could not start; trying again");
@@ -577,6 +730,8 @@ struct Parts {
     catalogue: LiveActions,
     /// The clock the driver runs by.
     clock: WorkflowClock,
+    /// When this Sovra was open and nothing could start.
+    held: Arc<HeldTimes>,
     /// Held from counting the tries there are to starting one more, so two
     /// presses at once are not both counted as the last there is room for.
     one_try_at_a_time: Arc<tokio::sync::Mutex<()>>,
@@ -754,6 +909,8 @@ struct Looked {
 
 struct Service {
     driver: Driver,
+    /// The one task that starts the driver, until it has.
+    coming_up: JoinSet<Result<Up, &'static str>>,
     parts: Parts,
     /// The run a screen is watching.
     watched: Watched,
@@ -804,18 +961,29 @@ struct Service {
 }
 
 impl Service {
+    /// Until the door shuts, and then what is still to be done once it is open
+    /// again; or until Sovra closes, and then `None`. Either way nothing that
+    /// is saved is open any more afterwards.
     async fn run(
         mut self,
-        inbox: Receiver<Message>,
-        turned_off: Receiver<(WorkflowId, TurnedOff)>,
-        mut started: oneshot::Receiver<Result<Up, &'static str>>,
-    ) {
+        inbox: &Receiver<Message>,
+        turned_off: &Receiver<(WorkflowId, TurnedOff)>,
+        door: &WorkflowDoor,
+    ) -> Option<AtTheDoor> {
         let mut tell_at: Option<tokio::time::Instant> = None;
         let mut look_over: Option<tokio::time::Instant> = None;
         let mut desk_open = true;
-        loop {
+        let mut too_late = None;
+        let shut = loop {
             tokio::select! {
+                () = door.shut() => break true,
                 message = inbox.recv() => match message {
+                    // It was asked after the door had shut, and only looked
+                    // at first.
+                    Ok(message) if door.why_shut().is_some() => {
+                        too_late = Some(message);
+                        break true;
+                    }
                     Ok(Message::Command { command, reply }) => {
                         // Turning a workflow off comes in by another way. What
                         // was turned off before this was pressed is taken up
@@ -835,13 +1003,13 @@ impl Service {
                     Ok(Message::Follow { runs }) => {
                         self.marked.lines.extend(self.followed.add(runs));
                     }
-                    Err(_) => break,
+                    Err(_) => break false,
                 },
                 id = turned_off.recv(), if desk_open => match id {
                     Ok((id, how)) => self.turned_off(id, how),
                     Err(_) => desk_open = false,
                 },
-                driver = &mut started, if matches!(self.driver, Driver::Starting) => {
+                Some(driver) = self.coming_up.join_next(), if !self.coming_up.is_empty() => {
                     self.notices = self.came_up(driver.unwrap_or(Err(SHUT_DOWN)));
                 }
                 notice = next_notice(&mut self.notices) => match notice {
@@ -900,9 +1068,42 @@ impl Service {
                 // told as soon as news ever is.
                 tell_at = Some(tell_at.map_or(due, |at| at.min(due)));
             }
-        }
+        };
+        let shut_at = Some(self.parts.clock.now());
+        self.end(shut).await;
+        shut.then(|| AtTheDoor {
+            shut_at,
+            watched: std::mem::take(&mut self.watched),
+            listed: self.listed.take(),
+            followed: self.followed.untold(),
+            turned_off: std::mem::take(&mut self.turned_off_early),
+            untold: std::mem::take(&mut self.untold),
+            too_late,
+        })
+    }
+
+    /// Ends everything this service has going. With `hear_out`, what a person
+    /// asked for a moment ago and a step that is going get to end by
+    /// themselves, for a short while.
+    async fn end(&mut self, hear_out: bool) {
         self.starting_by_the_clock.shutdown().await;
         self.looking.shutdown().await;
+        // A driver that came up just now is one to be shut down as well.
+        self.coming_up.abort_all();
+        while let Some(came) = self.coming_up.join_next().await {
+            if let Ok(Ok(up)) = came {
+                up.driver.shutdown().await;
+            }
+        }
+        if hear_out {
+            let _ = tokio::time::timeout(COMMANDS_END, async {
+                while self.jobs.join_next().await.is_some() {}
+            })
+            .await;
+            if let Driver::Ready(driver) = &self.driver {
+                driver.close(STEPS_END).await;
+            }
+        }
         self.in_chats.finish().await;
         self.jobs.shutdown().await;
         if let Driver::Ready(driver) = &self.driver {
@@ -995,15 +1196,7 @@ impl Service {
                 });
                 let (known, set_times) = watch::channel(BTreeMap::new());
                 self.set_times = set_times;
-                let times = SetTimes::new(
-                    self.parts.desk.clone(),
-                    self.parts.times.clone(),
-                    self.parts.clock.clone(),
-                    self.settings,
-                    self.parts.events.clone(),
-                    self.messages.clone(),
-                    known,
-                );
+                let times = SetTimes::new(&self.parts, self.settings, self.messages.clone(), known);
                 self.starting_by_the_clock.spawn(times.keep());
                 self.marked.everything = true;
                 self.marked.every_workflow = true;
@@ -1195,25 +1388,7 @@ impl Service {
         let driver = match &self.driver {
             Driver::Ready(driver) => driver.clone(),
             Driver::Starting => {
-                // What a screen asked to be shown is remembered, and shown
-                // once the driver is up without being asked for again. A
-                // change is not remembered: a person presses again.
-                match &command {
-                    WorkflowCommand::OpenRun { run } => self.watched.open(run.clone()),
-                    WorkflowCommand::ListRuns { workflow } => {
-                        self.listed = Some(workflow.clone());
-                    }
-                    WorkflowCommand::RunNow { .. }
-                    | WorkflowCommand::TryNow { .. }
-                    | WorkflowCommand::StopRun { .. }
-                    | WorkflowCommand::StopWorkflow { .. }
-                    | WorkflowCommand::StopEverything { .. }
-                    | WorkflowCommand::ResumeEverything { .. }
-                    | WorkflowCommand::Answer { .. }
-                    | WorkflowCommand::FinishWaitNow { .. }
-                    | WorkflowCommand::MoreRuns { .. }
-                    | WorkflowCommand::ListQuestions => {}
-                }
+                remember(&command, &mut self.watched, &mut self.listed);
                 let refusal = command.refused(WhyNot::NotNow, STARTING_UP);
                 self.parts
                     .answer(reply, WorkflowEvent::Refused(refusal))
@@ -2324,6 +2499,7 @@ async fn start_at_its_time(
         workflow,
         since,
         due_at,
+        held,
     } = due;
     // Only a store that is busy is asked for as long as it takes.
     let not_now = |kind: WhyNot, why: WhyNotStarted| DueWent::NotNow {
@@ -2348,7 +2524,10 @@ async fn start_at_its_time(
     let request = StartRequest {
         workflow: workflow.clone(),
         definition,
-        trigger: StartTrigger::AtATime { due_at: *due_at },
+        trigger: StartTrigger::AtATime {
+            due_at: *due_at,
+            held: *held,
+        },
         input: BTreeMap::new(),
     };
     place.after_the_stops_before_it().await;

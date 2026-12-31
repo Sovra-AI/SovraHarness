@@ -13,6 +13,67 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.78.1] — 2026-12-31
+
+- **What you set up is there after unlocking.** With local encryption and a passphrase, Sovra opened
+  as if your AI models, paired phones, linked chats, notifications and terminal rules were gone.
+  They come back when you unlock it, and nothing is saved over them in the meantime. Before, the
+  next change to linked chats, notifications or terminal rules replaced what you had.
+- **Sovra closes at once while it is locked.** It took ten seconds. Projects also appear sooner
+  after unlocking.
+
+- **Local encryption can be turned on again.** In 0.76.0 it failed for everyone with "Could not
+  encrypt your local memory database", also while the first account was made, and nothing could be
+  saved afterwards until Sovra was opened again. When it cannot be turned on for another reason,
+  Sovra now goes on with your data as it was.
+- **A failed attempt no longer throws away a key that is still needed.** When turning encryption on
+  failed and a file could not be made readable again, its key was deleted and the file was lost.
+  Encryption now stays on then, with the passphrase you chose, and the next unlocking finishes it.
+  What is saved while encryption is being turned off stays readable too.
+- **Workflows run with local encryption on.** In 0.76.0 every run was refused in a Sovra that was
+  opened with encryption on. A step is only done once it is written down in the encrypted file.
+- **Workflows wait while Sovra is locked.** None starts, goes on or takes an answer. After you
+  unlock Sovra each run goes on where it was, and a workflow whose time passed runs once.
+
+- **A sign-in page that shows an error can be got past.** When a connected service has
+  forgotten Sovra, its sign-in page only says that something is wrong. Pressing **Sign in**
+  again, or **Open it again** on a workflow's plan, now introduces Sovra to the service
+  afresh and opens a page that works. Removing the app and adding it again is not needed.
+
+- **In a small window you can go on changing a workflow by writing.** There the workflow
+  covers the chat, and **Back to chat** put it away for good: "add another block after
+  hello" no longer said which workflow it was about, and Sovra could not change it. Now
+  **About "Say hello"** stays over the message box, and **Open** in it leads back.
+
+- A workflow's **Ask the AI** card shows what the AI looks at on a line of its own. After a
+  longer question the card said "Looks at" and nothing more.
+- In a small window, the line about your last answer goes once the run is over: the cards show
+  the answer, and the picture gets the room.
+
+- Taking a step out of a long workflow is quicker. With 100 questions in it, taking one out needed
+  27 times as much work before. What Sovra asks you to agree to is the same.
+
+- **Local encryption now covers two more files.** What the file steps of your workflows did, with
+  the names of files and folders, and what each connected service offers. Both are encrypted when
+  you turn encryption on and readable again when you turn it off.
+- **If Sovra stops while encryption is being turned off, unlocking puts it right.** Before, files
+  that were readable by then stayed readable although encryption was on. Unlocking now encrypts
+  them. Turn encryption off again if you still want that.
+
+- **A workflow that missed its time says when that was because Sovra was locked**, or because
+  nobody was signed in. Before, it always said that Sovra was most likely closed or the computer
+  asleep.
+
+- **Workflows wait while nobody is signed in.** Signing out now stops them as a lock does. None
+  starts, goes on or takes an answer. After you sign in each run goes on where it was, and a
+  workflow whose time passed runs once.
+- **No workflow is shown while Sovra is locked or nobody is signed in.** Not in the window, not in
+  a chat, not on a phone and not in a notification. Whoever asks for one is told why, and what
+  to do.
+- **Connected apps are there again after a locked start.** A Sovra that started locked took the
+  list of connected services for an empty one, also after you unlocked it, and could save that
+  empty list. It now reads the list when you unlock.
+
 ## [0.78.0] — 2026-12-31
 
 - **Follow deep research and open the sources.** Expand a step in chat on your
@@ -6755,7 +6816,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.1...HEAD
+[0.78.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.78.0...v0.78.1
 [0.78.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.77.0...v0.78.0
 [0.77.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.2...v0.77.0
 [0.76.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.76.1...v0.76.2

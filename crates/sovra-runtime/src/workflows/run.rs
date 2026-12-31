@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sovra_core::Timestamp;
@@ -39,6 +40,9 @@ pub(super) struct Shared {
     pub(super) notices: broadcast::Sender<Notice>,
     /// The working copies trial runs are run on.
     pub(super) copies: TrialCopies,
+    /// The driver is about to stop: nothing further is begun, and a run goes
+    /// on under the next driver from what it wrote down.
+    pub(super) closing: AtomicBool,
 }
 
 impl Shared {
@@ -420,6 +424,9 @@ impl Carrier {
             if !self.state.is_in_progress() {
                 return Ok(RunEnd::Ended);
             }
+            if self.shared.closing.load(Ordering::SeqCst) {
+                return Ok(RunEnd::Waiting);
+            }
             let now = self.shared.now();
             let stopped = self.state.stopped().is_some();
             let over = self
@@ -449,7 +456,7 @@ impl Carrier {
             for effect in effects {
                 // A stop or an answer that has arrived comes before the next
                 // thing the run starts.
-                if self.mail.has_any() {
+                if self.mail.has_any() || self.shared.closing.load(Ordering::SeqCst) {
                     break;
                 }
                 self.perform(effect).await?;

@@ -103,20 +103,32 @@ profile in the sidebar). See
   sidebar lock button, `/lock`, or optional idle auto-lock at 15 min / 30 min /
   1 hour) flushes encrypted memory, unmounts the in-memory store, wipes the
   DEK, clears visible UI workspace state, pauses paired-phone remote control
-  (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+  (`"Sovra is locked on this computer."`), makes
+  [workflows](#workflows) wait, and shows the Unlock screen.
   Startup does not load workspace data or allow paired-phone remote control
-  while locked or signed out.
+  while locked or signed out. What could not be read then is not taken for
+  empty and nothing is saved over it. AI models, chat links, notifications,
+  terminal rules, paired phones and projects are read after unlocking.
 - **Covered stores when enabled:** `memory/` (`SurrealStore` runs in memory
   via `kv-mem` while unlocked and persists atomically to `memory/memory.sve1`,
-  leaving zero plaintext SurrealKV files on disk while encrypted),
+  leaving zero plaintext SurrealKV files on disk while encrypted; workflows and
+  their runs are in it), the records of workflows' file steps
+  (`workflow-records/`: names of files and folders, and a mark of their content),
   `attachments/`, `code/snapshots/`, `code/` (`sessions.json`, conversation
   files and `unfinished/`), `schedules.json`, `notifications/`,
-  `models/connections.json`, `connected-services/services.json`,
+  `models/connections.json`, `connected-services/` (`services.json` and
+  `services-offered.json`, what each linked service offers),
   `storage/places.json`, `terminal/settings.json`, `remote-control/phones.json`,
   `plugins/` (`plugins.json` and plugin workspace data), and `groups/`
   (`groups.db` records, sealed while encryption is on, or `group*.json` if the
   database cannot be opened). Turning encryption on or off migrates these stores
-  atomically without a restart; on SSDs and copy-on-write filesystems,
+  atomically without a restart. If Sovra stops halfway, in either direction,
+  encryption stays on and the next unlocking encrypts what was left readable.
+  The same holds when turning it on fails and a file cannot be brought back:
+  the key is only removed once nothing is encrypted with it. A profile that was
+  encrypted in 0.76.0 keeps a readable `services-offered.json` until a service
+  next connects.
+  On SSDs and copy-on-write filesystems,
   deleting prior plaintext files when turning encryption on later does not
   guarantee physical erasure of old blocks (enabling it during first-time
   setup avoids writing plaintext first).
@@ -530,8 +542,19 @@ computer then.
 **A workflow with a set time starts by itself while it is switched on**, as long as Sovra is
 open and whether or not you are there. What starts is the version you last said yes to, at
 most once for each time, and never for a time before you switched it on. If times were missed
-while Sovra was closed or the computer was asleep, it starts once when Sovra is open again.
-It does not start while everything is stopped, nor after you switched it off.
+while Sovra was closed or locked, while nobody was signed in, or while the computer was asleep,
+it starts once when Sovra is
+back. It does not start while everything is stopped, nor after you switched it off.
+
+**While Sovra is locked or nobody is signed in, workflows wait.** No run starts, goes on,
+comes due or is answered. No workflow is shown, changed or built either: not in the window, not
+in a chat, not on a paired phone and not in a notification. A step that is going gets about two
+seconds to finish and is then cut off. After you unlock Sovra and sign in, each run goes on from what it had written down. A
+step that was cut off is looked into first, and Sovra asks you when it cannot tell whether it
+was done. Locking never waits longer than about ten seconds for a workflow.
+
+**A step is carried out only after the entry that announces it is on the disk**, with local
+encryption on too.
 
 **A test run changes nothing.** You never have to do one. It shows what each step would do and
 asks its questions, and an answer to one lets nothing through in a real run. It does really
@@ -734,8 +757,9 @@ suggestion declined.
 
 **What is kept.** Every run, a test run too, keeps a history in Sovra's data folder. It holds
 what each step was given and gave back: file names, up to 128 KB of text from each file read,
-the words of questions, and your answers. It is not encrypted. Other programs running under
-your account can read it and change it.
+the words of questions, and your answers. It is encrypted only while you have
+[local encryption](#data-and-execution-boundaries) turned on. Without that, other programs running under your
+account can read it and change it.
 
 - Deleting a workflow deletes the history of all its runs. A run that is still going is
   stopped first.

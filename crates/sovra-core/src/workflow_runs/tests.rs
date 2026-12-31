@@ -78,6 +78,7 @@ fn a_run_says_on_the_persons_clock_what_started_it() {
     assert_eq!(by_hand.words_at(Timestamp(0), &zone), by_hand.words());
     let by_itself = StartedBy::AtATime {
         due_at: Timestamp(8 * 3_600_000),
+        held: None,
     };
     assert_eq!(
         by_itself.words_at(Timestamp(8 * 3_600_000 + 500), &zone),

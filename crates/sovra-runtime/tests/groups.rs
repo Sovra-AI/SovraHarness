@@ -445,6 +445,18 @@ impl Computer {
         Self::start_full(net, n, helper, Arc::new(MemoryStore::default()))
     }
 
+    /// Switches the computer off, and waits until it is. Before that it may still save,
+    /// over what a test writes into its record or what it saves when switched on again.
+    async fn switch_off(self) {
+        let stopped = self.client.stopped();
+        self.client
+            .send(Command::Shutdown)
+            .expect("runtime accepts commands");
+        tokio::time::timeout(WAIT, stopped)
+            .await
+            .expect("it stops in time");
+    }
+
     /// The same computer switched on again with what it saved.
     fn restart(net: &Arc<Network>, n: u8, store: Arc<MemoryStore>) -> Self {
         Self::start_full(net, n, None, store)
@@ -655,7 +667,7 @@ async fn every_share_is_signed_into_an_audit_history_that_is_rechecked_on_start(
     assert!(!json.contains("MOT"));
     let fingerprint = summary.fingerprint.clone();
     let store = mum.store.clone();
-    drop(mum);
+    mum.switch_off().await;
 
     // Switched on again: the history re-verifies and keeps growing.
     let again = Computer::restart(&net, 41, store.clone());
@@ -663,7 +675,7 @@ async fn every_share_is_signed_into_an_audit_history_that_is_rechecked_on_start(
     let reloaded = again.audit(|s| s.records == 1).await;
     assert!(reloaded.checked);
     assert_eq!(reloaded.fingerprint, fingerprint);
-    drop(again);
+    again.switch_off().await;
 
     // Someone edits the saved history: it no longer verifies and is not extended.
     {
@@ -1296,7 +1308,7 @@ async fn a_key_id_handed_out_twice_with_different_keys_hides_nothing() {
     dad.knowledge(|details| has(details, "blue pot")).await;
     let store = dad.store.clone();
     let dad_device = dad.device;
-    drop(dad);
+    dad.switch_off().await;
 
     // Sam's computer signs a second grant of Mum's key id, written as if it had
     // never seen hers and dated before it, carrying a different key for Dad, and
@@ -1561,7 +1573,7 @@ async fn the_warning_about_a_rewritten_history_is_still_there_after_a_restart() 
     });
     dad.roster(|state| state.people.len() == 2).await;
     let store = dad.store.clone();
-    drop(dad);
+    dad.switch_off().await;
     // What `keep_fork_warning` saves when a checkpoint shows a rewrite.
     store
         .0
@@ -3314,7 +3326,7 @@ async fn a_link_sent_far_away_works_after_a_restart_and_stops_when_cancelled() {
 
     // Mum's computer is switched off overnight. Dad uses yesterday's link.
     let store = mum.store.clone();
-    drop(mum);
+    mum.switch_off().await;
     let mum = Computer::restart(&net, 81, store);
     mum.send(GroupCommand::Load);
     mum.invites(|invites| invites.len() == 1).await;
@@ -3960,7 +3972,7 @@ async fn a_computer_can_be_in_several_groups_and_keeps_them_apart() {
 
     // Switched off and on again: both groups are still there.
     let (store, more) = (dad.store.clone(), dad.more.clone());
-    drop(dad);
+    dad.switch_off().await;
     let dad = Computer::restart_all(&net, 102, store, more);
     dad.send(GroupCommand::Load);
     assert_eq!(
@@ -4424,7 +4436,9 @@ async fn a_saved_group_that_cannot_be_read_is_kept_and_said_and_read_again_later
     let net = Arc::new(Network::default());
     let store = {
         let mum = founded(&net, 71).await;
-        mum.store.clone()
+        let store = mum.store.clone();
+        mum.switch_off().await;
+        store
     };
     let saved = store.0.lock().expect("not poisoned").clone();
     assert!(saved.group.is_some());
@@ -4478,7 +4492,9 @@ async fn one_unreadable_group_among_several_is_never_tidied_away() {
             computer_name: "Office PC".into(),
         });
         dad.groups(|groups| groups.len() == 2).await;
-        (dad.store.clone(), dad.more.clone())
+        let saved = (dad.store.clone(), dad.more.clone());
+        dad.switch_off().await;
+        saved
     };
     let work = more.0.lock().expect("not poisoned")[0].clone();
     let saved = work.0.lock().expect("not poisoned").clone();

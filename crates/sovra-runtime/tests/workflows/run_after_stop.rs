@@ -104,7 +104,10 @@ async fn run_after_stop_begins_when_the_last_step_is_over_and_not_before() {
         Ok(StartOutcome::Skipped)
     );
     let mut due = rig.request("two", "none");
-    due.trigger = StartTrigger::AtATime { due_at: rig.now() };
+    due.trigger = StartTrigger::AtATime {
+        due_at: rig.now(),
+        held: None,
+    };
     assert_eq!(driver.start_run(due).await, Ok(StartOutcome::Skipped));
 
     // The last step takes nearly all the time it has. The start still waits.
@@ -140,7 +143,10 @@ async fn a_start_by_itself_is_still_skipped_for_a_run_that_was_stopped() {
     stop(&driver, &first).await;
 
     let mut due = rig.request("two", "none");
-    due.trigger = StartTrigger::AtATime { due_at: rig.now() };
+    due.trigger = StartTrigger::AtATime {
+        due_at: rig.now(),
+        held: None,
+    };
     assert_eq!(driver.start_run(due).await, Ok(StartOutcome::Skipped));
     // It is written down with the workflow's other set times, and takes no
     // room from the presses that are listed here.

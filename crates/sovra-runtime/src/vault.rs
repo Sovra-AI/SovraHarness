@@ -21,6 +21,7 @@ use sovra_providers::vault::{VaultManager, VaultManifest, VaultMigrationState};
 
 use crate::MemoryFactory;
 use crate::private_storage::migrate_private_file;
+use crate::workflow_door::WorkflowDoor;
 
 pub(crate) const DOMAIN_CODE: &str = "code";
 pub(crate) const DOMAIN_SCHEDULES: &str = "schedules";
@@ -31,6 +32,16 @@ pub(crate) const DOMAIN_TERMINAL: &str = "terminal";
 pub(crate) const DOMAIN_REMOTE_CONTROL: &str = "remote-control";
 
 const AUTO_LOCK_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+/// How long locking, or turning encryption on or off, waits for workflow runs
+/// to let go of what they have open. They need a moment to finish what they
+/// are writing down; a step that takes longer is cut off and looked into later.
+const WORKFLOWS_LET_GO: Duration = Duration::from_secs(10);
+/// How often opening memory is tried while something may still have it open,
+/// and how long it waits in between.
+const OPEN_TRIES: usize = 15;
+const OPEN_NAP: Duration = Duration::from_millis(100);
+const MEMORY_BUSY: &str = "Sovra is still saving or reading something, so local encryption was \
+                           not turned on. Try again in a moment.";
 
 /// Async callback that opens or migrates a [`MemoryStore`].
 pub type VaultMemoryOp =
@@ -44,12 +55,16 @@ pub type VaultFlushOp =
 pub type VaultMigrateAdaptersOp = Arc<dyn Fn(bool) -> Result<(), String> + Send + Sync>;
 
 /// Local encryption wiring supplied by the composition root (`sovra-app`).
+#[derive(Clone)]
 pub struct VaultConfig {
     pub data_dir: PathBuf,
     pub manager: VaultManager,
     pub cipher: SharedVaultCipher,
     pub open_encrypted_memory: VaultMemoryOp,
     pub migrate_memory_to_encrypted: VaultMemoryOp,
+    /// Opens memory unencrypted again after `migrate_memory_to_encrypted`, or
+    /// anything after it, went wrong. The key is still there.
+    pub reopen_plaintext_memory: VaultMemoryOp,
     pub migrate_memory_to_plaintext: VaultMemoryOp,
     pub flush_encrypted_memory: VaultFlushOp,
     pub migrate_adapters: VaultMigrateAdaptersOp,
@@ -66,10 +81,13 @@ impl std::fmt::Debug for VaultConfig {
 }
 
 /// Shared gate blocking paired phones whenever the vault is locked or the user
-/// is signed out of saved local accounts.
-#[derive(Clone, Default)]
+/// is signed out of saved local accounts. Workflow runs are behind a door of
+/// their own that shuts with a lock, because what they have open has to be let
+/// go of.
+#[derive(Clone)]
 pub(crate) struct WorkspaceAccessGate {
     inner: Arc<GateInner>,
+    workflows: WorkflowDoor,
 }
 
 struct GateInner {
@@ -89,13 +107,37 @@ impl Default for GateInner {
 }
 
 impl WorkspaceAccessGate {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    pub(crate) fn new(workflows: WorkflowDoor) -> Self {
+        Self {
+            inner: Arc::default(),
+            workflows,
+        }
     }
 
     pub(crate) fn set_vault_locked(&self, locked: bool) {
         self.inner.vault_locked.store(locked, Ordering::SeqCst);
         self.refresh();
+        self.workflows.set_locked(locked);
+    }
+
+    /// The saved data is about to be moved or put away: no run begins or goes
+    /// on from here, and nobody is busy with one any more when this returns.
+    pub(crate) async fn workflows_stand_back(&self) {
+        if !self.workflows.clear(WORKFLOWS_LET_GO).await {
+            tracing::warn!("a workflow was still running when saved data was put away");
+        }
+    }
+
+    /// Lets go of the store of the runs, which would keep the database open.
+    /// They wait for the next one.
+    pub(crate) fn workflows_let_go(&self) {
+        self.workflows.let_go();
+    }
+
+    /// The saved data stays where it is again. `there` says whether it can be
+    /// opened at all.
+    pub(crate) fn workflows_may_go_on(&self, there: bool) {
+        self.workflows.moved(there);
     }
 
     pub(crate) fn set_auth_signed_out(&self, signed_out: bool) {
@@ -103,6 +145,7 @@ impl WorkspaceAccessGate {
             .auth_signed_out
             .store(signed_out, Ordering::SeqCst);
         self.refresh();
+        self.workflows.set_signed_out(signed_out);
     }
 
     pub(crate) fn flag(&self) -> Arc<AtomicBool> {
@@ -157,6 +200,16 @@ impl RuntimeFileTargets {
         if let Some(path) = mcp_catalogue {
             add_file(path.to_path_buf(), DOMAIN_MCP);
         }
+        // What each connected app offers is kept beside the list of them.
+        for folder in [
+            Some(data_dir.join("connected-services").as_path()),
+            mcp_catalogue.and_then(Path::parent),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            add_file(folder.join(crate::mcp::OFFERED_FILE), DOMAIN_MCP);
+        }
         add_file(data_dir.join("storage").join("places.json"), DOMAIN_STORAGE);
         if let Some(dir) = storage_dir {
             add_file(dir.join("places.json"), DOMAIN_STORAGE);
@@ -190,53 +243,103 @@ impl RuntimeFileTargets {
         Self { fixed, code_dirs }
     }
 
+    /// Every file there may be now, with what it is encrypted for.
+    fn files(&self) -> Vec<(PathBuf, &'static str)> {
+        let code = self.code_dirs.iter().flat_map(|dir| code_files(dir));
+        self.fixed
+            .iter()
+            .cloned()
+            .chain(code.map(|path| (path, DOMAIN_CODE)))
+            .collect()
+    }
+
     fn migrate_all(&self, cipher: &SharedVaultCipher, encrypt: bool) -> Result<(), String> {
-        for (path, domain) in &self.fixed {
-            migrate_private_file(path, domain, cipher, encrypt)?;
-        }
-        for code_dir in &self.code_dirs {
-            migrate_code_dir(code_dir, cipher, encrypt)?;
+        for (path, domain) in self.files() {
+            migrate_private_file(&path, domain, cipher, encrypt)?;
         }
         Ok(())
     }
+
+    /// Decrypts all of them that are encrypted, after encryption could not be turned on.
+    /// One that does not work does not keep the others from it. An error means that one
+    /// may still be encrypted, so its key is needed.
+    fn bring_back(&self, cipher: &SharedVaultCipher) -> Result<(), String> {
+        let mut left = Ok(());
+        for (path, domain) in self.files() {
+            let brought = migrate_private_file(&path, domain, cipher, false);
+            // A folder or a link that stands where the file should be may be why encryption
+            // could not be turned on. Sovra writes through neither, so nothing is encrypted.
+            let is_in_the_way =
+                std::fs::symlink_metadata(&path).is_ok_and(|found| !found.is_file());
+            if !is_in_the_way {
+                left = left.and(brought);
+            }
+        }
+        left
+    }
 }
 
-fn migrate_code_dir(
-    code_dir: &Path,
-    cipher: &SharedVaultCipher,
-    encrypt: bool,
-) -> Result<(), String> {
-    migrate_private_file(
-        &code_dir.join("sessions.json"),
-        DOMAIN_CODE,
-        cipher,
-        encrypt,
-    )?;
-    if let Ok(entries) = std::fs::read_dir(code_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.starts_with("conversation-")
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-            {
-                migrate_private_file(&path, DOMAIN_CODE, cipher, encrypt)?;
-            }
+/// Encrypts what a Sovra that stopped while it was turning encryption on or
+/// off left unencrypted. Gives back the manifest as it is then.
+///
+/// Encryption is on for as long as there is a manifest, whichever way it was
+/// going. So a stop while it was being turned off is made good in the same
+/// direction, as opening the memory does: the person turns it off again. What
+/// cannot be finished now is tried again at the next unlocking.
+async fn finish_migration(
+    config: &VaultConfig,
+    targets: &RuntimeFileTargets,
+    manifest: VaultManifest,
+) -> VaultManifest {
+    match manifest.state {
+        VaultMigrationState::Active => return manifest,
+        VaultMigrationState::MigratingToEncrypted | VaultMigrationState::MigratingToPlaintext => {}
+    }
+    let targets = targets.clone();
+    let cipher = config.cipher.clone();
+    let adapters = Arc::clone(&config.migrate_adapters);
+    let manager = config.manager.clone();
+    let finished = tokio::task::spawn_blocking(move || -> Result<VaultManifest, String> {
+        targets.migrate_all(&cipher, true)?;
+        adapters(true)?;
+        manager
+            .set_migration_state(VaultMigrationState::Active)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .unwrap_or_else(|_| Err("File encryption worker stopped unexpectedly.".to_owned()));
+    match finished {
+        Ok(updated) => updated,
+        Err(error) => {
+            tracing::warn!(%error, "could not finish encrypting local files; trying again at the next unlocking");
+            manifest
         }
     }
-    let unfinished = code_dir.join("unfinished");
-    if let Ok(entries) = std::fs::read_dir(&unfinished) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "json") {
-                migrate_private_file(&path, DOMAIN_CODE, cipher, encrypt)?;
-            }
-        }
-    }
-    Ok(())
+}
+
+/// The files with coding sessions that are in this folder now.
+fn code_files(code_dir: &Path) -> Vec<PathBuf> {
+    let found = |dir: &Path, prefix: &str| -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(prefix))
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            })
+            .collect()
+    };
+    let mut files = vec![code_dir.join("sessions.json")];
+    files.extend(found(code_dir, "conversation-"));
+    files.extend(found(&code_dir.join("unfinished"), ""));
+    files
 }
 
 /// Startup state produced before dependent runtimes and `Event::Ready`.
@@ -352,31 +455,13 @@ impl VaultRuntime {
                     None
                 };
 
-                if let Some((mut unlocked_manifest, cipher)) = keychain_unlocked {
+                if let Some((unlocked_manifest, cipher)) = keychain_unlocked {
                     config.cipher.unlock(cipher);
                     match open_checked(&config.open_encrypted_memory).await {
                         Ok(store) => {
                             let switchable = Arc::new(SwitchableMemoryStore::new(store));
-                            if unlocked_manifest.state == VaultMigrationState::MigratingToEncrypted
-                            {
-                                let resume_targets = targets.clone();
-                                let resume_cipher = config.cipher.clone();
-                                let resume_adapters = Arc::clone(&config.migrate_adapters);
-                                let resume_manager = config.manager.clone();
-                                if let Ok(Ok(updated)) = tokio::task::spawn_blocking(
-                                    move || -> Result<VaultManifest, String> {
-                                        resume_targets.migrate_all(&resume_cipher, true)?;
-                                        resume_adapters(true)?;
-                                        resume_manager
-                                            .set_migration_state(VaultMigrationState::Active)
-                                            .map_err(|e| e.to_string())
-                                    },
-                                )
-                                .await
-                                {
-                                    unlocked_manifest = updated;
-                                }
-                            }
+                            let unlocked_manifest =
+                                finish_migration(&config, &targets, unlocked_manifest).await;
                             gate.set_vault_locked(false);
                             let status =
                                 config.manager.status_from(Some(&unlocked_manifest), false);
@@ -397,6 +482,7 @@ impl VaultRuntime {
                         Err(error) => {
                             tracing::error!(%error, "failed to open encrypted memory after keychain unlock; staying locked");
                             config.cipher.lock();
+                            gate.workflows_let_go();
                         }
                     }
                 }
@@ -508,6 +594,36 @@ async fn open_checked(factory: &VaultMemoryOp) -> Result<Arc<dyn MemoryStore>, M
     Ok(store)
 }
 
+/// Opens memory, and tries again while whoever had it open may still be
+/// closing it.
+async fn open_patiently(factory: &VaultMemoryOp) -> Result<Arc<dyn MemoryStore>, MemoryError> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match open_checked(factory).await {
+            Err(error @ MemoryError::Unavailable(_)) if tries < OPEN_TRIES => {
+                tracing::debug!(%error, tries, "waiting for the memory store to be let go of");
+                tokio::time::sleep(OPEN_NAP).await;
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Waits until nobody else holds `store`, and closes it: `SurrealKV` releases
+/// `memory/LOCK` with the last one. Gives it back when somebody still does.
+async fn close(store: Arc<dyn MemoryStore>) -> Result<(), Arc<dyn MemoryStore>> {
+    for _ in 0..100 {
+        if Arc::strong_count(&store) <= 1 {
+            drop(store);
+            tokio::task::yield_now().await;
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    Err(store)
+}
+
 fn off_status() -> VaultStatus {
     VaultStatus {
         loaded: true,
@@ -597,6 +713,7 @@ impl Actor {
         if idle >= Duration::from_secs(u64::from(minutes) * 60) {
             tracing::info!(minutes, "auto-locking encrypted workspace after inactivity");
             self.lock().await;
+            self.workflows_may_go_on().await;
         }
     }
 
@@ -650,7 +767,21 @@ impl Actor {
         true
     }
 
+    /// Whatever was done with the saved data is done.
+    async fn workflows_may_go_on(&self) {
+        let there = match &self.switchable {
+            Some(switchable) => self.locked || switchable.is_mounted().await,
+            None => true,
+        };
+        self.hooks.gate.workflows_may_go_on(there);
+    }
+
     async fn handle(&mut self, command: VaultCommand) {
+        self.carry_out(command).await;
+        self.workflows_may_go_on().await;
+    }
+
+    async fn carry_out(&mut self, command: VaultCommand) {
         match command {
             VaultCommand::Load => self.emit_status().await,
             VaultCommand::Enable {
@@ -700,7 +831,7 @@ impl Actor {
         unlock_mode: UnlockMode,
         auto_lock: AutoLockDuration,
     ) {
-        let (Some(config), Some(switchable)) = (self.config.as_ref(), self.switchable.as_ref())
+        let (Some(config), Some(switchable)) = (self.config.clone(), self.switchable.clone())
         else {
             self.fail("Local encryption is unavailable in this session.".into())
                 .await;
@@ -748,53 +879,33 @@ impl Actor {
             }
         };
 
+        // A run that is going has the database open, and what it still writes
+        // has to be in what is encrypted now.
+        self.hooks.gate.workflows_stand_back().await;
+        // Memory queries in flight have it open too. When one does not end,
+        // nothing has been touched yet and Sovra goes on with what it had.
+        if let Some(previous) = switchable.unmount().await
+            && let Err(previous) = close(previous).await
+        {
+            switchable.mount(previous).await;
+            self.forget_new_key(&config).await;
+            self.emit_status().await;
+            self.fail(MEMORY_BUSY.into()).await;
+            return;
+        }
+        self.hooks.gate.workflows_let_go();
         config.cipher.unlock(cipher);
 
-        // Unmount and wait for any in-flight MemoryStore queries to release their
-        // `Arc` clones so SurrealKV drops and releases `memory/LOCK` before migration.
-        if let Some(previous) = switchable.unmount().await {
-            for _ in 0..100 {
-                if Arc::strong_count(&previous) <= 1 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+        let encrypted_store = match open_patiently(&config.migrate_memory_to_encrypted).await {
+            Ok(store) => store,
+            Err(error) => {
+                self.undo_enable(&config, &switchable, manifest).await;
+                self.fail(format!(
+                    "Could not encrypt your local memory database: {error}"
+                ))
+                .await;
+                return;
             }
-            drop(previous);
-            tokio::task::yield_now().await;
-        }
-
-        let mut last_error = None;
-        let mut encrypted_store = None;
-        for attempt in 0..15 {
-            match open_checked(&config.migrate_memory_to_encrypted).await {
-                Ok(store) => {
-                    encrypted_store = Some(store);
-                    break;
-                }
-                Err(error @ MemoryError::Unavailable(_)) if attempt < 14 => {
-                    tracing::debug!(%error, attempt, "waiting for memory store lock release before encryption migration");
-                    last_error = Some(error);
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                Err(error) => {
-                    last_error = Some(error);
-                    break;
-                }
-            }
-        }
-        let Some(encrypted_store) = encrypted_store else {
-            let error = last_error.unwrap_or_else(|| {
-                MemoryError::Unavailable("Could not open local memory store for encryption.".into())
-            });
-            config.cipher.set_plaintext();
-            let cleanup_manager = config.manager.clone();
-            let _ = tokio::task::spawn_blocking(move || cleanup_manager.remove_vault()).await;
-            self.emit_status().await;
-            self.fail(format!(
-                "Could not encrypt your local memory database: {error}"
-            ))
-            .await;
-            return;
         };
         switchable.mount(encrypted_store).await;
 
@@ -814,29 +925,31 @@ impl Actor {
             let rollback_targets = self.targets.clone();
             let rollback_cipher = config.cipher.clone();
             let rollback_adapters = Arc::clone(&config.migrate_adapters);
-            let _ = tokio::task::spawn_blocking(move || {
-                let _ = rollback_targets.migrate_all(&rollback_cipher, false);
-                let _ = rollback_adapters(false);
+            let rolled_back = tokio::task::spawn_blocking(move || {
+                // Each is tried, whatever became of the other.
+                let files = rollback_targets.bring_back(&rollback_cipher);
+                let adapters = rollback_adapters(false);
+                files.and(adapters)
             })
-            .await;
-            if let Some(store) = switchable.unmount().await {
-                let _ = (config.flush_encrypted_memory)(store).await;
-            }
-            if let Ok(plain) = open_checked(&config.migrate_memory_to_plaintext).await {
-                switchable.mount(plain).await;
-                let cleanup_manager = config.manager.clone();
-                let _ = tokio::task::spawn_blocking(move || cleanup_manager.remove_vault()).await;
-                config.cipher.set_plaintext();
-                self.emit_status().await;
-            } else {
-                // Keep encrypted vault unlocked so user data remains accessible.
-                if let Ok(store) = open_checked(&config.open_encrypted_memory).await {
-                    switchable.mount(store).await;
-                }
+            .await
+            .unwrap_or_else(|_| Err("File decryption worker stopped unexpectedly.".to_owned()));
+            if let Err(left) = rolled_back {
+                // Something may still be encrypted, and the new key is all that opens it.
+                // So Sovra is encrypted after all. Each unlocking tries to finish it.
+                tracing::error!(%left, "files could not be brought back; keeping the new key");
                 self.manifest = Some(manifest);
                 self.locked = false;
                 self.emit_status().await;
+                self.fail(format!(
+                    "Could not finish encrypting local files: {}. Some of them may be \
+                     encrypted already, so encryption stays on, with the passphrase you just chose. Sovra \
+                     tries the others again the next time you unlock it.",
+                    error.trim_end_matches('.')
+                ))
+                .await;
+                return;
             }
+            self.undo_enable(&config, &switchable, manifest).await;
             self.fail(format!("Could not finish encrypting local files: {error}"))
                 .await;
             return;
@@ -872,6 +985,70 @@ impl Actor {
             .await;
         self.emit_status_with_notice("Local data encryption is now turned on.")
             .await;
+    }
+
+    /// The key that was made a moment ago opens nothing yet.
+    async fn forget_new_key(&self, config: &VaultConfig) {
+        config.cipher.set_plaintext();
+        let manager = config.manager.clone();
+        let removed = tokio::task::spawn_blocking(move || manager.remove_vault()).await;
+        if !matches!(removed, Ok(Ok(()))) {
+            tracing::warn!("the key of an encryption that was not turned on could not be removed");
+        }
+    }
+
+    /// Encryption could not be turned on, so Sovra goes on as it was: memory
+    /// is opened unencrypted again, and the new key is thrown away.
+    ///
+    /// Where memory cannot be opened without that key, the key is kept,
+    /// because it may be all that opens what was saved. Sovra is encrypted
+    /// then after all, and locked when that cannot be opened either. Each
+    /// unlocking tries to finish what was begun.
+    async fn undo_enable(
+        &mut self,
+        config: &VaultConfig,
+        switchable: &SwitchableMemoryStore,
+        manifest: VaultManifest,
+    ) {
+        self.hooks.gate.workflows_let_go();
+        if let Some(store) = switchable.unmount().await
+            && let Err(error) = (config.flush_encrypted_memory)(store).await
+        {
+            tracing::warn!(%error, "could not flush encrypted memory before undoing encryption");
+        }
+        match open_patiently(&config.reopen_plaintext_memory).await {
+            Ok(plain) => {
+                switchable.mount(plain).await;
+                self.forget_new_key(config).await;
+                self.emit_status().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "memory could not be opened unencrypted again; keeping the new key");
+                self.manifest = Some(manifest);
+                self.open_encrypted_or_lock(config, switchable).await;
+            }
+        }
+    }
+
+    /// Goes on with the encrypted memory that is there. When it cannot be
+    /// opened, Sovra locks itself, so that unlocking it tries again.
+    async fn open_encrypted_or_lock(
+        &mut self,
+        config: &VaultConfig,
+        switchable: &SwitchableMemoryStore,
+    ) {
+        self.hooks.gate.workflows_let_go();
+        match open_patiently(&config.open_encrypted_memory).await {
+            Ok(store) => {
+                switchable.mount(store).await;
+                self.locked = false;
+                self.emit_status().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "encrypted memory could not be opened; locking Sovra");
+                self.lock().await;
+            }
+        }
     }
 
     async fn unlock_with_passphrase(&mut self, passphrase: String) {
@@ -945,7 +1122,7 @@ impl Actor {
 
     async fn finish_unlock(
         &mut self,
-        mut manifest: VaultManifest,
+        manifest: VaultManifest,
         cipher: Arc<dyn sovra_core::vault::VaultCipher>,
         switchable: Arc<SwitchableMemoryStore>,
     ) {
@@ -957,6 +1134,7 @@ impl Actor {
             Ok(store) => store,
             Err(error) => {
                 config.cipher.lock();
+                self.hooks.gate.workflows_let_go();
                 self.fail(format!("Could not open encrypted memory: {error}"))
                     .await;
                 return;
@@ -964,25 +1142,7 @@ impl Actor {
         };
         switchable.mount(store).await;
 
-        if manifest.state == VaultMigrationState::MigratingToEncrypted {
-            let targets = self.targets.clone();
-            let cipher_handle = config.cipher.clone();
-            let adapters = Arc::clone(&config.migrate_adapters);
-            let manager = config.manager.clone();
-            if let Ok(Ok(updated)) =
-                tokio::task::spawn_blocking(move || -> Result<VaultManifest, String> {
-                    targets.migrate_all(&cipher_handle, true)?;
-                    adapters(true)?;
-                    manager
-                        .set_migration_state(VaultMigrationState::Active)
-                        .map_err(|e| e.to_string())
-                })
-                .await
-            {
-                manifest = updated;
-            }
-        }
-
+        let manifest = finish_migration(config, &self.targets, manifest).await;
         self.manifest = Some(manifest);
         self.locked = false;
         self.startup_error = None;
@@ -1011,6 +1171,12 @@ impl Actor {
             return;
         }
 
+        // Nothing new is let in from here, and runs put away what they have
+        // open while it can still be written down.
+        self.hooks.gate.set_vault_locked(true);
+        self.hooks.gate.workflows_stand_back().await;
+        self.hooks.gate.workflows_let_go();
+
         // Flush encrypted memory BEFORE locking the cipher (zeroizing the DEK).
         if let Some(store) = switchable.unmount().await
             && let Err(error) = (config.flush_encrypted_memory)(store).await
@@ -1020,7 +1186,6 @@ impl Actor {
         config.cipher.lock();
         self.locked = true;
         self.pending_recovery_key = None;
-        self.hooks.gate.set_vault_locked(true);
         (self.hooks.on_lock)();
 
         self.emit(VaultEvent::Locked).await;
@@ -1160,7 +1325,7 @@ impl Actor {
     }
 
     async fn disable(&mut self, current_passphrase: String) {
-        let (Some(config), Some(switchable)) = (self.config.as_ref(), self.switchable.as_ref())
+        let (Some(config), Some(switchable)) = (self.config.clone(), self.switchable.clone())
         else {
             self.fail("Local encryption is unavailable in this session.".into())
                 .await;
@@ -1210,6 +1375,10 @@ impl Actor {
             self.manifest = Some(updated);
         }
 
+        // What a run still writes has to be in what is decrypted now.
+        self.hooks.gate.workflows_stand_back().await;
+        self.hooks.gate.workflows_let_go();
+
         // Flush latest encrypted snapshot before migrating memory back to plaintext.
         if let Some(store) = switchable.unmount().await
             && let Err(error) = (config.flush_encrypted_memory)(store).await
@@ -1220,9 +1389,6 @@ impl Actor {
         let plain_store = match open_checked(&config.migrate_memory_to_plaintext).await {
             Ok(store) => store,
             Err(error) => {
-                if let Ok(enc) = open_checked(&config.open_encrypted_memory).await {
-                    switchable.mount(enc).await;
-                }
                 let manager = config.manager.clone();
                 if let Ok(Ok(updated)) = tokio::task::spawn_blocking(move || {
                     manager.set_migration_state(VaultMigrationState::Active)
@@ -1231,7 +1397,7 @@ impl Actor {
                 {
                     self.manifest = Some(updated);
                 }
-                self.emit_status().await;
+                self.open_encrypted_or_lock(&config, &switchable).await;
                 self.fail(format!(
                     "Could not decrypt your local memory database: {error}"
                 ))
@@ -1261,21 +1427,37 @@ impl Actor {
             return;
         }
 
+        // From here on everything is saved unencrypted. What was saved since its file was
+        // brought back is still encrypted, so the files are gone over once more while there
+        // is a key.
+        let last_use = config.cipher.cipher().ok().flatten();
+        config.cipher.set_plaintext();
+        let targets = self.targets.clone();
         let manager = config.manager.clone();
-        let removed = tokio::task::spawn_blocking(move || manager.remove_vault())
-            .await
-            .unwrap_or_else(|_| {
-                Err(VaultError::Storage(
-                    "Could not remove the local encryption manifest.".into(),
-                ))
-            });
+        let key = last_use.clone();
+        let removed = tokio::task::spawn_blocking(move || {
+            if let Some(key) = key {
+                targets
+                    .migrate_all(&SharedVaultCipher::unlocked(key), false)
+                    .map_err(VaultError::Storage)?;
+            }
+            manager.remove_vault()
+        })
+        .await
+        .unwrap_or_else(|_| {
+            Err(VaultError::Storage(
+                "Could not remove the local encryption manifest.".into(),
+            ))
+        });
         if let Err(error) = removed {
+            if let Some(key) = last_use {
+                config.cipher.unlock(key);
+            }
             self.emit_status().await;
             self.fail(error.to_string()).await;
             return;
         }
 
-        config.cipher.set_plaintext();
         self.manifest = None;
         self.locked = false;
         self.startup_error = None;

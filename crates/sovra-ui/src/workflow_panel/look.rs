@@ -210,6 +210,22 @@ pub(crate) fn line(pieces: &[Piece], cx: &App) -> Vec<AnyElement> {
     parts
 }
 
+/// The same on one row: what has no room there ends in "…".
+pub(crate) fn short_line(pieces: &[Piece], cx: &App) -> Vec<AnyElement> {
+    let on_the_row = |piece: &Piece| match piece {
+        // A space at either end is drawn: it is all that keeps words and a chip apart.
+        Piece::Words(words) => div()
+            .min_w_0()
+            .truncate()
+            .child(SharedString::from(
+                shown(words.clone()).replace(char::is_whitespace, "\u{a0}"),
+            ))
+            .into_any_element(),
+        Piece::Chip { words, hue } => chip(words.clone(), *hue, cx).into_any_element(),
+    };
+    pieces.iter().map(on_the_row).collect()
+}
+
 /// The sign of how a step stands in a run. The words beside it are the run's
 /// own ([`StepState::words`]).
 pub(crate) const fn state_icon(state: StepState) -> IconName {

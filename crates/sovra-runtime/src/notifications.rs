@@ -109,6 +109,7 @@ impl NotificationsRuntime {
                     published,
                     agents: board,
                     inbox: Inbox::default(),
+                    unread: false,
                     deriver: Deriver::default(),
                 }
                 .run(tapped, inbox_commands, inbox_posts, projects),
@@ -156,6 +157,9 @@ struct Worker {
     published: watch::Sender<Inbox>,
     agents: watch::Sender<AgentBoard>,
     inbox: Inbox,
+    /// The saved list could not be read, because Sovra is locked. `inbox` then holds what
+    /// came since, and is not saved over it.
+    unread: bool,
     deriver: Deriver,
 }
 
@@ -167,9 +171,7 @@ impl Worker {
         posts: Receiver<Post>,
         projects: crate::projects::ProjectGate,
     ) {
-        self.inbox = self.load().await;
-        self.inbox.drop_stale_agents();
-        self.inbox.prune(crate::now());
+        self.read_saved().await;
         // The window starts with an empty list: only a saved one is news. It follows
         // the first event, so it never reaches the window before Ready does.
         let mut saved = !self.inbox.items().is_empty();
@@ -208,6 +210,11 @@ impl Worker {
                 event = events.recv() => {
                     // Every sender is gone: the runtime is stopping.
                     let Ok(event) = event else { break };
+                    // That it was unlocked is one of these.
+                    if self.unread && !self.vault.is_locked() {
+                        self.read_saved().await;
+                        saved = true;
+                    }
                     let now = crate::now();
                     let mut derived = self.deriver.observe(&event, now);
                     derived.extend(derive_group_notifications(&event, now));
@@ -292,6 +299,25 @@ impl Worker {
         }
     }
 
+    /// Reads the saved list. What was said while it could not be read comes on top.
+    async fn read_saved(&mut self) {
+        self.unread = self.directory.is_some() && self.vault.is_locked();
+        if self.unread {
+            return;
+        }
+        let now = crate::now();
+        let mut inbox = self.load().await;
+        inbox.drop_stale_agents();
+        inbox.prune(now);
+        let since = std::mem::replace(&mut self.inbox, inbox);
+        for one in since.items().iter().rev() {
+            self.inbox.post(one.clone(), now);
+        }
+        if !since.items().is_empty() {
+            self.save().await;
+        }
+    }
+
     async fn load(&self) -> Inbox {
         let Some(directory) = &self.directory else {
             return Inbox::default();
@@ -321,7 +347,7 @@ impl Worker {
     }
 
     async fn save(&self) {
-        let Some(directory) = &self.directory else {
+        let Some(directory) = self.directory.as_ref().filter(|_| !self.unread) else {
             return;
         };
         if let Err(error) = private_storage::private_directory(directory) {

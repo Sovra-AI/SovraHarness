@@ -37,14 +37,16 @@ mod unfinished;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{BuildHasher as _, RandomState};
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
-use sovra_core::Timestamp;
 use sovra_core::workflow_files::{CallWatch, WorkflowFiles, inputs_refused, is_held_to_its_file};
 use sovra_core::workflows::{
     ActionCall, ActionOutcome, ActionSpec, BuiltinAction, Covered, FileSeen, FilesSeen, RepeatKey,
     Value, in_quotes,
 };
+use sovra_core::{SharedVaultCipher, Timestamp};
 
 use self::faults::Faults;
 use self::fingerprint::Fingerprint;
@@ -207,10 +209,15 @@ fn refuse_working_name(name: &str) -> Result<(), Halt> {
     Ok(())
 }
 
+/// How long turning local encryption on or off waits for the calls that are
+/// going. No workflow begins another meanwhile.
+const CALLS_END: Duration = Duration::from_secs(10);
+
 /// A key that is being carried out right now. Dropping it says the call has
 /// ended, however it ended.
 struct Running<'a> {
     keys: &'a Mutex<BTreeSet<RepeatKey>>,
+    ended: &'a Condvar,
     key: RepeatKey,
 }
 
@@ -220,6 +227,7 @@ impl Drop for Running<'_> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.key);
+        self.ended.notify_all();
     }
 }
 
@@ -235,6 +243,13 @@ pub struct LocalWorkflowFiles {
     /// The keys being carried out right now, so one key is never worked on
     /// twice at once and a call that is still going is never called finished.
     running: Mutex<BTreeSet<RepeatKey>>,
+    /// Rung each time one of them ends.
+    ended: Condvar,
+    /// When Sovra started: what the age of an old record is measured against.
+    started: Timestamp,
+    /// The old records are still to be cleared away. With local encryption
+    /// that is not before they can be read.
+    old_ones_wait: AtomicBool,
     faults: Faults,
 }
 
@@ -271,15 +286,57 @@ impl LocalWorkflowFiles {
         if let Err(error) = records.keep_private() {
             tracing::warn!(kind = ?error.kind(), "the folder of workflow file records could not be kept private");
         }
-        let cleared = records.clear_old(now);
-        if cleared > 0 {
-            tracing::info!(cleared, "old workflow file records cleared away");
-        }
-        Self {
+        let files = Self {
             records,
             closed: ClosedFolders::new(own, home),
             running: Mutex::new(BTreeSet::new()),
+            ended: Condvar::new(),
+            started: now,
+            old_ones_wait: AtomicBool::new(true),
             faults: Faults::default(),
+        };
+        files.clear_old_records();
+        files
+    }
+
+    /// Keeps the records as the rest of Sovra's data is kept: encrypted while
+    /// local encryption is on, and out of reach while Sovra is locked. A step
+    /// whose record cannot be read or written changes nothing.
+    ///
+    /// Sovra may have started locked, so the encrypted records of long ago are
+    /// cleared away when the first record after that is written.
+    #[must_use]
+    pub fn with_vault(mut self, vault: SharedVaultCipher) -> Self {
+        self.records.set_vault(vault);
+        self.old_ones_wait = AtomicBool::new(true);
+        self
+    }
+
+    /// Encrypts the records that are there, or brings them back to plain text.
+    /// A call that is still going has a moment to end first: what it writes
+    /// down would otherwise stay in the form it was begun in. Blocking.
+    pub fn migrate_vault(&self, encrypt: bool) -> std::io::Result<()> {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let (running, _) = self
+            .ended
+            .wait_timeout_while(running, CALLS_END, |running| !running.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        if !running.is_empty() {
+            return Err(std::io::Error::other(
+                "A workflow is still working on a file. Try again when it is done.",
+            ));
+        }
+        // No call begins before this is let go of.
+        self.records.migrate(encrypt)
+    }
+
+    fn clear_old_records(&self) {
+        if self.records.are_locked() || !self.old_ones_wait.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let cleared = self.records.clear_old(self.started);
+        if cleared > 0 {
+            tracing::info!(cleared, "old workflow file records cleared away");
         }
     }
 
@@ -294,6 +351,7 @@ impl LocalWorkflowFiles {
         if entered {
             Some(Running {
                 keys: &self.running,
+                ended: &self.ended,
                 key,
             })
         } else {
@@ -336,6 +394,7 @@ impl LocalWorkflowFiles {
     }
 
     fn note(&self, call: &ActionCall, record: &Record) -> Result<(), Halt> {
+        self.clear_old_records();
         self.records.write(&call.key, record).map_err(|error| {
             tracing::warn!(kind = ?error.kind(), key = %call.key, "a workflow file record could not be written");
             Halt::Refused(

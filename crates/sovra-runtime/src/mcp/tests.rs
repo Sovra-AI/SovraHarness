@@ -4,6 +4,8 @@
 use super::*;
 
 #[cfg(unix)]
+mod locked;
+#[cfg(unix)]
 mod program_steps;
 mod web;
 

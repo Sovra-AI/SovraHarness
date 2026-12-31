@@ -79,6 +79,14 @@ impl Builds {
             .filter(|build| !(build.closed || build.over && build.seen))
     }
 
+    /// The workflow that was built last in `session`, once there is one.
+    pub(crate) fn made_in(&self, session: &str) -> Option<&WorkflowId> {
+        self.0
+            .iter()
+            .find(|(chat, _)| chat == session)
+            .and_then(|(_, build)| build.workflow.as_ref())
+    }
+
     /// The pane shows it, on the chat that is on screen.
     pub(crate) fn shown(&mut self, session: &str) {
         if let Some(build) = self.of(session) {

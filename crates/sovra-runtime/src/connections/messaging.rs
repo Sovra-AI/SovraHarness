@@ -1129,6 +1129,7 @@ mod tests {
         Actor {
             owner_sessions: Arc::new(std::sync::RwLock::new(std::collections::BTreeSet::new())),
             store: None,
+            unread: false,
             events,
             commands,
             handle: tokio::runtime::Handle::current(),
