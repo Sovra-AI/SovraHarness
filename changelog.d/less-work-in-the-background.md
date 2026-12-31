@@ -10,3 +10,6 @@
 - **A busy terminal no longer slows the rest of Sovra.** Output in a terminal you are
   not looking at redraws nothing, and a phone or testing tool that asks about the window
   no longer makes Sovra draw it once more than the answer needs.
+- **A phone never sees a private view that has just opened.** Your own terminal, a private
+  session or an approval in Code is now kept from a paired phone from the moment it opens
+  on the computer. Before, one answer could still show it.
