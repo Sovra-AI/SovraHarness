@@ -623,7 +623,9 @@ can appear as desktop rows during window inspection. Their session views,
 messages, connection settings and approval decisions are computer-only.
 An external session alert uses generic status text. Open it on the computer. While private session
 rows or terminal approval details are visible, window requests return
-`invalid_request`. Switch away from the overview on the computer and retry.
+`invalid_request`. Switch away from the overview on the computer and retry, or
+open one of Sovra's own sessions with `act: "open"`, which leaves the overview.
+An open session of another app and its approvals stay until left on the computer.
 This does not change approval cards in chat.
 
 Both phone apps show helpers reported by the paired computer. In **New session**
@@ -648,7 +650,7 @@ the steps first. See [Git on a project](coding-agents.md#how-projects-and-git-fi
 
 | `act` | Fields | What it does |
 | --- | --- | --- |
-| `open` | `agent` | Opens it in the window; the phone then shows it as [Code](#code-on-a-phone) |
+| `open` | `agent` | Opens it in Code on the computer and brings its conversation in front there, over Git, the sessions, **New session** or the Start page; the phone then shows it as [Code](#code-on-a-phone). Four things stay in front until someone settles or leaves them: the terminal page, an open session of another app, a question about a session that is about to start, and a request from chat that still waits for its project. The session is open behind them. The window does not switch to **Code** from another tab. An older computer opens the session and leaves its page in front |
 | `seen` | `agent` | Marks its news as read |
 | `set_helper` | `agent`, `helper` | Switches the named idle session to a ready helper ID or `sovra` for the built-in helper. Leaves permissions unchanged. An older computer can refuse with `invalid_request`. Check the session again before showing the new helper. |
 | `answer` | `agent`, `call`, `allow` | Allows one waiting step once, or declines it |

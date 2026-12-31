@@ -498,6 +498,8 @@ pub(crate) struct CodeView {
     removing: Option<agents::Removing>,
     /// The agent the person asked for that has not opened yet.
     opening: Option<String>,
+    /// The session a paired phone opened, until it is here or could not be.
+    phone_opened: Option<String>,
     /// The news last reported as read: the agent, and when it happened.
     seen: Option<(String, sovra_core::Timestamp)>,
     /// The agent whose **Save these changes** question is open: the project files
@@ -958,6 +960,7 @@ impl CodeView {
             rail_open: None,
             removing: None,
             opening: None,
+            phone_opened: None,
             seen: None,
             confirm_save: None,
             confirm_bring: None,
@@ -1402,6 +1405,19 @@ impl CodeView {
         }
     }
 
+    /// Whether a session opened on a phone may come in front of what is showing. What
+    /// phones are not shown, and what waits for the person's own answer, stays.
+    fn gives_way_to_phone(&self) -> bool {
+        // The next session in front takes a request that waits for its project.
+        self.carried.is_none()
+            && match self.page {
+                Page::Session | Page::Start | Page::Git => true,
+                Page::Agents => self.terminals.open.is_none(),
+                Page::New => !self.asking_about_start(),
+                Page::Terminal => false,
+            }
+    }
+
     /// Sends a `Resume` the person did not click, so it cannot cover the Start page.
     fn resume_quietly(&mut self, session_id: String, cx: &mut Context<Self>) {
         self.send_as(CodeCommand::Resume { session_id }, Asked::View, cx);
@@ -1458,6 +1474,7 @@ impl CodeView {
             }
             CodeEvent::Error(_) => {
                 self.opening = None;
+                self.phone_opened = None;
                 self.live_refused();
                 self.several.failed();
                 self.submitted_goals
@@ -1498,7 +1515,10 @@ impl CodeView {
                 if !self.rail_fits() {
                     self.rail_open = None;
                 }
-                let chosen = chosen || self.opening.take_if(|id| *id == session.id).is_some();
+                let by_phone = self.phone_opened.take_if(|id| *id == session.id).is_some();
+                let chosen = chosen
+                    || self.opening.take_if(|id| *id == session.id).is_some()
+                    || (by_phone && self.gives_way_to_phone());
                 self.agent_started(session);
                 // The Start page gives way only to the project the person chose
                 // there. A project that opened without being chosen stays behind it,
@@ -1674,6 +1694,9 @@ impl CodeView {
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
             CodeEvent::AskedByPhone => self.live_asked_by_phone(),
+            CodeEvent::OpenedByPhone { session_id } => {
+                self.phone_opened = Some(session_id.clone());
+            }
             CodeEvent::LiveOutput { session_id, live } => {
                 self.live_changed(session_id, live, state, cx);
             }

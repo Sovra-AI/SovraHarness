@@ -124,7 +124,23 @@ async fn a_paired_phone_lists_agents_and_reaches_one_by_name() {
             value: serde_json::json!({ "accepted": true })
         }
     );
-    assert_eq!(opened(&client).await, garden, "it opens on the computer");
+    let mut told = false;
+    let shown = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            match client.events().recv().await.unwrap() {
+                Event::Code(CodeEvent::OpenedByPhone { session_id }) => {
+                    assert_eq!(session_id, garden);
+                    told = true;
+                }
+                Event::Code(CodeEvent::Opened(session)) => return session.id,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the agent opens");
+    assert_eq!(shown, garden, "it opens on the computer");
+    assert!(told, "the window hears first that a phone opened it");
     assert!(
         matches!(
             phone.call(ask(3, generation, session, show(&garden))).await,
