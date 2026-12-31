@@ -156,6 +156,11 @@ fn documents_and_meetings_open_in_the_project(cx: &mut TestAppContext) {
     page.click(cx, ("project-library-meeting", 0usize));
     assert!(page.shows(cx, "meeting-editor"));
     assert!(page.shows(cx, "chat-composer-input"));
+    page.click(cx, "project-overview");
+    assert!(
+        page.shows(cx, ("project-library-meeting", 0usize)),
+        "it leads back to the artifacts it was opened from"
+    );
 }
 
 #[gpui_kit::test]
@@ -178,6 +183,13 @@ fn project_library_fits_its_panel_in_either_theme(cx: &mut TestAppContext) {
                 window.click("project-tools", cx);
                 window.render_frame(cx);
             }
+            // The last part of the page: in a low window it is further down.
+            window.scroll(
+                "projects-page",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-3000.))),
+                cx,
+            );
+            window.render_frame(cx);
             window.click("project-saved-tab", cx);
             window.render_frame(cx);
             design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
@@ -189,7 +201,7 @@ fn project_library_fits_its_panel_in_either_theme(cx: &mut TestAppContext) {
                     "project-artifact-search",
                     "project-build-view",
                     "project-filter-recordings",
-                    "project-saved-tab",
+                    "project-overview",
                 ] {
                     let bounds = window.find(id).bounds();
                     assert!(
@@ -219,6 +231,8 @@ fn escape_closes_project_panel_and_switched_off_source_cannot_open(cx: &mut Test
             Some(true),
             "switched-off source must be disabled"
         );
+        window.click("project-overview", cx);
+        window.render_frame(cx);
         window.click("project-saved-tab", cx);
         window.render_frame(cx);
         assert!(window.try_find("project-artifact-search").is_some());

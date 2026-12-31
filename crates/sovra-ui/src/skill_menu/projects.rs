@@ -87,7 +87,7 @@ impl Shell {
         let draft = format!("@project {}: {command}", project.name);
         // Project names can contain colons. A rewritten command must still
         // resolve to exactly the same destination and message.
-        if !matches!(self.project_reference(&draft), Some(Ok((target, text))) if target == id && text == command)
+        if !matches!(self.project_reference(&draft), Some(Ok((target, text))) if target == id && text.trim_end() == command.trim_end())
         {
             return Err(
                 "I couldn’t identify that project safely. Open it in Projects and use the shortcut there.",

@@ -35,7 +35,7 @@ pub(crate) use chat::asks_for_a_routine;
 pub use chat::{
     ChatProject, NoteRequest, OperationRequest, PROJECT_HELP, ProjectAction, ProjectEdit,
     ProjectGuidance, ProjectRequest, ProjectSection, asks_to_change_board, documents_only,
-    note_request, operation_request, project_action,
+    lets_change_board, note_request, operation_request, project_action,
 };
 
 mod sharing;
@@ -139,6 +139,10 @@ pub struct Project {
     /// Additional named boards inside this project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_boards: Vec<ProjectBoard>,
+    /// The highest number a task had on a board that was deleted, so that no later task
+    /// gets it: "Move task #3 to Done" in an old chat must not mean another one.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub last_task: u64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meetings: Vec<ProjectMeeting>,
     /// Chats in the project, by conversation ID. A chat is in one project at most.
@@ -156,6 +160,14 @@ pub struct Project {
     pub deleted_at: Option<Timestamp>,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde gives a reference to what it may skip"
+)]
+fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
 impl Project {
     pub fn is_active(&self) -> bool {
         self.deleted_at.is_none()
@@ -164,6 +176,29 @@ impl Project {
     /// How many things its chats read now.
     pub fn in_use(&self) -> usize {
         self.sources.iter().filter(|source| source.on).count()
+    }
+
+    /// What is in the project, in one line, with the names its page uses. What
+    /// there is none of is not mentioned. `chats`: how many of them are known.
+    pub fn whats_in(&self, chats: usize) -> String {
+        let tasks = (self.all_cards())
+            .filter(|(_, card)| !card.archived && card.column != BoardColumn::Done)
+            .count();
+        let words: Vec<_> = [
+            (chats, "chat", "chats"),
+            (self.sources.len(), "file or note", "files and notes"),
+            (tasks, "task", "tasks"),
+            (self.meetings.len(), "meeting", "meetings"),
+        ]
+        .into_iter()
+        .filter(|(count, ..)| *count > 0)
+        .map(|(count, one, more)| format!("{count} {}", if count == 1 { one } else { more }))
+        .collect();
+        if words.is_empty() {
+            "Nothing in it yet".into()
+        } else {
+            words.join(" · ")
+        }
     }
 
     /// Check before writing or moving a note that needs another source.
@@ -550,6 +585,7 @@ impl ProjectBook {
             meetings: Vec::new(),
             board: ProjectBoard::default(),
             extra_boards: Vec::new(),
+            last_task: 0,
             chats: Vec::new(),
             home: None,
             joined: None,
@@ -1016,8 +1052,8 @@ impl ProjectsState {
                 if self.open.as_ref() == Some(id) {
                     self.notice = Some(match added {
                         0 => "Meeting saved.".into(),
-                        1 => "Meeting saved. One card added to To do.".into(),
-                        n => format!("Meeting saved. {n} cards added to To do."),
+                        1 => "Meeting saved. One task added to To do.".into(),
+                        n => format!("Meeting saved. {n} tasks added to To do."),
                     });
                 }
             }
@@ -1146,6 +1182,28 @@ pub fn note_file_name(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_says_only_what_is_in_it() {
+        let mut book = ProjectBook::default();
+        let project = book.create("one", "Test", Timestamp(1)).unwrap();
+        assert_eq!(project.whats_in(0), "Nothing in it yet");
+        let add = |column| BoardAction::Add {
+            title: "Call Malik".into(),
+            details: String::new(),
+            column,
+        };
+        book.change_board("one", 0, add(BoardColumn::ToDo), Timestamp(2))
+            .unwrap();
+        let project = book
+            .change_board("one", 1, add(BoardColumn::Done), Timestamp(3))
+            .unwrap();
+        assert_eq!(
+            project.whats_in(2),
+            "2 chats · 1 task",
+            "what is done is not waiting any more"
+        );
+    }
 
     /// Long-form Windows paths do not treat `/` as a separator, so a file two
     /// folders down has to be placed piece by piece to be found inside a

@@ -13,7 +13,7 @@ use std::sync::mpsc::SyncSender;
 
 use cap_fs_ext::{DirExt as _, FollowSymlinks, OpenOptionsFollowExt as _, OpenOptionsSyncExt as _};
 use cap_std::fs::{Dir, Metadata, OpenOptions, ReadDir};
-use sovra_core::file_index::{ExtractionState, NoticeKind, ScanOptions};
+use sovra_core::file_index::{ExtractionState, NoticeKind, REMOVED_FOLDER, ScanOptions};
 
 use super::super::mounts::{Device, LeftOut, Mounts};
 use super::known::{self, Known, Unchanged};
@@ -133,6 +133,10 @@ pub(super) fn walk(
             continue;
         };
         let path = relative.join(name);
+        // What a person took out of a project. They know that it is not read.
+        if path == Path::new(REMOVED_FOLDER) && !scope.options.include_hidden {
+            continue;
+        }
         if let Some(reason) = exclusion(&path, name, scope) {
             if !notice(
                 NoticeKind::Skipped,

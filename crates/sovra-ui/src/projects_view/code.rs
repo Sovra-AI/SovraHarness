@@ -1,16 +1,13 @@
 //! Coding workspaces stay in Code. This page stores links, not permission to
 //! read a repository, run code, or start a request with a helper.
-use super::{Panel, ProjectsView, caption, section_title};
-use crate::{
-    RuntimeClient,
-    design::{self, SovraStyled as _, Surface, TextRole},
-};
-use gpui_kit::component::{
-    Disableable as _, Sizable as _, button::ButtonVariants as _, h_flex, v_flex,
-};
+use super::parts::{self, Line, State};
+use super::{Panel, ProjectsView, caption};
+use crate::{RuntimeClient, design};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{Disableable as _, button::Button, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _,
-    TestSupportExt as _, Window, div,
+    AnyElement, App, Context, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 use sovra_core::{
     Command, NavTab,
@@ -20,7 +17,7 @@ use sovra_core::{
 
 impl ProjectsView {
     pub(super) fn list_code(&mut self, cx: &mut Context<Self>) {
-        self.panel = Panel::Coding;
+        self.go(Panel::Coding, cx);
         let error = cx
             .global::<RuntimeClient>()
             .0
@@ -64,6 +61,7 @@ impl ProjectsView {
             {
                 Ok(()) => {
                     self.panel = Panel::Closed;
+                    self.menu = None;
                     shell.select_tab(NavTab::Code, cx);
                 }
                 Err(message) => {
@@ -119,18 +117,18 @@ impl ProjectsView {
 
     pub(super) fn code_panel(&self, project: &Project, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let help = "Choose a project below, or open a folder in Code to link it. An empty folder works too. Chats here know the name. To let chats read the files, use Add → Folder separately.";
-        let mut panel = v_flex()
+        let help = "Choose a project below, or open a folder in Code to link it. An empty folder works too. Chats here know the name. To let chats read the files, use Add → A folder separately.";
+        let panel = v_flex()
             .id("project-code-picker")
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
-            .child(section_title(
+            .gap(t.space.medium)
+            .child(parts::panel_head(
+                Self::back(cx),
                 "project-code-heading",
                 "Link a coding project",
+                Vec::new(),
                 cx,
             ))
             .child(caption("project-code-help", help, cx))
@@ -139,128 +137,143 @@ impl ProjectsView {
                     .w_full()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::button("project-code-choose", "Choose folder…", cx)
+                    .child(design::in_sight(
+                        design::calm_button("project-code-choose", "Choose folder…", cx)
                             .accessibility_label("Choose a folder to open in Code and link here")
                             .on_click(
                                 cx.listener(|view, _, window, cx| view.choose_code(window, cx)),
                             ),
-                    )
-                    .child(
-                        design::button("project-code-done", "Done", cx)
-                            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Coding, cx))),
-                    ),
+                    ))
+                    .child(design::in_sight(
+                        design::calm_button("project-code-done", "Done", cx)
+                            .on_click(cx.listener(|view, _, _, cx| view.go(Panel::Closed, cx))),
+                    )),
             );
         let Some(shell) = self.shell.upgrade() else {
             return panel.into_any_element();
         };
-        let choices = shell.read(cx).state.projects.coding_choices.as_ref();
-        panel = match choices {
+        let choices = shell.read(cx).state.projects.coding_choices.clone();
+        match choices {
             None => panel.child(caption(
                 "project-code-loading",
                 "Finding coding projects…",
                 cx,
             )),
-            Some(Err(error)) => panel
-                .child(caption("project-code-error", error.clone(), cx))
-                .child(
-                    design::button("project-code-retry", "Try again", cx)
-                        .on_click(cx.listener(|view, _, _, cx| view.list_code(cx))),
+            Some(Err(error)) => panel.child(parts::problem(
+                "project-code-error",
+                error,
+                Some(
+                    design::in_sight(
+                        design::text_button("project-code-retry", "Try again", cx)
+                            .mx_0()
+                            .on_click(cx.listener(|view, _, _, cx| view.list_code(cx))),
+                    )
+                    .into_any_element(),
                 ),
+                cx,
+            )),
             Some(Ok(keys)) if keys.is_empty() => panel.child(caption(
                 "project-code-empty",
                 "There are no open coding projects yet.",
                 cx,
             )),
-            Some(Ok(keys)) => panel.children(keys.iter().enumerate().map(|(i, key)| {
-                let id = project.id.clone();
-                let key = key.clone();
-                let linked = project.code_projects.contains(&key);
-                let action = if linked { "Linked" } else { "Link" };
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.small)
-                    .items_center()
-                    .child(folder_label(&key, cx))
-                    .child(
-                        design::button(("project-code-link", i), action, cx)
-                            .small()
-                            .disabled(linked)
-                            .accessibility_label(format!("{action} coding project {key}"))
-                            .tooltip(key.clone())
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.change_link(&id, &key, true, cx);
-                            })),
-                    )
-            })),
-        };
-        panel.into_any_element()
+            Some(Ok(keys)) => panel.child(v_flex().w_full().min_w_0().gap(t.space.hair).children(
+                keys.into_iter().enumerate().map(|(i, key)| {
+                    let id = project.id.clone();
+                    let linked = project.code_projects.contains(&key);
+                    let action = if linked { "Linked" } else { "Link" };
+                    parts::row(cx).child(design::in_sight(
+                        folder_line(
+                            ("project-code-link", i),
+                            format!("{action} coding project {key}"),
+                            &key,
+                            linked,
+                            cx,
+                        )
+                        .disabled(linked)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.change_link(&id, &key, true, cx);
+                        })),
+                    ))
+                }),
+            )),
+        }
+        .into_any_element()
     }
 
     pub(super) fn linked_code(project: &Project, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        v_flex()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.small)
-            .child(section_title("project-code-title", "Coding projects", cx))
-            .children(project.code_projects.iter().enumerate().map(|(i, key)| {
+        let rows: Vec<_> = project
+            .code_projects
+            .iter()
+            .enumerate()
+            .map(|(i, key)| {
                 let id = project.id.clone();
                 let link = key.clone();
                 let remove = key.clone();
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.compact)
-                    .items_center()
-                    .child(
-                        design::button(("project-code-open", i), "", cx)
-                            .ghost()
-                            .flex_1()
-                            .min_w_0()
-                            .justify_start()
-                            .accessibility_label(format!("Open {key} in Code"))
-                            .tooltip(key.clone())
-                            .child(folder_label(key, cx))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.open_code(link.clone(), None, cx);
-                            })),
-                    )
-                    .child(
-                        design::button(("project-code-unlink", i), "Unlink", cx)
-                            .small()
-                            .ghost()
+                parts::row(cx)
+                    .child(design::in_sight(
+                        folder_line(
+                            ("project-code-open", i),
+                            format!("Open {key} in Code"),
+                            key,
+                            false,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.open_code(link.clone(), None, cx);
+                        })),
+                    ))
+                    .child(design::in_sight(
+                        design::text_button(("project-code-unlink", i), "Unlink", cx)
+                            .mx_0()
+                            .flex_shrink_0()
                             .accessibility_label(format!("Unlink coding project {key}"))
                             .tooltip("Keep the project in Code and remove only this link.")
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.change_link(&id, &remove, false, cx);
                             })),
-                    )
-            }))
-            .into_any_element()
+                    ))
+            })
+            .collect();
+        parts::part(
+            "project-part-code",
+            "project-code-title",
+            "Coding projects",
+            None,
+            cx,
+        )
+        .children(rows)
+        .into_any_element()
     }
 }
 
-fn folder_label(key: &str, cx: &Context<ProjectsView>) -> impl IntoElement + use<> {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .w_full()
-                .truncate()
-                .text_left()
-                .sovra_text(TextRole::Body, cx)
-                .child(folder_name(key).to_owned()),
-        )
-        .child(
-            div()
-                .w_full()
-                .truncate()
-                .text_left()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(design::tokens(cx).text_secondary)
-                .child(key.to_owned()),
-        )
+fn folder_line(
+    id: impl Into<ElementId>,
+    spoken: String,
+    key: &str,
+    linked: bool,
+    cx: &App,
+) -> Button {
+    parts::line(
+        id,
+        spoken,
+        Line {
+            icon: if linked {
+                IconName::Check
+            } else {
+                IconName::Code
+            },
+            state: State::Fine,
+            name: folder_name(key).to_owned().into(),
+            detail: if linked {
+                "Linked to this project".into()
+            } else {
+                key.to_owned().into()
+            },
+            told: None,
+        },
+        false,
+        cx,
+    )
+    .tooltip(key.to_owned())
 }

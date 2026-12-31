@@ -5,17 +5,17 @@ use std::fmt::Write as _;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _, Sizable as _,
-    button::ButtonVariants as _,
+    Disableable as _, Sizable as _,
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     switch::Switch,
     v_flex,
 };
 use gpui_kit::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 use sovra_core::projects::{
     MAX_MEETING_NOTES, MAX_MEETING_TITLE, MAX_MEETINGS, MeetingDraft, Project, ProjectCommand,
@@ -23,9 +23,11 @@ use sovra_core::projects::{
 };
 use sovra_core::{Command, LocalZone, Timestamp};
 
+use super::home::draft_line;
+use super::parts::{self, Line, State};
 use super::{PageFocus, Panel, ProjectsView, caption, fill, section_title};
 use crate::RuntimeClient;
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::PendingDelete;
 use crate::widgets::record_fields::{input, textarea};
 
@@ -34,11 +36,59 @@ pub(super) struct MeetingsState {
     pub(super) picking: bool,
     drafts: BTreeMap<String, Editor>,
     next: u64,
+    /// The list is asked for, though a meeting is being written.
+    listing: bool,
+    /// Where the meeting being written was opened, and leads back to.
+    from: MeetingFrom,
+}
+
+/// Where a meeting was opened.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MeetingFrom {
+    #[default]
+    Page,
+    List,
+    Artifacts,
 }
 
 impl MeetingsState {
-    pub(super) fn editing(&self, id: &str) -> bool {
-        self.drafts.contains_key(id)
+    /// Lets go of what was opened and not changed.
+    pub(super) fn drop_unchanged(&mut self, cx: &App) {
+        self.drafts.retain(|_, editor| editor.changed(cx));
+    }
+
+    /// What the meeting being written is called, for the way back to it.
+    pub(super) fn draft_name(&self, project: &str, cx: &App) -> Option<String> {
+        let editor = self.drafts.get(project)?;
+        let title = editor.title.read(cx).value();
+        let title = title.trim();
+        Some(if title.is_empty() {
+            "a new meeting".to_owned()
+        } else {
+            title.to_owned()
+        })
+    }
+
+    /// Whether one step back from here is the list of meetings.
+    pub(super) fn leads_to_list(&self, project: Option<&str>) -> bool {
+        self.from == MeetingFrom::List && self.writing(project)
+    }
+
+    /// Whether it is the list of artifacts.
+    pub(super) fn leads_to_artifacts(&self, project: Option<&str>) -> bool {
+        self.from == MeetingFrom::Artifacts && self.writing(project)
+    }
+
+    /// Whether a meeting is open here, and not the list.
+    fn writing(&self, project: Option<&str>) -> bool {
+        !self.listing && project.is_some_and(|project| self.drafts.contains_key(project))
+    }
+
+    /// Whether this meeting is the one being written: it already has its line.
+    pub(super) fn drafting(&self, project: &str, meeting: &str) -> bool {
+        self.drafts
+            .get(project)
+            .is_some_and(|editor| editor.id == meeting)
     }
 }
 
@@ -48,6 +98,8 @@ struct Editor {
     copy_id: String,
     title: Entity<InputState>,
     notes: Entity<TextareaState>,
+    /// The title and the notes as they were when it was opened.
+    opened_with: (String, String),
     add_actions: bool,
     board_id: Option<String>,
     pending: Option<String>,
@@ -55,15 +107,16 @@ struct Editor {
 }
 
 impl Editor {
+    /// Whether the person did anything here that would be lost.
+    fn changed(&self, cx: &App) -> bool {
+        self.pending.is_some()
+            || self.add_actions
+            || self.title.read(cx).value() != self.opened_with.0
+            || self.notes.read(cx).value() != self.opened_with.1
+    }
+
     fn conflict(&self, project: &Project) -> bool {
         project.meeting(&self.id).map_or(0, |m| m.revision) != self.revision
-    }
-}
-
-pub(super) fn count(n: usize) -> String {
-    match n {
-        1 => "1 meeting".into(),
-        _ => format!("{n} meetings"),
     }
 }
 
@@ -83,9 +136,112 @@ impl ProjectsView {
     }
 
     pub(crate) fn meetings_now(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.seen = Some(id.into());
-        self.panel = Panel::Meetings;
-        cx.notify();
+        self.arrive(id);
+        self.list_meetings(cx);
+    }
+
+    /// All meetings of the project, also while one of them is being written.
+    pub(super) fn list_meetings(&mut self, cx: &mut Context<Self>) {
+        self.meetings.drop_unchanged(cx);
+        self.meetings.listing = true;
+        self.meetings.from = MeetingFrom::Page;
+        self.scroll.set_offset(gpui_kit::Point::default());
+        self.go(Panel::Meetings, cx);
+    }
+
+    /// Goes on with the meeting that is being written.
+    pub(super) fn go_on_with_meeting(&mut self, from: MeetingFrom, cx: &mut Context<Self>) {
+        self.meetings.listing = false;
+        self.meetings.from = from;
+        self.scroll.set_offset(gpui_kit::Point::default());
+        self.go(Panel::Meetings, cx);
+    }
+
+    /// Opens a meeting of a list, or a new one for `None`.
+    pub(super) fn meeting_from(
+        &mut self,
+        from: MeetingFrom,
+        id: &str,
+        meeting: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.meeting_in_the_way(id, meeting, cx) {
+            self.edit_meeting(id, meeting, window, cx);
+        }
+        self.meetings.from = from;
+    }
+
+    /// Whether another meeting is open here with words that are not saved, or
+    /// `wanted` itself is. Says so when it is another one. `None` is a new one.
+    pub(super) fn meeting_in_the_way(
+        &mut self,
+        id: &str,
+        wanted: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.meetings.drop_unchanged(cx);
+        let Some(editor) = self.meetings.drafts.get(id) else {
+            return false;
+        };
+        self.meetings.listing = false;
+        self.meetings.from = MeetingFrom::Page;
+        let same = wanted.map_or(editor.revision == 0, |key| editor.id == key);
+        if !same {
+            self.say(
+                "Finish or cancel the open meeting draft first. Your notes are still here.".into(),
+                cx,
+            );
+        }
+        true
+    }
+
+    /// Opens an empty meeting to write, or the one that was being written.
+    pub(super) fn new_meeting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open_id(cx) else { return };
+        self.meetings_now(&id, cx);
+        let full = self.shell.upgrade().is_some_and(|shell| {
+            let state = &shell.read(cx).state.projects;
+            state
+                .opened()
+                .is_some_and(|project| project.meetings.len() >= MAX_MEETINGS)
+        });
+        // A full project says so on the page that is open now.
+        if !self.meeting_in_the_way(&id, None, cx) && !full {
+            self.focus = PageFocus::Kept;
+            self.edit_meeting(&id, None, window, cx);
+        }
+    }
+
+    /// The press that opens a meeting. On the project's page it is short and
+    /// has only its `day`.
+    pub(super) fn meeting_line(
+        id: impl Into<ElementId>,
+        meeting: &ProjectMeeting,
+        day: Option<String>,
+        zone: &LocalZone,
+        cx: &App,
+    ) -> Button {
+        let tasks = match meeting.actions.len() {
+            0 => String::new(),
+            1 => " · 1 task".to_owned(),
+            n => format!(" · {n} tasks"),
+        };
+        let meta = format!("{}{tasks}", date(zone, meeting.created_at));
+        let spoken = format!("Open meeting {} · {meta}", meeting.title);
+        parts::line_for(
+            day.is_some(),
+            id,
+            spoken,
+            Line {
+                icon: IconName::Calendar,
+                state: State::Fine,
+                name: meeting.title.clone().into(),
+                detail: day.unwrap_or(meta).into(),
+                told: None,
+            },
+            cx,
+        )
     }
 
     pub(crate) fn meeting_event(&mut self, event: &ProjectEvent, cx: &mut Context<Self>) {
@@ -112,28 +268,6 @@ impl ProjectsView {
             self.focus = PageFocus::Wanted;
         }
         cx.notify();
-    }
-
-    pub(super) fn meetings_button(
-        &self,
-        project: &Project,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let label = if self.meetings.drafts.contains_key(&project.id) {
-            "Meetings · Draft".to_owned()
-        } else if project.meetings.is_empty() {
-            "Meetings".to_owned()
-        } else {
-            format!("Meetings ({})", project.meetings.len())
-        };
-        design::button("project-meetings", label, cx)
-            .small()
-            .ghost()
-            .icon(IconName::Calendar)
-            .selected(self.panel == Panel::Meetings)
-            .toggled(self.panel == Panel::Meetings)
-            .tooltip("Take notes and turn action items into board cards")
-            .on_click(cx.listener(|view, _, _, cx| view.toggle(Panel::Meetings, cx)))
     }
 
     pub(super) fn edit_meeting(
@@ -167,6 +301,7 @@ impl ProjectsView {
         );
         let revision = original.map_or(0, |m| m.revision);
         let existing = original.map(|m| (m.title.clone(), m.notes.clone()));
+        let opened_with = existing.clone().unwrap_or_default();
         let title = input("", window, cx);
         let notes = textarea(
             existing.as_ref().map_or("", |(_, notes)| notes.as_str()),
@@ -198,6 +333,8 @@ impl ProjectsView {
                 }
             }),
         ];
+        self.meetings.listing = false;
+        self.meetings.from = MeetingFrom::Page;
         self.meetings.drafts.insert(
             id.into(),
             Editor {
@@ -206,8 +343,9 @@ impl ProjectsView {
                 copy_id,
                 title,
                 notes,
+                opened_with,
                 // A detected commitment is a suggestion until the person
-                // explicitly chooses to add cards for this save.
+                // explicitly chooses to add tasks for this save.
                 add_actions: false,
                 board_id: None,
                 pending: None,
@@ -253,7 +391,9 @@ impl ProjectsView {
             title: editor.title.read(cx).value().trim().to_owned(),
             notes: editor.notes.read(cx).value().to_string(),
             add_actions: !copy && editor.add_actions,
-            board_id: editor.board_id.clone(),
+            // A board that was deleted meanwhile: the tasks go to the first one,
+            // which is the one that is shown as chosen.
+            board_id: (editor.board_id.clone()).filter(|id| project.board_by_id(id).is_some()),
         };
         let key = meeting.id.clone();
         let command = ProjectCommand::SaveMeeting {
@@ -279,10 +419,7 @@ impl ProjectsView {
 
     pub(super) fn meetings_panel(&self, project: &Project, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let zone = self
-            .shell
-            .upgrade()
-            .map_or_else(LocalZone::utc, |s| s.read(cx).state.local_zone_or_utc());
+        let zone = self.zone(cx);
         let mut panel = v_flex()
             .id("project-meetings-panel")
             .test_support()
@@ -291,88 +428,84 @@ impl ProjectsView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium);
-        if let Some(editor) = self.meetings.drafts.get(&project.id) {
+        if let Some(editor) = self.meetings.drafts.get(&project.id)
+            && !self.meetings.listing
+        {
+            let step = |words: &'static str, cx: &Context<Self>| {
+                design::quiet_icon_button("project-overview", IconName::ChevronLeft, words, cx)
+                    .on_click(cx.listener(|view, _, _, cx| view.step_back(cx)))
+            };
+            let back = match self.meetings.from {
+                MeetingFrom::Page => Self::back(cx),
+                MeetingFrom::List => step("Back to meetings", cx),
+                MeetingFrom::Artifacts => step("Back to artifacts", cx),
+            };
             return panel
-                .child(Self::meeting_editor(project, editor, &zone, cx))
+                .child(Self::meeting_editor(project, editor, &zone, back, cx))
                 .into_any_element();
         }
         let target = project.id.clone();
         let full = project.meetings.len() >= MAX_MEETINGS;
-        panel = panel.child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(section_title("meetings-heading", "Meetings", cx))
-                .child(
-                    design::primary_button("meeting-new", "New meeting", cx)
+        panel = panel.child(parts::panel_head(
+            Self::back(cx),
+            "meetings-heading",
+            "Meetings",
+            vec![
+                design::in_sight(design::resting(
+                    design::calm_button("meeting-new", "New meeting", cx)
                         .icon(IconName::Plus)
-                        .disabled(full)
                         .on_click(cx.listener(move |view, _, window, cx| {
-                            view.edit_meeting(&target, None, window, cx);
+                            view.meeting_from(MeetingFrom::List, &target, None, window, cx);
                         })),
-                ),
-        );
-        if project.meetings.is_empty() {
+                    full,
+                    cx,
+                ))
+                .into_any_element(),
+            ],
+            cx,
+        ));
+        if project.meetings.is_empty() && !self.meetings.drafts.contains_key(&project.id) {
             panel = panel.child(caption(
                 "meetings-empty",
-                "Choose New meeting or type “Create meeting: Weekly” in chat. Start a line with “Action:” to suggest a task. You choose which meetings add cards.",
+                "Choose New meeting or type “Create meeting: Weekly” in chat. Start a line with “Action:” to suggest a task. You choose which meetings add tasks.",
                 cx,
             ));
         }
         if full {
             panel = panel.child(caption("meetings-full",format!("This project has reached its limit of {MAX_MEETINGS} meetings. You can still edit them."),cx));
         }
-        let mut meetings: Vec<_> = project.meetings.iter().collect();
+        let draft = self.meetings.draft_name(&project.id, cx).map(|name| {
+            parts::row(cx).child(design::in_sight(
+                draft_line("meeting-draft", name, cx).on_click(
+                    cx.listener(|view, _, _, cx| view.go_on_with_meeting(MeetingFrom::List, cx)),
+                ),
+            ))
+        });
+        let mut meetings: Vec<_> = project
+            .meetings
+            .iter()
+            .filter(|meeting| !self.meetings.drafting(&project.id, &meeting.id))
+            .collect();
         meetings.sort_by_key(|m| std::cmp::Reverse(m.updated_at));
         panel
-            .children(meetings.into_iter().enumerate().map(|(index, m)| {
-                let target = project.id.clone();
-                let key = m.id.clone();
-                let mut meta = date(&zone, m.created_at);
-                match m.actions.len() {
-                    0 => {}
-                    1 => meta.push_str(" · 1 card"),
-                    n => {
-                        let _ = write!(meta, " · {n} cards");
-                    }
-                }
-                design::button(("meeting-open", index), "", cx)
-                    .ghost()
-                    .w_full()
-                    .h_auto()
-                    .p(t.space.medium)
-                    .justify_start()
-                    .sovra_surface(Surface::Matte, cx)
-                    .accessibility_label(format!("Open meeting {} · {meta}", m.title))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .items_start()
-                            .gap(t.space.hair)
-                            .child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_left()
-                                    .sovra_text(TextRole::Body, cx)
-                                    .child(m.title.clone()),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .whitespace_normal()
-                                    .text_left()
-                                    .sovra_text(TextRole::Caption, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(design::paragraph(meta)),
-                            ),
-                    )
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.edit_meeting(&target, Some(&key), window, cx);
-                    }))
-            }))
+            .children(draft)
+            .child(v_flex().w_full().min_w_0().gap(t.space.hair).children(
+                meetings.into_iter().enumerate().map(|(index, meeting)| {
+                    let (target, key) = (project.id.clone(), meeting.id.clone());
+                    parts::row(cx).child(design::in_sight(
+                        Self::meeting_line(("meeting-open", index), meeting, None, &zone, cx)
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.meeting_from(
+                                    MeetingFrom::List,
+                                    &target,
+                                    Some(&key),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ))
+                }),
+            ))
             .into_any_element()
     }
 
@@ -380,6 +513,7 @@ impl ProjectsView {
         project: &Project,
         editor: &Editor,
         zone: &LocalZone,
+        back: Button,
         cx: &Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -406,31 +540,36 @@ impl ProjectsView {
         } else {
             "Meeting notes"
         };
-        let warning = "Someone saved a newer version. Save your notes as a separate meeting to keep both. This won’t add any cards.";
+        let warning = "Someone saved a newer version. Save your notes as a separate meeting to keep both. This won’t add any tasks.";
         let mut form = v_flex()
             .id("meeting-editor")
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
-            .child(section_title("meeting-heading", heading, cx))
+            .gap(t.space.medium)
+            .child(parts::panel_head(
+                back,
+                "meeting-heading",
+                heading,
+                Vec::new(),
+                cx,
+            ))
             .when_some(original, |form, m| {
                 form.child(caption("meeting-date", date(zone, m.created_at), cx))
             })
             .when(conflict, |form| {
-                form.child(caption("meeting-conflict", warning, cx))
+                form.child(parts::problem("meeting-conflict", warning, None, cx))
             })
-            .child("Meeting title")
-            .child(
+            .child(parts::field(
+                "Title",
                 Input::new(&editor.title)
                     .id("meeting-title")
                     .aria_label("Meeting title")
                     .disabled(saving),
-            )
-            .child("Notes")
-            .child(
+                cx,
+            ))
+            .child(parts::field(
+                "Notes",
                 div()
                     .id("meeting-notes")
                     .test_support()
@@ -441,31 +580,35 @@ impl ProjectsView {
                             .aria_label("Meeting notes")
                             .disabled(saving),
                     ),
-            )
+                cx,
+            ))
             .child(
-                h_flex().w_full().flex_wrap().gap(t.space.small).child(
-                    design::button("meeting-action", "Add action", cx)
-                        .small()
-                        .icon(IconName::Plus)
-                        .disabled(saving)
-                        .on_click({
-                            let notes = editor.notes.clone();
-                            move |_, window, cx| {
-                                notes.update(cx, |input, cx| {
-                                    let value = input.value();
-                                    let end = value.len();
-                                    input.set_selected_range(end..end, cx);
-                                    let prefix = if value.is_empty() || value.ends_with('\n') {
-                                        "Action: "
-                                    } else {
-                                        "\nAction: "
-                                    };
-                                    input.insert(prefix, window, cx);
-                                    input.focus(window, cx);
-                                });
-                            }
-                        }),
-                ),
+                h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(design::in_sight(
+                        design::calm_button("meeting-action", "Add action", cx)
+                            .icon(IconName::Plus)
+                            .disabled(saving)
+                            .on_click({
+                                let notes = editor.notes.clone();
+                                move |_, window, cx| {
+                                    notes.update(cx, |input, cx| {
+                                        let value = input.value();
+                                        let end = value.len();
+                                        input.set_selected_range(end..end, cx);
+                                        let prefix = if value.is_empty() || value.ends_with('\n') {
+                                            "Action: "
+                                        } else {
+                                            "\nAction: "
+                                        };
+                                        input.insert(prefix, window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                }
+                            }),
+                    )),
             );
         let pending = project.pending_meeting_actions(&editor.id, &notes);
         if !conflict {
@@ -476,7 +619,7 @@ impl ProjectsView {
         } else if conflict {
             "Save a copy"
         } else if editor.add_actions && !pending.is_empty() {
-            "Save & add cards"
+            "Save and add tasks"
         } else {
             "Save meeting"
         };
@@ -493,22 +636,24 @@ impl ProjectsView {
         let disabled = saving || title.trim().is_empty() || problem.is_some();
         form = form
             .when_some(problem, |form, message| {
-                form.child(caption("meeting-problem", message, cx))
+                form.child(parts::problem("meeting-problem", message, None, cx))
             })
             .child(
                 h_flex()
                     .w_full()
                     .flex_wrap()
                     .gap(t.space.small)
-                    .child(
-                        design::primary_button("meeting-save", save_label, cx)
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |view, _, _, cx| {
+                    .child(design::in_sight(design::resting(
+                        design::action_button("meeting-save", save_label, cx).on_click(
+                            cx.listener(move |view, _, _, cx| {
                                 view.save_meeting(&save_id, conflict, cx);
-                            })),
-                    )
-                    .child(
-                        design::button("meeting-cancel", cancel_label, cx)
+                            }),
+                        ),
+                        disabled,
+                        cx,
+                    )))
+                    .child(design::in_sight(
+                        design::calm_button("meeting-cancel", cancel_label, cx)
                             .disabled(saving)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 if changed
@@ -525,7 +670,7 @@ impl ProjectsView {
                                 view.scroll.set_offset(gpui_kit::Point::default());
                                 cx.notify();
                             })),
-                    ),
+                    )),
             );
         if let Some(meeting) = original.filter(|m| !m.actions.is_empty() && !conflict) {
             form = form.child(Self::linked_actions(project, meeting, cx));
@@ -549,8 +694,8 @@ impl ProjectsView {
         let t = design::tokens(cx);
         let target = project.id.clone();
         let label = match actions.len() {
-            1 => "Add 1 card to To do".to_owned(),
-            n => format!("Add {n} cards to To do"),
+            1 => "Add 1 task to To do".to_owned(),
+            n => format!("Add {n} tasks to To do"),
         };
         v_flex()
             .w_full()
@@ -594,46 +739,46 @@ impl ProjectsView {
                     .child(design::paragraph(format!("• {title}")))
             }))
             .when(editor.add_actions && project.board_count() > 1, |panel| {
-                let selected_board = editor.board_id.as_deref().unwrap_or(&project.board.id);
-                let mut picker = h_flex()
-                    .id("meeting-board-picker")
+                let wanted = (editor.board_id.as_deref())
+                    .and_then(|id| project.board_by_id(id))
+                    .unwrap_or(&project.board);
+                let picker = h_flex()
+                    .id("meeting-boards")
                     .test_support()
+                    .role(Role::Group)
+                    .aria_label("Add tasks to")
                     .w_full()
+                    .min_w_0()
                     .flex_wrap()
                     .items_center()
-                    .gap(t.space.compact)
+                    .gap(t.space.hair)
                     .child(
                         div()
-                            .sovra_text(TextRole::Caption, cx)
+                            .pr(t.space.small)
+                            .sovra_text(TextRole::Detail, cx)
                             .text_color(t.text_secondary)
-                            .child("Add cards to:"),
-                    );
-                for (index, board) in project.boards().enumerate() {
-                    let chosen = board.id == selected_board;
-                    let pid = project.id.clone();
-                    let bid = board.id.clone();
-                    let tone =
-                        t.tiles.categories[board.color_index as usize % t.tiles.categories.len()];
-                    picker = picker.child(
-                        design::button(("meeting-board-choice", index), board.name.clone(), cx)
-                            .xsmall()
-                            .selected(chosen)
-                            .toggled(chosen)
-                            .child(
-                                div()
-                                    .w(t.space.small)
-                                    .h(t.space.small)
-                                    .rounded(t.radius.pill)
-                                    .bg(tone.foreground),
+                            .child("Add tasks to:"),
+                    )
+                    .children(project.boards().enumerate().map(|(index, board)| {
+                        let (id, key) = (project.id.clone(), board.id.clone());
+                        design::in_sight(
+                            super::board::board_choice(
+                                ("meeting-board", index),
+                                board,
+                                board.id == wanted.id,
+                                cx,
                             )
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(ed) = view.meetings.drafts.get_mut(&pid) {
-                                    ed.board_id = Some(bid.clone());
-                                    cx.notify();
-                                }
-                            })),
-                    );
-                }
+                            .disabled(editor.pending.is_some())
+                            .on_click(cx.listener(
+                                move |view, _, _, cx| {
+                                    if let Some(editor) = view.meetings.drafts.get_mut(&id) {
+                                        editor.board_id = Some(key.clone());
+                                        cx.notify();
+                                    }
+                                },
+                            )),
+                        )
+                    }));
                 panel.child(picker)
             })
             .into_any_element()
@@ -683,7 +828,7 @@ impl ProjectsView {
             .child(section_title("meeting-linked", "Already on the board", cx))
             .child(caption(
                 "meeting-linked-help",
-                "Editing the notes leaves these cards unchanged.",
+                "Editing the notes leaves these tasks unchanged.",
                 cx,
             ))
             .children(links)

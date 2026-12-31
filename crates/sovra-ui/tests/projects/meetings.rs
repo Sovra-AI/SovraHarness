@@ -13,9 +13,8 @@ fn begin(cx: &mut TestAppContext) -> (Page, ProjectBook) {
     let page = open(cx, 1440., 1400., vec![project.clone(), garden()]);
     page.go(cx);
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-meetings");
-    assert!(page.shows(cx, "meetings-empty"));
-    page.click(cx, "meeting-new");
+    page.click(cx, "project-first-meeting");
+    assert!(page.shows(cx, "project-meetings-panel"));
     assert!(page.shows(cx, "meeting-editor"));
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -101,7 +100,7 @@ fn preview_save_reopen_and_follow_cards_across_board_changes(cx: &mut TestAppCon
     assert!(meeting.add_actions);
     assert_eq!(meeting.revision, 0);
     saved(&page, cx, &mut book, meeting, 2);
-    page.click(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(page.shows(cx, ("board-card", 1u64)));
     assert!(page.shows(cx, ("board-reminder-at", 2u64)));
     let newer = book
@@ -116,7 +115,7 @@ fn preview_save_reopen_and_follow_cards_across_board_changes(cx: &mut TestAppCon
         )
         .unwrap();
     page.tell(cx, ProjectEvent::Changed(Box::new(newer)));
-    page.click(cx, "project-meetings");
+    page.see(cx, "project-meetings");
     page.click(cx, ("meeting-open", 0usize));
     assert!(page.shows(cx, "meeting-date"));
     assert!(!page.shows(cx, "meeting-add-cards"));
@@ -163,11 +162,14 @@ fn a_notes_only_draft_survives_escape_switching_projects_and_a_failed_save(
     press(&page, cx, "escape");
     page.click(cx, "project-back");
     open_card(&page, cx, "Garden");
-    page.click(cx, "project-meetings");
     assert!(!page.shows(cx, "meeting-editor"));
+    assert!(
+        !page.shows(cx, "project-meeting-draft"),
+        "one project's draft is not another's"
+    );
     page.click(cx, "project-back");
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-meetings");
+    page.click(cx, "project-meeting-draft");
     page.asked();
     let first = save(&page, cx);
     assert_eq!(first.notes, "Action: Choose taps");
@@ -273,10 +275,11 @@ fn meetings_shortcut_opens_the_named_or_current_project_and_otherwise_asks(
     assert!(page.shows(cx, "projects-list"));
     page.click(cx, ("project-card", 0usize));
     assert!(page.shows(cx, "project-meetings-panel"));
-    page.click(cx, "project-new-chat");
+    assert!(page.shows(cx, "meetings-empty"));
+    page.new_chat(cx);
     shortcut(&page, cx, "/meetings Kitchen refit");
     assert!(page.shows(cx, "project-meetings-panel"));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     assert_eq!(
         page.shell
             .read_with(cx, |s, _| s.workspace().chat_project().unwrap().id.clone()),
@@ -284,7 +287,7 @@ fn meetings_shortcut_opens_the_named_or_current_project_and_otherwise_asks(
     );
     shortcut(&page, cx, "/meetings ");
     assert!(page.shows(cx, "project-meetings-panel"));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     shortcut(&page, cx, "/meetings Unknown");
     assert!(page.shows(cx, "projects-list"));
     assert!(page.shows(cx, "projects-notice"));
@@ -305,7 +308,7 @@ fn meeting_editor_reflows_in_both_themes_and_at_double_size(cx: &mut TestAppCont
                 window.render_frame(cx);
                 let area = window.find("projects-page").bounds();
                 for id in [
-                    "project-meetings",
+                    "project-overview",
                     "meeting-editor",
                     "meeting-title",
                     "meeting-notes",
@@ -326,4 +329,57 @@ fn meeting_editor_reflows_in_both_themes_and_at_double_size(cx: &mut TestAppCont
         })
         .unwrap();
     }
+}
+
+#[gpui_kit::test]
+fn a_meeting_with_unsaved_changes_is_listed_once(cx: &mut TestAppContext) {
+    let (page, mut book) = begin(cx);
+    type_here(&page, cx, "The quote is approved");
+    let first = save(&page, cx);
+    saved(&page, cx, &mut book, first, 0);
+    page.click(cx, "project-overview");
+    assert!(page.shows(cx, ("project-meeting", 0usize)));
+    page.click(cx, ("project-meeting", 0usize));
+    page.type_text(cx, "meeting-notes", " and paid");
+    press(&page, cx, "escape");
+    assert!(page.shows(cx, "project-meeting-draft"));
+    assert!(
+        !page.shows(cx, ("project-meeting", 0usize)),
+        "the saved line stands aside for it"
+    );
+    page.click(cx, "project-meeting-draft");
+    assert!(page.shows(cx, "meeting-editor"));
+}
+
+#[gpui_kit::test]
+fn the_list_of_meetings_opens_while_one_is_not_saved(cx: &mut TestAppContext) {
+    let (page, mut book) = begin(cx);
+    type_here(&page, cx, "The quote is approved");
+    let first = save(&page, cx);
+    saved(&page, cx, &mut book, first, 0);
+    page.click(cx, "meeting-new");
+    type_here(&page, cx, "Site visit");
+    press(&page, cx, "escape");
+    assert!(
+        page.shows(cx, "meeting-draft") && !page.shows(cx, "meeting-editor"),
+        "one step back from a meeting of the list is the list"
+    );
+    assert!(page.shows(cx, ("meeting-open", 0usize)));
+    page.click(cx, "meeting-draft");
+    assert!(page.shows(cx, "meeting-editor"));
+    page.click(cx, "project-overview");
+    assert!(page.shows(cx, "meeting-draft"));
+    press(&page, cx, "escape");
+    assert!(!page.shows(cx, "project-meetings-panel"));
+
+    page.click(cx, "project-meetings");
+    assert!(page.shows(cx, "meeting-draft"), "it asks for the list");
+    page.click(cx, "project-overview");
+    page.click(cx, "project-meeting-draft");
+    assert!(page.shows(cx, "meeting-editor"));
+    press(&page, cx, "escape");
+    assert!(
+        !page.shows(cx, "project-meetings-panel"),
+        "it was opened from the project's page, and leads back there"
+    );
 }

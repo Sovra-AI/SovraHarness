@@ -296,7 +296,7 @@ impl Pending {
                     .and_then(|b| b.cards.iter().find(|c| c.id == card_id && !c.archived))
                     .map(|c| c.column)
                     .ok_or_else(|| {
-                        "That card is no longer here. Check the board and try again.".to_owned()
+                        "That task is no longer here. Check the board and try again.".to_owned()
                     })?;
                 next.change_board_in(
                     id,
@@ -334,7 +334,7 @@ impl Pending {
         }
         Self::publish(shared, next, &saved).await.map_err(|msg| {
             if msg == CHANGED_ELSEWHERE {
-                "The board changed. Check the latest cards before trying again.".into()
+                "The board changed. Check its latest tasks before trying again.".into()
             } else {
                 msg
             }

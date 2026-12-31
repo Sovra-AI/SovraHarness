@@ -19,6 +19,8 @@ pub enum OperationRequest {
     AddToBoard {
         board: String,
         task: String,
+        /// Whether a time at its end is a reminder. What was added as a "card" keeps
+        /// its words exactly.
         is_todo: bool,
     },
     Edit(ProjectEdit),
@@ -29,8 +31,23 @@ pub enum ProjectEdit {
     Rename(String),
     Description(String),
     CreateBoard(String),
-    MoveToBoard { id: u64, board: String },
-    Source { name: String, on: bool },
+    RenameBoard {
+        board: String,
+        name: String,
+    },
+    /// `sure` when the person said that its tasks may go, too.
+    DeleteBoard {
+        board: String,
+        sure: bool,
+    },
+    MoveToBoard {
+        id: u64,
+        board: String,
+    },
+    Source {
+        name: String,
+        on: bool,
+    },
     Title(u64, String),
     Details(u64, String),
     Reminder(u64, Option<String>),
@@ -45,6 +62,25 @@ fn strip<'a>(text: &'a str, prefixes: &[&str]) -> Option<&'a str> {
             .eq_ignore_ascii_case(prefix)
             .then(|| text[prefix.len()..].trim())
     })
+}
+
+/// A request without its "please", in front or at the end. After a colon stand the
+/// person's own words, which stay as they are.
+pub(super) fn without_please(text: &str) -> &str {
+    let text = text.trim();
+    let text = strip(text, &["please "]).unwrap_or(text);
+    if text.contains([':', '\n']) {
+        return text;
+    }
+    let end = text.trim_end_matches(['.', '!']);
+    end.len()
+        .checked_sub(" please".len())
+        .filter(|at| {
+            end.get(*at..)
+                .is_some_and(|word| word.eq_ignore_ascii_case(" please"))
+        })
+        .and_then(|at| end.get(..at))
+        .map_or(text, |rest| rest.trim_end_matches([',', ' ']))
 }
 
 fn card_number(text: &str) -> Option<(u64, &str)> {
@@ -86,6 +122,12 @@ fn edit_card(text: &str) -> Option<ProjectEdit> {
             });
         }
         return None;
+    }
+    // A task is put away, never lost: the answer says how it comes back.
+    if matches!(command.as_str(), "delete" | "remove")
+        && let Some((id, "")) = card_number(rest.trim_end_matches(['.', '!']).trim_end())
+    {
+        return Some(ProjectEdit::Archive(id));
     }
     let details = strip(rest, &["details for ", "details on "]);
     // Keep punctuation when it is part of a title or a description.
@@ -145,11 +187,125 @@ fn edit_card(text: &str) -> Option<ProjectEdit> {
     }
 }
 
+/// A new board, or another name for one, or its end.
+fn edit_board(text: &str) -> Option<ProjectEdit> {
+    if let Some(rest) = strip(
+        text,
+        &[
+            "create board",
+            "create a board",
+            "create a new board",
+            "make board",
+            "make a board",
+            "make a new board",
+            "new board",
+            "add board",
+            "add a board",
+            "add a new board",
+        ],
+    ) {
+        // After a colon stands the name, whatever it is.
+        if let Some(name) = rest.strip_prefix(':') {
+            let name = bare(name);
+            return (!name.is_empty()).then(|| ProjectEdit::CreateBoard(name.into()));
+        }
+        let name = strip(rest, &["called ", "named "]).unwrap_or(rest);
+        return only_a_name(name).map(|name| ProjectEdit::CreateBoard(name.into()));
+    }
+    if let Some(rest) = strip(text, &["rename "]) {
+        let at = rest.to_ascii_lowercase().find(" to ")?;
+        let (board, name) = (the_board(&rest[..at])?, bare(&rest[at + 4..]));
+        return (!board.is_empty() && !name.is_empty()).then(|| ProjectEdit::RenameBoard {
+            board: board.into(),
+            name: name.into(),
+        });
+    }
+    let rest = strip(text, &["delete ", "remove "])?;
+    let rest = rest.trim_end_matches(['.', '!']);
+    let (board, sure) = match rest.len().checked_sub(AND_ITS_TASKS.len()) {
+        Some(at)
+            if rest
+                .get(at..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(AND_ITS_TASKS)) =>
+        {
+            (&rest[..at], true)
+        }
+        _ => (rest, false),
+    };
+    the_board(board).map(|board| ProjectEdit::DeleteBoard {
+        board: board.into(),
+        sure,
+    })
+}
+
+/// Which board is meant by "board Design", "the board “Design”" or "the Design board".
+pub(super) fn the_board(rest: &str) -> Option<&str> {
+    if let Some(name) = strip(rest, &["board ", "the board "]) {
+        let name = bare(name);
+        return (!name.is_empty()).then_some(name);
+    }
+    let rest = rest.trim().trim_end_matches(['.', '!']);
+    let name = rest
+        .len()
+        .checked_sub(" board".len())
+        .filter(|at| {
+            rest.get(*at..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(" board"))
+        })
+        .and_then(|at| rest.get(..at))?;
+    let name = strip(name, &["the ", "my ", "our "]).unwrap_or(name);
+    if let Some(name) = quoted(name) {
+        return (!name.is_empty()).then_some(name);
+    }
+    // "The task on the Design board" and "the project board" are something else.
+    let lower = name.to_lowercase();
+    let other = [" on ", " from ", " in ", " to ", " of "]
+        .iter()
+        .any(|word| lower.contains(word))
+        || [
+            "the", "my", "our", "a", "this", "that", "new", "task", "project", "kanban",
+        ]
+        .contains(&lower.as_str());
+    if other { None } else { only_a_name(name) }
+}
+
+const AND_ITS_TASKS: &str = " and its tasks";
+
+/// What stands between quotes, if that is all there is.
+fn quoted(name: &str) -> Option<&str> {
+    let name = name.trim().trim_end_matches(['.', '!']);
+    [('“', '”'), ('"', '"'), ('\'', '\''), ('‘', '’')]
+        .into_iter()
+        .find_map(|(open, close)| name.strip_prefix(open)?.strip_suffix(close))
+        .map(str::trim)
+}
+
+/// A name without the quotes a person may put around it.
+fn bare(name: &str) -> &str {
+    quoted(name).unwrap_or_else(|| name.trim())
+}
+
+/// The name, if a request ends with one and says no more. "For the garden" and
+/// "Design with two tasks" are for the helper to understand.
+pub(super) fn only_a_name(rest: &str) -> Option<&str> {
+    if let Some(name) = quoted(rest) {
+        return (!name.is_empty()).then_some(name);
+    }
+    let name = rest.trim().trim_end_matches(['.', '!']).trim_end();
+    let lower = name.to_lowercase();
+    let more = ["for ", "with ", "to ", "in ", "on ", "and ", "from ", "of "]
+        .iter()
+        .any(|word| lower.starts_with(word))
+        || [" and ", " with ", " then ", ",", ":", ". "]
+            .iter()
+            .any(|part| lower.contains(part));
+    (!name.is_empty() && !more).then_some(name)
+}
+
 /// Match complete instructions only. Names are display labels, never paths
 /// from the prompt, and card numbers are stable across edits and moves.
 pub fn operation_request(text: &str) -> Option<OperationRequest> {
-    let text = text.trim();
-    let text = strip(text, &["please "]).unwrap_or(text);
+    let text = without_please(text);
     let query = text.trim_end_matches(['?', '!', '.']).trim_end();
     let lower = query.to_ascii_lowercase();
     let subject = strip(&lower, &["show ", "list ", "view "]).unwrap_or(&lower);
@@ -179,12 +335,11 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
     if let Some((id, "")) = card_number(subject) {
         return Some(OperationRequest::Card(id));
     }
-    if let Some(board_name) = strip(query, &["show board ", "list board ", "view board "])
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("cards"))
-        && let Some(after_prefix) = strip(query, &["show board ", "list board ", "view board "])
+    if let Some(board) = strip(query, &["show ", "list ", "view "])
+        .and_then(the_board)
+        .filter(|name| !name.eq_ignore_ascii_case("cards") && !name.eq_ignore_ascii_case("tasks"))
     {
-        let _ = board_name;
-        return Some(OperationRequest::Board(after_prefix.into()));
+        return Some(OperationRequest::Board(board.into()));
     }
     if text.ends_with('?') {
         return None;
@@ -192,18 +347,11 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
     if let Some((head, body)) = text.split_once(':') {
         let task = body.trim();
         if !task.is_empty() && !task.contains('\n') {
-            if let Some(board) = strip(
-                head.trim(),
-                &[
-                    "add card to ",
-                    "add a card to ",
-                    "add task to ",
-                    "add a task to ",
-                ],
-            ) && !board.is_empty()
+            if let Some(board) = strip(head.trim(), &["add card to ", "add a card to "])
+                && !board.is_empty()
             {
                 return Some(OperationRequest::AddToBoard {
-                    board: board.into(),
+                    board: the_board(board).unwrap_or(board).into(),
                     task: task.into(),
                     is_todo: false,
                 });
@@ -211,6 +359,8 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
             if let Some(board) = strip(
                 head.trim(),
                 &[
+                    "add task to ",
+                    "add a task to ",
                     "add todo to ",
                     "add a todo to ",
                     "add to-do to ",
@@ -219,7 +369,7 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
             ) && !board.is_empty()
             {
                 return Some(OperationRequest::AddToBoard {
-                    board: board.into(),
+                    board: the_board(board).unwrap_or(board).into(),
                     task: task.into(),
                     is_todo: true,
                 });
@@ -244,25 +394,8 @@ pub fn operation_request(text: &str) -> Option<OperationRequest> {
     if text.contains(['\r', '\n']) {
         return None;
     }
-    if let Some(name) = strip(
-        text,
-        &[
-            "create board:",
-            "create board ",
-            "create a board:",
-            "create a board ",
-            "new board:",
-            "new board ",
-            "add board:",
-            "add board ",
-            "add a board:",
-            "add a board ",
-        ],
-    ) && !name.is_empty()
-    {
-        return Some(OperationRequest::Edit(ProjectEdit::CreateBoard(
-            name.into(),
-        )));
+    if let Some(edit) = edit_board(text) {
+        return Some(OperationRequest::Edit(edit));
     }
     if let Some(name) = strip(
         text,
@@ -324,7 +457,21 @@ impl Project {
     }
 
     pub fn named_board(&self, label: &str) -> Result<&crate::projects::ProjectBoard, ProjectError> {
-        let matches = self.board_by_name(label);
+        // "The Main board" is the board called "Main board" as well as one called "Main".
+        let matches = [
+            Some(label.trim().to_owned()),
+            Some(format!("{} board", label.trim())),
+            label
+                .trim()
+                .to_lowercase()
+                .strip_suffix(" board")
+                .map(ToOwned::to_owned),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|name| self.board_by_name(&name))
+        .find(|found| !found.is_empty())
+        .unwrap_or_default();
         match matches.as_slice() {
             [board] => Ok(*board),
             [] => Err(ProjectError(
@@ -339,6 +486,24 @@ impl Project {
 }
 
 impl ProjectEdit {
+    /// What the person is asked before this is done, if it takes something away
+    /// that can't be brought back.
+    pub fn asks_first(&self, project: &Project) -> Result<Option<String>, ProjectError> {
+        let Self::DeleteBoard { board, sure: false } = self else {
+            return Ok(None);
+        };
+        let board = project.named_board(board)?;
+        let tasks = match board.cards.len() {
+            0 => return Ok(None),
+            1 => "a task, which goes".to_owned(),
+            count => format!("{count} tasks, which go"),
+        };
+        Ok(Some(format!(
+            "“{0}” has {tasks} with it and can’t be brought back. To go on, type “Delete board {0}{AND_ITS_TASKS}”.",
+            board.name
+        )))
+    }
+
     /// Only a current project snapshot can supply the parts of a card that
     /// are being kept. No edited field overrides a newer change.
     pub fn apply(
@@ -361,7 +526,7 @@ impl ProjectEdit {
                 .filter(|(_, c)| !c.archived)
                 .ok_or_else(|| {
                     ProjectError(
-                        "I couldn’t find that active card. Try “Show boards” or “List archived cards”."
+                        "I couldn’t find that task. Try “Show boards” or “List archived tasks”."
                             .into(),
                     )
                 })
@@ -370,12 +535,24 @@ impl ProjectEdit {
             Self::Rename(name) => return book.rename(key, name, now),
             Self::Description(about) => return book.set_about(key, about, now),
             Self::CreateBoard(name) => {
-                let board_id = format!("board-{}-{}", now.0, project.board_count());
+                let board_id = project.fresh_board_id(now);
                 let color_index = u8::try_from(
                     project.board_count() % usize::from(crate::projects::BOARD_COLOR_COUNT),
                 )
                 .unwrap_or(0);
                 return book.create_board(key, &board_id, name, color_index, now);
+            }
+            Self::RenameBoard { board, name } => {
+                let board = project.named_board(board)?;
+                let (id, colour) = (board.id.clone(), board.color_index);
+                return book.rename_board(key, &id, name, colour, now);
+            }
+            Self::DeleteBoard { board, .. } => {
+                if let Some(question) = self.asks_first(project)? {
+                    return Err(ProjectError(question));
+                }
+                let id = project.named_board(board)?.id.clone();
+                return book.delete_board(key, &id, now);
             }
             Self::MoveToBoard { id, board } => {
                 let (from_id, from_rev, to_id, column) = {
@@ -408,7 +585,7 @@ impl ProjectEdit {
                     .filter(|(_, c)| c.archived)
                     .ok_or_else(|| {
                         ProjectError(
-                            "I couldn’t find that archived card. Try “List archived cards”.".into(),
+                            "I couldn’t find that archived task. Try “List archived tasks”.".into(),
                         )
                     })?;
                 (
@@ -456,7 +633,7 @@ impl ProjectEdit {
                 let (board, card) = card_by_id(*id)?;
                 if time.is_some() && card.column == BoardColumn::Done {
                     return Err(ProjectError(
-                        "This card is done. Reopen it before setting a reminder.".into(),
+                        "This task is done. Reopen it before setting a reminder.".into(),
                     ));
                 }
                 let reminder = time
@@ -618,6 +795,12 @@ mod tests {
             ProjectEdit::Title(1, "It's done!".into())
         );
         assert_eq!(edit("Archive card 1!"), ProjectEdit::Archive(1));
+        assert_eq!(edit("Delete task 14"), ProjectEdit::Archive(14));
+        assert_eq!(edit("Please remove task #14."), ProjectEdit::Archive(14));
+        assert_eq!(
+            edit("Remove reminder for task 1"),
+            ProjectEdit::Reminder(1, None)
+        );
     }
 
     #[test]
@@ -728,5 +911,180 @@ mod tests {
             .unwrap();
         assert_eq!(p.board.cards, []);
         assert_eq!(p.board_by_name("Design")[0].cards[0].id, 1);
+        // What the empty first board offers to type names it with its last word.
+        for (typed, board) in [
+            ("Main", "Main board"),
+            ("main board", "Main board"),
+            ("Design", "Design"),
+            ("Design board", "Design"),
+        ] {
+            assert_eq!(p.named_board(typed).unwrap().name, board, "{typed}");
+        }
+        assert!(p.named_board("Garden board").is_err());
+        assert!(p.named_board("board").is_err());
+    }
+
+    #[test]
+    fn a_board_is_made_renamed_and_deleted_in_a_persons_own_words() {
+        let edit = |text: &str| match operation_request(text) {
+            Some(OperationRequest::Edit(edit)) => Some(edit),
+            _ => None,
+        };
+        let new = |name: &str| Some(ProjectEdit::CreateBoard(name.into()));
+        for (typed, name) in [
+            ("Create board: Design", "Design"),
+            ("Create board Design", "Design"),
+            ("Please create a board called Garden.", "Garden"),
+            (
+                "Make a new board named “Sun, moon and stars”",
+                "Sun, moon and stars",
+            ),
+            ("New board: Paint with Alex", "Paint with Alex"),
+        ] {
+            assert_eq!(edit(typed), new(name), "{typed}");
+        }
+        // More than a name is left to the helper.
+        for typed in [
+            "Create a board for the garden",
+            "Please make a new board for the party and put two tasks on it: a band, balloons.",
+            "Create a board called Garden and add two tasks",
+            "Make a board with my open tasks",
+            "Should I create a board Design?",
+        ] {
+            assert_eq!(edit(typed), None, "{typed}");
+        }
+        assert_eq!(
+            edit("Rename board Design to Layout"),
+            Some(ProjectEdit::RenameBoard {
+                board: "Design".into(),
+                name: "Layout".into()
+            })
+        );
+        for (typed, sure) in [
+            ("Delete board Design", false),
+            ("Delete the board “Design” and its tasks.", true),
+        ] {
+            assert_eq!(
+                edit(typed),
+                Some(ProjectEdit::DeleteBoard {
+                    board: "Design".into(),
+                    sure
+                }),
+                "{typed}"
+            );
+        }
+        assert_eq!(edit("Delete board"), None);
+        assert_eq!(
+            edit("Rename the Design board to Layout, please."),
+            edit("Rename board Design to Layout")
+        );
+        assert_eq!(edit("Create board Garden please"), new("Garden"));
+        assert_eq!(edit("Create board: Garden please"), new("Garden please"));
+        // The name may stand before the word.
+        let delete = |board: &str, sure| {
+            Some(ProjectEdit::DeleteBoard {
+                board: board.into(),
+                sure,
+            })
+        };
+        assert_eq!(
+            edit("Delete the opening party board"),
+            delete("opening party", false)
+        );
+        assert_eq!(
+            edit("Remove my “Sun, moon” board and its tasks"),
+            delete("Sun, moon", true)
+        );
+        assert_eq!(
+            edit("Rename the Design board to Layout"),
+            Some(ProjectEdit::RenameBoard {
+                board: "Design".into(),
+                name: "Layout".into()
+            })
+        );
+        for typed in [
+            "Delete the tiles task on the Design board",
+            "Delete the board",
+            "Delete my board",
+            "Delete all tasks from the Design board",
+            "Delete the Design and Garden board",
+            "Rename task 1 on the Design board to Sketch",
+        ] {
+            assert!(
+                !matches!(
+                    edit(typed),
+                    Some(ProjectEdit::DeleteBoard { .. } | ProjectEdit::RenameBoard { .. })
+                ),
+                "{typed}"
+            );
+        }
+        for typed in [
+            "Add a task to the Design board: Sketch",
+            "Add task to Design: Sketch",
+        ] {
+            assert_eq!(
+                operation_request(typed),
+                Some(OperationRequest::AddToBoard {
+                    board: "Design".into(),
+                    task: "Sketch".into(),
+                    is_todo: true
+                }),
+                "{typed}"
+            );
+        }
+        for (typed, board) in [
+            ("Show board Design", Some("Design")),
+            ("Show the Opening party board", Some("Opening party")),
+            ("Show the project board", None),
+            ("Show board", None),
+        ] {
+            let shown = match operation_request(typed) {
+                Some(OperationRequest::Board(name)) => Some(name),
+                _ => None,
+            };
+            assert_eq!(shown.as_deref(), board, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_board_with_tasks_is_deleted_only_when_the_person_says_so() {
+        let mut book = ProjectBook::default();
+        let zone = LocalZone::utc();
+        book.create("k", "Kitchen", Timestamp(1)).unwrap();
+        book.create_board("k", "d", "Design", 1, Timestamp(2))
+            .unwrap();
+        let add = BoardAction::Add {
+            title: "Sketch".into(),
+            details: String::new(),
+            column: BoardColumn::ToDo,
+        };
+        let project = book
+            .change_board_in("k", Some("d"), 0, add, Timestamp(3))
+            .unwrap();
+        let delete = |sure| ProjectEdit::DeleteBoard {
+            board: "design".into(),
+            sure,
+        };
+        let question = delete(false).asks_first(&project).unwrap().unwrap();
+        assert!(
+            question.contains("Delete board Design and its tasks"),
+            "{question}"
+        );
+        assert!(
+            delete(false)
+                .apply(&mut book, &project, Timestamp(4), &zone)
+                .is_err()
+        );
+        assert_eq!(book.get("k").unwrap().board_count(), 2);
+        assert_eq!(delete(true).asks_first(&project).unwrap(), None);
+        let project = delete(true)
+            .apply(&mut book, &project, Timestamp(5), &zone)
+            .unwrap();
+        assert_eq!(project.board_count(), 1);
+        // An empty one has nothing to lose.
+        let project = book
+            .create_board("k", "e", "Design", 1, Timestamp(6))
+            .unwrap();
+        assert_eq!(delete(false).asks_first(&project).unwrap(), None);
     }
 }

@@ -14,13 +14,13 @@ pub(crate) fn welcome(project: &Project, cx: &mut Context<Shell>) -> AnyElement 
             "project-chat-note",
             "New note",
             IconName::StickyNote,
-            "Add new note: ",
+            "Add note: ",
         ),
         (
             "project-chat-todo",
-            "Add to-do",
+            "Add task",
             IconName::ListTodo,
-            "Add todo to ",
+            "Add a task to ",
         ),
         (
             "project-chat-meeting",

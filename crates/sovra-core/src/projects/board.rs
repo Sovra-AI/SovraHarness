@@ -132,7 +132,7 @@ fn wording(title: &str, details: &str) -> Result<(String, String), ProjectError>
     if title.is_empty() || title.chars().any(char::is_control) || title.chars().count() > MAX_TITLE
     {
         return refuse(format!(
-            "Give the card a one-line title of 1 to {MAX_TITLE} characters."
+            "Give the task a one-line title of 1 to {MAX_TITLE} characters."
         ));
     }
     if details.chars().count() > MAX_DETAILS {
@@ -144,13 +144,31 @@ fn wording(title: &str, details: &str) -> Result<(String, String), ProjectError>
 }
 
 impl ProjectBoard {
+    /// How many tasks on it are still to be done.
+    pub fn left(&self) -> usize {
+        self.cards
+            .iter()
+            .filter(|card| !card.archived && card.column != BoardColumn::Done)
+            .count()
+    }
+
+    /// What is left on it, in words for the end of a line.
+    pub fn left_in_words(&self) -> String {
+        match self.left() {
+            0 if self.cards.iter().any(|card| !card.archived) => "All done".to_owned(),
+            0 => "No tasks yet".to_owned(),
+            1 => "1 task left".to_owned(),
+            count => format!("{count} tasks left"),
+        }
+    }
+
     fn card(&self, id: u64, archived: bool) -> Result<BoardCard, ProjectError> {
         self.cards
             .iter()
             .find(|c| c.id == id && c.archived == archived)
             .cloned()
             .ok_or_else(|| {
-                ProjectError("That card is no longer here. Check the board and try again.".into())
+                ProjectError("That task is no longer here. Check the board and try again.".into())
             })
     }
 
@@ -163,7 +181,7 @@ impl ProjectBoard {
             .max()
             .unwrap_or(0)
             .checked_add(1)
-            .ok_or_else(|| ProjectError("This board has no more card numbers.".into()))?;
+            .ok_or_else(|| ProjectError("This board has no more task numbers.".into()))?;
         self.preview_with_next_id(action, next_id)
     }
 
@@ -180,7 +198,7 @@ impl ProjectBoard {
             } => {
                 if self.cards.len() >= MAX_CARDS {
                     return refuse(format!(
-                        "This board holds {MAX_CARDS} cards including archived ones. Reuse a card or create another board."
+                        "This board holds {MAX_CARDS} tasks including archived ones. Reuse a task or create another board."
                     ));
                 }
                 let (title, details) = wording(title, details)?;
@@ -291,13 +309,34 @@ impl Project {
         self.all_cards().find(|(_, c)| c.id == card_id)
     }
 
-    pub(super) fn next_card_id(&self) -> Result<u64, ProjectError> {
+    /// An ID for a new board. The time keeps it from being the one of a board that
+    /// was deleted: what was meant for that one must not end up on this one.
+    pub fn fresh_board_id(&self, now: Timestamp) -> String {
+        let mut number = self.board_count();
+        loop {
+            let id = format!("board-{}-{number}", now.millis());
+            if self.board_by_id(&id).is_none() {
+                return id;
+            }
+            number += 1;
+        }
+    }
+
+    /// The number the next task gets. None is ever used twice.
+    pub fn next_card_id(&self) -> Result<u64, ProjectError> {
+        self.highest_card_id()
+            .checked_add(1)
+            .ok_or_else(|| ProjectError("This project has no more task numbers.".into()))
+    }
+}
+
+impl Project {
+    fn highest_card_id(&self) -> u64 {
         self.all_cards()
-            .map(|(_, c)| c.id)
+            .map(|(_, card)| card.id)
             .max()
             .unwrap_or(0)
-            .checked_add(1)
-            .ok_or_else(|| ProjectError("This project has no more card numbers.".into()))
+            .max(self.last_task)
     }
 }
 
@@ -330,7 +369,7 @@ impl ProjectBook {
                     .ok_or_else(|| ProjectError("That board is no longer here.".into()))?,
             };
             if board.revision != revision {
-                return refuse("The board changed. Check the latest cards before trying again.");
+                return refuse("The board changed. Check its latest tasks before trying again.");
             }
             let card = board.preview_with_next_id(&action, next_id)?;
             if let Some(old) = board.cards.iter_mut().find(|old| old.id == card.id) {
@@ -433,14 +472,22 @@ impl ProjectBook {
             if project.board_count() <= 1 {
                 return refuse("A project keeps at least one board.");
             }
+            let last_task = project.highest_card_id();
             if project.board.id == board_id {
                 project.board = project.extra_boards.remove(0);
-                return Ok(());
+            } else {
+                let Some(pos) = project.extra_boards.iter().position(|b| b.id == board_id) else {
+                    return refuse("That board is no longer here.");
+                };
+                project.extra_boards.remove(pos);
             }
-            let Some(pos) = project.extra_boards.iter().position(|b| b.id == board_id) else {
-                return refuse("That board is no longer here.");
-            };
-            project.extra_boards.remove(pos);
+            project.last_task = last_task;
+            // A meeting's line can become a task again.
+            let left: std::collections::BTreeSet<u64> =
+                project.all_cards().map(|(_, card)| card.id).collect();
+            for meeting in &mut project.meetings {
+                meeting.actions.retain(|made| left.contains(&made.card_id));
+            }
             Ok(())
         })
     }
@@ -483,7 +530,7 @@ impl ProjectBook {
                 .board_by_id(&from_id)
                 .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
             if from.revision != revision {
-                return refuse("The board changed. Check the latest cards before trying again.");
+                return refuse("The board changed. Check its latest tasks before trying again.");
             }
             let card_pos = from
                 .cards
@@ -491,7 +538,7 @@ impl ProjectBook {
                 .position(|c| c.id == card_id && !c.archived)
                 .ok_or_else(|| {
                     ProjectError(
-                        "That card is no longer here. Check the board and try again.".into(),
+                        "That task is no longer here. Check the board and try again.".into(),
                     )
                 })?;
             let to = project
@@ -499,7 +546,7 @@ impl ProjectBook {
                 .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
             if to.cards.len() >= MAX_CARDS {
                 return refuse(format!(
-                    "The destination board already holds {MAX_CARDS} cards including archived ones."
+                    "The destination board already holds {MAX_CARDS} tasks including archived ones."
                 ));
             }
             let mut card = {
@@ -538,6 +585,31 @@ mod tests {
             details: "Two boxes".into(),
             column: BoardColumn::ToDo,
         }
+    }
+
+    #[test]
+    fn a_number_that_went_with_its_board_is_not_given_to_another_task() {
+        let mut book = ProjectBook::default();
+        book.create("a", "Kitchen", NOW).unwrap();
+        book.create_board("a", "design", "Design", 1, NOW).unwrap();
+        book.change_board("a", 0, add(), NOW).unwrap();
+        book.change_board_in("a", Some("design"), 0, add(), NOW)
+            .unwrap();
+        let left = book.delete_board("a", "design", NOW).unwrap();
+        // It is remembered once Sovra was closed, too.
+        let stored = serde_json::to_string(&left).unwrap();
+        let mut book = ProjectBook::new(vec![Project::from_row(&stored).unwrap()]);
+        let after = book.change_board("a", 1, add(), NOW).unwrap();
+        let numbers: Vec<_> = after.board.cards.iter().map(|card| card.id).collect();
+        assert_eq!(numbers, [1, 3], "#2 was the deleted one");
+        assert_eq!(
+            after
+                .board
+                .preview_with_next_id(&add(), after.next_card_id().unwrap())
+                .unwrap()
+                .id,
+            4
+        );
     }
 
     #[test]

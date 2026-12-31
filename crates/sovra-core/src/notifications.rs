@@ -322,7 +322,7 @@ impl Inbox {
                         &key,
                         NotificationKind::Schedule,
                         Priority::High,
-                        format!("To-do · {}", project.name),
+                        format!("Task · {}", project.name),
                         format!("{} · {}", card.title, when.replace('T', " ")),
                         at,
                     )

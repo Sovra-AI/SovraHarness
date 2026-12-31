@@ -17,8 +17,7 @@ fn picker(cx: &mut TestAppContext) -> Page {
     let page = open(cx, 1280., 1200., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-code");
+    page.pick(cx, "project-add", "project-add-code");
     assert!(page.shows(cx, "project-code-loading"));
     assert_eq!(code_commands(&page), [CodeCommand::ListProjects]);
     page
@@ -67,7 +66,10 @@ fn a_coding_link_waits_for_confirmation_and_unlinking_keeps_code_and_files(
     project.revision += 1;
     page.tell(cx, ProjectEvent::Changed(Box::new(project)));
     assert!(!page.shows(cx, "project-code-title"));
-    assert!(page.shows(cx, "project-sources"));
+    assert!(
+        page.shows(cx, "project-context"),
+        "the files are still here"
+    );
 }
 
 #[gpui_kit::test]

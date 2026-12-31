@@ -787,6 +787,32 @@ fn inclusion_options_persist_and_excluded_files_leave_current_search_before_resc
     assert_eq!(search(&store, "Hiddenneedle"), [] as [IndexPassage; 0]);
 }
 
+/// Regression: one removed note made its project say that some files could not be read.
+#[test]
+fn what_was_removed_from_a_project_is_no_gap_in_what_was_read() {
+    let fixture = Fixture::new();
+    fixture.write("kept.md", "Keptneedle is still in the project.");
+    fixture.write(".removed/old.md", "Goneneedle was taken out.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(
+        (scanned.progress.skipped, scanned.progress.failed),
+        (0, 0),
+        "{:?}",
+        scanned.issues
+    );
+    assert_eq!(scanned.issues, Vec::<String>::new());
+    assert_eq!(search(&store, "Keptneedle").len(), 1);
+    assert_eq!(search(&store, "Goneneedle"), [] as [IndexPassage; 0]);
+
+    // Any other hidden folder is named, also one of this name further down.
+    fixture.write(".notes/a.md", "Hidden.");
+    fixture.write("deeper/.removed/b.md", "Hidden.");
+    let scanned = store.scan(&root.id, &Observer::default()).unwrap();
+    assert_eq!(scanned.progress.skipped, 2, "{:?}", scanned.issues);
+}
+
 /// Saving a scan's rows starts with a read. A folder added while another was
 /// being saved failed with "database is locked" instead of waiting.
 #[test]

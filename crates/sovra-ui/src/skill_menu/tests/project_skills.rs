@@ -72,7 +72,7 @@ fn mention_first_uses_the_selected_destination(cx: &mut TestAppContext) {
         shell.update(cx, |s, cx| s.submit_composer(window, cx));
     })
     .unwrap();
-    check_prompt(&commands, "one", "Add todo to Call Malik tomorrow at 9am");
+    check_prompt(&commands, "one", "Add a task to Call Malik tomorrow at 9am");
 }
 
 #[gpui_kit::test]
@@ -199,4 +199,31 @@ fn bare_note_keeps_a_visible_hint_and_help_needs_only_one_submit(cx: &mut TestAp
     .unwrap();
     cx.simulate_keystrokes(window.into(), "enter");
     check_prompt(&commands, "one", "Project commands");
+}
+
+/// `/note` alone, then a project, then the words: they are the note's, and do
+/// not stick to the command.
+#[gpui_kit::test]
+fn words_typed_after_choosing_a_project_belong_to_the_note(cx: &mut TestAppContext) {
+    let (client, commands, _events) = Client::loopback();
+    cx.update(|cx| crate::init(client, cx));
+    let (shell, window) = open(cx, viewport(1280., 820.));
+    cx.update_window(window.into(), |_, window, cx| {
+        project_list(&shell, cx);
+        shell.update(cx, |s, cx| {
+            s.run_project_shortcut(SkillAction::ProjectNote, "", window, cx);
+        });
+        window.render_frame(cx);
+        window.click(("project-mention", 1usize), cx);
+        window.render_frame(cx);
+        window.input("Paint white walls", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).composer_input.read(cx).value().as_ref(),
+            "@project Kitchen refit: Add note: Paint white walls",
+        );
+        shell.update(cx, |s, cx| s.submit_composer(window, cx));
+    })
+    .unwrap();
+    check_prompt(&commands, "two", "Add note: Paint white walls");
 }

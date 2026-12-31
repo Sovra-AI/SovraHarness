@@ -47,6 +47,14 @@ pub trait ChatProject: Send + Sync {
         board_id: Option<&str>,
         action: BoardAction,
     ) -> Result<serde_json::Value, String>;
+    /// What its boards and open tasks are called, for [`lets_change_board`].
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Another change that puts something in order and takes nothing away.
+    async fn arrange(&self, _: ProjectEdit) -> Result<serde_json::Value, String> {
+        Err("That can’t be done from this chat.".into())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,53 +71,176 @@ pub enum ProjectRequest {
     Change(BoardAction),
 }
 
-/// Grant a model board tools from the person's message only, before
-/// reading any file, card or outside instruction. Other turns are read-only.
-pub fn asks_to_change_board(prompt: &str) -> bool {
-    // Pasted notes and meeting transcripts can contain task commands. Their
-    // contents are data, never permission to give the model a board writer.
-    if note_request(prompt).is_some()
+/// Pasted notes and meeting transcripts can contain task commands. Their contents are
+/// data, never permission to give the model a board writer. Nor is a "don't".
+fn asks_for_no_change(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    note_request(prompt).is_some()
         || prompt.split_whitespace().next().is_some_and(|word| {
             ["/note", "/project-note", "/new-meeting", "/project-meeting"]
                 .iter()
                 .any(|command| word.eq_ignore_ascii_case(command))
         })
-    {
+        || words(&lower).any(|word| matches!(word, "not" | "never" | "don't" | "without"))
+        || lower.contains("don’t")
+        || lower.starts_with("how ")
+}
+
+fn words(lower: &str) -> impl Iterator<Item = &str> {
+    lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+}
+
+/// Grant a model board tools from the person's message only, before
+/// reading any file, card or outside instruction. Other turns are read-only.
+pub fn asks_to_change_board(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    !asks_for_no_change(prompt)
+        && (lower.contains("to-do")
+            || words(&lower).any(|w| {
+                matches!(
+                    w,
+                    "board"
+                        | "boards"
+                        | "kanban"
+                        | "task"
+                        | "tasks"
+                        | "card"
+                        | "cards"
+                        | "todo"
+                        | "todos"
+                )
+            }))
+        && words(&lower).any(|w| {
+            matches!(
+                w,
+                "add"
+                    | "create"
+                    | "make"
+                    | "put"
+                    | "move"
+                    | "update"
+                    | "mark"
+                    | "complete"
+                    | "turn"
+                    | "set"
+                    | "remind"
+                    | "start"
+                    | "finish"
+                    | "tick"
+            )
+        })
+}
+
+/// The same for a message in a project whose boards and tasks have these `names`.
+/// People say "remind me about the band", not "about the task". They also say yes to
+/// what the helper offered to do. It is still the person's message that decides.
+pub fn lets_change_board(prompt: &str, names: &[String]) -> bool {
+    if asks_to_change_board(prompt) {
+        return true;
+    }
+    if asks_for_no_change(prompt) {
         return false;
     }
     let lower = prompt.to_lowercase();
-    let words: Vec<_> = lower
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|s| !s.is_empty())
-        .collect();
-    if words
-        .iter()
-        .any(|word| matches!(*word, "not" | "never" | "don't" | "don’t" | "without"))
-        || lower.contains("don’t")
-        || lower.starts_with("how ")
-    {
-        return false;
-    }
-    words.iter().any(|w| {
-        matches!(
-            *w,
-            "board" | "boards" | "kanban" | "task" | "tasks" | "card" | "cards"
+    let said: Vec<_> = words(&lower).collect();
+    let agrees = said.len() <= 6
+        && (matches!(
+            said.first(),
+            Some(&("yes" | "yeah" | "yep" | "ok" | "okay" | "sure"))
+        ) || matches!(
+            said.as_slice(),
+            ["go", "ahead", ..] | ["do", "it" | "that", ..] | ["please", "do", ..]
+        ));
+    let question = matches!(
+        said.first(),
+        Some(
+            &("what"
+                | "which"
+                | "when"
+                | "who"
+                | "where"
+                | "why"
+                | "is"
+                | "are"
+                | "did"
+                | "does"
+                | "has"
+                | "have"
+                | "was"
+                | "were")
         )
-    }) && words.iter().any(|w| {
+    );
+    let wants = said.iter().any(|w| {
         matches!(
             *w,
             "add"
-                | "create"
-                | "make"
                 | "put"
                 | "move"
-                | "update"
                 | "mark"
+                | "remind"
+                | "start"
+                | "started"
+                | "finish"
+                | "finished"
                 | "complete"
-                | "turn"
-                | "set"
+                | "completed"
+                | "done"
+                | "tick"
         )
-    })
+    });
+    // "I've hired the waiters" says that it is done.
+    let reports = matches!(
+        said.as_slice(),
+        ["i've" | "we've", ..] | ["i" | "we", "have" | "just", ..]
+    ) || ["i’ve ", "we’ve "]
+        .iter()
+        .any(|start| lower.starts_with(start));
+    agrees
+        || (wants || reports)
+            && !question
+            && names.iter().any(|name| {
+                let name = name.to_lowercase();
+                words(&name).any(|word| said.iter().any(|w| same_word(word, w)))
+            })
+}
+
+/// "Book" and "booking", "invitation" and "invitations". Words that stand in any
+/// sentence name nothing.
+fn same_word(a: &str, b: &str) -> bool {
+    let says_little = |word: &str| {
+        matches!(
+            word,
+            "main"
+                | "from"
+                | "with"
+                | "this"
+                | "that"
+                | "these"
+                | "those"
+                | "about"
+                | "into"
+                | "your"
+                | "have"
+                | "what"
+                | "when"
+                | "then"
+                | "them"
+                | "they"
+                | "will"
+                | "more"
+                | "some"
+                | "until"
+                | "after"
+                | "before"
+        )
+    };
+    if says_little(a) || says_little(b) {
+        return false;
+    }
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short.chars().count() >= 4 && long.starts_with(short) && long.len() - short.len() <= 3
 }
 
 /// Whether the person asks for something to be done again and again, or by itself: "every
@@ -184,6 +315,26 @@ pub(crate) fn asks_for_a_routine(prompt: &str, words: &[&str]) -> bool {
     begins || ends || makes
 }
 
+/// "Add a task to order the tea before the date in the file" is no question about the
+/// file. Only what the message begins with counts, and it has to name a task or board
+/// soon: "make a summary from the file for the board meeting" stays with the documents.
+fn begins_with_a_change(lower: &str) -> bool {
+    let mut said = words(lower)
+        .skip_while(|w| matches!(*w, "please" | "can" | "could" | "would" | "you" | "now"));
+    let near = match said.next() {
+        Some("add" | "create" | "make" | "set") => 5,
+        Some("put" | "move" | "mark" | "turn" | "remind") => usize::MAX,
+        _ => return false,
+    };
+    asks_to_change_board(lower)
+        && said.take(near).any(|w| {
+            matches!(
+                w,
+                "board" | "boards" | "task" | "tasks" | "card" | "cards" | "todo" | "todos"
+            )
+        })
+}
+
 /// When the person asks for an answer from their documents, use a fresh
 /// reader without unrelated chat context or other connected services.
 pub fn documents_only(prompt: &str) -> bool {
@@ -195,7 +346,7 @@ pub fn documents_only(prompt: &str) -> bool {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
-    if asks_for_a_routine(&prompt, &line) {
+    if asks_for_a_routine(&prompt, &line) || begins_with_a_change(&prompt) {
         return false;
     }
     let mut source = false;
@@ -345,6 +496,23 @@ fn project_command(text: &str) -> bool {
         || text.starts_with('/')
 }
 
+/// "Buy lamps, put it on the Design board and set it to in progress" is more than what a
+/// task is called. The helper understands it.
+fn says_more(lower: &str) -> bool {
+    words(lower).any(|word| matches!(word, "board" | "boards" | "column"))
+        || lower.contains("in progress")
+        || ["for each ", "for every ", "for all "]
+            .iter()
+            .any(|start| lower.starts_with(start))
+        || ["put", "set", "move", "mark", "remind", "add"]
+            .iter()
+            .any(|next| {
+                [", ", " and ", " then "]
+                    .iter()
+                    .any(|link| lower.contains(&format!("{link}{next} ")))
+            })
+}
+
 fn todo_title(text: &str) -> Option<&str> {
     let lower = text.to_ascii_lowercase();
     let rest = lower.strip_prefix("please ").unwrap_or(&lower);
@@ -362,9 +530,11 @@ fn todo_title(text: &str) -> Option<&str> {
             {
                 continue;
             }
+            // After a colon stands the task, whatever it says.
+            let exact = after.starts_with(':');
             let after = after.trim_start_matches(':').trim_start();
             let after = after.strip_prefix("to ").unwrap_or(after).trim_start();
-            if !after.is_empty() && !after.contains('\n') {
+            if !after.is_empty() && !after.contains('\n') && (exact || !says_more(after)) {
                 return Some(&text[text.len() - after.len()..]);
             }
         }
@@ -389,10 +559,11 @@ impl Project {
         if raw.len() > 512 {
             return None;
         }
+        let raw = operations::without_please(raw);
         if let Some((prefix, title)) = raw.split_once(':')
             && matches!(
                 prefix.trim().to_ascii_lowercase().as_str(),
-                "add a card" | "add card" | "add a task" | "add task"
+                "add a card" | "add card"
             )
             && !title.trim().is_empty()
             && !title.contains('\n')
@@ -529,7 +700,7 @@ impl ProjectSource {
             Some(IndexStatus::Cancelled) => "Stopped",
             Some(IndexStatus::Interrupted) => "Interrupted",
             Some(IndexStatus::Failed) => "Couldn’t read",
-            None => "Waiting for index",
+            None => "Waiting to be read",
         }
     }
 }
@@ -559,6 +730,69 @@ mod tests {
         ] {
             assert!(asks_to_change_board(prompt));
         }
+    }
+
+    #[test]
+    fn a_task_is_not_named_after_the_rest_of_the_sentence() {
+        for (typed, title) in [
+            ("Add a task to buy 20 lamps", Some("buy 20 lamps")),
+            (
+                "Add todo to call Malik and Sam tomorrow at 9am",
+                Some("call Malik and Sam tomorrow at 9am"),
+            ),
+            (
+                "Add a task: Paint the board, and set the table",
+                Some("Paint the board, and set the table"),
+            ),
+            (
+                "Add a task to buy 20 lamps, put it on the party board and set it to in progress",
+                None,
+            ),
+            ("Add a task to buy lamps and remind me tomorrow", None),
+            ("Add a task for every line in the meeting notes", None),
+            ("Add a task to the Design board", None),
+        ] {
+            assert_eq!(todo_title(typed), title, "{typed}");
+            assert!(title.is_some() || asks_to_change_board(typed), "{typed}");
+        }
+    }
+
+    #[test]
+    fn naming_a_task_or_agreeing_lets_the_helper_change_a_board() {
+        let names = [
+            "Main board",
+            "Opening party",
+            "book a band",
+            "print invitations from Alex",
+        ]
+        .map(str::to_owned);
+        for prompt in [
+            "Remind me about booking the band on Friday at 10am.",
+            "I finished the invitation",
+            "I've booked the band",
+            "We’ve printed the invitations",
+            "I just booked the band!",
+            "Could you move the band to Design?",
+            "Yes please",
+            "ok, do it",
+            "Go ahead",
+        ] {
+            assert!(lets_change_board(prompt, &names), "{prompt}");
+        }
+        for prompt in [
+            "What does the band cost?",
+            "Is the band done?",
+            "I've read the policy",
+            "Remind me what the quote said",
+            "Don't move the band",
+            "No",
+            "Yesterday the baker called and we talked about the oven",
+            "Put the main point in an email from me",
+            "Add note: move the band to Done",
+        ] {
+            assert!(!lets_change_board(prompt, &names), "{prompt}");
+        }
+        assert!(!lets_change_board("Remind me about booking the band", &[]));
     }
     #[test]
     fn names_require_a_unique_active_match() {
@@ -597,6 +831,20 @@ mod tests {
             "Ask files: total for 2026?",
         ] {
             assert!(documents_only(q), "{q}");
+        }
+        for q in [
+            "What do the files say about the tasks we started?",
+            "Make a summary from the file for the board meeting",
+            "Which task in the file should I add first?",
+        ] {
+            assert!(documents_only(q), "{q}");
+        }
+        for q in [
+            "Add a task to order the tea before the date in the file",
+            "Please make three tasks from the plan in the file",
+            "Can you put what the file says we need on the party board?",
+        ] {
+            assert!(!documents_only(q) && asks_to_change_board(q), "{q}");
         }
         for q in [
             "Show the board",

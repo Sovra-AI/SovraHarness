@@ -84,7 +84,7 @@ impl Row {
     fn from_entry(entry: Entry<'_>, project: &Project, zone: &sovra_core::LocalZone) -> Self {
         let title = entry.title.into_owned();
         match entry.destination {
-            Destination::Recording(clip) => Self::recording(clip, title),
+            Destination::Recording(clip) => Self::recording(clip, title, zone),
             Destination::Saved(artifact) => {
                 let mut row = Self::saved(
                     &artifact.id,
@@ -135,7 +135,7 @@ impl Row {
         }
     }
 
-    fn recording(clip: &SavedRecording, title: String) -> Self {
+    fn recording(clip: &SavedRecording, title: String, zone: &sovra_core::LocalZone) -> Self {
         let icon = match clip.source {
             RecordingSource::Screen => IconName::Video,
             RecordingSource::Microphone => IconName::Mic,
@@ -146,10 +146,7 @@ impl Row {
             detail: format!("{} · On this computer", clip.size_label()),
             icon,
             target: Target::Recording(clip.name.clone()),
-            chat_item: Some(crate::widgets::media_card::item_from_recording(
-                clip,
-                &sovra_core::LocalZone::utc(),
-            )),
+            chat_item: Some(crate::widgets::media_card::item_from_recording(clip, zone)),
         }
     }
 
@@ -178,8 +175,14 @@ impl Row {
         }
     }
 
-    fn render(self, index: usize, project: &Project, cx: &mut Context<ProjectsView>) -> AnyElement {
-        let t = design::tokens(cx);
+    /// `in_list` adds what can be done with it. The project's page only opens it.
+    fn render(
+        self,
+        index: usize,
+        project: &Project,
+        in_list: bool,
+        cx: &mut Context<ProjectsView>,
+    ) -> AnyElement {
         let id = project.id.clone();
         let (key, action) = match &self.target {
             Target::Recording(_) => ("project-library-recording", "Play on this computer"),
@@ -188,14 +191,16 @@ impl Row {
             Target::Source(_) => ("project-library-source", "Open"),
         };
         let label = format!("{action} {} · {}", self.title, self.detail);
-        let chat_button = self.chat_item.map(|item| {
+        let chat_button = self.chat_item.filter(|_| in_list).map(|item| {
             let show_label = format!("Show {} in chat", self.title);
             let show_key = format!("{key}-show-in-chat");
-            design::button((SharedString::from(show_key), index), "", cx)
-                .ghost()
-                .xsmall()
-                .icon(Icon::new(IconName::MessageSquare))
-                .accessibility_label(show_label)
+            design::in_sight(
+                design::quiet_icon_button(
+                    (SharedString::from(show_key), index),
+                    IconName::MessageSquare,
+                    show_label,
+                    cx,
+                )
                 .tooltip("Show in chat")
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if let Some(shell) = view.shell.upgrade() {
@@ -203,106 +208,86 @@ impl Row {
                             shell.present_media_in_chat(item.clone(), cx);
                         });
                     }
-                }))
+                })),
+            )
         });
-        let main = design::button((key, index), "", cx)
-            .ghost()
-            .flex_1()
-            .min_w_0()
-            .h_auto()
-            .justify_start()
-            .p(t.space.small)
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .child(
-                Icon::new(self.icon)
-                    .small()
-                    .flex_shrink_0()
-                    .text_color(t.text_secondary),
-            )
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .flex_1()
-                    .gap(t.space.hair)
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .truncate()
-                            .text_left()
-                            .sovra_text(TextRole::Body, cx)
-                            .child(self.title),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .truncate()
-                            .text_left()
-                            .sovra_text(TextRole::Caption, cx)
-                            .text_color(t.text_secondary)
-                            .child(self.detail),
-                    ),
-            )
-            .on_click(cx.listener(move |view, _, window, cx| {
-                let Some(shell) = view.shell.upgrade() else {
-                    return;
-                };
-                let Some(project) = shell
-                    .read(cx)
-                    .state
-                    .projects
-                    .opened()
-                    .filter(|p| p.id == id && p.is_active())
-                else {
-                    return;
-                };
-                match &self.target {
-                    Target::Recording(name) => recording::local(
-                        RecordingCommand::Open {
-                            id: id.clone(),
-                            name: name.clone(),
-                        },
-                        cx,
-                    ),
-                    Target::Source(path) => {
-                        if project.sources.iter().any(|s| &s.path == path && s.on) {
-                            let scope = project.file_scope();
-                            view.read_source(&id, scope, path, cx);
-                        } else {
-                            view.sources_now(cx);
-                            view.say(
-                                "This item is off. Switch it on in Context to read it here.".into(),
-                                cx,
-                            );
-                        }
-                    }
-                    Target::Meeting(meeting) => view.open_library_meeting(&id, meeting, window, cx),
-                    Target::Saved(key, kind) => {
-                        if !shell
-                            .read(cx)
-                            .state
-                            .artifacts
-                            .get(key)
-                            .is_some_and(|a| project.includes_artifact(a))
-                        {
-                            return;
-                        }
-                        if kind.previews_as_source() || *kind == ArtifactKind::Screen {
-                            shell.update(cx, |shell, cx| shell.open_artifact(key, cx));
-                        } else {
-                            view.read_project_artifact(&id, key, cx);
-                        }
+        // On the page there is room for what it is, not for where it is from.
+        let detail = if in_list {
+            self.detail
+        } else {
+            let kind = self.detail.split(" · ").next().unwrap_or_default();
+            kind.to_owned()
+        };
+        let main = parts::line_for(
+            !in_list,
+            (key, index),
+            label.clone(),
+            Line {
+                icon: self.icon,
+                state: State::Fine,
+                name: self.title.into(),
+                detail: detail.into(),
+                told: None,
+            },
+            cx,
+        )
+        .tooltip(label)
+        .on_click(cx.listener(move |view, _, window, cx| {
+            let Some(shell) = view.shell.upgrade() else {
+                return;
+            };
+            let Some(project) = shell
+                .read(cx)
+                .state
+                .projects
+                .opened()
+                .filter(|p| p.id == id && p.is_active())
+            else {
+                return;
+            };
+            match &self.target {
+                Target::Recording(name) => recording::local(
+                    RecordingCommand::Open {
+                        id: id.clone(),
+                        name: name.clone(),
+                    },
+                    cx,
+                ),
+                Target::Source(path) => {
+                    if project.sources.iter().any(|s| &s.path == path && s.on) {
+                        let scope = project.file_scope();
+                        view.read_source(&id, scope, path, cx);
+                    } else {
+                        view.sources_now(cx);
+                        view.say(
+                            "This is switched off. Switch it on here to read it.".into(),
+                            cx,
+                        );
                     }
                 }
-            }));
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_center()
-            .gap(t.space.hair)
-            .child(main)
+                Target::Meeting(meeting) => {
+                    view.open_library_meeting(MeetingFrom::Artifacts, &id, meeting, window, cx);
+                }
+                Target::Saved(key, kind) => {
+                    if !shell
+                        .read(cx)
+                        .state
+                        .artifacts
+                        .get(key)
+                        .is_some_and(|a| project.includes_artifact(a))
+                    {
+                        return;
+                    }
+                    if kind.previews_as_source() || *kind == ArtifactKind::Screen {
+                        shell.update(cx, |shell, cx| shell.open_artifact(key, cx));
+                    } else {
+                        view.read_project_artifact(&id, key, cx);
+                    }
+                }
+            }
+        }));
+        parts::row(cx)
+            .child(design::in_sight(main))
             .children(chat_button)
             .into_any_element()
     }
@@ -310,15 +295,12 @@ impl Row {
 
 impl ProjectsView {
     pub(crate) fn artifacts_now(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.seen = Some(id.to_owned());
+        self.arrive(id);
         self.library.project = Some(id.to_owned());
         self.library.reset = true;
         self.library.filter = None;
-        self.panel = Panel::Saved;
-        self.more = false;
-        self.focus = PageFocus::Wanted;
         self.scroll.set_offset(gpui_kit::Point::default());
-        cx.notify();
+        self.go(Panel::Saved, cx);
     }
 
     pub(crate) fn recordings_now(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -328,6 +310,7 @@ impl ProjectsView {
 
     pub(crate) fn open_library_meeting(
         &mut self,
+        from: MeetingFrom,
         id: &str,
         meeting: &str,
         window: &mut Window,
@@ -340,66 +323,41 @@ impl ProjectsView {
             if view.panel != Panel::Meetings || view.open_id(cx).as_ref() != Some(&id) {
                 return;
             }
-            if view.meetings.editing(&id) {
-                view.say(
-                    "Finish or cancel the open meeting draft first. Your notes are still here."
-                        .into(),
-                    cx,
-                );
-            } else {
-                view.focus = PageFocus::Kept;
-                view.edit_meeting(&id, Some(&meeting), window, cx);
-            }
+            view.focus = PageFocus::Kept;
+            view.meeting_from(from, &id, Some(&meeting), window, cx);
         });
     }
 
-    pub(super) fn recent_artifacts(
+    /// The newest saved things and the last recording, for the project's page.
+    pub(super) fn newest_saved(
         &self,
         shown: &Shown,
         project: &Project,
+        most: usize,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = design::tokens(cx);
-        let id = project.id.clone();
-        let zone = self
-            .shell
-            .upgrade()
-            .map_or_else(sovra_core::LocalZone::utc, |s| {
-                s.read(cx).state.local_zone_or_utc()
-            });
-        v_flex()
-            .id("project-saved")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.compact)
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(section_title("project-saved-title", "Artifacts", cx))
-                    .child(
-                        design::button("project-show-artifacts", "View all", cx)
-                            .small()
-                            .ghost()
-                            .accessibility_label("View all project artifacts")
-                            .on_click(
-                                cx.listener(move |view, _, _, cx| view.artifacts_now(&id, cx)),
-                            ),
-                    ),
+    ) -> Vec<AnyElement> {
+        let zone = self.zone(cx);
+        let mut rows: Vec<_> = shown
+            .saved
+            .iter()
+            .enumerate()
+            .map(|(index, a)| {
+                let row = Row::saved(&a.id, a.title.clone(), a.kind, &a.session_id, project);
+                (a.updated_at, index, row)
+            })
+            .collect();
+        rows.extend(shown.last_recording.iter().map(|clip| {
+            (
+                clip.recorded_at,
+                0,
+                Row::recording(clip, clip.title_in(&zone), &zone),
             )
-            .children(
-                shown
-                    .last_recording
-                    .as_ref()
-                    .map(|clip| Row::recording(clip, clip.title_in(&zone)).render(0, project, cx)),
-            )
-            .children(shown.saved.iter().take(3).enumerate().map(|(index, a)| {
-                Row::saved(&a.id, a.title.clone(), a.kind, &a.session_id, project)
-                    .render(index, project, cx)
-            }))
-            .into_any_element()
+        }));
+        rows.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
+        rows.into_iter()
+            .take(most)
+            .map(|(_, index, row)| row.render(index, project, false, cx))
+            .collect()
     }
 
     pub(super) fn library_panel(
@@ -417,18 +375,14 @@ impl ProjectsView {
             .test_support()
             .min_w_0()
             .w_full()
-            .gap(t.space.small)
-            .child(
-                h_flex()
-                    .w_full()
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(t.space.compact)
-                    .child(section_title("project-saved-title", "Artifacts", cx))
-                    .child(
-                        design::button("project-build-view", "Build a view", cx)
-                            .small()
-                            .ghost()
+            .gap(t.space.medium)
+            .child(parts::panel_head(
+                Self::back(cx),
+                "project-saved-title",
+                "Artifacts",
+                vec![
+                    design::in_sight(
+                        design::calm_button("project-build-view", "Build a view", cx)
                             .icon(IconName::LayoutDashboard)
                             .tooltip("Describe a screen to build in project chat")
                             .on_click(cx.listener(|view, _, window, cx| {
@@ -436,8 +390,11 @@ impl ProjectsView {
                                     .shell
                                     .update(cx, |shell, cx| shell.build_project_view(window, cx));
                             })),
-                    ),
-            )
+                    )
+                    .into_any_element(),
+                ],
+                cx,
+            ))
             .child(
                 Input::new(&self.library.query)
                     .id("project-artifact-search")
@@ -451,16 +408,18 @@ impl ProjectsView {
                     .gap(t.space.hair)
                     .children(FILTERS.into_iter().map(|(key, control)| {
                         let label = key.map_or("All", Section::label);
-                        design::button(control, label, cx)
-                            .small()
-                            .ghost()
-                            .selected(filter == key)
-                            .toggled(filter == key)
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.library.filter = key;
-                                view.library.limit = PAGE;
-                                cx.notify();
-                            }))
+                        design::in_sight(
+                            design::button(control, label, cx)
+                                .small()
+                                .ghost()
+                                .selected(filter == key)
+                                .toggled(filter == key)
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.library.filter = key;
+                                    view.library.limit = PAGE;
+                                    cx.notify();
+                                })),
+                        )
                     })),
             );
         if matches!(filter, Some(Section::Recordings) | None) {
@@ -472,7 +431,12 @@ impl ProjectsView {
                 ));
             }
             if let Some(message) = &shown.recording_notice {
-                list = list.child(caption("project-recording-notice", message.clone(), cx));
+                list = list.child(parts::problem(
+                    "project-recording-notice",
+                    message.clone(),
+                    None,
+                    cx,
+                ));
             }
             if shown.recording_notice.is_some() || filter == Some(Section::Recordings) {
                 list = list.child(
@@ -480,7 +444,7 @@ impl ProjectsView {
                         .w_full()
                         .flex_wrap()
                         .gap(t.space.small)
-                        .child(
+                        .child(design::in_sight(
                             design::button("project-refresh-recordings", "Refresh", cx)
                                 .small()
                                 .ghost()
@@ -489,8 +453,8 @@ impl ProjectsView {
                                 .on_click(|_, _, cx| {
                                     recording::local(RecordingCommand::Refresh, cx);
                                 }),
-                        )
-                        .child(
+                        ))
+                        .child(design::in_sight(
                             design::button("project-recordings-folder", "Open folder", cx)
                                 .small()
                                 .ghost()
@@ -502,7 +466,7 @@ impl ProjectsView {
                                         cx,
                                     );
                                 }),
-                        ),
+                        )),
                 );
             }
         }
@@ -529,6 +493,7 @@ impl ProjectsView {
             .map(|entry| Row::from_entry(entry, project, &zone))
             .collect::<Vec<_>>();
         let mut counters = BTreeMap::<&str, usize>::new();
+        let mut lines = v_flex().w_full().min_w_0().gap(t.space.hair);
         for row in rows {
             let key = match &row.target {
                 Target::Recording(_) => "recording",
@@ -537,8 +502,11 @@ impl ProjectsView {
                 Target::Source(_) => "source",
             };
             let index = counters.entry(key).or_default();
-            list = list.child(row.render(*index, project, cx));
+            lines = lines.child(row.render(*index, project, true, cx));
             *index += 1;
+        }
+        if total > 0 {
+            list = list.child(lines);
         }
         if total == 0 {
             if !query.is_empty() {
@@ -549,23 +517,28 @@ impl ProjectsView {
                         cx,
                     ))
                     .child(
-                        design::button("project-artifact-clear", "Clear search and filters", cx)
-                            .small()
+                        h_flex().child(design::in_sight(
+                            design::calm_button(
+                                "project-artifact-clear",
+                                "Clear search and filters",
+                                cx,
+                            )
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.library.reset = true;
                                 view.library.filter = None;
                                 cx.notify();
                             })),
+                        )),
                     );
             } else if filter != Some(Section::Recordings)
                 || shown.recordings_loaded && shown.recording_notice.is_none()
             {
                 let help = match filter {
                     None => {
-                        "Use Add for a file or note, Record for audio or video, or Save under a reply."
+                        "Use Add for a file, a note or a recording, or press Save under a reply."
                     }
                     Some(Section::Recordings) => {
-                        "Choose Record to capture your screen or audio. Recordings stay on this computer."
+                        "Choose Add, then A recording, to capture your screen or audio. Recordings stay on this computer."
                     }
                     Some(Section::Files) => "Choose Add to bring in a file or folder.",
                     Some(Section::Notes) => {
@@ -582,16 +555,17 @@ impl ProjectsView {
             }
         } else if total > self.library.limit {
             list = list.child(
-                design::button(
-                    "project-library-more",
-                    format!("Show more ({} left)", total - self.library.limit),
-                    cx,
-                )
-                .small()
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.library.limit += PAGE;
-                    cx.notify();
-                })),
+                h_flex().child(design::in_sight(
+                    design::calm_button(
+                        "project-library-more",
+                        format!("Show more ({} left)", total - self.library.limit),
+                        cx,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.library.limit += PAGE;
+                        cx.notify();
+                    })),
+                )),
             );
         }
         list.into_any_element()

@@ -96,14 +96,11 @@ fn project_note_starter_sends_once_on_enter_and_keeps_the_chat_in_context(cx: &m
     press(&page, cx, "enter");
     assert_eq!(
         prompts(&page),
-        [(
-            "kitchen".to_owned(),
-            "Add new note: Check delivery".to_owned()
-        )]
+        [("kitchen".to_owned(), "Add note: Check delivery".to_owned())]
     );
     assert!(page.shows(cx, "chat-project-strip"));
     assert!(page.shows(cx, "chat-project-help"));
-    page.click(cx, "project-meetings");
+    page.click(cx, "project-first-meeting");
     assert!(page.shows(cx, "project-meetings-panel"));
     assert!(page.shows(cx, "chat-composer-input"));
 }
@@ -122,14 +119,14 @@ fn unsent_project_message_stays_with_its_project_and_can_be_sent_from_the_board(
     type_here(&page, "Site visit", cx);
     page.click(cx, "project-back");
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-board");
+    page.click(cx, ("project-board", 0usize));
     assert_unsent(&page);
     page.click(cx, "composer-send-btn");
     assert_eq!(
         prompts(&page),
         [(
             "kitchen".to_owned(),
-            "Add todo to call Malik tomorrow at 9am".to_owned()
+            "Add a task to call Malik tomorrow at 9am".to_owned()
         )]
     );
 }
@@ -155,8 +152,8 @@ fn another_project_mention_does_not_redirect_a_private_message(cx: &mut TestAppC
 fn switching_views_keeps_the_existing_draft_and_never_sends_it(cx: &mut TestAppContext) {
     let page = project_page(cx);
     page.type_text(cx, "chat-composer-input", "Unfinished message");
-    page.click(cx, "project-board");
-    page.click(cx, "project-expand");
+    page.click(cx, ("project-board", 0usize));
+    page.pick(cx, "project-more", "project-expand");
     assert!(!page.shows(cx, "chat-composer-input"));
     page.click(cx, "project-tools");
     assert!(page.shows(cx, "chat-composer-input"));
@@ -301,7 +298,7 @@ fn named_actions_reuse_the_project_controls_and_leave_saves_to_the_person(cx: &m
     assert!(page.shows(cx, "project-meetings-panel"));
     for (request, panel) in [
         ("Open sources", "project-sources"),
-        ("Show chats", "project-list-done"),
+        ("Show chats", "project-chats"),
         ("Add chat", "project-chats-panel"),
         ("Add to project", "project-add-panel"),
         ("Link coding project", "project-code-picker"),
@@ -447,4 +444,56 @@ fn same_project_mention_and_shift_enter_keep_a_multiline_note_together(cx: &mut 
             "Add note Budget: Quote\nSave delivery costs too.".to_owned()
         )]
     );
+}
+
+#[gpui_kit::test]
+fn a_chat_search_stays_behind_when_a_command_opens_another_project(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Add note: Delivery");
+    page.click(cx, "project-back");
+    open_card(&page, cx, "Garden");
+    ask_project(&page, cx, "Add note: Seeds");
+    page.see(cx, "project-history");
+    page.type_text(cx, "project-find-chat", "nothing is called this");
+    assert!(page.shows(cx, "project-no-match"));
+    ask_chat(&page, cx, "Show chats");
+    assert!(page.shows(cx, "project-chats"));
+    assert!(
+        page.shows(cx, ("project-chat", 0usize)),
+        "the kitchen's chat is not hidden by a search in the garden"
+    );
+}
+
+/// "Show recordings" narrows the list. Asked for all of it later, all of it is there.
+#[gpui_kit::test]
+fn all_artifacts_are_listed_again_after_the_recordings(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Show recordings");
+    let chosen = |cx: &mut TestAppContext| {
+        cx.update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.find("project-filter-recordings").checked()
+        })
+        .expect("project window")
+    };
+    assert!(chosen(cx).is_some_and(|on| on), "only recordings");
+    press(&page, cx, "escape");
+    page.click(cx, "project-saved-tab");
+    assert!(chosen(cx).is_some_and(|on| !on), "everything");
+}
+
+/// A message about one request has nothing to say about the next one.
+#[gpui_kit::test]
+fn a_message_goes_with_the_next_request(cx: &mut TestAppContext) {
+    let page = project_page(cx);
+    ask_project(&page, cx, "Open board Nowhere");
+    assert!(page.shows(cx, "projects-notice"));
+    ask_project(&page, cx, "Open meetings");
+    assert!(!page.shows(cx, "projects-notice"));
+    ask_project(&page, cx, "Open Main board");
+    assert!(page.shows(cx, "board-help") && !page.shows(cx, "projects-notice"));
+    ask_project(&page, cx, "Open project");
+    ask_project(&page, cx, "Open boards");
+    assert!(page.shows(cx, "board-help"));
+    assert_only_navigation(&page);
 }

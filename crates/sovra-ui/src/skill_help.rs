@@ -179,7 +179,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::Meetings => "Open Meetings",
         SkillAction::Projects => "Open Projects",
         SkillAction::ProjectNote => "Write a note",
-        SkillAction::ProjectTask => "Write a to-do",
+        SkillAction::ProjectTask => "Write a task",
         SkillAction::ProjectMeeting => "Name a meeting",
         SkillAction::ProjectGuide => "Show project commands",
         SkillAction::ProjectRecord => "Review recording options",

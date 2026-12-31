@@ -9,10 +9,46 @@ use sovra_core::projects::{FileScope, ProjectEvent, SourcePage, SourceView};
 
 use super::*;
 
+/// Where the reader was opened from.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum OpenedFrom {
+    #[default]
+    Project,
+    Files,
+    Artifacts,
+}
+
+impl OpenedFrom {
+    const fn of(panel: Panel) -> Self {
+        match panel {
+            Panel::Saved => Self::Artifacts,
+            Panel::Sources => Self::Files,
+            _ => Self::Project,
+        }
+    }
+
+    const fn panel(self) -> Panel {
+        match self {
+            Self::Project => Panel::Closed,
+            Self::Files => Panel::Sources,
+            Self::Artifacts => Panel::Saved,
+        }
+    }
+
+    const fn words(self) -> &'static str {
+        match self {
+            Self::Project => "Back to the project",
+            Self::Files => "Back to files and notes",
+            Self::Artifacts => "Back to the project’s artifacts",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Reader {
     id: String,
-    pub(super) library: bool,
+    /// What was open when this was, for the way back.
+    from: OpenedFrom,
     artifact: Option<String>,
     path: PathBuf,
     scope: Option<FileScope>,
@@ -25,6 +61,11 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    /// What was open before, for one step back.
+    pub(super) const fn back(&self) -> Panel {
+        self.from.panel()
+    }
+
     pub(super) fn clear(&mut self) {
         // Keep the counter across closes. A late response cannot fill a
         // reopened reader for the same item.
@@ -45,14 +86,14 @@ impl ProjectsView {
     ) {
         self.reader = Reader {
             id: project_id.to_owned(),
-            library: self.panel == Panel::Saved,
+            from: OpenedFrom::of(self.panel),
             path: path.to_owned(),
             request: self.reader.request,
             scope: Some(scope),
             ..Default::default()
         };
-        self.panel = Panel::Reader;
-        self.seen = Some(project_id.to_owned());
+        self.go(Panel::Reader, cx);
+        self.arrive(project_id);
         self.read_page(SourcePage::Open, cx);
     }
 
@@ -65,15 +106,13 @@ impl ProjectsView {
         self.reader = Reader {
             id: project_id.to_owned(),
             request: self.reader.request + 1,
-            library: true,
+            from: OpenedFrom::of(self.panel),
             artifact: Some(id.to_owned()),
             ..Default::default()
         };
-        self.panel = Panel::Reader;
-        self.seen = Some(project_id.to_owned());
+        self.go(Panel::Reader, cx);
+        self.arrive(project_id);
         self.scroll.set_offset(gpui_kit::Point::default());
-        self.focus = PageFocus::Wanted;
-        cx.notify();
     }
 
     fn read_page(&mut self, page: SourcePage, cx: &mut Context<Self>) {
@@ -147,39 +186,23 @@ impl ProjectsView {
             .w_full()
             .max_w(t.chat.column_width)
             .min_w_0()
-            .gap(t.space.small)
-            .child(
-                h_flex().flex_wrap().gap(t.space.small).child(
-                    design::button(
-                        "project-reader-back",
-                        if reader.library {
-                            "Artifacts"
-                        } else {
-                            "Context"
-                        },
-                        cx,
-                    )
-                    .small()
-                    .ghost()
-                    .icon(IconName::ArrowLeft)
-                    .accessibility_label(if reader.library {
-                        "Back to project artifacts"
-                    } else {
-                        "Back to project context"
-                    })
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        let library = view.reader.library;
-                        view.reader.clear();
-                        if library {
-                            view.panel = Panel::Saved;
-                            view.focus = PageFocus::Wanted;
-                            cx.notify();
-                        } else {
-                            view.sources_now(cx);
-                        }
-                    })),
-                ),
-            );
+            .gap(t.space.medium);
+        let from = reader.from;
+        let head = |title: String, actions: Vec<AnyElement>, cx: &mut Context<Self>| {
+            parts::panel_head(
+                design::quiet_icon_button(
+                    "project-reader-back",
+                    IconName::ChevronLeft,
+                    from.words(),
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| view.go(from.panel(), cx))),
+                "project-reader-title",
+                title,
+                actions,
+                cx,
+            )
+        };
         if let Some(id) = reader.artifact.as_ref() {
             let Some(shell) = self.shell.upgrade() else {
                 return panel.into_any_element();
@@ -194,6 +217,7 @@ impl ProjectsView {
                 .filter(|a| reader.id == project.id && project.includes_artifact(a))
             else {
                 return panel
+                    .child(head("Not here any more".to_owned(), Vec::new(), cx))
                     .child(caption(
                         "project-reader-changed",
                         "This item is no longer in this project.",
@@ -204,82 +228,64 @@ impl ProjectsView {
             let title = artifact.title.clone();
             let content = artifact.content.clone();
             let id = id.clone();
+            let manage = design::in_sight(
+                design::calm_button("project-artifact-manage", "Open in Artifacts", cx)
+                    .tooltip("Edit, organise or view previous versions")
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        let _ = view
+                            .shell
+                            .update(cx, |shell, cx| shell.open_artifact(&id, cx));
+                    })),
+            );
             return panel
-                .child(
-                    div()
-                        .id("project-reader-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_label(title.clone())
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .w_full()
-                        .min_w_0()
-                        .child(design::paragraph(title)),
-                )
-                .child(
-                    h_flex().child(
-                        design::button("project-artifact-manage", "Open in Artifacts", cx)
-                            .small()
-                            .tooltip("Edit, organise or view previous versions")
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                let _ = view
-                                    .shell
-                                    .update(cx, |shell, cx| shell.open_artifact(&id, cx));
-                            })),
-                    ),
-                )
+                .child(head(title, vec![manage.into_any_element()], cx))
                 .child(self.reader_text(&content, true, cx))
                 .into_any_element();
         }
         let Some(source) = project.sources.iter().find(|s| {
             s.path == reader.path && s.on && project.id == reader.id && reader.scope.is_some()
         }) else {
-            return panel.child(caption("project-reader-changed", "The project’s context changed or this item is off. Check Context and open it again.", cx)).into_any_element();
+            return panel
+                .child(head("Changed since you opened it".to_owned(), Vec::new(), cx))
+                .child(caption(
+                    "project-reader-changed",
+                    "What this project can read has changed, or this item is switched off. Check Files and notes and open it again.",
+                    cx,
+                ))
+                .into_any_element();
         };
-        let title = source.label();
-        panel = panel.child(
-            div()
-                .id("project-reader-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_label(title.clone())
-                .sovra_text(TextRole::SectionTitle, cx)
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .child(design::paragraph(title)),
-        );
+        panel = panel.child(head(source.label(), Vec::new(), cx));
         if source.kind == SourceKind::Folder && matches!(reader.page, SourcePage::Part { .. }) {
             panel = panel.child(
-                h_flex().child(
-                    design::button("project-reader-files", "Back to files", cx)
-                        .small()
+                h_flex().child(design::in_sight(
+                    design::text_button("project-reader-files", "All files in this folder", cx)
+                        .mx_0()
                         .on_click(cx.listener(|view, _, _, cx| {
                             let page = view.reader.folders.last().cloned().unwrap_or_default();
                             view.read_page(page, cx);
                         })),
-                ),
+                )),
             );
         }
         let content = match reader.result.as_ref() {
             None => caption("project-reader-loading", "Opening…", cx),
-            Some(Err(message)) => v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(t.space.small)
-                .child(caption("project-reader-problem", message.clone(), cx))
-                .child(
-                    h_flex().child(
-                        design::button("project-reader-retry", "Try again", cx)
-                            .small()
+            Some(Err(message)) => parts::problem(
+                "project-reader-problem",
+                message.clone(),
+                Some(
+                    design::in_sight(
+                        design::text_button("project-reader-retry", "Try again", cx)
+                            .mx_0()
                             .on_click(cx.listener(|view, _, _, cx| {
                                 // A rescan invalidates file versions and cursors.
                                 view.reader.folders.clear();
                                 view.read_page(SourcePage::Open, cx);
                             })),
-                    ),
-                )
-                .into_any_element(),
+                    )
+                    .into_any_element(),
+                ),
+                cx,
+            ),
             Some(Ok(result)) => match result.as_ref() {
                 SourceView::Note(text) => self.reader_text(text, true, cx),
                 SourceView::Folder(list) => self.reader_files(list, cx),
@@ -296,19 +302,22 @@ impl ProjectsView {
                             n.checked_add(1).filter(|i| u64::from(*i) < count),
                         ),
                     ] {
-                        if let Some(ordinal) = ordinal {
+                        // Both keep their place, so that a second press never does the other thing.
+                        if count > 1 {
                             let page = SourcePage::Part {
                                 reference: sovra_core::file_index::PassageRef {
-                                    ordinal,
+                                    ordinal: ordinal.unwrap_or(n),
                                     ..reference.clone()
                                 },
                                 count,
                             };
-                            controls = controls.child(
-                                design::button(id, label, cx).small().on_click(cx.listener(
+                            controls = controls.child(design::in_sight(design::resting(
+                                design::calm_button(id, label, cx).on_click(cx.listener(
                                     move |view, _, _, cx| view.read_page(page.clone(), cx),
                                 )),
-                            );
+                                ordinal.is_none(),
+                                cx,
+                            )));
                         }
                     }
                     v_flex()
@@ -366,20 +375,21 @@ impl ProjectsView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .when(formatted, |row| {
-                        row.child(
+                        row.child(design::in_sight(
                             design::button(
                                 "project-reader-format",
                                 if plain { "Formatted" } else { "Plain text" },
                                 cx,
                             )
                             .small()
+                            .ghost()
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.reader.plain = !view.reader.plain;
                                 cx.notify();
                             })),
-                        )
+                        ))
                     })
-                    .child(
+                    .child(design::in_sight(
                         design::button("project-reader-copy", copy_label, cx)
                             .small()
                             .ghost()
@@ -389,7 +399,7 @@ impl ProjectsView {
                                 view.reader.copied = true;
                                 cx.notify();
                             })),
-                    ),
+                    )),
             )
             .child(
                 div()
@@ -427,7 +437,7 @@ impl ProjectsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let mut rows = v_flex().w_full().min_w_0().gap(t.space.small);
+        let mut rows = v_flex().w_full().min_w_0().gap(t.space.hair);
         if list.files.is_empty() {
             rows = rows.child(caption("project-reader-empty", "No files to show here. If you just added this folder, wait for the scan to finish and reopen it.", cx));
         }
@@ -438,18 +448,28 @@ impl ProjectsView {
                     reference,
                     count: file.passage_count,
                 };
+                // The end of a long path is what tells two files apart.
+                let (folder, file) = name.rsplit_once('/').unwrap_or(("", &name));
                 rows = rows.child(
-                    design::button(("project-reader-file", index), "", cx)
-                        .ghost()
-                        .w_full()
-                        .min_w_0()
-                        .justify_start()
-                        .accessibility_label(format!("Read {name}"))
+                    parts::row(cx).child(design::in_sight(
+                        parts::line(
+                            ("project-reader-file", index),
+                            format!("Read {name}"),
+                            Line {
+                                icon: IconName::FileText,
+                                state: State::Fine,
+                                name: file.to_owned().into(),
+                                detail: folder.to_owned().into(),
+                                told: None,
+                            },
+                            false,
+                            cx,
+                        )
                         .tooltip(name.clone())
-                        .child(div().min_w_0().truncate().child(name))
                         .on_click(
                             cx.listener(move |view, _, _, cx| view.read_page(page.clone(), cx)),
                         ),
+                    )),
                 );
             } else {
                 rows = rows.child(
@@ -460,21 +480,25 @@ impl ProjectsView {
                         .aria_label(format!("{name} · No readable text"))
                         .min_w_0()
                         .w_full()
-                        .sovra_text(TextRole::Caption, cx)
+                        .p(t.space.small)
+                        .sovra_text(TextRole::Detail, cx)
                         .text_color(t.text_secondary)
                         .child(design::paragraph(format!("{name} · No readable text"))),
                 );
             }
         }
+        let first = self.reader.folders.is_empty();
         rows.child(
             h_flex()
                 .w_full()
                 .flex_wrap()
                 .gap(t.space.small)
-                .when(!self.reader.folders.is_empty(), |row| {
-                    row.child(
-                        design::button("project-reader-previous-files", "Previous", cx)
-                            .small()
+                // Both keep their place, so that a second press never does the other thing.
+                .when(!first || list.next_cursor.is_some(), |row| {
+                    let next = list.next_cursor.clone();
+                    let last = next.is_none();
+                    row.child(design::in_sight(design::resting(
+                        design::calm_button("project-reader-previous-files", "Previous", cx)
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.reader.folders.pop();
                                 view.read_page(
@@ -482,18 +506,21 @@ impl ProjectsView {
                                     cx,
                                 );
                             })),
-                    )
-                })
-                .when_some(list.next_cursor.clone(), |row, cursor| {
-                    row.child(
-                        design::button("project-reader-more", "Next files", cx)
-                            .small()
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                let page = SourcePage::More(cursor.clone());
+                        first,
+                        cx,
+                    )))
+                    .child(design::in_sight(design::resting(
+                        design::calm_button("project-reader-more", "Next files", cx).on_click(
+                            cx.listener(move |view, _, _, cx| {
+                                let Some(cursor) = next.clone() else { return };
+                                let page = SourcePage::More(cursor);
                                 view.reader.folders.push(page.clone());
                                 view.read_page(page, cx);
-                            })),
-                    )
+                            }),
+                        ),
+                        last,
+                        cx,
+                    )))
                 }),
         )
         .into_any_element()

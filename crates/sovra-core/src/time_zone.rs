@@ -331,6 +331,30 @@ impl LocalTime {
         Self { days, hour, minute }
     }
 
+    /// The day this falls on, short enough for the end of a line: "Today",
+    /// "Tomorrow", "Yesterday", "Fri" for the days just ahead, else "14 May",
+    /// with the year when that is not this one.
+    pub fn short_day(self, now: Self) -> String {
+        match self.days - now.days {
+            -1 => return "Yesterday".to_owned(),
+            0 => return "Today".to_owned(),
+            1 => return "Tomorrow".to_owned(),
+            2..=6 => {
+                let (.., weekday) = crate::civil_date_from_unix_days(self.days);
+                return weekday.chars().take(3).collect();
+            }
+            _ => {}
+        }
+        let (year, month, day) = civil_from_days(self.days);
+        let month: String = month_name(month).chars().take(3).collect();
+        let (this_year, ..) = civil_from_days(now.days);
+        if year == this_year {
+            format!("{day} {month}")
+        } else {
+            format!("{day} {month} {year}")
+        }
+    }
+
     /// The hour on the wall, 0 to 23.
     #[must_use]
     pub fn hour(&self) -> u8 {
@@ -423,6 +447,23 @@ pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_day_at_the_end_of_a_line_is_short_and_never_ambiguous() {
+        let at = |text: &str| LocalTime::try_from(text.to_owned()).unwrap();
+        // A Monday, late: the day counts and not the hours between.
+        let now = at("2026-12-07T23:50");
+        let short = |text: &str| at(text).short_day(now);
+        assert_eq!(short("2026-12-07T00:05"), "Today");
+        assert_eq!(short("2026-12-08T00:05"), "Tomorrow");
+        assert_eq!(short("2026-12-06T09:00"), "Yesterday");
+        assert_eq!(short("2026-12-11T09:00"), "Fri");
+        assert_eq!(short("2026-12-13T09:00"), "Sun");
+        // A week ahead is Monday again, so the date is said.
+        assert_eq!(short("2026-12-14T09:00"), "14 Dec");
+        assert_eq!(short("2026-05-14T09:00"), "14 May");
+        assert_eq!(short("2027-01-02T09:00"), "2 Jan 2027");
+    }
 
     #[test]
     fn how_long_ago_something_was_is_said_as_a_person_would() {

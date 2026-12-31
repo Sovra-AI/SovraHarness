@@ -2,7 +2,7 @@
 //! through the tool interface. Every command is bound to the current chat.
 use super::{Session, literal};
 use sovra_core::projects::{
-    BoardCard, BoardColumn, OperationRequest, Project, ProjectEdit, ProjectError,
+    BoardCard, BoardColumn, OperationRequest, Project, ProjectBoard, ProjectEdit, ProjectError,
 };
 
 fn describe(card: &BoardCard, details: bool) -> String {
@@ -37,20 +37,70 @@ fn card_text(project: &Project, id: u64) -> Result<String, String> {
             text
         })
         .ok_or_else(|| {
-            "I couldn’t find that card. Try “Show boards” or “List archived cards”.".into()
+            "I couldn’t find that task. Try “Show boards” or “List archived tasks”.".into()
         })
 }
 
-fn board_lines(board: &sovra_core::projects::ProjectBoard) -> String {
-    let mut cards = board.cards.iter().filter(|c| !c.archived).peekable();
-    if cards.peek().is_none() {
-        return "No active cards yet.".into();
+/// The tasks of a board, what is to be done first.
+fn board_lines(board: &ProjectBoard) -> String {
+    let mut cards: Vec<_> = board.cards.iter().filter(|c| !c.archived).collect();
+    if cards.is_empty() {
+        return format!(
+            "No tasks yet. Try “Add task to {}: Compare quotes”.",
+            literal(&board.name)
+        );
     }
+    cards.sort_by_key(|card| {
+        BoardColumn::ALL
+            .into_iter()
+            .position(|column| column == card.column)
+    });
     cards
-        .map(|c| describe(c, false))
-        .map(|s| format!("- {s}"))
+        .into_iter()
+        .map(|card| format!("- {}", describe(card, false)))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Every board that has tasks, with them. The others are only named, and only
+/// counted when they are many.
+pub(super) fn boards(project: &Project) -> String {
+    const NAMED: usize = 4;
+    let used = |board: &&ProjectBoard| board.cards.iter().any(|card| !card.archived);
+    let empty: Vec<_> = project.boards().filter(|board| !used(board)).collect();
+    if project.board_count() == 1 || empty.len() == project.board_count() {
+        let board = project
+            .boards()
+            .next()
+            .map(|board| format!("\n**{}**\n\n{}", literal(&board.name), board_lines(board)))
+            .unwrap_or_default();
+        return match project.board_count() {
+            0 | 1 => board,
+            count => format!("{board}\n\nThis project has {count} boards, all without tasks."),
+        };
+    }
+    let mut parts: Vec<_> = project
+        .boards()
+        .filter(used)
+        .map(|board| {
+            format!(
+                "\n**{}** · {}\n\n{}",
+                literal(&board.name),
+                board.left_in_words(),
+                board_lines(board)
+            )
+        })
+        .collect();
+    if empty.len() > NAMED {
+        parts.push(format!(
+            "\n{} more boards have no tasks yet. Type “Show boards” to see them all.",
+            empty.len()
+        ));
+    } else if !empty.is_empty() {
+        let names: Vec<_> = empty.iter().map(|board| literal(&board.name)).collect();
+        parts.push(format!("\nNo tasks yet on {}.", names.join(", ")));
+    }
+    parts.join("\n")
 }
 
 fn status(project: &Project) -> String {
@@ -74,12 +124,14 @@ fn status(project: &Project) -> String {
     } else {
         format!("**Boards ({})**", project.board_count())
     };
+    let files = match (project.in_use(), project.sources.len()) {
+        (used, all) if used == all => all.to_string(),
+        (used, all) => format!("{all} ({used} switched on)"),
+    };
     format!(
-        "{about}\n\n{board_label} · {lanes}\n\n**Meetings** {} · **Chats** {} · **Sources on** {}/{} · **Coding projects** {}",
-        project.meetings.len(),
+        "{about}\n\n{board_label} · {lanes}\n\n**Chats** {} · **Files and notes** {files} · **Meetings** {} · **Coding projects** {}",
         project.chats.len(),
-        project.in_use(),
-        project.sources.len(),
+        project.meetings.len(),
         project.code_projects.len()
     )
 }
@@ -93,8 +145,14 @@ fn list(items: impl Iterator<Item = String>, empty: &str) -> String {
     }
 }
 
-fn edit_result(project: &Project, edit: &ProjectEdit) -> Result<String, String> {
+/// What was done, with the names as the project has them and not as they were typed.
+fn edit_result(before: &Project, project: &Project, edit: &ProjectEdit) -> Result<String, String> {
     let name = literal(&project.name);
+    let called = |board: &str| {
+        before
+            .named_board(board)
+            .map_or_else(|_| literal(board), |board| literal(&board.name))
+    };
     match edit {
         ProjectEdit::Rename(_) => Ok(format!("The project is now called {name}.")),
         ProjectEdit::Description(_) => Ok(format!(
@@ -105,9 +163,17 @@ fn edit_result(project: &Project, edit: &ProjectEdit) -> Result<String, String> 
             "Created the board **{}** in {name}.",
             literal(board)
         )),
+        ProjectEdit::RenameBoard { board, name: new } => Ok(format!(
+            "The board {} is now called **{}**.",
+            called(board),
+            literal(new)
+        )),
+        ProjectEdit::DeleteBoard { board, .. } => {
+            Ok(format!("Deleted the board {} from {name}.", called(board)))
+        }
         ProjectEdit::MoveToBoard { id, board } => Ok(format!(
-            "Moved card #{id} to **{}** in {name}.\n\n{}",
-            literal(board),
+            "Moved task #{id} to **{}** in {name}.\n\n{}",
+            called(board),
             card_text(project, *id)?
         )),
         ProjectEdit::Source { name: source, on } => {
@@ -118,24 +184,25 @@ fn edit_result(project: &Project, edit: &ProjectEdit) -> Result<String, String> 
             ))
         }
         ProjectEdit::Archive(id) => Ok(format!(
-            "Archived card #{id} in {name}. Type “Restore card {id}” to bring it back."
+            "Archived task #{id} in {name}. Type “Restore task {id}” to bring it back."
         )),
         ProjectEdit::Reminder(id, None) => {
-            Ok(format!("Cleared the reminder for card #{id} in {name}."))
+            Ok(format!("Cleared the reminder for task #{id} in {name}."))
         }
         ProjectEdit::Title(id, _)
         | ProjectEdit::Details(id, _)
         | ProjectEdit::Move(id, _)
         | ProjectEdit::Reminder(id, Some(_))
-        | ProjectEdit::Restore(id) => Ok(format!(
-            "**Board** · {name}\n\n{}",
-            card_text(project, *id)?
-        )),
+        | ProjectEdit::Restore(id) => card_text(project, *id),
     }
 }
 
 impl Session {
-    async fn edit_project(&self, project: &Project, edit: &ProjectEdit) -> Result<String, String> {
+    pub(super) async fn edit_project(
+        &self,
+        project: &Project,
+        edit: &ProjectEdit,
+    ) -> Result<String, String> {
         let now = crate::now();
         let zone = crate::user_zone();
         let _order = self.shared.telling.lock().await;
@@ -144,7 +211,7 @@ impl Session {
             Ok(vec![edit.apply(book, project, now, &zone)?])
         })?;
         // A repeated edit may have left everything as it was.
-        let answer = edit_result(changes.first().unwrap_or(project), edit);
+        let answer = edit_result(project, changes.first().unwrap_or(project), edit);
         self.shared
             .report_change(Some(&project.id), Ok(changes))
             .await;
@@ -157,24 +224,28 @@ impl Session {
         request: OperationRequest,
     ) -> Result<String, String> {
         let body = match request {
-            OperationRequest::Edit(edit) => return self.edit_project(project, &edit).await,
+            OperationRequest::Edit(edit) => {
+                if let Some(question) = edit.asks_first(project).map_err(|e| e.0)? {
+                    return Ok(question);
+                }
+                return self.edit_project(project, &edit).await;
+            }
             OperationRequest::Status => status(project),
             OperationRequest::Card(id) => card_text(project, id)?,
             OperationRequest::Boards => list(
-                project.boards().map(|b| {
-                    let count = b.cards.iter().filter(|c| !c.archived).count();
-                    let label = if count == 1 {
-                        "1 card".into()
-                    } else {
-                        format!("{count} cards")
-                    };
-                    format!("**{}** · {label}", literal(&b.name))
-                }),
+                project
+                    .boards()
+                    .map(|b| format!("**{}** · {}", literal(&b.name), b.left_in_words())),
                 "No boards yet.",
             ),
             OperationRequest::Board(board_name) => {
                 let board = project.named_board(&board_name).map_err(|e| e.0)?;
-                format!("**{}**\n\n{}", literal(&board.name), board_lines(board))
+                format!(
+                    "**{}** · {}\n\n{}",
+                    literal(&board.name),
+                    board.left_in_words(),
+                    board_lines(board)
+                )
             }
             OperationRequest::AddToBoard {
                 board: board_name,
@@ -205,15 +276,7 @@ impl Session {
                 let mut added_card = None;
                 let changes = self.shared.apply(|book| {
                     let p = self.project(book).map_err(ProjectError)?;
-                    let next_id = p
-                        .all_cards()
-                        .map(|(_, c)| c.id)
-                        .max()
-                        .unwrap_or(0)
-                        .checked_add(1)
-                        .ok_or_else(|| {
-                            ProjectError("This project has no more card numbers.".into())
-                        })?;
+                    let next_id = p.next_card_id()?;
                     let b = p
                         .board_by_id(&target_id)
                         .ok_or_else(|| ProjectError("That board is no longer here.".into()))?;
@@ -231,7 +294,7 @@ impl Session {
                 self.shared
                     .report_change(Some(&project.id), Ok(changes))
                     .await;
-                let card = added_card.ok_or_else(|| "Couldn’t add that card.".to_owned())?;
+                let card = added_card.ok_or_else(|| "Couldn’t add that task.".to_owned())?;
                 let when = reminder.map_or_else(String::new, |t| {
                     format!(
                         " I’ll remind you on {} ({}).",
@@ -239,17 +302,13 @@ impl Session {
                         zone.label(now)
                     )
                 });
-                return self
-                    .checked(
-                        project,
-                        format!(
-                            "Added #{} {} to **To do** on **{}**.{when}",
-                            card.id,
-                            literal(&card.title),
-                            literal(&target_name)
-                        ),
-                    )
-                    .await;
+                // The project was checked while the task was saved, and is a newer one now.
+                return Ok(format!(
+                    "Added #{} {} to **To do** on **{}**.{when}",
+                    card.id,
+                    literal(&card.title),
+                    literal(&target_name)
+                ));
             }
             OperationRequest::Archived => list(
                 project
@@ -263,7 +322,7 @@ impl Session {
                             line
                         }
                     }),
-                "No archived cards here.",
+                "No archived tasks here.",
             ),
             OperationRequest::Reminders => {
                 let mut cards = project
@@ -282,7 +341,7 @@ impl Session {
                             line
                         }
                     }),
-                    "No reminders on open cards. Try “Set reminder for card 1 tomorrow at 9am”.",
+                    "No reminders on open tasks. Try “Set reminder for task 1 tomorrow at 9am”.",
                 )
             }
             OperationRequest::Coding => list(
@@ -381,12 +440,30 @@ mod tests {
                 ("Set details for card 1: Check width", "Check width"),
                 ("Set reminder for card 1 tomorrow at 10am", "10:00"),
                 ("List reminders", "Order tiles"),
-                ("Archive card 1", "Restore card 1"),
+                ("Archive card 1", "Restore task 1"),
                 ("List reminders", "No reminders"),
                 ("Show archived cards", "Order tiles"),
                 ("Restore card 1", "To do"),
                 ("Complete task 1", "Done"),
                 ("Show card 1", "Check width"),
+                ("Create board: Design", "Design"),
+                ("Create board: Launch", "Launch"),
+                (
+                    "Add todo to Design: Review layout",
+                    "Added #2 Review layout",
+                ),
+                ("Add todo to Launch: Send invites", "Added #3 Send invites"),
+                ("Show board Design", "Review layout"),
+                ("Show board", "**Design** · 1 task left"),
+                ("Create a board called Ideas", "**Ideas**"),
+                ("Show boards", "**Ideas** · No tasks yet"),
+                ("Rename board Ideas to Later", "**Later**"),
+                ("Move task 2 to board Later", "**Later**"),
+                ("Delete board Later", "Delete board Later and its tasks"),
+                ("Move task 2 to board Design", "**Design**"),
+                ("Delete the later board", "Deleted the board Later"),
+                ("Add a task: Call Sam", "Added #4 Call Sam to **To do**"),
+                ("Move task 4 to board Design", "**Design**"),
                 ("Show sources", "No sources"),
                 ("List coding projects", "No coding"),
             ] {
@@ -410,6 +487,7 @@ mod tests {
                 assert!(answer.contains(expected), "{prompt}: {answer:?}");
             }
             assert_eq!(project.board.cards.len(), 1);
+            assert_eq!(project.all_cards().count(), 4, "each was added once");
             assert_eq!(project.name, "Kitchen work");
             assert_eq!(project.board.cards[0].title, "Order tiles");
         })

@@ -1685,7 +1685,7 @@ impl Shell {
                             {
                                 shell.forget_pending_delete(cx);
                             }
-                            shell.projects_view.update(cx, |view, cx| {view.meeting_event(event, cx); view.reader_event(event, cx);});
+                            shell.projects_view.update(cx, |view, cx| {view.meeting_event(event, cx); view.reader_event(event, cx); view.follow_chat(event, cx);});
                         }
                         // Sovra locked by itself. Nothing can be saved any more, and each
                         // chat is as it was at the last step of its reply.
@@ -4784,6 +4784,10 @@ impl Shell {
 
     pub fn commit_rename_thread(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let draft = self.rename_thread_input.read(cx).value().to_string();
+        // Without a name there is nothing to save, and the old one must not be lost.
+        if draft.trim().is_empty() {
+            return;
+        }
         if let Some(updated) = self.state.rename_thread(session_id, &draft) {
             let _ = cx
                 .global::<RuntimeClient>()

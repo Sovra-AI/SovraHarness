@@ -54,7 +54,7 @@ impl Skill {
             "index-folder" => "Connect folders on your computer",
             "help" => "Browse all skills & shortcuts",
             "new" => "Start a fresh chat",
-            "meetings" => "Take meeting notes and add to-dos",
+            "meetings" => "Take meeting notes and add tasks",
             "projects" => "Keep chats, files and tasks for one thing together",
             "models" => "Choose or connect your AI",
             "explore-knowledge" => "Explore your connected sources",
@@ -212,9 +212,9 @@ impl Skill {
             "project-meeting" => ("Create a meeting called Weekly and keep the first decision.".into(), "/project-meeting Weekly: The quote is approved.".into()),
             "project-help" => ("Show what I can do in this project.".into(), "/project-help".into()),
             "record" => ("Review microphone recording options for this project.".into(), "/record microphone".into()),
-            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the card.".into(),"/meetings Kitchen refit".into()),
+            "meetings" => ("Open Kitchen refit and write “Action: Call Malik”. Choose to add actions and save the meeting to add the task.".into(),"/meetings Kitchen refit".into()),
             "projects" => (
-                "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a card: Check delivery dates”.".to_owned(),
+                "Add your quotes to Kitchen refit. Ask “Which quote costs least according to the documents?” Then type “Add a task: Check delivery dates”.".to_owned(),
                 "/projects Kitchen refit".to_owned(),
             ),
             "new" => (
@@ -628,7 +628,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "meetings",
             "Meetings",
-            "Take notes in a project. Turn action lines and commitments into cards on its board. Add a time to a to-do for a reminder.",
+            "Take notes in a project. Turn action lines and commitments into tasks on its board. Add a time to a task for a reminder.",
             SkillAction::Meetings,
             &["meeting"],
         ),
@@ -641,7 +641,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         ),
         action(
             "todo",
-            "Add a project to-do",
+            "Add a task to a project",
             "Put a task on your project board. Include a day and time for a reminder. From another chat, try @test /todo Call Malik tomorrow at 9am.",
             SkillAction::ProjectTask,
             &["project-task", "project-todo"],

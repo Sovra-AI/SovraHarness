@@ -51,7 +51,8 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
             "Create meeting: " => {
                 Some("Type a meeting name and press Enter. You can add notes afterwards.")
             }
-            "Add todo to " => {
+            "Create board: " => Some("Write the name of the new board and press Enter."),
+            "Add a task to " => {
                 Some("What do you need to do? You can include a time, like tomorrow at 9am.")
             }
             _ => None,

@@ -12,34 +12,55 @@ and your personal Knowledge map links back to the project.
    for the same skills and keyboard controls as regular Chat. The project
    name stays at the top throughout the conversation.
 
-## Arrange your workspace
+## Find your way around a project
 
-Open **Chats** in the project tools to search titles, pin or rename a
-conversation and reopen it. The regular Chat list excludes project conversations.
-**New chat** starts a separate conversation in this project. **Chat** in the
-left sidebar returns to your regular conversation. Each keeps its own draft.
+A project is one page with everything in it, always in the same order:
 
-On a wide window, project tools appear beside the conversation. Use **Wider**,
-**Narrower**, **Expand**, **Split view** or **Hide tools** to adjust the space.
-On smaller windows, press **Tools** to open a full view and **Back to chat**
-to continue where you were. The arrow at the top returns to all projects.
+| Part | What it holds |
+| --- | --- |
+| **Boards** | The project's tasks. Every project has one board, and you can add more |
+| **Chats** | The conversations in this project |
+| **Files and notes** | What its chats can read |
+| **Meetings** | Notes from meetings |
+| **Artifacts** | Saved replies, linked work, enabled files, notes, meetings and recordings in one searchable list |
+
+Each part shows a few things, one line each: the newest, and of the boards those with
+tasks left. Press a board to see its tasks, **See all** for the rest of a part, and the
+arrow beside the title to come back to where you were. An empty part says what it is for. Something you began
+and did not save stands in its part as **Not saved yet**; press it to go on.
+
+- **Add** puts something in the project: files, a folder, a note, a task, a board,
+  a meeting, a recording, a chat or a coding project.
+- **Share** sends a copy to a [group](groups.md).
+- The **•••** button has **Rename**, **Instructions**, **Helpers** and
+  **Delete project**. Where the page stands beside a chat it also makes that side
+  wider or narrower, or fills the page with it. If a group can work on a copy with
+  you, **Share a live copy…** is here too.
+
+On a wide window the page stands beside the conversation. The button at the end of
+the top bar puts it away and brings it back. In a smaller window it covers the
+conversation and **Back to chat** returns to it. Where the bar is short of room,
+**Share** and **New chat** move into **•••** and **Add**. The arrow at the start of the bar returns to all projects.
+
+**New chat** starts a separate conversation in this project. Under **Chats → See all**
+you can search titles, pin and rename. The regular Chat list leaves out project
+conversations, and **Chat** in the left sidebar returns to your regular one. Each
+keeps its own draft.
 
 A [workflow](workflows.md), a [screen](screens.md) or the code of a reply opens beside
-the project's chat, in the place of the project tools. **Tools** puts it away and brings
-the tools back. In a smaller window it covers the project's page, and **Back to chat**
-leads back to the conversation. To have a workflow built in a project chat, send
+the project's chat, in the place of the project's page. The button at the end of the top
+bar puts it away and brings the page back. In a smaller window it covers the
+conversation, and **Back to chat** leads back to it. To have a workflow built in a project chat, send
 `/workflows` and your own words. The chat stays in the project. The workflow is listed
 on the Workflows page, and in the project only if you add it from **Artifacts**. What it
 says when it runs stands in that chat, but not in a project you share with other people:
 there it uses a chat of its own, which they do not have.
 
-- **Overview** brings recent conversations, sources and saved work together.
-- **Agents** lets you choose a helper or a group for this conversation.
-  Use **Add a helper** to create one for your team. On a small screen open
-  **Tools** first. You can also type `/agents` in the project.
-- **Artifacts** brings together saved replies, linked work, enabled files,
-  folders, notes, meetings and recordings. Search here to stay in this project.
-  Save a reply here by choosing **Save** under it in the project chat.
+- **••• → Helpers** lets you choose a helper or a group for this conversation.
+  Use **Add a helper** to create one for your team. You can also type `/agents`
+  in the project.
+- Search under **Artifacts** to stay in this project. Save a reply here by
+  choosing **Save** under it in the project chat.
   To reuse work from another chat, open it in the main
   [Artifacts library](teams-and-artifacts.md#organize-project-work) and
   choose **Add to project** or **Manage projects**.
@@ -56,7 +77,8 @@ name filled in; you press **Create project**.
 
 To put a chat you already had in a project, open it, then press **Put in a
 project** under its name in the chat list. Choose a project, or type the name of
-a new one. From inside a project, use **Add → A chat you already had**.
+a new one, and the chat opens there. **Cancel** leads back to it and moves nothing.
+From inside a project, use **Add → A chat you already had**.
 
 ## Add things
 
@@ -78,23 +100,25 @@ message only, as in any chat.
 | A coding project | Links to its workspace in Code. The files stay there. |
 | A chat | Moved into the project with everything said in it. |
 
-Choose **Context** or press the source count above the message box. Each
+Choose **Files and notes → See all** or press the source count above the message box. Each
 switch controls what the next lookup can use. Select an enabled note to read
 it inside the project. Try `Open note Budget` or `Open file Plan.pdf` in chat.
 For scanned folders, choose a file from the list. The reader shows extracted
 text in parts, so the layout may differ from the original. If the scan is
-still running, wait for it to finish and press **Try again**.
+still running, wait for it to finish and open the folder again.
 
-**Reading…** means the item is queued or being checked. **Scanned** means
+**Waiting to be read** means Sovra has not started on it. **Reading…** means the item is queued or being checked. **Scanned** means
 the scan finished. **Scanned · partial** means some items were skipped or
 couldn't be read. Files and notes in the project's own folder share one
-scan and show its status together. Press the circular arrow to refresh,
-or **Try again** after a failure. Refreshing a copy reads the copy in the
+scan, and what is said about one of them does not mark the others. If Sovra cannot
+tell which one it was, they all say so. After a failure, press **Try again** beside it.
+Under **Files and notes → See all**, the circular arrow reads a thing again. Refreshing a copy reads the copy in the
 project. Add the original file again to bring in changes made elsewhere.
 
-Press **Board** or type “Bring up my board” to work with the project's
-tasks beside the chat. Use **More → Instructions** for anything every chat
-in the project should know.
+Press a board under **Boards** or type “Bring up my board” to work with its
+tasks beside the chat. Use **••• → Instructions** for anything every
+chat in the project should know. They are shown at the top of the project's page.
+Changes you did not save wait there as **Not saved yet**, for each project on its own.
 
 ## Ask about the project
 
@@ -147,13 +171,21 @@ Without a title, the first few words become the name.
 | --- | --- |
 | Check progress | `Show project status`, `Show board`, `Show boards`, `Show board Design`, `List reminders` |
 | Read or update a note | `Show notes`, `Show note Budget`, `Append to note Budget: Include delivery` |
-| Organize work | `Create board: Design`, `Add todo to call Malik tomorrow at 9am`, `Add todo to Design: Review layout`, `Edit card 1`, `Move card 1 to In progress`, `Move card #1 to board Design`, `Mark card 1 done` |
-| Adjust a reminder | `Set reminder for card 1 tomorrow at 9am`, `Clear reminder for card 1` |
-| Put away or recover a card | `Archive card 1`, `List archived cards`, `Restore card 1` |
+| Organize work | `Create board: Design`, `Add a task to call Malik tomorrow at 9am`, `Add a task to Design: Review layout`, `Edit task 1`, `Move task 1 to In progress`, `Move task 1 to board Design`, `Mark task 1 done` |
+| Change a board | `Open board Design`, `Rename board Design to Layout`, `Delete board Design` |
+| Adjust a reminder | `Set reminder for task 1 tomorrow at 9am`, `Clear reminder for task 1` |
+| Put away or bring back a task | `Archive task 1` or `Delete task 1` (the same: nothing is lost), `List archived tasks`, `Restore task 1` |
 | Manage documents | `Add files`, `Add folder`, `Show sources`, `Turn off source Plan.pdf`, `Refresh source Plan.pdf` |
 | Find work | `Show chats`, `Open chat Estimates`, `Show artifacts`, `Show recordings`, `Open artifact Quote`, `Link coding project` |
 | Update the project | `Rename project`, `Project instructions`, `Add chat` |
 | Review a change | `Share project with Family`, `Remove note Budget`, `Delete project` |
+
+These messages work without a chat AI. With one, you can also say it in your own words,
+such as “make a board for the party with three tasks: a band, invitations and balloons” or
+“remind me about the band on Friday at 10”. The AI can create a board, add a task, move
+one and set a reminder. It changes boards only when your message asks for it. It can't
+reword, archive or delete a task or a board; you do that by pressing or typing.
+`Delete board Design` asks first while the board still has tasks.
 
 Use the exact name shown in the project. If names match more than one item,
 choose it on the page. Sharing opens a review. To remove a source or delete
@@ -170,12 +202,12 @@ attachments inline as rich cards on both desktop and paired phones.
    Editing or switching off the original later leaves that copy in the meeting.
 3. Send `Add note to meeting Weekly: Action: Call Malik`.
 4. Check `Show meeting Weekly`, then send `Add actions from meeting Weekly`
-   to create cards. Repeating this skips actions already added. Use
+   to create tasks. Repeating this skips actions already added. Use
    `Edit meeting Weekly` to review the notes on the Meetings page.
 
 ## Record a meeting
 
-In a desktop project, press **Record** or send `/record` and choose
+In a desktop project, press **Add → A recording** or send `/record` and choose
 **Review recording options**. Choose one source
 and get permission from everyone taking part. Close private windows and
 silence alerts. Press **Start recording** on the computer and wait for the
@@ -200,16 +232,16 @@ Sovra does not switch to another source if your selection is unavailable.
 Recording stops at two hours or about 1 GB, whichever comes first.
 
 After **Stop and save**, choose **View in Artifacts** to open the project's
-**Artifacts** tab filtered to **Recordings**. The recording belongs to the
+**Artifacts** list filtered to **Recordings**. The recording belongs to the
 project where you started it, even if you switch projects before stopping.
 Recordings play audio inline on the computer using streaming WAV playback,
 and **Expand** opens the full-screen viewer (**Escape** or **Close** returns).
 Choose **Show in chat** to place the recording as a type-aware card inside the
 conversation, where both desktop and paired phones can play it. Later, type
-**Show recordings** in the project or choose **Record → View recordings**.
+**Show recordings** in the project or choose **Add → A recording → View recordings**.
 Earlier recordings in Sovra's original format appear there too.
 
-Choose **Record → Open folder** to manage the files. They stay in
+Choose **Add → A recording → Open folder** to manage the files. They stay in
 `recordings/project-<id>` in the [data folder](configuration.md), outside
 search indexes, AI audio uploads or context, and group copies. Recordings are
 separate from written notes. They are not transcribed or removed when you put a
@@ -217,11 +249,21 @@ project away. Delete unwanted files in the folder.
 
 ## Projects on a paired phone
 
-In a compatible iOS or Android app, choose a project to open its conversations
-or start a new one. Check the project name above the chat before sending.
-Open Artifacts to search by project or type. You can read saved work,
-project notes, meetings and indexed file text. A saved workflow is written out as its
-steps. A folder lists indexed names.
+In the iPhone, iPad or Android app open **More → Projects** and choose a project. It is
+the same page as on the computer, with the same names: boards, a few chats, files and
+notes, meetings and artifacts, and **See all** for the rest.
+
+- **Ask about this project** starts a chat in it. In a project's chat the bar at the top
+  leads back to the page and to its artifacts, meetings and boards.
+- **Add** starts a chat, meeting notes, a task or a note. A task or a note is put in the
+  message box for you to finish. Files are added on the computer.
+- **More choices** (the three dots) has **Open on your computer**, where you rename, share
+  or delete the project and edit its instructions.
+- On a wide screen, such as a tablet or an opened folding phone, the page stays beside
+  what you open.
+
+Under **Artifacts** you can read saved work, project notes, meetings and indexed file
+text. A saved workflow is written out as its steps. A folder lists indexed names.
 Recordings, saved artifacts, project documents, and chat attachments appear
 inline in chat messages styled by file type. Tap a recording or file to fetch
 encrypted chunks over your paired connection and play or view it directly **on
@@ -232,9 +274,9 @@ a link keeps the original.
 
 ## Take meeting notes
 
-1. Open **Projects**, choose a project and press **Meetings → New meeting**.
-   In chat, `/meetings Kitchen refit` takes you there. On paired iOS and Android
-   phones open **More → Meetings** and choose the project on your computer.
+1. Open **Projects**, choose a project and press **Add → A meeting**.
+   In chat, `/meetings Kitchen refit` takes you there. On a paired phone
+   open **More → Meetings** and choose the project, or press **Add** on its page.
 2. Give the meeting a title. Write or paste your notes. Press **Add action**
    for a new action line. Try these three lines together.
 
@@ -244,60 +286,68 @@ a link keeps the original.
    Alex will check the delivery date
    ```
 
-3. Review the two proposed cards. On desktop, **Save meeting** keeps just
-   the notes by default. To make tasks, switch on adding cards, pick the board
-   when the project has more than one, and choose **Save & add cards**. On a
-   phone check the switch (and pick the board when there is more than one)
-   before saving. Action detection works locally without a chat model.
-4. Reopen the meeting to edit the notes and see the linked cards and their
+3. Review the two proposed tasks. On desktop, **Save meeting** keeps just
+   the notes by default. To make tasks, switch on adding them, pick the board when
+   the project has more than one, and choose **Save and add tasks**. On a phone check
+   the switch before saving.
+   The phone keeps one meeting you did not save. Its project and **More → Meetings**
+   say **Not saved yet**, and lead back to it. On desktop it is also the first line
+   under **Meetings → See all**, with the other meetings below it.
+   Action detection works locally without a chat model.
+4. Reopen the meeting to edit the notes and see the linked tasks and their
    current status. In a project chat, try `Show meetings` or ask for a
    summary by meeting title.
 
 Each action goes on its own line. Sovra recognises `Action:`, `Todo:`,
 `Task:`, `Follow up:`, unchecked boxes like `- [ ] Call Malik` and short
 commitments like “Alex will call”. Use **Add action** if it misses one.
-Editing or deleting a line leaves existing cards alone. A changed action
-can create another card, so edit the card on the board to change its wording.
-Previously added lines stay linked, even after the card moves or is archived.
+Editing or deleting a line leaves existing tasks alone. A changed action
+can create another task, so edit the task on the board to change its wording.
+Previously added lines stay linked, even after the task moves or is archived.
 
 If a save fails, keep the editor open while you retry. If another device
 saved the meeting first, compare with that version before continuing.
-On desktop, **Save a copy** keeps your draft separately without adding cards.
+On desktop, **Save a copy** keeps your draft separately without adding tasks.
 A project holds up to 200 meetings. Titles take up to 120 characters and
 each meeting holds 32,000 bytes of notes. If the board is full, switch off
-adding cards to keep the notes.
+adding tasks to keep the notes.
 
 ## Track tasks and link code
 
-Open **Board** (shown as **Boards** once a project has more than one) and use
-**New board** to create up to 20 named, colour-coded boards inside the same
-project. Choose a board tab to switch between them, **Rename** to change a
-board's name or colour, or **Delete** (with a second click to confirm) to remove
-any extra board; a project always keeps at least one board. The header shows
-completion progress across the active board.
+A board holds tasks in three columns: **To do**, **In progress** and **Done**. Every
+project starts with one, called **Main board**.
 
-Choose **Add card** or press **+** on any column (**To do**, **In progress**,
-**Done**) to add a card right into that lane. Card numbers stay unique across
-every board in the project, so `#1`, `#2`, and chat commands work everywhere.
-Use **Move board** on a card to send it to another board while keeping its
-number, details, column and reminder.
+Press **Add → A task**, or open a board and press **Add task**. The **+** beside a column
+adds one right there. Give it a title and optional details. With more than one board you
+choose which one it goes on. Task numbers such as `#1` are never used twice in a project.
 
-For a reminder, enter `tomorrow at 9am`, `14:30` or `2030-05-14 09:00`.
+To keep some tasks apart from the others, press **New board** on the project's page or
+beside the boards' names. Give it a name and a colour. A project holds up to 20 boards.
+The project's page lists them with what is left on each, such as "3 tasks left", and
+their names stand above the tasks of the one you opened. **•••** beside **Add task**
+changes the board's **Name and colour**, or deletes the board after a second press. Its
+tasks go with it and can't be brought back, so move the ones you need first: a task's own
+**•••** has **Move to another board**, which keeps its number, details, column and
+reminder. A project always keeps one board.
+
+For a reminder, enter `tomorrow at 9am`, `Friday at 10`, `14:30` or `2030-05-14 09:00`. Sovra
+refuses a day it does not know, such as `next week at 9am`, and never picks another one.
+A reminder comes once. For something that comes back, set a new one or use a [schedule](schedules.md).
 A time alone means its next occurrence on the computer's clock. You can
-also type `@test add todo to call Malik tomorrow at 9am` or
-`Add todo to Design: Review layout` in chat.
-Check **Show board** or **Show boards** for the date and time. Edit the card to
-change or clear the reminder. When it comes due, check the
-[bell](notifications.md) on your computer or connected phone. Keep Sovra running
-on the computer for timely reminders. If it was closed, outstanding reminders
-appear when it reopens. Move a card by dragging it or choosing **To do**,
-**In progress** or **Done**. You can also edit cards, archive them and restore
-them. In a project chat, try `Create board: Design`, `Add a card: Compare quotes`,
-`Show boards`, `Move card 1 to Done`, and `Move card #1 to board Design`.
-These short commands, file lists and project overviews work without a chat AI.
-For renaming or deleting a board, use the board header.
+also type `@test add a task to call Malik tomorrow at 9am` or
+`Add a task to Design: Review layout` in chat.
+Check **Show board** or **Show boards** for the date and time. Edit the task to change
+or clear the reminder. When it comes due, check the [bell](notifications.md) on your
+computer or connected phone. Keep Sovra running on the computer for timely
+reminders. If it was closed, outstanding reminders appear when it reopens.
+Tick a task when it is done. Untick it to put it back in the column it came from. To move a task, drag it by its title or press its **•••**
+and choose **To do**, **In progress** or **Done**. Press the title to edit it.
+**•••** also archives a task, and **Archived** on the board restores one. In a project
+chat, try `Create board: Design`, `Add a task: Compare quotes`, `Show board`,
+`Edit task 1`, `Move task 1 to Done` and `Move task 1 to board Design`. These short
+commands, file lists and project overviews work without a chat AI.
 
-Choose **Add → Coding project** to link a folder from [Code](code-tab.md).
+Choose **Add → A coding project** to link a folder from [Code](code-tab.md).
 The link opens the coding workspace. To answer questions from its files,
 add the folder separately. Unlinking keeps the folder and coding sessions.
 
@@ -307,7 +357,7 @@ add the folder separately. Unlinking keeps the folder and coding sessions.
 | --- | --- | --- |
 | The project's files, notes and folders | Yes, when switched on | No |
 | Folders connected in **Knowledge** | Only if you add them to the project | Yes |
-| Meeting notes and linked cards | Yes, except during a document-only lookup | No |
+| Meeting notes and linked tasks | Yes, except during a document-only lookup | No |
 | What was said in the project | Yes | No |
 | What Sovra learned in ordinary chats, and details you typed in **Knowledge** | Yes | Yes |
 
@@ -327,15 +377,15 @@ looks up to the AI you chose, as any chat does.
 
 ## Take things out, or delete a project
 
-- Press an enabled file, folder or note under **Context** to open it in the
+- Press an enabled file, folder or note under **Files and notes** to open it in the
   built-in read-only reader inside the project. To add text to a note, use
   `Append to note …` in project chat.
-- The cross beside a thing asks once more, then takes it out. Your own files and
-  folders are never touched. A folder that only this project used is also
+- Under **Files and notes → See all**, press the cross beside a thing and then
+  **Remove?** to take it out. Your own files and folders are never touched. A folder that only this project used is also
   disconnected from search.
-- The cross beside a chat takes it out of the project and keeps it. Your other
-  chats can then use what was said in it.
-- **More**, then **Delete**, asks once more, then puts the project and its chats away. Open
+- Under **Chats → See all**, the cross beside a chat takes it out of the project
+  and keeps it. Your other chats can then use what was said in it.
+- **•••**, then **Delete project**, asks once more, then puts the project and its chats away. Open
   **Recently deleted** on the Projects page and press **Restore** to bring
   everything back. Until then, what it held stays out of your other chats.
 
@@ -347,7 +397,7 @@ looks up to the AI you chose, as any chat does.
    to start or join one.
 2. Check who will get the copy. Choose **Everyone** or just one person.
    Everyone includes people who get permission to read the group later.
-3. Tick any **Saved work**, **Board as text** or chats you want to include.
+3. Tick any **Saved work**, **Tasks as text** or chats you want to include.
    All three start off, even when you update a copy.
 4. Press **See what they get**. Check the audience and read the actual text,
    using **Next** and **Previous** for long copies. Check for private details
@@ -360,14 +410,14 @@ looks up to the AI you chose, as any chat does.
 | --- | --- |
 | Project name, instructions and your active notes | Switched-off sources and the note received from a group |
 | Names of active files and folders | Their contents and any links to coding projects |
-| Saved work and active board cards if ticked | Meeting notes, reminder settings, archived cards and board controls |
+| Saved work and active tasks if ticked | Meeting notes, reminder settings, archived tasks and boards |
 | Chats you tick, without pictures | Other chats and what Sovra remembers |
 
-Meeting titles and actions can appear in selected board cards. Check the
+Meeting titles and actions can appear in the tasks you share. Check the
 preview for meeting details quoted in chats or saved work too.
 
-The copy can be up to 512 KB. A recipient sees the group and sender in
-**Projects → Shared with you** and can press **Add to my projects**. Their
+The copy can be up to 512 KB. A recipient finds it under **Groups → Shared**, with
+who sent it, and can press **Add to my projects**. Their
 project has a note containing the shared text. Their own changes stay private.
 If they delete the project they can use **Recently deleted → Restore**.
 
@@ -387,8 +437,9 @@ on your computer.
 
 ## With a keyboard or a screen reader
 
-Everything on these pages works with Tab, Enter and Escape. A screen reader says
-each control's name, whether **Add**, **Share** and **More** are open, and
+Everything on these pages works with Tab, Enter and Escape. Escape goes one step
+back, as the arrow beside the title does, and keeps what you typed. A screen reader says
+each control's name, whether **Add** and **•••** are open, and
 where the keyboard landed after a page changes: "Projects", or "The project" and
 its name. **Delete** says "Delete project?" before the second press.
 

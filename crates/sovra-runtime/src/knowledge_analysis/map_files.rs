@@ -55,8 +55,11 @@ pub(super) fn overview(store: &dyn FileIndex, history: bool) -> Result<MapPage> 
                 .and_then(|n| n.to_str())
                 .unwrap_or(&path),
             format!(
-                "{path}\n{} files found during the last scan",
-                root.progress.discovered
+                "{path}\n{} found during the last scan",
+                match root.progress.discovered {
+                    1 => "1 file".to_owned(),
+                    files => format!("{files} files"),
+                }
             ),
         );
         page.member(Layer::Files, &id);

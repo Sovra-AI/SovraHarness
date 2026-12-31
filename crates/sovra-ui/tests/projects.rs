@@ -3,6 +3,7 @@
 mod board;
 mod chat;
 mod coding;
+mod home;
 mod library;
 mod meetings;
 mod reader;
@@ -102,6 +103,30 @@ impl Page {
         .expect("headless test fixture is available")
     }
 
+    /// The whole of one part of the project, by its link on the project's page.
+    fn see(&self, cx: &mut TestAppContext, link: impl Into<gpui_kit::ElementId>) {
+        if self.shows(cx, "project-overview") {
+            self.click(cx, "project-overview");
+        }
+        self.click(cx, link);
+    }
+
+    /// One of the things under **Add** or under the three dots.
+    fn pick(&self, cx: &mut TestAppContext, menu: &'static str, item: &'static str) {
+        self.click(cx, menu);
+        self.click(cx, item);
+    }
+
+    /// A new chat, from the button where there is room for one and otherwise
+    /// from **Add**.
+    fn new_chat(&self, cx: &mut TestAppContext) {
+        if self.shows(cx, "project-new-chat") {
+            self.click(cx, "project-new-chat");
+        } else {
+            self.pick(cx, "project-add", "project-add-new-chat");
+        }
+    }
+
     fn go(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window.into(), |_, window, cx| {
             click_in_sidebar(window, "nav-projects", cx);
@@ -158,13 +183,19 @@ fn a_name_is_enough_to_start_a_project(cx: &mut TestAppContext) {
     let project = book.create(&id, &name, Timestamp(5)).unwrap();
     page.tell(cx, ProjectEvent::Changed(Box::new(project)));
     assert!(page.shows(cx, "project-title"), "the new project opens");
-    assert!(page.shows(cx, "project-empty"));
-    for quiet in ["project-sources", "project-chats", "project-saved"] {
-        assert!(!page.shows(cx, quiet), "{quiet} appears only when used");
+    // Every part keeps its place and says how to start it.
+    for start in [
+        "project-first-chat",
+        "project-first-file",
+        "project-new-board",
+        "project-first-meeting",
+        "project-nothing-saved",
+    ] {
+        assert!(page.shows(cx, start), "{start} says how to begin");
     }
 
     // A chat started here is in the project before anything is sent.
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     let asked = page.asked();
     let session = page
         .shell
@@ -205,6 +236,7 @@ fn things_can_be_switched_off_and_removed(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
+    page.see(cx, "project-context");
     page.asked();
     page.click(cx, ("project-source-on", 0usize));
     assert_eq!(
@@ -215,8 +247,23 @@ fn things_can_be_switched_off_and_removed(cx: &mut TestAppContext) {
             on: false
         }]
     );
+    let remove = |cx: &mut TestAppContext| {
+        cx.update_window(page.window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let button = window.find(("project-source-remove", 1usize));
+            (
+                button.bounds().size.width,
+                button.label().map(str::to_owned),
+            )
+        })
+        .unwrap()
+    };
+    let (narrow, _) = remove(cx);
     page.click(cx, ("project-source-remove", 1usize));
     assert_eq!(page.asked(), [], "removing asks once more");
+    let (wide, label) = remove(cx);
+    assert!(wide > narrow, "the second press says what it does");
+    assert!(label.unwrap().starts_with("Click again to remove"));
     page.click(cx, ("project-source-remove", 1usize));
     assert_eq!(
         page.asked(),
@@ -232,8 +279,7 @@ fn a_note_is_written_inside_the_project(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-note");
+    page.pick(cx, "project-add", "project-add-note");
     page.type_text(cx, "project-note-text", "Colours");
     page.asked();
     page.click(cx, "project-note-save");
@@ -253,8 +299,7 @@ fn deleting_asks_twice_and_can_be_undone(cx: &mut TestAppContext) {
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
     page.asked();
-    page.click(cx, "project-more");
-    page.click(cx, "project-delete");
+    page.pick(cx, "project-more", "project-delete");
     assert_eq!(page.asked(), []);
     page.click(cx, "project-delete");
     assert_eq!(
@@ -351,7 +396,7 @@ fn a_file_dropped_on_a_chat_straight_after_typing_is_still_taken(cx: &mut TestAp
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     page.asked();
     press(&page, cx, "h");
     drag_photo_in(&page, cx, "sovra-chat-main");
@@ -369,7 +414,7 @@ fn files_dropped_on_a_project_chat_join_the_project(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     page.asked();
     drop_photo(&page, cx, "sovra-chat-main");
     assert_eq!(
@@ -386,7 +431,7 @@ fn files_dropped_on_the_message_box_go_with_that_message_only(cx: &mut TestAppCo
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     while page.commands.try_recv().is_ok() {}
     drop_photo(&page, cx, "chat-composer-input");
     let sent: Vec<_> = std::iter::from_fn(|| page.commands.try_recv().ok()).collect();
@@ -480,7 +525,7 @@ fn the_chat_says_what_it_uses_and_lets_the_person_choose(cx: &mut TestAppContext
     );
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     page.asked();
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -490,7 +535,7 @@ fn the_chat_says_what_it_uses_and_lets_the_person_choose(cx: &mut TestAppContext
             .unwrap_or_default()
             .to_string();
         assert!(
-            label.contains("Kitchen refit") && label.contains("2 switched on"),
+            label.contains("Kitchen refit") && label.contains("Uses 2 files and notes"),
             "{label}"
         );
     })
@@ -537,13 +582,26 @@ fn the_page_fits_every_window_and_text_size(cx: &mut TestAppContext) {
                 window.render_frame(cx);
             }
             window.render_frame(cx);
-            window.click("project-more", cx);
-            window.render_frame(cx);
-            for id in ["project-new-chat", "project-add", "project-delete"] {
-                let item = window.find(id).bounds();
+            // The bar and what opens under it, inside the window.
+            let page = window.find("project-workspace").bounds();
+            for (menu, last) in [
+                ("project-add", "project-add-code"),
+                ("project-more", "project-delete"),
+            ] {
+                window.click(menu, cx);
+                window.render_frame(cx);
+                for id in [menu, last] {
+                    let item = window.find(id).bounds();
+                    assert!(
+                        item.left() >= page.left() && item.right() <= page.right() + px(1.),
+                        "{width}x{height}@{scale}: {id} {item:?} in {page:?}"
+                    );
+                }
+                window.press("escape", cx);
+                window.render_frame(cx);
                 assert!(
-                    item.left() >= area.left() && item.right() <= area.right(),
-                    "{width}x{height}@{scale}: {id} {item:?} in {area:?}"
+                    window.try_find(last).is_none(),
+                    "Escape closes {menu} first"
                 );
             }
         })
@@ -938,6 +996,11 @@ fn project_sharing_keeps_its_group_controls_in_the_project_column(cx: &mut TestA
                 window.render_frame(cx);
             }
             window.render_frame(cx);
+            if window.try_find("project-share").is_none() {
+                window.click("project-more", cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+            }
             window.click("project-share", cx);
             window.render_frame(cx);
             let area = window.find("projects-page").bounds();
@@ -1051,7 +1114,7 @@ fn tab_reaches_a_project_opened_from_its_chat(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     page.click(cx, "chat-project-using");
     assert!(page.shows(cx, "project-title"));
     cx.update_window(page.window.into(), |_, window, cx| {
@@ -1067,8 +1130,7 @@ fn tab_still_works_after_a_panel_closes(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-note");
+    page.pick(cx, "project-add", "project-add-note");
     page.click(cx, "project-note-cancel");
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -1083,8 +1145,7 @@ fn typing_in_a_filled_box_carries_on_from_the_end(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-more");
-    page.click(cx, "project-rename");
+    page.pick(cx, "project-more", "project-rename");
     cx.update_window(page.window.into(), |_, window, cx| {
         window.render_frame(cx);
         window.input(" two", cx);
@@ -1176,8 +1237,7 @@ fn a_note_that_was_not_kept_is_still_there_to_try_again(cx: &mut TestAppContext)
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-note");
+    page.pick(cx, "project-add", "project-add-note");
     page.type_text(cx, "project-note-text", "Tiles are 60 by 60");
     page.asked();
     page.click(cx, "project-note-save");
@@ -1233,8 +1293,7 @@ fn a_note_that_was_not_kept_is_still_there_to_try_again(cx: &mut TestAppContext)
         },
     );
     assert!(!page.shows(cx, "project-note-panel"));
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-note");
+    page.pick(cx, "project-add", "project-add-note");
     page.asked();
     page.click(cx, "project-note-save");
     assert_eq!(
@@ -1249,21 +1308,54 @@ fn a_note_begun_in_one_project_is_not_saved_in_another(cx: &mut TestAppContext) 
     let page = open(cx, 1280., 820., vec![kitchen(), garden()]);
     page.go(cx);
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-note");
+    page.pick(cx, "project-add", "project-add-note");
     page.type_text(cx, "project-note-text", "Kitchen secret");
-    page.click(cx, "project-note-cancel");
+    press(&page, cx, "escape");
+    assert!(
+        page.shows(cx, "project-note-draft"),
+        "it can be found again"
+    );
     page.click(cx, "project-back");
     open_card(&page, cx, "Garden");
     assert!(
         !page.shows(cx, "project-note-panel"),
         "nothing is left open"
     );
-    page.click(cx, "project-add");
-    page.click(cx, "project-add-note");
+    page.pick(cx, "project-add", "project-add-note");
     page.asked();
     page.click(cx, "project-note-save");
     assert_eq!(page.asked(), [], "the other project's words did not follow");
+    press(&page, cx, "escape");
+    assert!(!page.shows(cx, "project-note-draft"), "nothing was written");
+    // They are where they were written, until they are saved or cancelled.
+    page.click(cx, "project-back");
+    open_card(&page, cx, "Kitchen refit");
+    page.click(cx, "project-note-draft");
+    page.asked();
+    page.click(cx, "project-note-save");
+    assert_eq!(
+        page.asked(),
+        [ProjectCommand::AddNote {
+            id: "kitchen".into(),
+            title: "Kitchen secret".into(),
+            text: "Kitchen secret".into()
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn cancelling_a_note_lets_go_of_it(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 820., vec![kitchen()]);
+    page.go(cx);
+    open_card(&page, cx, "Kitchen refit");
+    page.pick(cx, "project-add", "project-add-note");
+    page.type_text(cx, "project-note-text", "Never mind");
+    page.click(cx, "project-note-cancel");
+    assert!(!page.shows(cx, "project-note-draft"));
+    page.pick(cx, "project-add", "project-add-note");
+    page.asked();
+    page.click(cx, "project-note-save");
+    assert_eq!(page.asked(), [], "its words are gone");
 }
 
 #[gpui_kit::test]
@@ -1271,14 +1363,12 @@ fn rename_can_be_cancelled_and_escape_closes_what_is_open(cx: &mut TestAppContex
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-more");
-    page.click(cx, "project-rename");
+    page.pick(cx, "project-more", "project-rename");
     assert!(page.shows(cx, "project-rename-input"));
     page.click(cx, "project-rename-cancel");
     assert!(page.shows(cx, "project-title"));
 
-    page.click(cx, "project-more");
-    page.click(cx, "project-rename");
+    page.pick(cx, "project-more", "project-rename");
     press(&page, cx, "escape");
     assert!(page.shows(cx, "project-title"), "Escape leaves the rename");
     assert_eq!(page.asked(), [], "and nothing was changed");
@@ -1289,7 +1379,7 @@ fn a_drop_on_a_project_chat_is_answered_in_the_chat(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 820., vec![kitchen()]);
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     drop_photo(&page, cx, "sovra-chat-main");
     assert!(
         page.shows(cx, "chat-project-adding"),
@@ -1392,6 +1482,7 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
     };
     page.go(cx);
     page.click(cx, ("project-card", 0usize));
+    page.see(cx, "project-context");
     page.asked();
     check(0, "Waiting", false, cx);
     check(2, "Off", true, cx);
@@ -1450,7 +1541,27 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
         cx,
     );
     check(1, "partial", false, cx);
-    page.click(cx, "project-new-chat");
+    // What is said about another file, or about what was removed, is not about this one.
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            issues: vec![
+                "Sizes.md: This file could not be read.".into(),
+                ".removed: Hidden folder.".into(),
+            ],
+            ..root.clone()
+        }),
+        cx,
+    );
+    check(1, "Scanned", false, cx);
+    tell(
+        IndexEvent::Progress(IndexedRoot {
+            issues: vec!["plan.pdf: This file could not be read.".into()],
+            ..root.clone()
+        }),
+        cx,
+    );
+    check(1, "partial", false, cx);
+    page.new_chat(cx);
     page.asked();
     page.click(cx, "chat-project-using");
     tell(
@@ -1481,7 +1592,7 @@ fn source_refresh_and_chat_board_round_trip(cx: &mut TestAppContext) {
     let before = page
         .shell
         .read_with(cx, |shell, _| shell.workspace().session_id.clone());
-    page.click(cx, "project-board");
+    page.see(cx, ("project-board", 0usize));
     assert!(page.shows(cx, "project-board-panel"));
     page.click(cx, "project-tools");
     assert!(page.shows(cx, "chat-project-strip"));
@@ -1503,7 +1614,7 @@ fn recording_needs_start_stays_visible_outside_projects_and_confirms_discard(
     let page = open(cx, 1280., 1000., vec![kitchen()]);
     page.go(cx);
     open_card(&page, cx, "Kitchen refit");
-    page.click(cx, "project-record");
+    page.pick(cx, "project-add", "project-record");
     page.click(cx, "record-output");
     assert!(
         !page
@@ -1528,7 +1639,7 @@ fn recording_needs_start_stays_visible_outside_projects_and_confirms_discard(
         })
     };
     page.tell(cx, status(RecordingPhase::Starting));
-    page.click(cx, "project-new-chat");
+    page.new_chat(cx);
     assert!(page.shows(cx, "record-stop"));
     page.tell(cx, status(RecordingPhase::Running(15)));
     page.asked();

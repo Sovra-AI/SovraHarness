@@ -336,7 +336,7 @@ fn a_project_reminder_opens_the_board_from_the_title_bar_popup(cx: &mut TestAppC
             "project-task:test:1",
             NotificationKind::Schedule,
             Priority::High,
-            "To-do · Delivery",
+            "Task · Delivery",
             "Check arrival time",
             now,
         )

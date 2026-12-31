@@ -176,14 +176,18 @@ impl Shared {
                 let m = meeting(p, &title)?;
                 let mut save = draft(m);
                 save.add_actions = true;
+                let board = (save.board_id.as_deref())
+                    .and_then(|id| p.board_by_id(id))
+                    .unwrap_or(&p.board);
+                let board = literal(&board.name);
                 let (_, count) = Pending::persist(self, id, save).await?;
                 let name = literal(&m.title);
                 return Ok(match count {
                     0 => format!(
                         "No new actions in {name}. Start an action line with “Action:” in your notes."
                     ),
-                    1 => format!("Added one card from {name} to **To do**."),
-                    n => format!("Added {n} cards from {name} to **To do**."),
+                    1 => format!("Added 1 task from {name} to **To do** on **{board}**."),
+                    n => format!("Added {n} tasks from {name} to **To do** on **{board}**."),
                 });
             }
             NoteRequest::AddToMeeting { title, text } => {

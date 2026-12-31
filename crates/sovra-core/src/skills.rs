@@ -160,16 +160,17 @@ impl SkillAction {
     pub fn project_command(self, arguments: &str) -> Result<String, &'static str> {
         let args = arguments.trim();
         Ok(match self {
-            Self::ProjectNote if args.is_empty() => "Add note".into(),
+            // Without words it is the beginning of them: what is typed next must not stick to it.
+            Self::ProjectNote if args.is_empty() => "Add note: ".into(),
             Self::ProjectNote => format!("Add note {args}"),
-            Self::ProjectMeeting if args.is_empty() => "Create meeting".into(),
+            Self::ProjectMeeting if args.is_empty() => "Create meeting: ".into(),
             Self::ProjectMeeting => format!("Create meeting: {args}"),
-            Self::ProjectTask if args.is_empty() => "Add todo".into(),
+            Self::ProjectTask if args.is_empty() => "Add a task to ".into(),
             Self::ProjectTask => {
-                let command = format!("Add todo to {args}");
+                let command = format!("Add a task to {args}");
                 if command.len() > 512 || args.contains(['\r', '\n']) {
                     return Err(
-                        "Keep the to-do short and on one line. You can add details on the board.",
+                        "Keep the task short and on one line. You can add details on the board.",
                     );
                 }
                 command
