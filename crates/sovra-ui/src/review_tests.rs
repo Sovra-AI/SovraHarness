@@ -71,6 +71,84 @@ mod tests {
         );
     }
 
+    /// Locking and signing out clear the chats from the window. A reply that went on
+    /// after that began its chat anew, without the question, and was saved over it.
+    #[gpui_kit::test]
+    fn locking_and_signing_out_end_a_reply_and_save_it_first(cx: &mut TestAppContext) {
+        for lock in [true, false] {
+            let (window, shell, commands) = open(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.send_prompt_text("Hello", window, cx);
+                    let session_id = shell.state.session_id.clone();
+                    shell.state.apply_event(&sovra_core::Event::AgentChunk {
+                        session_id,
+                        text: "Good mor".into(),
+                    });
+                });
+            })
+            .unwrap();
+            drain(&commands);
+            shell.update(cx, |shell, cx| {
+                if lock {
+                    shell.lock_vault(cx);
+                } else {
+                    shell.logout(cx);
+                }
+            });
+            let sent = drain(&commands);
+            let at =
+                |what: &dyn Fn(&Command) -> bool| sent.iter().position(what).expect("it is sent");
+            let saved = at(&|command| {
+                matches!(command, Command::SaveChatThread { thread }
+                    if thread.messages[0].text == "Hello"
+                        && thread.messages.last().unwrap().text == "Good mor")
+            });
+            let ended = at(&|command| matches!(command, Command::InterruptSession { .. }));
+            let closed = at(&|command| {
+                matches!(
+                    command,
+                    Command::Vault(sovra_core::VaultCommand::Lock)
+                        | Command::Auth(sovra_core::AuthCommand::SignOut)
+                )
+            });
+            assert!(saved < closed && ended < closed, "lock {lock}");
+        }
+    }
+
+    /// Locked by itself: nothing can be saved then, and nothing goes on.
+    #[gpui_kit::test]
+    fn a_reply_ends_when_sovra_locks_by_itself(cx: &mut TestAppContext) {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.send_prompt_text("Hello", window, cx));
+        })
+        .unwrap();
+        drain(&commands);
+        let locked = sovra_core::Event::Vault(sovra_core::VaultEvent::Locked);
+        events.try_send(locked).unwrap();
+        cx.run_until_parked();
+        let sent = drain(&commands);
+        assert!(
+            sent.iter()
+                .any(|command| matches!(command, Command::InterruptSession { .. }))
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::SaveChatThread { .. }))
+        );
+        assert!(shell.read_with(cx, |shell, _| shell.state.messages.is_empty()));
+    }
+
     /// A phone's message can arrive before the draft of a chat just opened is drawn.
     #[gpui_kit::test]
     fn a_phones_message_takes_the_place_of_its_words_before_they_are_drawn(

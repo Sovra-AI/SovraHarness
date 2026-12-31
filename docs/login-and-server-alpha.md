@@ -54,7 +54,8 @@ sidebar, or run `/encryption`, `/security`, or `/local-encryption`):
 - **Add password** adds an email and password to a name-only profile, and
   **Change password** updates an existing password.
 - **Sign out** ends the active session explicitly (replacing accidental
-  one-click sidebar logout) and clears sensitive UI state from memory.
+  one-click sidebar logout) and clears sensitive UI state from memory. A reply
+  that is still being written ends as with **Stop**, and is saved first.
   [Workflows](workflows.md#when-sovra-is-locked-or-you-sign-out) wait until
   somebody signs in.
 
@@ -133,6 +134,8 @@ the **Lock Sovra** button in the sidebar, the `/lock` skill, or optional idle
 flushes encrypted memory to disk, unmounts the in-memory store, wipes the DEK
 from memory, clears visible UI workspace state, pauses paired-phone remote
 control (`"Sovra is locked on this computer."`), and shows the Unlock screen.
+A reply that is still being written ends as with **Stop**, and what there is of
+it is saved first. **Auto-lock** ends it too, and keeps it up to its last step.
 [Workflows](workflows.md#when-sovra-is-locked-or-you-sign-out) wait until you unlock Sovra, and
 Sovra gives a step that is going about two seconds to finish before it locks.
 

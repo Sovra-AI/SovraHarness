@@ -1681,6 +1681,16 @@ impl Shell {
                             }
                             shell.projects_view.update(cx, |view, cx| {view.meeting_event(event, cx); view.reader_event(event, cx);});
                         }
+                        // Sovra locked by itself. Nothing can be saved any more, and each
+                        // chat is as it was at the last step of its reply.
+                        if matches!(event, sovra_core::Event::Vault(sovra_core::VaultEvent::Locked)) {
+                            for session_id in shell.state.interrupt_every_reply() {
+                                let _ = cx
+                                    .global::<RuntimeClient>()
+                                    .0
+                                    .send(Command::InterruptSession { session_id });
+                            }
+                        }
                         let was_login = shell.state.route == ScreenRoute::Login;
                         if let Some(command) = shell.state.apply_event(&event) {
                             threads_to_persist.insert(
@@ -3019,7 +3029,22 @@ impl Shell {
         self.voice.open = false;
         self.workspace_loaded = false;
         self.close_plugin_workspace();
+        self.stop_every_reply(cx);
         self.send_vault_command(sovra_core::VaultCommand::Lock, cx);
+    }
+
+    /// Ends every reply that still goes, as **Stop** does, and saves what there is of it.
+    /// Locking and signing out take the chats out of the window, and nobody is there
+    /// to see what a reply does after that.
+    fn stop_every_reply(&mut self, cx: &mut Context<Self>) {
+        self.state.observe_time(wall_time());
+        for session_id in self.state.interrupt_every_reply() {
+            self.persist_thread(&session_id, cx);
+            let _ = cx
+                .global::<RuntimeClient>()
+                .0
+                .send(Command::InterruptSession { session_id });
+        }
     }
 
     fn maybe_load_workspace_data(&mut self, cx: &mut Context<Self>) {
@@ -3331,6 +3356,7 @@ impl Shell {
         self.advanced_signin_open = false;
         self.advanced_signin_return_workspace = false;
         self.workspace_loaded = false;
+        self.stop_every_reply(cx);
         let _ = cx
             .global::<RuntimeClient>()
             .0
