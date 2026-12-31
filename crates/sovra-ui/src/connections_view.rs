@@ -32,7 +32,7 @@ use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, ShowLocalAi, caption, pill};
 use crate::service_connect_view::{AddMode, needs_you_words};
-use crate::settings_view::settings_section;
+use crate::settings_view::connection_section;
 
 pub(crate) struct WhatsAppForm {
     pub(crate) phone: Entity<InputState>,
@@ -343,7 +343,7 @@ impl ModelsView {
         let status = &state.telegram;
         let linked = status.is_linked();
 
-        let mut section = settings_section(
+        let mut section = connection_section(
             "settings-telegram",
             "Telegram",
             "Talk to Sovra from Telegram through a bot of your own. In Telegram, open @BotFather, send /newbot, and paste the token it gives you here.",

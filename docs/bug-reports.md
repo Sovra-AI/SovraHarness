@@ -1,6 +1,6 @@
 # Report a problem with Sovra
 
-Open **Settings → Bug reports**, choose **Report a problem with Sovra** in
+Open **Settings → About → Bug reports**, choose **Report a problem with Sovra** in
 Skills, or type `/report-bug` in chat. Use **Describe a problem on GitHub** for
 a freeze, an incorrect result, or another problem you can describe. Switch to
 your browser to review and post the GitHub issue. If you can't find the tab,

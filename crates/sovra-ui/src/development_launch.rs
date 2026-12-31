@@ -8,7 +8,6 @@ use gpui_kit::{
     App, Context, Global, InteractiveElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
 };
-use sovra_core::NavTab;
 
 /// Only the launcher supplies these short, public notes. Never read the chat or
 /// the assistant's command line to infer its task.
@@ -96,7 +95,7 @@ pub(crate) fn badge(narrow: bool, cx: &mut Context<Shell>) -> Button {
     }
     design::title_button(id, mode, cx)
         .accessibility_label("Development mode is on. Open Settings")
-        .on_click(cx.listener(|shell, _, _, cx| shell.select_tab(NavTab::Settings, cx)))
+        .on_click(cx.listener(|shell, _, window, cx| shell.open_development_settings(window, cx)))
 }
 
 fn show_details(window: &mut Window, cx: &mut Context<Shell>) {
@@ -154,8 +153,9 @@ fn show_details(window: &mut Window, cx: &mut Context<Shell>) {
                         design::button("development-settings", "Settings", cx).on_click(
                             move |_, window, cx| {
                                 window.close_dialog(cx);
-                                let _ = shell
-                                    .update(cx, |shell, cx| shell.select_tab(NavTab::Settings, cx));
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.open_development_settings(window, cx);
+                                });
                             },
                         ),
                     )

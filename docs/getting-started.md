@@ -142,6 +142,18 @@ that step. **End tour** leaves at any point and is remembered. Until you
 finish or skip it, **Take a guided tour** is at the bottom of the sidebar.
 After that, press **Take a tour** in **Settings** anytime to watch it again.
 
+## Find a setting
+
+Open **Settings** or type `/settings` in chat. Browse the page or type in
+**Find a setting**. Try **phone** to find **This computer**, **password** for
+**Account & security**, or a language name to narrow the list of languages.
+Choose **Back to Settings** to return to the same results. If nothing matches,
+try a shorter word or choose **Clear search** to see everything again.
+
+**Chat** has personal instructions, reply style, memory and tools. **Advanced**
+has Development mode, Terminal and the optional server connection. **About**
+has the version, bug reports and what happens when you close Sovra.
+
 ## Send your first message
 
 On an empty Chat, before an AI is ready, Sovra shows **First, connect an AI**.

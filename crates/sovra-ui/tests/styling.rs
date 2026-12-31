@@ -322,6 +322,86 @@ fn appearance_lives_in_settings_at_minimum_and_default_window_sizes(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+fn settings_search_filters_controls_and_recovers_from_no_results(cx: &mut TestAppContext) {
+    use sovra_core::models::InterfaceScale;
+
+    let (client, _commands, _events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            cx.update(|cx| {
+                Theme::change(mode, None, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let handle = cx.open_window(size(px(width), px(height)), |window, cx| {
+                Root::new(cx.new(|cx| Shell::new(0, window, cx)), window, cx)
+            });
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                nav::click_in_sidebar(window, "nav-settings", cx);
+            })
+            .unwrap();
+            for (query, result) in [
+                ("password", "settings-account-security-summary"),
+                ("memory", "settings-agent-behavior"),
+                ("zzzzzz", "settings-no-results"),
+            ] {
+                decisions::settle(cx);
+                cx.update_window(handle.into(), |_, window, cx| {
+                    for _ in 0..3 {
+                        window.render_frame(cx);
+                    }
+                    assert!(window.try_find("settings-appearance").is_some());
+                    assert!(window.try_find("settings-no-results").is_none());
+                    assert!(window.try_find("settings-search-clear").is_none());
+                    window.click("settings-search", cx);
+                    window.input(query, cx);
+                })
+                .unwrap();
+                decisions::settle(cx);
+                cx.update_window(handle.into(), |_, window, cx| {
+                    window.render_frame(cx);
+                    let pane = window.find("sovra-settings-view").bounds();
+                    let label = format!("{query}, {mode:?} {width}×{height} at {scale}%");
+                    for id in ["settings-search", "settings-search-clear", result] {
+                        let bounds = window.find(id).bounds();
+                        assert!(
+                            bounds.left() >= pane.left() && bounds.right() <= pane.right(),
+                            "{label}: {id} overflows {pane:?}: {bounds:?}"
+                        );
+                        if id != result {
+                            assert!(pane.contains(&bounds.center()), "{label}: {id} unreachable");
+                        }
+                    }
+                    assert!(window.try_find("settings-appearance").is_none(), "{label}");
+                    assert_eq!(
+                        window.try_find("settings-open-security").is_some(),
+                        query == "password",
+                        "{label}"
+                    );
+                    assert_eq!(
+                        window.try_find("settings-agent-behavior").is_some(),
+                        query == "memory",
+                        "{label}"
+                    );
+                    window.click("settings-search-clear", cx);
+                })
+                .unwrap();
+            }
+            decisions::settle(cx);
+            cx.update_window(handle.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("settings-no-results").is_none());
+                assert!(window.try_find("settings-search-clear").is_none());
+                assert!(window.try_find("settings-appearance").is_some());
+                window.remove_window();
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn buttons_and_clickable_controls_use_pointer_cursor(cx: &mut TestAppContext) {
     use gpui_kit::{CursorStyle, Styled as _};
 
