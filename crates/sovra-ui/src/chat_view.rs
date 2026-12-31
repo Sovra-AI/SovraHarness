@@ -141,6 +141,8 @@ pub(crate) struct ChatPresentation {
     pub(crate) thinking_open: HashMap<usize, bool>,
     /// Work logs whose steps the reader opened or folded by hand.
     pub(crate) work_open: HashMap<usize, bool>,
+    /// Source page of each open disclosure by widget and step. None is all sources.
+    pub(crate) research_pages: HashMap<(usize, Option<usize>), usize>,
     /// Choices pressed on a screen's question form: widget, question, choice.
     pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
     /// What the person changed on the plan for a workflow and has not answered
@@ -389,6 +391,7 @@ impl ChatPresentation {
             seen_len: 0,
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
+            research_pages: HashMap::new(),
             screen_answers: HashSet::new(),
             plan_to_show: None,
             plan_edits: HashMap::new(),
@@ -418,6 +421,25 @@ impl ChatPresentation {
         self.remeasure(message, 0);
     }
 
+    /// Research is below the answer, which can occupy multiple list rows.
+    pub(crate) fn set_research_page(
+        &mut self,
+        message: usize,
+        key: (usize, Option<usize>),
+        page: Option<usize>,
+    ) {
+        if let Some(page) = page {
+            self.research_pages.insert(key, page);
+            // Opening a long source list should leave its first link in view.
+            self.list.pause_following_tail();
+        } else {
+            self.research_pages.remove(&key);
+        }
+        if let Some(markdown) = self.markdown.get(&message) {
+            self.remeasure(message, markdown.answer.segments.len().saturating_sub(1));
+        }
+    }
+
     /// A card on a reply changed height. Cards are drawn in its last row.
     pub(crate) fn remeasure_cards(&self, message: usize) {
         if let Some(row) = self.cards_row(message) {
@@ -430,7 +452,6 @@ impl ChatPresentation {
             .iter()
             .rposition(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
     }
-
     fn remeasure(&self, message: usize, segment: usize) {
         if let Some(row) = self.row_index(message, segment) {
             self.list.remeasure_items(row..row + 1);
@@ -445,6 +466,7 @@ impl ChatPresentation {
             self.rows.clear();
             self.thinking_open.clear();
             self.work_open.clear();
+            self.research_pages.clear();
             self.screen_answers.clear();
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();
@@ -1809,11 +1831,11 @@ fn render_assistant_segment(
                 .map(|(widget_index, widget)| {
                     render_agui_widget(
                         widget,
-                        index * 10 + widget_index,
+                        index,
+                        widget_index,
                         &state.artifacts,
                         &media_ctx,
-                        &chat.pi,
-                        &chat.maps,
+                        chat,
                         cx,
                     )
                 }),
@@ -1974,11 +1996,11 @@ fn render_assistant_segment(
                         .flatten();
                     render_agui_widget(
                         stopped.as_ref().unwrap_or(widget),
-                        index * 10 + widget_index,
+                        index,
+                        widget_index,
                         &state.artifacts,
                         &media_ctx,
-                        &chat.pi,
-                        &chat.maps,
+                        chat,
                         cx,
                     )
                     .into_any_element()
