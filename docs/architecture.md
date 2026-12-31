@@ -52,6 +52,10 @@ flowchart TB
   laya --> core
   app --> tune["sovra-tune: real AI model engine"]
   tune --> core
+  app --> audio["sovra-audio: mic and speaker IO"]
+  audio --> core
+  app --> embed["sovra-embed: built-in search helper"]
+  embed --> core
 ```
 
 The graph summarizes ownership; the dependency table includes the exact allowed

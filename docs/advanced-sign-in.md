@@ -176,7 +176,6 @@ rejection and sign-out; the stored account matched the disposable Supabase user.
 The one-click plugin startup also passed: the native button installed the plugin,
 started Docker and a fresh local Supabase stack, then connected its 14 MCP tools.
 The same stack passed the native login and sign-out lifecycle.
-See [the control report](supabase-login-control-test.md) for evidence and teardown.
 No hosted Supabase project was used.
 
 The original control run used companion revision `1856122`. An earlier update

@@ -198,12 +198,14 @@ work to make room. Do not start that cleanup during an unrelated task.
 | ----------------------- | --------------------------- |
 | Manual debug launch     | `cargo xtask dev` (one-shot build + launch with `SOVRA_DEV=1`; re-run yourself to reload) |
 | One-off app launch      | `cargo xtask run` (debug build without `SOVRA_DEV`) |
+| Build without launching | `cargo xtask build <mac|linux|windows|native> [--debug]` |
 | Clear build cache       | `just clear-cache` (or `cargo xtask clean-cache reclaim`; only when no `dev` session is running; see `docs/development.md`) |
 | All tests               | The harness built-in MCP server: Development mode, `sovra --development-mcp` ([Development MCP](docs/development-mcp.md)) |
 | Auto-fix fmt + clippy   | `cargo xtask fix`           |
 | Layering check only     | `cargo xtask check-deps`    |
 | Styling check only      | `cargo xtask check-styles`  |
 | Docs links + mermaid    | `cargo xtask check-docs`    |
+| Code plugin build/check | `cargo xtask plugin-wasm` · `cargo xtask check-plugin` |
 | Live multicast | `cargo xtask check-nearby` on a multicast-capable network. Report this result separately for discovery changes. |
 | Local gate              | `cargo xtask ci` (portable checks, lean build under 10 GB disk) · `cargo xtask ci --full` (also links examples, with debug info and incremental cache) |
 | One crate's tests       | `cargo nextest run -p <crate>` (or `cargo test -p <crate>`) |
@@ -448,6 +450,7 @@ crates/
   sovra-core      pure domain: types, protocol (Command/Event), state reducers, ports
                   (MemoryStore). No IO/async runtime/GUI; async port *traits* are fine.
   sovra-adk       ADK agent harness adapter.
+  sovra-audio     Native microphone and speaker IO and WAV codecs behind the core AudioDevice port.
   sovra-files     Attachment readers, folder indexing and local file IO.
   sovra-skills    Imported skill packages and bounded YAML parsing.
   sovra-google    Google OAuth and REST behind the core GoogleConnector port.

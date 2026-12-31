@@ -23,11 +23,11 @@
 </table>
 <p align="center"><a href="#build-from-source">Build Sovra from source</a> · <a href="CHANGELOG.md">What changed</a></p>
 <p align="center">
-  <img src="docs/assets/readme/app-chat.png" alt="Sovra's chat page answering a question about a weekend in Lisbon, with Chat, Code, Skills, Plugins, Groups and Training in the menu on the left" width="100%">
+  <img src="docs/assets/readme/app-chat.png" alt="Sovra's empty chat page greeting Sam with an idea to try, quick actions for planning, email and documents, Free Models Router selected, and Chat, Projects, Code, Skills, Plugins, Team, Artifacts, Schedules, Workflows, Groups, Models, Training, Knowledge and Connections in the sidebar" width="100%">
 </p>
 
 <p align="center">
-  <sub>A free AI answering on your computer.</sub>
+  <sub>A fresh chat with ideas ready to try.</sub>
 </p>
 
 <br>
@@ -65,11 +65,13 @@
 
 ## It's yours
 
-Add keys under **Models → API keys**. They stay in your keychain. [Attach files in chat](docs/files.md).
+Keys stay in your keychain (**Models → API keys**). [Attach files](docs/files.md).
 
 [Chat reconnects automatically](docs/models.md#if-your-internet-drops-during-a-reply).
 
-Name computers in **Settings → This computer**. [Switch computers](docs/remote-control.md) or [send phone messages](docs/remote-control.md#sending-a-message-from-your-phone).
+[Search Settings](docs/getting-started.md#find-a-setting). Name computers in **This computer**. [Switch or message by phone](docs/remote-control.md).
+
+[Empty chat suggests ideas](docs/getting-started.md#send-your-first-message); calm glass look.
 
 [Sessions by provider](docs/coding-agents.md#the-sessions-page) · [Git](docs/coding-agents.md#how-projects-and-git-fit-together) · [Terminal](docs/code-tab.md#project-terminal) · [Live preview](docs/code-tab.md#see-your-project-running) · [SQLite or MySQL](docs/local-storage.md)
 
@@ -82,7 +84,7 @@ Name computers in **Settings → This computer**. [Switch computers](docs/remote
 Invite family or teammates with one link.
 
 <p align="center">
-  <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page: start a new group or join one, then share notes, letters and lists, ask each other, or borrow an AI" width="100%">
+  <img src="docs/assets/readme/app-groups.png" alt="Sovra's Groups page with three choices: Sync My Computers, Start a Group and Join a Group, for private sharing without a cloud account" width="100%">
 </p>
 
 <p align="center">
@@ -98,7 +100,7 @@ Invite family or teammates with one link.
 ## Add plugins
 
 <p align="center">
-  <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page listing plugins made by Sovra, starting with Raspberry Pi and BeagleBone" width="100%">
+  <img src="docs/assets/readme/app-plugins.png" alt="Sovra's Plugins page with a search box, sealed-box safety notice, and 14 plugins made by Sovra starting with Chrome, Voice, Raspberry Pi and BeagleBone" width="100%">
 </p>
 
 Add public/private GitHub plugins or a folder.
@@ -110,13 +112,13 @@ Add public/private GitHub plugins or a folder.
 | [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
 | [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
 | [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Join computers into a Linux pool (not a normal Windows or Mac). |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux computer pool (not normal Windows or Mac). |
 | [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files. |
 | [Claude](https://github.com/Sovra-AI/sovra-claude) | Use Claude for coding in your projects. |
 | [Codex](https://github.com/Sovra-AI/sovra-codex) | Use Codex for coding in your projects. |
 | [Grok](https://github.com/Sovra-AI/sovra-grok) | Use Grok for coding in your projects. |
-| [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Use OpenCode, which works with many AI services, for coding. |
-| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Explore currency charts and practise with sample money. |
+| [OpenCode](https://github.com/Sovra-AI/sovra-opencode) | Code with OpenCode across AI services. |
+| [Markets and practice trading](https://github.com/Sovra-AI/sovra-trading-plugin) | Currency charts and practice trading. |
 
 [Plugins](docs/plugins.md) · [Sandboxes](docs/plugin-workspaces.md) · [Screens](docs/screens.md) · [Make your own](https://github.com/Sovra-AI/sovra-plugin-template)
 
@@ -129,7 +131,7 @@ Add public/private GitHub plugins or a folder.
 Train a small model or teach a downloaded chat model with your text.
 
 <p align="center">
-  <img src="docs/assets/readme/app-training.png" alt="Sovra's Training page part-way through a run, with a chart of the model learning, the round, speed and time left" width="100%">
+  <img src="docs/assets/readme/app-training.png" alt="Sovra's Training page showing detected hardware under This computer and a built-in garden sample under What should it learn" width="100%">
 </p>
 
 <p align="center">
@@ -147,21 +149,23 @@ Train a small model or teach a downloaded chat model with your text.
     <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
   </tr>
   <tr>
-    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>Chat, boards, documents and recordings.</td>
-    <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
-    <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
+    <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>One page: boards, chats, files, meetings.</td>
+    <td width="33%" valign="top"><b><a href="docs/workflows.md">Workflows</a></b><br>Describe it; Sovra builds and runs it.</td>
+    <td width="33%" valign="top"><b><a href="docs/teams-and-artifacts.md">Artifacts</a></b><br>Gallery, soft frames, Make something new.</td>
   </tr>
   <tr>
+    <td width="33%" valign="top"><b>Helpers</b><br>A team for bigger jobs.</td>
+    <td width="33%" valign="top"><b>Schedules</b><br>Headlines every Monday at 9.</td>
     <td width="33%" valign="top"><b>Connections</b><br><a href="docs/communications.md">Messages</a>, <a href="docs/remote-control.md#install-the-phone-app">phone setup</a> and <a href="docs/remote-control.md#more-on-your-phone">navigation</a>. GitHub changes need Allow.</td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="docs/assets/readme/app-skills.png" alt="Sovra's Skills page: a search box, skills ready to use, grouped into web search, files and folders, your computer, AI helpers and more" width="100%">
+  <img src="docs/assets/readme/app-skills.png" alt="Sovra's Skills page with a search box, 129 skills ready to use across category filters, and the Search the live web skill card with Try in chat and Help & examples" width="100%">
 </p>
 
 <p align="center">
-  <sub>From Skills, a web task opens in Chrome you can watch. Sovra will not type a password or a card number.</sub>
+  <sub>Web tasks run in visible Chrome. No passwords or cards typed.</sub>
 </p>
 
 ## Start in three steps
@@ -182,7 +186,7 @@ Say hello or start training.
 
 ## Guides
 
-[Getting started](docs/getting-started.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [What happened](docs/knowledge.md#what-has-happened) · [Every guide](docs/README.md)
+[Getting started](docs/getting-started.md) · [Workflows](docs/workflows.md) · [Artifacts](docs/teams-and-artifacts.md) · [Groups](docs/groups.md) · [Plugins](docs/plugins.md) · [Training](docs/training.md) · [Code](docs/code-tab.md) · [Decisions](docs/decisions.md) · [Company records](docs/company-records.md) · [What happened](docs/knowledge.md#what-has-happened) · [Every guide](docs/README.md)
 
 <details id="build-from-source">
 <summary><b>Build from source</b></summary>
@@ -319,7 +323,7 @@ Found a bug? [Report it](docs/bug-reports.md). Helping out? Read [Contributing](
 
 ## License
 
-Sovra is free to use, with limits on commercial use. [LICENSE](LICENSE) is Sovra's Sustainable Use License, a fair-code license, not an OSI open-source license.
+Free to use with commercial limits under [LICENSE](LICENSE) (Sustainable Use License, fair-code, not OSI open-source).
 
 It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in the folder, are under [LICENSE_EE.md](LICENSE_EE.md).
 

@@ -876,9 +876,6 @@ backups. The **Web search** switch controls Code web searches and page reads.
 Background command results continue the current task automatically; **Stop** holds
 them for the next request.
 
-The [implementation tracker](opencode-implementation-progress.md) records the
-remaining OpenCode differences and reproducible performance measurements.
-
 ### Run without a window
 
 For scripts and CI:

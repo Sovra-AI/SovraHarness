@@ -17,9 +17,8 @@ time a person runs one, it asks once about what is new
 [The runner of the built-in actions](#carrying-the-built-in-actions-out)
 carries each step out. And Sovra's helper builds and changes workflows with a
 person in chat, through tools that ask the desk
-([Building a workflow in chat](#building-a-workflow-in-chat)). The design
-it follows is the
-[agentic workflows plan](superpowers/plans/2026-12-23-agentic-workflows-plan.md).
+([Building a workflow in chat](#building-a-workflow-in-chat)). User-facing
+behavior is documented in [Workflows](workflows.md).
 
 | What is built |
 | --- |
