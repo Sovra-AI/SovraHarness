@@ -338,7 +338,7 @@ impl TourStep {
                 "Each card is a ready-made skill — from deep web research and household budgets to building your own screen or checking contracts. You never need to memorize commands: just ask in plain words, or press Try an example on any card."
             }
             Self::Projects => {
-                "Planning a trip, renovating a room or running a job? Give it a name here to keep its chats, files, notes, meetings and task board in one tidy place. Turn meeting action lines into board cards, link a software project, or share the project with your group."
+                "Planning a trip, renovating a room or running a job? Give it a name here to keep its chats, files, notes, meetings and boards in one tidy place. A board holds tasks, and follow-ups from a meeting can become tasks on it. Link a software project, or share the project with your group."
             }
             Self::Knowledge => {
                 "When you mention something worth keeping — a birthday, a doctor or how you like things done — Sovra saves it here so you never repeat yourself. You can also connect folders on this computer so Sovra reads, sorts and maps connections across your files, and edit or forget any detail anytime."
