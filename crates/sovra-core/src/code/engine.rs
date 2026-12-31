@@ -602,8 +602,9 @@ struct TuiRow {
     /// A program name looked up on the person's `PATH`, never a path.
     program: &'static str,
     /// Comes before the model's name. Always ahead of everything else: Codex only
-    /// takes it before its `resume` subcommand.
-    model: &'static str,
+    /// takes it before its `resume` subcommand. `None` where the program's own
+    /// screen takes no model when it starts and the person picks one inside it.
+    model: Option<&'static str>,
     /// Comes before the first request; `None` where the request is given bare.
     prompt: Option<&'static str>,
     /// Comes before the id of the conversation to carry on.
@@ -617,7 +618,7 @@ const TUI: &[TuiRow] = &[
     TuiRow {
         engine: "claude",
         program: "claude",
-        model: "--model",
+        model: Some("--model"),
         prompt: None,
         resume: "--resume",
         carry_on: &["--continue"],
@@ -625,7 +626,7 @@ const TUI: &[TuiRow] = &[
     TuiRow {
         engine: "codex",
         program: "codex",
-        model: "-m",
+        model: Some("-m"),
         prompt: None,
         resume: "resume",
         carry_on: &["resume", "--last"],
@@ -633,7 +634,7 @@ const TUI: &[TuiRow] = &[
     TuiRow {
         engine: "grok",
         program: "grok",
-        model: "-m",
+        model: Some("-m"),
         prompt: None,
         resume: "-r",
         carry_on: &["--continue"],
@@ -641,7 +642,9 @@ const TUI: &[TuiRow] = &[
     TuiRow {
         engine: "opencode",
         program: "opencode",
-        model: "--model",
+        // OpenCode 2 takes `--model` on `opencode run` only: its own screen ends
+        // with "Unrecognized flag" when given one.
+        model: None,
         prompt: Some("--prompt"),
         resume: "--session",
         carry_on: &["--continue"],
@@ -649,7 +652,7 @@ const TUI: &[TuiRow] = &[
     TuiRow {
         engine: "antigravity",
         program: "agy",
-        model: "--model",
+        model: Some("--model"),
         prompt: Some("-i"),
         resume: "--conversation",
         carry_on: &["--continue"],
@@ -672,8 +675,8 @@ pub fn tui_command(
     }
     let row = TUI.iter().find(|row| row.engine == engine)?;
     let mut command = vec![row.program];
-    if let Some(model) = given(model) {
-        command.extend([row.model, model]);
+    if let (Some(flag), Some(model)) = (row.model, given(model)) {
+        command.extend([flag, model]);
     }
     if let Some(id) = given(resume) {
         command.extend([row.resume, id]);
@@ -684,14 +687,21 @@ pub fn tui_command(
     Some(command.into_iter().map(str::to_owned).collect())
 }
 
+/// Whether `engine`'s own terminal interface can be started on a named model.
+pub fn tui_takes_model(engine: &str) -> bool {
+    TUI.iter()
+        .any(|row| row.engine == engine && row.model.is_some())
+}
+
 /// The program and arguments that open `engine`'s own terminal interface on the
 /// newest conversation of the folder it is started in. A session has its own folder,
 /// so that is the session's conversation, with no id of the program's to keep.
 pub fn tui_continue(engine: &str, model: Option<&str>) -> Option<Vec<String>> {
     let row = TUI.iter().find(|row| row.engine == engine)?;
     let mut command = vec![row.program];
-    if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
-        command.extend([row.model, model]);
+    let model = model.map(str::trim).filter(|model| !model.is_empty());
+    if let (Some(flag), Some(model)) = (row.model, model) {
+        command.extend([flag, model]);
     }
     command.extend(row.carry_on);
     Some(command.into_iter().map(str::to_owned).collect())
@@ -1429,7 +1439,7 @@ mod tests {
             ("claude", "claude --model m --continue"),
             ("codex", "codex -m m resume --last"),
             ("grok", "grok -m m --continue"),
-            ("opencode", "opencode --model m --continue"),
+            ("opencode", "opencode --continue"),
             ("antigravity", "agy --model m --continue"),
         ];
         assert_eq!(rows.len(), TUI.len(), "a row for every engine");
@@ -1444,6 +1454,10 @@ mod tests {
             assert_eq!(tui_continue(engine, Some("  ")), Some(without));
         }
         assert_eq!(tui_continue("nobody", None), None);
+        // OpenCode's own screen takes no model: the person picks one inside it.
+        assert!(!tui_takes_model("opencode"));
+        assert!(tui_takes_model("claude"));
+        assert!(!tui_takes_model("nobody"));
     }
 
     #[test]
@@ -1473,9 +1487,9 @@ mod tests {
             ),
             (
                 "opencode",
-                "opencode|--model|m|--prompt|fix it",
+                "opencode|--prompt|fix it",
                 "opencode|--session|abc",
-                "opencode|--model|m|--session|abc",
+                "opencode|--session|abc",
             ),
             (
                 "antigravity",

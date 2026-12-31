@@ -78,7 +78,7 @@ impl CodeView {
     pub(super) fn choose_new_agent_helper(&mut self, helper: &str) {
         // A model's name belongs to the program it was typed for.
         if self.new_agent.engine.as_deref() != Some(helper) {
-            self.new_agent.forget_model = true;
+            self.new_agent.model_next = Some(String::new());
         }
         self.new_agent.engine = Some(helper.to_owned());
     }
@@ -364,16 +364,19 @@ impl CodeView {
         } else {
             sovra_core::code::Surface::Transcript
         };
-        let engine_model = (surface == sovra_core::code::Surface::Terminal)
-            .then(|| {
-                self.new_agent
-                    .engine_model
-                    .read(cx)
-                    .value()
-                    .trim()
-                    .to_owned()
-            })
-            .filter(|model| !model.is_empty());
+        let engine_model = (surface == sovra_core::code::Surface::Terminal
+            && engine
+                .as_deref()
+                .is_some_and(sovra_core::code::engine::tui_takes_model))
+        .then(|| {
+            self.new_agent
+                .engine_model
+                .read(cx)
+                .value()
+                .trim()
+                .to_owned()
+        })
+        .filter(|model| !model.is_empty());
         let start = AgentStart {
             name,
             create_folder: false,
@@ -634,7 +637,7 @@ impl CodeView {
             self.new_agent.project = Some(board::project_of(session));
             self.new_agent.refresh = true;
             // The next session chooses its own model.
-            self.new_agent.forget_model = true;
+            self.new_agent.model_next = Some(String::new());
             // A question still open is about another start: the page stays for it.
             if started.follow && self.page == Page::New && self.new_agent.question.is_none() {
                 self.page = Page::Session;
@@ -683,10 +686,10 @@ impl CodeView {
                     .update(cx, |input, cx| input.set_value(words.name, window, cx));
             }
         }
-        if std::mem::take(&mut self.new_agent.forget_model) {
+        if let Some(model) = self.new_agent.model_next.take() {
             self.new_agent
                 .engine_model
-                .update(cx, |input, cx| input.set_value("", window, cx));
+                .update(cx, |input, cx| input.set_value(model, window, cx));
         }
         if let Some(goal) = self.new_agent.goal_next.take() {
             self.new_agent
@@ -1206,10 +1209,17 @@ impl CodeView {
         let t = design::tokens(cx);
         let name = sovra_core::code::engine::engine_name(Some(chosen));
         let own_screen = self.new_agent.own_screen.unwrap_or(true);
-        let hint = if own_screen {
+        let takes_model = sovra_core::code::engine::tui_takes_model(chosen);
+        let hint = if own_screen && takes_model {
             format!(
                 "{name} runs here as it does in your own terminal, with all of its own \
                  commands and keys. Sovra shows when it is working and when it waits for you."
+            )
+        } else if own_screen {
+            format!(
+                "{name} runs here as it does in your own terminal, with all of its own \
+                 commands and keys. Sovra shows when it is working and when it waits for you. \
+                 Choose its model inside {name}."
             )
         } else {
             format!("{name} answers in Sovra's conversation, like Sovra's own helper.")
@@ -1245,7 +1255,7 @@ impl CodeView {
                                 .child(hint),
                         ),
                 )
-                .children(own_screen.then(|| {
+                .children((own_screen && takes_model).then(|| {
                     labelled(
                         "code-new-agent-engine-model-field",
                         "Its model (optional)",
@@ -1378,7 +1388,7 @@ pub(super) struct NewAgent {
     engine_model: Entity<InputState>,
     /// Empties that box on the next frame: another program was chosen, or a session
     /// has started with what it held.
-    forget_model: bool,
+    model_next: Option<String>,
     mode: Option<PermissionMode>,
     /// The person's own choice; `None` decides from who else is working there.
     pub(super) own_copy: Option<bool>,
@@ -1433,7 +1443,7 @@ impl NewAgent {
             folder: cx.new(|cx| InputState::new(window, cx).placeholder("~/Projects/my-app")),
             engine: None,
             own_screen: None,
-            forget_model: false,
+            model_next: None,
             engine_model: cx
                 .new(|cx| InputState::new(window, cx).placeholder("The program's usual model")),
             mode: None,
