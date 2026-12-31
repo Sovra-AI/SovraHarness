@@ -116,6 +116,36 @@ mod tests {
         }
     }
 
+    /// Signing out takes the chats out of the window, and signing in again showed none.
+    #[gpui_kit::test]
+    fn the_chats_come_back_after_signing_out_and_in(cx: &mut TestAppContext) {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let sign_in = |cx: &mut TestAppContext| {
+            let session = sovra_core::auth::AuthSession::guest(sovra_core::Timestamp(1));
+            let signed_in = sovra_core::auth::AuthEvent::SignedIn {
+                session,
+                new_account: false,
+            };
+            events.try_send(sovra_core::Event::Auth(signed_in)).unwrap();
+            cx.run_until_parked();
+            drain(&commands)
+                .iter()
+                .filter(|command| matches!(command, Command::LoadChatHistory))
+                .count()
+        };
+        assert_eq!(sign_in(cx), 0, "they come by themselves when Sovra starts");
+        shell.update(cx, |shell, cx| shell.logout(cx));
+        assert_eq!(sign_in(cx), 1);
+    }
+
     /// Locked by itself: nothing can be saved then, and nothing goes on.
     #[gpui_kit::test]
     fn a_reply_ends_when_sovra_locks_by_itself(cx: &mut TestAppContext) {

@@ -270,6 +270,9 @@ pub struct Shell {
     pub(crate) unlock: UnlockUi,
     /// True once post-unlock, post-auth workspace data loads have been dispatched.
     workspace_loaded: bool,
+    /// Signing out took the saved chats out of the window, so the next sign-in asks for
+    /// them. When Sovra starts or is unlocked they come by themselves.
+    chats_put_away: bool,
     login_name_input: Entity<InputState>,
     login_create_account: bool,
     pub(crate) login_add_password: bool,
@@ -2233,6 +2236,7 @@ impl Shell {
             advanced_signin_return_workspace: false,
             unlock,
             workspace_loaded: false,
+            chats_put_away: false,
             login_name_input,
             login_create_account: false,
             login_add_password: false,
@@ -3053,6 +3057,9 @@ impl Shell {
         }
         self.workspace_loaded = true;
         let client = &cx.global::<RuntimeClient>().0;
+        if std::mem::take(&mut self.chats_put_away) {
+            let _ = client.send(Command::LoadChatHistory);
+        }
         let _ = client.send(Command::Teams(sovra_core::teams::TeamCommand::Load));
         let _ = client.send(Command::Projects(
             sovra_core::projects::ProjectCommand::Load,
@@ -3357,6 +3364,7 @@ impl Shell {
         self.advanced_signin_return_workspace = false;
         self.workspace_loaded = false;
         self.stop_every_reply(cx);
+        self.chats_put_away = true;
         let _ = cx
             .global::<RuntimeClient>()
             .0
