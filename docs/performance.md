@@ -238,9 +238,15 @@ processor time without it and 69 s with it, both measured side by side.
 A search by meaning compares the question with every vector of a folder. It then looks up
 file and version from the best passage down, until no other can get into the result
 (`nearest` in `crates/sovra-files/src/index/semantic.rs`). They were looked up for every
-passage before, which took most of the time. Median of 24 searches in a folder with 36,015
-passages, with the same results: 239 ms before and 62 ms now in an optimised build, 517 and
-295 ms in a development build.
+passage before, which took most of the time. A search in a part of the folder goes through
+the files of that part only. Median of 16 questions close to real passages, in a folder with
+36,015 passages, optimised build, with the same results:
+
+| Searched | Before | Now |
+| --- | --- | --- |
+| The whole folder | 241 ms | 61 ms |
+| A part with 16,196 passages | 176 ms | 49 ms |
+| A part with 426 passages | 119 ms | 0.7 ms |
 
 `meaning_measurements` times one round of the worker that prepares meaning search,
 in a folder where every passage already has its vector. With 240,001 passages

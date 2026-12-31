@@ -4,6 +4,7 @@ use sovra_core::file_index::semantic::{
     SemanticSetting,
 };
 use sovra_core::models::{ModelConnection, ModelInfo, ProviderKind};
+use std::fmt::Write as _;
 
 pub(super) fn target() -> FolderSearchHelper {
     EmbeddingTarget::for_embeddings(
@@ -694,8 +695,11 @@ fn the_nearest_passages_are_those_a_look_at_every_passage_finds() {
     ] {
         let fixture = Fixture::new();
         let body = |n: usize| {
-            let lines = (0..n * 12).map(|line| format!("Row {line} of bed {n}: water it early.\n"));
-            format!("Orchid bed {n}.\n{}", lines.collect::<String>())
+            let mut text = format!("Orchid bed {n}.\n");
+            for line in 0..n * 12 {
+                writeln!(text, "Row {line} of bed {n}: water it early.").unwrap();
+            }
+            text
         };
         for n in 0..24 {
             fixture.write(

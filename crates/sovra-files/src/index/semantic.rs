@@ -261,6 +261,19 @@ impl PartialEq for Alike {
 
 impl Eq for Alike {}
 
+/// How alike the question and the vector in this column are.
+fn likeness(question: &[f32], row: &rusqlite::Row<'_>, column: usize) -> Result<f64, IndexError> {
+    let vector = row
+        .get_ref(column)
+        .and_then(|value| Ok(value.as_blob()?))
+        .map_err(|e| db_error(&e))?;
+    dot_le_blob_normalized(question, vector)
+        .map(f64::from)
+        .ok_or_else(|| {
+            IndexError("An embedding is corrupt. Re-enable semantic search to rebuild it.".into())
+        })
+}
+
 /// Compares the question with every saved vector of a setting. Only the vectors are read:
 /// whose they are is looked up for the best ones.
 fn compared(
@@ -270,8 +283,6 @@ fn compared(
     floor: f64,
     in_time: impl Fn(usize) -> Result<(), IndexError>,
 ) -> Result<BinaryHeap<Alike>, IndexError> {
-    let corrupt =
-        || IndexError("An embedding is corrupt. Re-enable semantic search to rebuild it.".into());
     let mut statement = db
         .prepare_cached("SELECT rowid,vector FROM index_embeddings WHERE setting_id=?1")
         .map_err(|e| db_error(&e))?;
@@ -281,11 +292,7 @@ fn compared(
     while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
         done += 1;
         in_time(done)?;
-        let vector = row
-            .get_ref(1)
-            .and_then(|value| Ok(value.as_blob()?))
-            .map_err(|e| db_error(&e))?;
-        let score = f64::from(dot_le_blob_normalized(question, vector).ok_or_else(corrupt)?);
+        let score = likeness(question, row, 1)?;
         if score >= floor {
             let row = row.get(0).map_err(|e| db_error(&e))?;
             alike.push(Alike { score, row });
@@ -296,7 +303,11 @@ fn compared(
 
 /// Where the passage of a saved vector stands now. Nowhere, when it left the folder and
 /// its vector was not dropped yet.
-const PLACES: &str = "SELECT f.id,f.current_version,vc.ordinal,v.digest FROM index_embeddings e CROSS JOIN index_version_chunks vc ON vc.chunk_id=e.chunk_id CROSS JOIN index_files f ON f.current_version=vc.version_id CROSS JOIN index_versions v ON v.id=f.current_version WHERE e.rowid=?1 AND f.root_id=?2 AND f.available=1 AND substr(f.path,1,length(?3))=?3";
+const PLACES: &str = "SELECT f.id,f.current_version,vc.ordinal,v.digest FROM index_embeddings e CROSS JOIN index_version_chunks vc ON vc.chunk_id=e.chunk_id CROSS JOIN index_files f ON f.current_version=vc.version_id CROSS JOIN index_versions v ON v.id=f.current_version WHERE e.rowid=?1 AND f.root_id=?2 AND f.available=1";
+
+/// The passages of the files from a path on, in the order of their paths, with their
+/// vectors. The index on the paths leads right to the first one.
+const BELOW: &str = "SELECT f.id,f.current_version,vc.ordinal,v.digest,f.path,e.vector FROM index_files f CROSS JOIN index_versions v ON v.id=f.current_version CROSS JOIN index_version_chunks vc ON vc.version_id=f.current_version CROSS JOIN index_embeddings e ON e.setting_id=?1 AND e.chunk_id=vc.chunk_id WHERE f.root_id=?2 AND f.available=1 AND f.path>=?3 ORDER BY f.path";
 
 fn sql_id(id: u64) -> Result<i64, IndexError> {
     i64::try_from(id).map_err(|_| IndexError("Invalid semantic generation.".into()))
@@ -942,13 +953,13 @@ impl SemanticIndex for LocalFileIndex {
             FolderSearchHelper::BuiltIn { .. } => sovra_core::BUILT_IN_SIMILARITY_FLOOR,
             FolderSearchHelper::Service(_) => f64::NEG_INFINITY,
         };
-        let mut alike = compared(&tx, id, vector.values(), floor, in_time)?;
-        // The best `limit` unique file digests, in ranked order. Where a passage stands is
-        // looked up from the best one down, until no other can get in: finding the file
-        // of every passage took most of the time of a search.
+        // The best `limit` unique file digests, in ranked order.
         let limit = query.limit;
         let mut top = Vec::<RankedHit>::with_capacity(limit);
-        {
+        if prefix.is_empty() {
+            // Where a passage stands is looked up from the best one down, until no other
+            // can get in: finding the file of every passage took most of the time.
+            let mut alike = compared(&tx, id, vector.values(), floor, in_time)?;
             let mut places = tx.prepare_cached(PLACES).map_err(|e| db_error(&e))?;
             let mut looked_up = 0;
             while let Some(Alike { score, row }) = alike.pop() {
@@ -965,9 +976,28 @@ impl SemanticIndex for LocalFileIndex {
                 looked_up += 1;
                 in_time(looked_up)?;
                 let mut rows = places
-                    .query(params![row, setting.root_id, prefix])
+                    .query(params![row, setting.root_id])
                     .map_err(|e| db_error(&e))?;
                 while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+                    offer(&mut top, limit, score, row).map_err(|e| db_error(&e))?;
+                }
+            }
+        } else {
+            // A part of the folder: only its own files are looked at.
+            let mut below = tx.prepare_cached(BELOW).map_err(|e| db_error(&e))?;
+            let mut rows = below
+                .query(params![id, setting.root_id, prefix])
+                .map_err(|e| db_error(&e))?;
+            let mut done = 0;
+            while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+                done += 1;
+                in_time(done)?;
+                let path = row.get_ref(4).and_then(|value| Ok(value.as_str()?));
+                if !path.map_err(|e| db_error(&e))?.starts_with(prefix) {
+                    break;
+                }
+                let score = likeness(vector.values(), row, 5)?;
+                if score >= floor {
                     offer(&mut top, limit, score, row).map_err(|e| db_error(&e))?;
                 }
             }
