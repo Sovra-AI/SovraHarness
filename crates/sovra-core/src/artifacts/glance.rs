@@ -40,6 +40,16 @@ pub struct GlanceLine {
     pub text: String,
 }
 
+impl GlanceLine {
+    /// A line of any length, as much of it as the picture has room for.
+    pub fn of(text: &str) -> Self {
+        Self {
+            heading: false,
+            text: cut(text),
+        }
+    }
+}
+
 /// What the small picture of a piece shows. `title` stands under the picture, so
 /// writing that begins with it does not say it twice.
 pub fn glance(kind: ArtifactKind, title: &str, content: &str) -> Glance {
@@ -56,7 +66,7 @@ pub fn glance(kind: ArtifactKind, title: &str, content: &str) -> Glance {
     }
     let start = start_of(content);
     match kind {
-        ArtifactKind::Table => match table(start) {
+        ArtifactKind::Table => match table(whole_lines(start, content)) {
             Some(table) => table,
             None => words(title, start),
         },
@@ -109,6 +119,15 @@ fn start_of(content: &str) -> &str {
         .char_indices()
         .nth(SCAN)
         .map_or(content, |(end, _)| &content[..end])
+}
+
+/// `start` without a last line that was cut off part way: half a row is not a row,
+/// and one of those makes the whole table unreadable.
+fn whole_lines<'a>(start: &'a str, content: &str) -> &'a str {
+    if start.len() == content.len() {
+        return start;
+    }
+    start.rfind('\n').map_or(start, |end| &start[..end])
 }
 
 fn cut(text: &str) -> String {
@@ -253,6 +272,32 @@ mod tests {
         assert_eq!(headers, ["A", "B", "C"]);
         assert_eq!(rows.len(), LINES - 1);
         assert_eq!(rows[0], ["0", "b", "c"]);
+    }
+
+    /// Wherever the part that is read ends, the last row does not spoil the table.
+    #[test]
+    fn a_long_table_is_a_table_wherever_it_is_cut() {
+        for first in 1..40 {
+            let text = format!(
+                "Name,Cost\n{}",
+                format!("{},12\n", "x".repeat(first)).repeat(SCAN)
+            );
+            assert!(
+                matches!(
+                    glance(ArtifactKind::Table, "T", &text),
+                    Glance::Table { .. }
+                ),
+                "{first}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_of_any_length_is_cut() {
+        assert_eq!(
+            GlanceLine::of(&"é".repeat(SCAN)).text.chars().count(),
+            WIDTH
+        );
     }
 
     /// Nothing that opens in a browser is shown as if Sovra had drawn it, and

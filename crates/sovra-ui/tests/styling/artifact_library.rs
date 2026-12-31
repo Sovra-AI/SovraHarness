@@ -913,3 +913,66 @@ fn the_gallery_and_its_details_follow_the_room_there_is(cx: &mut TestAppContext)
     }
     cx.update(|cx| design::set_interface_scale(sovra_core::models::InterfaceScale::default(), cx));
 }
+
+/// With the keyboard alone: a panel shows what Tab comes to, and closing it goes
+/// back to its button.
+#[gpui_kit::test]
+fn a_panel_follows_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let mut shell = None;
+    let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.unwrap();
+    let pieces = (0..30)
+        .map(|index| {
+            let mut piece = garden_note();
+            piece.id = format!("piece-{index}");
+            piece.collection = format!("Folder number {index}");
+            piece
+        })
+        .collect();
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(pieces)))
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.select_tab(NavTab::Artifacts, cx));
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        reveal(window, "library-more", cx);
+        window.click("library-more", cx);
+        window.render_frame(cx);
+        let start = window.find("library-panel-done").bounds().top();
+        for _ in 0..30 {
+            window.press("tab", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+        }
+        assert!(
+            window.find("library-panel-done").bounds().top() < start,
+            "the panel scrolls to what the keyboard comes to"
+        );
+        for close in ["escape", "done"] {
+            if close == "done" {
+                window.click("library-panel-done", cx);
+            } else {
+                window.press(close, cx);
+            }
+            window.render_frame(cx);
+            assert!(window.try_find("artifact-folders").is_none());
+            assert_eq!(window.find("library-more").focused(), Some(true), "{close}");
+            window.press("enter", cx);
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("artifact-folders").is_some(), "{close}");
+        }
+    })
+    .unwrap();
+}

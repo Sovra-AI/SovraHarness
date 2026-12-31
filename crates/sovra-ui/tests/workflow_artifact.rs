@@ -217,6 +217,60 @@ fn a_saved_workflow_reads_as_its_steps_and_opens_in_its_own_place(cx: &mut TestA
 
 /// A workflow Sovra cannot read is not hidden: it shows the text it was saved as.
 #[gpui_kit::test]
+fn the_question_before_a_delete_is_in_sight_from_far_down(cx: &mut TestAppContext) {
+    let (client, _commands, events) = Client::loopback();
+    cx.update(|cx| {
+        sovra_ui::init(client, cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+    });
+    let mut shell = None;
+    let window = cx.open_window(size(px(1100.), px(800.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(0, window, cx));
+        shell = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let shell = shell.expect("the shell is built with its window");
+    let mut long = workflow();
+    long.content = "{ \"half\": a file\n".repeat(400);
+    events
+        .send_blocking(Event::Artifacts(ArtifactEvent::Loaded(vec![long])))
+        .expect("the scripted runtime is listening");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.select_tab(NavTab::Artifacts, cx);
+            shell.open_artifact("art-2-0", cx);
+        });
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        window.scroll(
+            "sovra-artifacts-view",
+            ScrollDelta::Pixels(point(px(0.), px(-1500.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let page = window.find("sovra-artifacts-view").bounds();
+        assert!(window.find("artifact-title").bounds().bottom() < page.top());
+        window.click("artifact-more", cx);
+        window.render_frame(cx);
+        window.click("artifact-delete", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let question = window.find("artifact-delete-history").bounds();
+        let yes = window.find("artifact-delete-yes").bounds();
+        let bar = window.find("artifact-bar").bounds();
+        assert!(
+            question.top() >= bar.bottom() && yes.bottom() <= page.bottom(),
+            "{question:?} {yes:?}"
+        );
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
 fn a_workflow_sovra_cannot_read_shows_its_saved_text(cx: &mut TestAppContext) {
     let (client, commands, events) = Client::loopback();
     cx.update(|cx| {

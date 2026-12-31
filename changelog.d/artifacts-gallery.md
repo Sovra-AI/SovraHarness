@@ -1,6 +1,6 @@
-- **Artifacts is a gallery you can recognise things in.** The first page of each saved
-  item peeks out of a soft frame: lines of a letter, rows of a table, ticks on a list,
-  the steps of a workflow. Its name and when it was edited stand below. Press anywhere
+- **Artifacts is a gallery you can recognise things in.** The first page peeks
+  out of a soft frame: lines of a letter, rows of a table, ticks on a list, the steps of a
+  workflow. Web pages, pictures and diagrams show a sign, and open in your browser. Its name and when it was edited stand below. Press anywhere
   on it to open it.
 - **Make something new, right from Artifacts.** One press for a document, checklist, table,
   web page, picture, diagram or program opens Chat with the start of a sentence for you

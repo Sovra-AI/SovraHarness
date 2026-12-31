@@ -14,7 +14,7 @@ pub(super) struct Browser {
     pub(super) scope: Option<String>,
     pub(super) section: Option<Section>,
     pub(super) filters: bool,
-    choose_scope: bool,
+    pub(super) choose_scope: bool,
     linking: bool,
     /// Where the list of projects to link to is scrolled to.
     links: ScrollHandle,
@@ -123,10 +123,15 @@ impl ArtifactsView {
                     .icon(IconName::FolderOpen)
                     .accessibility_label(format!("Filter by project. {label}"))
                     .tooltip(label.to_owned())
+                    .track_focus(&self.bar.scope_button)
                     .on_click(cx.listener(|view, _, window, cx| {
-                        view.bar.panel.focus(window, cx);
-                        view.projects.choose_scope = !view.projects.choose_scope;
-                        view.projects.filters = false;
+                        if view.projects.choose_scope {
+                            view.leave_panel(window, cx);
+                        } else {
+                            view.enter_panel(window, cx);
+                            view.projects.choose_scope = true;
+                            view.projects.filters = false;
+                        }
                         cx.notify();
                     }));
                 opens_at(&self.bar.scope_at, scope)
@@ -144,10 +149,15 @@ impl ArtifactsView {
                     cx,
                 )
                 .icon(IconName::SlidersHorizontal)
+                .track_focus(&self.bar.filters_button)
                 .on_click(cx.listener(|view, _, window, cx| {
-                    view.bar.panel.focus(window, cx);
-                    view.projects.filters = !view.projects.filters;
-                    view.projects.choose_scope = false;
+                    if view.projects.filters {
+                        view.leave_panel(window, cx);
+                    } else {
+                        view.enter_panel(window, cx);
+                        view.projects.filters = true;
+                        view.projects.choose_scope = false;
+                    }
                     cx.notify();
                 })),
             ));
@@ -344,10 +354,14 @@ impl ArtifactsView {
             .into_any_element()
     }
 
-    /// Whether only some of the library is listed.
+    /// Whether only some of the library is listed. **Saved work** is what is made here,
+    /// and a filter that is taken off leaves the person there, so it does not count.
     pub(super) fn narrowed(&self, cx: &Context<Self>) -> bool {
         self.projects.scope.is_some()
-            || self.projects.section.is_some()
+            || self
+                .projects
+                .section
+                .is_some_and(|section| section != Section::Saved)
             || self.has_file_filters()
             || !self.search.read(cx).value().trim().is_empty()
     }

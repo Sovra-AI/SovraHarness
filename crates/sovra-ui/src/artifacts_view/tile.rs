@@ -46,9 +46,17 @@ impl Picture<'_> {
         };
         let body = match self.glance {
             Glance::Words(lines) => {
+                // A piece with no name of its own is named after its first line.
+                let named = lines.first().is_some_and(|first| {
+                    first.text == self.title
+                        || self
+                            .title
+                            .strip_suffix('…')
+                            .is_some_and(|start| first.text.starts_with(start.trim_end()))
+                });
                 v_flex()
                     .gap(t.space.compact)
-                    .child(title())
+                    .children((!named).then(title))
                     .children(lines.iter().map(|line| {
                         div()
                             .w_full()
@@ -198,13 +206,12 @@ pub(crate) fn tile(
     let picture = tile
         .picture
         .draw(tile.ids.picture, tile.low, group.clone(), cx);
-    // Out of sight and not gone: the keyboard comes to them, and shows them.
+    // Always in sight: a finger cannot point first, and must not press what it cannot see.
     let quick = tile.quick.into_iter().map(|button| {
         button
-            .bg(t.elevated)
-            .opacity(0.)
-            .group_hover(group.clone(), |button| button.opacity(1.))
-            .focus_visible(|button| button.opacity(1.))
+            .text_color(t.text_secondary)
+            .when(tile.low, |button| button.bg(t.elevated))
+            .group_hover(group.clone(), |button| button.bg(t.elevated))
     });
     let quick = h_flex()
         .absolute()

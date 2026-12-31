@@ -67,6 +67,7 @@ impl ArtifactsView {
                     .accessibility_label(if words.is_empty() {
                         "Make something else".to_owned()
                     } else {
+                        let name = if name == "Code" { "program" } else { name };
                         format!("Make a new {}", name.to_lowercase())
                     })
                     .child(
@@ -104,7 +105,13 @@ impl ArtifactsView {
                         shell.update(cx, |shell, cx| {
                             shell.open_regular_chat(window, cx);
                             if !words.is_empty() {
-                                shell.offer_words(words, window, cx);
+                                // The start of another sentence, still as it was put
+                                // there, is nobody's message to ask about.
+                                let held = shell.draft_in_the_box(cx);
+                                if MAKES.iter().any(|make| make.2.trim() == held.trim()) {
+                                    shell.rewrite_words("", window, cx);
+                                }
+                                shell.offer_words_to_sovra(words, window, cx);
                             }
                         });
                     }))

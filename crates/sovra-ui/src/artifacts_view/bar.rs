@@ -4,8 +4,8 @@
 use gpui_kit::component::{button::ButtonVariants as _, h_flex, v_flex};
 use gpui_kit::{
     AnyElement, App, Context, Div, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseDownEvent, ParentElement as _, Rems, Role, StatefulInteractiveElement as _, Styled as _,
-    TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
+    MouseDownEvent, ParentElement as _, Rems, Role, ScrollHandle, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
 
 use super::ArtifactsView;
@@ -24,6 +24,10 @@ pub(super) struct Bar {
     pub(super) scope_at: design::Spot,
     /// The open panel: it takes the keyboard, so Escape leaves it.
     pub(super) panel: FocusHandle,
+    /// The two buttons, which the keyboard goes back to.
+    pub(super) filters_button: FocusHandle,
+    pub(super) scope_button: FocusHandle,
+    scroll: ScrollHandle,
 }
 
 impl Bar {
@@ -34,6 +38,9 @@ impl Bar {
             filters_at: design::Spot::default(),
             scope_at: design::Spot::default(),
             panel: cx.focus_handle(),
+            filters_button: cx.focus_handle(),
+            scope_button: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -48,6 +55,27 @@ impl Bar {
 }
 
 impl ArtifactsView {
+    /// Opens a panel from its start, and gives it the keyboard.
+    pub(super) fn enter_panel(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bar.scroll.set_offset(gpui_kit::Point::default());
+        self.bar.panel.focus(window, cx);
+    }
+
+    /// Closes the open panel. The keyboard goes back to the button it came from.
+    pub(super) fn leave_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let button = if self.projects.choose_scope {
+            &self.bar.scope_button
+        } else {
+            &self.bar.filters_button
+        };
+        let button = button.clone();
+        let closed = self.projects.close_panels();
+        if closed {
+            button.focus(window, cx);
+        }
+        closed
+    }
+
     /// Notes how much room the page has. A child of the page's own ground.
     pub(super) fn page_probe(cx: &Context<Self>) -> impl IntoElement + use<> {
         design::room_points_probe(cx, |view: &mut Self| &mut view.bar.page)
@@ -125,8 +153,8 @@ impl ArtifactsView {
             .track_focus(&self.bar.panel)
             .tab_group()
             .occlude()
-            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && view.projects.close_panels() {
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && view.leave_panel(window, cx) {
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -163,8 +191,8 @@ impl ArtifactsView {
                     .child(
                         design::button("library-panel-done", "Done", cx)
                             .ghost()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.projects.close_panels();
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.leave_panel(window, cx);
                                 cx.notify();
                             }))
                             .map(design::in_sight),
@@ -188,7 +216,7 @@ impl ArtifactsView {
             design::PopupSide::Right,
             gap,
             margin,
-            panel,
+            design::follows_keyboard(&self.bar.scroll, panel),
         )
         .into_any_element()
     }
