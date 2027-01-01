@@ -99,15 +99,23 @@ impl sovra_core::MemoryStore for Saved {
     async fn memory_revision(&self) -> Result<u64, MemoryError> {
         Ok(self.revision.load(Ordering::SeqCst) + 1)
     }
+    /// Each detail was noted in its own words: a detail whose source does not say it
+    /// is never used.
     async fn memory_episodes(&self, ids: &[EpisodeId]) -> Result<Vec<Episode>, MemoryError> {
-        Ok(ids
+        Ok(self
+            .facts
+            .lock()
+            .expect("not poisoned")
             .iter()
-            .map(|id| Episode {
-                id: id.clone(),
-                session_id: format!("chat-{}", id.0),
-                kind: EpisodeKind::UserMessage,
-                content: "said in a chat".into(),
-                occurred_at: Timestamp(1),
+            .filter_map(|fact| {
+                let id = fact.source.clone().filter(|id| ids.contains(id))?;
+                Some(Episode {
+                    session_id: format!("chat-{}", id.0),
+                    id,
+                    kind: EpisodeKind::Note,
+                    content: fact.content.clone(),
+                    occurred_at: Timestamp(1),
+                })
             })
             .collect())
     }
@@ -183,6 +191,16 @@ impl sovra_core::MemoryStore for Saved {
     }
     async fn claim_memory(&self, _: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
         Ok(None)
+    }
+    /// No projects. Without this nothing saved is ever read: Sovra waits until it
+    /// knows what belongs to a project.
+    async fn list_records(
+        &self,
+        _: &str,
+        _: usize,
+        _: usize,
+    ) -> Result<Vec<String>, MemoryError> {
+        Ok(Vec::new())
     }
     async fn recent_episodes(&self, _: &str, _: usize) -> Result<Vec<Episode>, MemoryError> {
         Ok(Vec::new())
