@@ -1,8 +1,8 @@
 //! On-demand reading of visible conversation turns. Restrict roles and block
 //! types before formatting. Unknown or malformed layouts produce no preview.
 use super::{
-    Agent, ConfigVariables, Entry, GrokSummary, Path, Provider, base, database, file, hierarchy,
-    identifier, owned, read_json, recent_lines, tool,
+    Agent, ConfigVariables, Entry, Folders, GrokSummary, Path, Provider, base, database, file,
+    hierarchy, identifier, owned, read_json, recent_lines, tool,
 };
 use serde_json::Value;
 use std::{fs, io::Read as _, path::PathBuf};
@@ -28,11 +28,11 @@ pub(super) fn read(
     variables: &ConfigVariables,
 ) -> Option<Vec<Entry>> {
     let id = agent.session_id.as_deref()?;
-    if !super::in_project(&agent.folder, std::slice::from_ref(&agent.project))
+    if !super::within(&agent.folder, &agent.project)
         && !agent
             .worktree_root
             .as_ref()
-            .is_some_and(|p| super::in_project(&agent.folder, std::slice::from_ref(p)))
+            .is_some_and(|p| super::within(&agent.folder, p))
     {
         return None;
     }
@@ -143,8 +143,8 @@ fn claude_path(base: &Path, agent: &Agent, id: &str) -> Option<PathBuf> {
         };
         let mut head = Vec::new();
         file(&path)?.take(32768).read_to_end(&mut head).ok()?;
-        let scopes = [agent.folder.clone(), agent.project.clone()];
-        hierarchy::verify_child_in_project(&head, id, parent, &agent.folder, &scopes)
+        let folders = Folders::new(vec![agent.folder.clone(), agent.project.clone()]);
+        hierarchy::verify_child_in_project(&head, id, parent, &agent.folder, &folders)
             .then_some(path)
     };
     if let Some(found) = candidates.iter().find_map(|p| find_file(p)) {
@@ -177,11 +177,11 @@ fn claude_entry(record: &Value, agent: &Agent, id: &str) -> Option<Entry> {
     let session = agent.parent_session_id.as_deref().unwrap_or(id);
     let cwd_ok = record["cwd"].as_str().is_some_and(|cwd| {
         cwd == agent.folder
-            || super::in_project(cwd, std::slice::from_ref(&agent.project))
+            || super::within(cwd, &agent.project)
             || agent
                 .worktree_root
                 .as_ref()
-                .is_some_and(|w| super::in_project(cwd, std::slice::from_ref(w)))
+                .is_some_and(|w| super::within(cwd, w))
     });
     if record["sessionId"] != session
         || !cwd_ok

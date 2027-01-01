@@ -10,6 +10,7 @@ mod history;
 mod map;
 mod matching;
 mod mounts;
+mod readings;
 mod report;
 mod scan;
 mod semantic;
@@ -95,6 +96,8 @@ pub struct LocalFileIndex {
     directory: PathBuf,
     /// Held by a scan from its beginning to its end, and by other long changes.
     writes: Mutex<()>,
+    /// When large files were last read.
+    readings: readings::Readings,
     /// How far the preparation of search by meaning has come.
     meaning: semantic::Progress,
     /// Warm SQLite connections kept ready across calls (page cache + prepared statements).
@@ -154,6 +157,7 @@ impl LocalFileIndex {
         Self {
             directory,
             writes: Mutex::new(()),
+            readings: readings::Readings::default(),
             meaning: semantic::Progress::default(),
             pool: std::sync::Arc::new(ConnectionPool::default()),
         }
@@ -643,8 +647,12 @@ impl FileIndex for LocalFileIndex {
             activity,
             report: &mut report,
             expected,
+            readings: &self.readings,
         };
         let result = scan::run(&mut db, &mut root, &self.directory, observer, start);
+        if observer.cancellation().is_some() || result.is_err() {
+            self.readings.forget(root_id);
+        }
         // One slow final file may finish between progress samples.
         root.progress.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match (observer.cancellation(), result) {

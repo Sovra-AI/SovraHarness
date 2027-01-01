@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     LocalZone, Timestamp,
     agui::MessageRole,
-    chat_history::{ChatThread, ConversationKind},
+    chat_history::{ChatSummary, ChatThread, ConversationKind},
     schedules::{ScheduleBook, ScheduleItem, ScheduleStatus, latest_runs},
     skills::Skill,
     terminal::{
@@ -499,14 +499,18 @@ impl DataQuery {
     }
 }
 
+/// [`chat_list`] of whole chats.
+pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -> Value {
+    let active = threads.iter().filter(|thread| thread.is_active());
+    let summaries: Vec<ChatSummary> = active.map(ChatSummary::of).collect();
+    chat_list(&summaries, limit, open)
+}
+
 /// `{"chats": [...], "total": n, "open": id}`: pinned first, then newest first. `open` is
 /// the conversation the window shows (where typing goes), or null before there is one;
 /// it may name a fresh draft the list leaves out, which a phone shows as empty.
-pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -> Value {
-    let mut listed: Vec<&ChatThread> = threads
-        .iter()
-        .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
-        .collect();
+pub fn chat_list(chats: &[ChatSummary], limit: Option<usize>, open: Option<&str>) -> Value {
+    let mut listed: Vec<&ChatSummary> = chats.iter().filter(|chat| !chat.untouched_draft).collect();
     listed.sort_by(|a, b| {
         b.pinned
             .cmp(&a.pinned)
@@ -516,18 +520,18 @@ pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -
     let chats: Vec<Value> = listed
         .into_iter()
         .take(DataQuery::page(limit))
-        .map(|thread| {
+        .map(|chat| {
             json!({
-                "id": thread.id,
-                "title": thread.title,
-                "kind": match thread.kind {
+                "id": chat.id,
+                "title": chat.title,
+                "kind": match chat.kind {
                     ConversationKind::Chat => "chat",
                     ConversationKind::Scheduled => "scheduled",
                 },
-                "pinned": thread.pinned,
-                "updated_at_ms": thread.updated_at.0,
-                "preview": thread.last_message_preview,
-                "messages": thread.messages.len(),
+                "pinned": chat.pinned,
+                "updated_at_ms": chat.updated_at.0,
+                "preview": chat.last_message_preview,
+                "messages": chat.messages,
             })
         })
         .collect();

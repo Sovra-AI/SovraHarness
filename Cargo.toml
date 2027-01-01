@@ -190,6 +190,11 @@ sysinfo = { version = "0.39.6", default-features = false, features = ["system"] 
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["formatting"] }
+# Memory on Linux (sovra-app only): the system's own allocator keeps a pool per thread and
+# hands little back, so a long-open Sovra held gigabytes it no longer used. 0.8 or newer:
+# earlier ones carry a crash when a thread starts (tikv/jemallocator#182). It answers `malloc`
+# too, as in Chrome and Firefox: SQLite fills the system's pools just as well.
+tikv-jemallocator = { version = "0.8.0", default-features = false, features = ["background_threads_runtime_support", "unprefixed_malloc_on_supported_platforms"] }
 # This computer's time zone, readable from any thread at any moment, so a
 # daylight-saving change is seen while the app stays open (sovra-runtime only).
 # Already compiled for other crates; Windows carries its own zone data, so the
@@ -264,6 +269,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# The built-in search helper does nothing but arithmetic, about fifteen times slower without
+# this. It works in the background for every file that is read, and it is quick to compile.
+[profile.dev.package.sovra-embed]
+opt-level = 3
 
 [profile.dev.build-override]
 opt-level = 2

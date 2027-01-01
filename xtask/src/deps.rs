@@ -219,6 +219,11 @@ const EXTERNAL_OWNERS: &[(&str, &str, &str)] = &[
         "installer/updater hooks belong to the composition root",
     ),
     (
+        "tikv-jemallocator",
+        "sovra-app",
+        "which allocator the program uses is decided once, where it is put together",
+    ),
+    (
         "adk-core",
         "sovra-adk",
         "ADK-Rust is confined to the sovra-adk adapter crate",

@@ -886,6 +886,31 @@ pub trait MemoryStore: Send + Sync {
             .find(|t| t.id == session && t.is_active()))
     }
 
+    /// [`Self::list_chat_threads`] for whoever only shows the list, and asks for it
+    /// again and again. A store that can tell without reading what was said in every
+    /// chat does so.
+    async fn chat_summaries(
+        &self,
+        limit: usize,
+    ) -> Result<std::sync::Arc<[crate::chat_history::ChatSummary]>, MemoryError> {
+        Ok(self
+            .list_chat_threads(limit)
+            .await?
+            .iter()
+            .filter(|thread| thread.is_active())
+            .map(crate::chat_history::ChatSummary::of)
+            .collect())
+    }
+
+    /// [`Self::chat_thread`] for whoever looks at the same chat again and again. A store
+    /// may hand out the copy it read before for as long as that is what is saved.
+    async fn shared_chat_thread(
+        &self,
+        session: &str,
+    ) -> Result<Option<std::sync::Arc<crate::chat_history::ChatThread>>, MemoryError> {
+        Ok(self.chat_thread(session).await?.map(std::sync::Arc::new))
+    }
+
     /// Soft-deletes a conversation thread as of `at` (sets `deleted_at`; never hard-deletes).
     async fn delete_chat_thread(
         &self,

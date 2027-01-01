@@ -4,9 +4,13 @@
 mod hierarchy;
 mod remembered;
 mod turns;
-use super::google_open::{database, matches_project as in_project};
+use super::{
+    databases::{Answers, database},
+    folders::{Folders, Names, within},
+};
 use nix::unistd::Uid;
-use remembered::Remembered;
+pub(super) use remembered::Remembered;
+use remembered::names;
 use rusqlite::Connection;
 use serde::Deserialize;
 use sovra_core::code::{
@@ -19,7 +23,7 @@ use std::{
     io::{Read as _, Seek as _, SeekFrom},
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::UNIX_EPOCH,
 };
 
@@ -43,10 +47,10 @@ fn base(home: &Path, variables: &ConfigVariables, key: &str, default: &str) -> P
 pub(super) fn collect(
     home: &Path,
     variables: &ConfigVariables,
-    projects: &[String],
+    projects: &Folders,
     live: &mut [Agent],
 ) -> Vec<Agent> {
-    if projects.is_empty() {
+    if projects.names().is_empty() {
         return Vec::new();
     }
     let dir = |key, default| base(home, variables, key, default);
@@ -60,8 +64,9 @@ pub(super) fn collect(
     grok(&dir("GROK_HOME", ".grok"), projects, live, &mut sessions);
     codex(&dir("CODEX_HOME", ".codex"), projects, live, &mut sessions);
     for row in sessions.iter_mut().chain(live) {
+        // What a title says is checked with the other labels, once all are found.
         if let Some(title) = &row.title
-            && (!clean_title(title) || Entry::checked("Activity", title).is_none())
+            && (!clean_title(title) || title.len() > 256 * 1024)
         {
             row.title = None;
         }
@@ -81,6 +86,8 @@ fn owned(path: &Path, directory: bool) -> bool {
 }
 
 fn file(path: &Path) -> Option<File> {
+    #[cfg(test)]
+    super::testing::file_opened();
     let f = fs::OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
@@ -265,7 +272,26 @@ struct ClaudeJobInfo {
     active_subagents: std::collections::BTreeMap<String, Option<String>>,
 }
 
-fn claude_job_info(state: ClaudeJobState, live: bool) -> ClaudeJobInfo {
+/// What is kept of a job's file, which can also hold the request itself.
+struct ClaudeJob {
+    session: Option<String>,
+    blocked: bool,
+    info: ClaudeJobInfo,
+}
+
+fn claude_job(path: &Path) -> Option<Arc<ClaudeJob>> {
+    static JOBS: LazyLock<Remembered<Arc<ClaudeJob>>> = LazyLock::new(Remembered::default);
+    JOBS.get(path, |f| {
+        let mut state: ClaudeJobState = parse_json(f, 256 * 1024)?;
+        Some(Arc::new(ClaudeJob {
+            session: state.session_id.take(),
+            blocked: state.state.as_deref() == Some("blocked"),
+            info: claude_job_info(state),
+        }))
+    })
+}
+
+fn claude_job_info(state: ClaudeJobState) -> ClaudeJobInfo {
     let mut active_subagents = std::collections::BTreeMap::new();
     for item in state.fan.unwrap_or_default() {
         if item.kind.as_deref() == Some("agent")
@@ -313,9 +339,9 @@ fn claude_job_info(state: ClaudeJobState, live: bool) -> ClaudeJobInfo {
         };
         ("Working", Some(sum))
     } else if matches!(state.state.as_deref(), Some("idle" | "done")) {
-        (if live { "Idle" } else { "Saved" }, None)
+        ("Idle", None)
     } else {
-        (if live { "Open" } else { "Saved" }, None)
+        ("Open", None)
     };
     let title = state
         .name
@@ -329,55 +355,33 @@ fn claude_job_info(state: ClaudeJobState, live: bool) -> ClaudeJobInfo {
     }
 }
 
-fn claude_job_state(
-    base: &Path,
-    job_id: &str,
-    expected_session: &str,
-    live: bool,
-) -> Option<ClaudeJobInfo> {
+/// The job of a session that is open now.
+fn claude_job_state(base: &Path, job_id: &str, expected_session: &str) -> Option<Arc<ClaudeJob>> {
     if job_id.len() != 8 || !job_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let state: ClaudeJobState = read_json(
-        &base.join("jobs").join(job_id).join("state.json"),
-        256 * 1024,
-    )?;
-    if state.session_id.as_deref() != Some(expected_session) {
-        return None;
-    }
-    Some(claude_job_info(state, live))
+    claude_job(&base.join("jobs").join(job_id).join("state.json"))
+        .filter(|job| job.session.as_deref() == Some(expected_session))
 }
 
-fn claude_blocked_jobs(base: &Path) -> std::collections::BTreeMap<String, ClaudeJobInfo> {
+fn claude_blocked_jobs(base: &Path) -> std::collections::BTreeMap<String, Arc<ClaudeJob>> {
     let mut out = std::collections::BTreeMap::new();
     let jobs = base.join("jobs");
-    if !owned(&jobs, true) {
-        return out;
-    }
-    for entry in fs::read_dir(&jobs)
-        .into_iter()
-        .flatten()
-        .take(256)
-        .flatten()
-    {
-        let name = entry.file_name();
+    for name in names(&jobs).iter().take(256) {
         let Some(job_id) = name
             .to_str()
             .filter(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         else {
             continue;
         };
-        let path = jobs.join(job_id).join("state.json");
-        let Some(state): Option<ClaudeJobState> = read_json(&path, 256 * 1024) else {
+        let Some(job) = claude_job(&jobs.join(job_id).join("state.json")) else {
             continue;
         };
-        if state.state.as_deref() != Some("blocked") {
-            continue;
+        if job.blocked
+            && let Some(session) = job.session.clone().filter(|s| identifier(s))
+        {
+            out.insert(session, job);
         }
-        let Some(sid) = state.session_id.clone().filter(|s| identifier(s)) else {
-            continue;
-        };
-        out.insert(sid, claude_job_info(state, false));
     }
     out
 }
@@ -422,7 +426,7 @@ struct VerifiedClaudeWorker {
 
 fn claude_workers(
     base: &Path,
-    projects: &[String],
+    projects: &Folders,
     verify_exe: bool,
 ) -> std::collections::BTreeMap<String, VerifiedClaudeWorker> {
     let mut result = std::collections::BTreeMap::new();
@@ -466,7 +470,7 @@ fn claude_workers(
         let cwd = session_file
             .as_ref()
             .map_or(worker.cwd.as_str(), |s| s.cwd.as_str());
-        if !in_project(cwd, projects) {
+        if !projects.hold(cwd) {
             continue;
         }
         let session_status = session_file
@@ -526,9 +530,14 @@ struct ClaudeTailMessage {
 }
 
 fn claude_live_activity(path: &Path) -> &'static str {
-    let Some(bytes) = file(path).and_then(|mut f| recent_lines(&mut f, 65536)) else {
-        return "Open";
-    };
+    static LAST: LazyLock<Remembered<&'static str>> = LazyLock::new(Remembered::default);
+    LAST.get(path, |mut f| {
+        Some(claude_last_step(&recent_lines(&mut f, 65536)?))
+    })
+    .unwrap_or("Open")
+}
+
+fn claude_last_step(bytes: &[u8]) -> &'static str {
     let mut removed_queue = false;
     for line in bytes.split(|b| *b == b'\n').rev() {
         let Ok(entry) = serde_json::from_slice::<ClaudeTail>(line) else {
@@ -554,7 +563,7 @@ fn claude_live_activity(path: &Path) -> &'static str {
     "Open"
 }
 
-fn claude_record(path: &Path, projects: &[String]) -> Option<Agent> {
+fn claude_record(path: &Path, projects: &Folders) -> Option<Agent> {
     static READ: LazyLock<Remembered<Agent>> = LazyLock::new(Remembered::default);
     let id = path.file_stem()?.to_str()?;
     if !identifier(id) {
@@ -562,7 +571,7 @@ fn claude_record(path: &Path, projects: &[String]) -> Option<Agent> {
     }
     // Which projects are open is no part of what the file says.
     READ.get(path, |f| claude_session(f, id))
-        .filter(|row| in_project(&row.folder, projects))
+        .filter(|row| projects.hold(&row.folder))
 }
 
 fn claude_session(mut f: File, id: &str) -> Option<Agent> {
@@ -627,42 +636,31 @@ fn claude_session(mut f: File, id: &str) -> Option<Agent> {
     Some(row)
 }
 
-fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agent>) {
+fn claude(base: &Path, projects: &Folders, live: &mut [Agent], out: &mut Vec<Agent>) {
     let workers = claude_workers(base, projects, true);
     let blocked_jobs = claude_blocked_jobs(base);
     let mut seen = BTreeSet::new();
     let empty_subagents = std::collections::BTreeMap::new();
     let root = base.join("projects");
     if owned(&root, true) {
-        let names = projects
+        let slugs = projects
+            .names()
             .iter()
             .map(|p| p.replace(|c: char| !c.is_ascii_alphanumeric(), "-"))
             .collect::<Vec<_>>();
         let mut budget = 512;
         let mut helper_budget = 512;
-        'scan: for dir in fs::read_dir(root)
-            .into_iter()
-            .flatten()
-            .take(2048)
-            .flatten()
-        {
-            if !names
-                .iter()
-                .any(|p| dir.file_name().to_string_lossy().starts_with(p))
-                || !owned(&dir.path(), true)
-            {
+        'scan: for dir in names(&root).iter().take(2048) {
+            let name = dir.to_string_lossy();
+            if !slugs.iter().any(|slug| name.starts_with(slug)) {
                 continue;
             }
-            for entry in fs::read_dir(dir.path())
-                .into_iter()
-                .flatten()
-                .take(2048)
-                .flatten()
-            {
-                let path = entry.path();
-                if path.extension().is_none_or(|s| s != "jsonl") {
+            let dir = root.join(dir);
+            for file in names(&dir).iter().take(2048) {
+                if Path::new(file).extension().is_none_or(|s| s != "jsonl") {
                     continue;
                 }
+                let path = dir.join(file);
                 if budget == 0 {
                     break 'scan;
                 }
@@ -670,7 +668,7 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
                 let Some(mut row) = claude_record(&path, projects) else {
                     continue;
                 };
-                let mut active_subagents = None;
+                let mut active_job: Option<Arc<ClaudeJob>> = None;
                 let mut verified_activity: Option<(&'static str, Option<&'static str>)> = None;
                 if let Some(id) = row.session_id.as_deref() {
                     seen.insert(id.to_owned());
@@ -695,13 +693,13 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
                             row.title.clone_from(&worker.session_title);
                         }
                         if let Some(job) =
-                            live_job_id.and_then(|jid| claude_job_state(base, jid, id, true))
+                            live_job_id.and_then(|jid| claude_job_state(base, jid, id))
                         {
-                            verified_activity = Some((job.activity, job.summary));
+                            verified_activity = Some((job.info.activity, job.info.summary));
                             if row.title.is_none() {
-                                row.title = job.title;
+                                row.title.clone_from(&job.info.title);
                             }
-                            active_subagents = Some(job.active_subagents);
+                            active_job = Some(job);
                         } else if let Some(status) = worker.session_status {
                             verified_activity = Some((status, None));
                         } else {
@@ -715,13 +713,13 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
                         if let Some(job) = agent
                             .claude_job
                             .as_deref()
-                            .and_then(|jid| claude_job_state(base, jid, id, true))
+                            .and_then(|jid| claude_job_state(base, jid, id))
                         {
-                            verified_activity = Some((job.activity, job.summary));
+                            verified_activity = Some((job.info.activity, job.info.summary));
                             if row.title.is_none() {
-                                row.title = job.title;
+                                row.title.clone_from(&job.info.title);
                             }
-                            active_subagents = Some(job.active_subagents);
+                            active_job = Some(job);
                         } else if let Some(status) = agent.activity.as_deref() {
                             let mapped = match status {
                                 "Working" => "Working",
@@ -731,7 +729,7 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
                             };
                             verified_activity = Some((mapped, None));
                         }
-                    } else if let Some(blocked) = blocked_jobs.get(id) {
+                    } else if let Some(blocked) = blocked_jobs.get(id).map(|job| &job.info) {
                         row.activity = Some(blocked.activity.into());
                         row.summary = blocked.summary.map(str::to_owned);
                         if row.title.is_none() {
@@ -749,7 +747,9 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
                     &path,
                     &row,
                     projects,
-                    active_subagents.as_ref().unwrap_or(&empty_subagents),
+                    active_job
+                        .as_ref()
+                        .map_or(&empty_subagents, |job| &job.info.active_subagents),
                     &mut helper_budget,
                     out,
                 );
@@ -789,14 +789,14 @@ fn claude(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Ag
         let job = worker
             .job_id
             .as_deref()
-            .and_then(|jid| claude_job_state(base, jid, &id, true));
+            .and_then(|jid| claude_job_state(base, jid, &id));
         if let Some(job) = job {
-            row.activity = Some(job.activity.into());
-            if let Some(sum) = job.summary {
+            row.activity = Some(job.info.activity.into());
+            if let Some(sum) = job.info.summary {
                 row.summary = Some(sum.into());
             }
             if row.title.is_none() {
-                row.title = job.title;
+                row.title.clone_from(&job.info.title);
             }
         } else if let Some(status) = worker.session_status {
             row.activity = Some(status.into());
@@ -835,17 +835,15 @@ struct GrokSummary {
 }
 
 pub(super) fn grok_dir_cwd(dir: &Path) -> Option<String> {
-    let cwd_file = dir.join(".cwd");
-    if owned(&cwd_file, false)
-        && let Some(f) = file(&cwd_file)
-    {
+    static FOLDERS: LazyLock<Remembered<String>> = LazyLock::new(Remembered::default);
+    let written = FOLDERS.get(&dir.join(".cwd"), |f| {
         let mut buf = String::new();
-        if f.take(4096).read_to_string(&mut buf).is_ok() {
-            let trimmed = buf.trim();
-            if trimmed.starts_with('/') {
-                return Some(trimmed.to_owned());
-            }
-        }
+        f.take(4096).read_to_string(&mut buf).ok()?;
+        let trimmed = buf.trim();
+        trimmed.starts_with('/').then(|| trimmed.to_owned())
+    });
+    if written.is_some() {
+        return written;
     }
     let name = dir.file_name()?.to_str()?;
     // Percent-decode %XX without turning literal '+' into spaces.
@@ -876,13 +874,11 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn grok_dashboard_titles(
-    base: &Path,
-) -> std::collections::BTreeMap<String, (Option<String>, Option<String>)> {
-    let mut out = std::collections::BTreeMap::new();
-    let Some(db) = database(&base.join("dashboard/workspace.db")) else {
-        return out;
-    };
+/// The titles and last results the dashboard shows, by session.
+type GrokTitles = std::collections::BTreeMap<String, (Option<String>, Option<String>)>;
+
+fn grok_dashboard_titles(db: &Connection) -> GrokTitles {
+    let mut out = GrokTitles::new();
     let Ok(mut stmt) = db.prepare(
         "SELECT session_id, substr(title,1,200), substr(last_turn_summary,1,200)
          FROM members WHERE kind='build' LIMIT 4096",
@@ -922,11 +918,25 @@ struct GrokEvent {
     ts: Option<String>,
 }
 
+/// The last thing an open session did.
+#[derive(Clone, Copy)]
+struct GrokStep {
+    status: &'static str,
+    action: &'static str,
+    at: Option<u64>,
+}
+
 fn grok_status(path: &Path, row: &mut Agent) {
+    static LAST: LazyLock<Remembered<GrokStep>> = LazyLock::new(Remembered::default);
     row.activity = Some("Open".into());
-    let Some(bytes) = file(path).and_then(|mut f| recent_lines(&mut f, 32768)) else {
-        return;
-    };
+    if let Some(step) = LAST.get(path, |mut f| grok_last_step(&recent_lines(&mut f, 32768)?)) {
+        row.updated_at = row.updated_at.max(step.at);
+        row.activity = Some(step.status.into());
+        row.summary = Some(step.action.into());
+    }
+}
+
+fn grok_last_step(bytes: &[u8]) -> Option<GrokStep> {
     for line in bytes.split(|b| *b == b'\n').rev() {
         let Ok(event) = serde_json::from_slice::<GrokEvent>(line) else {
             continue;
@@ -963,11 +973,13 @@ fn grok_status(path: &Path, row: &mut Agent) {
             }
             _ => continue,
         };
-        row.updated_at = row.updated_at.max(event.ts.as_deref().and_then(timestamp));
-        row.activity = Some(status.into());
-        row.summary = Some(action.into());
-        break;
+        return Some(GrokStep {
+            status,
+            action,
+            at: event.ts.as_deref().and_then(timestamp),
+        });
     }
+    None
 }
 
 fn pick_grok_title(
@@ -1002,8 +1014,9 @@ fn pick_grok_title(
     None
 }
 
-fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agent>) {
+fn grok(base: &Path, projects: &Folders, live: &mut [Agent], out: &mut Vec<Agent>) {
     static SUMMARIES: LazyLock<Remembered<GrokSummary>> = LazyLock::new(Remembered::default);
+    static TITLES: LazyLock<Answers<(), Arc<GrokTitles>>> = LazyLock::new(Answers::default);
     let root = base.join("sessions");
     if !owned(&root, true) {
         return;
@@ -1011,45 +1024,38 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
     let registry: Vec<ActiveGrok> =
         read_json(&base.join("active_sessions.json"), 512 * 1024).unwrap_or_default();
     let active_ids: BTreeSet<&str> = registry.iter().map(|a| a.session_id.as_str()).collect();
-    let dashboard = grok_dashboard_titles(base);
+    let dashboard = TITLES
+        .get(&base.join("dashboard/workspace.db"), &(), |db| {
+            Arc::new(grok_dashboard_titles(db))
+        })
+        .unwrap_or_default();
     let mut budget = 2048;
     let mut seen = BTreeSet::new();
     let mut parents = hierarchy::Feeds::default();
     let mut meta_children = std::collections::BTreeMap::new();
     let start = out.len();
-    for project in fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .take(1024)
-        .flatten()
-    {
-        let Some(cwd) = grok_dir_cwd(&project.path()) else {
+    for project in names(&root).iter().take(1024) {
+        let project = root.join(project);
+        let Some(cwd) = grok_dir_cwd(&project) else {
             continue;
         };
-        if !in_project(&cwd, projects) || !owned(&project.path(), true) {
+        if !projects.hold(&cwd) {
             continue;
         }
-        let mut entries = fs::read_dir(project.path())
-            .into_iter()
-            .flatten()
-            .take(4096)
-            .flatten()
-            .filter_map(|entry| {
-                let id = entry
-                    .file_name()
-                    .to_str()
-                    .filter(|s| identifier(s))
-                    .map(str::to_owned)?;
-                Some((id, entry.path()))
-            })
+        let entries = names(&project);
+        let mut entries = entries
+            .iter()
+            .filter_map(|name| name.to_str().filter(|id| identifier(id)))
             .collect::<Vec<_>>();
         // Scan active sessions first so the budget never starves a live card.
-        entries.sort_by_key(|(id, _)| !active_ids.contains(id.as_str()));
-        for (id, path) in entries {
+        entries.sort_by_key(|id| !active_ids.contains(id));
+        for id in entries {
             if budget == 0 {
                 break;
             }
             budget -= 1;
+            let id = id.to_owned();
+            let path = project.join(&id);
             if !owned(&path, true) {
                 continue;
             }
@@ -1078,7 +1084,7 @@ fn grok(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agen
             }
             let any_child_running = hierarchy::grok_subagent_meta(&path, &id, &mut meta_children);
             if !row.is_subagent {
-                parents.include(path.join("updates.jsonl"), &id);
+                parents.include(&path.join("updates.jsonl"), &id);
             }
             row.branch = summary.head_branch;
             row.updated_at = summary.updated_at.as_deref().and_then(timestamp);
@@ -1202,97 +1208,119 @@ fn loaded(base: &Path, id: &str, locks: &BTreeSet<String>) -> bool {
     })
 }
 
-fn turn_status(db: &Connection, id: &str) -> Option<(String, Option<String>)> {
+fn turn_status(db: &Connection, id: &str) -> Turn {
     // Never read item_json. It includes messages, arguments and output.
-    db.query_row(
+    // The second is for versions that do not count when an item changed.
+    const NEWEST: [&str; 2] = [
         "SELECT t.status,
             (SELECT item_type FROM thread_items WHERE thread_id=t.thread_id AND turn_id=t.turn_id
              ORDER BY updated_at_ordinal DESC, rollout_ordinal DESC LIMIT 1)
          FROM thread_turns t WHERE t.thread_id=? ORDER BY t.rollout_ordinal DESC LIMIT 1",
-        [id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .or_else(|_| {
-        db.query_row(
-            "SELECT t.status,
-                (SELECT item_type FROM thread_items WHERE thread_id=t.thread_id AND turn_id=t.turn_id
-                 ORDER BY rollout_ordinal DESC LIMIT 1)
-             FROM thread_turns t WHERE t.thread_id=? ORDER BY t.rollout_ordinal DESC LIMIT 1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-    })
-    .ok()
+        "SELECT t.status,
+            (SELECT item_type FROM thread_items WHERE thread_id=t.thread_id AND turn_id=t.turn_id
+             ORDER BY rollout_ordinal DESC LIMIT 1)
+         FROM thread_turns t WHERE t.thread_id=? ORDER BY t.rollout_ordinal DESC LIMIT 1",
+    ];
+    for sql in NEWEST {
+        // Asked for every thread, so SQLite reads the question only once.
+        let found = db
+            .prepare_cached(sql)
+            .and_then(|mut query| query.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))));
+        match found {
+            Ok(turn) => return Some(turn),
+            Err(rusqlite::Error::QueryReturnedNoRows) => return None,
+            Err(_) => {}
+        }
+    }
+    None
 }
 
-fn codex(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Agent>) {
+/// Each conversation of a project that is not archived, without what it is doing.
+fn codex_threads(db: &Connection, projects: &Folders) -> Vec<Agent> {
     let mut records = Vec::new();
-    {
-        let Some(db) = database(&base.join("state_5.sqlite")) else {
-            return;
-        };
-        let relationships = hierarchy::codex_parents(&db);
-        // "title" and "preview" can contain the literal first prompt. Only
-        // consult the separate, named thread metadata and helper nicknames.
-        let Ok(mut query) = db
-            .prepare(
-                "SELECT id,cwd,substr(name,1,200),substr(agent_nickname,1,80),updated_at,substr(git_branch,1,200),substr(agent_path,1,200)
+    let relationships = hierarchy::codex_parents(db);
+    // "title" and "preview" can contain the literal first prompt. Only
+    // consult the separate, named thread metadata and helper nicknames.
+    let Ok(mut query) = db
+        .prepare(
+            "SELECT id,cwd,substr(name,1,200),substr(agent_nickname,1,80),updated_at,substr(git_branch,1,200),substr(agent_path,1,200)
+             FROM threads WHERE archived=0 AND coalesce(originator,'')!='sovra'
+             AND length(cwd)<=4096 AND length(id)=36 ORDER BY updated_at DESC LIMIT 2048",
+        )
+        .or_else(|_| {
+            db.prepare(
+                "SELECT id,cwd,substr(name,1,200),substr(agent_nickname,1,80),updated_at,substr(git_branch,1,200),NULL
                  FROM threads WHERE archived=0 AND coalesce(originator,'')!='sovra'
                  AND length(cwd)<=4096 AND length(id)=36 ORDER BY updated_at DESC LIMIT 2048",
             )
-            .or_else(|_| {
-                db.prepare(
-                    "SELECT id,cwd,substr(name,1,200),substr(agent_nickname,1,80),updated_at,substr(git_branch,1,200),NULL
-                     FROM threads WHERE archived=0 AND coalesce(originator,'')!='sovra'
-                     AND length(cwd)<=4096 AND length(id)=36 ORDER BY updated_at DESC LIMIT 2048",
-                )
-            })
-        else {
-            return;
-        };
-        let Ok(mut rows) = query.query([]) else {
-            return;
-        };
-        while let Ok(Some(record)) = rows.next() {
-            let (Ok(id), Ok(folder), Some(updated_at)) = (
-                record.get::<_, String>(0),
-                record.get::<_, String>(1),
-                record
-                    .get::<_, i64>(4)
-                    .ok()
-                    .and_then(|v| u64::try_from(v).ok()),
-            ) else {
-                continue;
-            };
-            if !identifier(&id) || !in_project(&folder, projects) {
-                continue;
-            }
-            let mut row = session(Provider::Codex, &id, folder);
-            row.updated_at = Some(updated_at);
-            let nickname = record.get::<_, String>(3).ok();
-            let role_slug = record
-                .get::<_, String>(6)
+        })
+    else {
+        return records;
+    };
+    let Ok(mut rows) = query.query([]) else {
+        return records;
+    };
+    while let Ok(Some(record)) = rows.next() {
+        let (Ok(id), Ok(folder), Some(updated_at)) = (
+            record.get::<_, String>(0),
+            record.get::<_, String>(1),
+            record
+                .get::<_, i64>(4)
                 .ok()
-                .and_then(|p| p.rsplit('/').next().map(|s| s.replace('_', " ")))
-                .filter(|s| !s.trim().is_empty() && s != "root");
-            row.title = record.get(2).ok().or_else(|| {
-                nickname.as_ref().map(|name| match &role_slug {
-                    Some(slug) => format!("Helper · {name} ({slug})"),
-                    None => format!("Helper · {name}"),
-                })
-            });
-            row.branch = record.get(5).ok();
-            row.is_subagent = relationships.contains_key(&id) || nickname.is_some();
-            row.parent_session_id = relationships.get(&id).cloned().flatten();
-            records.push((id, row));
+                .and_then(|v| u64::try_from(v).ok()),
+        ) else {
+            continue;
+        };
+        if !identifier(&id) || !projects.hold(&folder) {
+            continue;
         }
+        let mut row = session(Provider::Codex, &id, folder);
+        row.updated_at = Some(updated_at);
+        let nickname = record.get::<_, String>(3).ok();
+        let role_slug = record
+            .get::<_, String>(6)
+            .ok()
+            .and_then(|p| p.rsplit('/').next().map(|s| s.replace('_', " ")))
+            .filter(|s| !s.trim().is_empty() && s != "root");
+        row.title = record.get(2).ok().or_else(|| {
+            nickname.as_ref().map(|name| match &role_slug {
+                Some(slug) => format!("Helper · {name} ({slug})"),
+                None => format!("Helper · {name}"),
+            })
+        });
+        row.branch = record.get(5).ok();
+        row.is_subagent = relationships.contains_key(&id) || nickname.is_some();
+        row.parent_session_id = relationships.get(&id).cloned().flatten();
+        records.push(row);
     }
+    records
+}
+
+type Threads = Arc<Vec<Agent>>;
+/// How the last turn of a conversation went, and the kind of its last step.
+type Turn = Option<(String, Option<String>)>;
+
+fn codex(base: &Path, projects: &Folders, live: &mut [Agent], out: &mut Vec<Agent>) {
+    static THREADS: LazyLock<Answers<Names, Threads>> = LazyLock::new(Answers::default);
+    static TURNS: LazyLock<Answers<Threads, Arc<Vec<Turn>>>> = LazyLock::new(Answers::default);
+    let Some(threads) = THREADS.get(&base.join("state_5.sqlite"), projects.names(), |db| {
+        Arc::new(codex_threads(db, projects))
+    }) else {
+        return;
+    };
     #[cfg(target_os = "linux")]
     let writers = writers();
     // Open history after finishing state_5.sqlite so each file gets its own
     // 100 ms progress_handler deadline and slow history queries cannot drop rows.
-    let history = database(&base.join("thread_history_1.sqlite"));
-    for (id, mut row) in records {
+    let turns = TURNS.get(&base.join("thread_history_1.sqlite"), &threads, |db| {
+        let turn = |row: &Agent| turn_status(db, row.session_id.as_deref()?);
+        Arc::new(threads.iter().map(turn).collect())
+    });
+    for (n, row) in threads.iter().enumerate() {
+        let mut row = row.clone();
+        let Some(id) = row.session_id.clone() else {
+            continue;
+        };
         let linked = live.iter_mut().find(|a| {
             a.provider == Provider::Codex
                 && a.session_id.as_ref() == Some(&id)
@@ -1303,9 +1331,9 @@ fn codex(base: &Path, projects: &[String], live: &mut [Agent], out: &mut Vec<Age
         #[cfg(target_os = "macos")]
         let open = linked.is_some();
         row.saved = !open;
-        let (state, item) = history
+        let (state, item) = turns
             .as_ref()
-            .and_then(|h| turn_status(h, &id))
+            .and_then(|turns| turns.get(n)?.clone())
             .unwrap_or_default();
         let (status, summary) = match state.as_str() {
             // Long-running turns (builds, CI, subagent waits) often exceed 5 min
@@ -1381,7 +1409,7 @@ mod tests {
             ..Agent::default()
         }];
         let mut rows = Vec::new();
-        claude(root.path(), &["/repo".into()], &mut live, &mut rows);
+        claude(root.path(), &repo(), &mut live, &mut rows);
         assert_eq!(rows, Vec::<Agent>::new());
         assert_eq!(live[0].title.as_deref(), Some("Garden"));
         assert_eq!(live[0].activity.as_deref(), Some("Idle"));
@@ -1422,7 +1450,7 @@ mod tests {
                 ..Agent::default()
             }];
             let mut rows = Vec::new();
-            grok(root.path(), &["/repo".into()], &mut client, &mut rows);
+            grok(root.path(), &repo(), &mut client, &mut rows);
             if start == 45 {
                 assert_eq!(client[0].project, "project");
                 assert_eq!(rows.len(), 1);
@@ -1470,7 +1498,7 @@ mod tests {
             ..Agent::default()
         }];
         let mut rows = Vec::new();
-        codex(&home, &["/repo".into()], &mut live, &mut rows);
+        codex(&home, &repo(), &mut live, &mut rows);
         assert_eq!(rows.len(), 1);
         assert_eq!(live[0].title.as_deref(), Some("Review"));
         assert_eq!(live[0].summary.as_deref(), Some("Searching the web"));
@@ -1479,6 +1507,11 @@ mod tests {
         assert!(rows[0].title.is_none());
         assert_eq!(rows[0].activity.as_deref(), Some("Saved"));
     }
+
+    fn repo() -> Folders {
+        Folders::new(vec!["/repo".into()])
+    }
+
     fn read_turns(home: &Path, row: &Agent) -> Vec<Entry> {
         let mut scoped = row.clone();
         scoped.project = "/repo".into();
@@ -1516,7 +1549,7 @@ mod tests {
         let rows = collect(
             root.path(),
             &ConfigVariables::new(std::collections::BTreeMap::new()),
-            &["/repo".into()],
+            &repo(),
             &mut [],
         );
         let child = rows.iter().find(|r| r.is_subagent).unwrap();
@@ -1545,12 +1578,7 @@ mod tests {
         fs::write(children.join(format!("agent-{id}.jsonl")), lines.join("\n")).unwrap();
         fs::write(children.join("agent-00000000.jsonl"), lines.join("\n")).unwrap();
         let mut rows = Vec::new();
-        claude(
-            &root.path().join(".claude"),
-            &["/repo".into()],
-            &mut [],
-            &mut rows,
-        );
+        claude(&root.path().join(".claude"), &repo(), &mut [], &mut rows);
         assert_eq!(rows.len(), 2);
         let child = rows.iter().find(|r| r.is_subagent).unwrap();
         assert_eq!(child.parent_session_id.as_deref(), Some(A));
@@ -1634,7 +1662,7 @@ mod tests {
 
         // Missing thread_history_1.sqlite must still return every matching session row.
         let mut rows = Vec::new();
-        codex(&home, &["/repo".into()], &mut [], &mut rows);
+        codex(&home, &repo(), &mut [], &mut rows);
         assert_eq!(rows.len(), 3);
         assert!(
             rows.iter()
@@ -1670,7 +1698,7 @@ mod tests {
             ..Agent::default()
         }];
         let mut rows = Vec::new();
-        codex(&home, &["/repo".into()], &mut live, &mut rows);
+        codex(&home, &repo(), &mut live, &mut rows);
         assert_eq!(live[0].activity.as_deref(), Some("Working"));
         assert_eq!(live[0].summary.as_deref(), Some("Running a command"));
         assert_eq!(rows.len(), 2);
@@ -1703,7 +1731,7 @@ mod tests {
             lines.map(|v| v.to_string()).join("\n"),
         )
         .unwrap();
-        let row = claude_record(&folder.join(format!("{A}.jsonl")), &["/repo".into()]).unwrap();
+        let row = claude_record(&folder.join(format!("{A}.jsonl")), &repo()).unwrap();
         assert_eq!(row.title.as_deref(), Some("sovra folder browse"));
     }
 
@@ -1720,7 +1748,7 @@ mod tests {
         let rows = collect(
             root.path(),
             &ConfigVariables::new(std::collections::BTreeMap::new()),
-            &["/repo".into()],
+            &repo(),
             &mut [],
         );
         assert_eq!(rows.len(), 1);
@@ -1746,7 +1774,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let workers = claude_workers(root.path(), &["/repo".into()], false);
+        let workers = claude_workers(root.path(), &repo(), false);
         assert!(workers.contains_key(A));
         assert!(!workers.contains_key(B));
     }
@@ -1771,7 +1799,7 @@ mod tests {
                 done_at: None,
             }]),
         };
-        let info = claude_job_info(working, true);
+        let info = claude_job_info(working);
         assert_eq!(info.activity, "Working");
         assert_eq!(info.summary, Some("Working with helpers"));
         assert_eq!(info.title.as_deref(), Some("Workflow audit"));
@@ -1791,7 +1819,7 @@ mod tests {
             in_flight: None,
             fan: None,
         };
-        let info = claude_job_info(blocked, false);
+        let info = claude_job_info(blocked);
         assert_eq!(info.activity, "Waiting for input");
         assert_eq!(info.summary, Some("Rate limited"));
     }

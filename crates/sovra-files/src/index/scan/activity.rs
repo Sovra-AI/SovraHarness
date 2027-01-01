@@ -148,6 +148,9 @@ impl ScanObserver for Live<'_> {
     fn cancellation(&self) -> Option<ScanCancellation> {
         self.observer.cancellation()
     }
+    fn unattended(&self) -> bool {
+        self.observer.unattended()
+    }
     fn watch_cancellation(
         &self,
         signal: Arc<dyn Fn() + Send + Sync>,

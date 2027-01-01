@@ -194,10 +194,7 @@ async fn git_with(
 
 /// The readable part of a failed git call.
 fn failure(output: &Output) -> String {
-    // Own copies use `worktree list -z` (Git 2.36) and `merge-tree --write-tree`
-    // (2.38). An older Git answers with its usage text, which tells a person nothing.
-    let unknown = ["unknown switch", "unknown option", "usage: git merge-tree"];
-    if unknown.iter().any(|sign| output.stderr.contains(sign)) {
+    if too_old(&output.stderr) {
         return OLD_GIT.to_owned();
     }
     let text = output.stderr.trim();
@@ -213,8 +210,27 @@ fn failure(output: &Output) -> String {
     message
 }
 
+/// Own copies use `worktree list -z` (Git 2.36) and `merge-tree --write-tree`
+/// (2.38). An older Git answers with its usage text, which tells a person nothing.
+fn too_old(stderr: &str) -> bool {
+    ["unknown switch", "unknown option", "usage: git merge-tree"]
+        .iter()
+        .any(|sign| stderr.contains(sign))
+}
+
 fn not_a_repository(output: &Output) -> bool {
-    output.stderr.contains("not a git repository")
+    outside(&output.stderr)
+}
+
+fn outside(stderr: &str) -> bool {
+    stderr.contains("not a git repository")
+}
+
+/// Whether a failed call would fail again for as long as the folder stays as it is:
+/// it is in no repository, or this Git does not know the question.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(super) fn turned_down(stderr: &str) -> bool {
+    outside(stderr) || too_old(stderr)
 }
 
 /// The folder's status, or `None` when it isn't inside a git repository.

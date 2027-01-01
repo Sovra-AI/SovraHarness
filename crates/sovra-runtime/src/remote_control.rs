@@ -225,15 +225,6 @@ impl RemoteData {
             return answered;
         }
         let memory = self.memory.as_ref();
-        let threads = |limit: usize| async move {
-            match memory {
-                Some(memory) => memory
-                    .list_chat_threads(limit)
-                    .await
-                    .map_err(|error| error.to_string()),
-                None => Ok(Vec::new()),
-            }
-        };
         let value = match query {
             DataQuery::ProjectChats { project } => {
                 let Some(service) = self.meetings else {
@@ -426,8 +417,12 @@ impl RemoteData {
                     },
                     None => None,
                 };
-                threads(MAX_PAGE).await.map(|threads| {
-                    let mut value = data::chats(&threads, limit, open.as_deref());
+                let chats = match memory {
+                    Some(store) => store.chat_summaries(MAX_PAGE).await,
+                    None => Ok(Arc::default()),
+                };
+                chats.map_err(|error| error.to_string()).map(|chats| {
+                    let mut value = data::chat_list(&chats, limit, open.as_deref());
                     if let (Some(book), Some(rows)) = (book, value["chats"].as_array_mut()) {
                         for row in rows {
                             if let Some(project) = row["id"]
@@ -450,7 +445,7 @@ impl RemoteData {
                 // An open project chat can predate the phone's recent list.
                 // Fetch only its current, non-deleted thread by exact ID.
                 let found = match memory {
-                    Some(store) => store.chat_thread(&chat).await,
+                    Some(store) => store.shared_chat_thread(&chat).await,
                     None => Ok(None),
                 };
                 match found {
@@ -525,7 +520,7 @@ impl RemoteData {
                 let Some(memory) = memory else {
                     return unavailable();
                 };
-                let thread = match memory.chat_thread(&chat).await {
+                let thread = match memory.shared_chat_thread(&chat).await {
                     Ok(Some(thread)) => thread,
                     Ok(None) => return unavailable(),
                     Err(error) => {
@@ -706,7 +701,7 @@ impl RemoteData {
             },
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {
-                    let board = board.borrow().clone();
+                    let board = board.borrow();
                     if !board.loaded {
                         // Saved agents are read when the Code page first opens; a phone
                         // asking for them is a reason to read them too.

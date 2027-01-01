@@ -214,6 +214,40 @@ run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with
 20,000 files.
 
+Reading a changed file costs the whole file, however little of it changed. So a large one
+that nobody asked for rests after a reading (`reading_rest_ms` in `file_index/refresh.rs`,
+[what a person sees of it](files.md#folder-indexing-versus-attachments)). Processor time of
+the runtime with a copy of this repository as its only folder (2,082 files read) and in it a
+log of 8.2 MB that gained a line every 3 seconds, in a development build on one busy Linux
+machine, one run each:
+
+| | Length of the run | Looks at the folder | Log read | Processor time | Of one core |
+| --- | --- | --- | --- | --- | --- |
+| Read at every look | 300 s | 9 | 3 times | 122.7 s | 40.9% |
+| With rests | 1,000 s | 33 | 2 times | 43.7 s | 4.4% |
+
+Without the log, and with a build at work in `target`, `.git` and `node_modules`, two
+minutes took 0.06 s and there was no look at all: changes in folders that are left out do
+not count.
+
+The built-in search helper is compiled with all optimisations in a development build too
+(`profile.dev.package.sovra-embed` in the root `Cargo.toml`), because its work is
+arithmetic over every passage. Reading that repository for the first time took 159 s of
+processor time without it and 69 s with it, both measured side by side.
+
+A search by meaning compares the question with every vector of a folder. It then looks up
+file and version from the best passage down, until no other can get into the result
+(`nearest` in `crates/sovra-files/src/index/semantic.rs`). They were looked up for every
+passage before, which took most of the time. A search in a part of the folder goes through
+the files of that part only. Median of 16 questions close to real passages, in a folder with
+36,015 passages, optimised build, with the same results:
+
+| Searched | Before | Now |
+| --- | --- | --- |
+| The whole folder | 241 ms | 61 ms |
+| A part with 16,196 passages | 176 ms | 49 ms |
+| A part with 426 passages | 119 ms | 0.7 ms |
+
 `meaning_measurements` times one round of the worker that prepares meaning search,
 in a folder where every passage already has its vector. With 240,001 passages
 (`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
@@ -534,6 +568,80 @@ in GPUI. After **Training** has been opened once, the graphics library keeps one
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
 
+### Looking for other coding agents
+
+Sovra looks every 5 seconds for Claude, Codex, Grok, Antigravity, Gemini and OpenCode in
+the open projects, also while nobody looks: notifications and paired phones need it. One
+look in a made-up home folder where nothing changed, with 100 projects of three worktrees
+each, 256 Claude jobs and 300 saved sessions of each program, in a development build on one
+busy Linux machine with 940 processes:
+
+| One look | Before | Now |
+| --- | --- | --- |
+| Files and databases opened | 1,418 | 2 |
+| Git started, in the measured minute | 100 times | 0 |
+| Processor time, Git included | 200 to 240 ms | about 60 ms |
+
+What keeps it that way, in `crates/sovra-runtime/src/code/terminal_agents/`:
+
+- **A file is read again only when its size or times changed** (`cli_activity/remembered.rs`),
+  and a folder is listed again only when a name came or went. One that changed in the last
+  2 seconds is read every time.
+- **A database is asked again only when somebody wrote to it** (`databases.rs`), or when
+  that was less than 30 seconds ago. An answer that was refused or cut short is never kept.
+- **Git is asked about worktrees only when `HEAD`, the list of worktrees or a worktree's
+  folder changed** (`discovery/worktrees.rs`). That is looked at every 30 seconds, as often
+  as Git was started before. Git also goes by settings Sovra does not look at, so it is
+  asked every 10 minutes in any case, and at once when the person does something.
+- **Labels are checked for secrets once**, until they change (`labels.rs`).
+
+About 9 of the milliseconds are Linux saying which programs run. The tests in
+`tick_tests.rs` hold the number of files, those in `worktrees.rs` how often Git starts and
+that every kind of change is seen. To measure it again, which takes a minute:
+
+```sh
+cargo test -p sovra-runtime --lib tick_tests::what_a_look_costs -- --ignored --nocapture
+```
+
+## Memory on Linux
+
+Sovra uses [jemalloc](https://github.com/tikv/jemallocator) on Linux
+(`crates/sovra-app/src/allocator.rs`). The system's allocator keeps a pool for almost every
+thread and hands little of it back. A Sovra that had been open for four hours with 134
+threads held 2.2 GB in 126 such pools. Now all threads share four pools, and freed memory
+goes back to the computer after a second. The settings are in
+[.cargo/config.toml](../.cargo/config.toml). macOS and Windows keep the system's allocator;
+they were not measured.
+
+An optimised build of the engine without its window, on one Linux machine: read a folder of
+4,990 files, then sixteen times save 250 chats of 40 messages, load the chat list, search 24
+times, change a third of the files and read those again.
+
+| | System's allocator | Now |
+| --- | --- | --- |
+| Memory held afterwards | 431 MB | 194 MB |
+| Highest moment | 735 MB | 587 MB |
+| Processor time | 176 s | 186 s |
+| One search, on average | 75 ms | 81 ms |
+
+The whole app shortly after it opened, in a development build: about 151 instead of 205 MB
+of its own memory. The program grows by half a megabyte.
+
+It answers `malloc` and `free` for the whole program: Sovra's Rust code, SQLite and every
+library the program loads. With only Rust's memory on it, a window with one connected folder
+and a growing 8 MB log went from 183 to 494 MB in nine minutes, because each of the engine's
+threads that saves a file fills a pool of its own with SQLite's memory. With all of it, the
+window held 158 MB after reading that log five times. Chrome
+([its allocator](https://chromium.googlesource.com/chromium/src/base/+/refs/heads/main/allocator/README.md)),
+Opera and Firefox do the same on Linux, in the same process as the graphics driver.
+
+What still grows is the database's own write buffer, by as much as is saved, until Sovra is
+closed. **Do not make it smaller** through `surrealkv_max_memtable_size` with SurrealDB 3:
+each time the buffer is full, the save that filled it is lost if Sovra is killed before the
+next one is written ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)),
+and a smaller size on an existing folder lost 268 of 300 chats' newest version in a test.
+[The database](roadmap.md#the-database) on the roadmap says what a newer engine changes.
+
 ## Workflow screens
 
 The pane beside the chat and the **Workflows** page, in headless tests of a development
@@ -703,6 +811,37 @@ After each message Sovra also asks once what to remember. It used to ask three t
 With two small folders connected, 0.66.0 refused every question to this AI: "This request
 cannot fit the selected model's input budget". It guessed the size of a request too high.
 Now it goes by the size the AI itself reports, and answers from the folders.
+
+## Looks of a phone at the chats
+
+A connected phone asks for the list of chats and for the open chat every 1 to 20 seconds. A
+chat is saved whole, in one row, so reading its row is reading everything said in it. How many
+chats are read and parsed, counted in the store with 200 saved chats:
+
+| Look | Before | Now |
+| --- | --- | --- |
+| The list for the first time after Sovra opens or is unlocked | 200 | 200 |
+| The list again, nothing written since | 200 | 0 |
+| The list after something was written in one chat | 200 | 1 |
+| The open chat again, nothing written since | 1 | 0 |
+| The open chat after something was written in it | 1 | 1 |
+
+- **What was read for the last look is kept in the store** (`shown_chats.rs`): the lines of the
+  list, and the one chat that was opened last. It belongs to the opened database and goes with
+  it when Sovra locks.
+- **Whatever writes a chat goes through `writing_chat`**, which makes the next look read that
+  chat again. A new statement that changes `chat_thread` has to go through it too. The time a
+  chat was changed is no proof that it is the same: two changes can share one.
+- **What was read while the chat was being written is not kept**, nor what a look read that
+  began before a save and ended after it.
+- When the chat that was written is now the newest and was listed before, only its row is read.
+  Otherwise the store asks once more which chats are listed. The database then goes through
+  all their rows, but the text in them is neither handed over nor parsed.
+- `whatever_happens_to_the_chats_a_phone_is_told_the_same_as_before` compares the answers, to
+  the byte, with those worked out from whole chats.
+
+A look at the coding agents no longer copies the whole board first, nor the names of shared
+files only to count them.
 
 ## Workflows between the window, the phone and the files
 
