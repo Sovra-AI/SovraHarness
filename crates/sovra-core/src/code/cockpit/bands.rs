@@ -1,0 +1,268 @@
+//! What the presence bar and the focus band say about a session.
+//!
+//! A seat is one session in the presence bar; seats stay in number order so nothing
+//! moves when one starts needing the person. The focus band is the session in
+//! front: who it is, where it works, what it is for and what was last said.
+
+use super::{Item, Need, Waiting, position};
+use crate::Timestamp;
+use crate::code::board::{AgentAsk, AgentCard, AgentState};
+use crate::code::goal::{self, GoalState, GoalStatus};
+use crate::code::tail::{LiveTail, TailKind};
+
+/// What a session that works in the project's own folder is called: that folder
+/// is named after the project, which every seat already shares.
+pub const PROJECT_FOLDER: &str = "project folder";
+
+const MS_PER_MINUTE: i64 = 60_000;
+
+/// Where a session works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    /// The folder by name, or [`PROJECT_FOLDER`].
+    pub name: String,
+    pub branch: Option<String>,
+    /// It is the session's own copy, so its edits touch nobody else's files.
+    pub own_copy: bool,
+}
+
+/// One session in the presence bar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub id: String,
+    pub number: Option<u32>,
+    /// [`Place::name`].
+    pub place: String,
+    /// `#3 Grok · Grok 4`, `#7 Sovra`, `#2 Codex`.
+    pub who: String,
+    /// What it waits for, else what it is doing.
+    pub doing: String,
+    pub need: Option<Need>,
+    pub state: AgentState,
+    /// It is the one in front.
+    pub front: bool,
+}
+
+/// A seat per card, in the order given: number order, never re-sorted. `model`
+/// names what a session runs on when that is known.
+#[must_use]
+pub fn seats(
+    cards: &[&AgentCard],
+    queue: &[Waiting],
+    model: &dyn Fn(&AgentCard) -> Option<String>,
+    front: Option<&Item>,
+) -> Vec<Seat> {
+    cards
+        .iter()
+        .map(|card| {
+            let item = Item::Session(card.id.clone());
+            Seat {
+                number: card.number,
+                place: card.seat_place().name,
+                who: who(card, model(card).as_deref()),
+                doing: card
+                    .asks
+                    .first()
+                    .map_or_else(|| card.doing.clone(), AgentAsk::line),
+                need: need_of(queue, &item),
+                state: card.state,
+                front: front == Some(&item),
+                id: card.id.clone(),
+            }
+        })
+        .collect()
+}
+
+fn need_of(queue: &[Waiting], item: &Item) -> Option<Need> {
+    queue
+        .iter()
+        .find(|waiting| waiting.item == *item)
+        .map(|waiting| waiting.need)
+}
+
+/// `#3 Grok · Grok 4`: its number, the program, and the model only when one is
+/// known. A session whose program has not run in this run of Sovra is `#3 Grok`.
+fn who(card: &AgentCard, model: Option<&str>) -> String {
+    let mut who = card
+        .number
+        .map_or_else(String::new, |number| format!("#{number} "));
+    who.push_str(card.helper());
+    if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
+        who.push_str(" · ");
+        who.push_str(model);
+    }
+    who
+}
+
+/// What the session is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoalLine {
+    /// Its own goal, else the goal it shares with other sessions.
+    Goal(String),
+    /// No goal was set: the first thing it was asked.
+    FirstRequest(String),
+    /// "No goal yet. Give it something to do."
+    None,
+}
+
+impl GoalLine {
+    /// The words, when there are any.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Goal(text) | Self::FirstRequest(text) => Some(text),
+            Self::None => None,
+        }
+    }
+}
+
+/// The line under the goal: the latest thing worth knowing before deciding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Context {
+    YouLastSaid(String),
+    LastStep(String),
+    ItSaid(String),
+    Nothing,
+}
+
+/// The header of the session in front.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Focus {
+    pub who: String,
+    pub place: Place,
+    /// The state in words, and whole minutes waited when that was measured:
+    /// `("Needs you", Some(4))` reads "Needs you · waiting 4 min".
+    pub pill: (&'static str, Option<u32>),
+    pub goal: GoalLine,
+    pub context: Context,
+    /// Its place among what waits and how many wait ([`position`]).
+    pub position: (Option<usize>, usize),
+}
+
+/// The focus band for `card`. `goal` is the session's own goal, `tail` its live
+/// conversation and `model` what it runs on, each when known.
+#[must_use]
+pub fn focus(
+    card: &AgentCard,
+    goal: Option<&GoalState>,
+    tail: Option<&LiveTail>,
+    model: Option<&str>,
+    queue: &[Waiting],
+    now: Timestamp,
+) -> Focus {
+    let item = Item::Session(card.id.clone());
+    let goal = goal_line(card, goal);
+    Focus {
+        who: who(card, model),
+        place: card.seat_place(),
+        pill: pill(card, need_of(queue, &item), now),
+        context: context(card, &goal, tail),
+        goal,
+        position: position(queue, Some(&item)),
+    }
+}
+
+fn pill(card: &AgentCard, need: Option<Need>, now: Timestamp) -> (&'static str, Option<u32>) {
+    let Some(need) = need else {
+        // Not in the queue while it still stands so: the person dealt with it
+        // here and the board has not caught up. Its state, without a time.
+        let words = match card.state {
+            AgentState::NeedsYou => Need::Request.pill(),
+            AgentState::Stuck => Need::Stuck.pill(),
+            AgentState::Finished => Need::Ready.pill(),
+            AgentState::Working => "Working",
+            AgentState::Quiet => "Idle",
+        };
+        return (words, None);
+    };
+    let minutes = match need {
+        // How long it has been kept from working. Finished work is not kept from
+        // anything, so it is not timed.
+        Need::Request | Need::Stuck | Need::CheckFailing => card
+            .waiting_since()
+            .map(|since| now.millis().saturating_sub(since.millis()) / MS_PER_MINUTE)
+            .and_then(|minutes| u32::try_from(minutes).ok())
+            // "waiting 0 min" says nothing.
+            .filter(|minutes| *minutes > 0),
+        Need::Ready => None,
+    };
+    (need.pill(), minutes)
+}
+
+fn goal_line(card: &AgentCard, goal: Option<&GoalState>) -> GoalLine {
+    let own = goal
+        .filter(|goal| match goal.status {
+            GoalStatus::Active | GoalStatus::Paused => true,
+            GoalStatus::Complete => false,
+        })
+        .map(|goal| goal.objective.trim());
+    let shared = card.feature.as_ref().map(|feature| feature.goal.trim());
+    if let Some(text) = own.or(shared).filter(|text| !text.is_empty()) {
+        return GoalLine::Goal(text.to_owned());
+    }
+    let asked = unquoted(&card.asked);
+    if asked.is_empty() {
+        GoalLine::None
+    } else {
+        GoalLine::FirstRequest(asked.to_owned())
+    }
+}
+
+/// `text` without the quotation marks around the whole of it: the band says whose
+/// words they are, so marks would be said twice.
+fn unquoted(text: &str) -> &str {
+    let text = text.trim();
+    [('\'', '\''), ('"', '"'), ('‘', '’'), ('“', '”')]
+        .iter()
+        .find_map(|(open, close)| text.strip_prefix(*open)?.strip_suffix(*close))
+        .map_or(text, str::trim)
+}
+
+fn context(card: &AgentCard, goal: &GoalLine, tail: Option<&LiveTail>) -> Context {
+    if let Some(said) = card.last_said.as_deref()
+        && !goal.text().is_some_and(|goal| says_the_same(said, goal))
+    {
+        return Context::YouLastSaid(said.to_owned());
+    }
+    let step = tail.and_then(|tail| {
+        tail.entries().rev().find_map(|entry| match entry.kind {
+            TailKind::Step(_) => Some(entry.words()),
+            TailKind::Message
+            | TailKind::Reply
+            | TailKind::Question { .. }
+            | TailKind::Note { .. } => None,
+        })
+    });
+    if let Some(step) = step {
+        return Context::LastStep(step);
+    }
+    let said = card.said_last();
+    if said.trim().is_empty() {
+        Context::Nothing
+    } else {
+        Context::ItSaid(said.trim().to_owned())
+    }
+}
+
+/// Whether what the person said is only the goal again, so repeating it under the
+/// goal would tell them nothing. Spacing, capitals, quotation marks and a leading
+/// `/goal` do not count, and either may have been cut short where it is kept.
+fn says_the_same(said: &str, goal: &str) -> bool {
+    let plain = |text: &str| {
+        let text = text.trim().trim_end_matches('…');
+        unquoted(text)
+            .replace(['"', '“', '”'], "'")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let cut = |text: &str| text.trim_end().ends_with('…');
+    let said_plain = plain(goal::slash_input(said).unwrap_or(said));
+    let goal_plain = plain(goal);
+    if said_plain.is_empty() || goal_plain.is_empty() {
+        return false;
+    }
+    said_plain == goal_plain
+        || (cut(goal) && said_plain.starts_with(&goal_plain))
+        || (cut(said) && goal_plain.starts_with(&said_plain))
+}

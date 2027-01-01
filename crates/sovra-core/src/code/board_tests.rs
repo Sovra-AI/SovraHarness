@@ -1289,3 +1289,192 @@ fn a_linked_checkout_is_visible_without_claiming_it_as_a_managed_copy() {
     assert_eq!(moved.linked_root(), None);
     assert!(!moved.workspace_details().contains(root));
 }
+
+fn told(id: &str, prompt: &str) -> CodeEvent {
+    CodeEvent::TurnStarted {
+        session_id: id.into(),
+        prompt: prompt.into(),
+    }
+}
+
+fn last_said(desk: &Desk, id: &str) -> Option<String> {
+    desk.board.get(id).unwrap().last_said.clone()
+}
+
+#[test]
+fn last_said_follows_the_latest_request_and_steered_message() {
+    let mut desk = one();
+    assert_eq!(last_said(&desk, "a"), None);
+    desk.see(&told("a", "Build the  sign-up\npage"));
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("Build the sign-up page"),
+        "kept on one line"
+    );
+    desk.see(&CodeEvent::Steered {
+        session_id: "a".into(),
+        prompt: "Use the blue button".into(),
+    });
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("Use the blue button")
+    );
+    // Sovra's own request about the copy is not the person's words, and a turn
+    // that carries on by itself says nothing new.
+    desk.see(&ended("a", None));
+    desk.see(&told("a", bring_in::UPDATE_SHOWN));
+    desk.see(&CodeEvent::ContinuationStarted {
+        session_id: "a".into(),
+    });
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("Use the blue button")
+    );
+
+    desk.see(&told("a", &"long ".repeat(100)));
+    let said = last_said(&desk, "a").unwrap();
+    assert_eq!(said.chars().count(), 280, "{said}");
+    assert!(said.ends_with("long…"), "{said}");
+}
+
+#[test]
+fn last_said_skips_a_message_from_another_agent() {
+    let mut desk = Desk::with(&[session("a", "/p"), session("b", "/p")]);
+    desk.see(&told("a", "Fix the login form"));
+    // As the conversation shows another agent's message (`agent_talk::shown`).
+    desk.see(&CodeEvent::Steered {
+        session_id: "a".into(),
+        prompt: "From Agent b: I renamed the route".into(),
+    });
+    desk.see(&ended("a", None));
+    desk.see(&told("a", "From Agent b: the tests pass now"));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("Fix the login form"));
+
+    // Only a session's name makes it a message from an agent.
+    desk.see(&ended("a", None));
+    desk.see(&told("a", "From now on: use tabs"));
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("From now on: use tabs")
+    );
+}
+
+#[test]
+fn last_said_is_restored_by_a_peek() {
+    let mut desk = Desk::with(&[session("a", "/p"), session("b", "/p")]);
+    let saved = CodeTranscript {
+        entries: vec![
+            crate::code::CodeEntry::Prompt("Add a dark theme".into()),
+            crate::code::CodeEntry::Reply {
+                text: "Done.".into(),
+                thinking: String::new(),
+            },
+            crate::code::CodeEntry::Prompt("Make the header darker".into()),
+            crate::code::CodeEntry::Prompt("From Agent b: I touched the header".into()),
+            crate::code::CodeEntry::Prompt("  ".into()),
+        ],
+        ..CodeTranscript::default()
+    };
+    let peeked = |transcript| CodeEvent::Peeked {
+        session_id: "a".into(),
+        transcript,
+        error: None,
+    };
+    desk.see(&peeked(None));
+    assert_eq!(last_said(&desk, "a"), None);
+    desk.see(&peeked(Some(saved.clone())));
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("Make the header darker")
+    );
+
+    // What was said in this run is later than anything saved.
+    desk.see(&told("a", "Now the footer"));
+    desk.see(&CodeEvent::ConversationRestored {
+        session_id: "a".into(),
+        transcript: saved,
+    });
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("Now the footer"));
+}
+
+#[test]
+fn waiting_since_is_none_for_a_card_built_at_start_up() {
+    let mut saved = session("a", "/p");
+    saved.last_active = Some(Timestamp(5));
+    let mut desk = Desk::with(&[saved]);
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.since, Timestamp(5));
+    assert_eq!(
+        card.waiting_since(),
+        None,
+        "when Sovra first saw it is not how long it has waited"
+    );
+    desk.see(&started("a"));
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.waiting_since(), Some(card.since));
+}
+
+#[test]
+fn waiting_since_keeps_the_first_ask_time_while_needing_you() {
+    let mut desk = one();
+    desk.see(&started("a"));
+    desk.see(&call("a", "1", CallState::Asking, None));
+    let first = desk.board.get("a").unwrap().waiting_since();
+    assert!(first.is_some());
+    desk.see(&call("a", "2", CallState::Asking, None));
+    // One of the two is answered: the session has still waited since the first.
+    desk.see(&call("a", "1", CallState::Declined, None));
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.state, AgentState::NeedsYou);
+    assert_eq!(card.waiting_since(), first);
+}
+
+#[test]
+fn seat_place_names_the_copy_folder_and_branch() {
+    let mut desk = Desk::with(&[copy("login"), {
+        // A project that is one folder of a larger repository.
+        CodeSessionSummary {
+            project: Some("/repo/web".into()),
+            worktree_root: Some("/trees/cart".into()),
+            ..session("cart", "/trees/cart/web/")
+        }
+    }]);
+    desk.see(&CodeEvent::Git {
+        session_id: "login".into(),
+        status: Some(crate::code::GitStatus {
+            branch: Some("feat/login".into()),
+            ..crate::code::GitStatus::default()
+        }),
+    });
+    let place = desk.board.get("login").unwrap().seat_place();
+    assert_eq!(
+        (place.name.as_str(), place.branch.as_deref(), place.own_copy),
+        ("login", Some("feat/login"), true)
+    );
+    let place = desk.board.get("cart").unwrap().seat_place();
+    assert_eq!(
+        (place.name.as_str(), place.branch, place.own_copy),
+        ("cart", None, true)
+    );
+}
+
+#[test]
+fn seat_place_of_a_project_folder_session_is_project_folder() {
+    let desk = Desk::with(&[session("a", "/work/garden/"), {
+        // Another folder of the same project, not a copy of its own.
+        CodeSessionSummary {
+            project: Some("/work/garden".into()),
+            ..session("b", "/work/garden-review")
+        }
+    }]);
+    let place = desk.board.get("a").unwrap().seat_place();
+    assert_eq!(
+        (place.name.as_str(), place.own_copy),
+        ("project folder", false)
+    );
+    let place = desk.board.get("b").unwrap().seat_place();
+    assert_eq!(
+        (place.name.as_str(), place.own_copy),
+        ("garden-review", false)
+    );
+}

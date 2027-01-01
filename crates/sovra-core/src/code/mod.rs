@@ -15,6 +15,7 @@ pub mod bring_in;
 pub mod builtin;
 mod catastrophe;
 mod checkpoints;
+pub mod cockpit;
 mod commands;
 pub mod compaction;
 mod config;
