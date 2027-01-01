@@ -63,6 +63,8 @@ fn is_git(event: &CodeEvent) -> bool {
         CodeEvent::Git { .. }
             | CodeEvent::Committed { .. }
             | CodeEvent::GitFailed { .. }
+            // The count that follows a save or a turn; `changes_tests.rs` reads it.
+            | CodeEvent::Changes { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::AgentsListed { .. }
             | CodeEvent::SuggestedServices { .. }
@@ -2803,3 +2805,6 @@ async fn git_integration_only_applies_the_reviewed_work_and_reports_progress() {
 
 #[path = "names_tests.rs"]
 mod names;
+
+#[path = "changes_tests.rs"]
+mod changes;

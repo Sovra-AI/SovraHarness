@@ -103,6 +103,16 @@ in core, the runtime writes and reads it (`code/store/unfinished.rs`,
 `code/unfinished.rs`) and finds programs a dead run left going (`code/leftovers.rs`,
 Linux only), and `code_view/unfinished.rs` in sovra-ui draws the offer to carry on.
 
+What each coding session changed is kept as numbers, per file: lines added and removed,
+and whether the work is saved. What the numbers mean, and which files are a session's own
+in a folder two sessions share, is `code::changes` in core. The runtime reads git for it
+(`code/git/changes.rs`) when `CodeCommand::Changes` asks, when a session's turn ends, and
+after its work is saved or brought into the project, and answers with
+`CodeEvent::Changes`, folded into `CodeState.changes`. A session in its own copy is
+counted from the commit where the copy left the project's branch. `code::checks` in core
+recognises test, build and lint commands and reads their results from the output a step
+kept. No view draws either yet.
+
 For a new capability, define its protocol and rules in core, perform IO through
 the runtime/adapters, and render the state in UI. Register user-facing capabilities
 in the Skills catalog; see [contribution rules](../CONTRIBUTING.md).

@@ -1454,6 +1454,7 @@ impl AgentBoard {
             | CodeEvent::OpenedByPhone { .. }
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Reviewed { .. }
+            | CodeEvent::Changes { .. }
             | CodeEvent::Attached { .. }
             | CodeEvent::Redone { .. }
             | CodeEvent::RedoAvailable { .. }

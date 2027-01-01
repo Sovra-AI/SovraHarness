@@ -746,6 +746,7 @@ impl Actor {
             .collect();
         let events = self.events.clone();
         let id = session_id.clone();
+        let counted = session_id.clone();
         // The checkpoint keeps the whole request, not the title shortened with "…".
         let first_request = self
             .events
@@ -797,7 +798,17 @@ impl Actor {
                     }
                 }
             };
-            let _ = events.send(Event::Code(event)).await;
+            // Its work is the project's now: the counts against the project say so.
+            // Read before the outcome is told, so this action is over once it is
+            // known and a refresh asked for then is not turned away.
+            let counts = if brought {
+                super::changes::count(counted, &folder, Some(&project), false).await
+            } else {
+                None
+            };
+            for event in counts.into_iter().chain([event]) {
+                let _ = events.send(Event::Code(event)).await;
+            }
             if brought {
                 tell_behind(&events, others, &project).await;
             }

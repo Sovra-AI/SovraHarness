@@ -402,6 +402,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Redone { session_id, .. }
         | CodeEvent::Attached { session_id, .. }
         | CodeEvent::Reviewed { session_id, .. }
+        | CodeEvent::Changes { session_id, .. }
         | CodeEvent::SuggestedServices { session_id, .. }
         | CodeEvent::Console { session_id, .. }
         | CodeEvent::LiveOutput { session_id, .. }

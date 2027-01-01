@@ -1672,6 +1672,8 @@ impl CodeView {
             | CodeEvent::Git { .. }
             | CodeEvent::GitFailed { .. }
             | CodeEvent::Reviewed { .. }
+            // Folded into `CodeState.changes`; no page draws the counts yet.
+            | CodeEvent::Changes { .. }
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Console { .. }
             | CodeEvent::ApprovalSaved { .. }

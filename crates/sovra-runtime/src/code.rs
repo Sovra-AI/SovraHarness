@@ -4,6 +4,7 @@ mod agent_defs;
 mod agents;
 mod approvals;
 mod board_key;
+mod changes;
 mod console;
 mod engine;
 mod events;
@@ -518,6 +519,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Unattach { .. }
         | CodeCommand::ChooseNext { .. }
         | CodeCommand::Review { .. }
+        | CodeCommand::Changes { .. }
         | CodeCommand::ConsoleOpen { .. }
         | CodeCommand::ConsoleInput { .. }
         | CodeCommand::ConsoleResize { .. }
@@ -745,6 +747,7 @@ impl CodeRuntime {
                 slash: HashMap::new(),
                 integrating: None,
                 git: HashMap::new(),
+                changes: changes::Reads::default(),
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
                 next_request: HashMap::new(),
@@ -1003,6 +1006,8 @@ struct Actor {
     slash: HashMap<String, Vec<sovra_core::code::SlashCommand>>,
     /// At most one git action per session, so two never fight over the index lock.
     git: HashMap<String, GitTask>,
+    /// Counting what each session changed: at most one read per session.
+    changes: changes::Reads,
     integrating: Option<integration::Job>,
     /// The Files pane's requests per session, keyed by what they ask for: a newer
     /// request for the same folder, file or search replaces an older still running,
@@ -1060,6 +1065,7 @@ impl Drop for Actor {
         for (_, git) in self.git.drain() {
             git.task.abort();
         }
+        self.changes.stop_all();
         for (_, browse) in self.browse.drain() {
             browse.abort();
         }
@@ -2780,6 +2786,10 @@ impl Actor {
                     let _ = events.send(Event::Code(event)).await;
                 }));
             }
+            CodeCommand::Changes { session_id } => {
+                self.index(&session_id)?;
+                self.read_changes(&session_id, true);
+            }
             CodeCommand::ChooseNext {
                 session_id,
                 agent,
@@ -3434,17 +3444,24 @@ impl Actor {
                     files,
                 });
             }
+            let saved = matches!(outcome, Ok(Some(_)));
             report.extend(match outcome {
                 Ok(Some(commit)) => Some(CodeEvent::Committed {
-                    session_id: id,
+                    session_id: id.clone(),
                     commit,
                 }),
                 Ok(None) => None,
                 Err(message) => Some(CodeEvent::GitFailed {
-                    session_id: id,
+                    session_id: id.clone(),
                     message,
                 }),
             });
+            if saved {
+                // What was unsaved is saved now: the counts say so. Read before
+                // anything is told, so this action is over once its outcome is known
+                // and a refresh asked for then is not turned away.
+                report.extend(changes::count(id, &folder, project.as_deref(), false).await);
+            }
             for event in report {
                 let _ = events.send(Event::Code(event)).await;
             }
@@ -5157,6 +5174,7 @@ impl Actor {
     /// What follows a turn that ended by itself.
     async fn after_turn(&mut self, session_id: &str, ending: &Ending) {
         self.start_git(session_id, GitAction::Refresh);
+        self.read_changes(session_id, false);
         if ending.halted {
             self.report_idle(session_id).await;
             return;
@@ -5377,6 +5395,7 @@ impl Actor {
         for (_, git) in self.git.drain() {
             git.task.abort();
         }
+        self.changes.stop_all();
         for (_, browse) in self.browse.drain() {
             browse.abort();
         }

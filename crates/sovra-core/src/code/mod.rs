@@ -14,7 +14,9 @@ pub mod board_access;
 pub mod bring_in;
 pub mod builtin;
 mod catastrophe;
+pub mod changes;
 mod checkpoints;
+pub mod checks;
 mod commands;
 pub mod compaction;
 mod config;
@@ -591,6 +593,13 @@ pub enum CodeCommand {
         session_id: String,
         base: Option<String>,
     },
+    /// Counts what a session changed, file by file, without reading the lines: for
+    /// a session in its own copy against where the copy left the project's branch,
+    /// otherwise against the folder's last save. Answers with
+    /// [`CodeEvent::Changes`], or [`CodeEvent::GitFailed`] when git could not say.
+    Changes {
+        session_id: String,
+    },
     /// Opens the person's shell in a session's working folder or, with a
     /// [`console::project_key`] in `session_id`, directly in a project folder.
     /// `console` is its number ([`console::FIRST`] for the
@@ -1115,6 +1124,18 @@ pub enum CodeEvent {
         files: Vec<FileChange>,
         more: usize,
     },
+    /// What a session changed, as numbers ([`changes::SessionChanges`]): asked for
+    /// with [`CodeCommand::Changes`], and sent by itself when the session's turn
+    /// ends and after its work is saved or brought into the project.
+    Changes {
+        session_id: String,
+        against: changes::Against,
+        files: Vec<changes::FileStat>,
+        /// Changed files that did not fit.
+        more: usize,
+        /// Changed files with work that is not saved.
+        unsaved: usize,
+    },
     /// What the next request carries, in the order attached.
     Attached {
         session_id: String,
@@ -1407,6 +1428,10 @@ pub struct CodeState {
     /// Each session's last review: what it was compared with, the files, and how
     /// many more did not fit.
     pub reviews: BTreeMap<String, (Option<String>, Vec<FileChange>, usize)>,
+    /// What each session changed, as last counted. No entry means Sovra has not
+    /// looked yet, which is not the same as nothing having changed
+    /// ([`changes::SessionChanges::none_changed`]).
+    pub changes: BTreeMap<String, changes::SessionChanges>,
     /// Every agent at a glance, and which ones are waiting for the person.
     pub board: board::AgentBoard,
     /// The last things each agent wrote and did, as plain text, for every session
@@ -1784,6 +1809,23 @@ impl CodeState {
                 self.reviews
                     .insert(session_id.clone(), (base.clone(), files.clone(), *more));
             }
+            CodeEvent::Changes {
+                session_id,
+                against,
+                files,
+                more,
+                unsaved,
+            } => {
+                self.changes.insert(
+                    session_id.clone(),
+                    changes::SessionChanges {
+                        against: against.clone(),
+                        files: files.clone(),
+                        more: *more,
+                        unsaved: *unsaved,
+                    },
+                );
+            }
             CodeEvent::Attached { session_id, items } => {
                 if items.is_empty() {
                     self.attached.remove(session_id);
@@ -1868,6 +1910,7 @@ impl CodeState {
                     self.error = None;
                 }
                 self.tails.remove(session_id);
+                self.changes.remove(session_id);
                 self.held.remove(session_id);
                 self.instructions.remove(session_id);
                 self.git.remove(session_id);

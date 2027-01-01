@@ -2,6 +2,7 @@
 //! worktrees. Arguments go straight to `git` (never through a shell), prompts are
 //! off, output is bounded and the whole process group ends on timeout or drop.
 
+pub(super) mod changes;
 pub(super) mod merge;
 
 use std::path::{Path, PathBuf};
