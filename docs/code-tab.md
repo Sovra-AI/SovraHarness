@@ -282,6 +282,9 @@ The helper can also search what Sovra remembers about you and your work (the sam
 memory the chat uses) with its `search_knowledge` tool. It searches the way chat
 does, by meaning as well as by words, and finds nothing while remembering is
 switched off. It only reads; nothing is written to memory from the Code tab.
+Notes from a [group](groups.md#use-a-group-in-a-chat) are found only when every
+project linked to this coding project is shared live with the same one group, and
+then only that group's. Otherwise no group is used or asked.
 Whoever does the coding has this search (see
 [Choose who does the coding](#choose-who-does-the-coding)).
 

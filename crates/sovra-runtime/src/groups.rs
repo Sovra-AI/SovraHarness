@@ -200,6 +200,49 @@ fn space_group_label(
 
 mod knowledge_map;
 
+#[cfg(test)]
+impl GroupKnowledge {
+    /// One list in each of the named groups, as if it had been shared there.
+    pub(crate) async fn holding(lists: &[(GroupId, &str, &str)]) -> Self {
+        let knowledge = Self::default();
+        for (slot, (group, name, content)) in (0..).zip(lists) {
+            let mut view = KnowledgeView::default();
+            let id = OpHash(group.0);
+            view.artifacts.insert(
+                id,
+                SharedArtifact {
+                    id,
+                    title: format!("{name} list"),
+                    kind: sovra_core::artifacts::ArtifactKind::Checklist,
+                    language: String::new(),
+                    content: (*content).into(),
+                    author: DeviceId([1; 32]),
+                    person: None,
+                    shared_by: "Somebody".into(),
+                    computer: "Somewhere".into(),
+                    shared_at: Timestamp(1),
+                    replaces: Vec::new(),
+                    status: sovra_core::group::DetailStatus::Current,
+                    from_former_member: false,
+                    origin: String::new(),
+                    space: Space::Group,
+                },
+            );
+            knowledge.0.write().await.insert(
+                slot,
+                VisibleGroup {
+                    name: (*name).into(),
+                    id: group.to_hex(),
+                    views: vec![Arc::new(view)],
+                    members: std::collections::BTreeMap::new(),
+                    departments: std::collections::BTreeMap::new(),
+                },
+            );
+        }
+        knowledge
+    }
+}
+
 impl GroupKnowledge {
     fn local_reader(&self) -> Option<Arc<dyn sovra_core::MemoryReader>> {
         let local = self
@@ -283,80 +326,103 @@ impl GroupKnowledge {
             .expect("admitted cache lock is never poisoned")
             .contains(device)
     }
-    /// Adds group knowledge to a turn that already reads personal memory. Turns
-    /// without a reader (untrusted senders, remembering paused) get none either.
+    /// Adds the notes of `group` to a turn that already reads personal memory, and
+    /// of no other group. Turns without a reader (untrusted senders, remembering
+    /// paused) get none either. Every caller has to say which group it is for.
     pub(crate) fn wrap(
         &self,
         inner: Option<Arc<dyn sovra_core::MemoryReader>>,
+        group: Option<GroupId>,
     ) -> Option<Arc<dyn sovra_core::MemoryReader>> {
+        let Some(group) = group else {
+            return inner;
+        };
         inner.map(|inner| {
             Arc::new(GroupReader {
                 inner,
                 knowledge: self.clone(),
+                group,
             }) as Arc<dyn sovra_core::MemoryReader>
         })
     }
 
-    async fn add_to(&self, context: &mut sovra_core::MemoryContext, question: &str) {
+    /// Whether this computer is in `group` now.
+    pub(crate) async fn is_in(&self, group: GroupId) -> bool {
+        match self.group(&group) {
+            Some(groups) => groups.group().await == Some(group),
+            None => false,
+        }
+    }
+
+    /// The groups, of those `allowed`, whose notes on this computer are clearly about
+    /// `question`, best first. It looks only at what is already here: no other
+    /// computer is asked, and nothing but the groups' ids comes back.
+    pub(crate) async fn clearly_about(
+        &self,
+        question: &str,
+        allowed: impl Fn(GroupId) -> bool,
+    ) -> Vec<GroupId> {
+        let mut found: Vec<(usize, GroupId)> = {
+            let views = self.0.read().await;
+            views
+                .values()
+                .filter_map(|group| {
+                    let id = GroupId::from_hex(&group.id).ok()?;
+                    let words = (group.views.iter())
+                        .filter(|_| allowed(id))
+                        .filter_map(|view| view.clearly_about(question))
+                        .max()?;
+                    Some((words, id))
+                })
+                .collect()
+        };
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, group)| group).collect()
+    }
+
+    /// Searches `group` here, and asks its computers when its own switch says so.
+    async fn add_to(
+        &self,
+        context: &mut sovra_core::MemoryContext,
+        question: &str,
+        group: GroupId,
+    ) {
+        let id = group.to_hex();
         let (details, artifacts) = {
             let views = self.0.read().await;
-            let mut hits: Vec<(String, String, SharedHit)> = views
-                .values()
-                .flat_map(|g| {
-                    g.views.iter().flat_map(move |view| {
-                        let gid = g.id.clone();
-                        let label = space_group_label(&g.name, view.space, &g.departments);
+            let mut hits: Vec<(String, SharedHit)> = Vec::new();
+            let mut artifact_hits: Vec<(String, sovra_core::group::SharedArtifactHit)> = Vec::new();
+            for g in views.values().filter(|g| g.id == id) {
+                for view in &g.views {
+                    let label = space_group_label(&g.name, view.space, &g.departments);
+                    hits.extend(
                         view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS)
                             .into_iter()
-                            .map(move |hit| (gid.clone(), label.clone(), hit))
-                    })
-                })
-                .collect();
-            hits.sort_by(|a, b| b.2.score.total_cmp(&a.2.score));
-            let mut artifact_hits: Vec<(String, String, sovra_core::group::SharedArtifactHit)> =
-                views
-                    .values()
-                    .flat_map(|g| {
-                        g.views.iter().flat_map(move |view| {
-                            let gid = g.id.clone();
-                            let label = space_group_label(&g.name, view.space, &g.departments);
-                            view.search_artifacts_scored(question, ARTIFACT_EVIDENCE_ITEMS)
-                                .into_iter()
-                                .map(move |hit| (gid.clone(), label.clone(), hit))
-                        })
-                    })
-                    .collect();
-            artifact_hits.sort_by(|a, b| b.2.score.total_cmp(&a.2.score));
+                            .map(|hit| (label.clone(), hit)),
+                    );
+                    artifact_hits.extend(
+                        view.search_artifacts_scored(question, ARTIFACT_EVIDENCE_ITEMS)
+                            .into_iter()
+                            .map(|hit| (label.clone(), hit)),
+                    );
+                }
+            }
+            hits.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+            artifact_hits.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
             (
                 hits.iter()
-                    .map(|(gid, gname, hit)| evidence(&hit.detail, Some(gid), Some(gname)))
+                    .map(|(name, hit)| evidence(&hit.detail, Some(&id), Some(name)))
                     .collect::<Vec<_>>(),
                 artifact_hits
-                    .into_iter()
+                    .iter()
                     .take(ARTIFACT_EVIDENCE_ITEMS)
-                    .map(|(gid, gname, hit)| {
-                        artifact_evidence(&hit.artifact, Some(&gid), Some(&gname))
-                    })
+                    .map(|(name, hit)| artifact_evidence(&hit.artifact, Some(&id), Some(name)))
                     .collect::<Vec<_>>(),
             )
         };
-        // Query every opted-in group concurrently, not just whichever group happens to be on screen.
-        let all = self.all_groups();
-        let asked: Vec<sovra_core::GroupEvidence> = if all.is_empty() {
-            if let Some(groups) = self.groups() {
-                groups.ask_group(question).await
-            } else {
-                Vec::new()
-            }
-        } else {
-            futures::future::join_all(
-                all.into_iter()
-                    .map(|(_, groups)| async move { groups.ask_group(question).await }),
-            )
-            .await
-            .into_iter()
-            .flatten()
-            .collect()
+        let asked = match self.group(&group) {
+            Some(groups) => groups.ask_group(question).await,
+            None => Vec::new(),
         };
         // Shared details lead; each other kind keeps a place before the rest fills in.
         let mut details = details.into_iter();
@@ -445,10 +511,11 @@ fn evidence(
     }
 }
 
-/// Personal recall plus the group's shared details for the same question.
+/// Personal recall plus one group's shared details for the same question.
 struct GroupReader {
     inner: Arc<dyn sovra_core::MemoryReader>,
     knowledge: GroupKnowledge,
+    group: GroupId,
 }
 
 #[async_trait::async_trait]
@@ -459,7 +526,9 @@ impl sovra_core::MemoryReader for GroupReader {
     ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
         let question = query.text.clone();
         let mut context = self.inner.search(query).await?;
-        self.knowledge.add_to(&mut context, &question).await;
+        self.knowledge
+            .add_to(&mut context, &question, self.group)
+            .await;
         Ok(context)
     }
 
@@ -470,7 +539,7 @@ impl sovra_core::MemoryReader for GroupReader {
         let questions: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
         let mut contexts = self.inner.search_batch(queries).await?;
         for (context, question) in contexts.iter_mut().zip(&questions) {
-            self.knowledge.add_to(context, question).await;
+            self.knowledge.add_to(context, question, self.group).await;
         }
         Ok(contexts)
     }
@@ -485,6 +554,32 @@ pub(crate) struct GroupRuntime {
     closed: async_channel::Receiver<()>,
     /// Owns every group task; dropping the runtime cancels them all.
     _tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
+}
+
+/// Why no other computer's AI answers a chat turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoLender {
+    /// Borrowing is off in every group.
+    SwitchedOff,
+    /// It is on, and not in the group the chat is for.
+    NotThisGroup,
+    /// It is on in several groups, and the chat is for none of them.
+    Several,
+}
+
+impl NoLender {
+    /// What the person can do about it, when it is about their groups.
+    pub(crate) fn hint(self) -> Option<&'static str> {
+        match self {
+            Self::SwitchedOff => None,
+            Self::NotThisGroup => Some(
+                "The group this chat is for does not lend you an AI. Connect an AI in Models, or turn on “Borrow an AI when I don't have one” for that group.",
+            ),
+            Self::Several => Some(
+                "More than one of your groups can lend you an AI. Choose the group this chat is for, above the message box, and ask again.",
+            ),
+        }
+    }
 }
 
 /// How long the other computers of a group are given to hear that this one is
@@ -1364,36 +1459,38 @@ impl GroupRuntime {
         }
     }
 
-    /// A way to hand a chat turn to a free computer in any group where this
-    /// computer's owner turned that on, preferring one with recently seen peers.
-    pub(crate) async fn work_peer(&self) -> Option<Arc<dyn sovra_core::group::WorkPeer>> {
-        let mut candidates = self.knowledge.all_groups();
-        if candidates.is_empty()
-            && let Some(groups) = self.knowledge.groups()
-            && let Some(id) = groups.group().await
-        {
-            candidates.push((id, groups));
-        }
-        let mut fallback: Option<Arc<Groups>> = None;
-        for (_, groups) in candidates {
+    /// A way to hand a chat turn to a free computer, when this computer's owner turned
+    /// that on. A chat for a group goes to that group's computers only. One that is
+    /// Just me goes to the one group it was turned on for; with several nobody can say
+    /// which was meant, so it goes to none.
+    pub(crate) async fn work_peer(
+        &self,
+        group: Option<GroupId>,
+    ) -> Result<Arc<dyn sovra_core::group::WorkPeer>, NoLender> {
+        let mut lenders = Vec::new();
+        for (id, groups) in self.knowledge.all_groups() {
             let inner = groups.inner.lock().await;
-            if inner.record.work.use_group && inner.roster.is_some() {
-                let has_online = !inner.last_seen.is_empty();
-                drop(inner);
-                if has_online {
-                    return Some(
-                        Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>
-                    );
-                }
-                if fallback.is_none() {
-                    fallback = Some(groups);
-                }
+            let lends = inner.record.work.use_group && inner.roster.is_some();
+            drop(inner);
+            if lends {
+                lenders.push((id, groups));
             }
         }
-        if fallback.is_none() {
-            tracing::debug!("work handoff unavailable: no group has borrowed AI enabled");
+        if let Some(group) = group {
+            let others = lenders.len();
+            lenders.retain(|(id, _)| *id == group);
+            if lenders.is_empty() && others > 0 {
+                return Err(NoLender::NotThisGroup);
+            }
         }
-        fallback.map(|groups| Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
+        match lenders.len() {
+            0 => Err(NoLender::SwitchedOff),
+            1 => {
+                let (_, groups) = lenders.remove(0);
+                Ok(Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
+            }
+            _ => Err(NoLender::Several),
+        }
     }
 
     /// Lets other computers' helpers ask this computer's memory (when the owner allows).
@@ -7509,19 +7606,20 @@ mod tests {
 
     #[tokio::test]
     async fn a_helpers_recall_carries_shared_group_details_with_who_shared_them() {
+        let family = GroupId([1; 32]);
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
             0,
             VisibleGroup {
                 name: "Family".into(),
-                id: "group".into(),
+                id: family.to_hex(),
                 views: vec![Arc::new(view_with_dads_detail())],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::new(),
             },
         );
         let reader = knowledge
-            .wrap(Some(Arc::new(Empty)))
+            .wrap(Some(Arc::new(Empty)), Some(family))
             .expect("wraps an existing reader");
         let context = reader
             .search(sovra_core::MemorySearch {
@@ -7559,9 +7657,22 @@ mod tests {
         assert!(list.statement.contains("Shopping list") && list.statement.contains("oat milk"));
 
         assert!(
-            knowledge.wrap(None).is_none(),
+            knowledge.wrap(None, Some(family)).is_none(),
             "no personal reader (untrusted sender, remembering paused) means no group reader"
         );
+        for group in [None, Some(GroupId([2; 32]))] {
+            let reader = knowledge
+                .wrap(Some(Arc::new(Empty)), group)
+                .expect("the personal reader stays");
+            let context = reader
+                .search(sovra_core::MemorySearch {
+                    text: "when is the boiler serviced".into(),
+                    ..sovra_core::MemorySearch::default()
+                })
+                .await
+                .expect("searches");
+            assert!(context.group.is_empty(), "{group:?} is not Family");
+        }
     }
 
     #[test]
@@ -7599,7 +7710,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cross_group_recall_labels_group_and_department_spaces() {
+    async fn recall_labels_the_spaces_of_the_one_group_it_reads() {
         let dept_id = OpHash([9; 32]);
         let dept_space = Space::Department { id: dept_id };
         let pair_space = Space::pair(PersonId([1; 32]), PersonId([2; 32]));
@@ -7628,12 +7739,13 @@ mod tests {
         pair_detail.text = "Direct boiler reminder for Tuesday".into();
         pair_view.details.insert(pair_detail.id, pair_detail);
 
+        let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
             0,
             VisibleGroup {
                 name: "Family".into(),
-                id: "family-id".into(),
+                id: family.to_hex(),
                 views: vec![Arc::new(view_with_dads_detail())],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::new(),
@@ -7643,22 +7755,34 @@ mod tests {
             1,
             VisibleGroup {
                 name: "Work".into(),
-                id: "work-id".into(),
+                id: work.to_hex(),
                 views: vec![Arc::new(dept_view), Arc::new(pair_view)],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::from([(dept_id, "Legal".into())]),
             },
         );
 
-        let mut context = sovra_core::MemoryContext::default();
-        knowledge.add_to(&mut context, "boiler").await;
-        let labels: Vec<&str> = context
-            .group
-            .iter()
-            .filter_map(|item| item.group_name.as_deref())
-            .collect();
-        assert!(labels.contains(&"Family"), "labels: {labels:?}");
-        assert!(labels.contains(&"Work · Legal"), "labels: {labels:?}");
-        assert!(labels.contains(&"Work · Direct"), "labels: {labels:?}");
+        let labels = async |group: GroupId| {
+            let mut context = sovra_core::MemoryContext::default();
+            knowledge.add_to(&mut context, "boiler", group).await;
+            let mut labels: Vec<String> = (context.group.into_iter())
+                .filter_map(|item| item.group_name)
+                .collect();
+            labels.sort();
+            labels.dedup();
+            labels
+        };
+        assert_eq!(labels(family).await, ["Family"]);
+        assert_eq!(labels(work).await, ["Work · Direct", "Work · Legal"]);
+        assert_eq!(labels(GroupId([3; 32])).await, [] as [String; 0]);
+
+        // Which of them has something is known without asking anyone.
+        let mut found = knowledge.clearly_about("the boiler", |_| true).await;
+        found.sort();
+        assert_eq!(found, [family, work]);
+        let found = knowledge.clearly_about("the boiler", |id| id == work).await;
+        assert_eq!(found, [work]);
+        let found = knowledge.clearly_about("a poem about the sea", |_| true);
+        assert_eq!(found.await, Vec::<GroupId>::new());
     }
 }

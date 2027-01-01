@@ -131,8 +131,29 @@ impl Knowledge {
         self
     }
 
+    /// As the coding project in `folder` may search it.
+    pub(crate) fn for_project(&self, folder: impl Into<String>) -> ProjectKnowledge {
+        ProjectKnowledge {
+            all: self.clone(),
+            folder: folder.into(),
+        }
+    }
+}
+
+/// [`Knowledge`] for one coding project: what the person saved, and the notes of the
+/// one group that every project linked to this folder is shared with. There is no
+/// other way to search, so nothing can forget to say who is asking.
+#[derive(Clone, Debug)]
+pub(crate) struct ProjectKnowledge {
+    all: Knowledge,
+    /// The coding project's main folder, as projects link to it.
+    folder: String,
+}
+
+impl ProjectKnowledge {
     /// What is remembered about `query`, most relevant first, one line each.
     pub(crate) async fn search(&self, query: &str, limit: usize) -> Result<String, String> {
+        let all = &self.all;
         let query = query.trim();
         if query.is_empty() {
             return Err("Say what to look for.".into());
@@ -140,13 +161,18 @@ impl Knowledge {
         // A reader lives for one search, so a pause or a correction made since
         // the last one is always honoured.
         let reader = crate::recalling::reader(
-            Some(&self.store),
-            &self.control,
-            self.semantics.clone(),
+            Some(&all.store),
+            &all.control,
+            all.semantics.clone(),
             crate::projects::Viewer::Outside,
         );
-        let reader = match &self.groups {
-            Some(groups) => groups.wrap(reader),
+        let reader = match &all.groups {
+            Some(groups) => {
+                let projects = all.control.projects().book().await;
+                let group = (projects.ok())
+                    .and_then(|book| sovra_core::chat_group::group_of_folder(&book, &self.folder));
+                groups.wrap(reader, group)
+            }
             None => reader,
         };
         let Some(reader) = reader else {
@@ -171,8 +197,20 @@ struct Offers {
     knowledge: Option<Knowledge>,
     events: Events,
     reports: Sender<Report>,
-    /// Each session's secret.
-    secrets: Mutex<HashMap<String, String>>,
+    /// Each session's secret, and the folder it works in.
+    secrets: Mutex<HashMap<String, Known>>,
+}
+
+/// One session that may ask.
+struct Known {
+    secret: String,
+    folder: String,
+}
+
+/// Who is asking, by the secret they gave.
+struct Asker {
+    session_id: String,
+    folder: String,
 }
 
 impl Offers {
@@ -186,14 +224,17 @@ impl Offers {
         }
     }
 
-    fn session(&self, given: &str) -> Option<String> {
+    fn session(&self, given: &str) -> Option<Asker> {
         self.secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .fold(None, |found, (session, secret)| {
-                if same(given, secret) {
-                    Some(session.clone())
+            .fold(None, |found, (session, known)| {
+                if same(given, &known.secret) {
+                    Some(Asker {
+                        session_id: session.clone(),
+                        folder: known.folder.clone(),
+                    })
                 } else {
                     found
                 }
@@ -264,19 +305,23 @@ impl Server {
 
     /// How the engine of one session is told to reach it. `None` when no secret
     /// could be made; the engine then works without Sovra's tools.
-    pub(super) fn tool_for(&self, session_id: &str) -> Option<ToolServer> {
+    pub(super) fn tool_for(&self, session_id: &str, folder: &str) -> Option<ToolServer> {
         let mut secrets = self
             .offers
             .secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let bearer = if let Some(secret) = secrets.get(session_id) {
-            secret.clone()
+        let bearer = if let Some(known) = secrets.get(session_id) {
+            known.secret.clone()
         } else {
             let secret = crate::private_storage::random_secret()
                 .map_err(|error| tracing::warn!(%error, "no secret for the tool server"))
                 .ok()?;
-            secrets.insert(session_id.to_owned(), secret.clone());
+            let known = Known {
+                secret: secret.clone(),
+                folder: folder.to_owned(),
+            };
+            secrets.insert(session_id.to_owned(), known);
             secret
         };
         Some(ToolServer {
@@ -541,7 +586,7 @@ async fn serve(mut stream: TcpStream, address: SocketAddr, offers: &Offers) -> s
     if !request.host_ok {
         return respond(&mut stream, "403 Forbidden", None).await;
     }
-    let Some(session_id) = request
+    let Some(Asker { session_id, folder }) = request
         .bearer
         .as_deref()
         .and_then(|given| offers.session(given))
@@ -581,7 +626,7 @@ async fn serve(mut stream: TcpStream, address: SocketAddr, offers: &Offers) -> s
         Asked::Nothing => respond(&mut stream, "202 Accepted", None).await,
         Asked::Search { id, query, limit } => {
             let found = match &offers.knowledge {
-                Some(knowledge) => knowledge.search(&query, limit).await,
+                Some(knowledge) => knowledge.for_project(folder).search(&query, limit).await,
                 None => Err("Sovra remembers nothing on this computer.".into()),
             };
             respond(&mut stream, "200 OK", Some(&tool_answer(&id, found))).await

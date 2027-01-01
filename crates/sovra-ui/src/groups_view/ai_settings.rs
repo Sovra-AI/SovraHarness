@@ -172,8 +172,8 @@ impl ModelsView {
                 cx,
             ))
             .child(switch_row(
-                "Use group memories in my chats",
-                "Let your helper query group members who allow answering.",
+                "Ask this group from my chats",
+                "Only for chats that use this group: your question goes to its computers that answer questions. All other chats ask nobody here.",
                 federated.ask,
                 design::button(
                     "groups-federated-ask",
@@ -182,7 +182,7 @@ impl ModelsView {
                 )
                 .small()
                 .accessibility_label(format!(
-                    "Use group memories in my chats: {}. {}",
+                    "Ask this group from my chats: {}. {}",
                     if federated.ask { "on" } else { "off" },
                     if federated.ask { "Turn off" } else { "Turn on" }
                 ))

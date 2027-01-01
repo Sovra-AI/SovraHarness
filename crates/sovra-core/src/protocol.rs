@@ -229,6 +229,8 @@ pub enum Event {
     /// Groups of people and their computers. Boxed: a roster is large next to the
     /// other events, and every event is queued by value.
     Group(Box<crate::group::GroupEvent>),
+    /// Which group a turn of a chat may use, or which could have helped with it.
+    ChatGroup(crate::chat_group::ChatGroupEvent),
     /// An AG-UI protocol event for `session_id` (team runs stream through these).
     AgUi {
         session_id: String,
@@ -315,6 +317,7 @@ impl Event {
             | Self::Memory(crate::MemoryEvent::SourceSaved { session_id, .. }) => Some(session_id),
             Self::FilePrepared(prepared) => Some(&prepared.session_id),
             Self::WorkflowPlan(event) => Some(&event.session_id),
+            Self::ChatGroup(event) => Some(event.session_id()),
             Self::Code(_)
             | Self::RemoteControl(_)
             | Self::PhoneInstall(_)

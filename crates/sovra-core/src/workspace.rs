@@ -2,6 +2,7 @@
 //! stream, `SovraSRX` 22-specialist roster, and `CogniRouteSLM` + `SovraSRX`
 //! routing tree.
 
+mod chat_group;
 mod conversations;
 mod unfinished;
 mod workflow_lines;
@@ -497,6 +498,12 @@ pub struct WorkspaceState {
     pub history_collapsed: bool,
     pub renaming_thread_id: Option<String>,
     pub queued_prompts: Vec<String>,
+    /// The groups of this computer and what they have about a question.
+    pub chat_groups: crate::chat_group::ChatGroups,
+    /// Waiting messages that were sent from a phone, by chat and words.
+    queued_from_phone: std::collections::BTreeSet<(String, String)>,
+    /// A phone is what sends at this moment.
+    phone_sends: bool,
     pub file_drafts: std::collections::BTreeMap<String, crate::files::AttachmentDraft>,
     pub file_setup: Option<crate::files::FileSetup>,
     pub is_generating: bool,
@@ -671,6 +678,9 @@ impl WorkspaceState {
             history_collapsed: false,
             renaming_thread_id: None,
             queued_prompts: Vec::new(),
+            chat_groups: crate::chat_group::ChatGroups::default(),
+            queued_from_phone: std::collections::BTreeSet::new(),
+            phone_sends: false,
             file_drafts: std::collections::BTreeMap::new(),
             file_setup: None,
             is_generating: false,
@@ -799,6 +809,8 @@ impl WorkspaceState {
         self.threads.clear();
         self.chat_history_notice = None;
         self.queued_prompts.clear();
+        self.chat_groups.withdraw_all();
+        self.queued_from_phone.clear();
         self.file_drafts.clear();
         self.artifacts = crate::artifacts::ArtifactLibrary::default();
         self.projects = crate::projects::ProjectsState::default();
@@ -987,6 +999,7 @@ impl WorkspaceState {
         let adopt = self.active_thread().is_some_and(|thread| {
             thread.messages.is_empty()
                 && thread.room.is_ordinary()
+                && thread.chat_for.is_unchosen()
                 && (thread.title == NEW_CHAT_TITLE || thread.title.trim().is_empty())
                 && self.projects.book.of_chat(&thread.id).is_none()
                 && !self.project_previews.contains_key(&thread.id)
@@ -1514,7 +1527,7 @@ impl WorkspaceState {
             // One message already waits for setup: a second one queues behind
             // it instead of replacing it, so both are sent, in order.
             if self.prompt_awaiting_setup.is_some() {
-                self.queued_prompts.push(prompt.to_owned());
+                self.queue_prompt(prompt);
                 return None;
             }
             self.append_user_turn(prompt);
@@ -1529,7 +1542,7 @@ impl WorkspaceState {
             return None;
         }
         if self.is_generating {
-            self.queued_prompts.push(prompt.to_owned());
+            self.queue_prompt(prompt);
             return None;
         }
         if self.has_active_llm {
@@ -1636,7 +1649,10 @@ impl WorkspaceState {
         let user_id = self.fresh_message_id("user");
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
+        message.from_phone = self.turn_is_from_phone(prompt);
         self.messages.push(message);
+        // What a group had about the last question is over with the next one.
+        self.chat_groups.withdraw(&self.session_id);
         self.is_reconnecting = false;
         self.tries_unanswered = 0;
         self.is_generating = true;
@@ -1957,6 +1973,10 @@ impl WorkspaceState {
             | Event::MediaPreviewLoaded { .. }
             // The Groups page folds these, and holds every shared note once.
             | Event::Group(_) => None,
+            Event::ChatGroup(event) => {
+                self.fold_chat_group(event);
+                None
+            }
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
                 None

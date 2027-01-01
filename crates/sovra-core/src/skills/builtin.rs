@@ -89,6 +89,7 @@ impl Skill {
             "share-artifact" => "Share a document or list with your group",
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
+            "chat-group" => "Use what one of your groups shares in a chat",
             "share-privately" => "Share something with just one person",
             "group-roles" => "Choose what each person in your group can do",
             "correct-note" => "Fix a note your group shared",
@@ -409,6 +410,10 @@ impl Skill {
             "ask-group" => (
                 "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in their own memory and send back a short answer with who it came from. Your memories stay on your computer unless you turn on Answer questions from my group.".to_owned(),
                 "/ask-group ".to_owned(),
+            ),
+            "chat-group" => (
+                "A chat is Just me until you say otherwise. Choose Family, and this chat can use the notes and documents Family shares, and no other group's. Choose Just me to go back at any time. You can also press the choice above the message box.".to_owned(),
+                "/chat-group Family".to_owned(),
             ),
             "share-memory" => (
                 "Opens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.".to_owned(),
@@ -1177,6 +1182,13 @@ pub fn builtin_skills() -> Vec<Skill> {
             &["federated", "ask-family"],
         ),
         action(
+            "chat-group",
+            "Choose the group a chat uses",
+            "Choose whether the open chat is Just me or uses what one of your groups shares. It uses one group at most, other chats stay as they are, and you can change it back at any time.",
+            SkillAction::ChatGroup,
+            &["use-group", "group-for-chat"],
+        ),
+        action(
             "share-memory",
             "Share a memory",
             "Open what Sovra remembers, choose a saved detail and share it with your group so everyone's helpers can use it.",
@@ -1588,6 +1600,7 @@ fn action(
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
         "connections" => "Optional words to find, like email or photos",
+        "chat-group" => "A group's name, or just me (blank to choose from a list)",
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         "tell-sessions" => "What the sessions should know",

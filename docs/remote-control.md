@@ -851,6 +851,14 @@ Scroll the named view to reveal an offscreen choice before pressing it.
 Selecting **Chat** again keeps the picker open so a phone can return to the
 same search. **New chat** closes the picker and opens a fresh conversation.
 
+Beside it, while the computer is in a group, stands the
+[group this chat uses](groups.md#use-a-group-in-a-chat): a button whose name starts
+with `Just me.`, or `This chat can use the notes and documents <group> shares.` A
+phone that presses it, or a button of the offer under it, is told `Choose which group
+this chat uses on the computer.` Nothing changes then. A message sent from a phone
+does not use a group chosen on the computer. It uses the one group its project is
+shared with, or none.
+
 Under More, while phone control is on, `Change the Code model` opens a `RadioGroup` named
 `Code session models`. Each choice is a `Button` named with the name a person would
 recognize (`Same as chat (<chat model>)` is one of the Code choices; an older Sovra says

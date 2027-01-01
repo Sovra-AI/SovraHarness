@@ -526,6 +526,7 @@ impl Shell {
                 | SkillAction::LabelTeaching
                 | SkillAction::LockSovra
                 | SkillAction::SecuritySettings
+                | SkillAction::ChatGroup
         ) {
             self.rewrite_words(arguments, window, cx);
         }
@@ -576,6 +577,7 @@ impl Shell {
                     }
                 }
             }
+            SkillAction::ChatGroup => self.chat_group_shortcut(arguments, window, cx),
             SkillAction::ProjectNote
             | SkillAction::ProjectTask
             | SkillAction::ProjectMeeting

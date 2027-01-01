@@ -293,21 +293,63 @@ which reads **Click again to stop sharing**. The list changes when the saved
 result comes back. Copies already kept separately are not recalled.
 Private chat history and files are not automatically copied to **Groups → Shared**.
 
+## Use a group in a chat
+
+A chat uses what one group shares at most, and a question goes to that group at
+most. An ordinary chat is **Just me**: nothing from any group reaches the AI, and
+no group is asked.
+
+- **See and change it.** While this computer is in a group, the choice stands
+  above the message box: **Just me**, or **Uses Family**. Press it to choose
+  **Just me** or one group. `/chat-group Family` and `/chat-group just me` do the
+  same, and **Skills** has it as **Use what one of your groups shares in a chat**.
+  The choice belongs to that one chat and is kept after a restart. Leaving the
+  group makes its chats **Just me** again.
+- **Chats in a project.** A project shared live with one group uses that group by
+  itself. Shared with several, or with none, its chats are **Just me** until you
+  choose. A chat in a shared project can only be for a group that project is
+  shared with, because what is said there can reach that group.
+- **"Family has something about this."** When a **Just me** chat asks something and
+  a group's notes or documents already on this computer are clearly about it, Sovra
+  says so above the message box. It looks only on this computer: nobody is asked,
+  and neither the notes nor the group's name goes to the AI. **Use it** sets the
+  chat to that group, and **Ask again** sends your question once more with the
+  group's notes. Nothing is asked again until you press it. When several groups
+  have something, each has its own button. **Not now** keeps the chat **Just me**
+  and stops the offers in it.
+- **After a change.** Answers written with one group's notes are left out of what
+  the AI is sent once the chat is for another group or **Just me**. You still see
+  them in the chat. Other chats do not look them up either. This starts with
+  answers written since this was added: Sovra cannot tell which older answers used
+  a group's notes.
+- **Everywhere else.** Messages from a paired phone, scheduled tasks, your own
+  linked WhatsApp and Telegram chats and coding sessions show no choice, so they
+  use the one group their project is shared with, or none. Other people who write
+  to you on a messaging service get nothing. A workflow's own steps do not look up
+  group notes.
+
+Before this, every chat could use the notes of every group this computer is in, and
+**Use group memories in my chats** sent questions to each group that had it on. Your
+chats start as **Just me** after the update, whatever the switches were. Choose the
+group in the chats that should use one.
+
 ## Ask the group or borrow an AI
 
 Open **Groups → AI & Settings**. Type a question and press **Ask group** to
 query participating computers. **Answer questions from my group** lets this
-computer answer from its memory; **Use group memories in my chats** permits
-asking during chat. Both switches start off. Questions answered by this
-computer are listed right below in **Recent questions asked to this computer**
+computer answer from its memory. **Ask this group from my chats** lets a chat
+that [uses this group](#use-a-group-in-a-chat) send its question to the group's
+computers that answer questions. All other chats ask nobody here. Without the
+switch, such a chat uses what is already shared with this computer. Both switches
+start off. **Ask group** is your own press and works in any case. Questions answered
+by this computer are listed right below in **Recent questions asked to this computer**
 and persisted across restarts (up to the 30 most recent asks).
 
 Outbound federated answers filter out any memory containing a detected secret
 or credential by default (`redact_secrets`, defaults to `true`) and support an
 optional topic allow-list (`allowed_topics`, empty means all topics allowed).
-When cross-group recall includes results from multiple groups or spaces, each
-result is attributed with its group name and space (for example `Work · Legal`
-or `Work · Direct`).
+Each result is attributed with its group name and the space it came from (for
+example `Work · Legal` or `Work · Direct`).
 
 Under **Shared AI & Training**, **Borrow an AI when I don't have one**,
 **Lend my AI to group members**, and **Help train group models when idle**
@@ -316,7 +358,11 @@ one's chat model; the cost stays on this computer's AI account, and it does not
 open this computer's files or memories. **Borrow an AI when I don't have one**
 hands a text-only chat turn to a lending computer (tools disabled, personal
 memories, `about_you`, indexed files, and other groups' notes excluded) when
-this computer has neither a selected model nor a Gemini key. Lending computers
+this computer has neither a selected model nor a Gemini key. A chat that uses a
+group is only handed to that group's computers. Borrowing is a choice of its own, so
+a **Just me** chat is handed to the one group where you turned this on, and the
+choice above the message box says so; when you turned it on for several, Sovra asks
+you to choose the group first. Lending computers
 enforce a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`). Embedding and
 indexing jobs are not handed off. Both computers must be online. A job is at
 most 256 KiB of text and 64 turns; one computer may send another at most 6
@@ -592,6 +638,7 @@ the removal, their own group file is cleared.
 | Groups workspace (two-pane rail + Shared / People / AI & Settings) | `crates/sovra-ui/src/groups_view/` (`mod.rs`, `rail.rs`, `onboarding.rs`, `invite_modal.rs`, `feed.rs`, `people.rs`, `ai_settings.rs`) |
 | Unified `GroupShareSheet` | `crates/sovra-ui/src/group_share_sheet.rs` |
 | Groups tab wording, pages and Getting started | `crates/sovra-core/src/group/guide.rs` |
+| Which group a chat uses, the offer, and the choice in the window | `crates/sovra-core/src/chat_group.rs`, `crates/sovra-core/src/workspace/chat_group.rs`, `crates/sovra-runtime/src/chat_group.rs`, `crates/sovra-ui/src/chat_group.rs` |
 | Spaces, lane keys, shared artifacts, templates, federated recall, work jobs | `crates/sovra-core/src/group/{space,lane_keys,shared_artifact,template,federated,work}.rs` |
 | Sealing, nearby (mDNS) discovery | `crates/sovra-mesh/src/cipher.rs`, `crates/sovra-mesh/src/lib.rs` |
 | Handing a turn to the group, answering without tools | `crates/sovra-adk/src/group_work.rs` |
@@ -603,6 +650,7 @@ the removal, their own group file is cleared.
 
 Tests that lock the rules live next to the core modules (`group/tests.rs`),
 in `crates/sovra-runtime/tests/groups.rs` (two runtimes, through `Client`),
+in `crates/sovra-runtime/tests/groups/chats.rs` (two groups and one chat),
 in `crates/sovra-ui/tests/groups.rs` (the screen), and in
 `crates/sovra-adk/src/recall.rs` (`group_guidance_arrives_with_shared_details`).
 

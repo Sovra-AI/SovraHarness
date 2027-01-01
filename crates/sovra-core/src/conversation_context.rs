@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use crate::chat_group::ChatFor;
+use crate::group::GroupId;
 use crate::workflow_builder::{OpenAsk, PlanAsk, agrees, offered, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::workflows::WorkflowId;
@@ -109,6 +111,8 @@ pub struct ContextMessage {
     /// a reader gets them from [`Self::text`], which marks a workflow's.
     said: String,
     pub source: Option<crate::EpisodeId>,
+    /// The group whose notes a helper could use when it wrote this.
+    with_group: Option<GroupId>,
 }
 
 impl ContextMessage {
@@ -126,6 +130,15 @@ pub struct ConversationInput {
     pub occurred_at: Option<crate::Timestamp>,
 }
 
+/// A message before it is cut to size: who wrote it, its words, where it is saved,
+/// and the group whose notes it could use.
+type Line<'a> = (
+    SaidBy,
+    &'a str,
+    Option<&'a crate::EpisodeId>,
+    Option<GroupId>,
+);
+
 /// Constructed from saved visible messages, never tools, widgets, attachments or thinking.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ConversationContext {
@@ -135,6 +148,7 @@ pub struct ConversationContext {
     current: Option<ConversationInput>,
     open_ask: Option<OpenAsk>,
     open_workflow: Option<WorkflowId>,
+    chat_for: ChatFor,
 }
 impl ConversationContext {
     /// The latest user message is the new request and is sent separately.
@@ -170,14 +184,51 @@ impl ConversationContext {
         self.expected_project.as_deref()
     }
 
+    /// What the person chose for this chat. The runtime still checks the project
+    /// and that this computer is in the group.
+    #[must_use]
+    pub fn for_chat(mut self, chat_for: ChatFor) -> Self {
+        self.chat_for = chat_for;
+        self
+    }
+    pub fn chat_for(&self) -> ChatFor {
+        self.chat_for
+    }
+    /// Leaves out the replies that could use the notes of another group than
+    /// `group`, so they do not reach a turn that is for nobody or for others. What
+    /// the person wrote stays.
+    #[must_use]
+    pub fn only_with(mut self, group: Option<GroupId>) -> Self {
+        let before = self.messages.len();
+        self.messages
+            .retain(|message| message.with_group.is_none() || message.with_group == group);
+        self.shortened |= self.messages.len() < before;
+        self
+    }
+
     pub fn from_messages(messages: &[ChatMessage]) -> Self {
-        Self::bounded(messages.iter().map(|message| {
-            (
-                SaidBy::of(message),
-                message.text.as_str(),
-                message.source.as_ref(),
-            )
-        }))
+        let mut with_group = None;
+        let said: Vec<_> = messages
+            .iter()
+            .map(|message| {
+                let speaker = SaidBy::of(message);
+                let group = match speaker {
+                    SaidBy::Person => {
+                        with_group = message.group;
+                        None
+                    }
+                    SaidBy::Helper(_) => with_group,
+                    SaidBy::Workflow => None,
+                };
+                (
+                    speaker,
+                    message.text.as_str(),
+                    message.source.as_ref(),
+                    group,
+                )
+            })
+            .collect();
+        Self::bounded(said.into_iter())
     }
     pub fn from_team(history: &[TranscriptLine]) -> Self {
         Self::bounded(history.iter().map(|line| {
@@ -185,18 +236,16 @@ impl ConversationContext {
                 line.speaker.clone(),
                 line.text.as_str(),
                 line.source.as_ref(),
+                None,
             )
         }))
     }
-    fn bounded<'a>(
-        messages: impl DoubleEndedIterator<Item = (SaidBy, &'a str, Option<&'a crate::EpisodeId>)>
-        + Clone,
-    ) -> Self {
-        let said = messages.filter(|(_, text, _)| !text.trim().is_empty());
+    fn bounded<'a>(messages: impl DoubleEndedIterator<Item = Line<'a>> + Clone) -> Self {
+        let said = messages.filter(|(_, text, ..)| !text.trim().is_empty());
         let total = said.clone().count();
         let mut result = Self::default();
         let mut bytes = 0;
-        for (speaker, text, source) in said.rev() {
+        for (speaker, text, source, with_group) in said.rev() {
             // Measured as it is sent: quoting makes a workflow's words longer.
             let whole = speaker.as_sent(text).len();
             // A message is cut at its own limit, never to fill the last of the space:
@@ -221,6 +270,7 @@ impl ConversationContext {
                 speaker: speaker.with_a_short_name(),
                 said,
                 source: source.cloned(),
+                with_group,
             });
         }
         result.messages.reverse();

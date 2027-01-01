@@ -24,7 +24,7 @@ use sovra_core::{
 };
 
 use crate::RuntimeClient;
-use crate::chat_view::{ChatPresentation, render_chat_column};
+use crate::chat_view::ChatPresentation;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::render_knowledge_view;
 use crate::login::{LoginInputs, render_login_screen};
@@ -190,6 +190,8 @@ pub struct Shell {
     drawer_keys: crate::sidebar::NavKeyboard,
     /// The window is short for its text size: the composer leaves out its tips.
     pub(crate) short_window: bool,
+    /// The most lines the message box shows now.
+    pub(crate) box_lines: usize,
     /// What Sovra says in the empty chat.
     pub(crate) hello: crate::welcome::Hello,
     _hello_wait: Task<()>,
@@ -321,6 +323,7 @@ pub struct Shell {
     pub(crate) people_page: crate::knowledge_view::PeopleListCache,
     _people_search_events: Subscription,
     pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
+    pub(crate) chat_group_picker: Option<crate::chat_group::ChatGroupPicker>,
     pub(crate) models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
     pub(crate) team_view: Entity<crate::team_view::TeamView>,
@@ -413,7 +416,7 @@ impl Shell {
         let composer_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(composer_placeholder)
-                .auto_grow(1, 6)
+                .auto_grow(1, crate::composer::MOST_LINES)
                 .submit_on_enter(true)
         });
         let composer_events = cx.subscribe_in(
@@ -1286,6 +1289,10 @@ impl Shell {
                                 | sovra_core::Event::AgentError { .. }
                                 | sovra_core::Event::AgUiSurface { .. }
                                 | sovra_core::Event::ChatTitleGenerated { .. }
+                                // Which group an answer used is kept with its question.
+                                | sovra_core::Event::ChatGroup(
+                                    sovra_core::chat_group::ChatGroupEvent::Using { .. }
+                                )
                                 | sovra_core::Event::Memory(
                                     sovra_core::MemoryEvent::SourceSaved { .. }
                                 )
@@ -1768,6 +1775,9 @@ impl Shell {
                         // every shared note and the whole roster, and every
                         // reader above only borrowed it.
                         if let sovra_core::Event::Group(event) = event {
+                            if let sovra_core::group::GroupEvent::Memberships(groups) = &*event {
+                                threads_to_persist.extend(shell.take_my_groups(groups));
+                            }
                             let (can_answer, unread) = shell.models.update(cx, |models, cx| {
                                 models.apply_group_event(*event, cx);
                                 let can_answer = models
@@ -2143,6 +2153,7 @@ impl Shell {
             nav_keys: crate::sidebar::NavKeyboard::new(cx),
             drawer_keys: crate::sidebar::NavKeyboard::new(cx),
             short_window: design::is_short_window(window),
+            box_lines: crate::composer::MOST_LINES,
             hello: crate::welcome::Hello::default(),
             _hello_wait: cx.spawn(async move |shell, cx| {
                 cx.background_executor()
@@ -2239,6 +2250,7 @@ impl Shell {
             people_page: crate::knowledge_view::PeopleListCache::new(cx),
             _people_search_events: people_search_events,
             chat_model_picker: None,
+            chat_group_picker: None,
             models,
             code_view: cx
                 .new(|cx| crate::code_view::CodeView::new(shell_handle.clone(), window, cx)),
@@ -2760,7 +2772,10 @@ impl Shell {
     ) {
         // Older phones reselect Chat when the picker hides the message box.
         // Keep the search and its keyboard focus until the person chooses or cancels.
-        if tab == NavTab::Chat && self.state.active_tab == tab && self.chat_model_picker.is_some() {
+        if tab == NavTab::Chat
+            && self.state.active_tab == tab
+            && (self.chat_model_picker.is_some() || self.chat_group_picker.is_some())
+        {
             self.history_overlay_open = false;
             cx.notify();
             return;
@@ -2802,6 +2817,7 @@ impl Shell {
 
     pub fn select_tab(&mut self, tab: NavTab, cx: &mut Context<Self>) {
         self.chat_model_picker = None;
+        self.chat_group_picker = None;
         self.knowledge_map.close();
         self.explorer.reading_personal_source = false;
         self.phone_navigation.changing_tab(
@@ -3563,15 +3579,16 @@ impl Shell {
                 text
             };
             let ids = files.iter().map(|file| file.id.clone()).collect();
-            if self.state.submit_file_prompt(&prompt, files) {
+            self.state
+                .sending_from_phone(crate::remote_control_view::is_remote_input(cx));
+            let sent = self.state.submit_file_prompt(&prompt, files);
+            self.state.sending_from_phone(false);
+            if sent {
                 self.state.file_drafts.remove(&self.state.session_id);
                 self.clear_composer(window, cx);
                 self.chat.follow_latest();
                 let _ = cx.global::<RuntimeClient>().0.send(Command::RunWithFiles {
-                    context: Some(
-                        sovra_core::ConversationContext::before_current_turn(&self.state.messages)
-                            .in_project(self.state.chat_project()),
-                    ),
+                    context: Some(self.state.turn_context()),
                     session_id: self.state.session_id.clone(),
                     prompt,
                     attachment_ids: ids,
@@ -4136,7 +4153,11 @@ impl Shell {
             self.chat.follow_latest();
         }
         self.message_waits = None;
-        if let Some(dispatched) = self.state.submit_prompt(prompt) {
+        self.state
+            .sending_from_phone(crate::remote_control_view::is_remote_input(cx));
+        let dispatched = self.state.submit_prompt(prompt);
+        self.state.sending_from_phone(false);
+        if let Some(dispatched) = dispatched {
             self.dispatch_runtime_prompt(&dispatched, cx);
         } else if !prompt.trim().is_empty() {
             self.message_waits = self.state.last_message_waits();
@@ -4560,6 +4581,7 @@ impl Shell {
                 self.studio.reset_panel();
             }
             self.chat_model_picker = None;
+            self.chat_group_picker = None;
             // Each conversation keeps its own unsent words.
             if previous != self.state.session_id {
                 self.cancel_preparation(cx);
@@ -5255,6 +5277,7 @@ impl Render for Shell {
         self.nav_keys.follow(self.state.active_tab, window);
         self.drawer_keys.follow(self.state.active_tab, window);
         self.short_window = design::is_short_window(window);
+        self.fit_message_box(cx);
         self.read_aloud = window.is_a11y_active();
         self.window_rems = design::window_room(window);
         self.before_message_box = self.composer_area.is_focused(window);
@@ -5952,11 +5975,7 @@ impl Shell {
                         .min_h_0()
                         .h_full()
                         .overflow_hidden()
-                        .child(if let Some(picker) = &self.chat_model_picker {
-                            picker.render(self, cx).into_any_element()
-                        } else {
-                            render_chat_column(self, cx).into_any_element()
-                        })
+                        .child(self.chat_pane(cx))
                         .into_any_element(),
                     NavTab::Knowledge => {
                         render_knowledge_view(self, self.history_compact, cx).into_any_element()

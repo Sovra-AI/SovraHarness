@@ -930,7 +930,7 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
     )
     .await
     .expect("the knowledge server");
-    let servers = [server.tool_for("live").expect("a secret")];
+    let servers = [server.tool_for("live", "/code/site").expect("a secret")];
     let (session, _options) = EngineSession::start(Start {
         engine,
         folder: &root,
