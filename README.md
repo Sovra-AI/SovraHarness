@@ -73,7 +73,7 @@ Keys stay in your keychain (**Models → API keys**). [Attach files](docs/files.
 
 [Empty chat suggests ideas](docs/getting-started.md#send-your-first-message); calm glass look.
 
-[Sessions by provider](docs/coding-agents.md#the-sessions-page) · [Git](docs/coding-agents.md#how-projects-and-git-fit-together) · [Terminal](docs/code-tab.md#project-terminal) · [Live preview](docs/code-tab.md#see-your-project-running) · [SQLite or MySQL](docs/local-storage.md)
+[Cockpit](docs/coding-agents.md#the-cockpit) · [Sessions by provider](docs/coding-agents.md#the-sessions-page) · [Git](docs/coding-agents.md#how-projects-and-git-fit-together) · [Terminal](docs/code-tab.md#project-terminal) · [Live preview](docs/code-tab.md#see-your-project-running) · [SQLite or MySQL](docs/local-storage.md)
 
 <p align="center">
   <img src="docs/assets/readme/icon-share.svg" alt="Share what you know" width="48">

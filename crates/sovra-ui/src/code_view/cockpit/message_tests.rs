@@ -86,8 +86,8 @@ fn a_message_goes_to_the_session_in_front_at_once(cx: &mut TestAppContext) {
             "To #1 project folder",
             "the box says who it is for"
         );
-        assert_eq!(label(window, "code-cockpit-send"), "Send to #1 Claude");
         write(&shell, "Use the staging server", window, cx);
+        assert_eq!(label(window, "code-cockpit-send"), "Send to #1 Claude");
         reveal(window, "code-cockpit-send", cx);
         window.click("code-cockpit-send", cx);
         frames(window, cx);
@@ -331,6 +331,126 @@ fn instead_words_come_back_on_cancel(cx: &mut TestAppContext) {
         assert_eq!(said(&commands), Vec::new(), "nothing was sent");
         assert_eq!(draft(&shell, "one", cx), WORDS, "the words are back");
         assert_eq!(front(&shell, cx).as_deref(), Some("one"));
+        // They are back as what they were: the answer to the step, not a
+        // message beside it. Cancelling is how the words get fixed.
+        assert_eq!(
+            label(window, "code-cockpit-target"),
+            "Instead of this step, for #1"
+        );
+        assert!(in_box(&shell, "one", window, cx));
+        window.input(" only", cx);
+        frames(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("the window is open");
+    cx.update_window(window.into(), |_, window, cx| {
+        frames(window, cx);
+        let fixed = format!("{WORDS} only");
+        assert_eq!(
+            held(&shell, cx),
+            Some((
+                "What to do instead for #1 Claude".to_owned(),
+                vec![
+                    CodeCommand::Answer {
+                        session_id: "one".into(),
+                        call_id: "c1".into(),
+                        answer: CodeAnswer::Decline,
+                    },
+                    message("one", &fixed),
+                ],
+                false
+            )),
+            "the second Enter answers the step again"
+        );
+        assert_eq!(said(&commands), Vec::new(), "held, not sent beside it");
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
+fn the_screen_still_changes_after_the_last_one_was_answered_from_the_box(cx: &mut TestAppContext) {
+    let (shell, window, commands) = desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        happen(&shell, &asks("one", "c1"), cx);
+        open_cockpit(&shell, window, cx);
+        instead(&shell, "Use the test database", window, cx);
+        window.press("enter", cx);
+    })
+    .expect("the window is open");
+    cx.update_window(window.into(), |_, window, cx| {
+        frames(window, cx);
+        assert!(held(&shell, cx).is_some());
+        assert_eq!(front(&shell, cx), None, "nothing else waits");
+        let view = code(&shell, cx);
+        assert!(
+            view.read(cx).cockpit_in_line(window, cx),
+            "the keyboard stays in a box: the line that starts a session"
+        );
+        due(&shell, window, cx);
+        while commands.try_recv().is_ok() {}
+        // The Cockpit put the keyboard there and nothing was typed: the
+        // screen says it changes the moment someone asks, and it does.
+        happen(&shell, &asks("two", "c2"), cx);
+        frames(window, cx);
+        assert_eq!(front(&shell, cx).as_deref(), Some("two"));
+        assert!(window.try_find("code-cockpit-arrival").is_none());
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
+fn an_empty_box_says_why_send_is_not_there(cx: &mut TestAppContext) {
+    let (shell, window, commands) = desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        happen(&shell, &[started("one", "Go")], cx);
+        open_cockpit(&shell, window, cx);
+        show(&shell, "one", window, cx);
+        assert_eq!(
+            label(window, "code-cockpit-send"),
+            "Send to #1 Claude, not available: Type a message first"
+        );
+        reveal(window, "code-cockpit-send", cx);
+        window.click("code-cockpit-send", cx);
+        frames(window, cx);
+        assert_eq!(said(&commands), Vec::new());
+        write(&shell, "Hello", window, cx);
+        assert_eq!(label(window, "code-cockpit-send"), "Send to #1 Claude");
+        // Enter in a box emptied again says so, where a reader hears it.
+        code(&shell, cx).update(cx, |view, cx| {
+            view.cockpit_send("one", "  ".into(), false, window, cx);
+        });
+        frames(window, cx);
+        assert_eq!(label(window, "code-cockpit-said"), "Type a message first.");
+        assert_eq!(said(&commands), Vec::new());
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
+fn what_could_not_be_sent_is_said_under_the_box(cx: &mut TestAppContext) {
+    const WHY: &str = "Open this session to use that command.";
+    let (shell, window, commands) = desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        // `one` is the open session; `two` is only in front of the Cockpit.
+        happen(&shell, &[started("two", "Go")], cx);
+        open_cockpit(&shell, window, cx);
+        show(&shell, "two", window, cx);
+        write(&shell, "/init", window, cx);
+        window.press("enter", cx);
+    })
+    .expect("the window is open");
+    cx.update_window(window.into(), |_, window, cx| {
+        frames(window, cx);
+        assert_eq!(said(&commands), Vec::new());
+        assert_eq!(label(window, "code-cockpit-notice"), WHY);
+        assert!(
+            window.try_find("code-error").is_none(),
+            "said once, beside the box it was typed in"
+        );
+        assert_eq!(draft(&shell, "two", cx), "/init", "the words stay");
+        let message = window.find("code-cockpit-message").bounds();
+        let notice = window.find("code-cockpit-notice").bounds();
+        assert!(notice.top() >= message.top() && notice.bottom() <= message.bottom());
     })
     .expect("the window is open");
 }

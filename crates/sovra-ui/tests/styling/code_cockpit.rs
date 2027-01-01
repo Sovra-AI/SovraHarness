@@ -16,6 +16,10 @@ mod below;
 #[path = "code_cockpit_sizes.rs"]
 mod sizes;
 
+/// A phone's Open while the computer shows the Cockpit.
+#[path = "code_cockpit_phone.rs"]
+mod phone;
+
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";
 

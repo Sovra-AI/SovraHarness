@@ -342,3 +342,68 @@ fn a_reply_kept_only_in_part_opens_the_full_conversation(cx: &mut TestAppContext
     })
     .expect("the window is open");
 }
+
+#[gpui_kit::test]
+fn a_low_room_is_one_scroll_with_the_conversation_as_tall_as_its_rows(cx: &mut TestAppContext) {
+    use super::super::tests::desk_of;
+    use gpui_kit::size;
+    /// `one` was told twenty things and answered each, then waits.
+    fn long_talk(shell: &Entity<Shell>, cx: &mut App) {
+        for turn in 0..20 {
+            happen(
+                shell,
+                &[
+                    started("one", &format!("Request number {turn}")),
+                    said("one", &format!("Answer number {turn}.")),
+                    ended("one", None),
+                ],
+                cx,
+            );
+        }
+        happen(
+            shell,
+            &[started("one", "Go"), waits("one", "c1", "Run make bake")],
+            cx,
+        );
+    }
+    let (shell, window, _commands) = desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        long_talk(&shell, cx);
+        open_cockpit(&shell, window, cx);
+        frames(window, cx);
+        let room = window.find("code-cockpit").bounds();
+        let log = window.find("code-cockpit-conversation").bounds();
+        assert!(
+            log.size.height < room.size.height,
+            "the conversation has a room inside the page: {log:?} in {room:?}"
+        );
+        let view = code(&shell, cx);
+        let view = view.read(cx);
+        let talk = view.cockpit.talks.get("one").expect("its conversation");
+        assert!(
+            talk.scroll.max_offset().y > Pixels::ZERO,
+            "with room, the rows scroll in the conversation's own room"
+        );
+    })
+    .expect("the window is open");
+    let low = size(Pixels::from(640_u32), Pixels::from(420_u32));
+    let (shell, window, _commands) = desk_of(cx, low, 100);
+    cx.update_window(window.into(), |_, window, cx| {
+        long_talk(&shell, cx);
+        open_cockpit(&shell, window, cx);
+        frames(window, cx);
+        let room = window.find("code-cockpit").bounds();
+        let log = window.find("code-cockpit-conversation").bounds();
+        assert!(
+            log.size.height > room.size.height,
+            "nothing is pinned: the conversation is as tall as its rows, {log:?} in {room:?}"
+        );
+        let view = code(&shell, cx);
+        let view = view.read(cx);
+        assert!(
+            view.cockpit.page.max_offset().y > log.size.height - room.size.height,
+            "the page is the one scroll, and reaches its end"
+        );
+    })
+    .expect("the window is open");
+}

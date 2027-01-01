@@ -79,7 +79,13 @@ impl CodeView {
         let docked = self.cockpit_docks();
         // A low room is one scroll, with the box before the conversation.
         let low = self.cockpit_low();
-        let hints = self.cockpit.width >= design::WidthClass::Large && !low;
+        // Only the letters that work on what is in front are named.
+        let hints = (self.cockpit.width >= design::WidthClass::Large && !low)
+            .then(|| {
+                let card = shown.front.as_ref().map(|front| &front.card);
+                Self::cockpit_key_hints(card, cx)
+            })
+            .flatten();
         self.cockpit_reveal_hold(shown.hold.is_some(), window);
         let banners = Self::cockpit_banners(&shown, &self.cockpit.hold_place, cx);
         // What is read is capped and centred on a wide page.
@@ -104,7 +110,7 @@ impl CodeView {
             let band = self.cockpit_focus_band(front, &shown, cx);
             let card = self.cockpit_card(front, window, cx);
             let rail = self.cockpit_rail(front, docked, cx);
-            let talk = self.cockpit_talk(front, window, cx);
+            let talk = self.cockpit_talk(front, low, window, cx);
             let message = self.cockpit_message(front, &shown.seats, window, cx);
             let top = v_flex().child(band).child(card);
             // The lines about what was just decided stand straight under the
@@ -122,7 +128,14 @@ impl CodeView {
                 .py(t.space.small)
                 .border_b_1()
                 .border_color(cx.theme().border);
-            let lower = column(lower).flex_1().pt(t.space.small);
+            let lower = column(lower).pt(t.space.small);
+            // In a low room the conversation is as tall as its rows and the
+            // page scrolls; elsewhere it takes the room that is left.
+            let lower = if low {
+                lower.flex_shrink_0()
+            } else {
+                lower.flex_1()
+            };
             let message = message.map(|message| {
                 column(v_flex().child(message))
                     .flex_shrink_0()
@@ -178,7 +191,7 @@ impl CodeView {
                     .child(left)
                     .children(beside),
             )
-            .children(hints.then(|| Self::cockpit_key_hints(cx)))
+            .children(hints)
             .child(
                 // What moved and what was sent, for a screen reader. The lines
                 // under the card show the same to the eye, so it takes no room.

@@ -462,10 +462,14 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   that works or has a request open changes nothing on screen. After **Tell it what
   to do instead** or **Type your own answer** the box says so, and what you send
   from it is an answer, so it is held 5 seconds like every answer; **Cancel** puts
-  your words back in the box. **Write a message** beside that line, or Esc, makes
-  it an ordinary message again. Each session keeps its own draft: move to another
-  session and a chip, **Draft kept for #1**, brings you back to it. The paperclip
-  opens the full conversation, where files are attached.
+  your words back in the box, still as that answer, so you can fix them and press
+  Enter again. **Write a message** beside that line, or Esc, makes it an ordinary
+  message again. Each session keeps its own draft: move to another session and a
+  chip, **Draft kept for #1**, brings you back to it; words you typed to start a
+  session show as **Draft kept for a new session**. **Send** is dimmed until the
+  box holds something, and when what you typed could not be sent the reason is
+  said under the box. The paperclip opens the full conversation, where files are
+  attached.
 - **A held answer** is one line under the card: "Allow once for #1 Claude · sends in
   4 s. Now showing #2 Codex." **Cancel** (or Esc) takes it back and returns to that
   session; **Send now** sends it without waiting. Once sent, the line says so and
@@ -497,13 +501,21 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **With nothing in front** the page says **Nothing needs you**, how many sessions work
   and how many are idle, and lists what every session is working on; pressing one shows
   it. The moment a session asks, it comes in front. **All sessions** shows the same list
-  while something waits, with **Back to what needs you**. Under it is a box: say what
+  while something waits, with **Back to what needs you**. Under it is a line: say what
   you want done and press Enter or **Start**, and a session starts in this project
-  with the choices **New session** would make by itself, while the Cockpit stays:
-  Sovra's own helper does the work, and it works in its own copy when another
-  session is at work in the folder. When the form has something to ask first, or
-  the session could not start, the **New session** form opens with your words in it. A request that arrives while
-  you type there does not take the screen; it is one line with **Show it**. A project
+  with the choices **New session** would make by itself for a fresh request, while
+  the Cockpit stays: the helper that did the project's last session does the work
+  (Sovra's own when that one is not on this computer), it is named after your
+  sentence, it joins no goal, and it works in its own copy when another session is
+  at work in the folder. Whatever you left in the **New session** form (a request,
+  a name, a goal) stays there untouched. When the form has something to ask first,
+  or the session could not start, the **New session** form opens with your words in
+  it; if that form already holds a request of yours, the Cockpit keeps your words
+  in its line and says the reason under it instead. A request that arrives while
+  you type there does not take the screen; it is one line with **Show it**. When
+  the Cockpit itself put the keyboard in that line (you answered the last waiting
+  session from the message box) and you have typed nothing, the next request
+  still comes in front. A project
   with no session yet says **No sessions yet** over the same box, with **New
   session** for the form with every choice.
 - **From the keyboard.** While the card itself has the keyboard (it does after each
@@ -515,7 +527,10 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   **Z** or Esc cancels a held answer.
   A letter typed in any box is only a letter, and Enter never answers a request
   unless a button has the keyboard. A key pressed in the moment after the screen
-  moved is not taken. A wide window names the keys in a line under the page.
+  moved is not taken. A wide window names, in a line under the page, the keys
+  that work on what is in front: no **A** or **D** where nothing waits to be
+  allowed, and no line at all for a question with several parts, whose card has a
+  text box and takes no letters.
 - **In any window.** On a wide monitor the card, the conversation and the message box
   are one column no wider than a page is read at, with the rail beside them. In a
   narrow window the rail is one line, the answers stand under each other, and each

@@ -3,7 +3,7 @@
 //! moment after the screen moved.
 
 use super::card_tests::{arm, code, ended, front, held, label, started, unsaved};
-use super::message_tests::{draft, in_box, write};
+use super::message_tests::{draft, in_box, show, write};
 use super::tests::{allow, asks, desk, frames, happen, open_cockpit, said};
 use super::*;
 use gpui_kit::TestAppContext;
@@ -386,7 +386,98 @@ fn the_keys_are_named_under_a_wide_page_only(cx: &mut TestAppContext) {
         happen(&shell, &asks("one", "c1"), cx);
         open_cockpit(&shell, window, cx);
         frames(window, cx);
-        assert!(label(window, "code-cockpit-keys").contains("A allow, D deny, 1-9 pick an answer"));
+        assert_eq!(
+            label(window, "code-cockpit-keys"),
+            "Keys, with the keyboard on the card: A allow, D deny, J K next and previous, \
+             R reply, N new session, Z cancel or go back"
+        );
+    })
+    .expect("the window is open");
+}
+
+/// A wide window, where the keys are named.
+fn wide_desk(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Shell>,
+    gpui_kit::WindowHandle<gpui_kit::component::Root>,
+    async_channel::Receiver<Command>,
+) {
+    use gpui_kit::{Pixels, size};
+    let wide = size(Pixels::from(2560_u32), Pixels::from(1440_u32));
+    tests::desk_of(cx, wide, 100)
+}
+
+#[gpui_kit::test]
+fn only_the_keys_that_work_on_what_is_in_front_are_named(cx: &mut TestAppContext) {
+    let (shell, window, _commands) = wide_desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        // Nothing waits: nothing to allow, deny or pick.
+        open_cockpit(&shell, window, cx);
+        assert!(window.try_find("code-cockpit-calm").is_some());
+        assert_eq!(
+            label(window, "code-cockpit-keys"),
+            "Keys, with the keyboard on the list of sessions: J K show what waits, \
+             R write what to start, N new session, Z cancel or go back"
+        );
+        // A session at work has no answers either.
+        happen(&shell, &[started("one", "Go")], cx);
+        show(&shell, "one", window, cx);
+        assert_eq!(
+            label(window, "code-cockpit-keys"),
+            "Keys, with the keyboard on the card: J K next and previous, R reply, \
+             N new session, Z cancel or go back"
+        );
+        // Finished with changes: S saves them.
+        happen(&shell, &[ended("one", None), unsaved("one")], cx);
+        frames(window, cx);
+        let keys = label(window, "code-cockpit-keys");
+        assert!(keys.contains("the card: S save changes, J K"), "{keys}");
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
+fn a_question_with_several_parts_names_no_keys(cx: &mut TestAppContext) {
+    let (shell, window, _commands) = wide_desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        happen(
+            &shell,
+            &[
+                started("one", "Go"),
+                CodeEvent::Question {
+                    session_id: "one".into(),
+                    call_id: "q1".into(),
+                    questions: Some(vec![
+                        part("Colour", "Which colour?"),
+                        part("Size", "How big?"),
+                    ]),
+                },
+            ],
+            cx,
+        );
+        open_cockpit(&shell, window, cx);
+        assert_eq!(front(&shell, cx).as_deref(), Some("one"));
+        assert!(
+            window.try_find("code-cockpit-keys").is_none(),
+            "its card holds a text box and takes no letters: none is promised"
+        );
+        // One part: its answers are picked by number.
+        happen(
+            &shell,
+            &[
+                started("two", "Go"),
+                CodeEvent::Question {
+                    session_id: "two".into(),
+                    call_id: "q2".into(),
+                    questions: Some(vec![part("Colour", "Which colour?")]),
+                },
+            ],
+            cx,
+        );
+        show(&shell, "two", window, cx);
+        let keys = label(window, "code-cockpit-keys");
+        assert!(keys.contains("the card: 1-9 pick an answer, J K"), "{keys}");
     })
     .expect("the window is open");
 }

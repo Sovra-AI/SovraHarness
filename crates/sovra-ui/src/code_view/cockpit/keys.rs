@@ -92,16 +92,57 @@ enum Key {
     BringIn,
 }
 
-/// The letters a wide page names under itself, in the order they are used.
-const HINTS: [(&str, &str); 7] = [
-    ("A", "allow"),
-    ("D", "deny"),
-    ("1-9", "pick an answer"),
+/// A letter and what it does, as a wide page names it under itself.
+type Hint = (&'static str, &'static str);
+
+/// The letters that move between sessions: they work on every card that takes
+/// letters at all.
+const MOVES: [Hint; 4] = [
     ("J K", "next and previous"),
     ("R", "reply"),
     ("N", "new session"),
     ("Z", "cancel or go back"),
 ];
+
+/// The same on the screen with no session in front, where J and K go to what
+/// waits and R to the line that starts a session.
+const CALM: [Hint; 4] = [
+    ("J K", "show what waits"),
+    ("R", "write what to start"),
+    ("N", "new session"),
+    ("Z", "cancel or go back"),
+];
+
+/// The letters that do something on what is in front (`None` for the screen
+/// with no session in front), in the order they are used. Only those: a letter
+/// named on a card that has no such answer would be a promise not kept. Empty
+/// for a card that takes no letters at all.
+fn hints(card: Option<&Card>) -> Vec<Hint> {
+    let answers: &[Hint] = match card {
+        None => return CALM.to_vec(),
+        Some(Card::Approve { .. }) => &[("A", "allow"), ("D", "deny")],
+        Some(Card::Ask { simple: true, .. }) => &[("1-9", "pick an answer")],
+        // Its card holds a text box, so no letter is taken there.
+        Some(Card::Ask { simple: false, .. }) => return Vec::new(),
+        Some(Card::Ready {
+            copy: CopyState::ToBringIn,
+            ..
+        }) => &[("S", "save changes"), ("B", "bring into project")],
+        Some(Card::Ready {
+            copy: CopyState::ProjectFolder | CopyState::BroughtIn,
+            ..
+        }) => &[("S", "save changes")],
+        Some(
+            Card::Interrupted { .. }
+            | Card::Stuck { .. }
+            | Card::Working { .. }
+            | Card::Idle { .. }
+            | Card::Sending { .. }
+            | Card::Sent,
+        ) => &[],
+    };
+    answers.iter().chain(&MOVES).copied().collect()
+}
 
 impl CodeView {
     /// Makes `group` the one that takes the Cockpit's letters while it has the
@@ -302,48 +343,60 @@ impl CodeView {
         self.cockpit_decide(decision, window, cx);
     }
 
-    /// The letters, named under a page wide enough to spare the line.
-    pub(super) fn cockpit_key_hints(cx: &App) -> AnyElement {
+    /// The letters that work on what is in front, named under a page wide
+    /// enough to spare the line. `None` where no letter works.
+    pub(super) fn cockpit_key_hints(card: Option<&Card>, cx: &App) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let says = HINTS
+        let hints = hints(card);
+        if hints.is_empty() {
+            return None;
+        }
+        let says = hints
             .iter()
             .map(|(key, does)| format!("{key} {does}"))
             .collect::<Vec<_>>()
             .join(", ");
-        h_flex()
-            .id("code-cockpit-keys")
-            .test_support()
-            .role(Role::Note)
-            .aria_label(format!("Keys, with the keyboard on the card: {says}"))
-            .w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .flex_wrap()
-            .items_center()
-            .gap_x(t.space.medium)
-            .gap_y(t.space.hair)
-            .px(t.space.medium)
-            .py(t.space.hair)
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .sovra_surface(Surface::Chrome, cx)
-            .sovra_text(TextRole::Caption, cx)
-            .text_color(t.text_secondary)
-            .children(HINTS.iter().map(|(key, does)| {
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(t.space.hair)
-                    .child(
-                        div()
-                            .px(t.space.hair)
-                            .rounded(t.radius.small)
-                            .bg(t.subtle)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(*key),
-                    )
-                    .child(*does)
-            }))
-            .into_any_element()
+        let on = if card.is_some() {
+            "the card"
+        } else {
+            "the list of sessions"
+        };
+        Some(
+            h_flex()
+                .id("code-cockpit-keys")
+                .test_support()
+                .role(Role::Note)
+                .aria_label(format!("Keys, with the keyboard on {on}: {says}"))
+                .w_full()
+                .min_w_0()
+                .flex_shrink_0()
+                .flex_wrap()
+                .items_center()
+                .gap_x(t.space.medium)
+                .gap_y(t.space.hair)
+                .px(t.space.medium)
+                .py(t.space.hair)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .sovra_surface(Surface::Chrome, cx)
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .children(hints.into_iter().map(|(key, does)| {
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(t.space.hair)
+                        .child(
+                            div()
+                                .px(t.space.hair)
+                                .rounded(t.radius.small)
+                                .bg(t.subtle)
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(key),
+                        )
+                        .child(does)
+                }))
+                .into_any_element(),
+        )
     }
 }

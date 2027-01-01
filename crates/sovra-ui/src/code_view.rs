@@ -1572,17 +1572,22 @@ impl CodeView {
                 }
             }
             CodeEvent::AgentNotStarted { title, message } => {
-                self.agent_not_started(title, message);
+                let back = self.agent_not_started(title, message, cx);
                 self.separate_goal_failed(message);
-                // One started from the Cockpit's own box: the form has the words
-                // back and says why, so it comes in front instead of silence.
-                if self.page == Page::Cockpit
+                let from_cockpit = self.page == Page::Cockpit
                     && self
                         .cockpit
                         .starting
                         .take_if(|starting| starting == title)
-                        .is_some()
-                {
+                        .is_some();
+                if let Some(words) = back {
+                    // The form holds another request: the Cockpit's own line
+                    // gets the words back and says why.
+                    self.cockpit_start_failed(words, message);
+                } else if from_cockpit {
+                    // One started from the Cockpit's own box: the form has the
+                    // words back and says why, so it comes in front instead of
+                    // silence.
                     self.page = Page::New;
                 }
             }
@@ -5873,6 +5878,7 @@ impl Render for CodeView {
                 &mut view.width_class
             }))
             .child(self.top_bar(&snapshot, compact, cx));
+        let cockpit_says = self.cockpit_says_notices();
         if self.pending.is_some() || self.picking {
             let doing = if self.picking {
                 "Choose a project folder…"
@@ -5928,6 +5934,8 @@ impl Render for CodeView {
         } else if let Some(error) = self
             .notice
             .as_ref()
+            // The Cockpit says it beside the box the words were typed in.
+            .filter(|_| !cockpit_says)
             .or(snapshot.error.as_ref())
             // The New agent page says this beside its own box; once is enough.
             .filter(|error| {
@@ -5953,17 +5961,21 @@ impl Render for CodeView {
                             .child(error.clone()),
                     )
                     // Nothing to try again after a hint Sovra wrote itself.
-                    .children((self.retry.is_some() || self.notice.is_none()).then(|| {
-                        design::button("code-retry", "Retry", cx).on_click(cx.listener(
-                            |view, _, _, cx| {
-                                if let Some(command) = view.retry.clone() {
-                                    view.send_as(command, view.retry_asked, cx);
-                                } else {
-                                    view.load(cx);
-                                }
+                    .children(
+                        (self.retry.is_some() || self.notice.is_none() || cockpit_says).then(
+                            || {
+                                design::button("code-retry", "Retry", cx).on_click(cx.listener(
+                                    |view, _, _, cx| {
+                                        if let Some(command) = view.retry.clone() {
+                                            view.send_as(command, view.retry_asked, cx);
+                                        } else {
+                                            view.load(cx);
+                                        }
+                                    },
+                                ))
                             },
-                        ))
-                    })),
+                        ),
+                    ),
             );
         }
         // The Cockpit's session in front is not the open one: its own helper's

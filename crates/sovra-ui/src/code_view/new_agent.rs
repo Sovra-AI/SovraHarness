@@ -75,49 +75,132 @@ impl CodeView {
     }
 
     /// Starts a session from words typed outside this form (the Cockpit's own
-    /// box), with everything else as the form would choose it, and gives the
-    /// title it starts under. The page the person is on stays.
+    /// line), with what the form would choose by itself for a fresh request,
+    /// and says how that went. The page the person is on stays.
     ///
-    /// `None` when the form has something to say first (nothing to work in, a
-    /// helper that is not ready, a folder someone else works in): then the form
-    /// is opened with the words in place and its own reason showing, so nothing
-    /// typed is lost and nothing starts unasked.
+    /// The form's own request, name, goal and choices are set aside for the
+    /// start and put back after it: a sentence typed elsewhere must neither be
+    /// started under a name or into a goal that cannot be seen from there, nor
+    /// cost the request someone left in the form.
+    ///
+    /// When something has to be said or asked first (nothing to work in, a
+    /// helper that is not ready, a folder someone else works in) the form is
+    /// opened with the words in place and its own reason showing. When the form
+    /// already holds a request, neither is touched and the reason is returned.
     pub(super) fn start_from_words(
         &mut self,
         words: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<String> {
-        self.new_agent.brief = ProjectBrief::Manual;
-        self.new_agent.reset_project_defaults();
-        self.new_agent.problem = None;
-        self.new_agent.elsewhere = false;
-        self.new_agent.nudged = false;
-        self.new_agent.saved = None;
-        self.new_agent.project = None;
+    ) -> Outside {
+        let aside = self.set_form_aside(window, cx);
         self.new_agent.prompt.update(cx, |input, cx| {
             input.set_value(words.trim().to_owned(), window, cx);
         });
         let snapshot = self.snapshot(cx);
         self.fill_new_agent(&snapshot, window, cx);
-        self.start_agent(true, window, cx);
-        // A start that went out took the words from the form's box.
-        let launched = self.new_agent.prompt.read(cx).value().trim().is_empty();
-        let title = self
-            .new_agent
-            .started
-            .as_ref()
-            .filter(|_| launched)
-            .map(|started| started.title.clone());
-        if title.is_none() {
-            self.page = Page::New;
-            self.panels.strip = Strip::None;
-            self.new_agent.refresh = true;
-            self.keyboard_to_prompt(window, cx);
-            self.look_for_helpers(cx);
-            cx.notify();
+        let in_the_way = self
+            .missing(cx)
+            .map(|missing| match missing {
+                NotReady::Question => {
+                    "New session is waiting for your answer about another session.".to_owned()
+                }
+                NotReady::NoRequest | NotReady::NoFolder | NotReady::Helper { .. } => {
+                    missing.words()
+                }
+            })
+            .or_else(|| {
+                (!self.wants_copy(cx) && self.folder_busy(cx)).then(|| {
+                    "Another session is working in this folder, and Sovra could not give a new one its own copy."
+                        .to_owned()
+                })
+            });
+        let Some(why) = in_the_way else {
+            let own_copy = self.wants_copy(cx);
+            self.launch(true, own_copy, window, cx);
+            let title = self.new_agent.started.as_mut().map(|started| {
+                started.outside = true;
+                started.title.clone()
+            });
+            self.put_form_back(aside, window, cx);
+            // Nothing stood in the way, so it went out.
+            return title.map_or_else(
+                || Outside::Kept("Sovra could not start that session.".to_owned()),
+                Outside::Started,
+            );
+        };
+        if aside.holds_a_request() {
+            self.put_form_back(aside, window, cx);
+            return Outside::Kept(format!(
+                "{why} Open New session to sort that out. What you typed here stays."
+            ));
         }
-        title
+        // The form takes over. What it is called and the goal it joins are
+        // seen there, so they are the form's again.
+        let Aside { name, goal, .. } = aside;
+        self.new_agent
+            .name
+            .update(cx, |input, cx| input.set_value(name, window, cx));
+        self.new_agent
+            .goal
+            .update(cx, |input, cx| input.set_value(goal, window, cx));
+        // Says the reason under Start, or asks its question, as a press there.
+        self.start_agent(true, window, cx);
+        self.page = Page::New;
+        self.panels.strip = Strip::None;
+        self.new_agent.refresh = true;
+        self.keyboard_to_prompt(window, cx);
+        self.look_for_helpers(cx);
+        cx.notify();
+        Outside::Form
+    }
+
+    /// Takes the form's request and choices out of it and leaves it as it is
+    /// for a fresh request. [`Self::put_form_back`] undoes it.
+    fn set_form_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Aside {
+        let form = &mut self.new_agent;
+        let aside = Aside {
+            brief: std::mem::take(&mut form.brief),
+            prompt: form.prompt.read(cx).value().to_string(),
+            name: form.name.read(cx).value().to_string(),
+            goal: form.goal.read(cx).value().to_string(),
+            project: form.project.take(),
+            elsewhere: std::mem::take(&mut form.elsewhere),
+            engine: form.engine.take(),
+            mode: form.mode.take(),
+            own_copy: form.own_copy.take(),
+            problem: form.problem.take(),
+            nudged: std::mem::take(&mut form.nudged),
+            saved: form.saved.take(),
+            given_back: form.give_back.is_some(),
+        };
+        form.refresh = true;
+        for field in [&form.name, &form.goal] {
+            field.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        aside
+    }
+
+    fn put_form_back(&mut self, aside: Aside, window: &mut Window, cx: &mut Context<Self>) {
+        let form = &mut self.new_agent;
+        form.brief = aside.brief;
+        form.project = aside.project;
+        form.elsewhere = aside.elsewhere;
+        form.engine = aside.engine;
+        form.mode = aside.mode;
+        form.own_copy = aside.own_copy;
+        form.problem = aside.problem;
+        form.nudged = aside.nudged;
+        form.saved = aside.saved;
+        // Its pickers were filled for the start: they are filled again for
+        // what the form holds the next time it is opened.
+        form.refresh = true;
+        form.prompt
+            .update(cx, |input, cx| input.set_value(aside.prompt, window, cx));
+        form.name
+            .update(cx, |input, cx| input.set_value(aside.name, window, cx));
+        form.goal
+            .update(cx, |input, cx| input.set_value(aside.goal, window, cx));
     }
 
     /// Who does the new agent's work: Sovra's own helper, or an engine by its id.
@@ -421,6 +504,7 @@ impl CodeView {
             title: start.title(),
             words: Words::of(&start),
             follow: !another,
+            outside: false,
         });
         self.dispatch(CodeCommand::StartAgent(start), cx);
         // A request and a name are for one session.
@@ -655,6 +739,8 @@ impl CodeView {
             .new_agent
             .started
             .take_if(|started| started.title == session.title)
+            // One started from outside the form leaves the form as it is.
+            .filter(|started| !started.outside)
         {
             // Its folder is one of the projects now.
             self.new_agent.elsewhere = false;
@@ -679,16 +765,31 @@ impl CodeView {
     /// Only the request this page is waiting on: another start that failed (an
     /// earlier one, or one from a phone) must not hand back this one's words while
     /// its agent is in fact running. The bell says which agent could not start.
-    pub(super) fn agent_not_started(&mut self, title: &str, message: &str) {
+    ///
+    /// Returns the request when it was typed outside the form and the form
+    /// holds another: the form would have no room to give it back, so the
+    /// caller does, where it was typed.
+    pub(super) fn agent_not_started(
+        &mut self,
+        title: &str,
+        message: &str,
+        cx: &App,
+    ) -> Option<String> {
         self.settle_questions_about(title);
-        if let Some(started) = self
+        let started = self
             .new_agent
             .started
-            .take_if(|started| started.title == title)
-        {
-            self.new_agent.problem = Some(message.to_owned());
-            self.new_agent.give_back = Some(started.words);
+            .take_if(|started| started.title == title)?;
+        let form = &self.new_agent;
+        let holds = !form.prompt.read(cx).value().trim().is_empty()
+            || !matches!(form.brief, ProjectBrief::Manual)
+            || form.give_back.is_some();
+        if started.outside && holds {
+            return Some(started.words.prompt);
         }
+        self.new_agent.problem = Some(message.to_owned());
+        self.new_agent.give_back = Some(started.words);
+        None
     }
 
     pub(super) fn new_agent_page(
@@ -1280,6 +1381,46 @@ pub(super) struct StartedAgent {
     words: Words,
     /// Go to it once it is there.
     follow: bool,
+    /// Asked for outside the form, which is left as it is when it opens.
+    outside: bool,
+}
+
+/// How a start asked for outside the form went ([`CodeView::start_from_words`]).
+pub(super) enum Outside {
+    /// Sent, under this title.
+    Started(String),
+    /// The form has the words and says what it needs first.
+    Form,
+    /// Nothing started and the form was not touched, for this reason.
+    Kept(String),
+}
+
+/// What the form held while a session was started from outside it.
+struct Aside {
+    brief: ProjectBrief,
+    prompt: String,
+    name: String,
+    goal: String,
+    project: Option<String>,
+    elsewhere: bool,
+    engine: Option<String>,
+    mode: Option<PermissionMode>,
+    own_copy: Option<bool>,
+    problem: Option<String>,
+    nudged: bool,
+    saved: Option<String>,
+    /// A request that did not start is still on its way back to the box.
+    given_back: bool,
+}
+
+impl Aside {
+    /// Whether the form holds a request of the person's own: then it is not
+    /// the place to hand another one to.
+    fn holds_a_request(&self) -> bool {
+        !self.prompt.trim().is_empty()
+            || !matches!(self.brief, ProjectBrief::Manual)
+            || self.given_back
+    }
 }
 
 /// A question open on the page, and the start it is about.

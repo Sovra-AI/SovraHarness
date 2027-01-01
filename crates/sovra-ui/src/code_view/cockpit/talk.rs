@@ -244,9 +244,14 @@ impl CodeView {
     }
 
     /// The conversation of the session in front, under its heading.
+    ///
+    /// Where the page has room the rows scroll in a room of their own, so the
+    /// message box under them stays in reach. In a `low` room nothing is
+    /// pinned: the rows are as tall as they are and the page is the one scroll.
     pub(super) fn cockpit_talk(
         &mut self,
         front: &Front,
+        low: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -341,19 +346,11 @@ impl CodeView {
         } else {
             format!("Latest from {}: {latest}", front.name)
         };
-        // The rows stand in a layer over the conversation's room, so however
-        // many there are they scroll inside it and never make the page taller.
         let log = div()
             .id("code-cockpit-conversation")
             .test_support()
             .role(Role::Log)
             .aria_label(label)
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
             .child(
                 // Rows of one session never take the place of another's.
                 div()
@@ -365,21 +362,41 @@ impl CodeView {
                     .min_w_0()
                     .child(body),
             );
+        let room = if low {
+            // One scroll for the whole page: a second one inside it, in a room
+            // a few lines tall, would be two places to scroll in one glance.
+            // Still never less than the room a few rows are read in.
+            log.w_full()
+                .min_w_0()
+                .min_h(t.cockpit.talk_min_height)
+                .into_any_element()
+        } else {
+            // The rows stand in a layer over the conversation's room, so
+            // however many there are they scroll inside it and never make the
+            // page taller.
+            div()
+                .relative()
+                .w_full()
+                .min_w_0()
+                .flex_1()
+                .min_h(t.cockpit.talk_min_height)
+                .child(
+                    log.absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll),
+                )
+                .into_any_element()
+        };
         v_flex()
             .w_full()
             .min_w_0()
-            .flex_1()
+            .when(!low, gpui_kit::Styled::flex_1)
             .gap(t.space.compact)
             .child(head)
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .min_w_0()
-                    .flex_1()
-                    .min_h(t.cockpit.talk_min_height)
-                    .child(log),
-            )
+            .child(room)
             .into_any_element()
     }
 
@@ -447,6 +464,9 @@ impl CodeView {
             Row::Line { line, you, clipped } => v_flex()
                 .w_full()
                 .min_w_0()
+                // What is said is prose: on a wide page a line of it is no
+                // longer than one is read at, though the column is wider.
+                .max_w(t.chat.column_width)
                 .gap(t.space.hair)
                 .children(you.then(|| {
                     div()

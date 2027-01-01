@@ -111,8 +111,22 @@ pub(super) struct View {
     /// scroll.
     page: ScrollHandle,
     /// The line that starts a session while none is in front. Made when it is
-    /// first drawn.
+    /// first drawn or first given the keyboard.
     start_line: Option<message::StartLine>,
+    /// The Cockpit itself put the keyboard in that line (the last session that
+    /// waited was dealt with from the box) and the person has typed nothing
+    /// there since. Such a line is not someone typing: the next request still
+    /// takes the clear screen, as the screen says it will.
+    line_keyboard: LineKeyboard,
+    /// Why the line could not start a session, said under it. The words stay
+    /// in the line.
+    start_problem: Option<String>,
+    /// Words of a session that did not start, to go back in the line.
+    start_back: Option<String>,
+    /// What the box was for when its words were taken out to be held, and for
+    /// which session: put back with the words when that is cancelled, so the
+    /// next Enter is still the answer and not a message beside the request.
+    held_mode: Option<(String, BoxMode)>,
     /// The files and changes are open in a page too narrow to keep them beside
     /// the card, where they are one line until asked for.
     rail: Fold,
@@ -123,6 +137,17 @@ pub(super) struct View {
     hold_place: ScrollHandle,
     /// That line has just appeared and is still to be brought onto the screen.
     hold_reveal: Reveal,
+}
+
+/// Who put the keyboard in the line that starts a session.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum LineKeyboard {
+    /// The person, by a press or a key: they are about to type.
+    #[default]
+    Theirs,
+    /// The Cockpit, when the last session that waited was dealt with from the
+    /// box. Nothing has been typed there since.
+    Given,
 }
 
 /// How the files and changes stand in a page that has no room for them beside
@@ -237,6 +262,10 @@ impl View {
             talks: HashMap::new(),
             page: ScrollHandle::new(),
             start_line: None,
+            line_keyboard: LineKeyboard::default(),
+            start_problem: None,
+            start_back: None,
+            held_mode: None,
             rail: Fold::default(),
             room: None,
             hold_place: ScrollHandle::new(),
@@ -289,6 +318,12 @@ impl CodeView {
             self.rail_open = None;
         }
         cx.notify();
+    }
+
+    /// Whether the Cockpit says for itself why typed words did not go: it
+    /// does under its box, which every one of its screens with a project has.
+    pub(super) fn cockpit_says_notices(&self) -> bool {
+        self.page == Page::Cockpit && self.cockpit.seated
     }
 
     /// The session in front of the Cockpit.
@@ -452,12 +487,32 @@ impl CodeView {
                 // The keyboard moves only on the page itself: a decision sent
                 // by the ticker must not take it from another page's box.
                 Effect::FocusCard if on_screen => self.cockpit_keyboard().focus(window, cx),
-                Effect::FocusBox if on_screen => self.cockpit_focus_box(window, cx),
+                Effect::FocusBox if on_screen => {
+                    self.cockpit_focus_box(window, cx);
+                    // With nothing in front that is the line that starts a
+                    // session, and nobody asked for the keyboard to be there.
+                    if self.cockpit.state.front.is_none() {
+                        self.cockpit.line_keyboard = LineKeyboard::Given;
+                    }
+                }
                 Effect::FocusCard | Effect::FocusBox => {}
                 Effect::RestoreDraft { session_id, text } => {
+                    // The words are what the card asked for again, not a message.
+                    if let Some((_, mode)) = self
+                        .cockpit
+                        .held_mode
+                        .take_if(|(held, _)| *held == session_id)
+                    {
+                        self.cockpit.mode = mode;
+                    }
                     if let Some(session) = self.session_summary(&session_id, cx) {
                         let draft = self.draft(&session, window, cx);
-                        draft.update(cx, |input, cx| input.set_value(text, window, cx));
+                        // With the cursor after them, where fixing them goes on.
+                        let end = text.len();
+                        draft.update(cx, |input, cx| {
+                            input.set_value(text, window, cx);
+                            input.set_selected_range(end..end, cx);
+                        });
                     }
                 }
                 Effect::Say(words) => {
@@ -473,6 +528,10 @@ impl CodeView {
         let holds = self.cockpit.state.hold.as_ref().map(|hold| hold.due);
         if holds.is_some() && holds != held {
             self.cockpit.hold_reveal = Reveal::Frames(REVEAL_FRAMES);
+        }
+        if holds.is_none() {
+            // Sent or given up: there is nothing left to put back.
+            self.cockpit.held_mode = None;
         }
         self.keep_cockpit_time(window, cx);
         cx.notify();
@@ -553,7 +612,13 @@ impl CodeView {
         if !on {
             // A session started from here opens as from anywhere else now.
             self.cockpit.starting = None;
+            self.cockpit.line_keyboard = LineKeyboard::Theirs;
             return;
+        }
+        // The keyboard the Cockpit put in the line went elsewhere: the next
+        // time it is there, the person put it there.
+        if self.cockpit.line_keyboard == LineKeyboard::Given && !self.cockpit_in_line(window, cx) {
+            self.cockpit.line_keyboard = LineKeyboard::Theirs;
         }
         let Some(shell) = self.shell.upgrade() else {
             return;

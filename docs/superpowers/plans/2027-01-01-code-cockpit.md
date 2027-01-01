@@ -1748,6 +1748,36 @@ These fill gaps the tasks above left open. Later tasks build on them.
   below."; the page test for typing on a clear screen (above); `cockpit_typing`
   counts the calm box.
 
+## Settled in review of T16 to T19
+
+- **The calm line starts a session without touching the New session form.**
+  `start_from_words` sets the form's request, name, goal and choices aside, starts
+  with fresh defaults (empty name, no goal) and puts the form back
+  (`new_agent::Outside`, `StartedAgent::outside`). It hands over to the form only
+  when the form holds no request; otherwise the words stay in the line and the
+  reason is said under it (`code-cockpit-start-problem`). The plan's "copies the
+  words into `self.new_agent.prompt`" would overwrite a request left in the form.
+- **Cancel gives the words back as the answer they were** (`View::held_mode`): the
+  box is "Instead of this step" or "Your answer" again, with the cursor after them.
+- **Who put the keyboard in the calm line** (`LineKeyboard`): when the Cockpit did
+  (`Effect::FocusBox` with nothing in front) and nothing was typed, the line does
+  not count as typing, so the next request still takes the clear screen. The line
+  counts as typing only while it is on screen; behind a session its words are the
+  chip **Draft kept for a new session** (`code-cockpit-kept-new-session`).
+- **Send and Start are disabled while their box is empty**, with the reason as
+  tooltip and in the accessible name, as **Save changes** does.
+- **`self.notice` is drawn under the Cockpit's box** (`code-cockpit-notice`); Code's
+  strip above the page leaves it out on the Cockpit and still shows load errors.
+- **Key hints are built from what is in front** (`keys::hints`): none for a question
+  with several parts.
+- **A low room** draws the conversation as tall as its rows, with no scroll of its
+  own. **Prose** rows are capped at `chat.column_width`.
+- **Phone tests.** `a_phone_open_leaves_the_cockpit_for_the_conversation` is also an
+  integration test at every size (`tests/styling/code_cockpit_phone.rs`, with
+  `a_phone_open_waits_while_words_are_typed`). The held-answer twin stays in the
+  crate (`cockpit/start_tests.rs`): holding an answer needs the reducer's clock.
+- **One changelog file**, `changelog.d/code-cockpit.md`.
+
 ## Open questions for the owner
 
 1. **Should a typed message also wait 5 seconds?** The mockup holds every message with

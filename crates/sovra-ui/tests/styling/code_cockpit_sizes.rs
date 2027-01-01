@@ -5,11 +5,12 @@
 use super::*;
 
 /// Every band of a session in front, in reading order.
-const BANDS: [&str; 11] = [
+const BANDS: [&str; 12] = [
     "code-cockpit-presence",
     "code-cockpit-focus",
     "code-cockpit-card",
     "code-cockpit-allow",
+    "code-cockpit-always",
     "code-cockpit-instead",
     "code-cockpit-deny",
     "code-cockpit-rail",
@@ -58,6 +59,15 @@ fn cockpit_fits_the_smallest_window(cx: &mut TestAppContext) {
             );
             // The keys are not named where there is no room to spare.
             assert!(window.try_find("code-cockpit-keys").is_none());
+            // The seat of the session in front is reached too, inside its row.
+            see_seat(window, "one", cx);
+            assert!(in_front(window, "one"));
+            let row = window.find("code-cockpit-presence").bounds();
+            let front = window.find(seat("one")).bounds();
+            assert!(
+                front.left() >= row.left() - px(1.) && front.right() <= row.right() + px(1.),
+                "the front seat is inside the row: {front:?} in {row:?}"
+            );
         });
         none_sent(&desk, "looking at the smallest window");
     }
@@ -125,6 +135,22 @@ fn cockpit_works_at_double_text_size(cx: &mut TestAppContext) {
                     "{answer} is inside the card at {at:?}: {button:?} in {card:?}"
                 );
             }
+            // In the small window a seat is its ring and nothing else, so
+            // six of them are still a row: narrower than a seat with a name.
+            if at == SIZES[3] {
+                let named = design::tokens(cx)
+                    .cockpit
+                    .seat_min_width
+                    .to_pixels(window.rem_size());
+                for id in ["one", "two", "six"] {
+                    see_seat(window, id, cx);
+                    let ring = window.find(seat(id)).bounds();
+                    assert!(
+                        ring.size.width < named,
+                        "the seat of {id} shows its ring only: {ring:?}"
+                    );
+                }
+            }
         });
         none_sent(&desk, &format!("looking at the page at {at:?}"));
     }
@@ -167,4 +193,125 @@ fn a_message_is_typed_and_sent_at_every_size(cx: &mut TestAppContext) {
             "sent once at {at:?}"
         );
     }
+}
+
+/// The sizes at which the line that starts a session is tried: the four of
+/// every page, and double text size in an ordinary window.
+const CALM_SIZES: [(f32, f32, u16); 5] =
+    [SIZES[0], SIZES[1], SIZES[2], SIZES[3], (1280., 820., 200)];
+
+#[gpui_kit::test]
+fn the_line_that_starts_a_session_works_at_every_size(cx: &mut TestAppContext) {
+    const WORDS: &str = "Add a photo page";
+    for at in CALM_SIZES {
+        // Nothing waits: the screen with no session in front.
+        let desk = desk(cx, at);
+        desk.draw(cx, |window, cx| {
+            open_cockpit(window, cx);
+            for part in [
+                "code-cockpit-calm",
+                "code-cockpit-start",
+                "code-cockpit-start-line",
+                "code-cockpit-start-send",
+            ] {
+                reveal(window, "code-cockpit", part, cx);
+                let page = window.find("code-cockpit").bounds();
+                let at_part = window.find(part).bounds();
+                assert!(
+                    at_part.left() >= page.left() - px(1.)
+                        && at_part.right() <= page.right() + px(1.)
+                        && at_part.size.height > px(0.),
+                    "{part} is inside the page at {at:?}: {at_part:?} in {page:?}"
+                );
+            }
+            // Start and the line share a row: the button is not pushed under.
+            let line = window.find("code-cockpit-start-line").bounds();
+            let start = window.find("code-cockpit-start-send").bounds();
+            assert!(
+                start.left() >= line.right() - px(1.) && start.top() < line.bottom(),
+                "Start is beside the line at {at:?}: {start:?} and {line:?}"
+            );
+            assert_eq!(
+                label(window, "code-cockpit-start-send"),
+                "Start a session, not available: Say what you want done first",
+                "{at:?}"
+            );
+            window.click("code-cockpit-start-line", cx);
+            window.render_frame(cx);
+            window.input(WORDS, cx);
+            window.render_frame(cx);
+            reveal(window, "code-cockpit", "code-cockpit-start-send", cx);
+            window.click("code-cockpit-start-send", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            assert!(window.try_find("code-cockpit").is_some(), "{at:?}");
+            reveal(window, "code-cockpit", "code-cockpit-starting", cx);
+            assert_eq!(
+                label(window, "code-cockpit-starting"),
+                format!("Starting: {WORDS}"),
+                "{at:?}"
+            );
+        });
+        let started: Vec<String> = desk
+            .drain()
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Code(CodeCommand::StartAgent(start)) => Some(start.prompt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, vec![WORDS.to_owned()], "started once at {at:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_keys_row_stays_inside_the_page_where_it_first_shows(cx: &mut TestAppContext) {
+    // Around the width at which a page is first wide enough to name its keys,
+    // and at double text size where the same page is wide in points only.
+    let mut shown = 0;
+    for at in [
+        (1400., 820., 100),
+        (1460., 820., 100),
+        (1480., 820., 100),
+        (1560., 820., 100),
+        (2960., 1440., 200),
+        (3200., 1440., 200),
+    ] {
+        let desk = cockpit(cx, at);
+        desk.draw(cx, |window, cx| {
+            if window.try_find("code-cockpit-keys").is_none() {
+                return;
+            }
+            shown += 1;
+            // At double text size the page is taller than its room: the row
+            // is at its foot, reached by scrolling like everything else.
+            reveal(window, "code-cockpit", "code-cockpit-keys", cx);
+            let keys = window.find("code-cockpit-keys").bounds();
+            let page = window.find("code-cockpit").bounds();
+            assert!(
+                keys.left() >= page.left() - px(1.)
+                    && keys.right() <= page.right() + px(1.)
+                    && keys.bottom() <= page.bottom() + px(1.),
+                "the keys are inside the page at {at:?}: {keys:?} in {page:?}"
+            );
+            // Its words are read whole: one line of them, or wrapped to more.
+            let line = design::tokens(cx)
+                .layout
+                .control_height
+                .to_pixels(window.rem_size());
+            assert!(
+                keys.size.height > px(0.) && keys.size.height <= line * 3.,
+                "{keys:?}"
+            );
+            assert!(
+                label(window, "code-cockpit-keys").starts_with(
+                    "Keys, with the keyboard on the card: A allow, D deny, J K next and previous"
+                ),
+                "{at:?}"
+            );
+        });
+        none_sent(&desk, &format!("looking at the keys at {at:?}"));
+    }
+    assert!(shown >= 2, "the row shows from a wide page on: {shown}");
 }
