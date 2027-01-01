@@ -728,6 +728,7 @@ impl SurrealStore {
                 db,
                 config,
                 last_fact_ms: Arc::new(AtomicI64::new(0)),
+                shown: crate::shown_chats::ShownChats::default(),
                 encrypted: None,
             };
             store.apply_schema_with_retries().await?;

@@ -548,7 +548,7 @@ impl ReadMode {
                 "Reading this file exceeded the safety limits. Split it into smaller parts.".into()
             }
             Self::Index(budget) => format!(
-                "Reading this document exceeded its decoding or expansion budget. {} Choose a larger Document reading budget in Folder settings, or split the document. Format nesting and decompression protections still apply.",
+                "This document became larger than this folder reads while it was being opened. {} Choose a larger size under How large a document may be, in Settings for this folder, or split the document.",
                 budget.details()
             ),
         })
@@ -637,7 +637,7 @@ fn prepare_for(
                 decoded.foreground()
             )
         } else {
-            attachment.note = Some("No searchable text was extracted from this media file. Its filename is searchable. Attach it in chat to use a suitable picture, audio or video model.".into());
+            attachment.note = Some(sovra_core::file_index::NO_WORDS_IN_MEDIA.into());
             String::new()
         }
     } else if mime.starts_with("image/") {
@@ -907,7 +907,7 @@ fn read_single_document(
         Err(error) => {
             warnings.push(format!("{name}: The document reader could not finish: {error}. Any retained text is the original source, not a rendered document."));
             if mode.indexed() {
-                warnings.push("If the reader reports a size limit, choose a larger Document reading budget in Folder settings. Other reading problems may require repairing or converting the original file.".into());
+                warnings.push("If it says that the document is too large, choose a larger size under How large a document may be, in Settings for this folder. For anything else, the original file may need to be repaired or saved in another format.".into());
             }
             if mime == "application/pdf" || undecodable == Some(true) {
                 return Ok(None);
@@ -930,7 +930,9 @@ fn read_single_document(
             undecodable = Some(known);
             known
         } {
-            warnings.push(format!("{name}: The file could not be decoded as text. Readable byte fragments are not treated as document content."));
+            warnings.push(format!(
+                "{name}: No words could be read in this file, so it is left out."
+            ));
             continue;
         }
         warnings.extend(
@@ -955,7 +957,7 @@ fn inspected(mut attachment: Attachment, bytes: &[u8], mode: ReadMode) -> FileCo
     attachment.note = Some(if bytes.is_empty() {
         "This file is empty. There is no content to read.".into()
     } else if mode.indexed() {
-        "No readable document text was decoded. Its filename and size remain in the file list. Attach it in chat for format and byte inspection, or export a readable copy from its original app and refresh the folder.".into()
+        sovra_core::file_index::NO_WORDS.into()
     } else {
         "File inspection available. Its contents have not been fully decoded; I can examine its format, readable fragments, and bytes.".into()
     });

@@ -1,25 +1,20 @@
-//! A complete, bounded subject directory backed by current saved knowledge.
+//! Every person, place and project that a saved detail mentions, each with how
+//! many do.
 
 use super::*;
-use sovra_core::MemorySubjectQuery;
+use list::details;
 
 impl MemoryView {
     pub(super) fn load_subjects(&mut self, query: MemorySubjectQuery, cx: &mut Context<Self>) {
-        self.source_query = None;
-        self.subject_query = Some(query.clone());
-        self.state.subjects = sovra_core::MemorySubjectPage::default();
-        self.state.detail = None;
-        self.source_only = false;
-        self.editing = None;
-        self.stopping = None;
-        self.send(MemoryAction::ListSubjects(query), cx);
+        self.subject_query = query.clone();
+        self.read(MemoryAction::ListSubjects(query), cx);
     }
 
     pub(super) fn search_subjects(&mut self, cx: &mut Context<Self>) {
         self.load_subjects(
             MemorySubjectQuery {
-                search: self.subject_search.read(cx).value().to_string(),
-                ..Default::default()
+                search: search_words(&self.subject_search, cx),
+                ..MemorySubjectQuery::default()
             },
             cx,
         );
@@ -27,134 +22,221 @@ impl MemoryView {
 
     pub(super) fn subject_directory(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let busy = self.state.loading;
-        let mut panel = v_flex().id("memory-subject-directory").test_support()
-            .w_full().min_w_0().gap(t.space.medium)
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child("People, places & projects"))
-            .child(div().sovra_text(TextRole::Body, cx).child("Explore subjects mentioned in your current saved details. Counts show how many details mention each subject. These labels do not prove a relationship."))
-            .child(design::button("memory-subjects-close", "Back to saved knowledge", cx)
-                .self_start().max_w_full().disabled(busy)
-                .on_click(cx.listener(|view, _, _, cx| view.load(cx))))
-            .child(div().id("memory-subjects-input").test_support().w_full().min_w_0().child(Input::new(&self.subject_search).aria_label("Search knowledge subjects")))
-            .child(design::button("memory-subjects-search", "Search subjects", cx)
-                .self_start().max_w_full().disabled(busy)
-                .on_click(cx.listener(|view, _, _, cx| view.search_subjects(cx))));
-        if busy {
-            panel = panel.child(
+        let query = &self.subject_query;
+        let from_start = query.search.is_empty() && query.after.is_none();
+        let most = if from_start {
+            self.most_mentioned(cx)
+        } else {
+            None
+        };
+        let names = self.state.subjects.subjects.iter().enumerate();
+        v_flex()
+            .id("memory-subject-directory")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .child(parts::caption(
+                "memory-subjects-what",
+                "These names come up in what is saved about you. Press one to see what mentions it.",
+                cx,
+            ))
+            .children(most)
+            .child(
                 div()
-                    .id("memory-subjects-loading")
-                    .test_support()
-                    .role(gpui_kit::Role::Status)
-                    .aria_label("Finding subjects…")
-                    .child("Finding subjects…"),
-            );
-        } else if let Some(error) = &self.state.error {
-            panel = panel.child(
-                div()
-                    .id("memory-subjects-error")
-                    .test_support()
-                    .role(gpui_kit::Role::Alert)
-                    .aria_label(error.clone())
-                    .child(error.clone()),
-            );
-        } else if self.state.subjects.subjects.is_empty() {
-            let message = if self
-                .subject_query
-                .as_ref()
-                .is_some_and(|query| !query.search.trim().is_empty() || query.after.is_some())
-            {
-                "No subjects match this page. Try another name or start again from the beginning."
-            } else {
-                "No subjects have been identified yet. Your saved details are still available in saved knowledge."
-            };
-            panel = panel.child(
-                div()
-                    .id("memory-subjects-empty")
-                    .test_support()
-                    .aria_label(message)
-                    .child(message),
-            );
-        }
-        for (index, subject) in self.state.subjects.subjects.iter().enumerate() {
-            let name = subject.name.clone();
-            let count = format!(
-                "{} saved {}",
-                subject.details,
-                if subject.details == 1 {
-                    "detail"
-                } else {
-                    "details"
-                }
-            );
-            panel = panel.child(
-                v_flex()
-                    .id(("memory-subject-row", index))
+                    .id("memory-subjects-input")
                     .test_support()
                     .w_full()
                     .min_w_0()
-                    .gap(t.space.small)
-                    .p(t.space.medium)
-                    .sovra_surface(Surface::Subtle, cx)
                     .child(
-                        div()
-                            .id(("memory-subject-name", index))
-                            .test_support()
-                            .aria_label(subject.name.clone())
-                            .min_w_0()
-                            .sovra_text(TextRole::Reading, cx)
-                            .child(subject.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .id(("memory-subject-count", index))
-                            .test_support()
-                            .aria_label(count.clone())
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(count),
-                    )
-                    .child(
-                        design::button(("memory-subject-open", index), "View saved details", cx)
-                            .self_start()
-                            .max_w_full()
-                            .disabled(busy)
-                            .on_click(cx.listener(move |view, _, window, cx| {
-                                view.query.subject = Some(name.clone());
-                                view.search
-                                    .update(cx, |input, cx| input.set_value("", window, cx));
-                                view.load(cx);
-                            })),
+                        Input::new(&self.subject_search)
+                            .prefix(Icon::new(IconName::Search).size(t.board.icon_small))
+                            .cleanable(true)
+                            .aria_label("Find a person, place or project"),
                     ),
-            );
-        }
-        let mut paging = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-        if let Some(next) = &self.state.subjects.next {
-            let next = next.clone();
-            paging = paging.child(
-                design::button("memory-subjects-next", "More subjects", cx)
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(mut query) = view.subject_query.clone() {
-                            query.after = Some(next.clone());
-                            view.load_subjects(query, cx);
-                        }
+            )
+            .children(self.subjects_state(cx))
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.hair)
+                    .children(names.map(|(index, subject)| {
+                        let name = subject.name.clone();
+                        let shown = by_itself(&subject.name);
+                        let count = details(subject.details);
+                        parts::row(cx).child(design::in_sight(
+                            parts::short(
+                                ("memory-subject-open", index),
+                                format!("{shown}. {count}"),
+                                Line {
+                                    icon: IconName::Tag,
+                                    state: State::Fine,
+                                    name: shown.into(),
+                                    detail: count.into(),
+                                    told: None,
+                                },
+                                false,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.show_about(name.clone(), window, cx);
+                                },
+                            )),
+                        ))
                     })),
-            );
-        }
-        if self
-            .subject_query
-            .as_ref()
-            .is_some_and(|query| query.after.is_some() || !query.search.is_empty())
-        {
-            paging = paging.child(
-                design::button("memory-subjects-start", "All subjects from the start", cx)
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.subject_search
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        view.load_subjects(MemorySubjectQuery::default(), cx);
-                    })),
-            );
-        }
-        panel.child(paging)
+            )
+            .child(self.turn_subjects(cx))
     }
+
+    /// The names that come up most, each a press away. With only a few names,
+    /// the list of all of them says the same.
+    fn most_mentioned(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = design::tokens(cx);
+        let overview = self
+            .list
+            .page
+            .overview
+            .as_ref()
+            .filter(|overview| overview.more_subjects)?;
+        Some(
+            v_flex()
+                .id("memory-subjects")
+                .test_support()
+                .role(Role::Group)
+                .aria_label("Mentioned most")
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .child(parts::section_title(
+                    "memory-subjects-most",
+                    "Mentioned most",
+                    cx,
+                ))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.small)
+                        .children(
+                            overview
+                                .subjects
+                                .iter()
+                                .enumerate()
+                                .map(|(index, subject)| {
+                                    let name = subject.name.clone();
+                                    let shown = by_itself(&subject.name);
+                                    design::in_sight(
+                                        design::calm_button(
+                                            ("memory-subject", index),
+                                            format!("{shown} · {}", subject.details),
+                                            cx,
+                                        )
+                                        .max_w_full()
+                                        .accessibility_label(format!(
+                                            "{shown}. {}",
+                                            details(subject.details)
+                                        ))
+                                        .on_click(
+                                            cx.listener(move |view, _, window, cx| {
+                                                view.show_about(name.clone(), window, cx);
+                                            }),
+                                        ),
+                                    )
+                                }),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn subjects_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(problem) = self.not_opened("The names", cx) {
+            return Some(problem);
+        }
+        if self.fetching() {
+            return Some(Self::status_line(
+                "memory-subjects-loading",
+                "Looking up the names…",
+                cx,
+            ));
+        }
+        if !self.state.subjects.subjects.is_empty() {
+            return None;
+        }
+        let query = &self.subject_query;
+        if query.search.is_empty() && query.after.is_none() {
+            return Some(parts::quiet(
+                "memory-subjects-empty",
+                "No names yet. They appear here when a saved detail mentions a person, place or project.",
+                None,
+                cx,
+            ));
+        }
+        let words = if query.search.is_empty() {
+            "There are no more names.".to_owned()
+        } else {
+            format!("No match for “{}”.", query.search)
+        };
+        Some(parts::quiet(
+            "memory-subjects-empty",
+            words,
+            Some(
+                design::in_sight(
+                    Self::quiet_press("memory-subjects-all", "Show all names", cx).on_click(
+                        cx.listener(|view, _, window, cx| {
+                            view.subject_search
+                                .update(cx, |input, cx| input.set_value("", window, cx));
+                            view.search_subjects(cx);
+                        }),
+                    ),
+                )
+                .into_any_element(),
+            ),
+            cx,
+        ))
+    }
+
+    fn turn_subjects(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let next = self.state.subjects.next.clone();
+        let later = self.subject_query.after.is_some();
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.medium)
+            .when(later, |paging| {
+                paging.child(design::in_sight(
+                    Self::quiet_press("memory-subjects-start", "From the start", cx)
+                        .disabled(self.fetching())
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.to_top();
+                            view.search_subjects(cx);
+                        })),
+                ))
+            })
+            .children(next.map(|next| {
+                design::in_sight(
+                    Self::quiet_press("memory-subjects-next", "More names", cx)
+                        .disabled(self.fetching())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let mut query = view.subject_query.clone();
+                            query.after = Some(next.clone());
+                            view.to_top();
+                            view.load_subjects(query, cx);
+                        })),
+                )
+            }))
+            .into_any_element()
+    }
+}
+
+/// A name as it stands by itself. Only the word for the person changes: other
+/// names are written as they were said.
+pub(super) fn by_itself(subject: &str) -> String {
+    let said = list::said_name(subject);
+    if said == "you" { "You".into() } else { said }
 }

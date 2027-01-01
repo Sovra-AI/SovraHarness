@@ -7,7 +7,9 @@
 
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Bounds, Pixels, TestAppContext, Window, px, size};
+use gpui_kit::{
+    App, AppContext as _, Bounds, Pixels, ScrollDelta, TestAppContext, Window, point, px, size,
+};
 use sovra_core::NavTab;
 use sovra_core::models::InterfaceScale;
 use sovra_core::skills::{Skill, SkillKind, builtin_skills};
@@ -74,13 +76,13 @@ fn skill_examples_stay_inside_their_cards(cx: &mut TestAppContext) {
                 let tip = tip.label().unwrap_or_default();
                 assert!(tip.contains('/'), "skills tip dropped the shortcut: {tip}");
                 assert!(window.try_find("skills-slash-pill-1").is_some());
-                let long_bounds = assert_example_inside(window, long, &where_);
-                let short_bounds = assert_example_inside(window, short, &where_);
+                let long_bounds = assert_example_inside(window, long, &where_, cx);
+                let short_bounds = assert_example_inside(window, short, &where_, cx);
                 assert!(
                     long_bounds.size.height > short_bounds.size.height * 2.,
                     "the long example should wrap onto more lines than the short one at {where_}: {long_bounds:?} vs {short_bounds:?}"
                 );
-                let procedure_bounds = assert_example_inside(window, procedure, &where_);
+                let procedure_bounds = assert_example_inside(window, procedure, &where_, cx);
                 let procedure_index = card_index(window, procedure);
                 let try_chat = window.find(("skill-use", procedure_index));
                 let try_label = try_chat.label().unwrap_or_default();
@@ -92,7 +94,7 @@ fn skill_examples_stay_inside_their_cards(cx: &mut TestAppContext) {
                     procedure_bounds.bottom() <= try_chat.bounds().top() + px(1.),
                     "example covers Try in chat at {where_}"
                 );
-                let greenhouse_bounds = assert_example_inside(window, greenhouse, &where_);
+                let greenhouse_bounds = assert_example_inside(window, greenhouse, &where_, cx);
                 if width <= 640. {
                     let line = window.rem_size() * 0.75 * 1.5;
                     assert!(
@@ -100,8 +102,8 @@ fn skill_examples_stay_inside_their_cards(cx: &mut TestAppContext) {
                         "folder example stayed one line and runs past the card at {where_}: {greenhouse_bounds:?} line {line:?}"
                     );
                 }
+                assert_example_inside(window, web_address, &where_, cx);
                 let address_index = card_index(window, web_address);
-                assert_example_inside(window, web_address, &where_);
                 assert!(
                     window
                         .try_find(format!("skill-example-{address_index}-slash-pill-1"))
@@ -115,9 +117,42 @@ fn skill_examples_stay_inside_their_cards(cx: &mut TestAppContext) {
     }
 }
 
-fn assert_example_inside(window: &mut Window, skill: &Skill, where_: &str) -> Bounds<Pixels> {
+/// Goes through the Skills page from its top until `look` finds something. Only the cards
+/// near what is on screen are drawn.
+pub(super) fn look_through<T>(
+    window: &mut Window,
+    cx: &mut App,
+    mut look: impl FnMut(&Window) -> Option<T>,
+) -> Option<T> {
+    let page = "sovra-skills-view";
+    let wheel = |window: &mut Window, by: Pixels, cx: &mut App| {
+        window.scroll(page, ScrollDelta::Pixels(point(px(0.), by)), cx);
+        window.render_frame(cx);
+        window.find("skills-column").bounds().top()
+    };
+    let mut top = wheel(window, px(1_000_000.), cx);
+    loop {
+        if let Some(found) = look(window) {
+            return Some(found);
+        }
+        let step = window.find(page).bounds().size.height;
+        let next = wheel(window, -step, cx);
+        if next == top {
+            return None;
+        }
+        top = next;
+    }
+}
+
+fn assert_example_inside(
+    window: &mut Window,
+    skill: &Skill,
+    where_: &str,
+    cx: &mut App,
+) -> Bounds<Pixels> {
     let copy = skill.friendly_card_copy();
-    let index = card_index(window, skill);
+    let index = look_through(window, cx, |window| find_card(window, skill))
+        .unwrap_or_else(|| panic!("missing card {} at {where_}", copy.friendly_title));
     let card = window.find(("skill-card", index));
     let card_text = window.find(("skill-card-text", index));
     let label = card_text.label().unwrap_or_default();
@@ -159,19 +194,22 @@ fn assert_example_inside(window: &mut Window, skill: &Skill, where_: &str) -> Bo
 }
 
 pub(super) fn card_index(window: &Window, skill: &Skill) -> usize {
+    find_card(window, skill)
+        .unwrap_or_else(|| panic!("missing card {}", skill.friendly_card_copy().friendly_title))
+}
+
+fn find_card(window: &Window, skill: &Skill) -> Option<usize> {
     let copy = skill.friendly_card_copy();
-    (0..160)
-        .find(|&index| {
-            window
-                .try_find(("skill-card-text", index))
-                .is_some_and(|card| {
-                    card.label().is_some_and(|label| {
-                        label.contains(copy.friendly_title.as_str())
-                            && label.contains(copy.example_display.as_str())
-                    })
+    (0..160).find(|&index| {
+        window
+            .try_find(("skill-card-text", index))
+            .is_some_and(|card| {
+                card.label().is_some_and(|label| {
+                    label.contains(copy.friendly_title.as_str())
+                        && label.contains(copy.example_display.as_str())
                 })
-        })
-        .unwrap_or_else(|| panic!("missing card {}", copy.friendly_title))
+            })
+    })
 }
 
 #[gpui_kit::test]

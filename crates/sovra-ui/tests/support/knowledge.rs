@@ -9,7 +9,14 @@ pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App
         let bounds = target.bounds();
         let viewport = window.find("sovra-knowledge-view").bounds();
         let center = bounds.center().y;
-        if target.visible() && center >= viewport.top() && center <= viewport.bottom() {
+        // The page passes under the search box, which takes the press there.
+        let of_the_box = matches!(&id, ElementId::Name(name) if name.starts_with("explore-"));
+        let covered = !of_the_box
+            && window.try_find("knowledge-search-bar").is_some_and(|bar| {
+                let bar = bar.bounds();
+                bar.top() <= center && center <= bar.bottom()
+            });
+        if target.visible() && !covered && center >= viewport.top() && center <= viewport.bottom() {
             return;
         }
         window.scroll(
@@ -19,4 +26,25 @@ pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App
         );
     }
     panic!("Could not reach {id:?} on the Knowledge page");
+}
+
+/// Goes to one of the places of Knowledge the way a person does: back to the
+/// home page if another one is open, then its **See all**, or the menu.
+pub(super) fn open(window: &mut Window, id: &'static str, cx: &mut App) {
+    window.render_frame(cx);
+    if window.try_find("knowledge-overview").is_some() {
+        window.click("knowledge-overview", cx);
+        window.render_frame(cx);
+    }
+    if matches!(
+        id,
+        "knowledge-help" | "knowledge-happened" | "knowledge-menu-map"
+    ) {
+        window.click("knowledge-more", cx);
+        window.render_frame(cx);
+    } else {
+        reveal(window, id, cx);
+    }
+    window.click(id, cx);
+    window.render_frame(cx);
 }

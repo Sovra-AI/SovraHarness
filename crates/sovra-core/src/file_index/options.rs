@@ -45,22 +45,23 @@ impl DocumentBudget {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::LowerMemory => "Lower memory · 64 MiB",
-            Self::Standard => "Standard · 256 MiB",
-            Self::Large => "Large · 1 GiB",
+            Self::LowerMemory => "Smaller documents",
+            Self::Standard => "Most documents",
+            Self::Large => "Very large documents",
         }
     }
 
+    /// The exact limits, for the small text under the choice.
     pub const fn details(self) -> &'static str {
         match self {
             Self::LowerMemory => {
-                "Per document: up to 64 MiB source, 16 MiB extracted text and 64 MiB unpacked content."
+                "Uses the least memory. Reads documents of up to 64 MB, with up to 16 MB of words in each."
             }
             Self::Standard => {
-                "Per document: up to 256 MiB source, 64 MiB extracted text and 256 MiB unpacked content."
+                "Right for almost everyone. Reads documents of up to 256 MB, with up to 64 MB of words in each."
             }
             Self::Large => {
-                "Per document: up to 1 GiB source, 256 MiB extracted text and 1 GiB unpacked content."
+                "Uses the most memory. Reads documents of up to 1 GB, with up to 256 MB of words in each."
             }
         }
     }
@@ -79,7 +80,7 @@ impl ScanOptions {
                 | "$recycle.bin"
                 | "system volume information"
         ) {
-            Some("protected credential or system folder")
+            Some("folders for passwords and for the computer itself are never read")
         } else if holds_secrets(&lower) {
             // Not a choice: switching hidden files on must not read sign-in
             // keys into search, the model's context or an embedding service.
@@ -92,7 +93,7 @@ impl ScanOptions {
                 "target" | "node_modules" | "vendor" | "dist" | "build" | "__pycache__"
             )
         {
-            Some("generated folders are switched off")
+            Some("folders that programs make for themselves are switched off")
         } else {
             None
         }
@@ -143,16 +144,13 @@ mod tests {
             assert_eq!(budget.source_bytes(), source * 1024 * 1024);
             assert_eq!(budget.text_bytes(), text * 1024 * 1024);
             assert_eq!(budget.expanded_bytes(), budget.source_bytes());
-            assert!(
-                budget
-                    .label()
-                    .contains(if source == 1024 { "GiB" } else { "MiB" })
-            );
-            assert!(
-                budget
-                    .details()
-                    .contains(&format!("{text} MiB extracted text"))
-            );
+            // The choice itself is in plain words; the exact limits follow in the
+            // small text, and they are the ones that are kept to.
+            assert!(!budget.label().contains(|c: char| c.is_ascii_digit()));
+            for limit in [budget.source_bytes(), budget.text_bytes() as u64] {
+                let words = crate::file_index::live::size_words(limit);
+                assert!(budget.details().contains(&words), "{words}");
+            }
             let encoded = serde_json::to_string(&budget).unwrap();
             assert_eq!(
                 serde_json::from_str::<DocumentBudget>(&encoded).unwrap(),

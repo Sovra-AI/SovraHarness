@@ -1,8 +1,9 @@
 //! Explicitly opened history. Only public dialogue records, never raw trace
 //! entries, tool calls, tool output, hidden model text or protocol prompts.
+use super::super::folders::within;
 use super::{
-    Agent, ConfigVariables, GOOGLE_DIRS, Path, Provider, database, fs, gemini_records, gemini_root,
-    opencode_index, valid_id,
+    Agent, ConfigVariables, GOOGLE_DIRS, Path, Provider, database, fs, gemini_files, gemini_header,
+    gemini_root, opencode_index, valid_id,
 };
 use serde_json::Value;
 use sovra_core::code::terminal_agents::Entry;
@@ -31,6 +32,8 @@ pub(in crate::code::terminal_agents) fn conversation(
 }
 
 pub(super) fn open_local(path: &Path) -> Option<fs::File> {
+    #[cfg(test)]
+    crate::code::terminal_agents::testing::file_opened();
     if fs::canonicalize(path).ok()? != path || !fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
@@ -100,11 +103,9 @@ fn antigravity(id: &str, folder: &str, home: &Path) -> Vec<Entry> {
             continue;
         };
         if !paths.is_empty()
-            && !paths.iter().any(|uri| {
-                super::workspace(uri).is_some_and(|p| {
-                    p == folder || super::matches_project(&p, &[folder.to_owned()])
-                })
-            })
+            && !paths
+                .iter()
+                .any(|uri| super::workspace(uri).is_some_and(|p| p == folder || within(&p, folder)))
         {
             continue;
         }
@@ -141,8 +142,13 @@ fn gemini(id: &str, folder: &str, home: &Path, vars: &ConfigVariables) -> Vec<En
     use sha2::{Digest as _, Sha256};
     let hash = crate::download::hex(&Sha256::digest(folder.as_bytes()));
     let mut result = Vec::new();
-    gemini_records(&gemini_root(home, vars), |meta, file, _| {
-        if meta.session_id != id || meta.project_hash != hash {
+    gemini_files(&gemini_root(home, vars), |path| {
+        let Some(file) = open_local(path) else {
+            return false;
+        };
+        if gemini_header(&file)
+            .is_none_or(|(meta, _)| meta.session_id != id || meta.project_hash != hash)
+        {
             return false;
         }
         result = recent(file, gemini_entry);
@@ -183,7 +189,7 @@ fn gemini_entry(record: &Value) -> Option<Entry> {
 }
 
 fn opencode(id: &str, folder: &str, home: &Path, vars: &ConfigVariables) -> Vec<Entry> {
-    let Some(db) = opencode_index(home, vars) else {
+    let Some(db) = opencode_index(home, vars).and_then(|path| database(&path)) else {
         return Vec::new();
     };
     // Keep the session/folder check and dialogue lookup in one snapshot.

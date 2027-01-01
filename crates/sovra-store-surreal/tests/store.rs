@@ -931,6 +931,41 @@ async fn chat_threads_save_list_and_soft_delete() {
     assert_eq!(after_delete[0].id, "sched-run-1");
 }
 
+/// What was shown before must not be shown again once Sovra is locked.
+#[tokio::test]
+async fn a_locked_store_shows_no_chat_it_showed_before() {
+    let dir = std::env::temp_dir().join(format!("sovra-shown-chats-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let vault = test_vault(0x5a);
+    let store = SurrealStore::open_encrypted(&dir, &vault).await.unwrap();
+    let mut thread = sovra_core::ChatThread::new("chat-1", Timestamp(1));
+    thread.title = "Secret plans".into();
+    store.save_chat_thread(&thread).await.unwrap();
+    assert_eq!(store.chat_summaries(10).await.unwrap().len(), 1);
+    assert!(store.shared_chat_thread("chat-1").await.unwrap().is_some());
+    // Until then a save is shown at once, at whatever time it says it was made.
+    thread.title = "Other plans".into();
+    store.save_chat_thread(&thread).await.unwrap();
+    let list = store.chat_summaries(10).await.unwrap();
+    let open = store.shared_chat_thread("chat-1").await.unwrap().unwrap();
+    assert_eq!(
+        (&*list[0].title, &*open.title),
+        ("Other plans", "Other plans")
+    );
+
+    vault.lock();
+    let refused = store.list_chat_threads(10).await.unwrap_err().to_string();
+    assert_eq!(
+        store.chat_summaries(10).await.unwrap_err().to_string(),
+        refused
+    );
+    let open = store.shared_chat_thread("chat-1").await;
+    assert_eq!(open.unwrap_err().to_string(), refused);
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn older_chat_messages_load_without_inventing_a_model() {
     let message: sovra_core::ChatMessage = serde_json::from_value(serde_json::json!({

@@ -582,6 +582,19 @@ pub struct SyncedGroup {
     pub subject: String,
 }
 
+impl SyncedGroup {
+    /// The name a person reads. Until the phone told it, its id would be a row
+    /// of digits that says nothing to them.
+    pub fn title(&self) -> &str {
+        let subject = self.subject.trim();
+        if subject.is_empty() {
+            "Group without a name"
+        } else {
+            subject
+        }
+    }
+}
+
 /// Contacts and groups known to a linked `WhatsApp` session.
 ///
 /// An empty snapshot must not invent people or groups, and must not wipe
@@ -699,6 +712,19 @@ pub enum ConnectionCommand {
         keep: String,
         merge: String,
     },
+    /// Separate a card that was joined onto another one, by the id it had.
+    SeparatePeople {
+        card: String,
+    },
+    /// Remember that two saved people are different ones, so that Sovra does not
+    /// ask again, or forget that (`different: false`).
+    TellPeopleApart {
+        a: String,
+        b: String,
+        different: bool,
+    },
+    /// Ask the linked `WhatsApp` account for its people once more.
+    AskForPeople,
 }
 
 /// Events emitted by `sovra-runtime` back to the UI.
@@ -722,6 +748,12 @@ pub enum ConnectionEvent {
     KindProbed(crate::connection_catalogue::ProbeReport),
     /// The people list changed. Other connection rows are untouched.
     PeopleChanged(crate::people::PeopleBook),
+    /// Something a person asked for on the People page did not work. It is said
+    /// there, beside what it is about.
+    PeopleProblem {
+        about: crate::people::PeopleTopic,
+        message: String,
+    },
     /// Stored `WhatsApp` groups changed. People and other rows are untouched.
     GroupsChanged(Vec<SyncedGroup>),
     /// The chats Sovra may message without asking changed.
@@ -818,6 +850,8 @@ impl ConnectionsState {
             ConnectionEvent::PeopleChanged(people) => {
                 self.people.clone_from(people);
             }
+            // The page that asked shows it, and nothing saved is any different.
+            ConnectionEvent::PeopleProblem { .. } => {}
             ConnectionEvent::TrustChanged(trusted) => {
                 self.trusted_recipients.clone_from(trusted);
             }

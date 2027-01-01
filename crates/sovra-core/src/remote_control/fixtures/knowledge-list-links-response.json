@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "from": "Mia",
+      "id": "relation-1-0",
+      "to": "The Print Room",
+      "where": "contacts.md",
+      "words": "works at"
+    }
+  ],
+  "next": null,
+  "part": "links",
+  "total": 1
+}

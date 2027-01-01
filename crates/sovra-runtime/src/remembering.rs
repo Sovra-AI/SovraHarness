@@ -27,6 +27,21 @@ pub(crate) struct Selection {
     pause_epoch: u64,
 }
 
+impl Selection {
+    /// How remembering stands, as far as the settings say.
+    fn status(&self) -> MemoryStatus {
+        if !self.initialized {
+            MemoryStatus::Loading
+        } else if !self.enabled {
+            MemoryStatus::Paused
+        } else if self.harness.is_none() {
+            MemoryStatus::WaitingForModel
+        } else {
+            MemoryStatus::Ready
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct MemoryControl {
     sender: watch::Sender<Selection>,
@@ -83,6 +98,18 @@ impl MemoryControl {
             selection.one_at_a_time = one_at_a_time;
             true
         });
+    }
+
+    /// How remembering stands now, for whoever is not at the window.
+    pub(crate) fn status(&self) -> MemoryStatus {
+        match self.sender.borrow().status() {
+            MemoryStatus::Ready | MemoryStatus::WaitingForModel
+                if !self.requested.load(Ordering::SeqCst) =>
+            {
+                MemoryStatus::Paused
+            }
+            status => status,
+        }
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -303,14 +330,7 @@ impl Worker {
             .await;
             return false;
         }
-        self.status(if !selection.enabled {
-            MemoryStatus::Paused
-        } else if selection.harness.is_none() {
-            MemoryStatus::WaitingForModel
-        } else {
-            MemoryStatus::Ready
-        })
-        .await;
+        self.status(selection.status()).await;
         true
     }
     async fn run(mut self) {

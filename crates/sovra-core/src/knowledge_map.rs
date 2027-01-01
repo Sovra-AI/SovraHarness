@@ -251,11 +251,7 @@ impl MapPage {
             let id = self.node(
                 Layer::People,
                 format!("contact-group:{}", group.id),
-                if group.subject.is_empty() {
-                    &group.id
-                } else {
-                    &group.subject
-                },
+                group.title(),
                 "WhatsApp group",
             );
             self.member(Layer::People, &id);
@@ -286,6 +282,20 @@ mod tests {
         page.merge(next);
         assert_eq!(page.nodes["source:1"].detail, "Full wording");
     }
+    /// Regression: a group whose name the phone had not told yet stood on the map
+    /// as a row of digits.
+    #[test]
+    fn a_group_without_a_name_is_not_shown_by_its_id() {
+        let group = crate::connections::SyncedGroup {
+            id: "120363222@g.us".into(),
+            subject: " ".into(),
+        };
+        let mut page = MapPage::default();
+        page.people(&crate::people::PeopleBook::default(), &[group]);
+        let node = &page.nodes["contact-group:120363222@g.us"];
+        assert_eq!(node.label, "Group without a name");
+    }
+
     #[test]
     fn collections_share_provenance_without_merging_equal_labels() {
         let mut page = MapPage::default();

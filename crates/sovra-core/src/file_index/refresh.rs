@@ -13,6 +13,17 @@ const COOLDOWN_SCANS: u64 = 4;
 const LONGEST_COOLDOWN_MS: u64 = RECONCILE_MS;
 const RECONCILE_SCANS: u64 = 10;
 const LONGEST_RECONCILE_MS: u64 = 2 * 60 * 60 * 1_000;
+/// Reading a file again costs the whole file, however little of it changed: its text is
+/// decoded, cut into passages, analysed and saved as a new version.
+const REST_PER_MIB_MS: u64 = 60 * 1_000;
+
+/// How long a file of this size is left alone after it was read, when nobody asks for
+/// it. Without a rest one 8 MB log that gained a line every few seconds kept a third of a
+/// processor core busy. Nothing for a file so small that a folder's own pause is longer.
+pub fn reading_rest_ms(bytes: u64) -> Option<u64> {
+    let rest = bytes.saturating_mul(REST_PER_MIB_MS) / (1024 * 1024);
+    (rest > COOLDOWN_MS).then_some(rest.min(LONGEST_RECONCILE_MS))
+}
 
 #[derive(Debug, Clone)]
 pub struct RefreshSchedule {
@@ -81,6 +92,12 @@ impl RefreshSchedule {
             .clamp(RECONCILE_MS, LONGEST_RECONCILE_MS);
         self.reconcile_at = now.saturating_add(pause);
     }
+
+    /// The scan that just finished left a file alone that may be read after `wait`. It may
+    /// not change again by then, so nothing else would bring the folder back in time.
+    pub fn look_again(&mut self, now: u64, wait: u64) {
+        self.reconcile_at = self.reconcile_at.min(now.saturating_add(wait));
+    }
 }
 
 #[cfg(test)]
@@ -131,5 +148,41 @@ mod tests {
             assert!(!schedule.due(took + unasked - 1), "{took}");
             assert!(schedule.due(took + unasked), "{took}");
         }
+    }
+    #[test]
+    fn large_files_rest_in_proportion_to_their_size() {
+        const MIB: u64 = 1024 * 1024;
+        const MINUTE: u64 = 60_000;
+        for (bytes, rest) in [
+            (0, None),
+            (200 * 1024, None),
+            // The folder rests this long after any change.
+            (MIB / 2, None),
+            (MIB, Some(MINUTE)),
+            (8 * MIB, Some(8 * MINUTE)),
+            (500 * MIB, Some(120 * MINUTE)),
+            (u64::MAX, Some(120 * MINUTE)),
+        ] {
+            assert_eq!(reading_rest_ms(bytes), rest, "{bytes}");
+        }
+    }
+
+    #[test]
+    fn a_file_left_for_later_brings_the_folder_back_when_its_rest_is_over() {
+        const MINUTE: u64 = 60_000;
+        let mut schedule = RefreshSchedule::new(0, true);
+        schedule.started(0);
+        schedule.finished(200, 200);
+        schedule.look_again(200, 4 * MINUTE);
+        assert!(!schedule.due(200 + 4 * MINUTE - 1));
+        assert!(schedule.due(200 + 4 * MINUTE));
+        // That look plans the next one, which nothing brings forward.
+        schedule.started(5 * MINUTE);
+        schedule.finished(5 * MINUTE, 200);
+        assert!(!schedule.due(20 * MINUTE - 1));
+        assert!(schedule.due(20 * MINUTE));
+        // A regular check that comes sooner is not put off.
+        schedule.look_again(5 * MINUTE, 60 * MINUTE);
+        assert!(schedule.due(20 * MINUTE));
     }
 }

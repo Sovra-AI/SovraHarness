@@ -1,0 +1,19 @@
+{
+  "can_change": false,
+  "chat": {
+    "id": "chat-2",
+    "project": "garden",
+    "title": "Garden party"
+  },
+  "current": false,
+  "earlier": [],
+  "from": "From the chat “Garden party”",
+  "id": "fact:b",
+  "now": "fact:c",
+  "saved_ms": 1799000000000,
+  "source": {
+    "saved_ms": 1798999000000,
+    "words": "I think Mia's birthday is 3 May."
+  },
+  "text": "Mia's birthday is 3 May"
+}

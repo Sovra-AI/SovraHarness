@@ -490,7 +490,7 @@ fn agent_row(board: &AgentBoard, card: &AgentCard, room: usize) -> Value {
         "plan": card.plan.map(|(done, total)| json!({ "done": done, "total": total })),
         "files_changed": card.files.len(),
         "changing_now": card.changing().len(),
-        "shared_files": board.overlaps(&card.id).len(),
+        "shared_files": board.overlap_count(card),
         // Messages for it that go out by themselves, and those held for the person
         // to pass on. `next` is the one `send_waiting` sends, shown in full first.
         "waiting": card.waiting,

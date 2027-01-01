@@ -1,7 +1,7 @@
 # Skills and folder knowledge
 
 Use **Skills** to discover what Sovra can do and keep reusable instructions.
-Use **Knowledge → Files** to grant access to folders and search their saved text.
+Use **Knowledge → Folders** to grant access to folders and search their saved text.
 Neither an imported skill nor a model's request grants access to new files or tools.
 
 ## Find and use a skill
@@ -102,34 +102,13 @@ box.
 While Sovra is looking, it says **Looking through what has already happened.**
 If nothing qualifies, it says **Nothing has been found yet.** If it cannot
 look, it says **Sovra could not look for patterns just now. Nothing was sent
-off this computer.** Quitting Sovra clears this history. The next time you open
-it, before anything new happens, the empty sentence is back.
+off this computer.** Quitting Sovra clears this history.
 
-The same section is [What has happened](knowledge.md#what-has-happened). Each
-line is a suggestion. The note there says these are suggestions, not saved
-facts and not new skills. Nothing is taught to a model, and nothing leaves
-this computer. A pattern drops out when a source it relied on is withdrawn or
-replaced, or when that use is no longer allowed.
-
-**Choose which helper to try first** (`/try-first`) names the helper that has
-succeeded more often than every other helper, and says how many times it
-succeeded and how many times it failed. If no helper has succeeded, or two
-helpers share the highest success count, it says **Nothing has been found
-yet.** The helper stays as it is. Teaching stays off.
-
-**See what is ready to teach** (`/what-to-teach`) says whether work already
-saved on this computer is ready to teach, needs more care before teaching, or
-is out of date for teaching. A ready line ends with **Nothing starts until you
-teach it yourself.** If nothing qualifies, it says **Nothing has been found
-yet.** Teaching starts only when you start it on **Training**.
-
-When a look offers a helper, Knowledge shows **Add this helper**. The status
-says **A helper is ready for you to add:** the helper's title. **It is not
-added until you choose Add this helper.** **Add the helper you were offered**
-(`/confirm-helper` with no extra words) is that same choice. After you add it,
-Sovra says **You added** the helper's title. **It is a helper now. Nothing was
-taught to a model, and nothing left this computer.** If there is no offer, it
-says **Choose Add this helper in Knowledge. Nothing was added.**
+The other three cards open [What has happened](knowledge.md#what-has-happened) in
+Knowledge, where each answer is described. Each line is a suggestion, not a saved
+fact and not a new skill. Nothing is taught to a model, and nothing leaves this
+computer. A pattern drops out when a source it relied on is withdrawn or replaced,
+or when that use is no longer allowed.
 
 A plugin can ask the same kind of question about its own allowed activity. The
 answer is the measures and whether similar steps succeeded or failed. It does
@@ -210,11 +189,11 @@ to select the screen for [review](projects.md#record-a-meeting). Only
 
 ## Add and read folders
 
-1. Open **Knowledge → Files** and add folders, or send `/index-folder` in chat
+1. Open **Knowledge → Folders** and add folders, or send `/index-folder` in chat
    and choose **Connect folder**.
 2. Select one or more folders in the native picker. Cancelling keeps your chat draft.
-3. Wait for scan progress and review the **Scan report** for unreadable, skipped,
-   or partially read files. Registration alone does not mean a folder is fully read.
+3. Open the folder to follow the reading, and choose **What could not be read** for
+   files that were left out or read only partly. An added folder is not yet a read one.
 4. Search the indexed text or ask a question in chat. Open citations to check the
    saved passage against its source.
 
@@ -236,11 +215,11 @@ all original bytes. Ordinary chat and eligible helpers can retrieve relevant
 passages without a filename in the question. The query's folder grants still
 bound access. External models may receive retrieved passages when answering.
 
-Use **Refresh** to reconcile changes, or **Retry scan** after a failed,
-interrupted, or cancelled scan. **Pause updates** stops automatic updates;
-cancelling a scan also pauses them. **Remove**, then **Remove index**, revokes
+**Settings for this folder**, inside an open folder, has **Keep up to date by itself**,
+**Read again**, what to read, search by meaning and training. **Stop** while a folder is
+being read also turns its updates off. **Stop using this folder**, which asks once, revokes
 indexed retrieval and deletes that folder's index and saved quotations without
-changing the original files. Sovra says the folder is being removed until it
+changing the original files. The folder says **Being forgotten…** until it
 leaves the list. The relationships Sovra read from the folder by itself are out of
 sight at once and deleted while it runs. Relationships you accepted keep their
 quotation in the index but are no longer shown, because their source is gone.
@@ -249,7 +228,7 @@ Re-adding a folder does not restore old revoked access references.
 A file that is gone leaves the search at the next scan, and its history stays. This also
 works when some folders could not be read: what Sovra read from those before is kept, and
 everything else is brought up to date. A cancelled scan takes nothing out. On Linux, files of
-a disk that is not connected are kept until it is back, and the **Scan report** names the disk.
+a disk that is not connected are kept until it is back, and **What could not be read** names the disk.
 
 On Linux, a folder can contain other drives and parts of the system. Sovra reads
 ordinary disks inside it, and leaves these out:
@@ -259,12 +238,12 @@ ordinary disks inside it, and leaves these out:
 - the system's own view of running programs and devices (`/proc`, `/sys`), which holds no
   saved files and can show passwords
 
-The **Scan report** names each one. Add a network drive or an image as its own folder to
+**What could not be read** names each one. Add a network drive or an image as its own folder to
 include it. The system's own view can't be added. If an earlier version of Sovra stored
-files from it, they are deleted while Sovra runs, and the scan report says so. On macOS
+files from it, they are deleted while Sovra runs, and **What could not be read** says so. On macOS
 and Windows no drive is left out for this reason.
 
-Folder settings control document-reading budgets and optional meaning search.
+**Settings for this folder** has how large a document may be, and search by meaning.
 For supported formats, partial-reading warnings, saved-text navigation, and
 resource limits, see [Files](files.md#folder-indexing-versus-attachments).
 For progress and classification, see [File understanding](file-ontology.md).
@@ -280,7 +259,7 @@ For progress and classification, see [File understanding](file-ontology.md).
   History is not a byte-for-byte backup of the original file, and it is not
   where a saved answer keeps its wording.
 - `/map-files` proposes relationships grounded in source passages. Review and
-  explicitly save a proposal in **Knowledge → Relationships & categories** before it becomes reviewed knowledge. Model
+  explicitly save a proposal in **Knowledge → Waiting for you** before it becomes reviewed knowledge. Model
   confidence is not a calibrated truth score. Source access, provenance, and
   revocation remain separate from accepting an interpretation.
 - `/file-findings` (**See what's in your folders**) lets a helper use what Sovra
@@ -330,19 +309,21 @@ versions. Partial text remains labelled even when every saved part has been read
 
 ## Save the wording you read
 
-On **Your folders**, search first, then press **Save this answer** under the
-passage you want to keep. You do not need a shortcut to do this.
+In **Knowledge → Folders**, use **Search in files**, then press **Save this answer** under the
+passage you want to keep. An open file has the same button. You do not need a shortcut to do this.
 
-The saved card names three things:
+The saved answer names three things:
 
 - **File** — the file the passage came from.
 - **Passage** — the lines and the wording Sovra read.
 - **Read on** — the day that version was read, on your own clock. This is not a date written
   in the file, and it is not the time the file was last modified.
 
-The folder index keeps the quotation and its citation across restarts. Repeated saves of the same passage keep one card. Search again to
-see the updated text. The card under **Answers you saved** still shows the
-wording, file, lines, and read date from the version you saved.
+The folder index keeps the quotation and its citation across restarts. Repeated saves of the same passage keep one answer. Search again to
+see the updated text. The one under **Saved answers** still shows the
+wording, file, lines, and read date from the version you saved. Open it and choose
+**Remove this answer** to forget it; Sovra asks once, and a company record made from it
+keeps its own copy.
 
 Saving does not change the file. If you remove the folder, that saved answer
 is deleted with its grant. `/file-history` still only inspects retained
@@ -366,7 +347,7 @@ upgrading. The local model's contract ID is stored with its vectors, and changin
 the bundled model rebuilds them. Folder removal revokes access and deletes its
 search data.
 
-**Change search helper** offers the built-in helper and configured services.
+**Use another helper**, in **Settings for this folder**, offers the built-in helper and configured services.
 Choosing a service explicitly authorizes sending this folder's extracted passages
 and future questions to that destination. The supported transports are Ollama
 `/api/embed` and compatible `/embeddings`; requests may incur costs. Editing the

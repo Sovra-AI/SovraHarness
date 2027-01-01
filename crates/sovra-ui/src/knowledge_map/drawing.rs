@@ -1,8 +1,16 @@
-use super::*;
-use crate::memory_view::Frame;
+//! The picture itself: the lines, the points and their names, and how the
+//! pointer and the keyboard move it.
+use super::{Context, MapView, OptionKey, Scene, Shell, layer_colours};
+use crate::design::{self, SovraStyled as _, TextRole};
+use crate::memory_view::{Frame, Viewport};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
-    Bounds, Hsla, MouseButton, PathBuilder, Pixels, Point, ScrollDelta, canvas, fill, point, size,
+    Bounds, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement as _, PathBuilder, Pixels, Point, Role, ScrollDelta,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, canvas, div, fill,
+    point, size,
 };
+use sovra_core::knowledge_map::Layer;
 
 pub(super) fn zoom(
     shell: &mut Shell,
@@ -21,6 +29,45 @@ pub(super) fn zoom(
         cx.notify();
     }
 }
+/// Shows all of it again.
+pub(super) fn fit(shell: &mut Shell, cx: &mut Context<Shell>) {
+    shell.knowledge_map.camera = Viewport::default();
+    cx.notify();
+}
+
+/// Moves and zooms the map with the keys. Whatever else a key does is left to
+/// the page around it.
+fn key(shell: &mut Shell, event: &KeyDownEvent, window: &Window, cx: &mut Context<Shell>) {
+    let held = &event.keystroke.modifiers;
+    if held.control || held.alt || held.platform || held.function {
+        return;
+    }
+    let step = design::tokens(cx).graph.hit.to_pixels(window.rem_size()) * 2.;
+    let none = Pixels::ZERO;
+    let by = match event.keystroke.key.as_str() {
+        "left" => point(step, none),
+        "right" => point(-step, none),
+        "up" => point(none, step),
+        "down" => point(none, -step),
+        "+" | "=" => {
+            zoom(shell, design::tokens(cx).graph.zoom_step, None, cx);
+            return cx.stop_propagation();
+        }
+        "-" => {
+            zoom(shell, design::tokens(cx).graph.zoom_step.recip(), None, cx);
+            return cx.stop_propagation();
+        }
+        "0" => {
+            fit(shell, cx);
+            return cx.stop_propagation();
+        }
+        _ => return,
+    };
+    shell.knowledge_map.camera.pan += by;
+    cx.stop_propagation();
+    cx.notify();
+}
+
 fn node_diameter(scene: &Scene, index: usize, base: Pixels, hub: Pixels, zoom: f32) -> Pixels {
     let diameter = if scene.nodes[index].hub {
         hub
@@ -42,6 +89,7 @@ fn node_at(
     cx: &Context<Shell>,
 ) -> Option<usize> {
     let frame = state.frame?;
+    let area = state.area?;
     let ink = design::tokens(cx).graph;
     let rem = window.rem_size();
     let base = ink.node.to_pixels(rem);
@@ -63,7 +111,7 @@ fn node_at(
             let p = screen(i);
             let distance = (at.x - p.x).abs().max((at.y - p.y).abs());
             let radius = node_diameter(scene, i, base, hub, state.camera.zoom) * 0.5;
-            (frame.bounds.contains(&p) && distance <= tap.max(radius)).then_some((i, distance))
+            (area.contains(&p) && distance <= tap.max(radius)).then_some((i, distance))
         })
         .min_by_key(|&(_, distance)| distance)
         .map(|(i, _)| i)
@@ -84,15 +132,27 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
     let draw_members = state.on(OptionKey::Membership);
     let draw_links = state.on(OptionKey::Relationships);
     let weak = cx.weak_entity();
+    let (bar, zoom_bar) = (super::floats::bar_room(cx), super::floats::zoom_room(cx));
     let drawing = canvas(
-        move |bounds, window, cx| {
+        move |area, window, cx| {
+            // The bars float over the top and the bottom, so the whole map lies
+            // between them. What is moved goes on to the edge.
+            let rem = window.rem_size();
+            let high = bar.to_pixels(rem).min(area.size.height * 0.35);
+            let low = zoom_bar.to_pixels(rem).min(area.size.height * 0.2);
             let frame = Frame {
-                bounds,
-                pad: ink.hit.to_pixels(window.rem_size()),
+                bounds: Bounds::new(
+                    point(area.left(), area.top() + high),
+                    size(area.size.width, area.size.height - high - low),
+                ),
+                pad: ink.hit.to_pixels(rem),
             };
             weak.update(cx, |shell, cx| {
-                if shell.knowledge_map.frame != Some(frame) {
+                if shell.knowledge_map.frame != Some(frame)
+                    || shell.knowledge_map.area != Some(area)
+                {
                     shell.knowledge_map.frame = Some(frame);
+                    shell.knowledge_map.area = Some(area);
                     shell.knowledge_map.hover = None;
                     // Labels are GPUI elements laid out before the canvas is measured.
                     // Rebuild them against the new bounds after this frame is presented.
@@ -102,13 +162,13 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
             .ok();
             frame
         },
-        move |_, frame, window, _| {
+        move |area, frame, window, _| {
             let rem = window.rem_size();
             let spacing = ink.hit.to_pixels(rem);
-            let mut x = frame.bounds.left() + view.pan.x % spacing;
-            while x < frame.bounds.right() {
-                let mut y = frame.bounds.top() + view.pan.y % spacing;
-                while y < frame.bounds.bottom() {
+            let mut x = area.left() + view.pan.x % spacing;
+            while x < area.right() {
+                let mut y = area.top() + view.pan.y % spacing;
+                while y < area.bottom() {
                     window.paint_quad(fill(
                         Bounds::new(point(x, y), size(ink.line, ink.line)),
                         ink.grid,
@@ -138,10 +198,10 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                         continue;
                     }
                     let (a, b) = (points[e.from], points[e.to]);
-                    if a.x.max(b.x) < frame.bounds.left()
-                        || a.y.max(b.y) < frame.bounds.top()
-                        || a.x.min(b.x) > frame.bounds.right()
-                        || a.y.min(b.y) > frame.bounds.bottom()
+                    if a.x.max(b.x) < area.left()
+                        || a.y.max(b.y) < area.top()
+                        || a.x.min(b.x) > area.right()
+                        || a.y.min(b.y) > area.bottom()
                     {
                         continue;
                     }
@@ -181,7 +241,7 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                 .chain(hover.iter().map(|h| h.node))
             {
                 let dot = &scene.nodes[i];
-                if !visible[i] || !frame.bounds.contains(&points[i]) {
+                if !visible[i] || !area.contains(&points[i]) {
                     continue;
                 }
                 let diameter = node_diameter(
@@ -232,17 +292,24 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
     let mut area = div()
         .id("knowledge-map-canvas")
         .test_support()
+        .role(Role::Group)
         .aria_label(
-            "Knowledge graph. Hover to highlight connections or select a point to inspect them.",
+            "The whole map. Choose a point to see what it is linked with. The arrow keys move the map, plus and minus zoom, and zero shows all of it. Read as a list names everything that is on it.",
         )
-        .relative()
-        .w_full()
-        .min_w_0()
-        .flex_1()
-        .min_h_0()
-        .rounded(tokens.radius.panel)
+        // After the tools, which are what a person comes to first.
+        .tab_index(1)
+        // The line is always there, unseen, so that the map does not move a
+        // pixel when the keyboard comes to it.
         .border_1()
-        .border_color(cx.theme().border)
+        .border_color(ink.backdrop)
+        .focus_visible(|area| area.border_color(cx.theme().ring))
+        .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+            key(shell, event, window, cx);
+        }))
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
         .bg(ink.backdrop)
         .overflow_hidden()
         .cursor_grab()
@@ -304,7 +371,11 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
             cx.stop_propagation();
         }));
     let mut labels: Vec<(usize, Bounds<Pixels>)> = Vec::new();
-    if let Some(frame) = state.frame.filter(|_| state.on(OptionKey::Labels)) {
+    if let Some((frame, area_at)) = state
+        .frame
+        .zip(state.area)
+        .filter(|_| state.on(OptionKey::Labels))
+    {
         let scene = &state.scene;
         let mut order = Vec::new();
         if let Some(h) = &state.hover {
@@ -337,14 +408,14 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
                 ) * 0.27
                     + 0.85);
             let at = point(
-                (spot.x - width * 0.5).max(frame.bounds.left()),
+                (spot.x - width * 0.5).max(area_at.left()),
                 spot.y
                     + unit * if dot.hub { 0.65 } else { 0.32 } * view.zoom.sqrt().clamp(0.85, 1.7),
             );
             let bounds = Bounds::new(at, size(width, unit * 0.86));
-            if !frame.bounds.contains(&spot)
-                || bounds.right() > frame.bounds.right()
-                || bounds.bottom() > frame.bounds.bottom()
+            if !area_at.contains(&spot)
+                || bounds.right() > area_at.right()
+                || bounds.bottom() > area_at.bottom()
                 || labels.iter().any(|(_, r)| r.intersects(&bounds))
             {
                 continue;
@@ -353,12 +424,12 @@ pub(super) fn canvas_view(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoEl
             area = area.child(
                 div()
                     .id(("atlas-label", i))
-                    .role(gpui_kit::Role::Button)
+                    .role(Role::Button)
                     .test_support()
                     .aria_label(dot.label.clone())
                     .absolute()
-                    .left(at.x - frame.bounds.left())
-                    .top(at.y - frame.bounds.top())
+                    .left(at.x - area_at.left())
+                    .top(at.y - area_at.top())
                     .w(width)
                     .h(bounds.size.height)
                     .rounded(tokens.radius.small)

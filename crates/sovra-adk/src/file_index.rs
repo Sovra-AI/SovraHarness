@@ -180,7 +180,7 @@ impl Tool for IndexTool {
                 Ok(query) => self.reader.search_report(query).await.map(|report| {
                     let mut out = json!({
                         "passages":report.passages,"retrieval_notices":report.notices,"source_kind":"indexed_snapshot",
-                        "notice":"These are retrieved passages, not complete files. Cite path and extracted-text lines; observed_at identifies the saved snapshot. Refresh the folder in Knowledge when current disk contents are needed."
+                        "notice":"These are retrieved passages, not complete files. Cite path and extracted-text lines; observed_at identifies the saved snapshot. When current disk contents are needed, the person can open the folder in Knowledge and press Read again."
                     });
                     for (i,p) in report.passages.iter().enumerate(){
                         out["passages"][i]["citation"]=json!(self.references.indexed(p));

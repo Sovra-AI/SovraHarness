@@ -68,6 +68,29 @@ fn built() -> PlanStanding {
 }
 
 #[test]
+fn each_message_is_read_once_to_see_whether_a_plan_is_to_come() {
+    let read_for = |chat: &[ChatMessage]| {
+        let mut read = 0;
+        let open = still_planning_by(chat, |text| {
+            read += 1;
+            kind_and_asks(text)
+        });
+        assert_eq!(open, still_planning(chat));
+        (open.is_some(), read)
+    };
+    let turn = || [person("How wide is the door?"), helper("80 cm.")];
+    let long: Vec<ChatMessage> = (0..100).flat_map(|_| turn()).collect();
+    assert_eq!(read_for(&long), (false, 100));
+    let asked = [
+        &long[..],
+        &[person(ASKED), helper("Which folder?")],
+        &turn(),
+    ]
+    .concat();
+    assert_eq!(read_for(&asked), (true, 2));
+}
+
+#[test]
 fn a_chat_plans_a_workflow_until_there_is_a_plan_or_the_person_leaves_it() {
     let which = || helper("Which folder?");
     let waiting = || plan(PlanStanding::Waiting);

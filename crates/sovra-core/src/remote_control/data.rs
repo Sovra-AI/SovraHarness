@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     LocalZone, Timestamp,
     agui::MessageRole,
-    chat_history::{ChatThread, ConversationKind},
+    chat_history::{ChatSummary, ChatThread, ConversationKind},
     schedules::{ScheduleBook, ScheduleItem, ScheduleStatus, latest_runs},
     skills::Skill,
     terminal::{
@@ -24,6 +24,7 @@ use crate::{
 use super::WireError;
 pub use super::agents::agents;
 pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, groups_overview};
+pub use super::knowledge::{KnowledgePart, PhoneKnowledgeChange};
 pub use super::project_boards::{PhoneBoardAction, board_summaries, project_boards};
 
 /// Most items one reply carries. A phone pages for more.
@@ -241,6 +242,33 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<String>,
     },
+    /// The home page of Knowledge: a few lines of each part.
+    Knowledge {},
+    /// One page of one part of Knowledge.
+    KnowledgeList {
+        part: KnowledgePart,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        /// The `next` of the page before this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        /// Corrected and removed details too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        past: bool,
+    },
+    /// One detail, folder or person, whole.
+    KnowledgeItem {
+        part: KnowledgePart,
+        id: String,
+    },
+    /// Everything that matches, the best first, as the computer's search box finds it.
+    KnowledgeSearch {
+        query: String,
+    },
+    /// One of the few things a phone may change in Knowledge.
+    KnowledgeChange {
+        change: PhoneKnowledgeChange,
+    },
 }
 
 impl DataQuery {
@@ -281,10 +309,16 @@ impl DataQuery {
             | Self::WorkflowRuns { .. }
             | Self::WorkflowRun { .. }
             | Self::WorkflowQuestions { .. }
-            | Self::WorkflowQuestion { .. } => None,
+            | Self::WorkflowQuestion { .. }
+            | Self::Knowledge {}
+            | Self::KnowledgeList { .. }
+            | Self::KnowledgeItem { .. }
+            | Self::KnowledgeSearch { .. }
+            | Self::KnowledgeChange { .. } => None,
         };
         self.names_workflows_soundly()?;
         library::validate(self)?;
+        super::knowledge::validate(self)?;
         if let Self::GroupDetail { group, filter, .. } = self
             && (crate::group::GroupId::from_hex(group).is_err()
                 || super::groups::parse_filter(filter.as_deref()).is_none())
@@ -489,7 +523,12 @@ impl DataQuery {
             | Self::InstallConnector { .. }
             | Self::Agents { .. }
             | Self::Folders { .. }
-            | Self::Notifications { .. } => true,
+            | Self::Notifications { .. }
+            | Self::Knowledge {}
+            | Self::KnowledgeList { .. }
+            | Self::KnowledgeItem { .. }
+            | Self::KnowledgeSearch { .. }
+            | Self::KnowledgeChange { .. } => true,
         };
         if sound { Ok(()) } else { Err(WireError) }
     }
@@ -499,14 +538,18 @@ impl DataQuery {
     }
 }
 
+/// [`chat_list`] of whole chats.
+pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -> Value {
+    let active = threads.iter().filter(|thread| thread.is_active());
+    let summaries: Vec<ChatSummary> = active.map(ChatSummary::of).collect();
+    chat_list(&summaries, limit, open)
+}
+
 /// `{"chats": [...], "total": n, "open": id}`: pinned first, then newest first. `open` is
 /// the conversation the window shows (where typing goes), or null before there is one;
 /// it may name a fresh draft the list leaves out, which a phone shows as empty.
-pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -> Value {
-    let mut listed: Vec<&ChatThread> = threads
-        .iter()
-        .filter(|thread| thread.is_active() && !thread.is_untouched_draft())
-        .collect();
+pub fn chat_list(chats: &[ChatSummary], limit: Option<usize>, open: Option<&str>) -> Value {
+    let mut listed: Vec<&ChatSummary> = chats.iter().filter(|chat| !chat.untouched_draft).collect();
     listed.sort_by(|a, b| {
         b.pinned
             .cmp(&a.pinned)
@@ -516,18 +559,18 @@ pub fn chats(threads: &[ChatThread], limit: Option<usize>, open: Option<&str>) -
     let chats: Vec<Value> = listed
         .into_iter()
         .take(DataQuery::page(limit))
-        .map(|thread| {
+        .map(|chat| {
             json!({
-                "id": thread.id,
-                "title": thread.title,
-                "kind": match thread.kind {
+                "id": chat.id,
+                "title": chat.title,
+                "kind": match chat.kind {
                     ConversationKind::Chat => "chat",
                     ConversationKind::Scheduled => "scheduled",
                 },
-                "pinned": thread.pinned,
-                "updated_at_ms": thread.updated_at.0,
-                "preview": thread.last_message_preview,
-                "messages": thread.messages.len(),
+                "pinned": chat.pinned,
+                "updated_at_ms": chat.updated_at.0,
+                "preview": chat.last_message_preview,
+                "messages": chat.messages,
             })
         })
         .collect();
@@ -1650,7 +1693,7 @@ mod tests {
 
     #[test]
     fn messages_include_media_items_for_inline_and_saved_artifacts() {
-        let mut message = ChatMessage {
+        let mut message = ChatMessage::from(crate::MessageParts {
             id: "msg-1".into(),
             role: MessageRole::Assistant,
             author: "Sovra".into(),
@@ -1686,7 +1729,7 @@ mod tests {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
-        };
+        });
         let thread = ChatThread {
             id: "chat-42".into(),
             title: "Kitchen planning".into(),

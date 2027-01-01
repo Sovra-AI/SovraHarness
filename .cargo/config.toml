@@ -5,3 +5,9 @@ xtask = "run --quiet --package xtask --"
 # and froze the machine. 8 keeps the 10 performance cores busy without starving the OS.
 [build]
 jobs = 8
+
+# How Sovra's memory on Linux behaves (crates/sovra-app/src/allocator.rs). It is built in
+# because that part starts before `main`. Four pools serve all threads, and a thread of its
+# own gives freed memory back to the computer after a second, also when nothing else runs.
+[env]
+JEMALLOC_SYS_WITH_MALLOC_CONF = "background_thread:true,narenas:4,dirty_decay_ms:1000,muzzy_decay_ms:0"

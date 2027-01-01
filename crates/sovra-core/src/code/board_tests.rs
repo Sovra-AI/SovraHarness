@@ -997,6 +997,12 @@ fn two_agents_in_one_copy_do_not_overlap_with_each_other() {
             ("a.rs".to_owned(), "Agent f".to_owned())
         ]
     );
+    // A phone is only told how many there are.
+    for (id, shared) in [("b", 1), ("f", 1), ("c", 2)] {
+        let card = desk.board.get(id).expect("card");
+        assert_eq!(desk.board.overlap_count(card), shared);
+        assert_eq!(desk.board.overlaps(id).len(), shared);
+    }
 }
 
 #[test]

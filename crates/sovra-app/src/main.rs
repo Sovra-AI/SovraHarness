@@ -3,6 +3,8 @@
 //! Process setup and wiring only: installer hooks, paths, logging, runtime, UI.
 //! Logic belongs in the library crates.
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod allocator;
 mod client_env;
 mod logging;
 mod memory;

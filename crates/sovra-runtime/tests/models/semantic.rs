@@ -329,7 +329,7 @@ async fn transport(kind: ProviderKind) {
     index.0.lock().unwrap().coverage_unavailable = true;
     query(&client, 2, "aircraft");
     event(&client,|e|matches!(e,Event::FileIndex(IndexEvent::Results{request_id:2,passages})if passages==&vec![passage()])).await;
-    event(&client, |event| matches!(event, Event::FileIndex(IndexEvent::SearchNotice { request_id: 2, message }) if message.contains("Coverage temporarily unavailable"))).await;
+    event(&client, |event| matches!(event, Event::FileIndex(IndexEvent::SearchNotice { request_id: 2, message }) if message.contains("could not check whether your folders are read"))).await;
     index.0.lock().unwrap().coverage_unavailable = false;
     let count = server.requests.lock().unwrap().len();
     let mut saved = fixture.repo.load().unwrap();
@@ -337,7 +337,7 @@ async fn transport(kind: ProviderKind) {
     fixture.repo.save(&saved).unwrap();
     query(&client, 3, "jet");
     event(&client,|e|matches!(e,Event::FileIndex(IndexEvent::Results{request_id:3,passages})if passages==&vec![passage()])).await;
-    event(&client,|e|matches!(e,Event::FileIndex(IndexEvent::SearchNotice{request_id:3,message})if message.contains("destination changed"))).await;
+    event(&client,|e|matches!(e,Event::FileIndex(IndexEvent::SearchNotice{request_id:3,message})if message.contains("Search by meaning did not work this time"))).await;
     assert_eq!(server.requests.lock().unwrap().len(), count);
     configure(&client, None);
     event(

@@ -1,7 +1,12 @@
-//! Native folder grants and index management; all reads and scans belong to runtime.
+//! The folders a person let Sovra read, and everything in them. Every read and
+//! every scan belongs to the runtime.
+//!
+//! The list stands beside the one thing that is open, or gives its place to it
+//! where there is no room for both.
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Selectable as _,
+    Selectable as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -10,10 +15,13 @@ use gpui_kit::component::{
 use gpui_kit::{
     AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Task, TestSupportExt as _, Window, div,
+    prelude::FluentBuilder as _,
 };
 use sovra_core::{
     Command, NavTab,
-    file_index::{IndexCommand, IndexQuery, IndexState, IndexStatus, IndexedRoot, MonitorMode},
+    file_index::{
+        IndexCommand, IndexError, IndexEvent, IndexQuery, IndexState, IndexStatus, IndexedRoot,
+    },
     skills::{SkillAction, SkillKind},
 };
 
@@ -23,20 +31,37 @@ use crate::{
     shell::Shell,
 };
 
+mod answers;
+mod bits;
 mod browser;
+mod folder;
 pub(crate) mod knowledge;
+mod list;
 mod live;
+mod opened;
 mod report;
 mod selection;
+mod settings;
+mod words;
+
+/// A phone cannot show the computer's own window for choosing a folder.
+const ON_THE_COMPUTER: &str = "Add folders on the computer itself. From your phone you can look through the folders that are already here, and search in them.";
+
+const OPEN_ALREADY: &str =
+    "A window for choosing folders is open already. Choose your folders there, or close it first.";
 
 pub(crate) struct FileIndexView {
     pub(crate) discovery_source: Option<sovra_core::file_index::PassageRef>,
     knowledge: knowledge::KnowledgeView,
     browser: browser::BrowserView,
     report: report::ReportView,
+    answers: answers::AnswersView,
     pub(crate) state: IndexState,
     search: Entity<InputState>,
     _search: gpui_kit::Subscription,
+    /// Something to say that is not a problem, such as that folders are being
+    /// added. What went wrong is `state.notice`.
+    said: Option<gpui_kit::SharedString>,
     removing: Option<String>,
     /// Folder grants whose removal has been confirmed and not yet reported done.
     pending_removal: std::collections::BTreeSet<String>,
@@ -48,21 +73,35 @@ pub(crate) struct FileIndexView {
     semantic_root: Option<String>,
     embedding_search: Entity<InputState>,
     _embedding_search: gpui_kit::Subscription,
+    /// How much room this part of the page has.
+    width: design::WidthClass,
+    /// How far down the list was when something was opened from it.
+    list_at: gpui_kit::Point<gpui_kit::Pixels>,
 }
 
 impl FileIndexView {
-    pub(crate) fn apply(&mut self, event: &sovra_core::file_index::IndexEvent) {
+    pub(crate) fn apply(&mut self, event: &IndexEvent) {
         self.state.apply(event);
+        if let Some(said) = self.answers.apply(event, &self.state.saved_answers) {
+            self.said = Some(said.into());
+        }
         match event {
-            sovra_core::file_index::IndexEvent::Roots(roots) => {
+            IndexEvent::Roots(roots) => {
                 self.pending_removal
                     .retain(|id| roots.iter().any(|root| root.id == *id));
+                self.browser.forget_missing(roots);
             }
-            sovra_core::file_index::IndexEvent::Error(_) => self.pending_removal.clear(),
-            sovra_core::file_index::IndexEvent::FoldersAdded(_) => self.state.notice = None,
+            IndexEvent::Error(_) => {
+                self.pending_removal.clear();
+                self.said = None;
+            }
+            IndexEvent::FoldersAdded(_) => {
+                self.state.notice = None;
+                self.said = None;
+            }
             _ => {}
         }
-        if matches!(event, sovra_core::file_index::IndexEvent::Error(_)) {
+        if matches!(event, IndexEvent::Error(_)) {
             self.options.clear();
             self.train_marks.clear();
         } else {
@@ -83,7 +122,7 @@ impl FileIndexView {
 
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Find words in your files…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("A word or a few from a file"));
         let search_subscription =
             cx.subscribe_in(&search, window, |shell, _, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::PressEnter { .. })
@@ -93,7 +132,7 @@ impl FileIndexView {
                 }
             });
         let embedding_search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Find a search helper…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Part of a helper’s name"));
         let subscription = cx.subscribe_in(
             &embedding_search,
             window,
@@ -108,9 +147,11 @@ impl FileIndexView {
             knowledge: knowledge::KnowledgeView::new(window, cx),
             browser: browser::BrowserView::new(window, cx),
             report: report::ReportView::new(window, cx),
+            answers: answers::AnswersView::default(),
             state: IndexState::default(),
             search,
             _search: search_subscription,
+            said: None,
             removing: None,
             pending_removal: std::collections::BTreeSet::new(),
             detailed_roots: std::collections::BTreeSet::new(),
@@ -120,17 +161,90 @@ impl FileIndexView {
             semantic_root: None,
             embedding_search,
             _embedding_search: subscription,
+            width: design::WidthClass::Compact,
+            list_at: gpui_kit::Point::default(),
         }
     }
 }
 
+/// What a request is answered with when it never left: each one that waits for
+/// an answer of its own gets it, so that nothing on the page waits for good.
+fn never_sent(command: &IndexCommand, error: &IndexError) -> Option<IndexEvent> {
+    let error = error.clone();
+    Some(match command {
+        IndexCommand::BrowseFindings { request_id, .. } => IndexEvent::Findings {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::BrowseKnowledge { request_id, .. } => IndexEvent::KnowledgeBrowsed {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::KnowledgeEvidence { request_id, .. } => IndexEvent::KnowledgeEvidence {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::Report { request_id, .. } => IndexEvent::Reported {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::Browse { request_id, .. } => IndexEvent::Browsed {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::Preview { request_id, .. } => IndexEvent::Previewed {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::FileVersions { request_id, .. } => IndexEvent::FileVersions {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::ReadVersion { request_id, .. } => IndexEvent::VersionRead {
+            request_id: *request_id,
+            result: Err(error),
+        },
+        IndexCommand::SaveAnswer(_)
+        | IndexCommand::RemoveAnswer(_)
+        | IndexCommand::ListAnswers { .. }
+        | IndexCommand::List
+        | IndexCommand::ListKnowledge
+        | IndexCommand::ReviewKnowledge { .. }
+        | IndexCommand::AddRoot { .. }
+        | IndexCommand::AddRoots { .. }
+        | IndexCommand::Refresh { .. }
+        | IndexCommand::Cancel { .. }
+        | IndexCommand::SetAutoRefresh { .. }
+        | IndexCommand::SetTrainOk { .. }
+        | IndexCommand::SetScanOptions { .. }
+        | IndexCommand::ConfigureSemantic { .. }
+        | IndexCommand::Remove { .. }
+        | IndexCommand::Search { .. } => return None,
+    })
+}
+
 impl Shell {
     pub(crate) fn choose_index_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::remote_control_view::is_remote_input(cx) {
-            self.file_index.state.notice = Some(
-                "Add new root folders directly on the computer. From a phone, you can browse and search folders that are already indexed."
-                    .into(),
-            );
+        // The phone is told at once, wherever it is. On Knowledge the words also
+        // stand on the page of the folders, and that page opens for them.
+        let on_a_phone = crate::remote_control_view::decline_phone_action(ON_THE_COMPUTER, cx);
+        // A second window would take the place of the first one here, and what a
+        // person chooses in the first would go nowhere.
+        let why = if on_a_phone {
+            ON_THE_COMPUTER
+        } else if self.file_index.picker.is_some() {
+            OPEN_ALREADY
+        } else {
+            ""
+        };
+        if !why.is_empty() {
+            self.file_index.said = Some(why.into());
+            if self.state.active_tab == NavTab::Knowledge {
+                opened::close(self);
+                self.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
+            } else if !on_a_phone {
+                self.skill_menu.notice = Some(why.to_owned());
+            }
             cx.notify();
             return;
         }
@@ -152,6 +266,13 @@ impl Shell {
         self.file_index.picker = Some(cx.spawn_in(window, async move |this, cx| {
             let result = selection.await;
             let _ = this.update_in(cx, |shell, window, cx| {
+                shell.file_index.picker = None;
+                if shell.file_index.said.as_deref() == Some(OPEN_ALREADY) {
+                    shell.file_index.said = None;
+                }
+                if shell.skill_menu.notice.as_deref() == Some(OPEN_ALREADY) {
+                    shell.skill_menu.notice = None;
+                }
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if !paths.is_empty() {
@@ -167,7 +288,7 @@ impl Shell {
                     Ok(Ok(None)) => {}
                     _ => {
                         shell.file_index.state.notice =
-                            Some("The folder picker could not open. Try Add folders again.".into());
+                            Some("The window for choosing folders could not open. Press Add folders to try again.".into());
                     }
                 }
                 cx.notify();
@@ -176,88 +297,20 @@ impl Shell {
     }
 
     pub(crate) fn index_command(&mut self, command: IndexCommand, cx: &mut Context<Self>) {
-        let findings_request = if let IndexCommand::BrowseFindings { request_id, .. } = &command {
-            Some(*request_id)
-        } else {
-            None
-        };
-        let knowledge_request = match &command {
-            IndexCommand::BrowseKnowledge { request_id, .. } => Some((*request_id, false)),
-            IndexCommand::KnowledgeEvidence { request_id, .. } => Some((*request_id, true)),
-            _ => None,
-        };
-        let report_id = if let IndexCommand::Report { request_id, .. } = &command {
-            Some(*request_id)
-        } else {
-            None
-        };
-        let browse_id = if let IndexCommand::Browse { request_id, .. } = &command {
-            Some(*request_id)
-        } else {
-            None
-        };
-        let preview_id = if let IndexCommand::Preview { request_id, .. } = &command {
-            Some(*request_id)
-        } else {
-            None
-        };
+        let asked = command.clone();
         if let Err(error) = cx
             .global::<RuntimeClient>()
             .0
             .send(Command::FileIndex(command))
         {
-            if let Some(request_id) = findings_request {
-                self.file_index
-                    .state
-                    .apply(&sovra_core::file_index::IndexEvent::Findings {
-                        request_id,
-                        result: Err(sovra_core::file_index::IndexError(error.to_string())),
-                    });
-            }
-            if let Some((request_id, evidence)) = knowledge_request {
-                let error = sovra_core::file_index::IndexError(error.to_string());
-                self.file_index.state.apply(&if evidence {
-                    sovra_core::file_index::IndexEvent::KnowledgeEvidence {
-                        request_id,
-                        result: Err(error),
-                    }
-                } else {
-                    sovra_core::file_index::IndexEvent::KnowledgeBrowsed {
-                        request_id,
-                        result: Err(error),
-                    }
-                });
-            }
-            if let Some(request_id) = report_id {
-                self.file_index
-                    .state
-                    .apply(&sovra_core::file_index::IndexEvent::Reported {
-                        request_id,
-                        result: Err(sovra_core::file_index::IndexError(error.to_string())),
-                    });
-            }
-            if let Some(request_id) = browse_id {
-                self.file_index
-                    .state
-                    .apply(&sovra_core::file_index::IndexEvent::Browsed {
-                        request_id,
-                        result: Err(sovra_core::file_index::IndexError(error.to_string())),
-                    });
-            }
-            if let Some(request_id) = preview_id {
-                self.file_index
-                    .state
-                    .apply(&sovra_core::file_index::IndexEvent::Previewed {
-                        request_id,
-                        result: Err(sovra_core::file_index::IndexError(error.to_string())),
-                    });
+            let error = IndexError(error.to_string());
+            if let Some(event) = never_sent(&asked, &error) {
+                self.file_index.state.apply(&event);
             }
             // Through the view, not the reducer alone: nothing was sent, so a
-            // folder must not stay on "Removing…" and no unconfirmed tick stays shown.
-            self.file_index
-                .apply(&sovra_core::file_index::IndexEvent::Error(
-                    error.to_string(),
-                ));
+            // folder must not stay on "Being forgotten…" and no unconfirmed tick
+            // stays shown.
+            self.file_index.apply(&IndexEvent::Error(error.to_string()));
         }
         cx.notify();
     }
@@ -301,12 +354,17 @@ impl Shell {
             path_prefix: None,
             limit: 20,
         };
-        if let Err(error) = query.validate() {
-            self.file_index
-                .state
-                .apply(&sovra_core::file_index::IndexEvent::Error(
-                    error.to_string(),
-                ));
+        let wrong = if query.text.trim().is_empty() {
+            Some("Type a word from a file first, then press Search.".to_owned())
+        } else {
+            query.validate().err().map(|error| error.to_string())
+        };
+        if let Some(wrong) = wrong {
+            // Nothing was sent and nothing failed, so this is no error event: one
+            // would take a folder that is being forgotten, and choices that are
+            // still being saved, for things that went wrong.
+            self.file_index.state.forget_search();
+            self.file_index.state.notice = Some(wrong);
             cx.notify();
             return;
         }
@@ -317,723 +375,50 @@ impl Shell {
 
 pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let state = &shell.file_index.state;
-    if browser::is_open(shell) {
-        return browser::render(shell, cx).into_any_element();
-    }
-    if report::active_root(shell).is_some() {
-        return report::render(shell, cx).into_any_element();
-    }
-    let capture_summary = state.capture_summary();
-    let mut panel = v_flex().id("file-index-panel").test_support().min_w_0().w_full().gap(t.space.small)
-        .sovra_surface(Surface::Matte, cx).p(t.space.medium)
-        .child(div().sovra_text(TextRole::SectionTitle, cx).child("Your folders"))
-        .child(design::button("index-folder", "Add folders", cx).self_start().max_w_full()
-            .on_click(cx.listener(|shell, _, window, cx| shell.choose_index_folder(window, cx))))
-        .child(div().sovra_text(TextRole::Caption, cx).child("Choose one or more folders to search on this computer. Chat sends requested file details and saved passages to your selected AI service. Files stay in their original folders."))
-        .children(state.notice.as_ref().map(|notice| {
-            div()
-                .id("index-notice")
-                .test_support()
-                .role(gpui_kit::Role::Alert)
-                .aria_label(notice.clone())
-                .sovra_text(TextRole::Body, cx)
-                .child(notice.clone())
-        }))
-        .children(selection::render(shell, cx))
-        .children((!state.roots.is_empty()).then(|| div().id("index-capture-summary").test_support()
-            .role(gpui_kit::Role::Status).aria_label(capture_summary.clone())
-            .min_w_0().sovra_text(TextRole::Body, cx).child(capture_summary)))
-        .children(state.roots.iter().enumerate().filter(|(_, root)| root.status == IndexStatus::Scanning).map(|(index, root)| folder_card(shell, index, root, cx)))
-        .children((!state.roots.is_empty()).then(|| render_search(shell, cx)))
-        .children((!state.roots.is_empty()).then(|| browser::render(shell, cx)))
-        .children(state.roots.iter().enumerate().filter(|(_, root)| root.status != IndexStatus::Scanning).map(|(index, root)| folder_card(shell, index, root, cx)));
-    if let Some(root_id) = shell
-        .file_index
-        .semantic_root
-        .as_ref()
-        .filter(|id| state.roots.iter().any(|r| r.id == **id))
-    {
-        let candidates = sovra_core::file_index::semantic::embedding_targets(
-            &shell.models().read(cx).state,
-            shell.file_index.embedding_search.read(cx).value().as_ref(),
-        );
-        let mut chooser = v_flex().id("semantic-chooser").test_support().min_w_0().gap(t.space.small)
-            .child(div().sovra_text(TextRole::SectionTitle,cx).child("Choose a search helper"))
-            .child(div().sovra_text(TextRole::Caption,cx).child("Choosing a service sends this folder’s extracted passages and future searches to the named server, including newly indexed files. The service may charge for usage. No model is downloaded automatically. Use a model designed for plain-text embeddings; models requiring task prefixes are not supported yet."))
-            .child(Input::new(&shell.file_index.embedding_search).aria_label("Filter search helpers"));
-        if let Some(model) = state.built_in_search_helper.clone() {
-            let root = root_id.clone();
-            chooser = chooser.child(crate::widgets::model_destination::built_in_choice(
-                "folder-semantic-built-in".into(),
-                design::button("folder-enable-built-in", "Use on this computer", cx).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        shell.index_command(
-                            IndexCommand::ConfigureSemantic {
-                                root_id: root.clone(),
-                                target: Some(
-                                    sovra_core::file_index::semantic::FolderSearchHelper::BuiltIn {
-                                        model: model.clone(),
-                                    },
-                                ),
-                            },
-                            cx,
-                        );
-                        shell.file_index.semantic_root = None;
-                    }),
-                ),
-                cx,
-            ));
-        }
-        if candidates.is_empty() {
-            chooser = chooser.child(div().sovra_text(TextRole::Body,cx).child("No matching models. In Models, refresh OpenRouter, inspect an installed Ollama embedding model to load its capabilities, or add an embedding model ID to an OpenAI-compatible connection."));
-        }
-        for (index, target) in candidates.iter().take(20).enumerate() {
-            let root_id = root_id.clone();
-            let target = target.clone();
-            let selection = target.clone();
-            chooser = chooser.child(crate::widgets::model_destination::choice(
-                &target,
-                gpui_kit::SharedString::from(format!("semantic-destination-{index}")),
-                design::button(("enable-semantic", index), "Enable for this folder", cx).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        shell.index_command(
-                            IndexCommand::ConfigureSemantic {
-                                root_id: root_id.clone(),
-                                target: Some(selection.clone().into()),
-                            },
-                            cx,
-                        );
-                        shell.file_index.semantic_root = None;
-                    }),
-                ),
-                cx,
-            ));
-        }
-        if candidates.len() > 20 {
-            chooser =
-                chooser.child(div().sovra_text(TextRole::Caption, cx).child(
-                    "Showing 20 choices. Filter by model or connection name to find another.",
-                ));
-        }
-        panel = panel.child(chooser.child(
-            design::button("cancel-semantic-choice", "Cancel", cx).on_click(cx.listener(
-                |shell, _, _, cx| {
-                    shell.file_index.semantic_root = None;
-                    cx.notify();
-                },
-            )),
-        ));
-    }
-    panel.into_any_element()
-}
-
-fn render_search(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let state = &shell.file_index.state;
-    let mut panel = v_flex().w_full().min_w_0().gap(t.space.small);
-    if !state.roots.is_empty() {
-        panel = panel
-            .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Find something you saved"),
-            )
-            .child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child("Enter a word or phrase from a file to see its saved text and source. Press Save this answer to keep the wording you read."),
-            )
-            .child(Input::new(&shell.file_index.search).aria_label("Search indexed files"))
-            .child(
-                design::button(
-                    "search-index",
-                    if state.searching {
-                        "Searching…"
-                    } else {
-                        "Search files"
-                    },
-                    cx,
-                )
-                .disabled(state.searching)
-                .on_click(cx.listener(|shell, _, _, cx| shell.search_index(cx))),
-            );
-    }
-    if state.searching || state.search_completed {
-        let label = if state.searching {
-            "Searching saved file text…".to_owned()
-        } else if state.passages.is_empty() {
-            "No matching text found. Try fewer words, or check that the folder has finished reading.".to_owned()
-        } else if state.passages.len() == 1 {
-            "1 matching passage found. Its saved text is shown below.".to_owned()
-        } else {
-            format!(
-                "{} matching passages found. Their saved text is shown below.",
-                state.passages.len()
-            )
-        };
-        panel = panel.child(
-            div()
-                .id("index-search-result")
-                .test_support()
-                .role(gpui_kit::Role::Status)
-                .aria_label(label.clone())
-                .min_w_0()
-                .sovra_text(TextRole::Body, cx)
-                .child(label),
-        );
-    }
-    for (index, passage) in state
-        .passages
-        .iter()
-        .filter(|_| state.search_completed)
-        .enumerate()
-    {
-        let preview: String = passage.text.chars().take(800).collect();
-        let path_line = format!(
-            "{} · lines {}–{}",
-            passage.path, passage.start_line, passage.end_line
-        );
-        let mut result = v_flex()
-            .id(("index-search-passage", index))
-            .test_support()
-            .gap(t.space.compact)
-            .p(t.space.small)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                div()
-                    .id(("index-search-passage-path", index))
-                    .test_support()
-                    .aria_label(path_line.clone())
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(path_line),
-            )
-            .child(
-                div()
-                    .id(("index-search-passage-text", index))
-                    .test_support()
-                    .aria_label(preview.clone())
-                    .sovra_text(TextRole::Body, cx)
-                    .child(preview),
-            );
-        if let Some(note) = &passage.note {
-            result = result.child(
-                div()
-                    .id(("index-search-passage-note", index))
-                    .test_support()
-                    .aria_label(note.clone())
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(note.clone()),
-            );
-        }
-        let reference = passage.reference.clone();
-        let already = state
-            .saved_answers
-            .iter()
-            .any(|answer| answer.reference() == &passage.reference);
-        result = result.child(
-            design::button(
-                ("save-dated-answer", index),
-                if already { "Saved" } else { "Save this answer" },
-                cx,
-            )
-            .disabled(already)
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.index_command(IndexCommand::SaveAnswer(reference.clone()), cx);
-                cx.notify();
-            })),
-        );
-        panel = panel.child(result);
-    }
-    if !state.saved_answers.is_empty() || state.next_saved_before.is_some() {
-        panel = panel.child(
-            div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child("Answers you saved"),
-        );
-        let zone = shell.state.local_zone_or_utc();
-        for (index, answer) in state.saved_answers.iter().enumerate() {
-            let words = answer.screen_words(&zone);
-            let preview: String = answer.wording().chars().take(800).collect();
-            panel = panel.child(
-                v_flex()
-                    .id(("saved-dated-answer", index))
-                    .test_support()
-                    .aria_label(words)
-                    .min_w_0()
-                    .gap(t.space.compact)
-                    .p(t.space.small)
-                    .sovra_surface(Surface::Subtle, cx)
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(format!("File: {}", answer.file())),
-                    )
-                    .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                        "Passage: lines {}–{}",
-                        answer.start_line(),
-                        answer.end_line()
-                    )))
-                    .child(div().sovra_text(TextRole::Body, cx).child(preview))
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(answer.read_date_sentence(&zone)),
-                    )
-                    .child(
-                        div()
-                            .sovra_text(TextRole::Body, cx)
-                            .child("A later edit of the file does not replace this wording."),
-                    ),
-            );
-        }
-        if let Some(before) = state.next_saved_before {
-            panel = panel.child(
-                design::button("older-saved-answers", "More saved answers", cx).on_click(
-                    cx.listener(move |shell, _, _, cx| {
-                        shell.index_command(
-                            IndexCommand::ListAnswers {
-                                before: Some(before),
-                            },
-                            cx,
-                        );
-                    }),
-                ),
-            );
-        }
-    }
-    panel
-}
-
-enum RemovalPrompt {
-    None,
-    Confirm,
-    Working,
-}
-
-fn folder_card(
-    shell: &Shell,
-    index: usize,
-    root: &IndexedRoot,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    let state = &shell.file_index.state;
-    let monitor = state.monitors.get(&root.id);
-    let semantic = state.semantic.iter().find(|s| s.setting.root_id == root.id);
-    let pending_options = shell.file_index.options.get(&root.id).copied();
-    let detailed = shell.file_index.detailed_roots.contains(&root.id);
-    let removal = if shell.file_index.pending_removal.contains(&root.id) {
-        RemovalPrompt::Working
-    } else if shell.file_index.removing.as_deref() == Some(root.id.as_str()) {
-        RemovalPrompt::Confirm
-    } else {
-        RemovalPrompt::None
-    };
-    let t = design::tokens(cx);
-    let has_notices =
-        !root.issues.is_empty() || root.progress.skipped > 0 || root.progress.failed > 0;
-    let queued;
-    let status = match root.status {
-        IndexStatus::Pending => {
-            if root.auto_refresh
-                && let Some(active) = state
-                    .roots
-                    .iter()
-                    .find(|r| r.status == IndexStatus::Scanning)
-            {
-                queued = format!("Queued · currently scanning {}", active.path.display());
-                &queued
-            } else if root.auto_refresh {
-                "Queued for indexing"
-            } else {
-                "Paused — turn on automatic updates to read it"
-            }
-        }
-        IndexStatus::Scanning => "Scanning",
-        IndexStatus::Ready if has_notices => "Done — a few files need a look",
-        IndexStatus::Ready => "Done — ready to search",
-        IndexStatus::Cancelled => "Stopped — press Refresh to carry on",
-        IndexStatus::Interrupted => "Interrupted — press Refresh to carry on",
-        IndexStatus::Failed => "Couldn't finish reading this folder",
-    };
-    let mut row = v_flex()
-        .id(("index-folder-card", index))
+    let beside = shell.file_index.width.fits_detail_pane();
+    let opened = opened::render(shell, !beside, cx).map(|opened| {
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .children(list::news(shell, cx))
+            .child(opened)
+    });
+    let page = div()
+        .id("file-index-panel")
         .test_support()
+        .relative()
+        .w_full()
         .min_w_0()
-        .gap(t.space.small)
-        .p(t.space.small)
-        .sovra_surface(Surface::Subtle, cx)
-        .child(
-            div()
-                .id(gpui_kit::SharedString::from(format!(
-                    "index-path-{}",
-                    root.id
-                )))
-                .test_support()
+        .child(design::width_probe(cx, |shell: &mut Shell| {
+            &mut shell.file_index.width
+        }));
+    match opened {
+        None => page.child(list::render(shell, true, cx)),
+        Some(opened) if !beside => page.child(opened),
+        Some(opened) => page.child(
+            h_flex()
+                .w_full()
                 .min_w_0()
-                .text_ellipsis()
-                .aria_label(root.path.display().to_string())
-                .sovra_text(TextRole::Body, cx)
-                .child(root.path.display().to_string()),
-        );
-    row = if root.status == IndexStatus::Scanning {
-        row.child(live::reading_panel(root, cx))
-    } else {
-        let progress = &root.progress;
-        let row = row.child(
-            div()
-                .id(gpui_kit::SharedString::from(format!(
-                    "index-capture-status-{}",
-                    root.id
-                )))
-                .test_support()
-                .role(gpui_kit::Role::Status)
-                .aria_label(status.to_owned())
-                .sovra_text(TextRole::Body, cx)
-                .child(status.to_owned()),
-        );
-        let row = match live::found_summary(root, cx) {
-            Some(found) => row.child(found),
-            None => row,
-        };
-        if root.status == IndexStatus::Pending && root.completed_at.is_none() {
-            row
-        } else {
-            // The plain-number detail stays for people who want it, in everyday words.
-            row.child(div().sovra_text(TextRole::Caption, cx).child(format!(
-            "Last time: {} new or changed · {} already saved · {} left out · {} couldn't be read",
-            sovra_core::file_index::ontology::group_digits(progress.indexed),
-            sovra_core::file_index::ontology::group_digits(progress.reused),
-            sovra_core::file_index::ontology::group_digits(progress.skipped),
-            sovra_core::file_index::ontology::group_digits(progress.failed),
-        )))
-        }
-    };
-    if has_notices {
-        row = row.child(div()
-            .id(gpui_kit::SharedString::from(format!("index-attention-{}", root.id)))
-            .test_support().min_w_0()
-            .sovra_text(TextRole::Body, cx)
-            .child("Some items were skipped or could not be fully read. Open Scan report for details and recovery steps."));
-    }
-    if root.status == IndexStatus::Failed {
-        row = row.child(div()
-            .id(gpui_kit::SharedString::from(format!("index-recovery-{}", root.id)))
-            .test_support().min_w_0()
-            .sovra_text(TextRole::Body, cx)
-            .child("Saved results may include older versions. Open Scan report to see what could not be checked, fix the problem, then retry the scan."));
-    }
-    let monitoring = match monitor.map(|status| status.mode) {
-        Some(MonitorMode::Native) => {
-            "Automatic updates · changes are noticed as they happen, with regular checks"
-        }
-        Some(MonitorMode::Periodic) => "Automatic updates · regular checks",
-        None if root.auto_refresh => "Starting automatic updates…",
-        Some(MonitorMode::Paused) | None => "Automatic updates paused",
-    };
-    row = row.child(div().sovra_text(TextRole::Caption, cx).child(monitoring));
-    if let Some(detail) = monitor.and_then(|status| status.detail.as_ref()) {
-        row = row.child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .child(detail.clone()),
-        );
-    }
-    let marked = shell
-        .file_index
-        .train_marks
-        .get(&root.id)
-        .copied()
-        .unwrap_or(root.train_ok);
-    let mark_id = root.id.clone();
-    row = row.child(
-        crate::widgets::train_mark::checkbox(
-            gpui_kit::SharedString::from(format!("index-train-ok-{}", root.id)),
-            marked,
-        )
-        .on_click(cx.listener(move |shell, checked, _, cx| {
-            shell
-                .file_index
-                .train_marks
-                .insert(mark_id.clone(), *checked);
-            shell.index_command(
-                IndexCommand::SetTrainOk {
-                    root_id: mark_id.clone(),
-                    enabled: *checked,
-                },
-                cx,
-            );
-        })),
-    );
-    let id = root.id.clone();
-    let cancel_id = id.clone();
-    let remove_id = id.clone();
-    let mut actions = h_flex().flex_wrap().gap(t.space.small);
-    let report_id = id.clone();
-    actions = actions.child(
-        design::button(
-            gpui_kit::SharedString::from(format!("scan-report-{id}")),
-            "Scan report",
-            cx,
-        )
-        .on_click(
-            cx.listener(move |shell, _, window, cx| shell.open_scan_report(&report_id, window, cx)),
-        ),
-    );
-    let browse_id = id.clone();
-    actions = actions.child(
-        design::button(
-            gpui_kit::SharedString::from(format!("browse-index-{id}")),
-            "Browse files",
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.browse_index_folder(Some(browse_id.clone()), window, cx);
-        })),
-    );
-    if detailed {
-        if let Some(status) = semantic {
-            row = row.child(
-                div()
-                    .min_w_0()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(format!(
-                        "Search by meaning · {} · {} of {} passages ready",
-                        status.setting.target.label(),
-                        status.embedded,
-                        status.total
-                    )),
-            );
-            if let Some(message) = &status.message {
-                row = row.child(div().sovra_text(TextRole::Body, cx).child(message.clone()));
-            }
-            let disable = id.clone();
-            actions = actions.child(
-                design::button(
-                    gpui_kit::SharedString::from(format!("disable-semantic-{id}")),
-                    "Turn off search by meaning",
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.index_command(
-                        IndexCommand::ConfigureSemantic {
-                            root_id: disable.clone(),
-                            target: None,
-                        },
-                        cx,
-                    );
-                })),
-            );
-        }
-        let choose = id.clone();
-        actions = actions.child(
-            design::button(
-                gpui_kit::SharedString::from(format!("choose-semantic-{id}")),
-                if semantic.is_some() {
-                    "Change search helper"
-                } else {
-                    "Find by meaning (optional)"
-                },
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.file_index.semantic_root = Some(choose.clone());
-                cx.notify();
-            })),
-        );
-    }
-    let automatic_id = id.clone();
-    let enabled =
-        !root.auto_refresh || monitor.is_some_and(|status| status.mode == MonitorMode::Paused);
-    actions = actions.child(
-        design::button(
-            gpui_kit::SharedString::from(format!("automatic-index-{id}")),
-            if enabled {
-                "Resume updates"
-            } else {
-                "Pause updates"
-            },
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            shell.index_command(
-                IndexCommand::SetAutoRefresh {
-                    root_id: automatic_id.clone(),
-                    enabled,
-                },
-                cx,
-            );
-        })),
-    );
-    if root.status == IndexStatus::Scanning {
-        actions = actions.child(
-            design::button(
-                gpui_kit::SharedString::from(format!("cancel-index-{id}")),
-                "Cancel",
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.index_command(
-                    IndexCommand::Cancel {
-                        root_id: cancel_id.clone(),
-                    },
-                    cx,
-                );
-            })),
-        );
-    } else {
-        actions = actions.child(
-            design::button(
-                gpui_kit::SharedString::from(format!("refresh-index-{id}")),
-                if matches!(
-                    root.status,
-                    IndexStatus::Failed | IndexStatus::Interrupted | IndexStatus::Cancelled
-                ) {
-                    "Retry scan"
-                } else {
-                    "Refresh"
-                },
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.index_command(
-                    IndexCommand::Refresh {
-                        root_id: id.clone(),
-                    },
-                    cx,
-                );
-            })),
-        );
-    }
-    if matches!(removal, RemovalPrompt::Working) {
-        row = row.child(
-            div()
-                .id(gpui_kit::SharedString::from(format!(
-                    "index-removing-{remove_id}"
-                )))
-                .test_support()
-                .min_w_0()
-                .sovra_text(TextRole::Body, cx)
-                .child("Removing this folder from Knowledge. The original files stay in place."),
-        );
-    } else {
-        actions = actions.child(
-            design::button(
-                gpui_kit::SharedString::from(format!("remove-index-{remove_id}")),
-                "Remove",
-                cx,
-            )
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.file_index.removing = Some(remove_id.clone());
-                cx.notify();
-            })),
-        );
-    }
-    row = row.child(actions);
-    if matches!(removal, RemovalPrompt::Confirm) {
-        let id = root.id.clone();
-        row = row.child(div().sovra_text(TextRole::Body, cx).child("Remove this folder's saved index and access grant? The original files stay in place. Knowledge review history stays on this device but becomes unavailable, including after re-adding this folder."))
-            .child(h_flex().flex_wrap().gap(t.space.small)
-                .child(design::button(gpui_kit::SharedString::from(format!("confirm-remove-index-{id}")), "Remove index", cx).on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.file_index.removing = None;
-                    shell.file_index.pending_removal.insert(id.clone());
-                    shell.index_command(IndexCommand::Remove { root_id: id.clone() }, cx);
-                })))
-                .child(design::button(gpui_kit::SharedString::from(format!("keep-index-{}", root.id)), "Keep", cx).on_click(cx.listener(|shell, _, _, cx| { shell.file_index.removing = None; cx.notify(); }))));
-    }
-    let details_id = root.id.clone();
-    row = row.child(
-        design::button(
-            gpui_kit::SharedString::from(format!("index-details-{}", root.id)),
-            if detailed {
-                "Hide folder details"
-            } else {
-                "Folder settings"
-            },
-            cx,
-        )
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            if !shell.file_index.detailed_roots.remove(&details_id) {
-                shell.file_index.detailed_roots.insert(details_id.clone());
-            }
-            cx.notify();
-        })),
-    );
-    if detailed {
-        let options = pending_options.unwrap_or(root.scan_options);
-        let hidden_id = root.id.clone();
-        let generated_id = root.id.clone();
-        row = row
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child("What to include"))
-            .child(Checkbox::new(gpui_kit::SharedString::from(format!("index-hidden-{}", root.id)))
-                .cursor_pointer()
-                .label("Include hidden files and folders").checked(options.include_hidden)
-                .on_click(cx.listener(move |shell, checked, _, cx| shell.change_index_options(&hidden_id, |options| options.include_hidden = *checked, cx))))
-            .child(Checkbox::new(gpui_kit::SharedString::from(format!("index-generated-{}", root.id)))
-                .cursor_pointer()
-                .label("Include generated folders").checked(options.include_generated)
-                .on_click(cx.listener(move |shell, checked, _, cx| shell.change_index_options(&generated_id, |options| options.include_generated = *checked, cx))))
-            .child(div().sovra_text(TextRole::Caption, cx).child("Generated folders include build, target and node_modules. Hidden files may contain private settings. Changes refresh this folder; excluded files leave current search, while saved history is kept. Credential folders and Sovra's own index data remain excluded."));
-        let mut budgets = h_flex().flex_wrap().gap(t.space.small);
-        for (index, budget) in sovra_core::file_index::DocumentBudget::ALL
-            .into_iter()
-            .enumerate()
-        {
-            let id = root.id.clone();
-            budgets = budgets.child(
-                design::button(
-                    gpui_kit::SharedString::from(format!("index-documents-{index}-{id}")),
-                    budget.label(),
-                    cx,
-                )
-                .selected(options.documents == budget)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.change_index_options(&id, |options| options.documents = budget, cx);
-                })),
-            );
-        }
-        row = row.child(div().sovra_text(TextRole::SectionTitle, cx).child("Document reading"))
-            .child(budgets)
-            .child(div().sovra_text(TextRole::Body, cx).child(options.documents.details()))
-            .child(div().sovra_text(TextRole::Caption, cx).child("Larger budgets use more memory; peak usage can be several times the document size. Changes refresh this folder. Text and source files stream without a file-size cutoff. Nested archive and decompression protections still apply."));
-        if pending_options.is_some() {
-            row = row.child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child("Applying folder settings…"),
-            );
-        }
-        if !root.issues.is_empty() {
-            row = row.child(div().sovra_text(TextRole::SectionTitle, cx).child("Scan notices"))
-                .child(div().sovra_text(TextRole::Caption, cx).child(format!("Showing {} of {} saved examples. The full scan report includes all recorded skips and reading problems. Excluded folders appear once, without visiting their contents.", root.issues.len().min(3), root.issues.len())));
-            let report_id = root.id.clone();
-            row = row.child(
-                design::button(
-                    gpui_kit::SharedString::from(format!("index-notices-{}", root.id)),
-                    "Open full scan report",
-                    cx,
-                )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_scan_report(&report_id, window, cx);
-                })),
-            );
-            for (index, issue) in root.issues.iter().take(3).enumerate() {
-                row = row.child(
+                .items_start()
+                .gap(t.space.medium)
+                .child(
                     div()
-                        .id(gpui_kit::SharedString::from(format!(
-                            "index-issue-{}-{index}",
-                            root.id
-                        )))
-                        .test_support()
-                        .w_full()
+                        .flex_shrink_0()
+                        .w(t.layout.detail_width)
                         .min_w_0()
-                        .sovra_text(TextRole::Caption, cx)
-                        .child(issue.clone()),
-                );
-            }
-        }
+                        .child(list::render(shell, false, cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .p(t.space.medium)
+                        .sovra_surface(Surface::Matte, cx)
+                        .child(opened),
+                ),
+        ),
     }
-    row
 }
 
 #[cfg(test)]
@@ -1062,23 +447,134 @@ mod tests {
         }
     }
 
-    pub(super) fn click_control(window: &mut Window, cx: &mut gpui_kit::App, id: &str) {
-        for _ in 0..60 {
+    pub(super) fn click_control(
+        window: &mut Window,
+        cx: &mut gpui_kit::App,
+        id: impl Into<gpui_kit::ElementId>,
+    ) {
+        let id = id.into();
+        for _ in 0..100 {
+            // The second frame is drawn for the width the first one measured.
             window.render_frame(cx);
-            let element = window.find(gpui_kit::SharedString::from(id.to_owned()));
-            let bounds = element.bounds();
-            if element.visible() && bounds.top() >= px(0.) && bounds.bottom() < px(940.) {
-                window.click(gpui_kit::SharedString::from(id.to_owned()), cx);
+            window.render_frame(cx);
+            let control = window.find(id.clone());
+            let page = window.find("sovra-knowledge-view").bounds();
+            let middle = control.bounds().center().y;
+            if control.visible() && middle > page.top() && middle < page.bottom() {
+                window.click(id, cx);
                 return;
             }
-            let delta = if bounds.top() < px(0.) { 80. } else { -80. };
             window.scroll(
                 "sovra-knowledge-view",
-                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(delta))),
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), page.center().y - middle)),
                 cx,
             );
         }
-        panic!("control did not become fully visible: {id}");
+        panic!("control did not become visible: {id:?}");
+    }
+
+    /// The page of the folders, in a window of its own.
+    pub(super) struct Page {
+        window: gpui_kit::WindowHandle<Root>,
+        pub(super) shell: Entity<Shell>,
+        commands: async_channel::Receiver<Command>,
+        events: async_channel::Sender<Event>,
+    }
+
+    impl Page {
+        pub(super) fn open(
+            roots: Vec<IndexedRoot>,
+            (width, height): (f32, f32),
+            scale: u16,
+            cx: &mut TestAppContext,
+        ) -> Self {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                crate::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let mut shell = None;
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let view = cx.new(|cx| Shell::new(0, window, cx));
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            });
+            let page = Self {
+                window,
+                shell: shell.unwrap(),
+                commands,
+                events,
+            };
+            page.tell(IndexEvent::Roots(roots), cx);
+            page.change(cx, |shell, _, cx| {
+                shell.select_tab(NavTab::Knowledge, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
+            });
+            page
+        }
+
+        pub(super) fn tell(&self, event: IndexEvent, cx: &mut TestAppContext) {
+            self.events.send_blocking(Event::FileIndex(event)).unwrap();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(16));
+            cx.run_until_parked();
+        }
+
+        pub(super) fn change(
+            &self,
+            cx: &mut TestAppContext,
+            change: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>),
+        ) {
+            cx.update_window(self.window.into(), |_, window, cx| {
+                self.shell.update(cx, |shell, cx| {
+                    change(shell, window, cx);
+                    cx.notify();
+                });
+            })
+            .unwrap();
+        }
+
+        pub(super) fn see<T>(
+            &self,
+            cx: &mut TestAppContext,
+            look: impl FnOnce(&mut Window) -> T,
+        ) -> T {
+            cx.update_window(self.window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                look(window)
+            })
+            .unwrap()
+        }
+
+        pub(super) fn press(&self, id: impl Into<gpui_kit::ElementId>, cx: &mut TestAppContext) {
+            cx.update_window(self.window.into(), |_, window, cx| {
+                click_control(window, cx, id);
+            })
+            .unwrap();
+        }
+
+        /// What was asked of the folders since the last time this was called.
+        pub(super) fn asked(&self) -> Vec<IndexCommand> {
+            std::iter::from_fn(|| self.commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    Command::FileIndex(command) => Some(command),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// What a person reads, and hears, for one thing on the page.
+    pub(super) fn told(
+        window: &mut Window,
+        id: impl Into<gpui_kit::ElementId>,
+    ) -> (gpui_kit::Role, String) {
+        let found = window.find(id);
+        (
+            found.role().expect("it has a role"),
+            found.label().expect("it has a name").to_owned(),
+        )
     }
 
     #[gpui_kit::test]
@@ -1096,7 +592,7 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 shell.file_index.apply(&IndexEvent::Roots(vec![root()]));
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
                 shell.file_index.search.update(cx, |input, cx| {
                     input.set_value("tea", window, cx);
                     cx.emit(InputEvent::PressEnter {
@@ -1123,7 +619,7 @@ mod tests {
             window.render_frame(cx);
             assert_eq!(
                 window.find("index-search-result").label(),
-                Some("Searching saved file text…")
+                Some("Looking in your files…")
             );
             assert!(window.try_find("choose-semantic-chosen").is_none());
             assert!(
@@ -1164,7 +660,7 @@ mod tests {
                     .find("index-search-result")
                     .label()
                     .unwrap()
-                    .starts_with("No matching text found.")
+                    .starts_with("Nothing in your files has these words.")
             );
         })
         .unwrap();
@@ -1184,7 +680,7 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
                 shell.file_index.apply(&IndexEvent::Roots(vec![root()]));
                 let request_id = shell.file_index.state.begin_search();
                 shell.file_index.apply(&IndexEvent::Results {
@@ -1214,7 +710,7 @@ mod tests {
                     .find("index-search-result")
                     .label()
                     .unwrap()
-                    .starts_with("1 matching passage")
+                    .starts_with("Found in 1 place.")
             );
             shell.update(cx, |shell, cx| {
                 shell.file_index.state.begin_search();
@@ -1292,14 +788,19 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
             });
+            click_control(window, cx, "browse-index-chosen");
             window.render_frame(cx);
             assert!(window.find("index-recovery-chosen").bounds().size.height > px(0.));
+            assert!(
+                window.try_find("automatic-index-chosen").is_none(),
+                "what can be changed waits behind one press"
+            );
             for id in [
-                "automatic-index-chosen",
                 "refresh-index-chosen",
                 "index-details-chosen",
+                "automatic-index-chosen",
                 "index-hidden-chosen",
                 "index-documents-2-chosen",
                 "index-documents-0-chosen",
@@ -1374,6 +875,8 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("index-removing-chosen").is_none());
+            assert!(window.try_find("index-open-folder").is_none());
+            assert!(window.try_find("index-folder").is_some());
             assert_eq!(shell.read(cx).file_index.pending_removal.len(), 0);
         })
         .unwrap();
@@ -1394,7 +897,7 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 shell.file_index.apply(&IndexEvent::Roots(vec![root()]));
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
             });
             window.render_frame(cx);
             assert!(window.try_find(("save-dated-answer", 0usize)).is_none());
@@ -1430,21 +933,28 @@ mod tests {
                 cx.notify();
             });
             window.render_frame(cx);
-            let words = window
-                .find(("saved-dated-answer", 0usize))
-                .label()
-                .expect("saved answer is on screen")
-                .to_string();
+            let line = told(window, ("saved-dated-answer", 0usize)).1;
+            assert!(line.contains("keeper-note.txt"), "{line}");
+            assert!(line.contains("forty-two dinars"), "{line}");
+            assert!(line.contains("14 November 2023"), "{line}");
+            click_control(window, cx, ("saved-dated-answer", 0usize));
+            window.render_frame(cx);
+            let words = [
+                "saved-answer-text",
+                "saved-answer-file",
+                "saved-answer-read",
+            ]
+            .map(|id| told(window, id).1)
+            .join(" ");
             assert!(words.contains("keeper-note.txt"), "{words}");
             assert!(words.contains("lines 3–4"), "{words}");
             assert!(words.contains("forty-two dinars"), "{words}");
-            assert!(words.contains("14 November 2023"), "{words}");
             assert!(
-                words.contains("This date is when this version was read."),
+                words.contains("These are the words as they were on 14 November 2023."),
                 "{words}"
             );
             assert!(
-                words.contains("A later edit of the file does not replace this wording."),
+                words.contains("A later change to the file does not change them here."),
                 "{words}"
             );
             assert!(!words.contains("13 September 2020"), "{words}");
@@ -1477,10 +987,8 @@ mod tests {
                 shell.update(cx, |shell, cx| {
                     shell.file_index.apply(&IndexEvent::Roots(vec![root]));
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Files,
-                        cx,
-                    );
+                    shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
+                    shell.browse_index_folder(Some("chosen".into()), window, cx);
                 });
                 window.render_frame(cx);
                 window.render_frame(cx);
@@ -1521,45 +1029,345 @@ mod tests {
                         .apply(&IndexEvent::Roots(vec![incomplete]));
                     shell.file_index.detailed_roots.insert("chosen".into());
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Files,
-                        cx,
-                    );
+                    shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
                 });
-                for mode in [ThemeMode::Dark, ThemeMode::Light] {
-                    Theme::change(mode, Some(window), cx);
-                    window.render_frame(cx);
-                    window.render_frame(cx);
-                    assert!(window.try_find("index-issue-chosen-3").is_none());
-                    for id in [
-                        "file-index-panel",
-                        "index-capture-summary",
-                        "index-capture-status-chosen",
-                        "index-attention-chosen",
-                        "index-recovery-chosen",
-                        "automatic-index-chosen",
-                        "refresh-index-chosen",
-                        "remove-index-chosen",
-                        "search-index",
-                        "index-details-chosen",
-                        "index-hidden-chosen",
-                        "index-generated-chosen",
-                        "index-documents-0-chosen",
-                        "index-documents-1-chosen",
-                        "index-documents-2-chosen",
-                        "index-notices-chosen",
-                        "index-issue-chosen-2",
-                    ] {
-                        let bounds = window.find(id).bounds();
-                        assert!(
-                            bounds.left() >= px(0.) && bounds.right() <= px(width),
-                            "{id} at {scale}%: {bounds:?}"
-                        );
-                        assert!(bounds.size.height > px(0.), "{id}: {bounds:?}");
+                let list = [
+                    "file-index-panel",
+                    "index-folder",
+                    "index-capture-summary",
+                    "search-index",
+                    "browse-all-indexed-files",
+                    "browse-index-chosen",
+                    "index-capture-status-chosen",
+                ];
+                let folder = [
+                    "close-index-inventory",
+                    "index-open-title",
+                    "index-path-chosen",
+                    "index-attention-chosen",
+                    "index-recovery-chosen",
+                    "refresh-index-chosen",
+                    "scan-report-chosen",
+                    "index-details-chosen",
+                    "automatic-index-chosen",
+                    "index-hidden-chosen",
+                    "index-generated-chosen",
+                    "index-documents-0-chosen",
+                    "index-documents-1-chosen",
+                    "index-documents-2-chosen",
+                    "choose-semantic-chosen",
+                    "semantic-chooser",
+                    "index-train-ok-chosen",
+                    "confirm-remove-index-chosen",
+                    "keep-index-chosen",
+                ];
+                for (open, ids) in [(false, list.as_slice()), (true, folder.as_slice())] {
+                    shell.update(cx, |shell, cx| {
+                        if open {
+                            shell.browse_index_folder(Some("chosen".into()), window, cx);
+                            shell.file_index.semantic_root = Some("chosen".into());
+                            shell.file_index.removing = Some("chosen".into());
+                        }
+                        cx.notify();
+                    });
+                    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+                        Theme::change(mode, Some(window), cx);
+                        window.render_frame(cx);
+                        window.render_frame(cx);
+                        for id in ids {
+                            let bounds = window.find(*id).bounds();
+                            assert!(
+                                bounds.left() >= px(0.) && bounds.right() <= px(width),
+                                "{id} at {scale}%: {bounds:?}"
+                            );
+                            assert!(bounds.size.height > px(0.), "{id}: {bounds:?}");
+                        }
                     }
                 }
             })
             .unwrap();
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_folder_opens_beside_the_list_or_in_its_place_and_the_list_comes_back(
+        cx: &mut TestAppContext,
+    ) {
+        for (area, scale, beside) in [
+            ((640., 420.), 100, false),
+            ((2560., 1440.), 100, true),
+            ((640., 420.), 200, false),
+        ] {
+            let page = Page::open(vec![root()], area, scale, cx);
+            page.press("browse-index-chosen", cx);
+            page.see(cx, |window| {
+                let folder = window.find("index-open-folder").bounds();
+                let list = window.try_find("index-folder-list");
+                assert_eq!(list.is_some(), beside, "{area:?} at {scale}%");
+                if let Some(list) = list {
+                    assert!(list.bounds().right() <= folder.left(), "{list:?}");
+                }
+                assert_eq!(told(window, "index-open-title").1, "notes");
+                assert_eq!(told(window, "close-index-inventory").1, "Back to folders");
+            });
+            page.press("close-index-inventory", cx);
+            page.see(cx, |window| {
+                assert!(window.try_find("index-open-folder").is_none());
+                assert!(window.try_find("browse-index-chosen").is_some());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_helper_chooser_opens_right_under_its_own_button(cx: &mut TestAppContext) {
+        let mut second = root();
+        second.id = "second".into();
+        second.path = "/selected/second".into();
+        for area in [(640., 420.), (2560., 1440.)] {
+            let page = Page::open(vec![root(), second.clone()], area, 100, cx);
+            page.press("browse-index-chosen", cx);
+            page.press("index-details-chosen", cx);
+            page.press("choose-semantic-chosen", cx);
+            page.see(cx, |window| {
+                let button = window.find("choose-semantic-chosen").bounds();
+                let chooser = window.find("semantic-chooser").bounds();
+                let next = window.find("index-train-ok-chosen").bounds();
+                assert!(chooser.top() >= button.bottom(), "{button:?} {chooser:?}");
+                assert!(
+                    chooser.top() - button.bottom() < button.size.height,
+                    "nothing stands between the press and what it opens: {button:?} {chooser:?}"
+                );
+                assert!(chooser.bottom() <= next.top(), "{chooser:?} {next:?}");
+            });
+            page.press("choose-semantic-chosen", cx);
+            page.see(cx, |window| {
+                assert!(window.try_find("semantic-chooser").is_none());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn see_every_file_is_not_offered_again_inside_what_it_opens(cx: &mut TestAppContext) {
+        for (area, beside) in [((640., 420.), false), ((2560., 1440.), true)] {
+            let page = Page::open(vec![root()], area, 100, cx);
+            page.press("browse-all-indexed-files", cx);
+            page.see(cx, |window| {
+                let opened = window.find("index-every-file").bounds();
+                let offers = window.find_all("browse-all-indexed-files");
+                assert_eq!(offers.len(), usize::from(beside));
+                for offer in offers {
+                    assert!(offer.bounds().right() <= opened.left());
+                }
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn what_goes_wrong_is_said_where_the_person_is(cx: &mut TestAppContext) {
+        for area in [(640., 420.), (2560., 1440.)] {
+            let page = Page::open(vec![root()], area, 100, cx);
+            page.press("browse-index-chosen", cx);
+            page.tell(IndexEvent::Error("The folder is not there.".into()), cx);
+            page.see(cx, |window| {
+                // Beside the list it is not said twice.
+                assert_eq!(window.find_all("index-notice").len(), 1, "{area:?}");
+                assert!(window.try_find("index-open-folder").is_some());
+                assert_eq!(
+                    told(window, "index-notice"),
+                    (gpui_kit::Role::Alert, "The folder is not there.".into())
+                );
+            });
+            page.press("index-notice-close", cx);
+            page.see(cx, |window| {
+                assert!(window.try_find("index-notice").is_none());
+            });
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_phone_is_told_on_the_page_that_folders_are_added_on_the_computer(cx: &mut TestAppContext) {
+        let by_phone = |shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+            crate::remote_control_view::set_remote_input(true, cx);
+            shell.choose_index_folder(window, cx);
+            crate::remote_control_view::set_remote_input(false, cx);
+            assert!(shell.file_index.picker.is_none());
+        };
+        let page = Page::open(vec![root()], (640., 420.), 100, cx);
+        page.press("browse-index-chosen", cx);
+        page.change(cx, by_phone);
+        page.see(cx, |window| {
+            assert!(window.try_find("index-open-folder").is_none());
+            assert_eq!(
+                told(window, "index-said"),
+                (gpui_kit::Role::Status, ON_THE_COMPUTER.into())
+            );
+        });
+        // Anywhere else the phone gets the words, and the page stays as it is.
+        page.change(cx, |shell, window, cx| {
+            shell.select_tab(NavTab::Skills, cx);
+            by_phone(shell, window, cx);
+            assert_eq!(shell.state.active_tab, NavTab::Skills);
+        });
+        assert!(
+            !page
+                .asked()
+                .iter()
+                .any(|command| matches!(command, IndexCommand::AddRoots { .. }))
+        );
+    }
+
+    /// Words of the people who make Sovra, which nobody else has to know.
+    const MAKERS_WORDS: [&str; 24] = [
+        "index",
+        "indexed",
+        "indexing",
+        "root",
+        "roots",
+        "scan",
+        "scans",
+        "scanned",
+        "scanning",
+        "passage",
+        "passages",
+        "excerpt",
+        "entity",
+        "evidence",
+        "provenance",
+        "embedding",
+        "embeddings",
+        "inventory",
+        "mime",
+        "persona",
+        "extraction",
+        "extracted",
+        "catalogue",
+        "bytes",
+    ];
+
+    fn no_makers_words(window: &mut Window, place: &str) {
+        for element in window.within("file-index-panel").elements() {
+            let words = element.label().unwrap_or_default().to_lowercase();
+            for word in words.split(|letter: char| !letter.is_alphanumeric()) {
+                assert!(!MAKERS_WORDS.contains(&word), "{place}: {words}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_page_speaks_in_words_a_person_uses(cx: &mut TestAppContext) {
+        let empty = Page::open(vec![], (2560., 1440.), 100, cx);
+        empty.see(cx, |window| {
+            no_makers_words(window, "first use");
+            let about = told(window, "index-folders-about").1;
+            assert!(about.contains("on this computer"), "{about}");
+            assert!(window.try_find("index-folder").is_some());
+            assert!(window.try_find("search-index").is_none());
+        });
+        let mut folder = root();
+        folder.path = "/home/ann/Documents/Recipes".into();
+        folder.progress.indexed = 300;
+        folder.progress.failed = 2;
+        let mut reading = folder.clone();
+        reading.id = "reading".into();
+        reading.status = IndexStatus::Scanning;
+        reading.progress.discovered = 300;
+        reading.progress.handled = 120;
+        reading.progress.walk_complete = true;
+        let page = Page::open(vec![folder, reading], (2560., 1440.), 100, cx);
+        page.see(cx, |window| {
+            no_makers_words(window, "the list");
+            let (role, words) = told(window, "index-capture-status-reading");
+            assert_eq!(role, gpui_kit::Role::Status);
+            assert_eq!(words, "Reading, 120 of 300 files");
+            assert_eq!(
+                told(window, "index-capture-status-chosen").1,
+                "Read, 300 files. 2 files could not be read"
+            );
+        });
+        page.press("browse-index-reading", cx);
+        page.see(cx, |window| no_makers_words(window, "a folder being read"));
+        page.press("browse-index-chosen", cx);
+        page.press("index-details-chosen", cx);
+        page.press("remove-index-chosen", cx);
+        page.see(cx, |window| {
+            no_makers_words(window, "the settings of a folder");
+            let ask = told(window, "index-remove-ask").1;
+            assert!(ask.contains("Your files are not touched"), "{ask}");
+            assert!(ask.contains("Sovra forgets what it read"), "{ask}");
+        });
+    }
+
+    /// Regression: each press opened one more window, and only what was chosen in
+    /// the last one was added.
+    #[gpui_kit::test]
+    fn a_second_press_points_to_the_window_for_choosing_that_is_open(cx: &mut TestAppContext) {
+        let page = Page::open(vec![root()], (1280., 1000.), 100, cx);
+        page.asked();
+        page.change(cx, |shell, window, cx| {
+            shell.choose_index_folder(window, cx);
+            shell.choose_index_folder(window, cx);
+        });
+        page.see(cx, |window| {
+            assert_eq!(
+                told(window, "index-said"),
+                (gpui_kit::Role::Status, OPEN_ALREADY.into())
+            );
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec!["/chosen/garden".into()]));
+        cx.run_until_parked();
+        assert!(!cx.did_prompt_for_paths(), "there is only one window");
+        assert!(matches!(
+            page.asked().as_slice(),
+            [IndexCommand::AddRoots { paths }] if paths == &[std::path::PathBuf::from("/chosen/garden")]
+        ));
+        // It is closed now, so the next press opens one again.
+        page.change(cx, |shell, window, cx| {
+            shell.choose_index_folder(window, cx);
+        });
+        assert!(cx.did_prompt_for_paths());
+    }
+
+    /// Regression: an empty search passed for a failure of everything that was
+    /// still waiting, and a folder being forgotten looked normal again.
+    #[gpui_kit::test]
+    fn an_empty_search_leaves_what_is_still_waiting_alone(cx: &mut TestAppContext) {
+        let page = Page::open(vec![root()], (2560., 1440.), 100, cx);
+        page.press("browse-index-chosen", cx);
+        page.press("index-details-chosen", cx);
+        page.press("index-hidden-chosen", cx);
+        page.press("index-train-ok-chosen", cx);
+        page.press("remove-index-chosen", cx);
+        page.press("confirm-remove-index-chosen", cx);
+        let long = "word ".repeat(4000);
+        for words in ["", long.as_str()] {
+            page.change(cx, |shell, window, cx| {
+                shell.file_index.search.update(cx, |input, cx| {
+                    input.set_value(words.to_owned(), window, cx);
+                });
+            });
+            page.asked();
+            page.press("search-index", cx);
+            assert!(
+                !page
+                    .asked()
+                    .iter()
+                    .any(|command| matches!(command, IndexCommand::Search { .. }))
+            );
+            page.see(cx, |window| {
+                assert_eq!(told(window, "index-notice").0, gpui_kit::Role::Alert);
+                assert!(window.try_find("index-removing-chosen").is_some());
+                assert!(window.try_find("remove-index-chosen").is_none());
+                assert_eq!(
+                    told(window, "index-capture-status-chosen").1,
+                    "Being forgotten…"
+                );
+            });
+            page.change(cx, |shell, _, _| {
+                let view = &shell.file_index;
+                assert!(view.pending_removal.contains("chosen"));
+                assert!(view.options["chosen"].include_hidden);
+                assert!(view.train_marks["chosen"]);
+            });
         }
     }
 }

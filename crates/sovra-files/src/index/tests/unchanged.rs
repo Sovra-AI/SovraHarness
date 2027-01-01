@@ -66,6 +66,13 @@ fn a_second_look_at_an_unchanged_folder_writes_nothing_about_its_files() {
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
     }
     let first = store.scan(&root.id, &Observer::default()).unwrap();
+    // Regression: the report gave the system's own "(os error 13)".
+    #[cfg(unix)]
+    if first.progress.failed > 0 {
+        let said = first.issues.join("\n");
+        assert!(said.contains("Sovra is not allowed to open this"), "{said}");
+        assert!(!said.contains("os error"), "{said}");
+    }
     // As if all of it had been read long ago.
     store
         .connect()
@@ -329,4 +336,382 @@ fn an_index_from_version_17_learns_which_files_need_no_second_look() {
     // What the older version had read stays in the history.
     let former = "SELECT count(*) FROM index_versions WHERE id='version:home:plan.txt'";
     assert_eq!(count(&db, former), 1);
+}
+
+/// Another program that adds a line to a file whenever the scan is about to read on.
+struct Writing(PathBuf);
+impl ScanObserver for Writing {
+    fn cancellation(&self) -> Option<ScanCancellation> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::options().append(true).open(&self.0).unwrap();
+        writeln!(file, "One more line.").unwrap();
+        None
+    }
+    fn progress(&self, _: &IndexedRoot) {}
+}
+
+/// Another program that changes the beginning of a file whenever the scan is about to
+/// read on.
+struct Rewriting(PathBuf, AtomicU64);
+impl ScanObserver for Rewriting {
+    fn cancellation(&self) -> Option<ScanCancellation> {
+        use std::io::Write as _;
+        let turn = self.1.fetch_add(1, Ordering::Relaxed);
+        let mut file = std::fs::File::options().write(true).open(&self.0).unwrap();
+        write!(file, "{turn:06}").unwrap();
+        None
+    }
+    fn progress(&self, _: &IndexedRoot) {}
+}
+
+/// Its text would leave the search, and all that was found out about it with it, only to
+/// be worked out from the beginning at the next look.
+#[test]
+fn a_file_that_changes_while_it_is_read_keeps_its_last_reading() {
+    // One for the readers, and one so large that it is read in blocks.
+    for text in [
+        "Orchid diary.\n".to_owned(),
+        "Orchid log line.\n".repeat(120_000),
+    ] {
+        let fixture = Fixture::new();
+        settled(&fixture, "app.log", &text);
+        let store = fixture.store();
+        let root = store.add_root(&fixture.source()).unwrap();
+        store.scan(&root.id, &Observer::default()).unwrap();
+        let db = store.connect().unwrap();
+        let state = || {
+            count(&db, "SELECT n FROM index_semantic_changes")
+                + count(&db, "SELECT revision FROM index_auto_state")
+        };
+        let (before, found) = (state(), search(&store, "Orchid"));
+        assert_ne!(found, [] as [IndexPassage; 0]);
+
+        fixture.write("app.log", &format!("{text}Tulip ending.\n"));
+        let writer = Rewriting(fixture.source().join("app.log"), 0.into());
+        let busy = store.scan(&root.id, &writer).unwrap();
+        assert_eq!((busy.progress.failed, busy.progress.reused), (0, 1));
+        assert_eq!((busy.progress.handled, busy.progress.removed), (1, 0));
+        assert_eq!(search(&store, "Orchid"), found);
+        assert_eq!(state(), before, "nothing is to be worked out again");
+        let said = report(&store, &root).notices;
+        assert_eq!((said.len(), said[0].kind), (1, NoticeKind::Partial));
+
+        // Left alone, it is read as it is now.
+        let quiet = store.scan(&root.id, &Observer::default()).unwrap();
+        assert_eq!((quiet.progress.failed, quiet.progress.indexed), (0, 1));
+        assert_eq!(search(&store, "Tulip").len(), 1);
+        assert_eq!(report(&store, &root).total, 0);
+    }
+}
+
+/// A log is written while it is read, every time. Reading it must not wait for a quiet
+/// moment that never comes: what was there at the beginning is read, the rest later.
+#[test]
+fn a_large_log_that_only_grows_is_read_up_to_where_it_was() {
+    let fixture = Fixture::new();
+    let text = "Orchid log line.\n".repeat(120_000);
+    settled(&fixture, "app.log", &text);
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let writer = Writing(fixture.source().join("app.log"));
+
+    // For the first time, and again when there is a last reading.
+    for (word, line) in [("Orchid", ""), ("Tulip", "Tulip line.\n")] {
+        fixture.write("app.log", &format!("{text}{line}"));
+        let busy = store.scan(&root.id, &writer).unwrap().progress;
+        assert_eq!((busy.indexed, busy.reused, busy.failed), (1, 0, 0));
+        assert_ne!(search(&store, word), [] as [IndexPassage; 0]);
+        assert_eq!(report(&store, &root).total, 0, "nothing is wrong with it");
+    }
+
+    // What was added meanwhile is not taken for read.
+    let quiet = store.scan(&root.id, &Observer::default()).unwrap().progress;
+    assert_eq!((quiet.indexed, quiet.reused), (1, 0));
+    assert_ne!(search(&store, "\"One more line\""), [] as [IndexPassage; 0]);
+}
+
+/// There is nothing to keep of a file that was never read.
+#[test]
+fn a_new_file_that_changes_while_it_is_read_is_reported() {
+    let fixture = Fixture::new();
+    settled(&fixture, "new.log", "Orchid diary.\n");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    let busy = store
+        .scan(&root.id, &Writing(fixture.source().join("new.log")))
+        .unwrap();
+    assert_eq!((busy.progress.failed, busy.progress.reused), (1, 0));
+    assert_eq!(report(&store, &root).notices[0].kind, NoticeKind::Failed);
+}
+
+/// A look that nobody asked for, after a change was noticed.
+struct Unattended;
+impl ScanObserver for Unattended {
+    fn cancellation(&self) -> Option<ScanCancellation> {
+        None
+    }
+    fn progress(&self, _: &IndexedRoot) {}
+    fn unattended(&self) -> bool {
+        true
+    }
+}
+
+/// One line more in a log must not cost the whole log every half minute.
+#[test]
+fn a_large_file_that_keeps_changing_is_not_read_at_every_look() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    let fixture = Fixture::new();
+    let mut log = "Orchid log line.\n".repeat(120_000);
+    let minutes = log.len() as u64 * 60_000 / (1024 * 1024);
+    settled(&fixture, "app.log", &log);
+    settled(&fixture, "note.txt", "Rose note.");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let mut change = |line: &str| {
+        log.push_str(line);
+        fixture.write("app.log", &log);
+    };
+    let look = || store.scan(&root.id, &Unattended).unwrap().progress;
+
+    // Read as soon as the first change is noticed, and then left alone for a while.
+    change("Tulip line.\n");
+    let first = look();
+    assert_eq!((first.indexed, first.look_again_ms), (1, None));
+    assert_eq!(search(&store, "Tulip").len(), 1);
+    change("Lily line.\n");
+    fixture.write("note.txt", "Violet note.");
+    let second = look();
+    assert_eq!((second.indexed, second.reused, second.failed), (1, 1, 0));
+    assert!(second.bytes_read < 100, "{} bytes", second.bytes_read);
+    assert_eq!(search(&store, "Violet").len(), 1, "small files do not wait");
+    assert_eq!(search(&store, "Tulip").len(), 1, "its last reading stays");
+    assert_eq!(search(&store, "Lily"), [] as [IndexPassage; 0]);
+    // The folder is looked at again when the file may be read, changed or not.
+    let wait = second.look_again_ms.unwrap();
+    assert!((minutes - 60_000..=minutes).contains(&wait), "{wait}");
+    assert_eq!(store.list().unwrap()[0].progress.look_again_ms, Some(wait));
+    store.readings.age(3 * MINUTE);
+    let later = look();
+    assert_eq!((later.indexed, later.look_again_ms), (1, None));
+    assert_eq!(search(&store, "Lily").len(), 1);
+
+    // Somebody who presses Refresh does not wait.
+    change("Daisy line.\n");
+    assert_eq!(look().indexed, 0);
+    let asked = store.scan(&root.id, &Observer::default()).unwrap().progress;
+    assert_eq!((asked.indexed, asked.look_again_ms), (1, None));
+    assert_eq!(search(&store, "Daisy").len(), 1);
+}
+
+/// Some files are changed all over while they are read. Resting as long after that as
+/// after a reading that succeeded could keep their old text for hours.
+#[test]
+fn a_large_file_that_could_not_be_read_is_tried_again_soon() {
+    const MINUTE: Duration = Duration::from_secs(60);
+    let fixture = Fixture::new();
+    // It rests about four minutes after it was read.
+    let log = "Orchid log line.\n".repeat(250_000);
+    settled(&fixture, "app.log", &log);
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    fixture.write("app.log", &format!("{log}Tulip line.\n"));
+    let writer = Rewriting(fixture.source().join("app.log"), 0.into());
+    let busy = store.scan(&root.id, &writer).unwrap();
+    assert_eq!((busy.progress.failed, busy.progress.reused), (0, 1));
+
+    let look = || store.scan(&root.id, &Unattended).unwrap().progress;
+    let soon = look();
+    assert_eq!(
+        soon.indexed, 0,
+        "not at once: every try reads the whole file"
+    );
+    store.readings.age(MINUTE);
+    assert_eq!(look().indexed, 1);
+    assert_eq!(search(&store, "Tulip").len(), 1);
+}
+
+/// A program that writes in blocks: its log may end in the middle of a letter each time
+/// somebody looks. It begins to write when the scan is about to read on for the nth time.
+struct InBlocks {
+    log: PathBuf,
+    more: Vec<u8>,
+    first: u64,
+    asked: AtomicU64,
+}
+impl ScanObserver for InBlocks {
+    fn cancellation(&self) -> Option<ScanCancellation> {
+        use std::io::Write as _;
+        if self.asked.fetch_add(1, Ordering::Relaxed) >= self.first {
+            let mut file = std::fs::File::options()
+                .append(true)
+                .open(&self.log)
+                .unwrap();
+            file.write_all(&self.more).unwrap();
+        }
+        None
+    }
+    fn progress(&self, _: &IndexedRoot) {}
+}
+
+/// A line of a log, what comes before the first one, where the log is cut inside the
+/// line, a word in it, and whether it can be read while it grows.
+struct Cut {
+    line: Vec<u8>,
+    start: Vec<u8>,
+    at: usize,
+    word: &'static str,
+    at_once: bool,
+}
+
+fn cut_logs() -> Vec<Cut> {
+    const LINE: &str = "Größe der Blüte 🌺 gemessen.\n";
+    const JAPANESE: &str = "花の大きさを測る。\n";
+    let utf8 = |at| Cut {
+        line: LINE.into(),
+        start: vec![],
+        at,
+        word: "Blüte",
+        at_once: true,
+    };
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let utf16 = |at| Cut {
+        line: wide(LINE),
+        start: vec![0xff, 0xfe],
+        at,
+        word: "Blüte",
+        at_once: true,
+    };
+    let picture = LINE.find('🌺').unwrap();
+    vec![
+        // Between the two bytes of a letter, and after three of the four of a picture.
+        utf8(LINE.find('ö').unwrap() + 1),
+        utf8(picture + 3),
+        // Between the halves of a letter, and between the two parts of a picture.
+        utf16(5),
+        utf16(wide(&LINE[..picture]).len() + 2),
+        // Which old encoding it is, is guessed: this one may have to be tried again.
+        Cut {
+            line: encoding_rs::SHIFT_JIS.encode(JAPANESE).0.into_owned(),
+            start: vec![],
+            at: 1,
+            word: "花の大きさを測る",
+            at_once: false,
+        },
+    ]
+}
+
+/// Half a letter at the end is no reason to take the whole log for text in an old
+/// encoding: its words would be saved as gibberish.
+#[test]
+fn a_growing_log_that_ends_in_half_a_letter_keeps_its_words() {
+    for (n, cut) in cut_logs().into_iter().enumerate() {
+        // From the beginning, after the first time through the log, after the second, and
+        // not at all.
+        for first in [0, 36, 71, 1_000] {
+            if first == 1_000 && !cut.at_once {
+                continue;
+            }
+            let fixture = Fixture::new();
+            let log = fixture.source().join("app.log");
+            let (begun, ended) = cut.line.split_at(cut.at);
+            let mut text = cut.start.clone();
+            text.extend(cut.line.repeat(2_200_000 / cut.line.len()));
+            text.extend(begun);
+            std::fs::write(&log, &text).unwrap();
+            let store = fixture.store();
+            let root = store.add_root(&fixture.source()).unwrap();
+            let writer = InBlocks {
+                log: log.clone(),
+                more: [ended, begun].concat(),
+                first,
+                asked: 0.into(),
+            };
+            let busy = store.scan(&root.id, &writer).unwrap().progress;
+
+            let asked = writer.asked.load(Ordering::Relaxed);
+            let case = format!("log {n}, from {first} of {asked}: {busy:?}");
+            let db = store.connect().unwrap();
+            let bodies: Vec<String> = db
+                .prepare("SELECT body FROM index_chunks")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            assert!(bodies.iter().all(|body| body.contains(cut.word)), "{case}");
+            if cut.at_once {
+                assert_eq!((busy.indexed, busy.failed), (1, 0), "{case}");
+                assert_ne!(bodies, [] as [String; 0], "{case}");
+            }
+            if first != 0 {
+                continue;
+            }
+            // When the program is done, all of it is read.
+            let mut whole = std::fs::read(&log).unwrap();
+            whole.extend(ended);
+            std::fs::write(&log, whole).unwrap();
+            let quiet = store.scan(&root.id, &Observer::default()).unwrap().progress;
+            assert_eq!((quiet.indexed, quiet.failed), (1, 0), "{case}");
+            assert_ne!(search(&store, cut.word), [] as [IndexPassage; 0], "{case}");
+        }
+    }
+}
+
+/// A log that is emptied and begun again just as Sovra opens it.
+#[test]
+fn a_large_file_that_is_emptied_as_it_is_opened_keeps_its_last_reading() {
+    struct Emptying(PathBuf, AtomicU64, u64);
+    impl ScanObserver for Emptying {
+        fn cancellation(&self) -> Option<ScanCancellation> {
+            if self.1.fetch_add(1, Ordering::Relaxed) == self.2 {
+                std::fs::write(&self.0, "Begun again.\n").unwrap();
+            }
+            None
+        }
+        fn progress(&self, _: &IndexedRoot) {}
+    }
+    for first in 7..12 {
+        let fixture = Fixture::new();
+        let text = "Orchid log line.\n".repeat(120_000);
+        settled(&fixture, "app.log", &text);
+        let store = fixture.store();
+        let root = store.add_root(&fixture.source()).unwrap();
+        store.scan(&root.id, &Observer::default()).unwrap();
+        fixture.write("app.log", &format!("{text}Tulip line.\n"));
+        let writer = Emptying(fixture.source().join("app.log"), 0.into(), first);
+        let busy = store.scan(&root.id, &writer).unwrap().progress;
+        assert_eq!(busy.failed, 0, "from {first}: {busy:?}");
+        let found = search(&store, "Orchid").len() + search(&store, "Begun").len();
+        assert_ne!(found, 0, "from {first}: {busy:?}");
+    }
+}
+
+/// A scan that ended early has not read what it was about to read.
+#[test]
+fn a_large_file_does_not_rest_after_a_scan_that_was_stopped() {
+    struct Stopping(AtomicU64, ScanCancellation);
+    impl ScanObserver for Stopping {
+        fn cancellation(&self) -> Option<ScanCancellation> {
+            (self.0.fetch_add(1, Ordering::Relaxed) > 12).then_some(self.1)
+        }
+        fn progress(&self, _: &IndexedRoot) {}
+    }
+    for reason in [ScanCancellation::Requested, ScanCancellation::Interrupted] {
+        let fixture = Fixture::new();
+        let text = "Orchid log line.\n".repeat(120_000);
+        settled(&fixture, "app.log", &text);
+        let store = fixture.store();
+        let root = store.add_root(&fixture.source()).unwrap();
+        store.scan(&root.id, &Observer::default()).unwrap();
+        fixture.write("app.log", &format!("{text}Tulip line.\n"));
+        let stopped = store.scan(&root.id, &Stopping(0.into(), reason)).unwrap();
+        assert_eq!(stopped.progress.indexed, 0);
+        assert_ne!(search(&store, "Orchid"), [] as [IndexPassage; 0]);
+
+        let next = store.scan(&root.id, &Unattended).unwrap().progress;
+        assert_eq!((next.indexed, next.look_again_ms), (1, None));
+        assert_eq!(search(&store, "Tulip").len(), 1);
+    }
 }

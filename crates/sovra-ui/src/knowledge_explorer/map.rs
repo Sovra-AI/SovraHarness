@@ -1,297 +1,461 @@
-//! Browse the connections in one Explore response and follow an edge to its source line.
+//! Where the matches of one search agree: an amount or a thing that stands in
+//! more than one of them, and the line it stands on in each. It is a list with
+//! names and not a drawing, so it reads the same with the keyboard, a screen
+//! reader and a phone.
+
 use super::*;
-use gpui_kit::component::ActiveTheme as _;
-use sovra_core::knowledge_analysis::SourceLine;
+use crate::knowledge_view::parts::finding_words;
+use parts::{Line, State};
+use sovra_core::{
+    LocalZone,
+    knowledge_analysis::{Excerpt, SourceLine, SourceReading},
+};
 
 #[derive(Default)]
-pub(super) struct EvidenceMap {
-    pub(super) list: bool,
-    connection: Option<usize>,
-    pub(super) selected: Option<SourceLine>,
+pub(super) struct Matches {
+    /// Every place is listed, and not only what several of them share.
+    every: bool,
+    /// Which shared thing is open.
+    link: Option<usize>,
+    /// The line that is read.
+    line: Option<SourceLine>,
 }
 
-impl EvidenceMap {
-    pub(super) fn for_report(report: &Exploration) -> Self {
+impl Matches {
+    pub(super) fn of(report: &Exploration) -> Self {
         Self {
-            connection: (!report.shared.is_empty()).then_some(0),
-            ..Self::default()
+            every: report.shared.is_empty(),
+            link: (!report.shared.is_empty()).then_some(0),
+            line: None,
         }
     }
 }
 
-fn origin(citation: &Citation) -> &'static str {
-    match citation {
-        Citation::Project { .. } => "Project",
-        Citation::File { .. } => "File",
-        Citation::User { .. } => "Personal record",
-        Citation::Artifact { .. } => "Artifact",
+/// A note about the links alone. It is told where the links are.
+pub(super) fn is_about_links(note: &str) -> bool {
+    note.contains("linked identifier paths")
+}
+
+/// What several places share, in words. The rules behind it write a name with
+/// the list it comes from before it: `food:orange → food:grown_by → farm:g1`.
+fn in_words(label: &str) -> String {
+    if let Some(amount) = label.strip_prefix("Equivalent reading of ") {
+        return format!("The same amount: {amount}");
+    }
+    let plain = |name: &str| {
+        name.rsplit_once(':')
+            .map_or(name, |(_, name)| name)
+            .replace('_', " ")
+    };
+    match label.split(" → ").collect::<Vec<_>>().as_slice() {
+        [first, by, second, then, third] => format!(
+            "{} · {} {} · {} {}",
+            plain(first),
+            plain(by),
+            plain(second),
+            plain(then),
+            plain(third)
+        ),
+        _ => label.to_owned(),
     }
 }
 
-/// Where an excerpt came from and when, on the person's clock with its offset.
-fn source_stamp(citation: &Citation, zone: &sovra_core::LocalZone) -> String {
-    let (label, seconds) = match citation {
+const fn origin(citation: &Citation) -> (&'static str, IconName) {
+    match citation {
+        Citation::Project { .. } => ("Project", IconName::Folder),
+        Citation::File { .. } => ("File", IconName::FileText),
+        Citation::User { .. } => ("About you", IconName::Brain),
+        Citation::Artifact { .. } => ("Saved work", IconName::LibraryBig),
+    }
+}
+
+/// Where a place is and how old its wording is, exact enough to check it: the
+/// time with its offset, and which version of a file was read.
+fn to_check(excerpt: &Excerpt, zone: &LocalZone) -> String {
+    let (words, at, version) = match &excerpt.citation {
         Citation::File {
             reference,
             observed,
         } => (
-            format!("File version {} · indexed", reference.version_id),
-            i64::try_from(*observed).ok(),
+            "Read",
+            opened::read_at(*observed),
+            format!(" · Version {} of the file", reference.version_id),
         ),
-        Citation::User { recorded, .. } => {
-            ("Recorded".into(), Some(recorded.millis().div_euclid(1000)))
+        Citation::User { recorded, .. } => ("Said", *recorded, String::new()),
+        Citation::Project { updated, .. } | Citation::Artifact { updated, .. } => {
+            ("Saved", *updated, String::new())
         }
-        Citation::Project { updated, .. } | Citation::Artifact { updated, .. } => (
-            "Current version saved".into(),
-            Some(updated.millis().div_euclid(1000)),
-        ),
     };
-    let date = seconds
-        .filter(|s| time::OffsetDateTime::from_unix_timestamp(*s).is_ok())
-        .map_or_else(
-            || "date unavailable".into(),
-            |s| zone.rfc3339(sovra_core::Timestamp(s * 1_000)),
-        );
-    format!("{label} · {date}")
+    format!(
+        "{words} {}{version} · {}",
+        zone.rfc3339(at),
+        excerpt.provenance
+    )
 }
 
-pub(super) fn render(
-    map: &EvidenceMap,
-    report: &Exploration,
-    zone: &sovra_core::LocalZone,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let mut modes = h_flex().flex_wrap().gap(t.space.compact);
-    for (id, label, list) in [
-        ("explore-map", "Evidence map", false),
-        ("explore-list", "Source list", true),
-    ] {
-        modes = modes.child(
-            design::button(id, label, cx)
-                .selected(map.list == list)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.explorer.map.list = list;
-                    cx.notify();
-                })),
-        );
+fn count(places: usize, links: usize) -> String {
+    let places = match places {
+        1 => "1 place was read".to_owned(),
+        count => format!("{count} places were read"),
+    };
+    match links {
+        0 => format!("{places}. Nothing stands in more than one of them."),
+        1 => format!("{places}, and 1 thing stands in more than one of them."),
+        links => format!("{places}, and {links} things stand in more than one of them."),
     }
-    let count = report.readings.len();
-    let links = report.shared.len();
-    let coverage = format!(
-        "This search returned {count} {} and {links} shared {}.",
-        if count == 1 { "excerpt" } else { "excerpts" },
-        if links == 1 {
-            "connection"
+}
+
+/// The quiet press at the end of the results, and what it opens.
+pub(super) fn section(shell: &Shell, shown: &Shown, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let report = &shown.report;
+    if report.readings.is_empty() {
+        return None;
+    }
+    let t = design::tokens(cx);
+    let open = shell.explorer.analysis_open;
+    let press = design::text_button("explore-analysis", "Where the matches agree", cx)
+        .icon(if open {
+            IconName::ChevronDown
         } else {
-            "connections"
-        }
-    );
-    let mut panel = v_flex()
-        .min_w_0()
+            IconName::ChevronRight
+        })
+        .toggled(open)
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.explorer.analysis_open = !shell.explorer.analysis_open;
+            cx.notify();
+        }));
+    Some(
+        v_flex()
+            .id("explore-agree")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Where the matches agree")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(h_flex().px(t.space.small).child(design::in_sight(press)))
+            .when(open, |section| section.child(matches(shell, shown, cx)))
+            .into_any_element(),
+    )
+}
+
+fn matches(shell: &Shell, shown: &Shown, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let map = &shell.explorer.map;
+    let report = &shown.report;
+    let told = count(report.readings.len(), report.shared.len());
+    let more = report
+        .notices
+        .iter()
+        .any(|note| is_about_links(note))
+        .then(|| {
+            parts::caption(
+                "explore-map-more",
+                "Only the first 16 links between names are shown. Search with more exact words to see others.",
+                cx,
+            )
+        });
+    let views = h_flex()
         .w_full()
+        .min_w_0()
+        .flex_wrap()
+        .gap(t.space.compact)
+        .children(
+            [
+                ("explore-map", "What agrees", false),
+                ("explore-map-all", "Every place", true),
+            ]
+            .map(|(id, label, every)| {
+                design::in_sight(
+                    design::library::tab(id, label, map.every == every, cx)
+                        .disabled(!every && report.shared.is_empty())
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.explorer.map.every = every;
+                            shell.explorer.map.line = None;
+                            cx.notify();
+                        })),
+                )
+            }),
+        );
+    let lines: Vec<AnyElement> = if map.every {
+        (0..report.readings.len())
+            .map(|reading| {
+                let line = SourceLine { reading, line: 1 };
+                place(shell, shown, reading, line, cx)
+            })
+            .collect()
+    } else {
+        (0..report.shared.len())
+            .map(|link| shared(shell, shown, link, cx))
+            .collect()
+    };
+    v_flex()
+        .w_full()
+        .min_w_0()
         .gap(t.space.small)
-        .child(modes)
+        .child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.small)
+                .px(t.space.small)
+                .child(parts::caption("explore-map-count", told, cx))
+                .children(more)
+                .child(views),
+        )
+        .child(
+            v_flex()
+                .id("explore-agree-list")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(if map.every {
+                    "Every place"
+                } else {
+                    "What agrees"
+                })
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .children(lines),
+        )
+}
+
+/// One thing that stands in several places, and those places when it is open.
+fn shared(shell: &Shell, shown: &Shown, link: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let t = design::tokens(cx);
+    let Some(thing) = shown.report.shared.get(link) else {
+        return div().into_any_element();
+    };
+    let open = shell.explorer.map.link == Some(link);
+    let name = in_words(&thing.label);
+    let detail = format!("On {} lines", thing.sources.len());
+    let press = parts::line(
+        ("explore-connection", link),
+        format!("{name}. {detail}"),
+        Line {
+            icon: IconName::Link,
+            state: State::Fine,
+            name: name.clone().into(),
+            detail: detail.into(),
+            told: None,
+        },
+        open,
+        cx,
+    )
+    .toggled(open)
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        let map = &mut shell.explorer.map;
+        map.link = (map.link != Some(link)).then_some(link);
+        map.line = None;
+        cx.notify();
+    }));
+    let places =
+        open.then(|| {
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .pl(t.space.large)
+                .gap(t.space.hair)
+                .when(
+                    name != thing.label && thing.label.contains(" → "),
+                    |list| {
+                        list.child(div().w_full().min_w_0().px(t.space.small).child(
+                            parts::caption(
+                                "explore-connection-written",
+                                format!("As it is written: {}", thing.label),
+                                cx,
+                            ),
+                        ))
+                    },
+                )
+                .children(
+                    thing
+                        .sources
+                        .iter()
+                        .enumerate()
+                        .map(|(node, line)| place(shell, shown, node, *line, cx)),
+                )
+        });
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.hair)
+        .child(parts::row(cx).child(design::in_sight(press)))
+        .children(places)
+        .into_any_element()
+}
+
+fn wording(reading: &SourceReading, line: SourceLine) -> String {
+    reading
+        .excerpt
+        .wording
+        .lines()
+        .nth(line.line.saturating_sub(1) as usize)
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// One line of one place, and what Sovra saw there when it is open.
+fn place(
+    shell: &Shell,
+    shown: &Shown,
+    node: usize,
+    line: SourceLine,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let Some(reading) = shown.report.readings.get(line.reading) else {
+        return div().into_any_element();
+    };
+    let excerpt = &reading.excerpt;
+    let open = shell.explorer.map.line == Some(line);
+    let (from, icon) = origin(&excerpt.citation);
+    let number = excerpt
+        .first_line
+        .saturating_add(line.line.saturating_sub(1));
+    let words = wording(reading, line);
+    let detail = format!("{from} · Line {number}");
+    let press = parts::line(
+        ("explore-map-source", node),
+        format!("{}. {detail}. {words}", excerpt.title),
+        Line {
+            icon,
+            state: State::Fine,
+            name: excerpt.title.clone().into(),
+            detail: if words.is_empty() {
+                detail.into()
+            } else {
+                format!("{detail} · “{words}”").into()
+            },
+            told: None,
+        },
+        open,
+        cx,
+    )
+    .toggled(open)
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        let map = &mut shell.explorer.map;
+        map.line = (map.line != Some(line)).then_some(line);
+        cx.notify();
+    }));
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.hair)
+        .child(parts::row(cx).child(design::in_sight(press)))
+        .children(open.then(|| seen(shell, shown, reading, line, words, cx)))
+        .into_any_element()
+}
+
+/// The line itself, what Sovra saw in the wording around it, what is needed to
+/// check it, and the way to the place.
+fn seen(
+    shell: &Shell,
+    shown: &Shown,
+    reading: &SourceReading,
+    line: SourceLine,
+    words: String,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let excerpt = &reading.excerpt;
+    let check = to_check(excerpt, &shell.workspace().local_zone_or_utc());
+    let findings = reading
+        .analysis
+        .findings
+        .iter()
+        .enumerate()
+        .map(|(i, finding)| {
+            let first = excerpt
+                .first_line
+                .saturating_add(finding.from.saturating_sub(1));
+            let last = excerpt
+                .first_line
+                .saturating_add(finding.to.saturating_sub(1));
+            let lines = if first == last {
+                format!("line {first}")
+            } else {
+                format!("lines {first} to {last}")
+            };
+            let (kind, ..) = finding_words(finding.kind);
+            let words = format!("{kind}, {lines}: {}", finding.detail);
+            div()
+                .id(SharedString::from(format!(
+                    "explore-finding-{}-{i}",
+                    line.reading
+                )))
+                .test_support()
+                .role(Role::Note)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Detail, cx)
+                .child(design::paragraph(words))
+        })
+        .collect::<Vec<_>>();
+    let there = shown
+        .found
+        .iter()
+        .position(|one| one.reading == Some(line.reading))
+        .and_then(|place| Some(opened::goes_there(place, shown.found.get(place)?, cx)));
+    v_flex()
+        .id("explore-line")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(excerpt.title.clone())
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap(t.space.small)
+        .p(t.space.medium)
+        .mb(t.space.small)
+        .sovra_surface(Surface::Matte, cx)
         .child(
             div()
-                .id("explore-map-count")
+                .id("explore-line-wording")
                 .test_support()
-                .aria_label(coverage.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .child(coverage),
-        );
-    if map.list {
-        return panel;
-    }
-
-    let choose = |shell: &mut Shell, index, cx: &mut Context<Shell>| {
-        shell.explorer.map.connection = index;
-        shell.explorer.map.selected = None;
-        shell.explorer.opened = None;
-        cx.notify();
-    };
-    panel = panel.child(
-        h_flex().flex_wrap().child(
-            design::button("explore-map-all", "All matching sources", cx)
-                .selected(map.connection.is_none())
-                .on_click(cx.listener(move |shell, _, _, cx| choose(shell, None, cx))),
-        ),
-    );
-    if !report.shared.is_empty() {
-        let mut connections = v_flex()
-            .min_w_0()
-            .border_l_1()
-            .border_color(cx.theme().border)
-            .pl(t.space.medium)
-            .gap(t.space.compact);
-        for (index, connection) in report.shared.iter().enumerate() {
-            connections = connections.child(
-                h_flex().min_w_0().flex_wrap().child(
-                    design::button(("explore-connection", index), connection.label.clone(), cx)
-                        .selected(map.connection == Some(index))
-                        .on_click(
-                            cx.listener(move |shell, _, _, cx| choose(shell, Some(index), cx)),
-                        ),
-                ),
-            );
-        }
-        panel = panel.child(connections);
-    }
-    let connection = map.connection.and_then(|i| report.shared.get(i));
-    let mut branch = v_flex()
-        .min_w_0()
-        .gap(t.space.compact)
-        .pl(t.space.medium)
-        .border_l_1()
-        .border_color(cx.theme().border);
-    let lines = connection.map_or_else(
-        || {
-            (0..count)
-                .map(|reading| SourceLine { reading, line: 1 })
-                .collect::<Vec<_>>()
-        },
-        |link| link.sources.clone(),
-    );
-    let heading = connection.map_or_else(
-        || "Sources matching your search".into(),
-        |link| format!("{} · source lines", link.label),
-    );
-    branch = branch.child(div().sovra_text(TextRole::SectionTitle, cx).child(heading));
-    for (node, line) in lines.iter().copied().enumerate() {
-        let excerpt = &report.readings[line.reading].excerpt;
-        let absolute = excerpt
-            .first_line
-            .saturating_add(line.line.saturating_sub(1));
-        let label = format!(
-            "{} · {} · line {absolute}",
-            origin(&excerpt.citation),
-            excerpt.title
-        );
-        branch = branch.child(
-            h_flex().min_w_0().flex_wrap().child(
-                design::button(("explore-map-source", node), label, cx)
-                    .selected(map.selected == Some(line))
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        shell.explorer.map.selected = Some(line);
-                        shell.explorer.opened = None;
-                        cx.notify();
-                    })),
-            ),
-        );
-    }
-    panel = panel.child(branch);
-    if let Some(line) = map.selected {
-        let excerpt = &report.readings[line.reading].excerpt;
-        let quote = excerpt
-            .wording
-            .lines()
-            .nth(line.line.saturating_sub(1) as usize)
-            .unwrap_or("");
-        panel = panel.child(
-            v_flex()
+                .role(Role::Note)
+                .aria_label(words.clone())
+                .w_full()
                 .min_w_0()
-                .sovra_surface(Surface::Matte, cx)
-                .p(t.space.medium)
-                .gap(t.space.compact)
-                .child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .child(source_stamp(&excerpt.citation, zone)),
-                )
-                .child(
-                    div()
-                        .id("explore-line-wording")
-                        .test_support()
-                        .aria_label(quote.to_owned())
-                        .sovra_text(TextRole::Body, cx)
-                        .child(quote.to_owned()),
-                ),
-        );
-    }
-    panel
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .child(design::paragraph(words)),
+        )
+        .children(findings)
+        .child(parts::caption("explore-line-check", check, cx))
+        .children(there)
+        .into_any_element()
 }
 
 #[cfg(test)]
-mod tests {
+mod words {
     use super::*;
-    use gpui_kit::component::Root;
-    use gpui_kit::{TestAppContext, px, size, test::TestWindowExt as _};
-    use sovra_core::{NavTab, Timestamp, knowledge_analysis::Excerpt};
-    use sovra_runtime::Client;
 
-    #[gpui_kit::test]
-    fn map_follows_exact_lines_and_all_sources_includes_an_unlinked_excerpt(
-        cx: &mut TestAppContext,
-    ) {
-        let (client, _commands, _events) = Client::loopback();
-        cx.update(|cx| crate::init(client, cx));
-        let sources = [
-            ("Note", "Juniper\nJuniper weighs 0.5 kg."),
-            ("Table", "value,unit\n500,g"),
-            ("Other", "Juniper is green."),
-        ]
-        .into_iter()
-        .map(|(id, text)| Excerpt::artifact(id.into(), Timestamp(1000), id.into(), text, 0))
-        .collect();
-        let report = Exploration::from_excerpts(
-            sources,
-            &AnalysisOptions::default(),
-            &sovra_core::LocalZone::utc(),
-            vec![],
-        )
-        .unwrap();
-        let window = cx.open_window(size(px(1400.), px(1000.)), |window, cx| {
-            let shell = cx.new(|cx| {
-                let mut shell = Shell::new(0, window, cx);
-                shell.select_tab(NavTab::Knowledge, cx);
-                shell.explorer.pending_request = Some(0);
-                shell.explorer.observe(&Event::Explored {
-                    request_id: 0,
-                    result: Ok(report),
-                });
-                shell
-            });
-            Root::new(shell, window, cx)
-        });
-        cx.update_window(window.into(), |_, window, cx| {
-            window.render_frame(cx);
-            assert!(window.find("explore-query").visible());
-            assert!(window.try_find("explore-map-count").is_none());
-            for i in 0..3usize {
-                assert!(window.try_find(("explore-source", i)).is_some());
-            }
-            window.click("explore-analysis", cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("explore-map-count").label(),
-                Some("This search returned 3 excerpts and 1 shared connection.")
-            );
-            for (i, quote) in ["Juniper weighs 0.5 kg.", "500,g"].into_iter().enumerate() {
-                window.click(("explore-map-source", i), cx);
-                window.render_frame(cx);
-                assert_eq!(window.find("explore-line-wording").label(), Some(quote));
-            }
-            window.click("explore-map-all", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("explore-line-wording").is_none());
-            window.click(("explore-map-source", 2usize), cx);
-            window.render_frame(cx);
-            assert_eq!(
-                window.find("explore-line-wording").label(),
-                Some("Juniper is green.")
-            );
-            window.click("explore-list", cx);
-            window.render_frame(cx);
-            for i in 0..3usize {
-                assert!(window.try_find(("explore-source", i)).is_some());
-            }
-            window.click("knowledge-overview", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("explore-map-count").is_none());
-            window.click("explore-show-results", cx);
-            window.render_frame(cx);
-            assert!(window.try_find(("explore-source", 2usize)).is_some());
-        })
-        .unwrap();
+    #[test]
+    fn what_agrees_is_said_in_words() {
+        assert_eq!(
+            in_words("Equivalent reading of 0.5 kg"),
+            "The same amount: 0.5 kg"
+        );
+        assert_eq!(
+            in_words("food:orange → food:grown_by → farm:g1 → place:located_in → place:orchard"),
+            "orange · grown by g1 · located in orchard"
+        );
+        assert_eq!(in_words("something else"), "something else");
+    }
+
+    #[test]
+    fn the_count_says_what_was_read_and_what_is_shared() {
+        assert_eq!(
+            count(3, 1),
+            "3 places were read, and 1 thing stands in more than one of them."
+        );
+        assert_eq!(
+            count(1, 0),
+            "1 place was read. Nothing stands in more than one of them."
+        );
     }
 }

@@ -1,391 +1,503 @@
-//! Original records remain readable independently of fact extraction or recall.
+//! Original records: what was said or written, word for word. They can be read
+//! whether or not a detail was learned from them.
 
 use super::*;
-use sovra_core::{MemorySourceMetadata, MemorySourceQuery, MemorySourceRecord, MemorySourceScope};
+use gpui_kit::component::checkbox::Checkbox;
+use list::details;
+use sovra_core::{
+    EpisodeKind, MemoryJobState, MemorySourceMetadata, MemorySourceOrigin, MemorySourceRecord,
+    MemorySourceScope, MemorySourceSummary,
+};
 
 impl MemoryView {
     pub(super) fn load_sources(&mut self, query: MemorySourceQuery, cx: &mut Context<Self>) {
-        if query.fact.is_none() {
-            self.supporting_detail = None;
-        }
-        self.subject_query = None;
-        self.source_query = Some(query.clone());
-        self.source_only = false;
-        self.state.detail = None;
-        self.state.sources = sovra_core::MemorySourcePage::default();
-        self.editing = None;
-        self.stopping = None;
         self.source_stop = None;
-        self.send(MemoryAction::ListSources(query), cx);
+        self.source_query = query.clone();
+        self.read(MemoryAction::ListSources(query), cx);
     }
 
     pub(super) fn search_sources(&mut self, cx: &mut Context<Self>) {
         self.load_sources(
             MemorySourceQuery {
-                fact: self
-                    .source_query
-                    .as_ref()
-                    .and_then(|query| query.fact.clone()),
-                search: self.source_search.read(cx).value().to_string(),
-                include_stopped: self
-                    .source_query
-                    .as_ref()
-                    .is_some_and(|query| query.include_stopped),
-                ..Default::default()
+                fact: self.source_query.fact.clone(),
+                search: search_words(&self.source_search, cx),
+                include_stopped: self.source_query.include_stopped,
+                ..MemorySourceQuery::default()
             },
             cx,
         );
     }
 
-    pub(super) fn source_library(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn source_library(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let busy = self.state.loading;
-        let supporting = self
-            .source_query
-            .as_ref()
-            .is_some_and(|query| query.fact.is_some());
-        let mut panel = v_flex().id("memory-source-library").test_support().w_full().min_w_0().gap(t.space.medium)
-            .child(div().sovra_text(TextRole::SectionTitle, cx).child(if supporting { "Supporting records" } else { "Original records" }))
-            .child(div().sovra_text(TextRole::Body, cx).child(if supporting { "These records were linked to the selected detail when it was saved or repeated. Read their original wording to check the interpretation. Stopped records are hidden unless you include them." } else { "Read the messages, notes and other records kept with memory, newest first. A record can be saved even when no useful details were extracted. These are original statements, not necessarily current facts." }))
-            .children(self.supporting_detail.as_ref().map(|detail| div().id("memory-supported-detail").test_support().aria_label(detail.label.clone()).sovra_text(TextRole::Reading, cx).child(detail.label.clone())))
-            .children(self.supporting_detail.as_ref().map(|_| design::button("memory-sources-back-detail", "Back to detail", cx).self_start().max_w_full().disabled(busy)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    if let Some(detail) = view.supporting_detail.take() {
-                        view.source_query = None;
-                        view.source_only = detail.source_only;
-                        view.source_navigation = detail.navigation;
-                        view.trail = detail.trail;
-                        view.send(MemoryAction::Inspect(detail.id), cx);
-                    }
-                }))))
-            .child(design::button("memory-sources-close", "Back to saved knowledge", cx).self_start().max_w_full().disabled(busy)
-                .on_click(cx.listener(|view, _, _, cx| view.load(cx))))
-            .child(div().id("memory-sources-input").test_support().w_full().min_w_0()
-                .child(Input::new(&self.source_search).aria_label("Search original records")))
-            .child(h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small)
-                .child(design::button("memory-sources-search", "Search records", cx).max_w_full().disabled(busy)
-                    .on_click(cx.listener(|view, _, _, cx| view.search_sources(cx))))
-                .child(design::button("memory-sources-stopped", "Include stopped records", cx).max_w_full().disabled(busy)
-                    .selected(self.source_query.as_ref().is_some_and(|query| query.include_stopped))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        if let Some(query) = view.source_query.as_mut() { query.include_stopped = !query.include_stopped; }
-                        view.search_sources(cx);
-                    }))));
-        if let Some(notice) = &self.notice {
-            panel = panel.child(
+        let behind = self.supporting.as_ref();
+        let (title, what, back) = if behind.is_some() {
+            (
+                "The records behind this detail",
+                "What was said or written when this detail was saved, or when it came up again. Read it to see whether the detail is right.",
+                Self::back("memory-sources-back-detail", "Back to the detail", cx)
+                    .on_click(cx.listener(|view, _, _, cx| view.back_to_supported(cx))),
+            )
+        } else {
+            (
+                Part::Records.title(),
+                "What you and your helpers said, word for word, newest first. Not everything here became a saved detail, and not everything said is still true.",
+                Self::back_to_all("memory-sources-close", cx),
+            )
+        };
+        v_flex()
+            .id("memory-source-library")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(title)
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .child(Self::head(vec![back], "memory-part-title", title, cx))
+            .children(behind.map(|detail| {
+                let words = SharedString::from(&detail.label);
                 div()
-                    .id("memory-source-notice")
+                    .id("memory-supported-detail")
                     .test_support()
-                    .aria_label(notice.clone())
-                    .child(notice.clone()),
-            );
-        }
-        if busy {
-            panel = panel.child(
+                    .role(Role::Paragraph)
+                    .aria_label(words.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Item, cx)
+                    .child(design::paragraph(words))
+            }))
+            .child(parts::caption("memory-sources-what", what, cx))
+            .child(
                 div()
-                    .id("memory-sources-loading")
-                    .test_support()
-                    .role(gpui_kit::Role::Status)
-                    .aria_label("Loading original records…")
-                    .child("Loading original records…"),
-            );
-        } else if let Some(error) = &self.state.error {
-            panel = panel.child(
-                div()
-                    .id("memory-sources-error")
-                    .test_support()
-                    .role(gpui_kit::Role::Alert)
-                    .aria_label(error.clone())
-                    .child(error.clone()),
-            );
-        } else if self.state.sources.sources.is_empty() {
-            let message = if supporting {
-                "No supporting records match this page. Try different words or include stopped records. Older imported details may have no original record attached."
-            } else if self
-                .source_query
-                .as_ref()
-                .is_some_and(|query| !query.search.trim().is_empty() || query.before.is_some())
-            {
-                "No records match this page. Try different words, include stopped records, or return to the newest records."
-            } else {
-                "No original records are available here yet. Messages saved while remembering is on and details you add can appear here."
-            };
-            panel = panel.child(
-                div()
-                    .id("memory-sources-empty")
-                    .test_support()
-                    .aria_label(message)
-                    .child(message),
-            );
-        }
-        for (index, source) in self.state.sources.sources.iter().enumerate() {
-            let id = source.id.clone();
-            let excerpt = if source.shortened {
-                format!("{}…", source.excerpt)
-            } else {
-                source.excerpt.clone()
-            };
-            let meta = format!(
-                "{} · {} · {}",
-                exploration::date(source.occurred_at, &self.zone),
-                kind_label(source.kind),
-                source.metadata.author_label()
-            );
-            let count = detail_count(&source.metadata);
-            panel = panel.child(
-                v_flex()
-                    .id(("memory-source-card", index))
+                    .id("memory-sources-input")
                     .test_support()
                     .w_full()
                     .min_w_0()
-                    .p(t.space.medium)
-                    .gap(t.space.small)
-                    .sovra_surface(Surface::Subtle, cx)
                     .child(
-                        div()
-                            .id(("memory-source-meta", index))
-                            .test_support()
-                            .aria_label(meta.clone())
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(meta),
-                    )
-                    .child(
-                        div()
-                            .id(("memory-source-excerpt", index))
-                            .test_support()
-                            .aria_label(excerpt.clone())
-                            .min_w_0()
-                            .sovra_text(TextRole::Reading, cx)
-                            .child(excerpt),
-                    )
-                    .child(
-                        div()
-                            .id(("memory-source-state", index))
-                            .test_support()
-                            .aria_label(source.metadata.status_label())
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(source.metadata.status_label()),
-                    )
-                    .child(
-                        div()
-                            .id(("memory-source-count", index))
-                            .test_support()
-                            .aria_label(count.clone())
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(count),
-                    )
-                    .child(
-                        design::button(("memory-source-open", index), "Read original record", cx)
-                            .self_start()
-                            .max_w_full()
-                            .disabled(busy)
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                let query = view.source_query.clone();
-                                let supporting = view.supporting_detail.clone();
-                                view.open_source(MemoryAction::InspectSource(id.clone()), cx);
-                                view.source_query = query;
-                                view.supporting_detail = supporting;
-                                view.source_navigation = SourceNavigation::Sources;
-                            })),
+                        Input::new(&self.source_search)
+                            .prefix(Icon::new(IconName::Search).size(t.board.icon_small))
+                            .cleanable(true)
+                            .aria_label("Search the original records"),
                     ),
-            );
-        }
-        let mut paging = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-        if let Some(cursor) = &self.state.sources.next {
-            let cursor = cursor.clone();
-            paging = paging.child(
-                design::button("memory-sources-next", "Older records", cx)
-                    .max_w_full()
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(mut query) = view.source_query.clone() {
-                            query.before = Some(cursor.clone());
-                            view.load_sources(query, cx);
-                        }
-                    })),
-            );
-        }
-        if self
-            .source_query
-            .as_ref()
-            .is_some_and(|query| query.before.is_some() || !query.search.is_empty())
-        {
-            paging = paging.child(
-                design::button("memory-sources-newest", "All newest records", cx)
-                    .max_w_full()
-                    .disabled(busy)
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.source_search
-                            .update(cx, |input, cx| input.set_value("", window, cx));
+            )
+            .children(self.sources_state(cx))
+            .child(
+                v_flex().w_full().min_w_0().gap(t.space.hair).children(
+                    self.state
+                        .sources
+                        .sources
+                        .iter()
+                        .enumerate()
+                        .map(|(index, source)| self.record_line(index, source, cx)),
+                ),
+            )
+            .child(self.turn_sources(cx))
+            .child(
+                Checkbox::new("memory-sources-stopped")
+                    .cursor_pointer()
+                    .label("Include records Sovra no longer uses")
+                    .checked(self.source_query.include_stopped)
+                    .on_click(cx.listener(|view, on: &bool, _, cx| {
+                        view.source_query.include_stopped = *on;
                         view.search_sources(cx);
                     })),
-            );
-        }
-        panel.child(paging)
+            )
+            .into_any_element()
     }
 
-    pub(super) fn source_reader(
+    fn sources_state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if let Some(problem) = self.not_opened("The records", cx) {
+            return Some(problem);
+        }
+        if self.fetching() {
+            return Some(Self::status_line(
+                "memory-sources-loading",
+                "Looking up the records…",
+                cx,
+            ));
+        }
+        if !self.state.sources.sources.is_empty() {
+            return None;
+        }
+        let query = &self.source_query;
+        if !query.search.is_empty() {
+            return Some(parts::quiet(
+                "memory-sources-empty",
+                format!("No match for “{}”.", query.search),
+                Some(
+                    design::in_sight(
+                        Self::quiet_press("memory-sources-all", "Show all records", cx).on_click(
+                            cx.listener(|view, _, window, cx| {
+                                view.source_search
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                view.search_sources(cx);
+                            }),
+                        ),
+                    )
+                    .into_any_element(),
+                ),
+                cx,
+            ));
+        }
+        let words = if query.before.is_some() {
+            "There are no older records."
+        } else if query.fact.is_some() && !query.include_stopped {
+            "No record that Sovra still uses stands behind this detail. It can come from before records were kept, or from one that Sovra was told to stop using."
+        } else if query.fact.is_some() {
+            "No record was kept for this detail."
+        } else {
+            "No records yet. What you say in a chat while remembering is on, and what you write here yourself, is kept word for word."
+        };
+        Some(parts::quiet("memory-sources-empty", words, None, cx))
+    }
+
+    fn record_line(
         &self,
-        record: &MemorySourceRecord,
+        index: usize,
+        source: &MemorySourceSummary,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let t = design::tokens(cx);
-        let source = &record.episode;
+    ) -> AnyElement {
         let id = source.id.clone();
-        let metadata = &record.metadata;
-        let busy = self.state.loading;
-        let mut panel = v_flex()
-            .id("memory-original-source")
-            .test_support()
+        let words = if source.shortened {
+            format!("{}…", source.excerpt)
+        } else {
+            source.excerpt.clone()
+        };
+        let (state_words, state) = record_state(&source.metadata);
+        let mut about = format!(
+            "{} · {} · {}",
+            kind_label(source.kind),
+            self.when(source.occurred_at),
+            learned(&source.metadata)
+        );
+        if let Some(state_words) = state_words {
+            about.push_str(" · ");
+            about.push_str(state_words);
+        }
+        parts::row(cx)
+            .child(design::in_sight(
+                parts::line(
+                    ("memory-source-open", index),
+                    then(&words, &about),
+                    Line {
+                        icon: kind_icon(source.kind),
+                        state,
+                        name: list::one_line(&words),
+                        detail: about.clone().into(),
+                        told: Some(parts::Told {
+                            id: ("memory-source-meta", index).into(),
+                            role: Role::Note,
+                            words: about.into(),
+                        }),
+                    },
+                    false,
+                    cx,
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.page_focus.focus(window, cx);
+                    view.read_record(id.clone(), cx);
+                })),
+            ))
+            .into_any_element()
+    }
+
+    fn turn_sources(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let next = self.state.sources.next.clone();
+        let older = self.source_query.before.is_some();
+        h_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Subtle, cx)
-            .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Original record"),
-            )
-            .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                "{} · {} ({})",
-                kind_label(source.kind),
-                exploration::date(source.occurred_at, &self.zone),
-                self.zone.label(source.occurred_at)
-            )))
-            .child(
-                div()
-                    .id("memory-source-origin")
-                    .test_support()
-                    .aria_label(metadata.author_label())
-                    .child(metadata.author_label()),
-            )
-            .child(
-                div()
-                    .id("memory-source-status")
-                    .test_support()
-                    .aria_label(metadata.status_label())
-                    .child(metadata.status_label()),
-            )
-            .child(div().sovra_text(TextRole::Caption, cx).child(format!(
-                    "{}{}",
-                    match metadata.scope {
-                        MemorySourceScope::Private => "Private source",
-                        MemorySourceScope::Unknown => "Sharing permission was not recorded",
-                    },
-                    metadata
-                        .version
-                        .map(|version| format!(" · Saved version {version}"))
-                        .unwrap_or_default()
-                )))
-            .child({
-                let count = detail_count(metadata);
-                div()
-                    .id("memory-source-detail-count")
-                    .test_support()
-                    .aria_label(count.clone())
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(count)
-            });
-        let mut actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
-        match self.source_navigation {
-            SourceNavigation::Conversation => {}
-            SourceNavigation::Memories => {
-                actions = actions.child(
-                    design::button("memory-close-source", "Back to saved knowledge", cx)
-                        .self_start()
-                        .max_w_full()
-                        .disabled(busy)
-                        .on_click(cx.listener(|view, _, _, cx| view.load(cx))),
-                );
-            }
-            SourceNavigation::Sources => {
-                actions = actions.child(
-                    design::button("memory-close-source", "Back to original records", cx)
-                        .self_start()
-                        .max_w_full()
-                        .disabled(busy)
+            .flex_wrap()
+            .gap(t.space.medium)
+            .when(older, |paging| {
+                paging.child(design::in_sight(
+                    Self::quiet_press("memory-sources-newest", "Newest", cx)
+                        .disabled(self.fetching())
                         .on_click(cx.listener(|view, _, _, cx| {
-                            view.load_sources(view.source_query.clone().unwrap_or_default(), cx);
+                            view.to_top();
+                            view.search_sources(cx);
                         })),
-                );
-            }
+                ))
+            })
+            .children(next.map(|next| {
+                design::in_sight(
+                    Self::quiet_press("memory-sources-next", "Older", cx)
+                        .disabled(self.fetching())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            let mut query = view.source_query.clone();
+                            query.before = Some(next.clone());
+                            view.to_top();
+                            view.load_sources(query, cx);
+                        })),
+                )
+            }))
+            .into_any_element()
+    }
+
+    /// One record in the place of what showed. The way back is there from the
+    /// first moment, also when the record cannot be opened.
+    pub(super) fn record_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let back = if self.from_chat {
+            Self::quiet_press("memory-close-source", "See everything about you", cx).on_click(
+                cx.listener(|view, _, _, cx| {
+                    view.back_to_page(cx);
+                    view.load(cx);
+                }),
+            )
+        } else {
+            Self::back("memory-close-source", self.part.way_back(), cx)
+                .on_click(cx.listener(|view, _, _, cx| view.close_record(cx)))
+        };
+        let page = v_flex()
+            .id("memory-original-source")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Original record")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.medium)
+            .child(Self::head(
+                vec![back],
+                "memory-part-title",
+                "Original record",
+                cx,
+            ));
+        if let Some(problem) = self.not_opened("This record", cx) {
+            return page.child(problem).into_any_element();
         }
+        let found = self
+            .state
+            .source
+            .as_ref()
+            .filter(|record| self.reading.as_ref() == Some(&record.episode.id));
+        match found {
+            Some(record) => self.record_read(page, record, cx),
+            None => page
+                .children(self.said_at(Spot::Record, cx))
+                .child(Self::status_line(
+                    "memory-loading",
+                    "Opening the record…",
+                    cx,
+                ))
+                .into_any_element(),
+        }
+    }
+
+    fn record_read(
+        &self,
+        page: impl gpui_kit::ParentElement + IntoElement,
+        record: &MemorySourceRecord,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        const MORE: &str = "More about where this comes from";
+        let t = design::tokens(cx);
+        let source = &record.episode;
+        let metadata = &record.metadata;
+        let id = source.id.clone();
+        let content = SharedString::from(&source.content);
+        let asked = self.source_stop.as_ref() == Some(&id);
+        let mut actions = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
         if metadata.detail_count.is_some_and(|count| count > 0) {
             let source_id = id.clone();
-            actions = actions.child(
-                design::button("memory-source-details", "View linked details", cx)
-                    .self_start()
-                    .max_w_full()
-                    .disabled(busy)
+            actions = actions.child(design::in_sight(
+                design::calm_button("memory-source-details", "See what was learned from it", cx)
                     .on_click(cx.listener(move |view, _, window, cx| {
-                        view.search
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        view.query = MemoryListQuery {
-                            source: Some(source_id.clone()),
-                            include_history: true,
-                            ..Default::default()
-                        };
-                        view.load(cx);
+                        view.show_from(source_id.clone(), window, cx);
                     })),
-            );
+            ));
         }
-        let stop_id = id.clone();
-        actions = actions.child(
-            design::button("memory-stop-source", "Stop using this record", cx)
-                .self_start()
-                .max_w_full()
-                .disabled(busy || metadata.revoked_at.is_some())
+        if metadata.revoked_at.is_none() && !asked {
+            let stop_id = id.clone();
+            actions = actions.child(design::in_sight(
+                design::resting(
+                    design::calm_button("memory-stop-source", "Stop using this record", cx),
+                    self.changes.loading,
+                    cx,
+                )
                 .on_click(cx.listener(move |view, _, _, cx| {
+                    view.hush();
                     view.source_stop = Some(stop_id.clone());
                     cx.notify();
                 })),
-        );
-        panel = panel.child(actions);
-        if self.source_stop.as_ref() == Some(&id) {
-            panel = panel.child(div().child("Stop using this original record and its linked details? Pending checks will be cancelled. The record stays available for review."))
-                .child(h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small)
-                    .child(design::button("memory-confirm-stop-source", "Confirm stop using", cx).max_w_full().disabled(busy)
-                        .on_click(cx.listener(move |view, _, _, cx| view.send(MemoryAction::StopSource(id.clone()), cx))))
-                    .child(design::button("memory-cancel-stop-source", "Cancel", cx).max_w_full().disabled(busy)
-                        .on_click(cx.listener(|view, _, _, cx| { view.source_stop = None; cx.notify(); }))));
+            ));
         }
-        panel
+        let scope = match metadata.scope {
+            MemorySourceScope::Private => "It is only for you.",
+            MemorySourceScope::Unknown => "Whether it may be shared was not written down.",
+        };
+        let version = metadata
+            .version
+            .map(|version| format!(" It is version {version} of the record."))
+            .unwrap_or_default();
+        let kept = format!(
+            "It was kept as: {}. {scope}{version}",
+            kind_label(source.kind).to_lowercase()
+        );
+        page.children(self.changed_elsewhere(cx))
+            .child(parts::caption(
+                "memory-source-origin",
+                format!(
+                    "{}, {} ({})",
+                    author(source.kind, metadata),
+                    exploration::date(source.occurred_at, &self.zone),
+                    self.zone.label(source.occurred_at)
+                ),
+                cx,
+            ))
             .child(
-                div()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child("Original wording · may contain earlier claims, questions or plans"),
-            )
-            .child({
-                // One shared string for the label and the words: one copy per draw, not two.
-                let content = gpui_kit::SharedString::from(&source.content);
                 div()
                     .id("memory-source")
                     .test_support()
+                    .role(Role::Paragraph)
                     .aria_label(content.clone())
                     .w_full()
                     .min_w_0()
+                    .whitespace_normal()
                     .sovra_text(TextRole::Reading, cx)
-                    .child(content)
-            })
+                    .child(design::paragraph(content)),
+            )
+            .child(parts::caption(
+                "memory-source-detail-count",
+                sentence(&learned(metadata)),
+                cx,
+            ))
+            .children(
+                record_state(metadata)
+                    .0
+                    .map(|words| parts::caption("memory-source-status", sentence(words), cx)),
+            )
+            .child(actions)
+            .children(asked.then(|| self.asks_to_stop(id, cx)))
+            .children(self.said_at(Spot::Record, cx))
+            .child(
+                self.fold("memory-more-source", MORE, cx)
+                    .when(self.more_open, |fold| {
+                        fold.child(
+                            crate::knowledge_view::parts::inside("memory-more-inside", MORE, cx)
+                                .child(parts::caption("memory-source-scope", kept, cx)),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    fn asks_to_stop(&self, id: EpisodeId, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let stopping = self.changes.loading && matches!(self.sent, Some(Sent::StopRecord(_)));
+        v_flex()
+            .id("memory-stop-source-question")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Stop using this record?")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .child(Self::status_line(
+                "memory-stop-source-what",
+                "Stop using this record? Sovra then no longer uses it, or the details that came from it. You can still read it here, and the chat stays as it is.",
+                cx,
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(design::in_sight(
+                        design::resting(
+                            design::calm_button(
+                                "memory-confirm-stop-source",
+                                if stopping {
+                                    "Stopping…"
+                                } else {
+                                    "Yes, stop using it"
+                                },
+                                cx,
+                            )
+                            .text_color(cx.theme().danger),
+                            self.changes.loading,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.change(MemoryAction::StopSource(id.clone()), cx);
+                        })),
+                    ))
+                    .child(design::in_sight(
+                        design::resting(
+                            design::calm_button("memory-cancel-stop-source", "Keep using it", cx),
+                            stopping,
+                            cx,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.source_stop = None;
+                            view.unsay(Spot::Record, cx);
+                            cx.notify();
+                        })),
+                    )),
+            )
+            .into_any_element()
     }
 }
 
-fn detail_count(metadata: &MemorySourceMetadata) -> String {
+/// How many details came of it.
+fn learned(metadata: &MemorySourceMetadata) -> String {
     match metadata.detail_count {
-        None => "Linked detail count is unavailable".into(),
-        Some(0) => "No saved details linked · the original evidence is still readable".into(),
-        Some(1) => "1 linked saved detail, including retained history".into(),
-        Some(count) => format!("{count} linked saved details, including retained history"),
+        None => "it is not known what was learned from it".into(),
+        Some(0) => "nothing was learned from it".into(),
+        Some(count) => format!("{} came from it", details(count)),
     }
 }
 
-fn kind_label(kind: sovra_core::EpisodeKind) -> &'static str {
+/// How the record stands, when that is something to know.
+fn record_state(metadata: &MemorySourceMetadata) -> (Option<&'static str>, State) {
+    if metadata.revoked_at.is_some() {
+        return (Some("Sovra no longer uses it"), State::Fine);
+    }
+    match metadata.processing {
+        Some(MemoryJobState::Pending) => (Some("waiting to be read"), State::Fine),
+        Some(MemoryJobState::Processing) => (Some("being read now"), State::Fine),
+        Some(MemoryJobState::Failed) => (Some("it could not be read for details"), State::Failed),
+        Some(MemoryJobState::Cancelled) => (
+            Some("not read for details, because remembering was switched off"),
+            State::Fine,
+        ),
+        Some(MemoryJobState::Complete) | None => (None, State::Fine),
+    }
+}
+
+/// Who it is from, as far as that was written down.
+fn author(kind: EpisodeKind, metadata: &MemorySourceMetadata) -> String {
+    match (kind, metadata.origin) {
+        (EpisodeKind::Note, MemorySourceOrigin::UserStatement) => "You wrote this yourself".into(),
+        (EpisodeKind::UserMessage, MemorySourceOrigin::UserStatement) => {
+            "You said this in a chat".into()
+        }
+        (_, MemorySourceOrigin::LegacyUnknown) => {
+            format!("{}. Who it is from was not written down", kind_label(kind))
+        }
+        (_, _) => metadata.author_label(),
+    }
+}
+
+fn kind_label(kind: EpisodeKind) -> &'static str {
     match kind {
-        sovra_core::EpisodeKind::UserMessage => "Chat message",
-        sovra_core::EpisodeKind::AgentMessage => "Helper reply",
-        sovra_core::EpisodeKind::Note => "Saved note",
-        sovra_core::EpisodeKind::ToolCall => "Helper action",
-        sovra_core::EpisodeKind::ToolResult => "Action result",
+        EpisodeKind::UserMessage => "Chat message",
+        EpisodeKind::AgentMessage => "Helper reply",
+        EpisodeKind::Note => "Your own note",
+        EpisodeKind::ToolCall => "What a helper did",
+        EpisodeKind::ToolResult => "What a helper found",
+    }
+}
+
+fn kind_icon(kind: EpisodeKind) -> IconName {
+    match kind {
+        EpisodeKind::UserMessage => IconName::MessageCircle,
+        EpisodeKind::AgentMessage => IconName::Bot,
+        EpisodeKind::Note => IconName::PenLine,
+        EpisodeKind::ToolCall => IconName::Wrench,
+        EpisodeKind::ToolResult => IconName::Search,
     }
 }

@@ -1,150 +1,205 @@
-//! Small shared pieces of the Relationships & categories section: pills, numbers
-//! at a glance, and the plain names of what Sovra finds in files.
+//! Small shared pieces of the **Map** place: a part that folds away, words that
+//! are read and not pressed, and the plain names of what Sovra finds in files.
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{Icon, h_flex, v_flex};
-use gpui_kit::{
-    App, InteractiveElement as _, IntoElement, ParentElement as _, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _, div,
+use gpui_kit::component::{
+    Icon, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
 };
-use sovra_core::knowledge_analysis::FindingKind;
+use gpui_kit::{
+    App, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+};
+use sovra_core::{
+    file_index::{
+        graph::{EntityKind, RelationKind},
+        ontology::group_digits,
+    },
+    knowledge_analysis::FindingKind,
+};
 
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 
-/// A quiet label with an optional count, for categories that are read, not pressed.
-pub(crate) fn pill(text: String, count: Option<u64>, cx: &App) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    h_flex()
-        .flex_shrink_0()
-        .max_w_full()
-        .min_w_0()
-        .items_center()
-        .gap(t.space.compact)
-        .px(t.space.small)
-        .py(t.space.hair)
-        .rounded(t.radius.pill)
-        .border_1()
-        .border_color(t.material_border)
-        .bg(t.subtle)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .sovra_text(TextRole::Caption, cx)
-                .child(text),
-        )
-        .children(count.map(|n| {
-            div()
-                .flex_shrink_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(sovra_core::file_index::ontology::group_digits(n))
-        }))
-}
-
-/// A row of pills that wraps; `id` lets tests and assistive tools find the group.
-pub(crate) fn pills(
+/// The line that opens a part of the page and folds it away again. `aside` is
+/// the little that is worth knowing while it is folded.
+pub(crate) fn fold(
     id: &'static str,
-    label: &str,
-    items: Vec<(String, Option<u64>)>,
+    title: &'static str,
+    aside: Option<SharedString>,
+    open: bool,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> Button {
     let t = design::tokens(cx);
-    let spoken = items
-        .iter()
-        .map(|(text, _)| text.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
-    v_flex()
-        .id(id)
-        .aria_label(format!("{label}: {spoken}"))
-        .test_support()
+    let spoken = aside
+        .as_ref()
+        .map_or_else(|| title.to_owned(), |aside| format!("{title}. {aside}"));
+    design::button(id, "", cx)
+        .ghost()
         .w_full()
-        .min_w_0()
-        .gap(t.space.compact)
-        .child(
-            div()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(label.to_owned()),
-        )
+        .h_auto()
+        .justify_start()
+        .px(t.space.small)
+        .py(t.space.snug)
+        .accessibility_label(spoken)
+        .toggled(open)
         .child(
             h_flex()
                 .w_full()
                 .min_w_0()
-                .flex_wrap()
-                .gap(t.space.compact)
-                .children(items.into_iter().map(|(text, count)| pill(text, count, cx))),
-        )
-}
-
-/// One number at a glance with what it counts.
-pub(crate) fn stat(
-    icon: IconName,
-    number: u64,
-    caption: &str,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    h_flex()
-        .flex_1()
-        .min_w(t.layout.filter_width)
-        .items_center()
-        .gap(t.space.small)
-        .p(t.space.small)
-        .sovra_surface(Surface::Matte, cx)
-        .child(Icon::new(icon).flex_shrink_0().text_color(t.text_secondary))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
+                .items_center()
+                .gap(t.space.small)
                 .child(
-                    div()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(sovra_core::file_index::ontology::group_digits(number)),
+                    Icon::new(if open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .small()
+                    .flex_shrink_0()
+                    .text_color(t.text_secondary),
                 )
                 .child(
-                    div()
+                    v_flex()
+                        .flex_1()
                         .min_w_0()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(caption.to_owned()),
+                        .items_start()
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_left()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child(title),
+                        )
+                        .children(aside.map(|aside| {
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .text_left()
+                                .sovra_text(TextRole::Detail, cx)
+                                .text_color(t.text_secondary)
+                                .child(aside)
+                        })),
                 ),
         )
 }
 
-/// A heading with one plain sentence under it.
-pub(crate) fn heading(title: &str, sentence: &str, cx: &App) -> impl IntoElement + use<> {
+/// What lies under an open [`fold`], in line with its title.
+pub(crate) fn inside(
+    id: &'static str,
+    title: &'static str,
+    cx: &App,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<gpui_kit::Div>> {
     let t = design::tokens(cx);
     v_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Group)
+        .aria_label(title)
+        // What holds the keyboard when a line in it goes away.
+        .focusable()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.medium)
+        .px(t.space.small)
+        .pb(t.space.small)
+}
+
+/// Names with how many there are of each, as words in one paragraph. Nothing
+/// here can be pressed, so nothing here looks like a button.
+pub(crate) fn names(
+    id: &'static str,
+    label: &'static str,
+    items: &[(String, Option<u64>)],
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let words: SharedString = items
+        .iter()
+        .map(|(name, count)| match count {
+            Some(count) => format!("{name} {}", group_digits(*count)),
+            None => name.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+        .into();
+    v_flex()
+        .id(id)
+        .test_support()
+        .role(Role::Note)
+        .aria_label(format!("{label}: {words}"))
         .w_full()
         .min_w_0()
         .gap(t.space.hair)
         .child(
             div()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(title.to_owned()),
+                .sovra_text(TextRole::Detail, cx)
+                .text_color(t.text_secondary)
+                .child(label),
         )
         .child(
             div()
+                .w_full()
                 .min_w_0()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(sentence.to_owned()),
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .child(design::paragraph(words)),
         )
 }
 
-/// What a finding kind is called on the page, its icon, and what it means.
+/// The words between the two things a link joins: "Mia *works at* The Print
+/// Room". A kind that a file named itself is read as the file wrote it.
+pub(crate) fn joining(kind: &RelationKind) -> String {
+    match kind {
+        RelationKind::GroundedIn => "comes from".into(),
+        RelationKind::PartOf => "is part of".into(),
+        RelationKind::About => "is about".into(),
+        RelationKind::ForProject => "is for".into(),
+        RelationKind::DependsOn => "depends on".into(),
+        RelationKind::RelatedTo => "goes together with".into(),
+        RelationKind::Revises => "is a newer version of".into(),
+        RelationKind::IsA => "is a".into(),
+        RelationKind::Property(_) => kind.display_name(),
+    }
+}
+
+/// The picture that stands for a kind of thing.
+pub(crate) fn thing_icon(kind: &EntityKind) -> IconName {
+    match kind {
+        EntityKind::Document | EntityKind::Section => IconName::FileText,
+        EntityKind::Topic => IconName::Hash,
+        EntityKind::Person => IconName::User,
+        EntityKind::Organization => IconName::Building2,
+        EntityKind::Project => IconName::FolderKanban,
+        EntityKind::Task => IconName::ListChecks,
+        EntityKind::Category => IconName::Tag,
+        EntityKind::Literal => IconName::Quote,
+        EntityKind::Domain(_) => IconName::Shapes,
+    }
+}
+
+/// The last part of a path: a person knows a file by its name.
+pub(crate) fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// What a kind of finding is called on the page, its picture, and what it means.
 pub(crate) fn finding_words(kind: FindingKind) -> (&'static str, IconName, &'static str) {
     match kind {
         FindingKind::Relation => (
-            "Connections in sentences",
+            "How things connect",
             IconName::Workflow,
-            "Sentences and table rows that say how two things relate.",
+            "Sentences and table rows that say how two things belong together.",
         ),
         FindingKind::Measurement => (
             "Measurements",
             IconName::Scale,
-            "Weights, lengths, temperatures and other amounts, in comparable units.",
+            "Weights, lengths, temperatures and other amounts, in units that can be compared.",
         ),
         FindingKind::Chronology => (
             "Dates & times",
@@ -164,12 +219,37 @@ pub(crate) fn finding_words(kind: FindingKind) -> (&'static str, IconName, &'sta
         FindingKind::Topology => (
             "Patterns in numbers",
             IconName::TrendingUp,
-            "Clusters and loops in columns of coordinates.",
+            "Groups and loops in columns of coordinates.",
         ),
         FindingKind::Coverage => (
-            "Reading limits",
+            "What could not be read",
             IconName::Info,
-            "Where a file was too large or unclear to read fully.",
+            "Where a file was too large or too unclear to read all of it.",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_kind_of_link_reads_as_a_sentence_between_two_things() {
+        for kind in RelationKind::BUILT_INS {
+            let words = joining(kind);
+            assert!(
+                !words.is_empty() && !words.contains('_') && !words.contains("grounded"),
+                "{kind:?} reads “{words}”"
+            );
+        }
+        assert_eq!(joining(&RelationKind::GroundedIn), "comes from");
+    }
+
+    #[test]
+    fn a_file_is_called_by_its_name() {
+        assert_eq!(file_name("Garden/plan/brief.md"), "brief.md");
+        assert_eq!(file_name("C:\\Garden\\brief.md"), "brief.md");
+        assert_eq!(file_name("Garden/plan/"), "plan");
+        assert_eq!(file_name(""), "");
     }
 }

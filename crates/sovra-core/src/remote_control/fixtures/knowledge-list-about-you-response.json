@@ -1,0 +1,21 @@
+{
+  "items": [
+    {
+      "current": true,
+      "from": null,
+      "id": "fact:c",
+      "saved_ms": 1800000000000,
+      "text": "Mia's birthday is 4 May"
+    },
+    {
+      "current": false,
+      "from": null,
+      "id": "fact:a",
+      "saved_ms": 1798000000000,
+      "text": "I live in Lisbon"
+    }
+  ],
+  "next": "1798000000000:fact:a",
+  "part": "about_you",
+  "total": null
+}

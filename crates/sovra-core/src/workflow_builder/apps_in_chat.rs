@@ -47,6 +47,20 @@ impl AppsInChat {
         services: &[McpService],
         opened: &BTreeSet<String>,
     ) -> Option<AskedInChat> {
+        let planning = || still_planning(chat).is_some();
+        self.now_unless(planning, chat, beside, services, opened)
+    }
+
+    /// `planning` goes through the whole chat, and this is worked out for each piece of a
+    /// reply. So it is asked only about a message that needs an app.
+    fn now_unless(
+        &mut self,
+        planning: impl FnOnce() -> bool,
+        chat: &[ChatMessage],
+        beside: bool,
+        services: &[McpService],
+        opened: &BTreeSet<String>,
+    ) -> Option<AskedInChat> {
         let said: Vec<&ChatMessage> = chat
             .iter()
             .rev()
@@ -54,17 +68,17 @@ impl AppsInChat {
             .take(FOLLOWED)
             .collect();
         let latest = *said.first()?;
+        let needs = Needs::of_message(&latest.text, beside, services, opened);
         // A plan has a card of its own, and says it there.
-        let plans = asks_for_a_plan(&latest.text, None).is_some() || still_planning(chat).is_some();
-        if !plans {
-            let needs = Needs::of_message(&latest.text, beside, services, opened);
+        let plans = || asks_for_a_plan(&latest.text, None).is_some() || planning();
+        if !needs.is_empty() && !plans() {
             if needs.lacks_something() && !self.waits_with(latest) {
                 self.waited = Some(Waited {
                     message: latest.id.clone(),
                     in_a_workflow: beside || names_a_workflow(&latest.text),
                 });
             }
-            if !needs.is_empty() && !self.waits_with(latest) {
+            if !self.waits_with(latest) {
                 return Some(shown(latest, needs, None));
             }
         }
@@ -137,6 +151,24 @@ mod tests {
         // Written again, there is nothing to wait for.
         let chat = [&chat[..], &[says("2", adds)]].concat();
         assert_eq!(apps.now(&chat, true, &ready, &nothing), None);
+    }
+
+    #[test]
+    fn the_whole_chat_is_gone_through_only_for_a_message_that_needs_an_app() {
+        let (nothing, asked) = (BTreeSet::new(), std::cell::Cell::new(0));
+        let planning = || {
+            asked.set(asked.get() + 1);
+            false
+        };
+        let mut apps = AppsInChat::default();
+        for beside in [false, true] {
+            let chat = [says("1", "And how wide is the door?"), answers("80 cm.")];
+            let now = apps.now_unless(planning, &chat, beside, &[], &nothing);
+            assert_eq!((now, asked.get()), (None, 0));
+        }
+        let chat = [says("2", "connect my Notion")];
+        let now = apps.now_unless(planning, &chat, false, &[], &nothing);
+        assert!(now.is_some() && asked.get() == 1);
     }
 
     #[test]

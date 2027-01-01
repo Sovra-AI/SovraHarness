@@ -14,7 +14,7 @@ impl Computer {
         let (_, saved) = self.saved.as_ref().expect("chats are kept");
         let thread = saved.chat(chat);
         let messages = thread.into_iter().flat_map(|thread| thread.messages);
-        messages.map(|line| line.text).collect()
+        messages.map(|line| line.text.clone()).collect()
     }
 }
 

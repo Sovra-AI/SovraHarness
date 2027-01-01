@@ -9,6 +9,7 @@ mod agui;
 pub mod ai_tiers;
 pub mod artifacts;
 pub mod auth;
+mod base64;
 pub mod bug_reports;
 mod capabilities;
 pub mod chat_history;
@@ -36,6 +37,7 @@ pub mod group;
 mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
+pub mod knowledge_search;
 pub mod map;
 pub mod mcp;
 pub mod media_playback;
@@ -95,19 +97,20 @@ mod workspace;
 pub use agent::{AgentConfig, DEFAULT_GEMINI_MODEL, DEFAULT_SYSTEM_INSTRUCTION};
 pub use agui::{
     AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChartKind, ChartValue, ChatMessage,
-    ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageRole, PictureKind,
-    PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent, default_llm_setup_widget,
-    default_personal_ai_build_widget, latitude_micro, layout_places, llm_setup_widget_for_stage,
-    longitude_micro, microdegrees, picture_kind, thousandths,
+    ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageParts, MessageRole,
+    PictureKind, PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent,
+    default_llm_setup_widget, default_personal_ai_build_widget, latitude_micro, layout_places,
+    llm_setup_widget_for_stage, longitude_micro, microdegrees, picture_kind, thousandths,
 };
 pub use auth::{AuthCommand, AuthEvent, AuthPhase, AuthSession, AuthState};
 pub use capabilities::{
     Capability, ORCHESTRATOR_AGENT_ID, available_specialists, required_capabilities,
 };
 pub use chat_history::{
-    ChatHistoryFilter, ChatThread, ConversationKind, ConversationTopicIcon, GroupedHistory,
-    NEW_CHAT_TITLE, RecencyBucket, derive_chat_title, derive_message_preview, format_relative_time,
-    group_threads, infer_topic_icon, recency_bucket, sanitize_generated_title,
+    ChatHistoryFilter, ChatSummary, ChatThread, ConversationKind, ConversationTopicIcon,
+    GroupedHistory, NEW_CHAT_TITLE, RecencyBucket, derive_chat_title, derive_message_preview,
+    format_relative_time, group_threads, infer_topic_icon, recency_bucket,
+    sanitize_generated_title,
 };
 pub use chat_history::{group_threads_in, recency_bucket_in};
 pub use citations::sources_footer;
@@ -139,8 +142,8 @@ pub use conversation_context::{
     MAX_CONTEXT_TEXT_BYTES, SaidBy,
 };
 pub use knowledge::{
-    BeliefPicture, BeliefStanding, MemoryExplanation, SearchPicture, StoryBeat, StoryStep,
-    TimeNote, memory_explanation,
+    BeliefPicture, BeliefStanding, GuideKind, GuideTopic, MemoryExplanation, SearchPicture,
+    StoryBeat, StoryStep, TimeNote, memory_explanation,
 };
 pub use memory::{
     BUILT_IN_SIMILARITY_FLOOR, BUILT_IN_SIMILARITY_GAP, BuiltInSearchHelper,

@@ -301,6 +301,18 @@ mod tests {
             include_str!("fixtures/library-link-request.json"),
             include_str!("fixtures/project-chats-request.json"),
             include_str!("fixtures/open-project-chat-request.json"),
+            include_str!("fixtures/knowledge-home-request.json"),
+            include_str!("fixtures/knowledge-list-request.json"),
+            include_str!("fixtures/knowledge-list-people-request.json"),
+            include_str!("fixtures/knowledge-item-request.json"),
+            include_str!("fixtures/knowledge-search-request.json"),
+            include_str!("fixtures/knowledge-change-remember-request.json"),
+            include_str!("fixtures/knowledge-change-correct-request.json"),
+            include_str!("fixtures/knowledge-change-remove-request.json"),
+            include_str!("fixtures/knowledge-change-remembering-request.json"),
+            include_str!("fixtures/knowledge-change-decide-request.json"),
+            include_str!("fixtures/knowledge-change-read-again-request.json"),
+            include_str!("fixtures/knowledge-change-stop-reading-request.json"),
         ] {
             let request: RemoteRequest = serde_json::from_str(text).unwrap();
             assert_eq!(request.version, PROTOCOL_VERSION);

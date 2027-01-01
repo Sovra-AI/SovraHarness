@@ -4,7 +4,7 @@
 //! with every saved batch. Both that count and the look for passages without a vector go
 //! through a large folder in short parts, and neither starts while nothing changed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -193,6 +193,121 @@ fn bubble_left(top: &mut [RankedHit], mut idx: usize) {
         idx -= 1;
     }
 }
+
+/// Puts a passage where it belongs among the best ones, one for each file digest so a
+/// long document cannot crowd out every other match.
+fn offer(
+    top: &mut Vec<RankedHit>,
+    limit: usize,
+    score: f64,
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<()> {
+    let file = row.get_ref(0)?.as_str()?;
+    let version = row.get_ref(1)?.as_str()?;
+    let ordinal: u32 = row.get(2)?;
+    let digest = row.get_ref(3)?.as_str()?;
+    let better_than = |hit: &RankedHit| {
+        ranked_order(score, file, ordinal, hit.score, &hit.file, hit.ordinal)
+            == std::cmp::Ordering::Less
+    };
+    let place = if let Some(same) = top.iter().position(|hit| hit.digest == digest) {
+        if !better_than(&top[same]) {
+            return Ok(());
+        }
+        same
+    } else if top.len() < limit {
+        top.push(RankedHit {
+            digest: String::new(),
+            score,
+            file: String::new(),
+            version: String::new(),
+            ordinal,
+        });
+        top.len() - 1
+    } else {
+        if !better_than(&top[limit - 1]) {
+            return Ok(());
+        }
+        limit - 1
+    };
+    replace_hit(&mut top[place], digest, score, file, version, ordinal);
+    bubble_left(top, place);
+    Ok(())
+}
+
+/// How alike a saved vector is to the question, and the row it is in.
+struct Alike {
+    score: f64,
+    row: i64,
+}
+
+impl Ord for Alike {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.score.total_cmp(&other.score)).then_with(|| self.row.cmp(&other.row))
+    }
+}
+
+impl PartialOrd for Alike {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Alike {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Alike {}
+
+/// How alike the question and the vector in this column are.
+fn likeness(question: &[f32], row: &rusqlite::Row<'_>, column: usize) -> Result<f64, IndexError> {
+    let vector = row
+        .get_ref(column)
+        .and_then(|value| Ok(value.as_blob()?))
+        .map_err(|e| db_error(&e))?;
+    dot_le_blob_normalized(question, vector)
+        .map(f64::from)
+        .ok_or_else(|| {
+            IndexError("An embedding is corrupt. Re-enable semantic search to rebuild it.".into())
+        })
+}
+
+/// Compares the question with every saved vector of a setting. Only the vectors are read:
+/// whose they are is looked up for the best ones.
+fn compared(
+    db: &Connection,
+    setting: i64,
+    question: &[f32],
+    floor: f64,
+    in_time: impl Fn(usize) -> Result<(), IndexError>,
+) -> Result<BinaryHeap<Alike>, IndexError> {
+    let mut statement = db
+        .prepare_cached("SELECT rowid,vector FROM index_embeddings WHERE setting_id=?1")
+        .map_err(|e| db_error(&e))?;
+    let mut rows = statement.query([setting]).map_err(|e| db_error(&e))?;
+    let mut alike = Vec::new();
+    let mut done = 0;
+    while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+        done += 1;
+        in_time(done)?;
+        let score = likeness(question, row, 1)?;
+        if score >= floor {
+            let row = row.get(0).map_err(|e| db_error(&e))?;
+            alike.push(Alike { score, row });
+        }
+    }
+    Ok(alike.into())
+}
+
+/// Where the passage of a saved vector stands now. Nowhere, when it left the folder and
+/// its vector was not dropped yet.
+const PLACES: &str = "SELECT f.id,f.current_version,vc.ordinal,v.digest FROM index_embeddings e CROSS JOIN index_version_chunks vc ON vc.chunk_id=e.chunk_id CROSS JOIN index_files f ON f.current_version=vc.version_id CROSS JOIN index_versions v ON v.id=f.current_version WHERE e.rowid=?1 AND f.root_id=?2 AND f.available=1";
+
+/// The passages of the files from a path on, in the order of their paths, with their
+/// vectors. The index on the paths leads right to the first one.
+const BELOW: &str = "SELECT f.id,f.current_version,vc.ordinal,v.digest,f.path,e.vector FROM index_files f CROSS JOIN index_versions v ON v.id=f.current_version CROSS JOIN index_version_chunks vc ON vc.version_id=f.current_version CROSS JOIN index_embeddings e ON e.setting_id=?1 AND e.chunk_id=vc.chunk_id WHERE f.root_id=?2 AND f.available=1 AND f.path>=?3 ORDER BY f.path";
 
 fn sql_id(id: u64) -> Result<i64, IndexError> {
     i64::try_from(id).map_err(|_| IndexError("Invalid semantic generation.".into()))
@@ -825,142 +940,65 @@ impl SemanticIndex for LocalFileIndex {
         let tx = db.transaction().map_err(|e| db_error(&e))?;
         approved(&tx, setting)?;
         let prefix = query.path_prefix.as_deref().unwrap_or("");
-        // Exact bounded top-K unique file digests kept in ranked order so rejected rows
-        // incur zero string reads and zero heap allocations.
-        let limit = query.limit;
-        let mut top = Vec::<RankedHit>::with_capacity(limit);
-        let query_values = vector.values();
-        let expected_bytes = query_values.len().saturating_mul(4);
+        let started = Instant::now();
+        let in_time = |done: usize| {
+            if done.is_multiple_of(256) && started.elapsed() > Duration::from_secs(5) {
+                return Err(IndexError(
+                    "Searching by meaning took too long. Search in one folder only.".into(),
+                ));
+            }
+            Ok(())
+        };
         let floor = match setting.target {
             FolderSearchHelper::BuiltIn { .. } => sovra_core::BUILT_IN_SIMILARITY_FLOOR,
             FolderSearchHelper::Service(_) => f64::NEG_INFINITY,
         };
-        let started = Instant::now();
-        {
-            let scan_sql = if prefix.is_empty() {
-                "SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1"
-            } else {
-                "SELECT f.id,f.current_version,vc.ordinal,e.vector,v.digest FROM index_files f JOIN index_versions v ON v.id=f.current_version JOIN index_version_chunks vc ON vc.version_id=f.current_version JOIN index_embeddings e ON e.chunk_id=vc.chunk_id AND e.setting_id=?2 WHERE f.root_id=?1 AND f.available=1 AND substr(f.path,1,length(?3))=?3"
-            };
-            let mut statement = tx.prepare_cached(scan_sql).map_err(|e| db_error(&e))?;
-            let mut rows = if prefix.is_empty() {
-                statement.query(params![setting.root_id, id])
-            } else {
-                statement.query(params![setting.root_id, id, prefix])
+        // The best `limit` unique file digests, in ranked order.
+        let limit = query.limit;
+        let mut top = Vec::<RankedHit>::with_capacity(limit);
+        if prefix.is_empty() {
+            // Where a passage stands is looked up from the best one down, until no other
+            // can get in: finding the file of every passage took most of the time.
+            let mut alike = compared(&tx, id, vector.values(), floor, in_time)?;
+            let mut places = tx.prepare_cached(PLACES).map_err(|e| db_error(&e))?;
+            let mut looked_up = 0;
+            while let Some(Alike { score, row }) = alike.pop() {
+                // Equal scores are ranked by file and passage, so those are still looked up.
+                let settled = top.len() == limit
+                    && score.total_cmp(&top[limit - 1].score) == std::cmp::Ordering::Less;
+                if settled
+                    || top
+                        .first()
+                        .is_some_and(|best| !setting.target.admits(score, best.score))
+                {
+                    break;
+                }
+                looked_up += 1;
+                in_time(looked_up)?;
+                let mut rows = places
+                    .query(params![row, setting.root_id])
+                    .map_err(|e| db_error(&e))?;
+                while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
+                    offer(&mut top, limit, score, row).map_err(|e| db_error(&e))?;
+                }
             }
-            .map_err(|e| db_error(&e))?;
-            let mut scanned = 0_u32;
+        } else {
+            // A part of the folder: only its own files are looked at.
+            let mut below = tx.prepare_cached(BELOW).map_err(|e| db_error(&e))?;
+            let mut rows = below
+                .query(params![id, setting.root_id, prefix])
+                .map_err(|e| db_error(&e))?;
+            let mut done = 0;
             while let Some(row) = rows.next().map_err(|e| db_error(&e))? {
-                scanned = scanned.wrapping_add(1);
-                if scanned.is_multiple_of(256) && started.elapsed() > Duration::from_secs(5) {
-                    return Err(IndexError(
-                        "Semantic ranking took too long. Search a smaller folder.".into(),
-                    ));
+                done += 1;
+                in_time(done)?;
+                let path = row.get_ref(4).and_then(|value| Ok(value.as_str()?));
+                if !path.map_err(|e| db_error(&e))?.starts_with(prefix) {
+                    break;
                 }
-                let raw = row
-                    .get_ref(3)
-                    .and_then(|v| Ok(v.as_blob()?))
-                    .map_err(|e| db_error(&e))?;
-                if raw.len() != expected_bytes {
-                    return Err(IndexError(
-                        "An embedding is corrupt. Re-enable semantic search to rebuild it.".into(),
-                    ));
-                }
-                let score =
-                    f64::from(dot_le_blob_normalized(query_values, raw).ok_or_else(|| {
-                        IndexError(
-                            "An embedding is corrupt. Re-enable semantic search to rebuild it."
-                                .into(),
-                        )
-                    })?);
-                if score < floor {
-                    continue;
-                }
-                if top.len() == limit {
-                    let worst = &top[limit - 1];
-                    match score.total_cmp(&worst.score) {
-                        std::cmp::Ordering::Less => continue,
-                        std::cmp::Ordering::Equal => {
-                            let file_ref = row
-                                .get_ref(0)
-                                .and_then(|v| Ok(v.as_str()?))
-                                .map_err(|e| db_error(&e))?;
-                            let ordinal: u32 = row.get(2).map_err(|e| db_error(&e))?;
-                            if ranked_order(
-                                score,
-                                file_ref,
-                                ordinal,
-                                worst.score,
-                                &worst.file,
-                                worst.ordinal,
-                            ) != std::cmp::Ordering::Less
-                            {
-                                continue;
-                            }
-                        }
-                        std::cmp::Ordering::Greater => {}
-                    }
-                }
-                let digest_ref = row
-                    .get_ref(4)
-                    .and_then(|v| Ok(v.as_str()?))
-                    .map_err(|e| db_error(&e))?;
-                let file_ref = row
-                    .get_ref(0)
-                    .and_then(|v| Ok(v.as_str()?))
-                    .map_err(|e| db_error(&e))?;
-                let ordinal: u32 = row.get(2).map_err(|e| db_error(&e))?;
-                if let Some(pos) = top.iter().position(|hit| hit.digest == digest_ref) {
-                    if ranked_order(
-                        score,
-                        file_ref,
-                        ordinal,
-                        top[pos].score,
-                        &top[pos].file,
-                        top[pos].ordinal,
-                    ) == std::cmp::Ordering::Less
-                    {
-                        let version_ref = row
-                            .get_ref(1)
-                            .and_then(|v| Ok(v.as_str()?))
-                            .map_err(|e| db_error(&e))?;
-                        replace_hit(
-                            &mut top[pos],
-                            digest_ref,
-                            score,
-                            file_ref,
-                            version_ref,
-                            ordinal,
-                        );
-                        bubble_left(&mut top, pos);
-                    }
-                    continue;
-                }
-                let version_ref = row
-                    .get_ref(1)
-                    .and_then(|v| Ok(v.as_str()?))
-                    .map_err(|e| db_error(&e))?;
-                if top.len() < limit {
-                    top.push(RankedHit {
-                        digest: digest_ref.to_owned(),
-                        score,
-                        file: file_ref.to_owned(),
-                        version: version_ref.to_owned(),
-                        ordinal,
-                    });
-                    let last = top.len() - 1;
-                    bubble_left(&mut top, last);
-                } else {
-                    let last = limit - 1;
-                    replace_hit(
-                        &mut top[last],
-                        digest_ref,
-                        score,
-                        file_ref,
-                        version_ref,
-                        ordinal,
-                    );
-                    bubble_left(&mut top, last);
+                let score = likeness(vector.values(), row, 5)?;
+                if score >= floor {
+                    offer(&mut top, limit, score, row).map_err(|e| db_error(&e))?;
                 }
             }
         }

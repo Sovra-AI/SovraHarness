@@ -202,12 +202,7 @@ fn resolve_group_or_unknown(
     if channel == ChannelKind::WhatsApp {
         match state.resolve_group(input) {
             GroupMatch::One(group) => {
-                let label = if group.subject.is_empty() {
-                    group.id.clone()
-                } else {
-                    group.subject.clone()
-                };
-                return Ok((group.id.clone(), label));
+                return Ok((group.id.clone(), group.title().to_owned()));
             }
             GroupMatch::Many => {
                 return Err(ChannelError::Failed(
@@ -370,6 +365,15 @@ mod tests {
             "{ambiguous}"
         );
         assert!(resolve_recipient(&state, ChannelKind::WhatsApp, "120363222@g.us", own).is_ok());
+        // What a person reads before they send is a name, also without one.
+        state.upsert_groups(&[SyncedGroup {
+            id: "120363333@g.us".into(),
+            subject: String::new(),
+        }]);
+        let (jid, label) =
+            resolve_recipient(&state, ChannelKind::WhatsApp, "120363333@g.us", own).unwrap();
+        assert_eq!(jid, "120363333@g.us");
+        assert_eq!(label, "Group without a name");
     }
 
     #[test]
