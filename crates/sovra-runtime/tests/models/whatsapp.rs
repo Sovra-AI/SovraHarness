@@ -1337,3 +1337,107 @@ async fn dad_hour_dispatches_six_features_and_skips_empty_or_repeat() {
     assert_eq!(texts[6], DAD_FEATURES[0]);
     stop(client).await;
 }
+
+/// The whole way from the switch in Settings to the message: with Web search
+/// off a research task asks no search service and sends nothing, and it goes
+/// out once when the switch comes back.
+#[tokio::test]
+async fn scheduled_research_follows_the_web_search_switch() {
+    use sovra_core::{RunOutcome, ScheduleCommand, ScheduleEvent};
+
+    let web_search = |on: bool| ModelCommand::SetAgentSettings {
+        settings: AgentSettings {
+            web_search_enabled: on,
+            ..Default::default()
+        },
+    };
+    let connection = ModelConnection::new("unused", ProviderKind::Ollama);
+    let fixture = Fixture::new(connection, None);
+    let (search, calls) = scripted_findings(DAD_FEATURES.iter().copied().map(Some).collect());
+    let channel = Arc::new(ScriptedChannel::default());
+    let client = sovra_runtime::start_with_services(
+        "research-switch-test",
+        AgentConfig::default(),
+        sovra_runtime::RuntimeServices {
+            models: Some(ModelsConfig {
+                laya: None,
+                hardware: None,
+                readiness: None,
+                repository: fixture.repo.clone(),
+                providers: Vec::new(),
+            }),
+            messaging: sovra_runtime::MessagingChannels {
+                whatsapp: Some(channel.clone()),
+                telegram: None,
+            },
+            schedule_search: Some(search),
+            ..sovra_runtime::RuntimeServices::default()
+        },
+    )
+    .expect("runtime");
+    open_whatsapp(&client, &channel, true).await;
+    store_groups(&client, &channel, vec![gentlemen(GENTLEMEN_ID)]).await;
+    send(&client, web_search(false));
+    event(&client, |event| {
+        matches!(
+            event,
+            Event::Models(ModelEvent::PreferencesChanged(preferences))
+                if !preferences.agent_settings.web_search_enabled
+        )
+    })
+    .await;
+
+    // Due the moment it is saved.
+    client
+        .send(Command::Schedule(ScheduleCommand::CreateResearch {
+            name: "Duo news".into(),
+            cadence: "every 10 minutes for 1 hour".into(),
+            prompt: "Look up iPhone Duo features for the group".into(),
+            request: sovra_core::ResearchRequest {
+                channel: sovra_core::connections::ChannelKind::WhatsApp,
+                recipient: GENTLEMEN_ID.into(),
+                query: "iPhone Duo features".into(),
+            },
+        }))
+        .expect("create");
+    let created = event(&client, |event| {
+        matches!(event, Event::Schedule(ScheduleEvent::Created { .. }))
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Created { schedule }) = created else {
+        panic!("{created:?}");
+    };
+    client
+        .send(Command::Schedule(ScheduleCommand::Tick {
+            now: schedule.created_at,
+        }))
+        .expect("tick");
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "no search service is asked"
+    );
+    assert!(channel.session.sent.lock().expect("sent").is_empty());
+
+    send(&client, web_search(true));
+    let sent = wait_sent(&channel, 1).await;
+    assert_eq!(sent[0].0, GENTLEMEN_ID);
+    let runs = event(&client, |event| {
+        matches!(
+            event,
+            Event::Schedule(ScheduleEvent::Snapshot { runs, .. })
+                if runs.iter().any(|run| run.outcome.is_some())
+        )
+    })
+    .await;
+    let Event::Schedule(ScheduleEvent::Snapshot { runs, .. }) = runs else {
+        panic!("{runs:?}");
+    };
+    assert_eq!(runs.len(), 1, "the waiting left no failed run: {runs:?}");
+    assert_eq!(runs[0].outcome, Some(RunOutcome::Succeeded));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(channel.session.sent.lock().expect("sent").len(), 1);
+    stop(client).await;
+}

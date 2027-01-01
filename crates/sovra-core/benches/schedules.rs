@@ -5,8 +5,8 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use sovra_core::{
-    LocalZone, ScheduleBook, TimelineRange, Timestamp, complete_run, compute_stats, create_in_book,
-    parse_cadence, snapshot_event, tick, timeline_marks,
+    LocalZone, ScheduleBook, TimelineRange, Timestamp, WebLookups, complete_run, compute_stats,
+    create_in_book, parse_cadence, snapshot_event, tick, timeline_marks,
 };
 
 const HOUR: i64 = 3_600_000;
@@ -42,7 +42,7 @@ fn full_book() -> (ScheduleBook, Timestamp) {
     let mut now = start;
     while book.runs.len() < 200 {
         now = Timestamp(now.0 + HOUR);
-        let effect = tick(&mut book, now, &zone());
+        let effect = tick(&mut book, now, &zone(), WebLookups::On);
         for fire in effect.fire {
             complete_run(&mut book, &fire.session_id, true, None, now);
         }
@@ -56,7 +56,7 @@ fn schedules(c: &mut Criterion) {
     group.bench_function("idle_tick_full_book", |b| {
         b.iter_batched_ref(
             || book.clone(),
-            |book| tick(book, black_box(now), &zone()),
+            |book| tick(book, black_box(now), &zone(), WebLookups::On),
             criterion::BatchSize::SmallInput,
         );
     });

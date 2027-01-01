@@ -8,7 +8,7 @@ pub(crate) mod workflows;
 
 use async_channel::{Receiver, Sender};
 use sovra_core::{
-    Event, LocalZone, MemoryStore, ScheduleBook,
+    Event, MemoryStore,
     group::{DeviceId, PeerAddress},
     remote_control::{
         AccessError, DataQuery, ErrorCode, InvitationSecret, MAX_PAGE, MAX_REQUEST_BYTES,
@@ -140,10 +140,12 @@ type AgentRequest = (
 /// An admitted request about workflows: who does it, for which phone, and what.
 type WorkflowRequest = (workflows::PhoneWorkflows, String, Press, WorkflowOperation);
 
-/// Reads the current schedule book and the person's zone from the schedules runtime.
+/// Reads the current schedule book, the person's zone and the web search switch
+/// from the schedules runtime.
 pub(crate) type ScheduleReader = Arc<
-    dyn Fn() -> Pin<Box<dyn Future<Output = Result<(ScheduleBook, LocalZone), String>> + Send>>
-        + Send
+    dyn Fn() -> Pin<
+            Box<dyn Future<Output = Result<crate::schedules::ScheduleReading, String>> + Send>,
+        > + Send
         + Sync,
 >;
 
@@ -599,9 +601,9 @@ impl RemoteData {
                 }
             }
             DataQuery::Schedules {} => match &self.schedules {
-                Some(reader) => reader()
-                    .await
-                    .map(|(book, zone)| data::schedules(&book, crate::schedules::now(), &zone)),
+                Some(reader) => reader().await.map(|read| {
+                    data::schedules(&read.book, crate::schedules::now(), &read.zone, read.web)
+                }),
                 None => Err("Schedules are not running in this session.".to_owned()),
             },
             DataQuery::Approval { chat, id, choice } => {

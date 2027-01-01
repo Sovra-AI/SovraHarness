@@ -95,6 +95,8 @@ not start because no AI is connected, that you stopped, or whose search failed i
 recorded as **Didn't finish** with its reason, never as a success. A scheduled
 web search runs beside the scheduler, so a slow search does not delay other tasks.
 A search that has not answered after two minutes is tried again.
+While **Web search** is off, no search is started at all; see
+[When web search is off](#when-web-search-is-off).
 
 Runs more than a week ahead show their date.
 The run history keeps at most 200 finished runs. A run that is still open is
@@ -203,6 +205,27 @@ run is recorded as **Didn't finish** ("Sovra was not open at the set time"), a
 repeating message waits for its next time, and a one-off is finished. Ordinary
 tasks are different: they catch up once when Sovra opens, however late, because
 only you see the result.
+
+### When web search is off
+
+**Web search** under **Settings → Memory & tools** also covers the tasks here that
+look something up and send it. While it is off, such a task looks nothing up and
+sends nothing. It stays in Schedules with "Waiting: web search is off" and a
+**Turn on web search** button. That button turns on the same setting, so chat and
+Code can search the web again too. A task you make while the switch is off is
+saved, waits in the same way, and the chat helper tells you so.
+
+Waiting is not a failure. A time that passes while the switch is off is treated
+like one that passed while Sovra was closed: within the hour the task runs once
+when you turn web search on, and after that it goes on with its next time. It
+never runs several times to catch up. The results then show one line, **Skipped**
+with "Web search was off.", however long the switch was off. A one-off whose time
+is more than an hour gone is finished; make a new task. A search already waiting
+to be tried again is kept or given up by the same hour.
+
+Other tasks follow the switch too. A prompt task, such as one that starts with
+`/web-search` or `/deep-research`, goes to the AI like a message you type, and the
+AI is given no web search while the switch is off.
 
 ### When a message cannot go out
 

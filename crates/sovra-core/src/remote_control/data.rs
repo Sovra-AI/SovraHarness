@@ -13,7 +13,7 @@ use crate::{
     LocalZone, Timestamp,
     agui::MessageRole,
     chat_history::{ChatSummary, ChatThread, ConversationKind},
-    schedules::{ScheduleBook, ScheduleItem, ScheduleStatus, latest_runs},
+    schedules::{ScheduleBook, ScheduleItem, ScheduleStatus, WebLookups, latest_runs},
     skills::Skill,
     terminal::{
         CHOICE_ALLOW_ONCE, CHOICE_ALWAYS_ALLOW, CHOICE_DENY, CallStatus, TerminalCall,
@@ -968,7 +968,7 @@ pub fn meeting(project: &crate::projects::Project, id: &str, added: usize) -> Op
 }
 
 /// The same words the Schedules page shows for each task.
-pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> Value {
+pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone, web: WebLookups) -> Value {
     let latest = latest_runs(&book.runs);
     let schedules: Vec<Value> = book
         .schedules
@@ -978,7 +978,10 @@ pub fn schedules(book: &ScheduleBook, now: Timestamp, zone: &LocalZone) -> Value
                 "id": item.id,
                 "name": item.name,
                 "cadence": item.cadence_label(),
-                "next": item.next_run_label(now, zone),
+                // A task that waits has no next time to promise, on any phone app.
+                "next": item
+                    .waiting_label(web)
+                    .map_or_else(|| item.next_run_label(now, zone), str::to_owned),
                 "status": match item.status {
                     ScheduleStatus::Active => "active",
                     ScheduleStatus::Paused => "paused",

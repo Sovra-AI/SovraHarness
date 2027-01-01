@@ -17,14 +17,15 @@ use sovra_core::connections::{ConnectionCommand, SyncedGroup};
 use sovra_core::people::PeopleBook;
 
 use sovra_core::{
-    AttemptOutcome, AttemptVerdict, Command, DueFire, Event, FailureKind, LocalZone, RankedSearch,
-    ScheduleBook, ScheduleCommand, ScheduleError, ScheduleEvent, ScheduleStore, Timestamp,
-    complete_run, create_in_book, create_research_in_book, create_send_in_book, delete_in_book,
-    due_retries, finish_attempt, next_retry_at, pause_in_book, pin_run_text, recover_runs,
-    resume_in_book, run_now_in_book, snapshot_event, take_fresh_feature, tick,
+    AttemptOutcome, AttemptVerdict, Command, DueFire, Event, FailureKind, LocalZone,
+    MADE_WHILE_WEB_SEARCH_IS_OFF, RankedSearch, ScheduleBook, ScheduleCommand, ScheduleError,
+    ScheduleEvent, ScheduleStore, Timestamp, WebLookups, check_may_look_up, complete_run,
+    create_in_book, create_research_in_book, create_send_in_book, delete_in_book, due_retries,
+    finish_attempt, hold_for_web_search, next_look_at, next_retry_at, pause_in_book, pin_run_text,
+    recover_runs, resume_in_book, run_now_in_book, snapshot_event, take_fresh_feature, tick,
 };
 use tokio::sync::RwLock;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 /// A scheduled search that has not answered by then is tried again later.
 const SEARCH_LIMIT: Duration = Duration::from_secs(120);
@@ -33,22 +34,38 @@ const SEARCH_TOO_SLOW: &str = "The search took too long to answer.";
 enum Message {
     Command {
         command: ScheduleCommand,
-        reply: Option<oneshot::Sender<Result<(ScheduleBook, LocalZone), String>>>,
+        reply: Option<oneshot::Sender<Result<ScheduleReading, String>>>,
     },
     RunFinished {
         session_id: String,
         succeeded: bool,
         error: Option<String>,
     },
-    /// A due lookup for one saved person has answered. The worker picks the
-    /// finding, because only it may change the book.
-    Ranked(Box<PersonLookup>),
+    /// A due lookup has ended. The worker decides what goes out, because only it
+    /// may change the book and it knows the web search switch of this moment.
+    LookedUp(Box<Lookup>),
 }
 
-struct PersonLookup {
+/// The tasks as they are now, for a helper's tools and a paired phone.
+pub(crate) struct ScheduleReading {
+    pub(crate) book: ScheduleBook,
+    pub(crate) zone: LocalZone,
+    pub(crate) web: WebLookups,
+}
+
+struct Lookup {
     fire: DueFire,
     research: sovra_core::ResearchSend,
-    ranked: Result<RankedSearch, String>,
+    found: Found,
+}
+
+enum Found {
+    /// What a saved person gets one new finding from.
+    Hits(Result<RankedSearch, String>),
+    /// The one note a group gets.
+    Note(Result<String, String>),
+    /// Web search was switched off while this was being looked up.
+    SwitchedOff,
 }
 
 /// JSON file behind [`ScheduleStore`]. Missing files start empty.
@@ -301,6 +318,8 @@ pub(crate) struct Surroundings {
     /// Saved people a timed message may name by any part of the name.
     pub(crate) people: Arc<RwLock<PeopleBook>>,
     pub(crate) search: SearchClient,
+    /// The person's Web search switch. Nothing is looked up while it is off.
+    pub(crate) web: watch::Receiver<WebLookups>,
     /// The skills switched on now, so a task naming one is checked before it is saved.
     pub(crate) skills: Arc<RwLock<Arc<sovra_core::skills::SkillCatalog>>>,
 }
@@ -332,8 +351,10 @@ impl SchedulesRuntime {
             groups,
             people,
             search,
+            mut web,
             skills,
         } = surroundings;
+        let seen_web = *web.borrow_and_update();
         let store = store.unwrap_or_else(|| Arc::new(MemoryScheduleStore::default()));
         let (messages, inbox) = async_channel::bounded(64);
         let (results, outcomes) = async_channel::unbounded();
@@ -355,6 +376,8 @@ impl SchedulesRuntime {
             groups,
             people,
             search,
+            web,
+            seen_web,
             skills,
             inbox: results.clone(),
             searches: tokio::task::JoinSet::new(),
@@ -460,6 +483,7 @@ impl SchedulesRuntime {
         let messages = self.messages.clone();
         ScheduleTools::from_fn(move |command| {
             let messages = messages.clone();
+            let makes_look_up = matches!(command, ScheduleCommand::CreateResearch { .. });
             async move {
                 let (reply, wait) = oneshot::channel();
                 messages
@@ -469,11 +493,11 @@ impl SchedulesRuntime {
                     })
                     .await
                     .map_err(|_| "Schedules are not running in this session.".to_owned())?;
-                let (book, zone) = wait
+                let ScheduleReading { book, zone, web } = wait
                     .await
                     .map_err(|_| "The schedule helper stopped unexpectedly.".to_owned())??;
                 let at = now();
-                Ok(json!({
+                let mut answer = json!({
                     "ok": true,
                     // Times below are on this clock, so "tomorrow" means the person's tomorrow.
                     "time_zone": zone.label(at),
@@ -483,6 +507,7 @@ impl SchedulesRuntime {
                         "cadence": item.cadence_label(),
                         "status": item.status.label(),
                         "next_run": item.next_run_label(at, &zone),
+                        "waiting": item.waiting_label(web),
                         "prompt": item.prompt,
                         "send": item.send.as_ref().map(|send| json!({
                             "channel": send.channel,
@@ -498,7 +523,11 @@ impl SchedulesRuntime {
                             "query": research.query,
                         })),
                     })).collect::<Vec<_>>(),
-                }))
+                });
+                if makes_look_up && web == WebLookups::Off {
+                    answer["tell_the_person"] = json!(MADE_WHILE_WEB_SEARCH_IS_OFF);
+                }
+                Ok(answer)
             }
         })
     }
@@ -586,6 +615,10 @@ struct Worker {
     /// Saved people a timed message may name by any part of the name.
     people: Arc<RwLock<PeopleBook>>,
     search: SearchClient,
+    /// The Web search switch as it is right now.
+    web: watch::Receiver<WebLookups>,
+    /// The switch as the tasks have last been settled under.
+    seen_web: WebLookups,
     skills: Arc<RwLock<Arc<sovra_core::skills::SkillCatalog>>>,
     /// The worker's own inbox, so a finished search reports back like any message.
     inbox: Sender<Message>,
@@ -643,10 +676,15 @@ impl Worker {
     async fn run(mut self, inbox: Receiver<Message>, outcomes: Receiver<Message>) {
         self.load().await;
         let mut retry_at: Option<tokio::time::Instant> = None;
+        // Ends when the settings do: then the last answer stands.
+        let mut switch = self.web.clone();
+        let mut switch_lives = true;
         loop {
-            let wait = next_wake(&self.book, now()).max(retry_at.map_or(Duration::ZERO, |at| {
-                at.saturating_duration_since(tokio::time::Instant::now())
-            }));
+            let wait = next_wake(&self.book, now(), self.seen_web).max(
+                retry_at.map_or(Duration::ZERO, |at| {
+                    at.saturating_duration_since(tokio::time::Instant::now())
+                }),
+            );
             tokio::select! {
                 // Results first: a run that has ended must be closed before a
                 // tick decides whether its task is still busy.
@@ -658,6 +696,10 @@ impl Worker {
                 message = inbox.recv() => {
                     let Ok(message) = message else { break };
                     self.handle(message).await;
+                }
+                changed = switch.changed(), if switch_lives => {
+                    switch_lives = changed.is_ok();
+                    self.follow_switch().await;
                 }
                 Some(_) = self.searches.join_next(), if !self.searches.is_empty() => {}
                 () = tokio::time::sleep(wait) => {
@@ -678,7 +720,34 @@ impl Worker {
         }
     }
 
+    /// Settles what came due while the switch said one thing before the other
+    /// one counts: a time missed with web search off is left out, and is not
+    /// taken for one that Sovra was closed for.
+    async fn follow_switch(&mut self) {
+        let web = *self.web.borrow_and_update();
+        if web == self.seen_web || !self.loaded {
+            self.seen_web = web;
+            return;
+        }
+        tracing::info!(?web, "the web search switch changed for scheduled tasks");
+        if let Err(error) = self.apply_tick(now()).await {
+            self.report_error(error).await;
+        }
+        self.seen_web = web;
+        if let Err(error) = self.apply_tick(now()).await {
+            self.report_error(error).await;
+        }
+    }
+
+    /// What a task may do now. It may look something up only when the switch is
+    /// on at this moment and the times missed before that have been settled.
+    fn lookups(&self) -> WebLookups {
+        let live = *self.web.borrow();
+        if live.allowed() { self.seen_web } else { live }
+    }
+
     async fn handle(&mut self, message: Message) {
+        self.follow_switch().await;
         match message {
             Message::RunFinished {
                 session_id,
@@ -697,13 +766,22 @@ impl Worker {
                     self.publish_snapshot().await;
                 }
             }
-            Message::Ranked(lookup) => {
-                let PersonLookup {
+            Message::LookedUp(lookup) => {
+                let Lookup {
                     fire,
                     research,
-                    ranked,
+                    found,
                 } = *lookup;
-                self.send_person_feature(fire, research, ranked).await;
+                if !self.lookups().allowed() {
+                    self.wait_for_switch(&fire.session_id).await;
+                    return;
+                }
+                match found {
+                    Found::Hits(ranked) => self.send_person_feature(fire, research, ranked).await,
+                    Found::Note(note) => self.send_group_note(fire, research, note).await,
+                    // It is back on already: look it up again.
+                    Found::SwitchedOff => self.wait_for_switch(&fire.session_id).await,
+                }
             }
             Message::Command { command, reply } => {
                 // Only the helper tools wait for a reply; the page does not.
@@ -725,7 +803,11 @@ impl Worker {
                 }
                 let result = self.apply_command(command).await;
                 if let Some(reply) = reply {
-                    let _ = reply.send(result.map(|book| (book, self.zone())));
+                    let _ = reply.send(result.map(|book| ScheduleReading {
+                        book,
+                        zone: self.zone(),
+                        web: self.lookups(),
+                    }));
                 }
             }
         }
@@ -845,6 +927,11 @@ impl Worker {
                     // Said out loud: a second press would otherwise do nothing, silently.
                     return Err("That task is already running.".to_owned());
                 }
+                // Trying it in chat only asks the AI, which follows the switch itself.
+                if session_id.is_none() {
+                    check_may_look_up(&self.book, &id, self.lookups())
+                        .map_err(|error| error.to_string())?;
+                }
                 match run_now_in_book(&mut self.book, &id, session_id, at) {
                     Ok(Some(fire)) => {
                         self.persist_and_snapshot().await?;
@@ -943,8 +1030,9 @@ impl Worker {
         let previous_zone = self.detected_zone.clone();
         let moved = self.follow_zone_change(at);
         let zone = self.zone();
-        let effect = tick(&mut self.book, at, &zone);
-        let retries = due_retries(&mut self.book, at);
+        let web = self.lookups();
+        let effect = tick(&mut self.book, at, &zone, web);
+        let retries = due_retries(&mut self.book, at, web);
         if self.book == previous && !moved {
             // With no task to move, the page still needs the new zone to show
             // times and check a one-off against this computer's clock.
@@ -960,6 +1048,9 @@ impl Worker {
         }
         for skipped in &effect.skipped {
             tracing::warn!(schedule_id = %skipped, "schedule skipped; its last run is still going");
+        }
+        for waiting in &effect.web_off {
+            tracing::info!(schedule_id = %waiting, "schedule let its time pass; web search is off");
         }
         // Marking a run failed does not end its work: stop it, or it keeps its
         // tools, its open question and its place in the queue for the AI.
@@ -999,6 +1090,17 @@ impl Worker {
     }
 
     async fn dispatch_fire(&mut self, fire: DueFire) {
+        let looks_up = fire.research.is_some()
+            || self
+                .book
+                .schedules
+                .iter()
+                .any(|item| item.id == fire.schedule_id && item.research.is_some());
+        if looks_up && !self.lookups().allowed() {
+            // Switched off since the run was recorded.
+            self.wait_for_switch(&fire.session_id).await;
+            return;
+        }
         tracing::info!(
             schedule_id = %fire.schedule_id,
             session_id = %fire.session_id,
@@ -1018,60 +1120,31 @@ impl Worker {
             // up other tasks; dropping the worker cancels them.
             let search = self.search.clone();
             let results = self.inbox.clone();
-            if research.recipient.starts_with("person:") {
-                // A saved person gets one finding this job has not already
-                // sent. Only the worker may mark it sent, so it picks it.
-                self.searches.spawn(async move {
-                    let ranked = tokio::time::timeout(SEARCH_LIMIT, search.ranked(&research.query))
-                        .await
-                        .unwrap_or_else(|_| Err(SEARCH_TOO_SLOW.to_owned()));
-                    let _ = results
-                        .send(Message::Ranked(Box::new(PersonLookup {
-                            fire,
-                            research,
-                            ranked,
-                        })))
-                        .await;
-                });
-                return;
-            }
-            // A group still gets one short note that can mention several findings.
-            let commands = self.commands_tx.clone();
+            let mut web = self.web.clone();
             self.searches.spawn(async move {
-                let digest = tokio::time::timeout(SEARCH_LIMIT, search.digest(&research.query))
-                    .await
-                    .unwrap_or_else(|_| Err(SEARCH_TOO_SLOW.to_owned()));
-                match digest {
-                    Ok(summary) => {
-                        let _ = commands
-                            .send(Command::Connections(ConnectionCommand::SendScheduled {
-                                session_id: fire.session_id,
-                                channel: research.channel,
-                                recipient: research.recipient,
-                                text: summary,
-                                // The note is written afresh each time, so an
-                                // earlier attempt's id does not belong to it.
-                                wire_id: None,
-                            }))
-                            .await;
+                // A saved person gets one finding this job has not already
+                // sent. A group gets one short note that can mention several.
+                let to_person = research.recipient.starts_with("person:");
+                let look_up = async {
+                    if to_person {
+                        Found::Hits(in_time(search.ranked(&research.query)).await)
+                    } else {
+                        Found::Note(in_time(search.digest(&research.query)).await)
                     }
-                    // A lookup that failed sent nothing, so it is worth another try.
-                    Err(reason) => {
-                        let _ = results
-                            .send(Message::Command {
-                                command: ScheduleCommand::FinishRun {
-                                    session_id: fire.session_id,
-                                    outcome: AttemptOutcome::Failed {
-                                        reason,
-                                        kind: FailureKind::Transient,
-                                        wire_id: None,
-                                    },
-                                },
-                                reply: None,
-                            })
-                            .await;
-                    }
-                }
+                };
+                // Switching web search off stops a lookup that has begun.
+                let found = tokio::select! {
+                    biased;
+                    () = switched_off(&mut web) => Found::SwitchedOff,
+                    found = look_up => found,
+                };
+                let _ = results
+                    .send(Message::LookedUp(Box::new(Lookup {
+                        fire,
+                        research,
+                        found,
+                    })))
+                    .await;
             });
             return;
         }
@@ -1106,6 +1179,46 @@ impl Worker {
             },
         };
         let _ = self.commands_tx.send(command).await;
+    }
+
+    /// Puts a run back to wait for the switch. Nothing of it has been sent.
+    async fn wait_for_switch(&mut self, session_id: &str) {
+        if !hold_for_web_search(&mut self.book, session_id, now()) {
+            return;
+        }
+        tracing::info!(session_id, "scheduled lookup waits; web search is off");
+        if let Err(error) = self.persist().await {
+            self.report_error(error).await;
+        }
+        self.publish_snapshot().await;
+    }
+
+    /// Sends a group the note its lookup wrote.
+    async fn send_group_note(
+        &mut self,
+        fire: DueFire,
+        research: sovra_core::ResearchSend,
+        note: Result<String, String>,
+    ) {
+        let text = match note {
+            Ok(text) => text,
+            Err(error) => {
+                self.retry_failed_lookup(&fire.session_id, error).await;
+                return;
+            }
+        };
+        let _ = self
+            .commands_tx
+            .send(Command::Connections(ConnectionCommand::SendScheduled {
+                session_id: fire.session_id,
+                channel: research.channel,
+                recipient: research.recipient,
+                text,
+                // The note is written afresh each time, so an earlier
+                // attempt's id does not belong to it.
+                wire_id: None,
+            }))
+            .await;
     }
 
     /// Sends a saved person the one finding this job has not already sent,
@@ -1277,13 +1390,28 @@ impl Worker {
     }
 }
 
-fn next_wake(book: &ScheduleBook, at: Timestamp) -> Duration {
+/// The answer of a search, or the plain reason there is none in time.
+async fn in_time<T>(search: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    tokio::time::timeout(SEARCH_LIMIT, search)
+        .await
+        .unwrap_or_else(|_| Err(SEARCH_TOO_SLOW.to_owned()))
+}
+
+/// Returns once web search is not allowed, and never while it stays on.
+async fn switched_off(web: &mut watch::Receiver<WebLookups>) {
+    if web.wait_for(|web| !web.allowed()).await.is_err() {
+        // The settings have gone, and with them anyone who could switch it off.
+        std::future::pending::<()>().await;
+    }
+}
+
+fn next_wake(book: &ScheduleBook, at: Timestamp, web: WebLookups) -> Duration {
     let next = book
         .schedules
         .iter()
-        .filter(|item| item.status == sovra_core::ScheduleStatus::Active)
-        .map(|item| item.next_run_at.0)
-        .chain(next_retry_at(book).map(|retry| retry.0))
+        .filter_map(|item| next_look_at(item, at, web))
+        .chain(next_retry_at(book, web))
+        .map(|at| at.0)
         .min();
     match next {
         Some(due) if due <= at.0 => Duration::from_millis(50),
@@ -1305,10 +1433,14 @@ pub(crate) fn now() -> Timestamp {
 }
 
 #[cfg(test)]
+mod web_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn surroundings(zone_clock: ZoneClock, search: SearchClient) -> Surroundings {
+    /// Web search is on here; `web_tests` is about the switch.
+    pub(super) fn surroundings(zone_clock: ZoneClock, search: SearchClient) -> Surroundings {
         let skills = sovra_core::skills::SkillCatalog::new(sovra_core::skills::builtin_skills())
             .expect("built-in skills");
         Surroundings {
@@ -1316,6 +1448,7 @@ mod tests {
             groups: Arc::new(RwLock::new(Vec::new())),
             people: Arc::new(RwLock::new(PeopleBook::default())),
             search,
+            web: watch::channel(WebLookups::On).1,
             skills: Arc::new(RwLock::new(Arc::new(skills))),
         }
     }
@@ -1340,12 +1473,15 @@ mod tests {
         )
         .expect("create");
         let due = Timestamp(600_000);
-        let fire = tick(&mut book, due, &LocalZone::utc())
+        let fire = tick(&mut book, due, &LocalZone::utc(), WebLookups::On)
             .fire
             .pop()
             .expect("due");
         // The one-off is spent, so only the retry can wake the scheduler.
-        assert_eq!(next_wake(&book, due), Duration::from_secs(60));
+        assert_eq!(
+            next_wake(&book, due, WebLookups::On),
+            Duration::from_secs(60)
+        );
         let offline = AttemptOutcome::Failed {
             reason: "offline".into(),
             kind: FailureKind::Transient,
@@ -1356,7 +1492,7 @@ mod tests {
         else {
             panic!("retry")
         };
-        let wait = next_wake(&book, due);
+        let wait = next_wake(&book, due, WebLookups::On);
         assert_eq!(
             wait,
             Duration::from_millis(u64::try_from(at.0 - due.0).unwrap())

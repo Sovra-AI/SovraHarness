@@ -13,8 +13,8 @@ use gpui_kit::{
     fill, point, size,
 };
 use sovra_core::{
-    LaneMark, ScheduleItem, ScheduleStatus, TimelineMarkKind, TimelineRange, WorkspaceState,
-    lane_marks,
+    LaneMark, ScheduleItem, ScheduleStatus, TimelineMarkKind, TimelineRange, WebLookups,
+    WorkspaceState, lane_marks,
 };
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
@@ -50,6 +50,8 @@ pub(crate) struct ScheduleForm<'a> {
     pub range: TimelineRange,
     /// This computer is in a group and may add to it: offer "Share with my group".
     pub can_share: bool,
+    /// Whether tasks that look something up may do so now.
+    pub web: WebLookups,
 }
 
 pub(crate) fn render_schedules_view(
@@ -241,16 +243,19 @@ fn render_schedule_list(
     let t = design::tokens(cx);
     // Each task's newest run, found once for the whole list.
     let latest = sovra_core::latest_runs(&state.schedule_runs);
-    // The rows show one line of everything, so only the buttons can take more room.
+    // The rows show one line of everything, so only the buttons and the note of
+    // a task that waits can take more room.
     let keys: Vec<_> = (state.schedules.iter())
-        .map(|item| row_key((&item.id, form.compact, form.can_share)))
+        .map(|item| {
+            let waits = item.waiting_label(form.web).is_some();
+            row_key((&item.id, form.compact, form.can_share, waits))
+        })
         .collect();
     form.rows
         .list(&keys, form.page, cx, |idx| {
             let item = &state.schedules[idx];
             let last = latest.get(item.id.as_str()).copied();
-            render_schedule_row(state, item, last, idx, form.can_share, form.compact, cx)
-                .into_any_element()
+            render_schedule_row(state, item, last, idx, form, cx).into_any_element()
         })
         .id("schedules-list")
         .test_support()
@@ -720,12 +725,12 @@ fn render_schedule_row(
     item: &ScheduleItem,
     last_run: Option<&sovra_core::ScheduleRun>,
     idx: usize,
-    can_share: bool,
-    compact: bool,
+    form: &ScheduleForm<'_>,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
     #[cfg(test)]
     crate::page_costs::built("schedule");
+    let (can_share, compact) = (form.can_share, form.compact);
     // Schedules that send messages on someone's behalf are never shared.
     let shared = (can_share && item.send.is_none()).then(|| {
         let label = item.name.clone();
@@ -769,7 +774,13 @@ fn render_schedule_row(
     let cadence = item.cadence_label();
     let next = item.next_run_label(state.now(), &state.local_zone_or_utc());
     let last = ScheduleItem::result_label(last_run, state.now());
-    let timing = format!("{cadence} · Next: {next} · {last}");
+    let waiting = item.waiting_label(form.web);
+    let timing = if waiting.is_some() {
+        // No time is promised while the line below says what it waits for.
+        format!("{cadence} · {last}")
+    } else {
+        format!("{cadence} · Next: {next} · {last}")
+    };
     let action = if is_active { "Pause" } else { "Resume" };
     // A zero flex basis measures the timing at one character wide, so one task
     // becomes taller than the page. The name and timing take the row's width,
@@ -837,6 +848,7 @@ fn render_schedule_row(
                 .truncate()
                 .child(timing),
         )
+        .children(waiting.map(|reason| render_waiting(reason, idx, control, cx)))
         // The list learns from this which row the keyboard is at.
         .child(design::group_in_sight(
             h_flex()
@@ -896,6 +908,45 @@ fn render_schedule_row(
                     })),
                 ),
         ))
+}
+
+/// Why a task does not run as things are, with the way out beside it.
+fn render_waiting(
+    reason: &'static str,
+    idx: usize,
+    control: gpui_kit::Rems,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(t.space.small)
+        .flex_wrap()
+        .child(
+            div()
+                .id(("schedule-waiting", idx))
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(reason)
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(cx.theme().warning)
+                .child(reason),
+        )
+        .child(
+            design::button(("schedule-web-on", idx), "Turn on web search", cx)
+                .accessibility_label(
+                    "Turn on web search for chat, Code and scheduled tasks, so this task runs",
+                )
+                .primary()
+                .small()
+                .h(control)
+                .min_h(control)
+                .max_h(control)
+                .on_click(cx.listener(|shell, _, _, cx| shell.turn_on_web_search(cx))),
+        )
 }
 
 #[expect(
