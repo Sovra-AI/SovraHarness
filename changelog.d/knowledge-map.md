@@ -1,0 +1,3 @@
+- **The Map shows how things connect as short sentences**, with the whole picture one press away. Its tools float over the picture, every collection can be switched on or off in plain words, and arrow keys, plus and minus move it.
+- **The whole map stays as you left it when something changes elsewhere**, and offers **Show what is new**. **Stop** holds, and a step that failed can be tried again.
+- **Suggestions from your files are one sentence with its wording**, answered with **Yes, save it** or **No** under **Waiting for you**.

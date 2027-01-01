@@ -62,17 +62,17 @@ The most recently handled file is labelled "Last processed" when there is no
 active path. The processed count includes reused files and files that could not
 be read, not only newly saved text. After ten seconds without a change to the
 counts or the active stage, the panel shows how long that has been and hides
-the time estimate. A waiting folder with automatic updates on says "Queued ·
-currently scanning …" while another folder is being read, and "Queued for
-indexing" when nothing is. Automatic checks rotate among due folders after each scan.
+the time estimate. A waiting folder with automatic updates on says "Waiting, … is
+read first" while another folder is being read, and "Waiting to be read" when
+nothing is. Automatic checks rotate among due folders after each scan.
 
 | Rule | Why | Source |
 |---|---|---|
-| "Finding your files…" with an indeterminate bar while the walk counts, then "1,204 of 5,000 files processed" with a determinate bar | Determinate when possible; never fake a percentage | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/progress-indicators), [NN/g](https://www.nngroup.com/articles/progress-indicators/) |
+| "Finding your files…" with an indeterminate bar while the walk counts, then "Reading, 1,204 of 5,000 files" with a determinate bar | Determinate when possible; never fake a percentage | [Apple HIG](https://developer.apple.com/design/human-interface-guidelines/progress-indicators), [NN/g](https://www.nngroup.com/articles/progress-indicators/) |
 | Counts ("of 5,000 files") over bare percentages | Easier to understand | NN/g |
 | Time left only after a warm-up, from a smoothed rate (EMA, α = 0.3), rounded generously ("About 4 minutes left", "Almost done") | Avoid Spotlight-style jumping estimates | [NN/g](https://www.nngroup.com/articles/progress-indicators/), [Eclectic Light on Spotlight](https://eclecticlight.co/2024/11/19/when-and-how-to-rebuild-spotlight-indexes/) |
 | "What I've found so far" and "Your files seem to be about": icon, words and count, up to eight each | Waiting feels productive; mirrors Google/Apple Photos | [Google Photos](https://support.google.com/photos/answer/6193313), [Apple Photos](https://support.apple.com/en-gb/105081) |
-| One calm line for problems plus **See why** (opens Scan report) | No flashing alerts | [Dropbox forum complaints](https://www.dropboxforum.com/discussions/101001014/is-the-time-left-to-sync-view-removed-again/791495) |
+| One calm line for problems plus **What could not be read** | No flashing alerts | [Dropbox forum complaints](https://www.dropboxforum.com/discussions/101001014/is-the-time-left-to-sync-view-removed-again/791495) |
 | Headline is a polite status region; the bar carries an accessible name and value | Screen readers hear phase changes, not every count | [MDN progressbar](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Roles/progressbar_role), [MDN live regions](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Guides/Live_regions) |
 | Cancel stays available; reduced motion uses a static bar (handled by the kit's `Progress`) | WCAG 2.2.2 pause/stop | [WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) |
 | A quiet stretch publishes about every 100 ms; a full batch does not wait for that timer | Not one event per file. Shared counters are sampled by the writer | [indicatif's 20 Hz cap](https://docs.rs/indicatif/latest/indicatif/struct.ProgressDrawTarget.html) as an upper reference, not a cap Sovra enforces |
@@ -114,7 +114,7 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
   that, up to 256. The writer also flushes when newly read source data in the batch reaches
   256 KiB, or when 100 ms has passed since the last progress update. Each file has a
   SQLite savepoint so a damaged file cannot roll back its neighbours. Notices are flushed
-  before each progress event. In a first scan the Scan report therefore matches the counts on
+  before each progress event. In a first scan **What could not be read** therefore matches the counts on
   screen. In a later one a notice that is found again stays where it is, and those of the
   last scan that were not found again are removed when the scan ends.
 - **Large text files** (at least one third of the 4 MiB chat document cap, sniffed from the
@@ -129,7 +129,7 @@ walker (1 thread) ──bounded jobs (2×readers)──▶ readers (N threads) �
   files, and only outside the folders and entries it could not read. It retires at most 256
   rows in one transaction. A disk inside the listed folder is remembered in `index_mounts`
   when the walk goes on to it. If the walk later does not find a disk there, its files are
-  kept and the scan report says that the disk is not connected. Disks are told apart on Linux
+  kept and **What could not be read** says that the disk is not connected. Disks are told apart on Linux
   only. Reader threads are joined explicitly; a reader crash is a normal,
   recoverable scan error.
 - **Cancellation** is checked by every stage and every 64 KiB block; finished results are kept.

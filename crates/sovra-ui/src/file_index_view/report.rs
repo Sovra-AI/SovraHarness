@@ -1,7 +1,10 @@
-//! Full latest-scan diagnostics, with bounded display pages and native controls.
+//! What could not be read in a folder, and why: the whole list from the last
+//! time it was read, a page at a time. It has this one name wherever it opens.
 
 use super::*;
-use sovra_core::file_index::{NoticeCursor, NoticeKind, NoticeQuery};
+use crate::projects_view::parts;
+use gpui_kit::{AnyElement, Role};
+use sovra_core::file_index::{NoticeCursor, NoticeKind, NoticePage, NoticeQuery};
 
 pub(super) struct ReportView {
     root: Option<String>,
@@ -15,11 +18,14 @@ pub(super) struct ReportView {
 impl ReportView {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
         let filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Filter paths or reasons…"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("Part of a name or a reason"));
         let subscription =
             cx.subscribe_in(&filter, window, |shell, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    shell.reload_scan_report(cx);
+                match event {
+                    InputEvent::PressEnter { .. } => shell.reload_scan_report(cx),
+                    // The button beside the box says what pressing it does now.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             });
         Self {
@@ -47,19 +53,22 @@ pub(super) fn active_root(shell: &Shell) -> Option<&str> {
 pub(super) fn close(shell: &mut Shell) {
     shell.file_index.report.root = None;
     shell.file_index.state.report.invalidate();
-    shell.back_to_top_of(crate::knowledge_view::KnowledgePlace::Folders);
 }
 
 impl Shell {
+    /// What was left out of a folder or could not be read, in the place of what
+    /// else is known about that folder.
     pub(super) fn open_scan_report(
         &mut self,
         id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        browser::close(self);
+        opened::arrive(self);
+        self.file_index.answers.close();
         self.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
-        self.file_index.detailed_roots.remove(id);
+        self.file_index.removing = None;
+        self.file_index.semantic_root = None;
         self.file_index.report.root = Some(id.into());
         self.file_index.report.kind = None;
         self.file_index.report.match_case = false;
@@ -68,6 +77,18 @@ impl Shell {
             .filter
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.reload_scan_report(cx);
+    }
+
+    /// Back to the folder the report is about.
+    fn leave_scan_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let root = self.file_index.report.root.clone();
+        close(self);
+        if browser::is_open(self) && self.file_index.browser.root() == root.as_deref() {
+            self.back_to_top_of(crate::knowledge_view::KnowledgePlace::Folders);
+            cx.notify();
+        } else {
+            self.browse_index_folder(root, window, cx);
+        }
     }
 
     fn reload_scan_report(&mut self, cx: &mut Context<Self>) {
@@ -114,167 +135,317 @@ impl Shell {
     }
 }
 
-pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// Why something is in the report, as something to choose from.
+const KINDS: [(&str, &str, Option<NoticeKind>); 5] = [
+    ("report-all", "All", None),
+    ("report-skipped", "Left out", Some(NoticeKind::Skipped)),
+    (
+        "report-unreadable",
+        "No words in it",
+        Some(NoticeKind::Unreadable),
+    ),
+    (
+        "report-failed",
+        "Could not be read",
+        Some(NoticeKind::Failed),
+    ),
+    ("report-partial", "Partly read", Some(NoticeKind::Partial)),
+];
+
+pub(super) fn render(shell: &Shell, root: &IndexedRoot, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let view = &shell.file_index.report;
     let state = &shell.file_index.state.report;
-    let root_id = view.root.clone();
-    let mut panel = v_flex().id("index-scan-report").test_support().w_full().min_w_0().gap(t.space.small).p(t.space.small).sovra_surface(Surface::Subtle, cx)
-        .child(div().sovra_text(TextRole::SectionTitle, cx).child("Full scan report"))
-        .children(active_root(shell).and_then(|id| shell.file_index.state.roots.iter().find(|root| root.id == id)).map(|root| div().min_w_0().w_full().text_ellipsis().sovra_text(TextRole::Body,cx).child(root.path.display().to_string())))
-        .child(div().sovra_text(TextRole::Caption, cx).child("Every recorded skip or reading problem from the latest scan. Excluded folders appear once; their contents were not visited. Press Enter or Reload report to apply filters and include newer entries. Filters ignore capitalization unless Match case is selected."))
-        .child(Input::new(&view.filter).aria_label("Filter scan report paths or reasons"))
-        .child(Checkbox::new("report-match-case").cursor_pointer().label("Match case").checked(view.match_case)
-            .on_click(cx.listener(|shell, checked, _, cx| {
-                shell.file_index.report.match_case = *checked;
-                shell.reload_scan_report(cx);
-            })))
-        .child(h_flex().flex_wrap().gap(t.space.small)
-            .child(design::button("reload-scan-report", "Reload report", cx).on_click(cx.listener(|shell,_,_,cx| shell.reload_scan_report(cx))))
-            .child(design::button("refresh-report-folder", "Refresh folder", cx).on_click(cx.listener(move |shell,_,_,cx| { if let Some(root_id) = &root_id { shell.index_command(IndexCommand::Refresh { root_id: root_id.clone() }, cx); } })))
-            .child(design::button("close-scan-report", "Back to folders", cx).on_click(cx.listener(|shell,_,_,cx| { close(shell); cx.notify(); }))));
-    let mut filters = h_flex().flex_wrap().gap(t.space.small);
-    for (id, label, kind) in [
-        ("report-all", "All entries", None),
-        ("report-skipped", "Skipped", Some(NoticeKind::Skipped)),
-        ("report-unreadable", "No text", Some(NoticeKind::Unreadable)),
-        ("report-failed", "Read failures", Some(NoticeKind::Failed)),
-        ("report-partial", "Partial text", Some(NoticeKind::Partial)),
-    ] {
-        filters = filters.child(
-            design::button(id, label, cx)
-                .selected(view.kind == kind)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.file_index.report.kind = kind;
-                    shell.reload_scan_report(cx);
-                })),
-        );
-    }
-    panel = panel.child(filters);
-    if state.loading {
-        panel = panel.child(
-            div()
-                .sovra_text(TextRole::Body, cx)
-                .child("Loading report…"),
-        );
-    }
-    if let Some(error) = &state.error {
-        panel = panel.child(div().sovra_text(TextRole::Body, cx).child(error.clone()));
-    }
-    if let Some(page) = &state.page {
-        if page.scan_id.is_none() {
-            return panel.child(div().sovra_text(TextRole::Body,cx).child("A full report has not been saved for this folder yet. Refresh the folder to create one. Earlier scans may have only 50 examples."));
-        }
-        let status = match page.status {
-            IndexStatus::Ready => "Scan finished",
-            IndexStatus::Pending => "Waiting for a scan — coverage is incomplete",
-            IndexStatus::Scanning => "Scan in progress — reload for newer entries",
-            IndexStatus::Cancelled => "Scan cancelled — coverage is incomplete",
-            IndexStatus::Interrupted => "Scan interrupted — coverage is incomplete",
-            IndexStatus::Failed => "Scan incomplete — check the reading problems below",
-        };
-        panel = panel.child(
-            div()
-                .id("scan-report-status")
-                .test_support()
-                .role(gpui_kit::Role::Status)
-                .aria_label(status)
-                .sovra_text(TextRole::Body, cx)
-                .child(status),
-        );
-        if page.has_newer {
-            panel = panel.child(div().sovra_text(TextRole::Body,cx).child("More entries were recorded after this snapshot. Reload the report to include them."));
-        }
-        let count = |kind| {
-            page.counts
-                .iter()
-                .find(|(k, _)| *k == kind)
-                .map_or(0, |(_, n)| *n)
-        };
-        let counts_text = format!(
-            "{} skipped · {} with no text · {} read failures · {} partial reads · {} matching entries · page {}",
-            count(NoticeKind::Skipped),
-            count(NoticeKind::Unreadable),
-            count(NoticeKind::Failed),
-            count(NoticeKind::Partial),
-            page.total,
-            view.cursors.len()
-        );
-        panel = panel.child(
-            div()
-                .id("scan-report-counts")
-                .test_support()
-                .aria_label(counts_text.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .child(counts_text),
-        );
-        if page.notices.is_empty() {
-            panel = panel.child(
-                div()
-                    .sovra_text(TextRole::Body, cx)
-                    .child("No recorded entries match these filters."),
-            );
-        }
-        for (index, notice) in page.notices.iter().enumerate() {
-            panel = panel.child(
-                v_flex()
-                    .id(("scan-report-row", index))
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .gap(t.space.compact)
-                    .child(
-                        div()
-                            .id(("scan-report-path", index))
-                            .test_support()
-                            .w_full()
-                            .min_w_0()
-                            .text_ellipsis()
-                            .aria_label(notice.path.clone())
-                            .sovra_text(TextRole::Body, cx)
-                            .child(notice.path.clone()),
-                    )
-                    .child(
-                        div()
-                            .id(("scan-report-message", index))
-                            .test_support()
-                            .aria_label(notice.message.clone())
-                            .w_full()
-                            .min_w_0()
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(notice.message.clone()),
+    let back = design::text_button("close-scan-report", "Back to the folder", cx)
+        .icon(IconName::ChevronLeft)
+        .on_click(cx.listener(|shell, _, window, cx| shell.leave_scan_report(window, cx)));
+    let panel = v_flex()
+        .id("index-scan-report")
+        .test_support()
+        .role(Role::Group)
+        .aria_label(folder::REPORT)
+        .w_full()
+        .min_w_0()
+        .gap(t.space.medium)
+        .child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .child(parts::panel_head(
+                    back,
+                    "index-report-title",
+                    folder::REPORT,
+                    Vec::new(),
+                    cx,
+                ))
+                .child(bits::note(
+                    "index-report-about",
+                    format!(
+                        "Everything that was left out of {} or not read in full, the last time it was read. A folder that is left out is named once.",
+                        words::folder_name(&root.path)
                     ),
-            );
-        }
-        panel = panel.child(
-            h_flex()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(
-                    design::button("scan-report-previous", "Previous page", cx)
-                        .disabled(view.cursors.len() <= 1 || state.loading)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.scan_report_page(false, cx))),
-                )
-                .child(
-                    design::button("scan-report-next", "Next page", cx)
-                        .disabled(page.next_cursor.is_none() || state.loading)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.scan_report_page(true, cx))),
+                    Role::Note,
+                    cx,
+                )),
+        )
+        .child(find(shell, root, cx))
+        .children(
+            state
+                .loading
+                .then(|| bits::progress("scan-report-loading", "Getting the list…", cx)),
+        )
+        .children(state.error.clone().map(|error| {
+            parts::problem(
+                "scan-report-problem",
+                format!("The list cannot be shown now. {error}"),
+                Some(
+                    design::in_sight(
+                        design::calm_button("scan-report-retry", "Try again", cx).on_click(
+                            cx.listener(|shell, _, _, cx| shell.reload_scan_report(cx)),
+                        ),
+                    )
+                    .into_any_element(),
                 ),
-        );
+                cx,
+            )
+        }));
+    match &state.page {
+        None => panel.into_any_element(),
+        Some(page) if page.scan_id.is_none() => panel.child(examples(root, cx)).into_any_element(),
+        Some(page) => panel
+            .child(entries(view.cursors.len(), state.loading, page, cx))
+            .into_any_element(),
     }
-    panel
+}
+
+/// The box for a name or a reason, and what to show.
+fn find(shell: &Shell, root: &IndexedRoot, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let view = &shell.file_index.report;
+    let typed = view.filter.read(cx).value().trim().to_owned();
+    let asked = shell
+        .file_index
+        .state
+        .report
+        .query
+        .as_ref()
+        .and_then(|query| query.contains.clone())
+        .unwrap_or_default();
+    let (words, spoken) = if typed == asked {
+        ("Reload", "Reload the list")
+    } else {
+        ("Find", "Find in the list")
+    };
+    let root_id = root.id.clone();
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(
+            bits::presses(cx)
+                .child(
+                    div().flex_1().min_w(t.board.name_least).child(
+                        Input::new(&view.filter)
+                            .id("index-report-filter")
+                            .cleanable(true)
+                            .aria_label("Find by name or reason"),
+                    ),
+                )
+                .child(design::in_sight(
+                    design::calm_button("reload-scan-report", words, cx)
+                        .accessibility_label(spoken)
+                        .on_click(cx.listener(|shell, _, _, cx| shell.reload_scan_report(cx))),
+                )),
+        )
+        .children((!typed.is_empty() || view.match_case).then(|| {
+            Checkbox::new("report-match-case")
+                .cursor_pointer()
+                .max_w_full()
+                .label("Capital letters have to match")
+                .checked(view.match_case)
+                .on_click(cx.listener(|shell, checked, _, cx| {
+                    shell.file_index.report.match_case = *checked;
+                    shell.reload_scan_report(cx);
+                }))
+        }))
+        .child(bits::presses(cx).children(KINDS.map(|(id, label, kind)| {
+            design::in_sight(
+                bits::choice(id, label, view.kind == kind, cx).on_click(cx.listener(
+                    move |shell, _, _, cx| {
+                        shell.file_index.report.kind = kind;
+                        shell.reload_scan_report(cx);
+                    },
+                )),
+            )
+        })))
+        .children((root.status != IndexStatus::Scanning).then(|| {
+            h_flex().child(design::in_sight(
+                design::calm_button("refresh-report-folder", "Read the folder again", cx)
+                    .icon(IconName::RefreshCw)
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.index_command(
+                            IndexCommand::Refresh {
+                                root_id: root_id.clone(),
+                            },
+                            cx,
+                        );
+                    })),
+            ))
+        }))
+}
+
+/// A folder read by an older Sovra has no list, only a few examples.
+fn examples(root: &IndexedRoot, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(bits::progress(
+            "scan-report-status",
+            if root.issues.is_empty() {
+                "There is no list for this folder yet. Read the folder again to make one."
+            } else {
+                "There is no full list for this folder yet. Read the folder again to make one. These are some of the files:"
+            },
+            cx,
+        ))
+        .children(root.issues.iter().enumerate().map(|(index, issue)| {
+            bits::note(
+                gpui_kit::SharedString::from(format!("index-issue-{}-{index}", root.id)),
+                issue.clone(),
+                Role::Note,
+                cx,
+            )
+        }))
+}
+
+fn entries(
+    shown: usize,
+    loading: bool,
+    page: &NoticePage,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let status = match page.status {
+        IndexStatus::Ready => None,
+        IndexStatus::Pending => Some("The folder waits to be read, so this is not everything yet."),
+        IndexStatus::Scanning => {
+            Some("The folder is being read now. Press Reload to see what has come since.")
+        }
+        IndexStatus::Cancelled => Some("Reading was stopped, so this is not everything."),
+        IndexStatus::Interrupted => Some("Reading was cut short, so this is not everything."),
+        IndexStatus::Failed => {
+            Some("The folder could not be read to the end, so this is not everything.")
+        }
+    };
+    let counts: Vec<String> = [
+        (NoticeKind::Skipped, "left out"),
+        (NoticeKind::Unreadable, "with no words in it"),
+        (NoticeKind::Failed, "could not be read"),
+        (NoticeKind::Partial, "partly read"),
+    ]
+    .into_iter()
+    .filter_map(|(kind, what)| {
+        let (_, count) = page.counts.iter().find(|(found, _)| *found == kind)?;
+        (*count > 0).then(|| {
+            format!(
+                "{} {what}",
+                sovra_core::file_index::ontology::group_digits(*count)
+            )
+        })
+    })
+    .collect();
+    let pages = shown > 1 || page.next_cursor.is_some();
+    let mut counts = counts.join(" · ");
+    if pages {
+        counts = format!("{counts} · page {shown}");
+    }
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.medium)
+        .children(status.map(|status| bits::progress("scan-report-status", status, cx)))
+        .children(
+            (page.has_newer && page.status != IndexStatus::Scanning).then(|| {
+                bits::note(
+                    "scan-report-newer",
+                    "More has come since this list was made. Press Reload to see it.",
+                    Role::Note,
+                    cx,
+                )
+            }),
+        )
+        .children((!counts.is_empty()).then(|| bits::progress("scan-report-counts", counts, cx)))
+        .children(page.notices.is_empty().then(|| {
+            bits::progress(
+                "scan-report-empty",
+                if page.counts.iter().all(|(_, count)| *count == 0) {
+                    "Nothing was left out, and every file could be read."
+                } else {
+                    "Nothing in the list fits what you chose. Choose All, or clear the box."
+                },
+                cx,
+            )
+        }))
+        .children(page.notices.iter().enumerate().map(|(index, notice)| {
+            v_flex()
+                .id(("scan-report-row", index))
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.hair)
+                .child(
+                    div()
+                        .id(("scan-report-path", index))
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(notice.path.clone())
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .sovra_text(TextRole::Body, cx)
+                        .child(notice.path.clone()),
+                )
+                .child(bits::note(
+                    ("scan-report-message", index),
+                    notice.message.clone(),
+                    Role::Note,
+                    cx,
+                ))
+        }))
+        .children(pages.then(|| {
+            bits::presses(cx)
+                .child(design::in_sight(
+                    design::resting(
+                        design::calm_button("scan-report-previous", "Previous page", cx),
+                        shown <= 1 || loading,
+                        cx,
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| shell.scan_report_page(false, cx))),
+                ))
+                .child(design::in_sight(
+                    design::resting(
+                        design::calm_button("scan-report-next", "Next page", cx),
+                        page.next_cursor.is_none() || loading,
+                        cx,
+                    )
+                    .on_click(cx.listener(|shell, _, _, cx| shell.scan_report_page(true, cx))),
+                ))
+        }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{click_control, root};
+    use super::super::tests::{Page, click_control, root, told};
     use super::*;
     use gpui_kit::component::{Root, Theme, ThemeMode};
-    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use gpui_kit::{TestAppContext, px, size};
     use sovra_core::{
         Event,
-        file_index::{IndexError, IndexEvent, NoticePage, ScanNotice},
+        file_index::{IndexError, IndexEvent, ScanNotice},
         models::InterfaceScale,
     };
     use sovra_runtime::Client;
@@ -303,6 +474,7 @@ mod tests {
                 shell.select_tab(NavTab::Knowledge, cx);
                 shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
             });
+            click_control(window, cx, "browse-index-chosen");
             click_control(window, cx, "scan-report-chosen");
         })
         .unwrap();
@@ -359,11 +531,20 @@ mod tests {
         assert_eq!(query.kind, Some(NoticeKind::Unreadable));
         assert!(query.cursor.is_none());
         cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .file_index
+                    .report
+                    .filter
+                    .update(cx, |input, cx| input.set_value("Notes", window, cx));
+                cx.notify();
+            });
             click_control(window, cx, "report-match-case");
         })
         .unwrap();
         let (_, query) = request();
         assert!(query.match_case && query.cursor.is_none());
+        assert_eq!(query.contains.as_deref(), Some("Notes"));
         assert_eq!(query.kind, Some(NoticeKind::Unreadable));
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
@@ -425,13 +606,11 @@ mod tests {
                 shell.update(cx, |shell, cx| {
                     shell.file_index.apply(&IndexEvent::Roots(vec![root()]));
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.open_knowledge(
-                        crate::knowledge_view::KnowledgePlace::Folders,
-                        cx,
-                    );
+                    shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
                     shell.open_scan_report("chosen", window, cx);
                     shell.file_index.state.report.page = Some(page());
                     shell.file_index.state.report.loading = false;
+                    shell.file_index.report.match_case = true;
                 });
                 for mode in [ThemeMode::Dark, ThemeMode::Light] {
                     Theme::change(mode, Some(window), cx);
@@ -460,5 +639,134 @@ mod tests {
             })
             .unwrap();
         }
+    }
+
+    #[gpui_kit::test]
+    fn what_could_not_be_read_has_one_name_wherever_it_opens(cx: &mut TestAppContext) {
+        let mut reading = root();
+        reading.id = "reading".into();
+        reading.status = IndexStatus::Scanning;
+        reading.progress.discovered = 20;
+        reading.progress.handled = 10;
+        reading.progress.failed = 2;
+        let mut clean = root();
+        clean.id = "clean".into();
+        clean.issues.clear();
+        let page = Page::open(vec![root(), reading, clean], (640., 420.), 100, cx);
+        let called = |opener: &'static str, cx: &mut TestAppContext| {
+            assert_eq!(
+                page.see(cx, |window| told(window, opener).1),
+                folder::REPORT
+            );
+            page.press(opener, cx);
+            page.see(cx, |window| {
+                assert_eq!(told(window, "index-report-title").1, folder::REPORT);
+                assert_eq!(told(window, "close-scan-report").1, "Back to the folder");
+            });
+            page.press("close-scan-report", cx);
+            page.see(cx, |window| {
+                assert!(window.try_find("index-open-folder").is_some());
+            });
+            page.press("close-index-inventory", cx);
+        };
+        page.press("browse-index-chosen", cx);
+        called("scan-report-chosen", cx);
+        page.press("browse-index-reading", cx);
+        called("index-live-problems-reading", cx);
+        // Where nothing was left out, the settings still lead to it.
+        page.press("browse-index-clean", cx);
+        page.press("index-details-clean", cx);
+        called("scan-report-clean", cx);
+    }
+
+    #[gpui_kit::test]
+    fn the_report_says_that_it_loads_why_it_failed_and_what_to_do(cx: &mut TestAppContext) {
+        let shown = Page::open(vec![root()], (640., 420.), 100, cx);
+        shown.press("browse-index-chosen", cx);
+        shown.press("scan-report-chosen", cx);
+        let asked = || {
+            shown
+                .asked()
+                .into_iter()
+                .find_map(|command| match command {
+                    IndexCommand::Report { request_id, .. } => Some(request_id),
+                    _ => None,
+                })
+                .expect("the list is asked for")
+        };
+        let request_id = asked();
+        shown.see(cx, |window| {
+            assert_eq!(
+                told(window, "scan-report-loading"),
+                (Role::Status, "Getting the list…".into())
+            );
+        });
+        shown.tell(
+            IndexEvent::Reported {
+                request_id,
+                result: Err(IndexError("The disk is busy.".into())),
+            },
+            cx,
+        );
+        shown.see(cx, |window| {
+            assert!(window.try_find("scan-report-loading").is_none());
+            assert_eq!(
+                told(window, "scan-report-problem"),
+                (
+                    Role::Alert,
+                    "The list cannot be shown now. The disk is busy.".into()
+                )
+            );
+        });
+        shown.press("scan-report-retry", cx);
+        let request_id = asked();
+        // A folder read by an older Sovra has only a few examples.
+        let old = NoticePage {
+            scan_id: None,
+            total: 0,
+            counts: vec![],
+            notices: vec![],
+            next_cursor: None,
+            ..page()
+        };
+        shown.tell(
+            IndexEvent::Reported {
+                request_id,
+                result: Ok(old),
+            },
+            cx,
+        );
+        shown.see(cx, |window| {
+            assert!(window.try_find("scan-report-problem").is_none());
+            assert!(
+                told(window, "scan-report-status")
+                    .1
+                    .contains("Read the folder again")
+            );
+            assert_eq!(told(window, "index-issue-chosen-2").1, root().issues[2]);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn paging_is_never_called_a_way_back(cx: &mut TestAppContext) {
+        let shown = Page::open(vec![root()], (2560., 1440.), 100, cx);
+        shown.change(cx, |shell, window, cx| {
+            shell.open_scan_report("chosen", window, cx);
+            shell.file_index.state.report.page = Some(page());
+            shell.file_index.state.report.loading = false;
+        });
+        shown.see(cx, |window| {
+            assert_eq!(told(window, "scan-report-previous").1, "Previous page");
+            assert_eq!(told(window, "scan-report-next").1, "Next page");
+            // The phones turn such a name into their own way back.
+            let back: Vec<_> = window
+                .find_all_by_role(Role::Button)
+                .into_iter()
+                .filter_map(|button| button.label().map(str::to_owned))
+                .filter(|label| label.starts_with("Back to"))
+                .filter(|label| label.contains("folder") || label.contains("page"))
+                .collect();
+            assert_eq!(back, ["Back to the folder"]);
+        });
     }
 }

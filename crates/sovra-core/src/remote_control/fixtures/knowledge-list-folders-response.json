@@ -1,0 +1,16 @@
+{
+  "items": [
+    {
+      "id": "root-1",
+      "keeps_up": true,
+      "name": "Recipes",
+      "needs_you": false,
+      "place": "/home/mia/Recipes",
+      "state": "read",
+      "words": "128 files read"
+    }
+  ],
+  "next": null,
+  "part": "folders",
+  "total": 1
+}

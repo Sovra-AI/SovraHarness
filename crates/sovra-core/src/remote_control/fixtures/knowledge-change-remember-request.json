@@ -1,0 +1,16 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "change": {
+        "do": "remember",
+        "text": "I do not eat nuts."
+      },
+      "kind": "knowledge_change"
+    },
+    "sequence": 45,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

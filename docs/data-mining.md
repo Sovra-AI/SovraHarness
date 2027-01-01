@@ -172,10 +172,10 @@ word equals one activity token in the pattern. `research` matches a pattern
 that contains the activity `research`. A shorter word does not filter.
 `/find-patterns research` is that query.
 
-The person-facing lines come from `describe`. They lead with the everyday
-sentence. The ratio and the status word (`candidate`, `expired`, `invalid`,
-`withdrawn`) follow in parentheses. Algorithm names are not the first words.
-The plugin measure uses a shorter description and the algorithm label
+The person-facing lines come from `describe`. They are everyday sentences with no
+ratio, status word or algorithm name: how often is said as `every time` or `about 8
+times out of 10`, and Sovra's own activities by what they are, such as `chatting with
+Sovra` for `agent-turn`. The plugin measure uses a shorter description and the algorithm label
 (`apriori`, `prefixspan`, `group`, `unusual`, `rhythm`, `flow`).
 
 An empty matched list produces exactly `Nothing has been found yet.`
@@ -448,7 +448,7 @@ steps. Otherwise the stronger pattern wins. The proposal starts with
 | `description` | `When {first} happens, continue with {the rest}. You choose when to use it.` |
 | `example` | `/{name} Continue from my {first}` |
 
-The report line is `A helper is ready for you to add: {title}. It is not added until you choose Add this helper.`
+The report line is `A helper is ready for you to add: {title}. {description} It is not added until you choose Add this helper.`
 The offer name is returned on the report. The proposal is not in the skill
 catalogue and writes no fact.
 
@@ -466,7 +466,7 @@ offer name. `/confirm-helper` with no extra words, and **Try in chat** on
 argument. The Knowledge place
 then uses the offer it is already showing, so the name that is confirmed is
 the same one. A typed name is used when the person supplies one. If there is
-no offer and no name, nothing is sent and the place says `Choose Add this helper in Knowledge. Nothing was added.`
+no offer and no name, nothing is sent and the place says `There is no helper to add yet. Look at what happened first. Nothing was added.`
 The runtime confirms, builds the skill, and reuses the existing save path.
 Until that confirm, the proposal is not a skill and not a fact.
 
@@ -480,7 +480,8 @@ failures. `Unknown` is ignored, which is why `agent-turn` does not vote.
 The winner must have at least one success and strictly more successes than
 the next helper. If two helpers share the highest success count, there is no recommendation.
 Fewer failures and name order do not choose a winner.
-The sentence is `Try {name} first. It succeeded N times and failed M times.`
+The sentence is `Try {name} first. It succeeded N times and failed M times.`, with
+`once` for one and `never failed` for none.
 
 ### What is ready to teach
 
@@ -493,9 +494,9 @@ each source:
 
 | Mark | When | Sentence |
 | --- | --- | --- |
-| Out of date | The source's last run end is before the latest, the span is not zero, and the age is at least half the span (`1/2`, which is stricter than the pattern floor) | `{id} is out of date for teaching ({age/span}).` |
-| Needs more care | Not out of date, and failures are greater than successes, with at least one failure | `{id} needs more care before teaching ({failures/(failures + max(successes, 1))}).` |
-| Ready | Not out of date, successes are at least 2, and successes exceed failures | `{id} is ready to teach ({successes/(successes+failures)}). Nothing starts until you teach it yourself.` |
+| Out of date | The source's last run end is before the latest, the span is not zero, and the age is at least half the span (`1/2`, which is stricter than the pattern floor) | `{id} is out of date for teaching: you have done newer work since.` |
+| Needs more care | Not out of date, and failures are greater than successes, with at least one failure | `{id} needs more care before teaching: it failed more often than it worked.` |
+| Ready | Not out of date, successes are at least 2, and successes exceed failures | `{id} is ready to teach. Nothing starts until you teach it yourself.` |
 | Omitted | One success, or no decided outcomes | No line |
 
 Two successful saves of the same title are ready. Two failed saves of the

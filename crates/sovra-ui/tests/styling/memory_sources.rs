@@ -1,6 +1,7 @@
-//! Browse original evidence, inspect provenance, and follow confirmed withdrawal.
+//! Read original records, see what was learned from them, and stop using one.
 
 use super::knowledge_profile::{request, respond, reveal, settle};
+use super::memory_exploration::{about_you, asked};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
@@ -75,18 +76,8 @@ fn original_source_browser_search_history_and_links_fit_every_layout(cx: &mut Te
                 });
                 Root::new(shell, window, cx)
             });
-            let load = request(&commands);
-            respond(
-                &events,
-                load.request_id,
-                MemoryReviewResult::Page(MemoryPage::default()),
-            );
-            settle(cx);
+            about_you(window, &commands, &events, MemoryPage::default(), cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-more-toggle", cx);
-                window.click("knowledge-more-toggle", cx);
-                reveal(window, "knowledge-memories", cx);
-                window.click("knowledge-memories", cx);
                 reveal(window, "memory-browse-sources", cx);
                 window.click("memory-browse-sources", cx);
             })
@@ -99,11 +90,12 @@ fn original_source_browser_search_history_and_links_fit_every_layout(cx: &mut Te
             respond(&events, browse.request_id, source_page(false, true));
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, ("memory-source-state", 0usize), cx);
-                assert_eq!(
-                    window.find(("memory-source-state", 0usize)).label(),
-                    Some("Evidence saved · check finished")
-                );
+                reveal(window, ("memory-source-open", 0usize), cx);
+                let line = window.find(("memory-source-open", 0usize));
+                let line = line.label().unwrap();
+                assert!(line.starts_with("A saved original sentence. 茶…"), "{line}");
+                assert!(line.contains("Chat message · 1 January 1970"), "{line}");
+                assert!(line.ends_with("1 detail came from it"), "{line}");
                 reveal(window, "memory-sources-next", cx);
                 window.click("memory-sources-next", cx);
             })
@@ -136,7 +128,7 @@ fn original_source_browser_search_history_and_links_fit_every_layout(cx: &mut Te
             let open = request(&commands);
             assert_eq!(
                 open.action,
-                MemoryAction::InspectSource(record(false).episode.id)
+                MemoryAction::InspectSource(record(false).episode.id),
             );
             respond(
                 &events,
@@ -149,7 +141,7 @@ fn original_source_browser_search_history_and_links_fit_every_layout(cx: &mut Te
                 reveal(window, "memory-source-origin", cx);
                 assert_eq!(
                     window.find("memory-source-origin").label(),
-                    Some("A statement from you")
+                    Some("You said this in a chat, 1 January 1970 (UTC)")
                 );
                 reveal(window, "memory-source", cx);
                 assert_eq!(
@@ -180,6 +172,35 @@ fn original_source_browser_search_history_and_links_fit_every_layout(cx: &mut Te
                 MemoryReviewResult::SourceStopped(record(false).episode.id),
             );
             settle(cx);
+            // The record stays open and is read again, and the list follows.
+            let mut again = None;
+            while let Some(command) = asked(&commands) {
+                match command.action {
+                    MemoryAction::InspectSource(_) => again = Some(command.request_id),
+                    MemoryAction::List(_) => {}
+                    other => panic!("nothing else is asked for: {other:?}"),
+                }
+            }
+            respond(
+                &events,
+                again.expect("the record is read again"),
+                MemoryReviewResult::Source(record(true)),
+            );
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "memory-action-notice", cx);
+                assert!(
+                    window
+                        .find("memory-action-notice")
+                        .label()
+                        .unwrap()
+                        .starts_with("Done. Sovra no longer uses this record")
+                );
+                assert!(window.try_find("memory-confirm-stop-source").is_none());
+                reveal(window, "memory-close-source", cx);
+                window.click("memory-close-source", cx);
+            })
+            .unwrap();
             let refresh = request(&commands);
             assert!(
                 matches!(refresh.action, MemoryAction::ListSources(query) if query.search == "needle" && !query.include_stopped)
@@ -218,10 +239,12 @@ fn original_source_browser_search_history_and_links_fit_every_layout(cx: &mut Te
                 reveal(window, "memory-source-status", cx);
                 assert_eq!(
                     window.find("memory-source-status").label(),
-                    Some("Stopped using · retained for review")
+                    Some("Sovra no longer uses it.")
                 );
-                reveal(window, "memory-stop-source", cx);
-                assert_eq!(window.find("memory-stop-source").disabled(), Some(true));
+                assert!(
+                    window.try_find("memory-stop-source").is_none(),
+                    "it is stopped already"
+                );
                 reveal(window, "memory-source-details", cx);
                 window.click("memory-source-details", cx);
             })
@@ -275,18 +298,8 @@ fn named_team_source_is_readable_at_minimum_wide_and_double_size(cx: &mut TestAp
             });
             Root::new(shell, window, cx)
         });
-        let load = request(&commands);
-        respond(
-            &events,
-            load.request_id,
-            MemoryReviewResult::Page(MemoryPage::default()),
-        );
-        settle(cx);
+        about_you(window, &commands, &events, MemoryPage::default(), cx);
         cx.update_window(window.into(), |_, window, cx| {
-            reveal(window, "knowledge-more-toggle", cx);
-            window.click("knowledge-more-toggle", cx);
-            reveal(window, "knowledge-memories", cx);
-            window.click("knowledge-memories", cx);
             reveal(window, "memory-browse-sources", cx);
             window.click("memory-browse-sources", cx);
         })
@@ -339,7 +352,9 @@ fn named_team_source_is_readable_at_minimum_wide_and_double_size(cx: &mut TestAp
             reveal(window, "memory-source-origin", cx);
             assert_eq!(
                 window.find("memory-source-origin").label(),
-                Some("A reply from Priya — planning and technical writing helper")
+                Some(
+                    "A reply from Priya — planning and technical writing helper, 1 January 1970 (UTC)"
+                )
             );
             reveal(window, "memory-stop-source", cx);
         })

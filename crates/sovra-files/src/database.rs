@@ -162,7 +162,7 @@ fn read_tables(
 fn append(output: &mut String, text: &str, mode: ReadMode, warnings: &mut Vec<String>) -> bool {
     if output.len().saturating_add(text.len()).saturating_add(1) > mode.text_bytes() {
         warnings.push(if mode.indexed() {
-            "Database reading reached the folder's text budget. Additional rows or tables were not included. Choose a larger Document reading budget in Folder settings, or export the required tables as CSV or text.".into()
+            "This database holds more text than this folder reads of a document, so some rows or tables were left out. Choose a larger size under How large a document may be, in Settings for this folder, or save the tables you need as CSV or text.".into()
         } else {
             "Database reading reached the attachment text budget. Additional rows or tables were not included. Connect the folder for indexing or export the required tables separately.".into()
         });

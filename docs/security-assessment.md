@@ -718,7 +718,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one. It also includes reading and changing Knowledge: saved details, people, connected folders and what waits for a yes |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
@@ -1152,6 +1152,29 @@ and project details, including items outside the visible scroll area.
 The desktop checks the input source before signing out of Sovra, changing
 Development mode or copying its connection command. Those actions require
 local input. Opening **More** grants no additional pairing rights.
+
+A paired phone can read and change Knowledge while Sovra is unlocked and signed in,
+also while no window is open. It can read every saved detail, the corrected and removed
+ones too, the title of the chat it came from and which project that chat is in. Unless
+you removed the detail, it can read the words you said as well. It can read the full path
+and state of each connected folder, passages a search finds in your files, links found in
+files, and the names, phone numbers and email addresses of the people Sovra knows. It can
+save, correct and remove a detail, switch remembering on or off, answer what waits for a
+yes or no, have a connected folder read again and stop a reading. These changes need no
+second yes on the computer.
+The messages have no way to add or remove a folder, choose a search helper or an AI
+service, mark anything for training, join people or message somebody. An id from a phone
+is only looked up among what is there and is never used as a path. Questions from a
+folder you removed are not shown. Anyone holding your unlocked phone can do all of this:
+disconnect a lost phone on the computer.
+
+Evidence: [the messages and their limits](../crates/sovra-core/src/remote_control/knowledge.rs),
+[the answers](../crates/sovra-runtime/src/remote_control/knowledge.rs). Tests:
+`a_phone_has_no_words_for_what_it_may_never_do`, `every_length_is_bounded`,
+`nothing_waits_from_a_folder_that_was_removed`,
+`a_phone_answers_what_waits_once_and_never_sees_a_removed_folder`,
+`a_phone_reads_knowledge_while_no_window_is_open`,
+`what_a_phone_changes_about_you_shows_on_the_computer`.
 
 A paired phone can read help, connector status and suggested drafts for
 enabled skills. It can request setup of the Chrome helper, Google, Microsoft,

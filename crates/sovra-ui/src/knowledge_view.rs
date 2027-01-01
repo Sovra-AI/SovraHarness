@@ -6,8 +6,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, button::ButtonVariants as _,
-    checkbox::Checkbox, h_flex, input::Input, v_flex,
+    ActiveTheme as _, Icon, Sizable as _, button::ButtonVariants as _, h_flex, input::Input, v_flex,
 };
 use gpui_kit::{
     App, Context, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -136,9 +135,10 @@ impl Shell {
                 .memory_view
                 .update(cx, crate::memory_view::MemoryView::arrive),
             KnowledgePlace::Map => self.load_saved_relationships(cx),
+            // The list first. Who opens somebody in it says so afterwards.
+            KnowledgePlace::People => self.people_selected = None,
             KnowledgePlace::Waiting
             | KnowledgePlace::Folders
-            | KnowledgePlace::People
             | KnowledgePlace::Happened
             | KnowledgePlace::Guide => {}
         }
@@ -190,15 +190,19 @@ pub(crate) fn render_knowledge_view(
     if shell.knowledge_map.open {
         return crate::knowledge_map::render(shell, cx).into_any_element();
     }
-    if shell.memory_view.read(cx).source_only() && !shell.explorer.reading_personal_source {
+    if shell.knowledge.place == KnowledgePlace::AboutYou
+        && shell.memory_view.read(cx).source_only()
+        && !shell.explorer.reading_personal_source
+    {
         return about_you::source_from_chat(shell, cx).into_any_element();
     }
     let place = shell.knowledge.place;
     let home = place == KnowledgePlace::Home;
     let floats = if home { top::floats(shell, cx) } else { None };
+    let width = wide(shell, cx);
     let search = home.then(|| top::search_bar(shell, cx));
     let (afloat, along) = match floats {
-        Some(_) => (search.map(|bar| top::afloat(bar, cx)), None),
+        Some(_) => (search.map(|bar| top::afloat(bar, width, cx)), None),
         None => (None, search),
     };
     let inside = match place {
@@ -211,7 +215,6 @@ pub(crate) fn render_knowledge_view(
         KnowledgePlace::Happened => patterns::render(shell, cx).into_any_element(),
         KnowledgePlace::Guide => guide::render(shell, cx).into_any_element(),
     };
-    let width = wide(place, cx);
     let page = v_flex()
         .id("sovra-knowledge-view")
         .role(gpui_kit::Role::ScrollView)
@@ -268,9 +271,12 @@ pub(crate) fn render_knowledge_view(
 
 /// Lists and prose are read in one column. What shows a list beside what is
 /// open in it, or a table, takes the width of a page.
-fn wide(place: KnowledgePlace, cx: &App) -> gpui_kit::Rems {
+fn wide(shell: &Shell, cx: &App) -> gpui_kit::Rems {
     let t = design::tokens(cx);
-    match place {
+    match shell.knowledge.place {
+        KnowledgePlace::Home if crate::knowledge_explorer::searching(shell, cx) => {
+            t.layout.page_width
+        }
         KnowledgePlace::Home
         | KnowledgePlace::Waiting
         | KnowledgePlace::Happened

@@ -140,8 +140,8 @@ pub use conversation_context::{
     MAX_CONTEXT_TEXT_BYTES, SaidBy,
 };
 pub use knowledge::{
-    BeliefPicture, BeliefStanding, MemoryExplanation, SearchPicture, StoryBeat, StoryStep,
-    TimeNote, memory_explanation,
+    BeliefPicture, BeliefStanding, GuideKind, GuideTopic, MemoryExplanation, SearchPicture,
+    StoryBeat, StoryStep, TimeNote, memory_explanation,
 };
 pub use memory::{
     BUILT_IN_SIMILARITY_FLOOR, BUILT_IN_SIMILARITY_GAP, BuiltInSearchHelper,

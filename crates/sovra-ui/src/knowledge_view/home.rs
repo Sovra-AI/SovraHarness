@@ -90,6 +90,7 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .w_full()
         .min_w_0()
         .gap(t.space.large)
+        .children(crate::knowledge_explorer::options_panel(shell, cx))
         .children(waiting(shell, cx))
         .child(about_you(shell, cx))
         .child(folders(shell, cx))
@@ -263,7 +264,11 @@ fn about_you(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 /// A detail in a person's words can run over lines; in a list it takes one.
 fn one_line(words: &str) -> SharedString {
-    words.split_whitespace().collect::<Vec<_>>().join(" ").into()
+    words
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into()
 }
 
 fn folders(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -347,9 +352,7 @@ fn folder_words(root: &IndexedRoot) -> (String, String, State) {
             ScanPicture::of(&root.progress).count_line.clone(),
             State::Fine,
         ),
-        IndexStatus::Pending if root.auto_refresh => {
-            ("Waiting to be read".to_owned(), State::Fine)
-        }
+        IndexStatus::Pending if root.auto_refresh => ("Waiting to be read".to_owned(), State::Fine),
         IndexStatus::Pending => ("Paused".to_owned(), State::Fine),
         IndexStatus::Ready => ("Read".to_owned(), State::Fine),
         IndexStatus::Cancelled | IndexStatus::Interrupted => {
@@ -380,7 +383,7 @@ fn people(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         return part
             .child(parts::quiet(
                 "knowledge-home-people-none",
-                "Nobody yet. People come in when you connect WhatsApp, Telegram or email.",
+                "Nobody yet. People come in when you connect WhatsApp.",
                 Some(
                     design::text_button("knowledge-connect-people", "Open Connections", cx)
                         .on_click(cx.listener(|shell, _, _, cx| {
@@ -422,7 +425,10 @@ fn map(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let detail = match links {
         Some(1) => "1 link".to_owned(),
         Some(count) if count > 1 => {
-            format!("{} links", sovra_core::file_index::ontology::group_digits(count))
+            format!(
+                "{} links",
+                sovra_core::file_index::ontology::group_digits(count)
+            )
         }
         _ => String::new(),
     };

@@ -22,6 +22,7 @@ use sovra_core::connections::{
     WhatsAppStatus, channel_of_session, normalize_bot_token, normalize_phone_number, should_answer,
     should_record,
 };
+use sovra_core::people::PeopleTopic;
 use sovra_core::{Command, Event, MemoryError, MemoryStore};
 
 /// Message ids this computer sent recently; a service may mirror them back.
@@ -704,12 +705,21 @@ impl Actor {
                     if generation == self.contact_generation {
                         match pulled {
                             Ok(snapshot) if snapshot.is_empty() => {
-                                if self.state.people.people.is_empty() {
+                                let worked = self.state.people.note_pull_worked();
+                                if worked || self.state.people.people.is_empty() {
                                     self.state.people.note_empty_sync();
                                     self.publish_people().await;
                                 }
                             }
                             Ok(snapshot) => {
+                                // Whoever asked is told, also when it brought groups alone.
+                                let worked = self.state.people.note_pull_worked();
+                                if worked
+                                    || (snapshot.contacts.is_empty()
+                                        && self.state.people.people.is_empty())
+                                {
+                                    self.publish_people().await;
+                                }
                                 self.fold_contacts(&snapshot.contacts);
                                 self.fold_groups(snapshot.groups).await;
                             }
@@ -1148,6 +1158,8 @@ impl Actor {
                     .await
                 {
                     self.emit(ConnectionEvent::Notice(error.to_string())).await;
+                    self.people_problem(PeopleTopic::Message { recipient }, error.to_string())
+                        .await;
                 }
             }
             ConnectionCommand::SendScheduled {
@@ -1166,16 +1178,41 @@ impl Actor {
                 value,
             } => match self.state.people.attach(&person_id, reach, &value) {
                 Ok(_) => self.publish_people().await,
-                Err(message) => self.emit(ConnectionEvent::Notice(message)).await,
+                Err(message) => {
+                    self.people_problem(PeopleTopic::Reach { person_id, reach }, message)
+                        .await;
+                }
             },
             ConnectionCommand::LinkPeople { keep, merge } => {
-                if self.state.people.link_people(&keep, &merge).is_some() {
+                let joined = self.state.people.link_people(&keep, &merge).is_some();
+                self.people_told(
+                    joined,
+                    keep,
+                    "One of these two is not in the list any more, so nothing was joined.",
+                )
+                .await;
+            }
+            ConnectionCommand::SeparatePeople { card } => {
+                let separated = self.state.people.separate(&card).is_some();
+                self.people_told(
+                    separated,
+                    card,
+                    "These two could not be separated. Nothing was changed.",
+                )
+                .await;
+            }
+            ConnectionCommand::TellPeopleApart { a, b, different } => {
+                // Saying it twice is no problem, and there is nothing to save.
+                if self.state.people.set_different(&a, &b, different) {
                     self.publish_people().await;
+                }
+            }
+            ConnectionCommand::AskForPeople => {
+                if self.state.whatsapp.is_connected() {
+                    self.begin_contact_pull();
                 } else {
-                    self.emit(ConnectionEvent::Notice(
-                        "Choose two different saved people to join.".into(),
-                    ))
-                    .await;
+                    self.state.people.note_pull_failed();
+                    self.publish_people().await;
                 }
             }
             ConnectionCommand::DisconnectWhatsApp => {
@@ -2014,6 +2051,21 @@ impl Actor {
             self.end_people_burst().await;
             self.publish_groups().await;
         }
+    }
+
+    /// What came of something asked for about one card.
+    async fn people_told(&mut self, done: bool, person_id: String, problem: &str) {
+        if done {
+            self.publish_people().await;
+        } else {
+            self.people_problem(PeopleTopic::Card { person_id }, problem.to_owned())
+                .await;
+        }
+    }
+
+    async fn people_problem(&self, about: PeopleTopic, message: String) {
+        self.emit(ConnectionEvent::PeopleProblem { about, message })
+            .await;
     }
 
     async fn publish_people(&mut self) {

@@ -27,6 +27,8 @@ pub use history::{
     WorldValidity,
 };
 pub use refresh::RefreshSchedule;
+mod versions;
+pub use versions::{FileVersion, VersionPage, VersionsState};
 mod browser;
 mod catalogue;
 pub use browser::BrowserState;
@@ -163,6 +165,17 @@ pub struct IndexPassage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexCommand {
     SaveAnswer(PassageRef),
+    /// Forgets the wording a person saved. The file it came from is not touched.
+    RemoveAnswer(PassageRef),
+    /// What a file said each time it was read, newest first.
+    FileVersions {
+        request_id: u64,
+        query: FileHistoryQuery,
+    },
+    ReadVersion {
+        request_id: u64,
+        reference: HistoryPassageRef,
+    },
     ListAnswers {
         before: Option<u64>,
     },
@@ -244,6 +257,15 @@ pub enum IndexEvent {
     },
     Discoveries(Result<automatic::DiscoveryOverview, IndexError>),
     AnswerSaved(DatedAnswer),
+    AnswerRemoved(PassageRef),
+    FileVersions {
+        request_id: u64,
+        result: Result<VersionPage, IndexError>,
+    },
+    VersionRead {
+        request_id: u64,
+        result: Result<(HistoryPassageRef, IndexPassage), IndexError>,
+    },
     SavedAnswers {
         before: Option<u64>,
         page: SavedAnswerPage,
@@ -331,6 +353,7 @@ pub struct IndexState {
     pub folder_addition: Option<FolderAddition>,
     pub report: ReportState,
     pub browser: BrowserState,
+    pub versions: VersionsState,
     pub roots: Vec<IndexedRoot>,
     pub root_requests: std::collections::BTreeMap<PathBuf, IndexStatus>,
     pub passages: Vec<IndexPassage>,
@@ -341,6 +364,9 @@ pub struct IndexState {
     pub searching: bool,
     pub search_completed: bool,
     pub notice: Option<String>,
+    /// What a finished search says about itself, such as a folder it could not
+    /// look in. Apart from `notice`, which is about something that went wrong.
+    pub search_notice: Option<String>,
     pub monitors: std::collections::BTreeMap<String, MonitorStatus>,
     pub semantic: Vec<semantic::SemanticStatus>,
     pub built_in_search_helper: Option<String>,
@@ -362,11 +388,12 @@ impl IndexState {
             .iter()
             .any(|root| matches!(root.status, IndexStatus::Pending | IndexStatus::Scanning))
         {
-            return Some("Reading folders and preparing search by meaning…".into());
+            return Some("Reading folders and getting search by meaning ready…".into());
         }
         if self.semantic.iter().any(|status| status.message.is_some()) {
             return Some(
-                "Some folders need attention for search by meaning. Open Files to retry.".into(),
+                "Search by meaning needs your attention in some folders. Open Folders to try again."
+                    .into(),
             );
         }
         let (ready, total) = self
@@ -380,18 +407,21 @@ impl IndexState {
             });
         if ready < total {
             Some(format!(
-                "Preparing search by meaning: {ready} of {total} passages ready. You can search while it works."
+                "Getting search by meaning ready: {} of {} parts. You can search meanwhile.",
+                ontology::group_digits(ready),
+                ontology::group_digits(total)
             ))
         } else {
             Some(format!(
-                "Search by meaning ready for {} of {} connected folders.",
+                "Search by meaning is ready for {} of {} folders.",
                 self.semantic.len(),
                 self.roots.len()
             ))
         }
     }
 
-    /// Summarizes observed scan state without treating a finished scan as complete coverage.
+    /// How reading goes for all folders, in one line. A folder that has been read
+    /// is not called complete: what was left out of it is said as well.
     pub fn capture_summary(&self) -> String {
         if self.roots.is_empty() {
             return "No folders connected.".into();
@@ -401,6 +431,7 @@ impl IndexState {
         let mut paused = 0;
         let mut checked = 0;
         let mut attention = 0;
+        let mut left_out = 0;
         for root in &self.roots {
             match root.status {
                 IndexStatus::Scanning => reading += 1,
@@ -412,22 +443,23 @@ impl IndexState {
             if matches!(
                 root.status,
                 IndexStatus::Cancelled | IndexStatus::Interrupted | IndexStatus::Failed
-            ) || !root.issues.is_empty()
-                || root.progress.skipped > 0
-                || root.progress.failed > 0
+            ) || root.progress.failed > 0
             {
                 attention += 1;
+            } else if !root.issues.is_empty() || root.progress.skipped > 0 {
+                left_out += 1;
             }
         }
         let count = self.roots.len();
         let noun = if count == 1 { "folder" } else { "folders" };
-        let mut summary = format!("{count} {noun} connected.");
+        let mut summary = format!("{count} {noun}.");
         for (count, description) in [
-            (reading, "reading now"),
+            (reading, "being read now"),
             (waiting, "waiting to be read"),
             (paused, "paused"),
-            (checked, "checked"),
-            (attention, "with items to review"),
+            (checked, "read"),
+            (attention, "not fully read"),
+            (left_out, "with something left out"),
         ] {
             if count > 0 {
                 summary.push(' ');
@@ -455,7 +487,18 @@ impl IndexState {
         self.searching = true;
         self.search_completed = false;
         self.notice = None;
+        self.search_notice = None;
         self.request_id
+    }
+
+    /// Puts a search and what it found away. An answer still on its way is not
+    /// taken for the next one.
+    pub fn forget_search(&mut self) {
+        self.request_id = self.request_id.saturating_add(1);
+        self.searching = false;
+        self.search_completed = false;
+        self.search_notice = None;
+        self.passages.clear();
     }
 
     fn remember_saved_answer(&mut self, answer: &DatedAnswer, newest: bool) {
@@ -500,6 +543,16 @@ impl IndexState {
                 self.knowledge_browser.finish_evidence(*request_id, result);
             }
             IndexEvent::AnswerSaved(answer) => self.remember_saved_answer(answer, true),
+            IndexEvent::AnswerRemoved(reference) => {
+                self.saved_answers
+                    .retain(|answer| answer.reference() != reference);
+            }
+            IndexEvent::FileVersions { request_id, result } => {
+                self.versions.finish(*request_id, result);
+            }
+            IndexEvent::VersionRead { request_id, result } => {
+                self.versions.finish_reading(*request_id, result);
+            }
             IndexEvent::SavedAnswers { before, page } => {
                 if before.is_none() || self.next_saved_before == *before {
                     for answer in &page.answers {
@@ -544,7 +597,7 @@ impl IndexState {
                 message,
             } => {
                 if *request_id == self.request_id {
-                    self.notice = Some(message.clone());
+                    self.search_notice = Some(message.clone());
                 }
             }
             IndexEvent::RootRequest { path, status } => {
@@ -578,10 +631,12 @@ impl IndexState {
                 }) {
                     self.finding_browser.close();
                     self.browser.invalidate();
+                    self.versions.close();
                     self.knowledge_browser.invalidate();
                     self.report.invalidate();
                     self.passages.clear();
                     self.search_completed = false;
+                    self.search_notice = None;
                 }
                 self.roots.clone_from(roots);
                 self.monitors
@@ -608,10 +663,12 @@ impl IndexState {
                 if let Some(current) = self.roots.iter_mut().find(|r| r.id == root.id) {
                     if current.scan_options != root.scan_options {
                         self.browser.invalidate();
+                        self.versions.close();
                         self.knowledge_browser.invalidate();
                         self.report.invalidate();
                         self.passages.retain(|p| p.reference.root_id != root.id);
                         self.search_completed = false;
+                        self.search_notice = None;
                     }
                     // A scan reports the folder as it read it when the scan
                     // began; the training mark may have changed since, and only
@@ -714,6 +771,12 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
     }
     fn save_answer(&self, _: &PassageRef) -> Result<DatedAnswer, IndexError> {
         Err(IndexError("This index cannot save quoted answers.".into()))
+    }
+    /// Forgets one saved answer. Doing it twice does no harm.
+    fn remove_answer(&self, _: &PassageRef) -> Result<(), IndexError> {
+        Err(IndexError(
+            "Saved answers cannot be removed in this session.".into(),
+        ))
     }
     fn saved_answers(&self, _: Option<u64>) -> Result<SavedAnswerPage, IndexError> {
         Ok(SavedAnswerPage::default())
@@ -1211,7 +1274,7 @@ mod tests {
             train_ok: false,
         };
         state.roots.push(root.clone());
-        assert_eq!(state.capture_summary(), "1 folder connected. 1 checked.");
+        assert_eq!(state.capture_summary(), "1 folder. 1 read.");
         assert_eq!(state.meaning_summary(), None);
         state.apply(&IndexEvent::SearchHelper(Some("local@1".into())));
         assert_eq!(state.built_in_search_helper.as_deref(), Some("local@1"));
@@ -1227,25 +1290,25 @@ mod tests {
             total: 2,
             message: None,
         });
+        assert!(state.meaning_summary().unwrap().contains("1 of 2 parts"));
+        state.semantic[0].embedded = 2;
+        assert_eq!(
+            state.meaning_summary().unwrap(),
+            "Search by meaning is ready for 1 of 1 folders."
+        );
+        state.semantic[0].message = Some("retry".into());
         assert!(
             state
                 .meaning_summary()
                 .unwrap()
-                .contains("1 of 2 passages ready")
+                .contains("needs your attention")
         );
-        state.semantic[0].embedded = 2;
-        assert_eq!(
-            state.meaning_summary().unwrap(),
-            "Search by meaning ready for 1 of 1 connected folders."
-        );
-        state.semantic[0].message = Some("retry".into());
-        assert!(state.meaning_summary().unwrap().contains("need attention"));
         state.semantic.clear();
 
         state.roots[0].progress.skipped = 1;
         assert_eq!(
             state.capture_summary(),
-            "1 folder connected. 1 checked. 1 with items to review."
+            "1 folder. 1 read. 1 with something left out."
         );
         for status in [
             IndexStatus::Scanning,
@@ -1266,7 +1329,7 @@ mod tests {
         });
         assert_eq!(
             state.capture_summary(),
-            "7 folders connected. 1 reading now. 1 waiting to be read. 1 paused. 1 checked. 4 with items to review."
+            "7 folders. 1 being read now. 1 waiting to be read. 1 paused. 1 read. 3 not fully read. 1 with something left out."
         );
     }
 
@@ -1622,6 +1685,84 @@ exact words"
         assert_ne!(state.passages[0].text, reading.wording);
         state.apply(&IndexEvent::Roots(vec![]));
         assert_eq!(state.saved_answers.as_slice(), []);
+    }
+
+    /// Regression: a saved answer stayed on the page for good.
+    #[test]
+    fn a_removed_answer_leaves_the_list_and_the_others_stay() {
+        let mut state = IndexState::default();
+        // Answers count for as long as the folder they came from is there.
+        state.apply(&IndexEvent::Roots(vec![IndexedRoot {
+            id: "scope".into(),
+            path: "/chosen".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: Some(1),
+            auto_refresh: false,
+            scan_options: ScanOptions::default(),
+            train_ok: false,
+        }]));
+        let answer = |ordinal| {
+            DatedAnswer::save(&IndexPassage {
+                reference: PassageRef {
+                    root_id: "scope".into(),
+                    file_id: "file".into(),
+                    version_id: "version-read".into(),
+                    ordinal,
+                },
+                path: "keeper-note.txt".into(),
+                text: format!("Part {ordinal}"),
+                start_line: 3,
+                end_line: 4,
+                mime_type: "text/plain".into(),
+                note: None,
+                observed_at: 1_700_000_000,
+                modified_at: None,
+            })
+            .unwrap()
+        };
+        state.apply(&IndexEvent::SavedAnswers {
+            before: None,
+            page: SavedAnswerPage {
+                answers: vec![answer(0), answer(1)],
+                next_before: Some(4),
+            },
+        });
+        assert_eq!(state.saved_answers, [answer(0), answer(1)]);
+        state.apply(&IndexEvent::AnswerRemoved(answer(0).reference().clone()));
+        assert_eq!(state.saved_answers, [answer(1)]);
+        assert_eq!(state.next_saved_before, Some(4), "older ones still load");
+    }
+
+    /// Regression: results stayed on the page until something else was looked for.
+    #[test]
+    fn a_search_can_be_put_away_and_its_late_answer_stays_away() {
+        let mut state = IndexState::default();
+        let asked = state.begin_search();
+        state.forget_search();
+        assert!(!state.searching && !state.search_completed);
+        for event in [
+            IndexEvent::Results {
+                request_id: asked,
+                passages: vec![],
+            },
+            IndexEvent::SearchNotice {
+                request_id: asked,
+                message: "One folder could not be looked in.".into(),
+            },
+        ] {
+            state.apply(&event);
+        }
+        assert!(!state.search_completed);
+        assert_eq!(state.search_notice, None);
+        let asked = state.begin_search();
+        state.apply(&IndexEvent::SearchNotice {
+            request_id: asked,
+            message: "One folder could not be looked in.".into(),
+        });
+        assert_eq!(state.notice, None, "a search note is not a failure");
+        assert!(state.search_notice.is_some());
     }
 
     #[test]

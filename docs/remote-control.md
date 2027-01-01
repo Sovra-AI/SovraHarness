@@ -554,6 +554,11 @@ new phone is being paired. `query.kind` is one of:
 | `save_meeting` | `project`, `id`, `revision`, `title`, `notes`, `add_actions`, optional `board_id` | The saved meeting and number of cards `added` (placed on `board_id` when supplied, otherwise the primary board). Use a stable new ID and revision zero on creation. |
 | `project_boards` | `project` | Every board and card for one active project: `{project, name, max_boards, color_count, boards: [{id, name, color_index, revision, cards: [{id, title, details, column, archived, reminder?}]}]}`. See [project-boards-request.json](../crates/sovra-core/src/remote_control/fixtures/project-boards-request.json) and [project-boards-response.json](../crates/sovra-core/src/remote_control/fixtures/project-boards-response.json). |
 | `project_board_mutate` | `project`, `action` (`PhoneBoardAction`) | Validated multi-board mutation (`create_board`, `rename_board`, `delete_board`, `add_card`, `edit_card`, `move_card`, `move_card_to_board`, `archive_card`) returning the updated `project_boards` snapshot. Revision mismatches return `stale_observation`. See [project-board-create-request.json](../crates/sovra-core/src/remote_control/fixtures/project-board-create-request.json) and sibling fixtures. |
+| `knowledge` | none | The Knowledge page in short: the remembering switch, how many things wait for an answer, and the first few details, folders and people. See [Knowledge](#knowledge). |
+| `knowledge_list` | `part` (`about_you`, `folders`, `people`, `links` or `waiting`), optional `query` (up to 200 characters), `after`, `past` (`about_you` only) | `{part, total, items, next}`, up to 40 items. |
+| `knowledge_item` | `part` (`about_you`, `folders` or `people`), `id` | One detail with its original wording, its earlier versions and the one that stands now, one folder with its problems, or one person. |
+| `knowledge_search` | `query` (1–200 characters) | `{query, items, note}`, up to 40 results, best first, in the order of the computer's own search box. |
+| `knowledge_change` | `change` | `{ok: true, message, id}`. What a phone may change is listed under [Knowledge](#knowledge). |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, highlights, placeholder, examples, capabilities, connector, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. `highlights` lists concise plain-language capability bullets, and `placeholder` is an optional greyed-out example prompt without the leading shortcut (`null` for no-input actions). `capabilities` lists `{label, detail, draft}` sub-destinations when a skill has distinct pages (all eight pages for `groups`; `[]` for single-purpose skills). `connector` is `null` or a `ConnectorSetup` object showing live status and steps. New fields are optional for older computers. `examples` retains resolvable drafts including the shortcut for older clients. A desktop action runs on the computer when submitted. |
 | `groups` | none | `summary` is plain text with up to 20 group names or guidance when empty, loading or unavailable. Request only for Groups help on computers that supply the skill’s `help` field. |
@@ -611,6 +616,62 @@ ask for the chats again. A store that cannot be read returns `storage_unavailabl
 The checked fixtures are [`data-request.json`](../crates/sovra-core/src/remote_control/fixtures/data-request.json),
 [`notifications-request.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-request.json)
 and the reply [`notifications-response.json`](../crates/sovra-core/src/remote_control/fixtures/notifications-response.json).
+
+### Knowledge
+
+A paired phone sees and changes Knowledge, also while Sovra's window on the computer
+is closed. The answers come from the saved details, the connected folders and the list
+of people, never from what the window shows. While Sovra is locked or signed out on the
+computer, they are refused like every other request.
+
+- Times end in `_ms` and count milliseconds since 1970. A count nobody knows is `null`,
+  never 0. Send `next` back as `after`; `null` is the end. Treat ids and `next` as
+  opaque text.
+- In `knowledge`, a part that cannot be read carries `problem`, a sentence for the
+  person, and keeps its place. The other parts still come.
+- A detail's `from` is a phrase that stands on its own, such as `From the chat
+  “Birthday plans”`, or `null`.
+- An opened detail that was corrected since keeps its own words, with `current: false`,
+  and names the version that stands today in `now`. `now` is `null` when the opened one
+  is current, or when none of its versions stands any more.
+- The `chat` a detail came from names the `project` that lists it, or `null` for an
+  ordinary chat. Open a project chat with `open_project_chat` and both ids. `chat` is
+  `null` when the chat was deleted.
+- The `sentence` of something that waits can have several lines: one yes saves them all.
+- At most eight things wait at once. Older ones follow when these are answered.
+- A search can find something you said that no saved detail stands for. It opens like a
+  detail, with `can_change: false`.
+
+`knowledge_change` takes one of these in `change`:
+
+| `do` | Fields | What it does |
+| --- | --- | --- |
+| `remember` | `text` (1–2048 bytes) | Saves your own words. |
+| `correct` | `id`, `text` | Saves a new version and keeps the earlier one. `id` in the reply is the new version. |
+| `remove` | `id` | Forgets this detail and its corrected versions. The chat it came from stays. |
+| `remembering` | `on` | The switch **Remember things from my chats**. |
+| `decide` | `id`, `yes` | Answers one thing that waits. |
+| `read_again` | `id` of a folder | Reads the folder again. |
+| `stop_reading` | `id` of a folder | Stops reading the folder. It is not read again by itself until you turn that on at the computer. |
+
+A detail that was corrected or removed in the meantime is refused with
+`stale_observation`. Keep what the person typed and offer to read the detail again.
+`remove`, `decide` and `remembering` do no harm when sent twice. After a lost reply to
+`remember` or `correct`, ask the person; never send it again by yourself. An open window
+on the computer hears of each change as if it was made there. A list of **About you** that
+is already open follows it. On an older page of that list, or in a search, it offers **Show
+the newest** instead, so that nothing moves while you read.
+
+There is no request to add or remove a folder, choose a search helper or an AI service,
+mark anything for training, join two people, or send somebody a message. Those are done
+on the computer. An unknown change, or a known one with an extra field, is refused with
+`invalid_request`. An older computer answers `knowledge` the same way, so show
+"Update Sovra on your computer to see Knowledge here."
+
+The checked examples are the `knowledge-*.json` files in
+[`fixtures/`](../crates/sovra-core/src/remote_control/fixtures/), such as
+[the home page](../crates/sovra-core/src/remote_control/fixtures/knowledge-home-response.json)
+and [a detail that was corrected](../crates/sovra-core/src/remote_control/fixtures/knowledge-item-corrected-response.json).
 
 <a id="coding-agents"></a>
 

@@ -1,4 +1,4 @@
-//! Knowledge Files shows the names and text of a real folder.
+//! Folders on the Knowledge page shows the names and text of a real folder.
 //!
 //! The catalogue and the opened passage come from `LocalFileIndex`, the same
 //! list and open path the app uses. The screen is not given a made-up listing.
@@ -73,7 +73,7 @@ fn take_command(
             return command;
         }
     }
-    panic!("the Files screen did not request the index");
+    panic!("the page of the folders did not ask for what it shows");
 }
 
 #[gpui_kit::test]
@@ -114,9 +114,7 @@ fn knowledge_files_surface_shows_a_real_folder(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(window.into(), |_, window, cx| {
         window.click("nav-knowledge", cx);
-        window.render_frame(cx);
-        window.click("knowledge-files", cx);
-        window.render_frame(cx);
+        crate::knowledge_support::open(window, "knowledge-files", cx);
         reveal_and_click(window, cx, "browse-all-indexed-files");
     })
     .expect("open files");
@@ -188,7 +186,13 @@ fn knowledge_files_surface_shows_a_real_folder(cx: &mut TestAppContext) {
                 .to_owned()
         })
         .expect("preview text");
-    assert_eq!(shown, opened.text);
+    // Sovra keeps a heading of its own before the words, for the AI it asks. A
+    // person sees the words of the file, and every one of them as it was read.
+    assert!(opened.text.starts_with("Source: notes/hello.txt\n"));
+    assert_eq!(
+        shown,
+        std::fs::read_to_string(source.join("notes/hello.txt")).expect("the file itself")
+    );
     assert_eq!(
         std::fs::read_to_string(source.join("notes/hello.txt")).expect("hello bytes"),
         "hello from disk\n"

@@ -1,0 +1,4 @@
+- **People opens somebody with the message box ready.** What you wrote to one person stays with them, marked **Not sent yet**. Joining two cards asks first and can be undone, and **Different people** is remembered.
+- **Fix:** words written for one person were shown with the next one you opened. Somebody who cannot be messaged now has the reason in place of a box that led nowhere.
+- **What has happened speaks plainly.** It says how often in words instead of ratios, tells you what helps when nothing was found, and another question no longer takes an offered helper away.
+- **How remembering works is a short read**, with the made-up example clearly marked.

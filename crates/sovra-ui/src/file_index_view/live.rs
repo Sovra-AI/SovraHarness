@@ -12,15 +12,39 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::file_index::IndexedRoot;
 use sovra_core::file_index::live::{ScanPicture, found_sentence};
 use sovra_core::file_index::ontology::{FileKind, LifeArea, group_digits};
+use sovra_core::file_index::{IndexCommand, IndexedRoot};
 
-use crate::design::{self, SovraStyled as _, Surface, TextRole};
+use crate::design::{self, SovraStyled as _, TextRole};
 use crate::shell::Shell;
 
 /// How many kinds to show before "and more": enough to be interesting, few enough to scan.
 const MAX_CHIPS: usize = 8;
+
+/// Ends the reading that goes on now. What was read stays.
+pub(super) fn stop(root: &IndexedRoot, cx: &Context<Shell>) -> impl IntoElement + use<> {
+    let root_id = root.id.clone();
+    design::in_sight(
+        design::calm_button(
+            SharedString::from(format!("cancel-index-{}", root.id)),
+            "Stop",
+            cx,
+        )
+        .accessibility_label(format!(
+            "Stop reading {}",
+            super::words::folder_name(&root.path)
+        ))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            shell.index_command(
+                IndexCommand::Cancel {
+                    root_id: root_id.clone(),
+                },
+                cx,
+            );
+        })),
+    )
+}
 
 /// The live panel for a folder that is being read right now.
 pub(super) fn reading_panel(
@@ -30,27 +54,8 @@ pub(super) fn reading_panel(
     let t = design::tokens(cx);
     let picture = ScanPicture::of(&root.progress);
     let id = &root.id;
-    let mut panel = v_flex()
-        .id(SharedString::from(format!("index-live-{id}")))
-        .test_support()
-        .min_w_0()
-        .gap(t.space.small)
-        .child(
-            div()
-                .id(SharedString::from(format!("index-live-headline-{id}")))
-                .test_support()
-                .role(Role::Status)
-                .aria_label(picture.headline)
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(picture.headline),
-        )
-        .child(
-            Progress::new(SharedString::from(format!("index-live-bar-{id}")))
-                .accessibility_label(format!("{} — {}", picture.headline, picture.count_line))
-                // Indeterminate while the total is still being counted (honest, per HIG).
-                .loading(picture.percent.is_none())
-                .value(picture.percent.unwrap_or_default()),
-        );
+    let key = |name: &str| SharedString::from(format!("index-live-{name}-{id}"));
+    let detail = |name: &str, text: String| super::bits::note(key(name), text, Role::Note, cx);
     let mut counts = h_flex()
         .flex_wrap()
         .min_w_0()
@@ -58,48 +63,75 @@ pub(super) fn reading_panel(
         .sovra_text(TextRole::Body, cx)
         .child(
             div()
-                .id(SharedString::from(format!("index-live-count-{id}")))
+                .id(key("count"))
                 .min_w_0()
                 .max_w_full()
                 .test_support()
+                .role(Role::Status)
                 .aria_label(picture.count_line.clone())
                 .child(picture.count_line.clone()),
         );
     if let Some(time_left) = picture.time_left.clone() {
         counts = counts.child(
             div()
-                .id(SharedString::from(format!("index-live-eta-{id}")))
+                .id(key("eta"))
                 .min_w_0()
                 .max_w_full()
                 .test_support()
+                .role(Role::Status)
+                .aria_label(time_left.clone())
                 .text_color(t.text_secondary)
                 .child(time_left),
         );
     }
-    panel = panel.child(counts);
-    let detail = |key: &str, text: String| {
-        div()
-            .id(SharedString::from(format!("index-live-{key}-{id}")))
-            .test_support()
-            .min_w_0()
-            .w_full()
-            .sovra_text(TextRole::Caption, cx)
-            .aria_label(text.clone())
-            .child(text)
-    };
-    if let Some(path) = picture.now_reading {
-        panel = panel.child(detail("now", path));
-    } else if let Some(path) = &root.progress.current {
-        panel = panel.child(detail("now", format!("Last processed · {path}")));
-    }
-    panel = panel.child(detail("throughput", picture.throughput));
-    if let Some(quiet) = picture.quiet {
-        panel = panel.child(detail("quiet", quiet));
-    }
+    let now = picture.now_reading.clone().or_else(|| {
+        root.progress
+            .current
+            .as_ref()
+            .map(|path| format!("Just read: {path}"))
+    });
+    let mut panel = v_flex()
+        .id(SharedString::from(format!("index-live-{id}")))
+        .test_support()
+        .role(Role::Group)
+        .aria_label("How reading goes")
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .justify_between()
+                .items_center()
+                .gap(t.space.small)
+                .child(
+                    div()
+                        .id(key("headline"))
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(picture.headline)
+                        .min_w_0()
+                        .sovra_text(TextRole::SectionTitle, cx)
+                        .child(picture.headline),
+                )
+                .child(stop(root, cx)),
+        )
+        .child(
+            Progress::new(key("bar"))
+                .accessibility_label(format!("{} — {}", picture.headline, picture.count_line))
+                // Indeterminate while the total is still being counted (honest, per HIG).
+                .loading(picture.percent.is_none())
+                .value(picture.percent.unwrap_or_default()),
+        )
+        .child(counts)
+        .children(now.map(|path| detail("now", path)))
+        .child(detail("throughput", picture.throughput))
+        .children(picture.quiet.map(|quiet| detail("quiet", quiet)));
     if !picture.found.is_empty() {
         panel = panel.child(section(
             &format!("index-live-found-{id}"),
-            "What I've found so far",
+            "Found so far",
             picture
                 .found
                 .iter()
@@ -132,28 +164,27 @@ pub(super) fn reading_panel(
                 // Text wraps; the button label stays short so it fits at 200% text.
                 .child(
                     div()
-                        .id(SharedString::from(format!("index-live-problem-text-{id}")))
+                        .id(key("problem-text"))
                         .test_support()
+                        .role(Role::Status)
+                        .aria_label(problems.clone())
                         .min_w_0()
                         .sovra_text(TextRole::Body, cx)
                         .child(problems),
                 )
-                .child(
-                    design::button(
-                        SharedString::from(format!("index-live-problems-{id}")),
-                        "See why",
-                        cx,
-                    )
-                    .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.open_scan_report(&report_id, window, cx);
-                    })),
-                ),
+                .child(design::in_sight(
+                    design::calm_button(key("problems"), super::folder::REPORT, cx).on_click(
+                        cx.listener(move |shell, _, window, cx| {
+                            shell.open_scan_report(&report_id, window, cx);
+                        }),
+                    ),
+                )),
         );
     }
     panel
 }
 
-/// After a scan: "Found 320 photos, 85 documents and 12 spreadsheets." plus chips.
+/// After reading: "Found 320 photos, 85 documents and 12 spreadsheets." plus chips.
 pub(super) fn found_summary(
     root: &IndexedRoot,
     cx: &mut Context<Shell>,
@@ -164,12 +195,15 @@ pub(super) fn found_summary(
     let id = &root.id;
     Some(
         v_flex()
+            .w_full()
             .min_w_0()
             .gap(t.space.compact)
             .child(
                 div()
                     .id(SharedString::from(format!("index-found-sentence-{id}")))
                     .test_support()
+                    .role(Role::Note)
+                    .aria_label(sentence.clone())
                     .sovra_text(TextRole::Body, cx)
                     .child(sentence),
             )
@@ -248,7 +282,7 @@ fn chips(id: &str, items: Vec<Chip>, cx: &mut Context<Shell>) -> impl IntoElemen
                 .px(t.space.small)
                 .py(t.space.hair)
                 .rounded(t.radius.pill)
-                .sovra_surface(Surface::Elevated, cx)
+                .bg(t.subtle)
                 .sovra_text(TextRole::Caption, cx)
                 .child(Icon::new(chip.icon).xsmall())
                 .child(div().min_w_0().text_ellipsis().child(chip.label))
@@ -271,7 +305,7 @@ fn chips(id: &str, items: Vec<Chip>, cx: &mut Context<Shell>) -> impl IntoElemen
 }
 
 /// One icon per kind, data-driven like `artifacts_view::kind_icon`.
-fn kind_icon(kind: FileKind) -> IconName {
+pub(super) fn kind_icon(kind: FileKind) -> IconName {
     match kind {
         FileKind::Document => IconName::FileText,
         FileKind::Spreadsheet => IconName::Table,
@@ -309,7 +343,7 @@ fn area_icon(area: LifeArea) -> IconName {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{click_control, root};
+    use super::super::tests::{Page, click_control, root, told};
     use crate::design;
     use crate::shell::Shell;
     use gpui_kit::component::{Root, Theme, ThemeMode};
@@ -387,16 +421,20 @@ mod tests {
             });
             window.render_frame(cx);
             window.render_frame(cx);
-            assert!(window.try_find("index-live-headline-chosen").is_some());
-            let expected = format!("Queued · currently scanning {}", counting().path.display());
             assert_eq!(
                 window.find("index-capture-status-queued").label(),
-                Some(expected.as_str())
+                Some("Waiting, notes is read first")
             );
             assert!(
-                window.find("index-live-headline-chosen").bounds().top()
-                    < window.find("index-capture-status-queued").bounds().top()
+                window.find("index-capture-status-chosen").bounds().top()
+                    < window.find("index-capture-status-queued").bounds().top(),
+                "what is being read stands first"
             );
+            assert!(window.try_find("index-live-bar-chosen").is_some());
+            click_control(window, cx, "browse-index-chosen");
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("index-live-headline-chosen").is_some());
             assert!(window.try_find("index-live-bar-chosen").is_some());
             assert!(
                 window.try_find("index-live-eta-chosen").is_none(),
@@ -455,8 +493,11 @@ mod tests {
             });
             window.render_frame(cx);
             window.render_frame(cx);
-            assert!(window.try_find("index-live-chosen").is_none());
             assert!(window.try_find("index-capture-status-chosen").is_some());
+            click_control(window, cx, "browse-index-chosen");
+            window.render_frame(cx);
+            window.render_frame(cx);
+            assert!(window.try_find("index-live-chosen").is_none());
             assert!(window.try_find("index-found-sentence-chosen").is_some());
             assert!(window.try_find("index-found-chosen-photo").is_some());
         })
@@ -483,10 +524,8 @@ mod tests {
                         .state
                         .apply(&IndexEvent::Roots(vec![reading()]));
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.open_knowledge(
-                        crate::knowledge_view::KnowledgePlace::Folders,
-                        cx,
-                    );
+                    shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
+                    shell.browse_index_folder(Some("chosen".into()), window, cx);
                 });
                 for mode in [ThemeMode::Dark, ThemeMode::Light] {
                     Theme::change(mode, Some(window), cx);
@@ -496,6 +535,7 @@ mod tests {
                         "index-live-chosen",
                         "index-live-headline-chosen",
                         "index-live-bar-chosen",
+                        "cancel-index-chosen",
                         "index-live-count-chosen",
                         "index-live-now-chosen",
                         "index-live-found-chosen-photo",
@@ -514,6 +554,28 @@ mod tests {
                 }
             })
             .expect("window");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn reading_can_be_stopped_from_the_list_and_from_the_folder(cx: &mut TestAppContext) {
+        let page = Page::open(vec![reading()], (640., 420.), 100, cx);
+        for place in ["the list", "the folder"] {
+            page.asked();
+            page.press("cancel-index-chosen", cx);
+            assert_eq!(
+                page.asked(),
+                [IndexCommand::Cancel {
+                    root_id: "chosen".into()
+                }],
+                "{place}"
+            );
+            page.see(cx, |window| {
+                assert_eq!(told(window, "cancel-index-chosen").1, "Stop reading notes");
+            });
+            if place == "the list" {
+                page.press("browse-index-chosen", cx);
+            }
         }
     }
 }

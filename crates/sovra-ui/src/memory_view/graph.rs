@@ -1,10 +1,11 @@
-//! The knowledge map: an interactive force-directed picture of saved links.
+//! How the saved details go together: a picture of the links between them that
+//! can be moved and looked into.
 //!
 //! Hover a detail to light up what it is linked to, click to read it and walk to its
 //! neighbours, drag a detail to move it, drag the background to pan, and pinch or
 //! Alt/⌘ + scroll to zoom. The legend doubles as a filter. Links are only the ones
 //! the domain stored or the person confirmed. Words stay in the inspector and in an
-//! optional list; clickable labels also keep the map reachable by keyboard.
+//! optional list; clickable labels also keep the picture reachable by keyboard.
 
 pub(crate) mod viewport;
 
@@ -65,9 +66,9 @@ impl LinkKind {
 
     fn legend(self) -> &'static str {
         match self {
-            Self::Subject => "Same subject",
+            Self::Subject => "Same name",
             Self::Message => "Same message",
-            Self::Version => "Earlier version",
+            Self::Version => "Earlier wording",
             Self::Chat => "From a chat",
         }
     }
@@ -285,54 +286,37 @@ impl MemoryView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
+        let facts = &self.list.page.facts;
+        // Which details these are, or why there are none: that they are looked
+        // for, that none match, or that nothing is saved.
         let mut column = v_flex()
             .id("memory-graph")
             .test_support()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
+            .gap(t.space.medium)
+            .child(super::parts::caption(
+                "memory-graph-what",
+                "Each dot is a detail from one page of your list. A line joins two that mention the same name or come from the same message or chat. Press one to read it.",
+                cx,
+            ))
             .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Your knowledge map"),
-            )
-            .child(
-                div()
+                v_flex()
+                    .id("memory-graph-state")
+                    .test_support()
                     .w_full()
                     .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child("See how your saved details fit together. Choose a detail to read it and discover what connects to it."),
+                    .child(self.list_state(cx)),
             );
-        let facts = &self.state.page.facts;
         if facts.is_empty() {
-            return column.child(
-                div()
-                    .id("memory-graph-empty")
-                    .test_support()
-                    .aria_label("Nothing is saved yet, so there is no picture. A detail you save, or one learned from chat, will appear here.")
-                    .min_w_0()
-                    .whitespace_normal()
-                    .p(t.space.large)
-                    .rounded(t.radius.card)
-                    .bg(t.graph.backdrop)
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .sovra_text(TextRole::Body, cx)
-                    .child("Nothing is saved yet, so there is no picture. A detail you save, or one learned from chat, will appear here."),
-            );
+            return column;
         }
         if facts.len() == 1 {
-            column = column.child(
-                div()
-                    .id("memory-graph-single")
-                    .test_support()
-                    .aria_label("One saved detail. Links appear when another detail shares a subject, a message, a version, or a chat.")
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child("One saved detail. Links appear when another detail shares a subject, a message, a version, or a chat."),
-            );
+            column = column.child(super::parts::caption(
+                "memory-graph-single",
+                "There is only one detail here. Lines appear when another one mentions the same name, or comes from the same message or chat.",
+                cx,
+            ));
         }
         let versions = self
             .duplicates
@@ -341,7 +325,7 @@ impl MemoryView {
         let focus = self.graph_selection.as_ref().filter(|_| self.graph.focused);
         let graph = self
             .graph
-            .picture(facts, &self.state.page.chats, versions, focus);
+            .picture(facts, &self.list.page.chats, versions, focus);
         let graph = graph.as_ref();
         let selected = self
             .graph_selection
@@ -351,30 +335,23 @@ impl MemoryView {
             .child(self.graph_toolbar(graph, cx))
             .child(self.graph_body(graph, selected.as_ref(), window, cx));
         if self.graph.focused {
-            column = column.child(div()
-                .id("memory-graph-focus-status")
-                .test_support()
-                .aria_label("Showing one detail and its direct connections. Choose Show all to return to the whole map.")
-                .sovra_text(TextRole::Caption, cx)
-                .whitespace_normal()
-                .child("Showing one detail and its direct connections. Choose Show all to return to the whole map."));
+            column = column.child(super::parts::caption(
+                "memory-graph-focus-status",
+                "This is one detail and what it is joined to. Press Show all to see the whole picture again.",
+                cx,
+            ));
         }
         if graph.omitted {
-            column = column.child(
-                div()
-                    .id("memory-graph-more")
-                    .test_support()
-                    .aria_label("More links exist than this picture shows.")
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Caption, cx)
-                    .child("More links exist than this picture shows."),
-            );
+            column = column.child(super::parts::caption(
+                "memory-graph-more",
+                "There are more links than this picture shows.",
+                cx,
+            ));
         }
         if self.graph.list_open {
             column = column.child(Self::graph_list(graph, selected.as_ref(), cx));
         }
-        column.child(self.duplicate_check(cx))
+        column.child(self.turn_pages(cx))
     }
 
     /// Legend chips that also filter, then view controls.
@@ -413,6 +390,7 @@ impl MemoryView {
                     .accessibility_label(label)
                     .small()
                     .selected(shown)
+                    .toggled(shown)
                     .rounded(t.radius.pill)
                     .px(t.space.small)
                     .gap(t.space.snug)
@@ -450,8 +428,6 @@ impl MemoryView {
             .p(t.space.hair)
             .rounded(t.radius.button)
             .bg(t.elevated)
-            .border_1()
-            .border_color(t.material_border)
             .shadow(vec![t.button_shadow])
             .child(
                 zoom("memory-graph-zoom-out", "−", cx)
@@ -471,7 +447,7 @@ impl MemoryView {
             )
             .child(
                 zoom("memory-graph-fit", "Show all", cx)
-                    .tooltip("Show the whole map again")
+                    .tooltip("Show the whole picture again")
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.graph.view = Viewport::default();
                         view.graph.pinned.clear();
@@ -483,8 +459,9 @@ impl MemoryView {
             )
             .child(
                 zoom("memory-graph-list-toggle", "Read as a list", cx)
-                    .tooltip("Read the map as a list")
+                    .tooltip("Read the picture as a list")
                     .selected(list_open)
+                    .toggled(list_open)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.graph.list_open = !view.graph.list_open;
                         cx.notify();
@@ -498,22 +475,6 @@ impl MemoryView {
             .justify_end()
             .cursor_default()
             .child(pill)
-    }
-
-    /// A saved card under the pointer lights up its detail on the map.
-    pub(super) fn preview_on_map(
-        &mut self,
-        node: &MemoryGraphNodeId,
-        hovered: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if hovered {
-            self.graph.hovered = Some(node.clone());
-            cx.notify();
-        } else if self.graph.hovered.as_ref() == Some(node) {
-            self.graph.hovered = None;
-            cx.notify();
-        }
     }
 
     fn zoom_map(&mut self, factor: f32, cx: &mut Context<Self>) {
@@ -751,8 +712,6 @@ impl MemoryView {
             .h(height)
             .overflow_hidden()
             .rounded(t.radius.card)
-            .border_1()
-            .border_color(cx.theme().border)
             .bg(ink.backdrop)
             .cursor_grab()
             .child(drawing)
@@ -958,8 +917,6 @@ impl MemoryView {
                 .small()
                 .ghost()
                 .bg(ink.label)
-                .border_1()
-                .border_color(t.material_border)
                 .accessibility_label(node.label.clone())
                 .absolute()
                 .left(rect.left() - origin.x)
@@ -1053,8 +1010,6 @@ impl MemoryView {
                             .py(t.space.compact)
                             .rounded(t.radius.small)
                             .bg(t.elevated)
-                            .border_1()
-                            .border_color(kind.ink(&ink))
                             .shadow(vec![t.elevated_shadow])
                             .sovra_text(TextRole::Caption, cx)
                             .text_color(cx.theme().foreground)
@@ -1128,11 +1083,11 @@ impl MemoryView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
-        let words = reading_words(selected, &self.state.page.facts, &self.state.page.chats);
+        let words = reading_words(selected, &self.list.page.facts, &self.list.page.chats);
         let heading = match selected {
             Some(MemoryGraphNodeId::Detail(_)) => "Saved detail",
             Some(MemoryGraphNodeId::Chat(_)) => "Chat",
-            None => "Start exploring",
+            None => "Nothing chosen yet",
         };
         let mut panel = v_flex()
             .id("memory-graph-inspector")
@@ -1181,28 +1136,27 @@ impl MemoryView {
                         .whitespace_normal()
                         .sovra_text(TextRole::Caption, cx)
                         .text_color(t.text_secondary)
-                        .child("Point at a detail to see what it links to. Click to read it here and follow its links. Drag to move around; pinch or hold Alt and scroll to zoom."),
+                        .child("Point at a dot to see what it is joined to, and press it to read it here. Drag to move the picture. To look closer, press +, pinch, or hold Alt and scroll."),
                 );
         };
         if !self.graph.focused {
             panel = panel.child(
-                design::button("memory-graph-focus", "Focus on these connections", cx).on_click(
-                    cx.listener(|view, _, _, cx| {
+                design::button("memory-graph-focus", "Show only what it is joined to", cx)
+                    .on_click(cx.listener(|view, _, _, cx| {
                         view.graph.focused = true;
                         view.graph.view = Viewport::default();
                         view.graph.pinned.clear();
                         view.graph.hovered = None;
                         view.graph.hovered_link = None;
                         cx.notify();
-                    }),
-                ),
+                    })),
             );
         }
         let Some(focus) = graph.nodes.iter().position(|node| &node.id == selected) else {
             return panel;
         };
         if let MemoryGraphNodeId::Detail(id) = selected
-            && let Some(fact) = self.state.page.facts.iter().find(|fact| &fact.id == id)
+            && let Some(fact) = self.list.page.facts.iter().find(|fact| &fact.id == id)
         {
             panel = panel.child(self.subject_buttons(fact, "memory-graph-subject", cx));
         }
@@ -1293,9 +1247,9 @@ impl MemoryView {
         }
         let found = neighbours.len();
         panel = panel.child(div().sovra_text(TextRole::Caption, cx).child(match found {
-            0 => "Not linked to anything else yet.".to_owned(),
-            1 => "Linked to 1 thing".to_owned(),
-            count => format!("Linked to {count} things"),
+            0 => "Not joined to anything here.".to_owned(),
+            1 => "Joined to 1 other".to_owned(),
+            count => format!("Joined to {count} others"),
         }));
         if found > 0 {
             panel = panel.child(walk);
@@ -1303,7 +1257,7 @@ impl MemoryView {
         if let MemoryGraphNodeId::Detail(id) = &graph.nodes[focus].id {
             let id = id.clone();
             panel = panel.child(
-                design::primary_button("memory-graph-open", "Explore this detail", cx)
+                design::primary_button("memory-graph-open", "Open this detail", cx)
                     .self_start()
                     .max_w_full()
                     .on_click(cx.listener(move |view, _, _, cx| view.inspect(id.clone(), cx))),
@@ -1312,7 +1266,7 @@ impl MemoryView {
         panel
     }
 
-    /// The whole map as words: every detail is reachable by keyboard and screen reader.
+    /// The whole picture as words: every detail is reachable by keyboard and screen reader.
     fn graph_list(
         graph: &MemoryGraph,
         selected: Option<&MemoryGraphNodeId>,
@@ -1372,13 +1326,13 @@ impl MemoryView {
             .child(
                 div()
                     .sovra_text(TextRole::Caption, cx)
-                    .child("Everything in the map"),
+                    .child("Everything in the picture"),
             )
             .child(nodes)
             .child(
                 div()
                     .sovra_text(TextRole::Caption, cx)
-                    .child("How they link"),
+                    .child("What joins them"),
             )
             .child(lines)
     }
@@ -1450,7 +1404,7 @@ fn reading_words(
     match selected {
         Some(MemoryGraphNodeId::Detail(id)) => {
             facts.iter().find(|fact| &fact.id == id).map_or_else(
-                || "Choose any detail to see its story and connections.".into(),
+                || "Press a dot to read the detail and see what it is joined to.".into(),
                 |fact| fact.content.clone(),
             )
         }
@@ -1465,7 +1419,7 @@ fn reading_words(
                 None => "These details were saved from this chat.".into(),
             }
         }
-        None => "Choose any detail to see its story and connections.".into(),
+        None => "Press a dot to read the detail and see what it is joined to.".into(),
     }
 }
 
@@ -1521,7 +1475,7 @@ fn paint_map(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window) {
     }
 }
 
-/// A quiet dot grid that moves with the map, so panning and zooming read as motion.
+/// A quiet dot grid that moves with the picture, so panning and zooming read as motion.
 fn paint_grid(bounds: Bounds<Pixels>, scene: &Scene, window: &mut Window) {
     let step = scene.grid * scene.view.zoom.max(0.5);
     if step <= Pixels::ZERO {

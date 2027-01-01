@@ -1,0 +1,3 @@
+- **About you is easier to keep right.** Tell Sovra something in a box that is always there, and correct or remove a detail where you read it. Words you have not saved yet stay while you look elsewhere, removing asks once, and the way back leads to the same place in the list.
+- **Fix:** correcting or removing a detail no longer closes a note you were writing and calls it saved. A search without a match no longer says that nothing is saved, and the list follows changes made from a phone.
+- **Check for repeats says first what it will do**, and **No, keep both** leaves two details as they are.

@@ -111,6 +111,12 @@ impl Person {
         })
     }
 
+    fn has(&self, handle: &Handle) -> bool {
+        self.handles
+            .iter()
+            .any(|own| own.reach == handle.reach && own.key == handle.key)
+    }
+
     /// Channel words in a stable order, with no duplicates.
     pub fn channel_labels(&self) -> Vec<&'static str> {
         [Reach::Phone, Reach::WhatsApp, Reach::Telegram, Reach::Email]
@@ -130,6 +136,38 @@ pub struct PeopleBook {
     pub next_id: u64,
     #[serde(default)]
     pub note: Option<String>,
+    /// Cards joined onto others, in the order that was done. Books saved before
+    /// this was kept have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joined: Vec<JoinedCard>,
+    /// Pairs of cards the person said are two different people.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub different: Vec<(String, String)>,
+}
+
+/// A card that was joined onto another one, kept as it was so that the two can
+/// be separated again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinedCard {
+    /// The card that stayed, and has the ways to reach of both.
+    pub onto: String,
+    /// The card that went, as it was.
+    pub card: Person,
+    /// The card that stayed had no name of its own, and took this one's.
+    #[serde(default)]
+    pub gave_name: bool,
+}
+
+/// What on the People page something that went wrong is about, so that it is
+/// said there and not on another page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeopleTopic {
+    /// Preparing a message to this recipient, as it was asked for.
+    Message { recipient: String },
+    /// Adding a way to reach this person.
+    Reach { person_id: String, reach: Reach },
+    /// Joining this card with another one, or separating it again.
+    Card { person_id: String },
 }
 
 /// A contact the linked `WhatsApp` account synced. Groups and hidden ids never appear here.
@@ -300,10 +338,12 @@ impl PeopleBook {
     /// three or more letters that few cards use (so "Mate" in "Ben Dans Mate" is
     /// no evidence when dozens of names end in it). Most shared words first.
     /// Only a suggestion: a shared first name does not make two people the same.
+    /// A card the person said is somebody else is never suggested again.
     pub fn possible_duplicates(&self, id: &str, limit: usize) -> Vec<&Person> {
         let Some(person) = self.people.iter().find(|person| person.id == id) else {
             return Vec::new();
         };
+        let different = self.said_different(id);
         let mut uses: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for other in &self.people {
             let mut words = name_words(&other.name);
@@ -321,7 +361,7 @@ impl PeopleBook {
         let mut scored: Vec<(usize, &Person)> = self
             .people
             .iter()
-            .filter(|other| other.id != id)
+            .filter(|other| other.id != id && !different.contains(&other.id.as_str()))
             .map(|other| {
                 let theirs = name_words(&other.name);
                 // "Dan Barney" inside "Dan Barney New" (or the reverse) is the
@@ -358,6 +398,20 @@ impl PeopleBook {
         self.note = Some(PEOPLE_PULL_FAILED_NOTE.to_owned());
     }
 
+    /// The last time `WhatsApp` was asked for people did not work.
+    pub fn pull_failed(&self) -> bool {
+        self.note.as_deref() == Some(PEOPLE_PULL_FAILED_NOTE)
+    }
+
+    /// `WhatsApp` answered. Says whether there was a failure to forget.
+    pub fn note_pull_worked(&mut self) -> bool {
+        let failed = self.pull_failed();
+        if failed {
+            self.note = None;
+        }
+        failed
+    }
+
     /// Record one synced `WhatsApp` contact. A removal drops only that `WhatsApp` number.
     pub fn apply_synced(&mut self, contact: &SyncedContact) {
         let _ = self.apply_synced_changed(contact);
@@ -391,30 +445,169 @@ impl PeopleBook {
     }
 
     /// Add a handle to one chosen person, joining anyone else who already has it.
-    /// The returned id is the person who kept the handle.
+    /// The returned id is the person who kept the handle. Somebody the person
+    /// said is a different one is never joined this way.
     pub fn attach(&mut self, person_id: &str, reach: Reach, value: &str) -> Result<String, String> {
-        if !self.people.iter().any(|person| person.id == person_id) {
+        let Some(person) = self.card_now(person_id) else {
             return Err("That person is not in the list.".into());
-        }
+        };
+        let mut kept = person.id.clone();
         let key = normalize(reach, value).ok_or_else(|| hint(reach))?;
-        Ok(self.insert(reach, key, "", Some(person_id)))
+        // Joined before the handle is added: each card is then put away as it
+        // was, and separating them gives the handle back to who had it.
+        for owner in self.owner_ids(reach, &key) {
+            if self.are_different(&kept, &owner) {
+                let owner = self.card_now(&owner).map(Person::title).unwrap_or_default();
+                return Err(format!(
+                    "That is already saved with {owner}, and you said they are two different people."
+                ));
+            }
+            if let Some(stays) = self.link_people(&kept, &owner) {
+                kept = stays;
+            }
+        }
+        Ok(self.insert(reach, key, "", Some(&kept)))
     }
 
-    /// Join two records the person says are the same. The lower id is kept.
-    pub fn link_people(&mut self, a: &str, b: &str) -> Option<String> {
-        if a == b
-            || !self.people.iter().any(|person| person.id == a)
-            || !self.people.iter().any(|person| person.id == b)
-        {
+    /// Which of two cards stays when they are joined, and which one goes: the
+    /// older one stays. `None` when they are not two cards of this list.
+    pub fn would_join(&self, a: &str, b: &str) -> Option<(&Person, &Person)> {
+        let a = self.people.iter().find(|person| person.id == a)?;
+        let b = self.people.iter().find(|person| person.id == b)?;
+        if a.id == b.id {
             return None;
         }
-        let (keep, drop) = if person_number(a) <= person_number(b) {
+        Some(if person_number(&a.id) <= person_number(&b.id) {
             (a, b)
         } else {
             (b, a)
-        };
-        self.merge_into(keep, drop);
-        Some(keep.to_owned())
+        })
+    }
+
+    /// Join two records the person says are the same. The lower id is kept.
+    /// [`Self::separate`] undoes it.
+    pub fn link_people(&mut self, a: &str, b: &str) -> Option<String> {
+        let (keep, drop) = self.would_join(a, b)?;
+        let (keep, drop) = (keep.id.clone(), drop.id.clone());
+        // What is said now takes the place of what was said before.
+        self.forget_different(&keep, &drop);
+        self.merge_into(&keep, &drop);
+        Some(keep)
+    }
+
+    /// Separate a card that was joined onto another one, by the id it had. Both
+    /// are then as they were. What came since stays with the card that stayed,
+    /// and what the phone has taken back stays away. Returns the id of the card
+    /// that stayed.
+    pub fn separate(&mut self, id: &str) -> Option<String> {
+        let at = self.joined.iter().position(|joined| joined.card.id == id)?;
+        let onto = self.joined[at].onto.clone();
+        // A card that was itself joined onto another one has to come back first.
+        let kept = self.people.iter_mut().find(|person| person.id == onto)?;
+        let joined = self.joined.remove(at);
+        let mut card = joined.card;
+        card.handles.retain(|own| kept.has(own));
+        kept.handles.retain(|handle| !card.has(handle));
+        if joined.gave_name && kept.name == card.name {
+            kept.name.clear();
+        }
+        // The list stays in the order people came in.
+        let place = self
+            .people
+            .iter()
+            .position(|person| person_number(&person.id) > person_number(&card.id))
+            .unwrap_or(self.people.len());
+        self.people.insert(place, card);
+        Some(onto)
+    }
+
+    /// The card an id stands for now: itself, or the one it was joined onto.
+    pub fn card_now(&self, id: &str) -> Option<&Person> {
+        let mut id = id;
+        // Every card that went is on the list once, so this ends.
+        for _ in 0..=self.joined.len() {
+            if let Some(person) = self.people.iter().find(|person| person.id == id) {
+                return Some(person);
+            }
+            id = &self.joined.iter().find(|joined| joined.card.id == id)?.onto;
+        }
+        None
+    }
+
+    /// The cards joined straight onto this one, each of which can be separated.
+    pub fn joined_onto<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Person> {
+        self.joined
+            .iter()
+            .filter(move |joined| joined.onto == id)
+            .map(|joined| &joined.card)
+    }
+
+    /// Every id that stands for this card: its own and those joined onto it.
+    pub fn ids_of<'a>(&'a self, id: &'a str) -> Vec<&'a str> {
+        let mut ids = vec![id];
+        let mut next = 0;
+        while let Some(onto) = ids.get(next).copied() {
+            next += 1;
+            for card in self.joined_onto(onto) {
+                if !ids.contains(&card.id.as_str()) {
+                    ids.push(&card.id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// Remember that two cards are two different people, or forget it, so that
+    /// Sovra asks again. Says whether that changed anything.
+    pub fn set_different(&mut self, a: &str, b: &str, different: bool) -> bool {
+        if !different {
+            return self.forget_different(a, b);
+        }
+        if self.would_join(a, b).is_none() || self.are_different(a, b) {
+            return false;
+        }
+        self.different.push((a.to_owned(), b.to_owned()));
+        true
+    }
+
+    /// Whether the person said these two cards are different people.
+    pub fn are_different(&self, a: &str, b: &str) -> bool {
+        self.said_different(a).contains(&b)
+    }
+
+    /// The cards the person said are somebody else than this one.
+    pub fn said_different(&self, id: &str) -> Vec<&str> {
+        let now = |id: &str| self.card_now(id).map(|person| person.id.as_str());
+        let mut others: Vec<&str> = self
+            .different
+            .iter()
+            .filter_map(|(a, b)| match (now(a)?, now(b)?) {
+                (a, b) if a == id => Some(b),
+                (a, b) if b == id => Some(a),
+                _ => None,
+            })
+            .filter(|other| *other != id)
+            .collect();
+        others.sort_unstable();
+        others.dedup();
+        others
+    }
+
+    fn forget_different(&mut self, a: &str, b: &str) -> bool {
+        let of =
+            |id: &str| -> Vec<String> { self.ids_of(id).into_iter().map(str::to_owned).collect() };
+        let (a, b) = (of(a), of(b));
+        let before = self.different.len();
+        self.different
+            .retain(|(x, y)| !(a.contains(x) && b.contains(y) || a.contains(y) && b.contains(x)));
+        before != self.different.len()
+    }
+
+    /// Who already has this way to be reached, typed as a person types it.
+    pub fn who_has(&self, reach: Reach, value: &str) -> Option<&Person> {
+        let key = normalize(reach, value)?;
+        let owner = self.owner_ids(reach, &key).into_iter().next()?;
+        self.people.iter().find(|person| person.id == owner)
     }
 
     /// Remove one channel. The person and every other channel stay.
@@ -567,7 +760,7 @@ impl PeopleBook {
         person_id: &str,
         channel: ChannelKind,
     ) -> Result<(String, String), ChannelError> {
-        let Some(person) = self.people.iter().find(|person| person.id == person_id) else {
+        let Some(person) = self.card_now(person_id) else {
             return Err(ChannelError::Failed(
                 "That person is not in the list.".into(),
             ));
@@ -577,11 +770,28 @@ impl PeopleBook {
             ChannelKind::WhatsApp => Reach::WhatsApp,
             ChannelKind::Telegram => Reach::Telegram,
         };
-        let handles: Vec<_> = person
+        let mut handles: Vec<_> = person
             .handles
             .iter()
             .filter(|handle| handle.reach == reach)
             .collect();
+        // A card that was joined onto this one still stands for what it came
+        // with, so a message that was planned for it goes where it was meant
+        // to. For the whole person, two numbers stay a question.
+        if person.id != person_id {
+            let own: Vec<_> = handles
+                .iter()
+                .copied()
+                .filter(|handle| {
+                    self.joined
+                        .iter()
+                        .any(|joined| joined.card.id == person_id && joined.card.has(handle))
+                })
+                .collect();
+            if !own.is_empty() {
+                handles = own;
+            }
+        }
         match (channel, handles.as_slice()) {
             (ChannelKind::WhatsApp, [handle]) => {
                 Ok((format!("{}@s.whatsapp.net", handle.key), label))
@@ -684,21 +894,24 @@ impl PeopleBook {
         else {
             return;
         };
+        let mut gave_name = false;
         if let Some(keep) = self.people.iter_mut().find(|person| person.id == keep_id) {
-            if keep.name.trim().is_empty() {
+            if keep.name.trim().is_empty() && !dropped.name.trim().is_empty() {
                 keep.name.clone_from(&dropped.name);
+                gave_name = true;
             }
-            for incoming in dropped.handles {
-                if !keep
-                    .handles
-                    .iter()
-                    .any(|handle| handle.reach == incoming.reach && handle.key == incoming.key)
-                {
-                    keep.handles.push(incoming);
+            for incoming in &dropped.handles {
+                if !keep.has(incoming) {
+                    keep.handles.push(incoming.clone());
                 }
             }
         }
         self.people.retain(|person| person.id != drop_id);
+        self.joined.push(JoinedCard {
+            onto: keep_id.to_owned(),
+            card: dropped,
+            gave_name,
+        });
     }
 
     fn forget_whatsapp_number(&mut self, phone: &str) -> bool {
@@ -1125,6 +1338,237 @@ mod tests {
         assert_eq!(book.people[0].channel_labels(), ["WhatsApp", "Email"]);
         assert!(book.observe_handle(Reach::Phone, "+15550000001", "New Person"));
         assert_eq!(book.people[1].id, "person-3");
+    }
+
+    fn mia_twice() -> PeopleBook {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", "Mia Ito"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Dad"));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900333", "Mia Ito new"));
+        book
+    }
+
+    #[test]
+    fn two_joined_cards_are_separated_again_as_they_were() {
+        let mut book = mia_twice();
+        let before = book.people.clone();
+        let (stays, goes) = book.would_join("person-3", "person-1").expect("two cards");
+        assert_eq!(
+            (stays.id.as_str(), goes.id.as_str()),
+            ("person-1", "person-3")
+        );
+        assert_eq!(
+            book.link_people("person-3", "person-1").as_deref(),
+            Some("person-1")
+        );
+        assert_eq!(book.people.len(), 2);
+        assert_eq!(
+            book.card_now("person-3").map(Person::title).as_deref(),
+            Some("Mia Ito")
+        );
+        assert_eq!(
+            book.joined_onto("person-1")
+                .map(Person::title)
+                .collect::<Vec<_>>(),
+            ["Mia Ito new"]
+        );
+        assert_eq!(book.ids_of("person-1"), ["person-1", "person-3"]);
+
+        assert_eq!(book.separate("person-3").as_deref(), Some("person-1"));
+        assert_eq!(book.people, before, "the same cards, in the same order");
+        assert!(book.joined.is_empty());
+        assert_eq!(
+            book.separate("person-3"),
+            None,
+            "there is nothing left to undo"
+        );
+        assert_eq!(
+            book.possible_duplicates("person-1", 5)[0].id,
+            "person-3",
+            "undoing says nothing about who they are, so Sovra may ask again"
+        );
+    }
+
+    #[test]
+    fn separating_keeps_what_came_since_and_not_what_the_phone_took_back() {
+        let mut book = PeopleBook::default();
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900111", ""));
+        assert!(book.observe_handle(Reach::WhatsApp, "+447700900222", "Mia Ito"));
+        book.attach("person-2", Reach::Email, "mia@example.com")
+            .unwrap();
+        book.link_people("person-1", "person-2").unwrap();
+        assert_eq!(
+            book.people[0].name, "Mia Ito",
+            "a card without a name takes the other's"
+        );
+        book.attach("person-1", Reach::Email, "mia@work.example")
+            .unwrap();
+        book.apply_synced(&SyncedContact {
+            name: String::new(),
+            phone: "+447700900222".into(),
+            removed: true,
+        });
+
+        book.separate("person-2").unwrap();
+        let labels = |at: usize| -> Vec<String> {
+            book.people[at]
+                .handles
+                .iter()
+                .map(|handle| handle.label.clone())
+                .collect()
+        };
+        assert_eq!(labels(0), ["+447700900111", "mia@work.example"]);
+        assert_eq!(labels(1), ["mia@example.com"]);
+        assert_eq!(book.people[0].name, "", "the name went back with its card");
+        assert_eq!(book.people[1].name, "Mia Ito");
+    }
+
+    #[test]
+    fn cards_joined_one_after_the_other_come_apart_from_the_last() {
+        let mut book = mia_twice();
+        let before = book.people.clone();
+        book.link_people("person-2", "person-3").unwrap();
+        book.link_people("person-1", "person-2").unwrap();
+        assert_eq!(book.card_now("person-3").unwrap().id, "person-1");
+        assert_eq!(
+            book.ids_of("person-1"),
+            ["person-1", "person-2", "person-3"]
+        );
+        assert_eq!(
+            book.separate("person-3"),
+            None,
+            "the card it belongs to is not here"
+        );
+        assert_eq!(book.people.len(), 1, "and nothing was lost by asking");
+        assert_eq!(book.separate("person-2").as_deref(), Some("person-1"));
+        assert_eq!(book.separate("person-3").as_deref(), Some("person-2"));
+        assert_eq!(book.people, before);
+    }
+
+    #[test]
+    fn different_people_are_not_suggested_again_until_the_person_says_so() {
+        let mut book = mia_twice();
+        assert_eq!(book.possible_duplicates("person-1", 5)[0].id, "person-3");
+        assert!(book.set_different("person-3", "person-1", true));
+        assert!(
+            !book.set_different("person-1", "person-3", true),
+            "said once is enough"
+        );
+        assert!(!book.set_different("person-1", "person-1", true));
+        assert!(!book.set_different("person-1", "nobody", true));
+        for id in ["person-1", "person-3"] {
+            assert!(book.possible_duplicates(id, 5).is_empty(), "{id}");
+        }
+        assert_eq!(book.said_different("person-1"), ["person-3"]);
+
+        // It holds for the whole person, also when a card is joined to another.
+        book.link_people("person-2", "person-3").unwrap();
+        assert!(book.are_different("person-1", "person-2"));
+        book.separate("person-3").unwrap();
+        assert!(!book.are_different("person-1", "person-2"));
+        assert!(book.are_different("person-1", "person-3"));
+
+        assert!(book.set_different("person-1", "person-3", false));
+        assert_eq!(book.possible_duplicates("person-1", 5)[0].id, "person-3");
+        // Joining them by hand says they are one, whatever was said before.
+        book.set_different("person-1", "person-3", true);
+        book.link_people("person-1", "person-3").unwrap();
+        assert!(book.different.is_empty());
+    }
+
+    #[test]
+    fn an_address_of_somebody_else_never_joins_two_different_people() {
+        let mut book = mia_twice();
+        book.attach("person-2", Reach::Email, "home@example.com")
+            .unwrap();
+        assert_eq!(
+            book.who_has(Reach::Email, " Home@Example.com ")
+                .map(Person::title)
+                .as_deref(),
+            Some("Dad")
+        );
+        assert!(book.who_has(Reach::Email, "not an address").is_none());
+        book.set_different("person-1", "person-2", true);
+        let before = book.clone();
+        let refused = book
+            .attach("person-1", Reach::Email, "home@example.com")
+            .unwrap_err();
+        assert!(
+            refused.contains("Dad") && refused.contains("different people"),
+            "{refused}"
+        );
+        assert_eq!(book, before);
+
+        // Otherwise it joins them, and the address goes back to who had it.
+        book.set_different("person-1", "person-2", false);
+        let before = book.people.clone();
+        assert_eq!(
+            book.attach("person-1", Reach::Email, "home@example.com")
+                .unwrap(),
+            "person-1"
+        );
+        assert_eq!(book.people.len(), 2);
+        book.separate("person-2").unwrap();
+        assert_eq!(book.people, before);
+    }
+
+    #[test]
+    fn a_message_for_a_joined_card_goes_to_the_number_it_came_with() {
+        let mut book = mia_twice();
+        book.link_people("person-1", "person-3").unwrap();
+        let to = |id: &str| {
+            book.messaging_address(id, ChannelKind::WhatsApp)
+                .map(|(to, _)| to)
+        };
+        assert_eq!(to("person-3").unwrap(), "447700900333@s.whatsapp.net");
+        // Which number of the whole person to use is a question, never a guess.
+        assert!(to("person-1").is_err());
+        book.separate("person-3").unwrap();
+        let (to, label) = book
+            .messaging_address("person-1", ChannelKind::WhatsApp)
+            .unwrap();
+        assert_eq!(
+            (to.as_str(), label.as_str()),
+            ("447700900111@s.whatsapp.net", "Mia Ito")
+        );
+    }
+
+    #[test]
+    fn joined_and_different_people_are_saved_and_older_books_still_load() {
+        let old =
+            r#"{"people":[{"id":"person-1","name":"Sam","handles":[]}],"next_id":1,"note":null}"#;
+        let mut book: PeopleBook = serde_json::from_str(old).expect("a book saved before this");
+        assert!(book.joined.is_empty() && book.different.is_empty());
+        assert_eq!(
+            serde_json::to_string(&book).unwrap(),
+            old,
+            "nothing is added until there is something to keep"
+        );
+        for (number, name) in [("+447700900111", "Sam R"), ("+447700900222", "Ada")] {
+            book.observe_handle(Reach::WhatsApp, number, name);
+        }
+        book.link_people("person-1", "person-2").unwrap();
+        book.set_different("person-1", "person-3", true);
+        let json = serde_json::to_string(&book).unwrap();
+        let mut again: PeopleBook = serde_json::from_str(&json).unwrap();
+        assert_eq!(again, book);
+        assert!(
+            again.separate("person-2").is_some(),
+            "undo outlives a restart"
+        );
+    }
+
+    #[test]
+    fn a_failed_sync_is_forgotten_once_whatsapp_answers() {
+        let mut book = book_with_sam();
+        book.note_pull_failed();
+        assert!(book.pull_failed());
+        assert!(book.note_pull_worked());
+        assert!(!book.pull_failed() && !book.note_pull_worked());
+        let mut empty = PeopleBook::default();
+        empty.note_empty_sync();
+        assert!(!empty.note_pull_worked());
+        assert!(empty.note.is_some(), "why the list is empty is still true");
     }
 
     #[test]

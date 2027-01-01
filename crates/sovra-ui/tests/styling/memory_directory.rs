@@ -1,6 +1,7 @@
 //! Search and page through the complete subject directory using native controls.
 
 use super::knowledge_profile::{request, respond, reveal, settle};
+use super::memory_exploration::{about_you, nothing_asked};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, TestAppContext, px, size};
@@ -45,19 +46,8 @@ fn subject_directory_search_paging_and_selection_fit_every_layout(cx: &mut TestA
                 });
                 Root::new(shell, window, cx)
             });
-            let load = request(&commands);
-            respond(
-                &events,
-                load.request_id,
-                MemoryReviewResult::Page(MemoryPage::default()),
-            );
-            settle(cx);
+            about_you(window, &commands, &events, MemoryPage::default(), cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-more-toggle", cx);
-                window.click("knowledge-more-toggle", cx);
-                reveal(window, "knowledge-memories", cx);
-                window.click("knowledge-memories", cx);
-                window.render_frame(cx);
                 reveal(window, "memory-browse-subjects", cx);
                 window.click("memory-browse-subjects", cx);
             })
@@ -75,10 +65,10 @@ fn subject_directory_search_paging_and_selection_fit_every_layout(cx: &mut TestA
             );
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, ("memory-subject-name", 1usize), cx);
+                reveal(window, ("memory-subject-open", 1usize), cx);
                 assert_eq!(
-                    window.find(("memory-subject-name", 1usize)).label(),
-                    Some(long_name.as_str())
+                    window.find(("memory-subject-open", 1usize)).label(),
+                    Some(format!("{long_name}. 2 details").as_str())
                 );
                 reveal(window, "memory-subjects-next", cx);
                 window.click("memory-subjects-next", cx);
@@ -93,7 +83,7 @@ fn subject_directory_search_paging_and_selection_fit_every_layout(cx: &mut TestA
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 assert!(
-                    window.find("conversation-memory-status").bounds().top()
+                    window.find("memory-subjects-close").bounds().top()
                         >= window.find("sovra-knowledge-view").bounds().top(),
                     "a newly opened page starts at the top"
                 );
@@ -160,10 +150,14 @@ fn subject_directory_search_paging_and_selection_fit_every_layout(cx: &mut TestA
                 .unwrap();
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "memory-subjects-error", cx);
+                reveal(window, "memory-error", cx);
+                assert_eq!(
+                    window.find("memory-error").label(),
+                    Some("The names could not be opened. Fixture storage failure.")
+                );
                 assert!(window.try_find("memory-subjects-empty").is_none());
-                reveal(window, "memory-subjects-search", cx);
-                window.click("memory-subjects-search", cx);
+                reveal(window, "memory-try-again", cx);
+                window.click("memory-try-again", cx);
             })
             .unwrap();
             let retry = request(&commands);
@@ -176,13 +170,18 @@ fn subject_directory_search_paging_and_selection_fit_every_layout(cx: &mut TestA
                         .find("memory-subjects-empty")
                         .label()
                         .unwrap()
-                        .starts_with("No subjects have been identified")
+                        .starts_with("No names yet.")
                 );
                 reveal(window, "memory-subjects-close", cx);
                 window.click("memory-subjects-close", cx);
             })
             .unwrap();
-            assert!(matches!(request(&commands).action, MemoryAction::List(_)));
+            nothing_asked(&commands);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("memory-list").is_some());
+            })
+            .unwrap();
         }
     }
 }

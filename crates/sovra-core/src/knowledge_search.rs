@@ -5,8 +5,8 @@
 
 use crate::{
     EpisodeId, PeopleBook, Person, Timestamp,
-    file_index::{PassageRef, content_terms},
-    knowledge_analysis::{Citation, Exploration},
+    file_index::{IndexState, IndexStatus, PassageRef, content_terms},
+    knowledge_analysis::{Citation, Exploration, SourceConnection, SourceLine},
     people::Reach,
     text_search::Needle,
 };
@@ -54,7 +54,10 @@ pub enum FoundAt {
     File(PassageRef),
     Person(String),
     Project(String),
-    SavedWork { id: String, updated: Timestamp },
+    SavedWork {
+        id: String,
+        updated: Timestamp,
+    },
 }
 
 /// One thing that was found.
@@ -104,6 +107,101 @@ pub fn found(query: &str, report: &Exploration, people: &PeopleBook) -> Vec<Foun
     ranked.into_iter().map(|(_, _, found)| found).collect()
 }
 
+/// The people [`found`] would name for `query`, copied out of the whole book, so
+/// that an answer that comes later can be put together without it.
+pub fn people_for(query: &str, people: &PeopleBook) -> PeopleBook {
+    PeopleBook {
+        people: if query.trim().is_empty() {
+            Vec::new()
+        } else {
+            people
+                .search(query)
+                .into_iter()
+                .take(PEOPLE)
+                .cloned()
+                .collect()
+        },
+        ..PeopleBook::default()
+    }
+}
+
+/// `report` without anything Sovra knows about the person, for when that may no
+/// longer be shown. What the rest agrees on is kept, and points at the same
+/// lines as before.
+pub fn without_you(report: &Exploration) -> Exploration {
+    let mut places = Vec::with_capacity(report.readings.len());
+    let mut readings = Vec::new();
+    for reading in &report.readings {
+        let yours = matches!(reading.excerpt.citation, Citation::User { .. });
+        places.push((!yours).then_some(readings.len()));
+        if !yours {
+            readings.push(reading.clone());
+        }
+    }
+    let shared = report
+        .shared
+        .iter()
+        .filter_map(|link| {
+            let sources: Vec<SourceLine> = link
+                .sources
+                .iter()
+                .filter_map(|source| {
+                    Some(SourceLine {
+                        reading: places.get(source.reading).copied().flatten()?,
+                        line: source.line,
+                    })
+                })
+                .collect();
+            // One thing alone agrees with nothing.
+            let agrees = sources
+                .iter()
+                .any(|source| Some(source.reading) != sources.first().map(|first| first.reading));
+            agrees.then(|| SourceConnection {
+                label: link.label.clone(),
+                sources,
+            })
+        })
+        .collect();
+    Exploration {
+        readings,
+        shared,
+        notices: report.notices.clone(),
+    }
+}
+
+/// What to say while folders are still being read, and so more may be found
+/// later. `None` once nothing is.
+pub fn still_reading(state: &IndexState) -> Option<String> {
+    state
+        .roots
+        .iter()
+        .any(|root| match root.status {
+            IndexStatus::Scanning => true,
+            IndexStatus::Pending => root.auto_refresh,
+            IndexStatus::Ready
+            | IndexStatus::Cancelled
+            | IndexStatus::Interrupted
+            | IndexStatus::Failed => false,
+        })
+        .then(|| {
+            format!(
+                "{} More may turn up when that is done.",
+                state.capture_summary()
+            )
+        })
+}
+
+/// What to say while search by meaning is being prepared and the folders have
+/// been read. `None` once it is ready, and where it is not used.
+pub fn meaning_gets_ready(state: &IndexState) -> Option<String> {
+    let under_way = still_reading(state).is_none()
+        && state
+            .semantic
+            .iter()
+            .any(|folder| folder.message.is_none() && folder.embedded < folder.total);
+    under_way.then(|| state.meaning_summary()).flatten()
+}
+
 fn from_reading(
     index: usize,
     excerpt: &crate::knowledge_analysis::Excerpt,
@@ -135,7 +233,7 @@ fn from_reading(
         Citation::Project { id, .. } => (
             FoundGroup::Projects,
             excerpt.title.clone(),
-            FoundGroup::Projects.title().to_owned(),
+            project_place(&excerpt.title, &excerpt.provenance),
             FoundAt::Project(id.clone()),
         ),
         Citation::Artifact { id, updated } => (
@@ -155,6 +253,19 @@ fn from_reading(
         words: wording,
         at,
         reading: Some(index),
+    }
+}
+
+/// A note or a meeting says which project it is in. A project itself is where
+/// projects are.
+fn project_place(title: &str, provenance: &str) -> String {
+    let inside = provenance
+        .rsplit_once(" · ")
+        .is_some_and(|(project, kind)| project != title || kind != "Project");
+    if inside {
+        provenance.to_owned()
+    } else {
+        FoundGroup::Projects.title().to_owned()
     }
 }
 
@@ -255,6 +366,7 @@ fn first_line(wording: &str) -> String {
 mod tests {
     use super::*;
     use crate::{
+        file_index::{IndexProgress, IndexedRoot, ScanOptions, semantic},
         knowledge_analysis::{AnalysisOptions, Excerpt},
         people::Handle,
     };
@@ -333,11 +445,7 @@ mod tests {
         let titles: Vec<_> = found.iter().map(|one| one.title.as_str()).collect();
         assert_eq!(
             titles,
-            [
-                "Mia's birthday is 4 May",
-                "plans.txt",
-                "shopping.txt"
-            ],
+            ["Mia's birthday is 4 May", "plans.txt", "shopping.txt"],
             "what holds both words, then one, then none"
         );
         assert_eq!(found[0].group, FoundGroup::AboutYou);
@@ -362,7 +470,10 @@ mod tests {
     #[test]
     fn a_file_is_named_by_its_name_and_its_folder_says_where() {
         let report = report(vec![
-            file("trips/2026/train.pdf", "one\ntwo\nThe receipt is 40 euros\nfour"),
+            file(
+                "trips/2026/train.pdf",
+                "one\ntwo\nThe receipt is 40 euros\nfour",
+            ),
             file("receipt.txt", "paid"),
         ]);
         let found = found("receipt", &report, &PeopleBook::default());
@@ -375,6 +486,31 @@ mod tests {
             "the wording starts where the word is: {}",
             found[1].words
         );
+    }
+
+    #[test]
+    fn what_stands_in_a_project_says_which_one() {
+        let at = |title: &str, provenance: &str| Excerpt {
+            mask: None,
+            citation: Citation::Project {
+                id: "garden".into(),
+                node: "node".into(),
+                updated: Timestamp(1),
+            },
+            title: title.into(),
+            provenance: provenance.into(),
+            wording: "Ask Mia about the cake".into(),
+            first_line: 1,
+        };
+        let report = report(vec![
+            at("Garden party", "Garden party · Project"),
+            at("Cake", "Garden party · Note"),
+        ]);
+        let places: Vec<_> = found("mia", &report, &PeopleBook::default())
+            .into_iter()
+            .map(|one| one.place)
+            .collect();
+        assert_eq!(places, ["Projects", "Garden party · Note"]);
     }
 
     #[test]
@@ -400,6 +536,97 @@ mod tests {
         assert_eq!(
             groups,
             [FoundGroup::AboutYou, FoundGroup::Files, FoundGroup::Files]
+        );
+    }
+
+    #[test]
+    fn people_copied_out_are_the_ones_that_are_found() {
+        let names = ["Mia Ito", "Sam", "Mia Lund"];
+        let some = people_for("mia", &book(&names));
+        assert_eq!(some.people.len(), 2);
+        assert_eq!(
+            found("mia", &report(vec![]), &some),
+            found("mia", &report(vec![]), &book(&names))
+        );
+        assert!(people_for(" ", &book(&names)).people.is_empty());
+    }
+
+    #[test]
+    fn what_is_about_the_person_leaves_and_the_rest_keeps_its_lines() {
+        let full = report(vec![
+            said("episode:1", "It weighs 0.5 kg."),
+            file("a.txt", "Juniper\nJuniper weighs 500 g."),
+            file("b.txt", "It weighs 0.5 kg."),
+        ]);
+        assert_eq!(full.shared.len(), 1);
+        let rest = without_you(&full);
+        assert_eq!(rest.readings.len(), 2);
+        assert_eq!(rest.readings[0].excerpt.title, "a.txt");
+        let lines: Vec<_> = rest.shared[0]
+            .sources
+            .iter()
+            .map(|source| (source.reading, source.line))
+            .collect();
+        assert_eq!(lines, [(0, 2), (1, 1)]);
+
+        let pair = report(vec![
+            said("episode:1", "It weighs 0.5 kg."),
+            file("a.txt", "It weighs 500 g."),
+        ]);
+        assert_eq!(pair.shared.len(), 1);
+        assert!(
+            without_you(&pair).shared.is_empty(),
+            "one thing alone agrees with nothing"
+        );
+    }
+
+    #[test]
+    fn what_is_under_way_is_said_and_then_goes_away() {
+        let root = |status, auto_refresh| IndexedRoot {
+            id: "root".into(),
+            path: "/home/person/Recipes".into(),
+            status,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: None,
+            auto_refresh,
+            scan_options: ScanOptions::default(),
+            train_ok: false,
+        };
+        let mut state = IndexState::default();
+        assert_eq!(still_reading(&state), None);
+        state.roots = vec![root(IndexStatus::Scanning, true)];
+        assert!(still_reading(&state).is_some());
+        state.roots = vec![root(IndexStatus::Pending, true)];
+        assert!(still_reading(&state).is_some());
+        state.roots = vec![root(IndexStatus::Pending, false)];
+        assert_eq!(still_reading(&state), None, "a paused folder is not read");
+
+        state.roots = vec![root(IndexStatus::Ready, true)];
+        state.semantic = vec![semantic::SemanticStatus {
+            setting: semantic::SemanticSetting {
+                id: 1,
+                root_id: "root".into(),
+                target: semantic::FolderSearchHelper::BuiltIn {
+                    model: "local@1".into(),
+                },
+            },
+            embedded: 1,
+            total: 2,
+            message: None,
+        }];
+        assert!(meaning_gets_ready(&state).is_some());
+        state.roots[0].status = IndexStatus::Scanning;
+        assert_eq!(meaning_gets_ready(&state), None, "one line at a time");
+        state.roots[0].status = IndexStatus::Ready;
+        state.semantic[0].embedded = 2;
+        assert_eq!(meaning_gets_ready(&state), None, "ready is not news");
+        state.semantic[0].embedded = 1;
+        state.semantic[0].message = Some("The helper could not be reached.".into());
+        assert_eq!(
+            meaning_gets_ready(&state),
+            None,
+            "what went wrong is told on Folders"
         );
     }
 }

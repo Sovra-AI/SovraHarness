@@ -1252,6 +1252,7 @@ async fn a_paired_phone_reads_records_without_the_window() {
 }
 
 mod agents;
+mod knowledge;
 mod workspaces;
 
 /// Clocks the actor reads on each tick. Extra time is added on top of the real

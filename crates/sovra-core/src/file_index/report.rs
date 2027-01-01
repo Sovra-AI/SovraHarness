@@ -53,7 +53,7 @@ impl NoticeQuery {
                 || c.filter_key.len() > 120
         }) {
             return Err(IndexError(
-                "Reload the scan report to reset its pages.".into(),
+                "Start from the beginning of this list again.".into(),
             ));
         }
         Ok(())
@@ -108,8 +108,7 @@ impl ReportState {
         self.request_id = self.request_id.saturating_add(1);
         self.page = None;
         self.loading = false;
-        self.error =
-            Some("Folder access or inclusion settings changed. Reload the scan report.".into());
+        self.error = Some("This folder or its settings changed. Press Try again.".into());
     }
 
     pub(super) fn finish(&mut self, id: u64, result: &Result<NoticePage, IndexError>) {

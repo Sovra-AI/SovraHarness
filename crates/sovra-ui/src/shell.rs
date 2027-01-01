@@ -302,9 +302,7 @@ pub struct Shell {
     pub(crate) pattern_added: Option<String>,
     pub(crate) knowledge_vocabulary_open: bool,
     pub(crate) knowledge_scroll: gpui_kit::ScrollHandle,
-    pub(crate) people_message_input: Entity<InputState>,
-    pub(crate) people_email_input: Entity<InputState>,
-    pub(crate) people_telegram_input: Entity<InputState>,
+    /// The person or the group that is open on People, by its id.
     pub(crate) people_selected: Option<String>,
     /// "Find someone" on the People page; the list reads it as it renders.
     pub(crate) people_search_input: Entity<InputState>,
@@ -318,11 +316,9 @@ pub struct Shell {
     /// phone reads the chat its typing goes into; sent again only when it changes.
     announced_open_chat: Option<String>,
     phone_navigation: crate::remote_control_view::PhoneNavigation,
-    /// The People list's last search, reused while nothing it reads changed.
-    pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
+    /// What the People page found last, and what was typed there for each person.
+    pub(crate) people_page: crate::knowledge_view::PeopleListCache,
     _people_search_events: Subscription,
-    /// Exact text of Message on `WhatsApp`, until that review appears in chat.
-    pub(crate) people_open_review: Option<String>,
     pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
     pub(crate) models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
@@ -641,8 +637,6 @@ impl Shell {
                 },
             ),
         ];
-        let people_message_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Write a message"));
         let people_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Find someone by name or number"));
         let people_search_events =
@@ -650,13 +644,10 @@ impl Shell {
                 if matches!(event, InputEvent::Change) {
                     shell.people_shown = sovra_core::PEOPLE_PAGE;
                     shell.people_groups_shown = sovra_core::PEOPLE_PAGE;
+                    shell.people_page.searched();
                     cx.notify();
                 }
             });
-        let people_email_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("name@example.com"));
-        let people_telegram_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Chat number you already know"));
 
         let events = cx.global::<RuntimeClient>().0.events();
         let models = cx.new(|cx| crate::ModelsView::new(window, cx));
@@ -948,7 +939,7 @@ impl Shell {
                         {
                             cx.notify();
                         }
-                        shell.explorer.observe(&event);
+                        shell.observe_search(&event, cx);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell
                                 .knowledge
@@ -1100,15 +1091,7 @@ impl Shell {
                             {
                                 shell.skill_library.notice.clone_from(message);
                                 shell.skill_menu.notice = Some(message.clone());
-                                shell.pattern_offer.clone_from(offer);
-                                shell.pattern_place =
-                                    if message == sovra_core::mining::NOTHING_FOUND {
-                                        crate::knowledge_view::PatternPlace::Empty
-                                    } else if message == sovra_core::mining::COULD_NOT_LOOK {
-                                        crate::knowledge_view::PatternPlace::Unavailable
-                                    } else {
-                                        crate::knowledge_view::PatternPlace::Found(message.clone())
-                                    };
+                                shell.pattern_answered(message, offer.as_deref());
                             } else if let sovra_core::skills::SkillEvent::Workflows(workflows) =
                                 event
                             {
@@ -1119,16 +1102,7 @@ impl Shell {
                                     Ok(issues) => issues.join("\n"),
                                     Err(error) => error.to_string(),
                                 };
-                                if let sovra_core::skills::SkillEvent::Saved(skill) = event
-                                    && shell.pattern_offer.as_deref() == Some(skill.name.as_str())
-                                {
-                                    let added = format!(
-                                        "You added {}. It is a helper now. Nothing was taught to a model, and nothing left this computer.",
-                                        skill.title
-                                    );
-                                    shell.pattern_offer = None;
-                                    shell.pattern_added = Some(added);
-                                }
+                                shell.pattern_helper_heard(event);
                                 if shell.voice.say_panel != crate::voice_view::SayPanel::Inactive
                                     && !shell.say_enabled()
                                 {
@@ -1229,12 +1203,6 @@ impl Shell {
                                 .update(cx, |models, cx| models.apply(event, cx));
                         }
                         if let sovra_core::Event::Connections(event) = &event {
-                            if matches!(
-                                event,
-                                sovra_core::connections::ConnectionEvent::PeopleChanged(_)
-                            ) {
-                                shell.people_revision += 1;
-                            }
                             shell.models.update(cx, |models, cx| {
                                 models.connections.apply(event);
                                 cx.notify();
@@ -1773,25 +1741,11 @@ impl Shell {
                         if matches!(&event, sovra_core::Event::Models(_)) {
                             shell.code_view.update(cx, crate::code_view::CodeView::models_changed);
                         }
-                        let open_review = matches!(
-                            (&shell.people_open_review, &event),
-                            (
-                                Some(text),
-                                sovra_core::Event::Connections(
-                                    sovra_core::connections::ConnectionEvent::OutboundChanged(
-                                        message,
-                                    ),
-                                ),
-                            ) if message.text == *text
-                                && message.session_id == shell.state.session_id
-                                && matches!(
-                                    message.delivery,
-                                    sovra_core::communications::MessageDelivery::Review
-                                        | sovra_core::communications::MessageDelivery::Sending
-                                )
-                        );
-                        if open_review {
-                            shell.people_open_review = None;
+                        // After the address book is the new one. A message that was
+                        // written on People waits in the chat to be read once more.
+                        if let sovra_core::Event::Connections(event) = &event
+                            && shell.people_heard(event, cx)
+                        {
                             shell.chat.follow_latest();
                             shell.select_tab(NavTab::Chat, cx);
                         }
@@ -2268,14 +2222,11 @@ impl Shell {
             _login_input_events: login_input_events,
             knowledge_times_open: false,
             knowledge: crate::knowledge_view::KnowledgePage::new(cx),
-            pattern_place: crate::knowledge_view::PatternPlace::Empty,
+            pattern_place: crate::knowledge_view::PatternPlace::default(),
             pattern_offer: None,
             pattern_added: None,
             knowledge_vocabulary_open: false,
             knowledge_scroll: gpui_kit::ScrollHandle::new(),
-            people_message_input,
-            people_email_input,
-            people_telegram_input,
             people_selected: None,
             people_search_input,
             people_shown: sovra_core::PEOPLE_PAGE,
@@ -2283,9 +2234,8 @@ impl Shell {
             people_revision: 0,
             announced_open_chat: None,
             phone_navigation: crate::remote_control_view::PhoneNavigation::default(),
-            people_list: std::cell::RefCell::default(),
+            people_page: crate::knowledge_view::PeopleListCache::new(cx),
             _people_search_events: people_search_events,
-            people_open_review: None,
             chat_model_picker: None,
             models,
             code_view: cx
@@ -2513,14 +2463,9 @@ impl Shell {
             .to_string()
     }
 
-    /// The draft used by Message on `WhatsApp` in Knowledge → People.
     /// The People page's "Find someone" box.
     pub fn people_search(&self) -> &Entity<InputState> {
         &self.people_search_input
-    }
-
-    pub fn people_message_draft(&self) -> &Entity<InputState> {
-        &self.people_message_input
     }
 
     /// Puts the keyboard on the window as a whole, so Tab starts from the first

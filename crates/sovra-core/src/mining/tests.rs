@@ -1043,3 +1043,90 @@ fn product_floors(source: &str) -> Vec<(u64, u64, u64)> {
     }
     floors
 }
+
+/// The sentences are for a person. Figures and words of the trade are for
+/// plugins, and the log's own names are never shown.
+#[test]
+fn what_was_found_is_said_in_words_a_person_knows() {
+    let mut log = MiningLog::default();
+    for run in 0..4_u64 {
+        let id = format!("run-{run}");
+        for (at, activity) in [(0, "agent-turn"), (1, "write-letter"), (2, "saved-work")] {
+            // The last run stops early, so not everything is "every time".
+            if run == 3 && activity == "saved-work" {
+                continue;
+            }
+            log.record(local(
+                &format!("{id}-{activity}"),
+                &id,
+                run * 100 + at,
+                activity,
+            ))
+            .expect("recorded");
+        }
+    }
+    let report = log.present(10_000, "");
+    for jargon in [
+        "support ",
+        "confidence",
+        "lift",
+        "similarity",
+        "contrast",
+        "candidate",
+        "agent-turn",
+        "saved-work",
+        "1/1",
+        "3/4",
+    ] {
+        assert!(
+            !report.message.contains(jargon),
+            "{jargon}: {}",
+            report.message
+        );
+    }
+    assert!(
+        report
+            .message
+            .contains("Chatting with Sovra often shows up with write letter, every time."),
+        "{}",
+        report.message
+    );
+    assert!(report.message.contains("about 8 times out of 10"));
+    for line in report.message.lines() {
+        // The name of saved work is the person's own, and stays as they wrote it.
+        let begins_with_a_name = line.starts_with("source-run-");
+        assert!(
+            begins_with_a_name
+                || line
+                    .chars()
+                    .next()
+                    .is_some_and(|first| !first.is_lowercase()),
+            "{line}"
+        );
+    }
+
+    // The offer says what the helper would do, and can be shown on its own.
+    let offer = offer_line(&report.message).expect("a helper is offered");
+    assert!(offer.contains("When chatting with Sovra happens, continue with"));
+    assert!(offer.contains("not added until you choose Add this helper"));
+    assert!(offer_line(NOTHING_FOUND).is_none());
+}
+
+#[test]
+fn a_helper_to_try_first_is_counted_in_plain_words() {
+    let said = |succeeded, failed| {
+        try_first_sentence(&TryFirst {
+            helper: "write-letter".into(),
+            succeeded,
+            failed,
+        })
+    };
+    assert_eq!(
+        said(1, 0),
+        "Try write-letter first. It succeeded once and never failed."
+    );
+    assert_eq!(
+        said(3, 1),
+        "Try write-letter first. It succeeded 3 times and failed once."
+    );
+}

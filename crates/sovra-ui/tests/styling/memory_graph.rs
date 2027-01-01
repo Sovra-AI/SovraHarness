@@ -5,10 +5,11 @@
     reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
 )]
 
-use super::knowledge_profile::{request, respond, reveal, settle};
+use super::knowledge_profile::{respond, reveal, settle};
+use super::memory_exploration::about_you;
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, ElementId, TestAppContext, Window, px, size};
+use gpui_kit::{AppContext as _, ElementId, TestAppContext, Window, WindowHandle, px, size};
 use sovra_core::{
     Command, Fact, FactId, MemoryAction, MemoryCommand, MemoryFactChat, MemoryPage,
     MemoryReviewResult, NavTab, Timestamp, models::InterfaceScale,
@@ -113,6 +114,13 @@ fn link_labels(window: &Window) -> Vec<String> {
     labels(window, |index| ("memory-graph-link", index).into())
 }
 
+fn earlier_links(window: &Window) -> usize {
+    link_labels(window)
+        .iter()
+        .filter(|label| label.contains("Earlier version"))
+        .count()
+}
+
 fn near_labels(window: &Window) -> Vec<String> {
     let mut index = 0_usize;
     let mut found = Vec::new();
@@ -142,18 +150,31 @@ fn take_memory(commands: &async_channel::Receiver<Command>) -> Vec<MemoryCommand
         .collect()
 }
 
-fn reload(
-    window: &mut Window,
+/// The page opened afresh with `page` in its list, and the picture of it.
+fn picture_of(
+    window: WindowHandle<Root>,
     commands: &async_channel::Receiver<Command>,
     events: &async_channel::Sender<sovra_core::Event>,
     page: MemoryPage,
-    cx: &mut gpui_kit::App,
+    cx: &mut TestAppContext,
 ) {
-    reveal(window, "memory-search", cx);
-    window.click("memory-search", cx);
-    let load = request(commands);
-    assert!(matches!(load.action, MemoryAction::List(_)));
-    respond(events, load.request_id, MemoryReviewResult::Page(page));
+    about_you(window, commands, events, page, cx);
+    open_part(window, "memory-open-picture", cx);
+}
+
+fn open_part(window: WindowHandle<Root>, line: &'static str, cx: &mut TestAppContext) {
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        if window.try_find("memory-part-close").is_some() {
+            reveal(window, "memory-part-close", cx);
+            window.click("memory-part-close", cx);
+        }
+        reveal(window, line, cx);
+        window.click(line, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
 }
 
 #[gpui_kit::test]
@@ -179,36 +200,29 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                 });
                 Root::new(shell, window, cx)
             });
-            let load = request(&commands);
-            assert!(matches!(load.action, MemoryAction::List(_)));
-            respond(
-                &events,
-                load.request_id,
-                MemoryReviewResult::Page(MemoryPage::default()),
-            );
-            settle(cx);
+            picture_of(window, &commands, &events, MemoryPage::default(), cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-more-toggle", cx);
-                window.click("knowledge-more-toggle", cx);
-                reveal(window, "knowledge-memories", cx);
-                window.click("knowledge-memories", cx);
-                window.render_frame(cx);
-                reveal(window, "memory-graph-empty", cx);
-                let empty = window.find("memory-graph-empty");
-                assert!(empty.label().unwrap().contains("Nothing is saved yet"));
-                reload(
-                    window,
-                    &commands,
-                    &events,
-                    MemoryPage {
-                        facts: vec![saved("fact:only", "Sam likes mint tea.", &["Sam"], 1)],
-                        ..Default::default()
-                    },
-                    cx,
+                reveal(window, "memory-empty", cx);
+                assert!(
+                    window
+                        .find("memory-empty")
+                        .label()
+                        .unwrap()
+                        .contains("Nothing is saved yet")
                 );
+                assert!(window.try_find("memory-graph-canvas").is_none());
             })
             .unwrap();
-            settle(cx);
+            picture_of(
+                window,
+                &commands,
+                &events,
+                MemoryPage {
+                    facts: vec![saved("fact:only", "Sam likes mint tea.", &["Sam"], 1)],
+                    ..Default::default()
+                },
+                cx,
+            );
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "memory-graph-single", cx);
                 assert!(
@@ -216,7 +230,7 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                         .find("memory-graph-single")
                         .label()
                         .unwrap()
-                        .contains("One saved detail")
+                        .contains("There is only one detail here")
                 );
                 reveal(window, ("memory-graph-label", 0usize), cx);
                 assert_eq!(
@@ -230,10 +244,9 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                     window.find("memory-graph-reading").label(),
                     Some("Sam likes mint tea.")
                 );
-                reload(window, &commands, &events, linked_page(), cx);
             })
             .unwrap();
-            settle(cx);
+            picture_of(window, &commands, &events, linked_page(), cx);
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "memory-graph-canvas", cx);
                 assert_eq!(
@@ -333,7 +346,26 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                 window.render_frame(cx);
                 assert_eq!(node_labels(window).len(), overview_count);
                 assert!(window.try_find("memory-graph-focus-status").is_none());
+            })
+            .unwrap();
+            open_part(window, "memory-open-repeats", cx);
+            assert_eq!(
+                take_memory(&commands).len(),
+                0,
+                "opening the check changes nothing"
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
                 assert!(window.try_find("memory-duplicate-exact").is_none());
+                reveal(window, "memory-duplicate-what", cx);
+                assert!(
+                    window
+                        .find("memory-duplicate-what")
+                        .label()
+                        .unwrap()
+                        .contains("joined at once"),
+                    "it says what it will do"
+                );
                 reveal(window, "memory-duplicate-check", cx);
                 window.click("memory-duplicate-check", cx);
             })
@@ -360,10 +392,12 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                 let exact = window.find("memory-duplicate-exact");
                 let exact = exact.label().unwrap();
                 assert!(exact.contains("Both stay"));
-                assert!(exact.contains("earlier version"));
-                assert!(exact.contains("Sam likes mint tea."));
-                assert!(exact.contains("sam   likes mint tea!"));
-                assert!(!exact.contains("school gate"));
+                assert!(exact.contains("earlier wording"));
+                let pair = window.find(("memory-duplicate-pair", 0usize));
+                let pair = pair.label().unwrap();
+                assert!(pair.contains("Sam likes mint tea."));
+                assert!(pair.contains("sam   likes mint tea!"));
+                assert!(window.try_find(("memory-duplicate-pair", 1usize)).is_none());
                 reveal(window, ("memory-duplicate-near", 0usize), cx);
                 let near = near_labels(window);
                 assert!(
@@ -375,13 +409,9 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                         .find("memory-duplicate-near-note")
                         .label()
                         .unwrap()
-                        .contains("Nothing is joined")
+                        .contains("Are they the same?")
                 );
                 assert!(near.iter().all(|label| !label.contains("school gate")));
-                let before = link_labels(window)
-                    .iter()
-                    .filter(|label| label.contains("Earlier version"))
-                    .count();
                 let confirm = near
                     .iter()
                     .position(|label| label.contains("Sam enjoys mint tea."))
@@ -389,26 +419,10 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                 reveal(window, ("memory-duplicate-confirm", confirm), cx);
                 window.click(("memory-duplicate-confirm", confirm), cx);
                 window.render_frame(cx);
-                let after = link_labels(window)
-                    .iter()
-                    .filter(|label| label.contains("Earlier version"))
-                    .count();
-                assert!(after > before);
                 assert!(
                     near_labels(window)
                         .iter()
                         .all(|label| !label.contains("Sam enjoys mint tea."))
-                );
-                let nodes = node_labels(window);
-                assert!(
-                    nodes
-                        .iter()
-                        .any(|label| label.contains("Sam enjoys mint tea."))
-                );
-                assert!(
-                    nodes
-                        .iter()
-                        .any(|label| label.contains("Sam likes mint tea."))
                 );
             })
             .unwrap();
@@ -417,9 +431,9 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
             let confirm_link = sent
                 .into_iter()
                 .next()
-                .expect("Treat as the same detail stores the earlier-version link");
+                .expect("Yes, join them stores the earlier-version link");
             let MemoryAction::KeepSameDetails(links) = confirm_link.action else {
-                panic!("Treat as the same detail stores the earlier-version link");
+                panic!("Yes, join them stores the earlier-version link");
             };
             assert!(
                 links
@@ -433,17 +447,30 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
             );
             assert_eq!(take_memory(&commands).len(), 0);
             settle(cx);
-            cx.update_window(window.into(), |_, window, cx| {
-                reload(window, &commands, &events, persisted_page(), cx);
+            open_part(window, "memory-open-picture", cx);
+            cx.update_window(window.into(), |_, window, _| {
+                let nodes = node_labels(window);
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|label| label.contains("Sam enjoys mint tea."))
+                );
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|label| label.contains("Sam likes mint tea."))
+                );
+                assert_eq!(earlier_links(window), 2, "both pairs are joined here too");
             })
             .unwrap();
-            settle(cx);
+            picture_of(window, &commands, &events, persisted_page(), cx);
             cx.update_window(window.into(), |_, window, cx| {
-                let earlier = link_labels(window)
-                    .iter()
-                    .filter(|label| label.contains("Earlier version"))
-                    .count();
-                assert!(earlier >= 2);
+                window.render_frame(cx);
+                assert!(earlier_links(window) >= 2);
+            })
+            .unwrap();
+            open_part(window, "memory-open-repeats", cx);
+            cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "memory-duplicate-check", cx);
                 window.click("memory-duplicate-check", cx);
                 window.render_frame(cx);
@@ -453,13 +480,17 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                         .all(|label| !label.contains("Sam enjoys mint tea."))
                 );
                 assert_eq!(take_memory(&commands).len(), 0);
-                if show_omitted {
-                    reload(window, &commands, &events, chained_page(), cx);
-                }
+                assert!(
+                    window
+                        .find("memory-action-notice")
+                        .label()
+                        .unwrap()
+                        .contains("Nothing was changed")
+                );
             })
             .unwrap();
             if show_omitted {
-                settle(cx);
+                picture_of(window, &commands, &events, chained_page(), cx);
                 cx.update_window(window.into(), |_, window, cx| {
                     reveal(window, "memory-graph-more", cx);
                     assert!(
@@ -467,7 +498,7 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                             .find("memory-graph-more")
                             .label()
                             .unwrap()
-                            .contains("More links exist")
+                            .contains("more links than this picture shows")
                     );
                 })
                 .unwrap();

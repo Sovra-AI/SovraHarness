@@ -356,6 +356,21 @@ and startup does not allow phone control until Sovra is unlocked and signed in
 locally. Use the computer to sign out of Sovra, unlock or manage encryption,
 change Development mode or copy its connection command.
 
+A paired phone can read and change Knowledge while Sovra is unlocked and signed in,
+also while no window is open. It can read every saved detail, the corrected and removed
+ones too, the title of the chat it came from and which project that chat is in. Unless
+you removed the detail, it can read the words you said as well. It can read the full path
+and state of each connected folder, passages a search finds in your files, links found in
+files, and the names, phone numbers and email addresses of the people Sovra knows. It can
+save, correct and remove a detail, switch remembering on or off, answer what waits for a
+yes or no, have a connected folder read again and stop a reading. These changes need no
+second yes on the computer.
+The messages have no way to add or remove a folder, choose a search helper or an AI
+service, mark anything for training, join people or message somebody. An id from a phone
+is only looked up among what is there and is never used as a path. Questions from a
+folder you removed are not shown. Anyone holding your unlocked phone can do all of this:
+disconnect a lost phone on the computer.
+
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
 up to 20 group names from the paired computer. It carries no member names,

@@ -1091,7 +1091,7 @@ impl ModelsView {
                 .child(
                     Checkbox::new("settings-memory-toggle")
                         .cursor_pointer()
-                        .label("Remember across conversations")
+                        .label("Remember things from my chats")
                         .checked(current.memory_enabled)
                         .on_click(cx.listener(|view, checked, _, cx| {
                             let mut next = view.state.preferences.agent_settings.clone();

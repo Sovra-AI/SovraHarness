@@ -54,7 +54,7 @@ pub(super) fn query(db: &mut Connection, query: &CatalogQuery) -> Result<Catalog
         && (cursor.revision != revision || cursor.filter_key != key)
     {
         return Err(IndexError(
-            "The file list or filters changed between pages. Reload the list to see the latest files."
+            "This list changed since it was made. Start from its beginning to see the latest."
                 .into(),
         ));
     }

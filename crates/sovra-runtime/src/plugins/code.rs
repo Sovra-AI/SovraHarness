@@ -1560,7 +1560,7 @@ mod tests {
             report.message
         );
         assert!(report.message.contains("succeeded 2"));
-        assert!(report.message.contains("failed 0"));
+        assert!(report.message.contains("never failed"));
         assert!(!report.message.contains("Try spreadsheet"));
         assert!(!report.starts_training && !report.leaves_computer);
 

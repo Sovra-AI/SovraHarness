@@ -24,6 +24,7 @@ use crate::{
 use super::WireError;
 pub use super::agents::agents;
 pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, groups_overview};
+pub use super::knowledge::{KnowledgePart, PhoneKnowledgeChange};
 pub use super::project_boards::{PhoneBoardAction, board_summaries, project_boards};
 
 /// Most items one reply carries. A phone pages for more.
@@ -241,6 +242,33 @@ pub enum DataQuery {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<String>,
     },
+    /// The home page of Knowledge: a few lines of each part.
+    Knowledge {},
+    /// One page of one part of Knowledge.
+    KnowledgeList {
+        part: KnowledgePart,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        query: Option<String>,
+        /// The `next` of the page before this one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        /// Corrected and removed details too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        past: bool,
+    },
+    /// One detail, folder or person, whole.
+    KnowledgeItem {
+        part: KnowledgePart,
+        id: String,
+    },
+    /// Everything that matches, the best first, as the computer's search box finds it.
+    KnowledgeSearch {
+        query: String,
+    },
+    /// One of the few things a phone may change in Knowledge.
+    KnowledgeChange {
+        change: PhoneKnowledgeChange,
+    },
 }
 
 impl DataQuery {
@@ -281,10 +309,16 @@ impl DataQuery {
             | Self::WorkflowRuns { .. }
             | Self::WorkflowRun { .. }
             | Self::WorkflowQuestions { .. }
-            | Self::WorkflowQuestion { .. } => None,
+            | Self::WorkflowQuestion { .. }
+            | Self::Knowledge {}
+            | Self::KnowledgeList { .. }
+            | Self::KnowledgeItem { .. }
+            | Self::KnowledgeSearch { .. }
+            | Self::KnowledgeChange { .. } => None,
         };
         self.names_workflows_soundly()?;
         library::validate(self)?;
+        super::knowledge::validate(self)?;
         if let Self::GroupDetail { group, filter, .. } = self
             && (crate::group::GroupId::from_hex(group).is_err()
                 || super::groups::parse_filter(filter.as_deref()).is_none())
@@ -489,7 +523,12 @@ impl DataQuery {
             | Self::InstallConnector { .. }
             | Self::Agents { .. }
             | Self::Folders { .. }
-            | Self::Notifications { .. } => true,
+            | Self::Notifications { .. }
+            | Self::Knowledge {}
+            | Self::KnowledgeList { .. }
+            | Self::KnowledgeItem { .. }
+            | Self::KnowledgeSearch { .. }
+            | Self::KnowledgeChange { .. } => true,
         };
         if sound { Ok(()) } else { Err(WireError) }
     }

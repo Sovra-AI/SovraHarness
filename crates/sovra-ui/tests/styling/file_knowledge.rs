@@ -1,8 +1,17 @@
-//! Saved file relationships remain readable and navigable at every supported size.
+//! The Map of Knowledge: the links as sentences, what Sovra noticed and what it
+//! can recognise stay readable and can be worked at every supported size.
+#![allow(
+    clippy::unwrap_used,
+    reason = "headless UI fixtures fail loudly when the scripted runtime is gone"
+)]
 use super::knowledge_profile::{reveal, settle};
+use crate::knowledge_support;
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{
+    AnyWindowHandle, App, AppContext as _, ElementId, Role, ScrollDelta, TestAppContext, Window,
+    point, px, size,
+};
 use sovra_core::{
     Command, Event, NavTab,
     file_index::{graph::*, *},
@@ -79,6 +88,118 @@ fn response(command: &IndexCommand, page: GraphPage) -> Event {
     })
 }
 
+/// The Map place, open in a window.
+struct Place {
+    window: AnyWindowHandle,
+    commands: async_channel::Receiver<Command>,
+    events: async_channel::Sender<Event>,
+}
+
+impl Place {
+    fn new(width: f32, height: f32, scale: u16, mode: ThemeMode, cx: &mut TestAppContext) -> Self {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            Theme::change(mode, None, cx);
+            design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(scale),
+                cx,
+            );
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Shell::new(0, window, cx);
+                shell.select_tab(NavTab::Knowledge, cx);
+                shell
+            });
+            Root::new(shell, window, cx)
+        });
+        let place = Self {
+            window: window.into(),
+            commands,
+            events,
+        };
+        settle(cx);
+        place.on_screen(cx, |window, cx| {
+            knowledge_support::open(window, "knowledge-relationships", cx);
+        });
+        place
+    }
+    fn on_screen<T>(
+        &self,
+        cx: &mut TestAppContext,
+        does: impl FnOnce(&mut Window, &mut App) -> T,
+    ) -> T {
+        let result = cx
+            .update_window(self.window, |_, window, cx| {
+                window.render_frame(cx);
+                let result = does(window, cx);
+                window.render_frame(cx);
+                result
+            })
+            .unwrap();
+        settle(cx);
+        result
+    }
+    fn press(&self, id: impl Into<ElementId>, cx: &mut TestAppContext) {
+        let id = id.into();
+        self.on_screen(cx, |window, cx| {
+            reveal(window, id.clone(), cx);
+            window.click(id, cx);
+        });
+    }
+    fn hears(&self, event: IndexEvent, cx: &mut TestAppContext) {
+        self.events.send_blocking(Event::FileIndex(event)).unwrap();
+        settle(cx);
+    }
+    fn links(&self, page: GraphPage, cx: &mut TestAppContext) -> GraphQuery {
+        let browse = request(&self.commands);
+        self.events.send_blocking(response(&browse, page)).unwrap();
+        settle(cx);
+        match browse {
+            IndexCommand::BrowseKnowledge { query, .. } => query,
+            _ => unreachable!("response() takes nothing else"),
+        }
+    }
+}
+
+fn no_links() -> GraphPage {
+    GraphPage {
+        entities: vec![],
+        relations: vec![],
+        sources: vec![],
+        next: None,
+        truncated: false,
+    }
+}
+
+/// Opens the one control for what is listed and presses something in it.
+fn choose(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
+    let id = id.into();
+    reveal(window, "knowledge-saved-kinds", cx);
+    window.click("knowledge-saved-kinds", cx);
+    for _ in 0..20 {
+        window.render_frame(cx);
+        let sheet = window.find("knowledge-saved-types").bounds();
+        let at = window.find(id.clone()).bounds();
+        if at.top() >= sheet.top() && at.bottom() <= sheet.bottom() {
+            break;
+        }
+        window.scroll(
+            "knowledge-saved-types",
+            ScrollDelta::Pixels(point(px(0.), sheet.center().y - at.center().y)),
+            cx,
+        );
+    }
+    window.click(id, cx);
+    window.render_frame(cx);
+    if window.try_find("knowledge-saved-types").is_some() {
+        window.press("escape", cx);
+        window.render_frame(cx);
+    }
+    assert!(window.try_find("knowledge-saved-types").is_none());
+}
+
 #[gpui_kit::test]
 fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_every_size(
     cx: &mut TestAppContext,
@@ -104,10 +225,7 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             });
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-more-toggle", cx);
-                window.click("knowledge-more-toggle", cx);
-                reveal(window, "knowledge-relationships", cx);
-                window.click("knowledge-relationships", cx);
+                knowledge_support::open(window, "knowledge-relationships", cx);
             })
             .unwrap();
             let browse = request(&commands);
@@ -119,6 +237,10 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "knowledge-saved-next", cx);
                 window.click("knowledge-saved-next", cx);
+                window.render_frame(cx);
+                let looking = window.find("knowledge-saved-loading");
+                assert_eq!(looking.role(), Some(Role::Status));
+                assert_eq!(looking.label(), Some("Looking up the links…"));
             })
             .unwrap();
             let next = request(&commands);
@@ -134,7 +256,7 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
                 reveal(window, "knowledge-relationship-status", cx);
                 assert_eq!(
                     window.find("knowledge-relationship-status").label(),
-                    Some("A helper’s interpretation · not verified")
+                    Some("A helper’s reading, not checked.")
                 );
                 reveal(window, ("knowledge-read-evidence", 0usize), cx);
                 window.click(("knowledge-read-evidence", 0usize), cx);
@@ -153,6 +275,10 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "knowledge-evidence-error", cx);
+                assert_eq!(
+                    window.find("knowledge-evidence-error").role(),
+                    Some(Role::Alert)
+                );
                 reveal(window, "knowledge-evidence-retry", cx);
                 window.click("knowledge-evidence-retry", cx);
             })
@@ -188,9 +314,11 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
                     window.find("knowledge-evidence-text").label(),
                     Some(text.as_str())
                 );
-                reveal(window, "knowledge-evidence-back", cx);
-                window.click("knowledge-evidence-back", cx);
+                // The press that showed the wording hides it again.
+                reveal(window, ("knowledge-read-evidence", 0usize), cx);
+                window.click(("knowledge-read-evidence", 0usize), cx);
                 window.render_frame(cx);
+                assert!(window.try_find("knowledge-evidence-text").is_none());
                 reveal(window, ("knowledge-follow-subject", 0usize), cx);
                 window.click(("knowledge-follow-subject", 0usize), cx);
             })
@@ -202,8 +330,7 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             events.send_blocking(response(&follow, page())).unwrap();
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-saved-stale", cx);
-                window.click("knowledge-saved-stale", cx);
+                choose(window, "knowledge-saved-stale", cx);
             })
             .unwrap();
             let stale = request(&commands);
@@ -215,8 +342,7 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             events.send_blocking(response(&stale, old)).unwrap();
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-saved-history", cx);
-                window.click("knowledge-saved-history", cx);
+                choose(window, "knowledge-saved-history", cx);
             })
             .unwrap();
             let history = request(&commands);
@@ -235,7 +361,9 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
                 reveal(window, "knowledge-relationship-status", cx);
                 assert_eq!(
                     window.find("knowledge-relationship-status").label(),
-                    Some("A helper’s interpretation · not verified · Replaced relationship · Outdated source")
+                    Some(
+                        "A helper’s reading, not checked. It was replaced since. The file has changed since."
+                    )
                 );
                 reveal(window, "knowledge-relationship-back", cx);
                 window.click("knowledge-relationship-back", cx);
@@ -262,6 +390,10 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "knowledge-saved-error", cx);
+                assert_eq!(
+                    window.find("knowledge-saved-error").role(),
+                    Some(Role::Alert)
+                );
                 reveal(window, "knowledge-saved-retry", cx);
                 window.click("knowledge-saved-retry", cx);
             })
@@ -282,18 +414,7 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             assert!(
                 matches!(&search,IndexCommand::BrowseKnowledge { query, .. } if query.text.as_deref()==Some("missing") && query.entity_id.is_none() && query.before.is_none())
             );
-            events
-                .send_blocking(response(
-                    &search,
-                    GraphPage {
-                        entities: vec![],
-                        relations: vec![],
-                        sources: vec![],
-                        next: None,
-                        truncated: false,
-                    },
-                ))
-                .unwrap();
+            events.send_blocking(response(&search, no_links())).unwrap();
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "knowledge-saved-empty", cx);
@@ -302,16 +423,7 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
             })
             .unwrap();
             events
-                .send_blocking(response(
-                    &request(&commands),
-                    GraphPage {
-                        entities: vec![],
-                        relations: vec![],
-                        sources: vec![],
-                        next: None,
-                        truncated: false,
-                    },
-                ))
+                .send_blocking(response(&request(&commands), no_links()))
                 .unwrap();
             settle(cx);
             cx.update_window(window.into(), |_, window, _| {
@@ -323,4 +435,199 @@ fn saved_file_relationships_search_page_follow_subjects_and_read_evidence_at_eve
                 .unwrap();
         }
     }
+}
+
+fn findings() -> IndexEvent {
+    use sovra_core::knowledge_analysis::FindingKind;
+    IndexEvent::Discoveries(Ok(automatic::DiscoveryOverview {
+        revision: 1,
+        roots: vec!["root".into()],
+        working: true,
+        kinds: vec![(ontology::KINDS[0].kind, 3)],
+        counts: vec![(FindingKind::Relation, 2), (FindingKind::Profile, 30)],
+        predicates: vec![(RelationKind::GroundedIn, 2)],
+        ..Default::default()
+    }))
+}
+
+fn finding(id: i64) -> automatic::DiscoveredFinding {
+    automatic::DiscoveredFinding {
+        id,
+        kind: sovra_core::knowledge_analysis::FindingKind::Profile,
+        detail: format!("Finding number {id}"),
+        path: "Garden planning and maintenance/brief.txt".into(),
+        line: 4,
+        reference: page().sources[0].reference.clone(),
+    }
+}
+
+#[gpui_kit::test]
+fn what_sovra_noticed_has_pages_the_wording_and_a_way_back(cx: &mut TestAppContext) {
+    for (width, height, scale, mode) in [
+        (640., 420., 100, ThemeMode::Dark),
+        (640., 420., 200, ThemeMode::Light),
+        (2560., 1440., 100, ThemeMode::Light),
+    ] {
+        let place = Place::new(width, height, scale, mode, cx);
+        place.links(no_links(), cx);
+        place.hears(findings(), cx);
+        // What was found may have made new links, so the list is read again.
+        place.links(no_links(), cx);
+        place.press("knowledge-auto-noticed", cx);
+        place.press(("knowledge-auto-kind", 1usize), cx);
+        place.on_screen(cx, |window, cx| {
+            reveal(window, "knowledge-auto-loading", cx);
+            let looking = window.find("knowledge-auto-loading");
+            assert_eq!(looking.role(), Some(Role::Status));
+            assert_eq!(looking.label(), Some("Looking them up…"));
+        });
+        let asked = |result: Result<automatic::FindingPage, IndexError>,
+                     cx: &mut TestAppContext| {
+            let IndexCommand::BrowseFindings {
+                request_id, before, ..
+            } = request(&place.commands)
+            else {
+                panic!("findings")
+            };
+            place.hears(IndexEvent::Findings { request_id, result }, cx);
+            before
+        };
+        assert_eq!(
+            asked(Err(IndexError("The library is busy.".into())), cx),
+            None
+        );
+        place.on_screen(cx, |window, cx| {
+            reveal(window, "knowledge-auto-error", cx);
+            assert_eq!(
+                window.find("knowledge-auto-error").role(),
+                Some(Role::Alert)
+            );
+        });
+        place.press("knowledge-auto-retry", cx);
+        let first = automatic::FindingPage {
+            items: vec![finding(30)],
+            next: Some(30),
+        };
+        assert_eq!(asked(Ok(first.clone()), cx), None);
+        place.press("knowledge-auto-next", cx);
+        let second = automatic::FindingPage {
+            items: vec![finding(1)],
+            next: None,
+        };
+        assert_eq!(asked(Ok(second), cx), Some(30));
+        place.press("knowledge-auto-previous", cx);
+        assert_eq!(asked(Ok(first), cx), None, "the page before is the first");
+
+        // The wording opens under the finding, and the same press hides it.
+        place.press(("knowledge-auto-source", 0usize), cx);
+        place.on_screen(cx, |window, cx| {
+            reveal(window, "knowledge-auto-wording-loading", cx);
+        });
+        place.press(("knowledge-auto-source", 0usize), cx);
+        place.on_screen(cx, |window, _| {
+            assert!(window.try_find("knowledge-auto-wording-loading").is_none());
+        });
+
+        place.press("knowledge-auto-back", cx);
+        place.on_screen(cx, |window, cx| {
+            assert!(window.try_find("knowledge-auto-kind-title").is_none());
+            reveal(window, ("knowledge-auto-kind", 0usize), cx);
+        });
+        place.on_screen(cx, |window, _| window.remove_window());
+    }
+}
+
+#[gpui_kit::test]
+fn choosing_a_way_things_are_linked_says_what_is_listed_and_folds_nothing(cx: &mut TestAppContext) {
+    for (width, height, scale) in [(640., 420., 100), (640., 420., 200), (1440., 900., 100)] {
+        let place = Place::new(width, height, scale, ThemeMode::Light, cx);
+        place.links(page(), cx);
+        place.press("knowledge-taxonomy", cx);
+        place.press(("knowledge-predicate", 0usize), cx);
+        let asked = place.links(page(), cx);
+        assert_eq!(asked.relation.as_ref(), Some(&RelationKind::BUILT_INS[0]));
+        place.on_screen(cx, |window, cx| {
+            assert!(window.try_find("knowledge-recognise").is_some(), "open");
+            reveal(window, "knowledge-current-predicate", cx);
+            let said = window.find("knowledge-current-predicate");
+            assert_eq!(said.role(), Some(Role::Status));
+            assert!(
+                said.label()
+                    .is_some_and(|label| label.starts_with("Showing only links that say"))
+            );
+        });
+        place.press("knowledge-saved-reset", cx);
+        assert_eq!(place.links(page(), cx), GraphQuery::default());
+        place.on_screen(cx, |window, _| {
+            assert!(window.try_find("knowledge-current-predicate").is_none());
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_list_follows_what_is_typed_and_one_kind_is_chosen_from_one_menu(cx: &mut TestAppContext) {
+    let place = Place::new(1280., 800., 100, ThemeMode::Dark, cx);
+    place.links(page(), cx);
+    place.hears(findings(), cx);
+    place.on_screen(cx, |window, cx| {
+        reveal(window, "knowledge-saved-loading", cx);
+        // What is listed stays in sight while it is looked up again.
+        reveal(window, ("knowledge-saved-open", 0usize), cx);
+    });
+    // What was found may have made new links, so the list is read again.
+    place.links(page(), cx);
+    place.on_screen(cx, |window, cx| {
+        reveal(window, "knowledge-saved-search", cx);
+        window.click("knowledge-saved-search", cx);
+        window.input("orchid", cx);
+    });
+    assert!(
+        !std::iter::from_fn(|| place.commands.try_recv().ok())
+            .any(|command| matches!(command, Command::FileIndex(_))),
+        "a person is still typing"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    settle(cx);
+    let asked = place.links(page(), cx);
+    assert_eq!(asked.text.as_deref(), Some("orchid"));
+    place.on_screen(cx, |window, cx| {
+        choose(window, ("knowledge-type", 0usize), cx);
+    });
+    let asked = place.links(page(), cx);
+    assert_eq!(asked.relation, Some(RelationKind::GroundedIn));
+    assert_eq!(asked.text.as_deref(), Some("orchid"), "the words stay");
+}
+
+#[gpui_kit::test]
+fn a_link_opens_beside_the_list_where_there_is_room(cx: &mut TestAppContext) {
+    for (width, height, beside) in [(1600., 900., true), (640., 420., false)] {
+        let place = Place::new(width, height, 100, ThemeMode::Light, cx);
+        place.links(page(), cx);
+        place.press(("knowledge-saved-open", 0usize), cx);
+        place.on_screen(cx, |window, cx| {
+            assert!(window.try_find("knowledge-relationship").is_some());
+            assert_eq!(window.try_find("knowledge-saved-list").is_some(), beside);
+            assert_eq!(window.try_find("open-knowledge-map").is_some(), beside);
+            reveal(window, "knowledge-relationship-back", cx);
+            window.click("knowledge-relationship-back", cx);
+        });
+        place.on_screen(cx, |window, _| {
+            assert!(window.try_find("knowledge-relationship").is_none());
+            assert!(window.try_find("knowledge-saved-list").is_some());
+            window.remove_window();
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_first_time_leads_to_adding_a_folder(cx: &mut TestAppContext) {
+    let place = Place::new(640., 420., 100, ThemeMode::Dark, cx);
+    place.links(no_links(), cx);
+    place.on_screen(cx, |window, cx| {
+        reveal(window, "knowledge-saved-empty", cx);
+        reveal(window, "knowledge-saved-add-folder", cx);
+        reveal(window, "open-knowledge-map", cx);
+    });
 }

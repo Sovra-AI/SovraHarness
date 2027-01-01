@@ -45,6 +45,49 @@ pub(crate) struct IndexRuntime {
     handle: tokio::runtime::Handle,
 }
 
+/// The connected folders, for somebody who is not at the window.
+#[derive(Clone)]
+pub(crate) struct Folders {
+    store: Arc<dyn FileIndex>,
+    controls: SharedControls,
+    events: Sender<Event>,
+}
+
+impl Folders {
+    pub(crate) fn store(&self) -> &Arc<dyn FileIndex> {
+        &self.store
+    }
+
+    /// Whether a reading of this folder runs or waits for its turn.
+    pub(crate) fn is_queued(&self, root_id: &str) -> bool {
+        self.controls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cancellations
+            .contains_key(root_id)
+    }
+
+    /// Answers one question, and tells the window. Blocks on the disk.
+    pub(crate) fn review(&self, proposal_id: u64, approve: bool) -> Result<(), IndexError> {
+        let event = review(self.store.as_ref(), proposal_id, approve)?;
+        let _ = self.events.try_send(Event::FileIndex(event));
+        Ok(())
+    }
+}
+
+fn review(
+    store: &dyn FileIndex,
+    proposal_id: u64,
+    approve: bool,
+) -> Result<IndexEvent, IndexError> {
+    knowledge(store)?
+        .decide(proposal_id, approve)
+        .map(|_| IndexEvent::KnowledgeReviewed {
+            proposal_id,
+            accepted: approve,
+        })
+}
+
 impl IndexRuntime {
     pub(crate) fn start(
         store: Option<Arc<dyn FileIndex>>,
@@ -124,6 +167,14 @@ impl IndexRuntime {
             readers: vec![],
             handle: handle.clone(),
         }
+    }
+
+    pub(crate) fn folders(&self) -> Option<Folders> {
+        self.store.as_ref().map(|store| Folders {
+            store: store.clone(),
+            controls: self.controls.clone(),
+            events: self.events.clone(),
+        })
     }
 
     /// Connects folders a project asked for, behind whatever is already queued.
@@ -247,6 +298,9 @@ impl IndexRuntime {
             IndexCommand::List
             | IndexCommand::ListAnswers { .. }
             | IndexCommand::SaveAnswer(_)
+            | IndexCommand::RemoveAnswer(_)
+            | IndexCommand::FileVersions { .. }
+            | IndexCommand::ReadVersion { .. }
             | IndexCommand::Report { .. }
             | IndexCommand::Browse { .. }
             | IndexCommand::Preview { .. }
@@ -321,6 +375,24 @@ impl IndexRuntime {
                         IndexCommand::SaveAnswer(reference) => {
                             store.save_answer(&reference).map(IndexEvent::AnswerSaved)
                         }
+                        IndexCommand::RemoveAnswer(reference) => store
+                            .remove_answer(&reference)
+                            .map(|()| IndexEvent::AnswerRemoved(reference)),
+                        IndexCommand::FileVersions { request_id, query } => {
+                            Ok(IndexEvent::FileVersions {
+                                request_id,
+                                result: store.history(&query).map(Into::into),
+                            })
+                        }
+                        IndexCommand::ReadVersion {
+                            request_id,
+                            reference,
+                        } => Ok(IndexEvent::VersionRead {
+                            request_id,
+                            result: store
+                                .read_history(&reference)
+                                .map(|read| (read.reference, read.passage)),
+                        }),
                         IndexCommand::ListAnswers { before } => store
                             .saved_answers(before)
                             .map(|page| IndexEvent::SavedAnswers { before, page }),
@@ -357,12 +429,7 @@ impl IndexRuntime {
                         IndexCommand::ReviewKnowledge {
                             proposal_id,
                             approve,
-                        } => knowledge(store.as_ref())?
-                            .decide(proposal_id, approve)
-                            .map(|_| IndexEvent::KnowledgeReviewed {
-                                proposal_id,
-                                accepted: approve,
-                            }),
+                        } => review(store.as_ref(), proposal_id, approve),
                         IndexCommand::AddRoot { .. }
                         | IndexCommand::AddRoots { .. }
                         | IndexCommand::SetScanOptions { .. }
@@ -671,6 +738,9 @@ fn mutate(
         IndexCommand::List
         | IndexCommand::ListAnswers { .. }
         | IndexCommand::SaveAnswer(_)
+        | IndexCommand::RemoveAnswer(_)
+        | IndexCommand::FileVersions { .. }
+        | IndexCommand::ReadVersion { .. }
         | IndexCommand::Report { .. }
         | IndexCommand::Browse { .. }
         | IndexCommand::Preview { .. }
@@ -744,9 +814,18 @@ fn read_failure(command: &IndexCommand, message: String) -> IndexEvent {
             request_id: *request_id,
             result: Err(IndexError(message)),
         },
+        IndexCommand::FileVersions { request_id, .. } => IndexEvent::FileVersions {
+            request_id: *request_id,
+            result: Err(IndexError(message)),
+        },
+        IndexCommand::ReadVersion { request_id, .. } => IndexEvent::VersionRead {
+            request_id: *request_id,
+            result: Err(IndexError(message)),
+        },
         IndexCommand::List
         | IndexCommand::ListAnswers { .. }
         | IndexCommand::SaveAnswer(_)
+        | IndexCommand::RemoveAnswer(_)
         | IndexCommand::ListKnowledge
         | IndexCommand::ReviewKnowledge { .. }
         | IndexCommand::AddRoot { .. }

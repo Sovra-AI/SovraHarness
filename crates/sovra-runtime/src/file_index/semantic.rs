@@ -286,7 +286,7 @@ impl Service {
                 || root.progress.failed > 0
                 || !root.issues.is_empty()
             {
-                report.notices.push(format!("{}: folder reading is incomplete or has items to review. Open Knowledge → Files to check progress and retry unread files.", root.path.display()));
+                report.notices.push(format!("{}: folder reading is incomplete or has items to review. Open Knowledge → Folders to check progress and retry unread files.", root.path.display()));
             }
         }
         // Network work may outlive a scan or removal. Resolve every final citation

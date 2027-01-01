@@ -3,11 +3,11 @@
 use super::knowledge_profile::{request, respond, reveal, settle};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext, px, size};
+use gpui_kit::{AppContext as _, TestAppContext, WindowHandle, px, size};
 use sovra_core::{
-    Episode, EpisodeId, EpisodeKind, Fact, FactId, MemoryAction, MemoryConnection,
-    MemoryConnectionReason, MemoryDetail, MemoryNeighborhood, MemoryPage, MemoryReviewResult,
-    NavTab, Timestamp,
+    Command, Episode, EpisodeId, EpisodeKind, Event, Fact, FactId, MemoryAction, MemoryCommand,
+    MemoryConnection, MemoryConnectionReason, MemoryDetail, MemoryNeighborhood, MemoryPage,
+    MemoryReviewResult, NavTab, Timestamp,
 };
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
@@ -38,6 +38,39 @@ fn detail(name: &str) -> MemoryDetail {
     }
 }
 
+/// What **About you** asked for next. The home page of Knowledge asks for its
+/// own few details under numbers far from these.
+pub(super) fn asked(commands: &async_channel::Receiver<Command>) -> Option<MemoryCommand> {
+    std::iter::from_fn(|| commands.try_recv().ok()).find_map(|command| match command {
+        Command::Memory(command) if command.request_id < 1 << 62 => Some(command),
+        _ => None,
+    })
+}
+
+/// Opens **About you** as a person does, with `page` in its list.
+pub(super) fn about_you(
+    window: WindowHandle<Root>,
+    commands: &async_channel::Receiver<Command>,
+    events: &async_channel::Sender<Event>,
+    page: MemoryPage,
+    cx: &mut TestAppContext,
+) {
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        crate::knowledge_support::open(window, "knowledge-memories", cx);
+    })
+    .unwrap();
+    let load = asked(commands).expect("the page asks for its list when it opens");
+    assert!(matches!(load.action, MemoryAction::List(_)));
+    respond(events, load.request_id, MemoryReviewResult::Page(page));
+    settle(cx);
+}
+
+/// That nothing was asked for: the page is as it was left.
+pub(super) fn nothing_asked(commands: &async_channel::Receiver<Command>) {
+    assert_eq!(asked(commands), None, "the way back keeps the same place");
+}
+
 #[gpui_kit::test]
 fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &mut TestAppContext) {
     for mode in [ThemeMode::Dark, ThemeMode::Light] {
@@ -59,7 +92,6 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                 });
                 Root::new(shell, window, cx)
             });
-            let load = request(&commands);
             let mut cedar = detail("Cedar");
             let birch = detail("Birch");
             let source_text = format!(
@@ -71,27 +103,22 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                 fact: birch.fact.clone(),
                 reason: MemoryConnectionReason::SharedSubjects(vec!["Mira".into()]),
             });
-            respond(
+            about_you(
+                window,
+                &commands,
                 &events,
-                load.request_id,
-                MemoryReviewResult::Page(MemoryPage {
+                MemoryPage {
                     facts: vec![cedar.fact.clone()],
                     ..Default::default()
-                }),
+                },
+                cx,
             );
-            settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-more-toggle", cx);
-                window.click("knowledge-more-toggle", cx);
-                reveal(window, "knowledge-memories", cx);
-                window.click("knowledge-memories", cx);
-                window.render_frame(cx);
-                reveal(window, ("memory-card-text", 0usize), cx);
-                assert_eq!(
-                    window.find(("memory-card-text", 0usize)).label(),
-                    Some("Mira keeps the Cedar project notes.")
-                );
                 reveal(window, ("memory-open", 0usize), cx);
+                assert_eq!(
+                    window.find(("memory-open", 0usize)).label(),
+                    Some("Mira keeps the Cedar project notes. Saved 1 January 1970")
+                );
                 window.click(("memory-open", 0usize), cx);
             })
             .unwrap();
@@ -130,7 +157,7 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                 reveal(window, ("memory-connection-reason", 0usize), cx);
                 assert_eq!(
                     window.find(("memory-connection-reason", 0usize)).label(),
-                    Some("Also mentions Mira")
+                    Some("Also mentions Mira · 1 January 1970")
                 );
                 reveal(window, ("memory-connection-open", 0usize), cx);
                 window.click(("memory-connection-open", 0usize), cx);
@@ -234,17 +261,10 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                 window.click("memory-close-source", cx);
             })
             .unwrap();
-            let records = request(&commands);
-            assert!(
-                matches!(&records.action, MemoryAction::ListSources(query) if query.fact.as_ref() == Some(&birch.fact.id) && query.include_stopped && query.search == "needle")
-            );
-            respond(
-                &events,
-                records.request_id,
-                super::memory_sources::source_page(true, false),
-            );
-            settle(cx);
+            nothing_asked(&commands);
             cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find(("memory-source-open", 0usize)).is_some());
                 reveal(window, "memory-sources-back-detail", cx);
                 window.click("memory-sources-back-detail", cx);
             })
@@ -297,7 +317,7 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                         .find("memory-empty")
                         .label()
                         .unwrap()
-                        .starts_with("No saved details match this subject")
+                        .starts_with("No detail here matches.")
                 );
                 reveal(window, "memory-clear-subject", cx);
                 window.click("memory-clear-subject", cx);
@@ -319,6 +339,7 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                         details: 1,
                     },
                 ],
+                more_subjects: true,
                 recent_activity: vec![sovra_core::MemoryActivity {
                     episode_id: EpisodeId("episode:empty-check".into()),
                     session_id: "fixture".into(),
@@ -339,11 +360,23 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
             );
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "memory-browse-subjects", cx);
+                window.click("memory-browse-subjects", cx);
+            })
+            .unwrap();
+            let names = request(&commands);
+            respond(
+                &events,
+                names.request_id,
+                MemoryReviewResult::Subjects(sovra_core::MemorySubjectPage::default()),
+            );
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, ("memory-subject", 1usize), cx);
                 reveal(window, ("memory-subject", 0usize), cx);
                 assert_eq!(
                     window.find(("memory-subject", 0usize)).label(),
-                    Some("Mira · 2")
+                    Some("Mira. 2 details")
                 );
                 window.click(("memory-subject", 0usize), cx);
             })
@@ -376,7 +409,8 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
             );
             let mut original = detail("Cedar").source.unwrap();
             original.id = EpisodeId("episode:empty-check".into());
-            original.content = "Evidence remains readable when no details were extracted.".into();
+            original.content =
+                "What was said stays readable when nothing was learned from it.".into();
             respond(
                 &events,
                 source.request_id,
@@ -396,7 +430,7 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                 );
                 assert_eq!(
                     window.find("memory-source").label(),
-                    Some("Evidence remains readable when no details were extracted.")
+                    Some("What was said stays readable when nothing was learned from it.")
                 );
                 assert!(window.try_find("memory-profile").is_none());
                 assert!(window.try_find("memory-back-chat").is_none());
@@ -404,7 +438,12 @@ fn connected_knowledge_is_readable_navigable_and_filterable_at_every_size(cx: &m
                 window.click("memory-close-source", cx);
             })
             .unwrap();
-            assert!(matches!(request(&commands).action, MemoryAction::List(_)));
+            nothing_asked(&commands);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("memory-profile").is_some());
+            })
+            .unwrap();
         }
     }
 }

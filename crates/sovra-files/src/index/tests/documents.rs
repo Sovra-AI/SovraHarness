@@ -327,7 +327,7 @@ fn rich_documents_larger_than_chat_attachments_are_searchable() {
         limited
             .issues
             .iter()
-            .any(|note| note.contains("64 MiB") && note.contains("Folder settings"))
+            .any(|note| note.contains("64 MB") && note.contains("Settings for this folder"))
     );
     assert!(store.read(&reference).is_err());
     options.documents = sovra_core::file_index::DocumentBudget::Standard;
@@ -458,7 +458,7 @@ fn rich_document_text_uses_the_selected_budget_and_keeps_the_last_passage() {
         limited
             .issues
             .iter()
-            .any(|note| note.contains("Folder settings"))
+            .any(|note| note.contains("Settings for this folder"))
     );
     options.documents = DocumentBudget::Standard;
     store.set_scan_options(&root.id, options).unwrap();

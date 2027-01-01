@@ -548,7 +548,7 @@ impl ReadMode {
                 "Reading this file exceeded the safety limits. Split it into smaller parts.".into()
             }
             Self::Index(budget) => format!(
-                "Reading this document exceeded its decoding or expansion budget. {} Choose a larger Document reading budget in Folder settings, or split the document. Format nesting and decompression protections still apply.",
+                "This document became larger than this folder reads while it was being opened. {} Choose a larger size under How large a document may be, in Settings for this folder, or split the document.",
                 budget.details()
             ),
         })
@@ -907,7 +907,7 @@ fn read_single_document(
         Err(error) => {
             warnings.push(format!("{name}: The document reader could not finish: {error}. Any retained text is the original source, not a rendered document."));
             if mode.indexed() {
-                warnings.push("If the reader reports a size limit, choose a larger Document reading budget in Folder settings. Other reading problems may require repairing or converting the original file.".into());
+                warnings.push("If it says that the document is too large, choose a larger size under How large a document may be, in Settings for this folder. For anything else, the original file may need to be repaired or saved in another format.".into());
             }
             if mime == "application/pdf" || undecodable == Some(true) {
                 return Ok(None);

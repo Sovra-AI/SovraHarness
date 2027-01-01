@@ -145,6 +145,90 @@ fn knowledge_review_flows_through_client_and_duplicate_review_reports_an_error()
     client.send(Command::Shutdown).unwrap();
 }
 
+/// Regression: nothing a person could press removed a saved answer.
+#[test]
+fn a_saved_answer_is_removed_and_a_failure_is_said() {
+    let (_release, receiver) = mpsc::channel();
+    let store = Arc::new(Store {
+        decoder: false,
+        release: Mutex::new(receiver),
+        proposals: Mutex::new(vec![]),
+        root: Mutex::new(IndexedRoot {
+            id: "root".into(),
+            path: "/chosen".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: Some(1),
+            auto_refresh: false,
+            scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
+        }),
+    });
+    let client = sovra_runtime::start_with_file_index(
+        "saved-answer-test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        Some(store),
+    )
+    .unwrap();
+    let events = client.events();
+    let answer = |file: &str| PassageRef {
+        root_id: "root".into(),
+        file_id: file.into(),
+        version_id: "read-once".into(),
+        ordinal: 0,
+    };
+    client
+        .send(Command::FileIndex(IndexCommand::RemoveAnswer(answer(
+            "saved",
+        ))))
+        .unwrap();
+    loop {
+        if let Event::FileIndex(IndexEvent::AnswerRemoved(reference)) =
+            events.recv_blocking().unwrap()
+        {
+            assert_eq!(reference, answer("saved"));
+            break;
+        }
+    }
+    client
+        .send(Command::FileIndex(IndexCommand::RemoveAnswer(answer(
+            "other",
+        ))))
+        .unwrap();
+    loop {
+        if let Event::FileIndex(IndexEvent::Error(message)) = events.recv_blocking().unwrap() {
+            assert!(message.contains("busy"), "{message}");
+            break;
+        }
+    }
+    // A file's earlier versions answer the request that asked for them.
+    client
+        .send(Command::FileIndex(IndexCommand::FileVersions {
+            request_id: 7,
+            query: sovra_core::file_index::FileHistoryQuery {
+                root_id: "root".into(),
+                file_id: Some("saved".into()),
+                ..Default::default()
+            },
+        }))
+        .unwrap();
+    loop {
+        if let Event::FileIndex(IndexEvent::FileVersions { request_id, result }) =
+            events.recv_blocking().unwrap()
+        {
+            assert_eq!(request_id, 7);
+            assert!(result.unwrap_err().to_string().contains("No history"));
+            break;
+        }
+    }
+    client.send(Command::Shutdown).unwrap();
+}
+
 #[path = "file_index/monitoring.rs"]
 mod monitoring;
 
@@ -189,6 +273,13 @@ impl FileIndex for Store {
     }
     fn knowledge(&self) -> Option<&dyn FileKnowledge> {
         Some(self)
+    }
+    fn remove_answer(&self, reference: &PassageRef) -> Result<(), IndexError> {
+        if reference.file_id == "saved" {
+            Ok(())
+        } else {
+            Err(IndexError("The list of saved answers is busy.".into()))
+        }
     }
     fn history(
         &self,

@@ -3,7 +3,7 @@
 //!
 //! Rules (sources in `docs/file-ontology.md` → *Live progress*):
 //! - Indeterminate "Finding your files…" while the walk is still counting; determinate
-//!   "1,204 of 5,000 files processed" once the total is known (Apple HIG, NN/g).
+//!   "Reading, 1,204 of 5,000 files" once the total is known (Apple HIG, NN/g).
 //! - Time left comes from a smoothed rate, is hidden until it settles, and is rounded
 //!   generously ("About 3 minutes left", "Almost done").
 //! - Problems are one calm summary line, never a stream of alerts.
@@ -80,9 +80,48 @@ pub struct ScanActivity {
 
 fn duration(seconds: u64) -> String {
     match seconds {
-        0..60 => format!("{seconds}s"),
-        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
-        _ => format!("{}h {}m", seconds / 3600, seconds / 60 % 60),
+        0..60 => counted(seconds, "second", "seconds"),
+        60..3600 => counted(seconds / 60, "minute", "minutes"),
+        _ => match seconds / 60 % 60 {
+            0 => counted(seconds / 3600, "hour", "hours"),
+            minutes => format!(
+                "{} {}",
+                counted(seconds / 3600, "hour", "hours"),
+                counted(minutes, "minute", "minutes")
+            ),
+        },
+    }
+}
+
+fn counted(count: u64, one: &str, more: &str) -> String {
+    format!(
+        "{} {}",
+        group_digits(count),
+        if count == 1 { one } else { more }
+    )
+}
+
+/// A size as a person knows it from their own files: "1 KB", "1.4 MB". What is
+/// smaller than one KB counts as one, as it does in the computer's own windows.
+pub fn size_words(bytes: u64) -> String {
+    const STEP: u64 = 1024;
+    if bytes < STEP {
+        return format!("{} KB", bytes.min(1));
+    }
+    let mut unit = STEP;
+    let mut name = "KB";
+    for larger in ["MB", "GB", "TB"] {
+        if bytes < unit * STEP {
+            break;
+        }
+        unit *= STEP;
+        name = larger;
+    }
+    let (whole, rest) = (bytes / unit, bytes % unit * 10 / unit);
+    if whole < 10 && rest > 0 {
+        format!("{whole}.{rest} {name}")
+    } else {
+        format!("{} {name}", group_digits(whole))
     }
 }
 
@@ -111,14 +150,14 @@ impl ScanPicture {
         let remaining = progress.discovered.saturating_sub(progress.handled);
         let activity = progress.activity.as_ref();
         let headline = match activity.map(|a| a.phase) {
-            Some(ScanPhase::Checking) => "Checking for changes",
-            Some(ScanPhase::Extracting) => "Extracting searchable text",
-            Some(ScanPhase::Reading) => "Reading file contents",
-            Some(ScanPhase::Saving) => "Saving files to the search index",
-            Some(ScanPhase::CheckingRemoved) => "Checking for removed files",
+            Some(ScanPhase::Checking) => "Looking for changes",
+            Some(ScanPhase::Extracting) => "Picking out the words",
+            Some(ScanPhase::Reading) => "Reading your files",
+            Some(ScanPhase::Saving) => "Keeping what was read",
+            Some(ScanPhase::CheckingRemoved) => "Looking for files that are gone",
             _ if !progress.walk_complete => "Finding your files…",
             _ if remaining == 0 => "Finishing up…",
-            _ => "Processing files",
+            _ => "Reading your files",
         };
         let percent = progress.walk_complete.then(|| {
             let permille = progress
@@ -131,22 +170,18 @@ impl ScanPicture {
         });
         let count_line = if progress.walk_complete {
             format!(
-                "{} of {} processed",
+                "Reading, {} of {}",
                 group_digits(progress.handled.min(progress.discovered)),
                 files(progress.discovered)
             )
         } else {
-            format!(
-                "{} found · {} processed",
-                files(progress.discovered),
-                group_digits(progress.handled)
-            )
+            format!("Reading, {} found so far", files(progress.discovered))
         };
         let quiet = activity
             .filter(|a| a.seconds_without_change >= 10)
             .map(|a| {
                 format!(
-                    "No new scan progress reported for {}.",
+                    "Nothing new for {}. A large file can take a while.",
                     duration(a.seconds_without_change)
                 )
             });
@@ -161,23 +196,41 @@ impl ScanPicture {
             now_reading: activity.and_then(|a| {
                 a.path.as_ref().map(|path| match a.passage {
                     None => path.clone(),
-                    Some(number) => format!("{path} · passage {}", group_digits(number)),
+                    Some(number) => format!("{path} · part {}", group_digits(number)),
                 })
             }),
-            throughput: format!(
-                "{} elapsed · {} MiB read · {} indexed · {} reused · {} skipped",
-                duration(progress.elapsed_ms / 1000),
-                group_digits(progress.bytes_read / (1024 * 1024)),
-                group_digits(progress.indexed),
-                group_digits(progress.reused),
-                group_digits(progress.skipped)
-            ),
+            throughput: throughput(progress),
             quiet,
             found: ranked(&progress.kinds),
             areas: ranked(&progress.areas),
             problems: problems(progress),
         }
     }
+}
+
+/// "1 minute so far · 12 MB read · 40 left out". What is still nothing is not said.
+fn throughput(progress: &IndexProgress) -> String {
+    let seconds = progress.elapsed_ms / 1000;
+    let mut parts = Vec::new();
+    if seconds > 0 {
+        parts.push(format!("{} so far", duration(seconds)));
+    }
+    if progress.bytes_read > 0 {
+        parts.push(format!("{} read", size_words(progress.bytes_read)));
+    }
+    for (count, what) in [
+        (progress.indexed, "new or changed"),
+        (progress.reused, "the same as before"),
+        (progress.skipped, "left out"),
+    ] {
+        if count > 0 {
+            parts.push(format!("{} {what}", group_digits(count)));
+        }
+    }
+    if parts.is_empty() {
+        return "Just started.".into();
+    }
+    parts.join(" · ")
 }
 
 /// "Found 320 photos, 85 documents and 12 spreadsheets." — for finished scans and
@@ -202,18 +255,13 @@ pub fn found_sentence(progress: &IndexProgress) -> Option<String> {
 }
 
 fn files(count: u64) -> String {
-    format!(
-        "{} {}",
-        group_digits(count),
-        if count == 1 { "file" } else { "files" }
-    )
+    counted(count, "file", "files")
 }
 
 fn problems(progress: &IndexProgress) -> Option<String> {
     match progress.failed {
         0 => None,
-        1 => Some("1 file couldn't be read.".into()),
-        n => Some(format!("{} files couldn't be read.", group_digits(n))),
+        n => Some(format!("{} could not be read.", files(n))),
     }
 }
 
@@ -258,7 +306,7 @@ mod tests {
         let picture = ScanPicture::of(&p);
         assert_eq!(picture.headline, "Finding your files…");
         assert_eq!(picture.percent, None);
-        assert_eq!(picture.count_line, "3,214 files found · 0 processed");
+        assert_eq!(picture.count_line, "Reading, 3,214 files found so far");
         assert_eq!(picture.time_left, None, "no estimate without a total");
     }
 
@@ -271,9 +319,9 @@ mod tests {
         p.files_per_minute = 1_000;
         p.current = Some("Photos/Spain/IMG_0001.jpg".into());
         let picture = ScanPicture::of(&p);
-        assert_eq!(picture.headline, "Processing files");
+        assert_eq!(picture.headline, "Reading your files");
         assert_eq!(picture.percent, Some(24.0));
-        assert_eq!(picture.count_line, "1,204 of 5,000 files processed");
+        assert_eq!(picture.count_line, "Reading, 1,204 of 5,000 files");
         assert_eq!(picture.time_left.as_deref(), Some("About 4 minutes left"));
         assert_eq!(
             picture.now_reading, None,
@@ -297,13 +345,13 @@ mod tests {
             passage: Some(71),
         });
         let picture = ScanPicture::of(&p);
-        assert_eq!(picture.headline, "Saving files to the search index");
+        assert_eq!(picture.headline, "Keeping what was read");
         assert_eq!(
             picture.now_reading.as_deref(),
-            Some("photos/large.svg · passage 71")
+            Some("photos/large.svg · part 71")
         );
-        assert!(picture.quiet.as_deref().unwrap().contains("32s"));
-        assert!(picture.throughput.contains("1m 5s elapsed"));
+        assert!(picture.quiet.as_deref().unwrap().contains("32 seconds"));
+        assert!(picture.throughput.contains("1 minute so far"));
         assert_eq!(picture.time_left, None);
     }
 
@@ -311,9 +359,9 @@ mod tests {
     fn scan_headline_names_the_work_in_progress() {
         let mut p = progress();
         for (phase, label) in [
-            (ScanPhase::Checking, "Checking for changes"),
-            (ScanPhase::Reading, "Reading file contents"),
-            (ScanPhase::Extracting, "Extracting searchable text"),
+            (ScanPhase::Checking, "Looking for changes"),
+            (ScanPhase::Reading, "Reading your files"),
+            (ScanPhase::Extracting, "Picking out the words"),
         ] {
             p.activity = Some(ScanActivity {
                 phase,
@@ -350,7 +398,7 @@ mod tests {
         let picture = ScanPicture::of(&p);
         assert_eq!(picture.percent, Some(100.0));
         assert_eq!(picture.headline, "Finishing up…");
-        assert_eq!(picture.count_line, "0 of 0 files processed");
+        assert_eq!(picture.count_line, "Reading, 0 of 0 files");
     }
 
     #[test]
@@ -360,12 +408,12 @@ mod tests {
         p.failed = 1;
         assert_eq!(
             ScanPicture::of(&p).problems.as_deref(),
-            Some("1 file couldn't be read.")
+            Some("1 file could not be read.")
         );
         p.failed = 1_200;
         assert_eq!(
             ScanPicture::of(&p).problems.as_deref(),
-            Some("1,200 files couldn't be read.")
+            Some("1,200 files could not be read.")
         );
     }
 
@@ -389,6 +437,34 @@ mod tests {
         let picture = ScanPicture::of(&p);
         assert_eq!(picture.found[0], (FileKind::Photo, 320));
         assert_eq!(picture.found.last(), Some(&(FileKind::Video, 1)));
+    }
+
+    #[test]
+    fn sizes_and_times_read_as_a_person_says_them() {
+        for (bytes, words) in [
+            (0, "0 KB"),
+            (1, "1 KB"),
+            (1023, "1 KB"),
+            (1024, "1 KB"),
+            (1536, "1.5 KB"),
+            (20 * 1024, "20 KB"),
+            (256 * 1024 * 1024, "256 MB"),
+            (1024 * 1024 * 1024, "1 GB"),
+            (u64::MAX, "16,777,215 TB"),
+        ] {
+            assert_eq!(size_words(bytes), words);
+        }
+        let mut started = IndexProgress::default();
+        assert_eq!(ScanPicture::of(&started).throughput, "Just started.");
+        started.bytes_read = 2048;
+        started.skipped = 3;
+        assert_eq!(
+            ScanPicture::of(&started).throughput,
+            "2 KB read · 3 left out"
+        );
+        assert_eq!(duration(1), "1 second");
+        assert_eq!(duration(3_600), "1 hour");
+        assert_eq!(duration(7_380), "2 hours 3 minutes");
     }
 
     #[test]

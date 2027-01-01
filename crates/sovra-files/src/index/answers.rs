@@ -34,6 +34,23 @@ impl LocalFileIndex {
         Ok(saved)
     }
 
+    /// Forgets one saved quotation. Nothing else points at it, and the pages of the
+    /// list continue by position, so the answers around it stay where they are.
+    pub(super) fn forget_answer(&self, reference: &PassageRef) -> Result<(), IndexError> {
+        self.connect()?
+            .execute(
+                "DELETE FROM index_saved_answers WHERE root_id=?1 AND file_id=?2 AND version_id=?3 AND ordinal=?4",
+                params![
+                    reference.root_id,
+                    reference.file_id,
+                    reference.version_id,
+                    reference.ordinal
+                ],
+            )
+            .map_err(|e| db_error(&e))?;
+        Ok(())
+    }
+
     pub(super) fn answer_page(&self, before: Option<u64>) -> Result<SavedAnswerPage, IndexError> {
         const PAGE_SIZE: usize = 20;
         let db = self.connect()?;

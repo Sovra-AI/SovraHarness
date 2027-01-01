@@ -53,16 +53,13 @@ pub(super) fn search_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 /// Puts `bar` over the page, as wide as what runs on under it.
-pub(super) fn afloat(bar: AnyElement, cx: &Context<Shell>) -> Div {
+pub(super) fn afloat(bar: AnyElement, width: Rems, cx: &Context<Shell>) -> Div {
     let t = design::tokens(cx);
     div().absolute().top_0().left_0().right_0().child(
-        div().w_full().p(t.space.medium).child(
-            div()
-                .w_full()
-                .max_w(t.layout.reading_width)
-                .mx_auto()
-                .child(bar),
-        ),
+        div()
+            .w_full()
+            .p(t.space.medium)
+            .child(div().w_full().max_w(width).mx_auto().child(bar)),
     )
 }
 
@@ -89,7 +86,11 @@ pub(super) fn render(
         .w_full()
         .flex_shrink_0()
         .px(t.space.medium)
-        .pt(if compact { t.space.small } else { t.space.medium })
+        .pt(if compact {
+            t.space.small
+        } else {
+            t.space.medium
+        })
         .pb(t.space.small)
         .child(
             v_flex()

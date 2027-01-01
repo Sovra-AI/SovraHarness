@@ -52,8 +52,7 @@ impl BrowserState {
         self.request_id = self.request_id.saturating_add(1);
         self.page = None;
         self.loading = false;
-        self.error =
-            Some("Folder access or inclusion settings changed. Reload the file list.".into());
+        self.error = Some("This folder or its settings changed. Press Try again.".into());
         self.close_preview();
     }
 
@@ -64,7 +63,7 @@ impl BrowserState {
         self.loading = false;
         match result {
             Ok(page) => self.page = Some(page.clone()),
-            Err(error) => self.error = Some(format!("{error} Reload the list to start again.")),
+            Err(error) => self.error = Some(error.to_string()),
         }
     }
 
@@ -77,10 +76,13 @@ impl BrowserState {
             Ok(passage) if self.preview_reference.as_ref() == Some(&passage.reference) => {
                 self.preview = Some(passage.clone());
             }
-            Ok(_) => self.preview_error = Some("The reply did not match the requested saved text. Reload the file list and try again.".into()),
+            Ok(_) => self.preview_error = Some(
+                "Another part of the file came back than the one you asked for. Press Try again."
+                    .into(),
+            ),
             Err(error) => {
                 self.preview_error = Some(format!(
-                    "{error} The saved file may have changed. Reload the list and try again."
+                    "{error} The file may have changed since it was read."
                 ));
             }
         }

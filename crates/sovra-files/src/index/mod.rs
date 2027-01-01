@@ -491,6 +491,9 @@ impl FileIndex for LocalFileIndex {
     ) -> Result<sovra_core::file_index::DatedAnswer, IndexError> {
         self.store_answer(reference)
     }
+    fn remove_answer(&self, reference: &PassageRef) -> Result<(), IndexError> {
+        self.forget_answer(reference)
+    }
     fn saved_answers(
         &self,
         before: Option<u64>,
