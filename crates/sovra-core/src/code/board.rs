@@ -758,6 +758,9 @@ pub struct AgentBoard {
     pub helpers: Vec<String>,
     /// Those of them nobody is signed in to, as far as Sovra has heard.
     pub signed_out: BTreeSet<String>,
+    /// Every name a session has had in this run, as a letter writes it. A message
+    /// from a session that was renamed or removed since still carries its old name.
+    names: BTreeSet<String>,
 }
 
 impl AgentBoard {
@@ -810,6 +813,8 @@ impl AgentBoard {
             loaded: self.loaded,
             helpers: self.helpers.clone(),
             signed_out: self.signed_out.clone(),
+            // All of them: the project of a removed session is no longer known.
+            names: self.names.clone(),
         }
     }
 
@@ -1142,6 +1147,7 @@ impl AgentBoard {
             }
             CodeEvent::Renamed { session_id, title } => {
                 self.card(session_id)?.title.clone_from(title);
+                self.names.insert(letter_name(title));
                 Some(session_id)
             }
             CodeEvent::EngineChanged { session_id, engine } => {
@@ -1557,14 +1563,13 @@ impl AgentBoard {
 
     /// Whether `prompt` is a message from another agent as the conversation shows
     /// it (`From <its name>: …`, [`super::agent_talk::shown`]). Only a name a
-    /// session here has counts, so the person's own "From now on: …" is theirs.
+    /// session has had in this run counts, so the person's own "From now on: …"
+    /// is theirs. A name the sender no longer has counts too: it wrote under it.
     fn is_from_an_agent(&self, prompt: &str) -> bool {
-        let Some(rest) = prompt.trim_start().strip_prefix("From ") else {
+        let Some(rest) = prompt.trim_start().strip_prefix(LETTER_LEAD) else {
             return false;
         };
-        self.cards.values().any(|card| {
-            // A letter writes the name without double quotes (`agent_talk::letter`).
-            let name = card.title.replace('"', "'");
+        self.names.iter().any(|name| {
             !name.is_empty()
                 && rest
                     .strip_prefix(name.as_str())
@@ -1573,13 +1578,21 @@ impl AgentBoard {
     }
 
     /// The last thing the person said in a saved conversation.
+    ///
+    /// A saved conversation does not record who wrote a request, and a letter in
+    /// it may carry a name its sender had before Sovra was last started, which
+    /// nothing here remembers. So anything shaped like a letter is passed over:
+    /// showing an older message of the person's is a smaller mistake than telling
+    /// them they said what another session wrote.
     fn last_said_in(&self, transcript: &CodeTranscript) -> Option<String> {
         transcript
             .entries
             .iter()
             .rev()
             .find_map(|entry| match entry {
-                super::CodeEntry::Prompt(prompt) if !self.is_from_an_agent(prompt) => {
+                super::CodeEntry::Prompt(prompt)
+                    if !self.is_from_an_agent(prompt) && !letter_shaped(prompt) =>
+                {
                     said_by_person(prompt)
                 }
                 super::CodeEntry::Prompt(_)
@@ -1594,6 +1607,9 @@ impl AgentBoard {
             .entry(session.id.clone())
             .and_modify(|card| card.describe(session))
             .or_insert_with(|| AgentCard::new(session, now));
+        if let Some(card) = self.cards.get(&session.id) {
+            self.names.insert(letter_name(&card.title));
+        }
     }
 }
 
@@ -1891,12 +1907,42 @@ fn last_reply(transcript: &CodeTranscript) -> String {
         .unwrap_or_default()
 }
 
-/// `prompt` as a card keeps it for "You last said": on one line, nothing hidden,
-/// bounded. `None` when it has no words or is Sovra's own request about a copy.
+/// How the conversation starts a message from another agent
+/// ([`super::agent_talk::shown`]).
+const LETTER_LEAD: &str = "From ";
+
+/// A session's name as a letter writes it: without double quotes
+/// ([`super::agent_talk::letter`]).
+fn letter_name(title: &str) -> String {
+    title.replace('"', "'")
+}
+
+/// Whether `prompt` starts the way a letter is shown, `From <a name>: …`,
+/// whoever the name is.
+fn letter_shaped(prompt: &str) -> bool {
+    prompt
+        .trim_start()
+        .strip_prefix(LETTER_LEAD)
+        .and_then(|rest| rest.lines().next())
+        .and_then(|line| line.split_once(':'))
+        .is_some_and(|(name, _)| !name.trim().is_empty())
+}
+
+/// `prompt` as a card keeps it for "You last said": the person's own words on
+/// one line, nothing hidden, bounded. `None` when it has no words, is Sovra's own
+/// request about a copy, or is a button they pressed and not something they said.
 fn said_by_person(prompt: &str) -> Option<String> {
-    if [bring_in::FIT_SHOWN, bring_in::UPDATE_SHOWN].contains(&prompt.trim()) {
+    if [
+        bring_in::FIT_SHOWN,
+        bring_in::UPDATE_SHOWN,
+        super::unfinished::CARRY_ON_SHOWN,
+    ]
+    .contains(&prompt.trim())
+    {
         return None;
     }
+    // A request about a goal is shown in Sovra's wording around what they typed.
+    let prompt = super::goal::own_words(prompt).unwrap_or(prompt);
     let shown = visible(prompt);
     let mut words = shown.split_whitespace();
     let mut said = words.next()?.to_owned();

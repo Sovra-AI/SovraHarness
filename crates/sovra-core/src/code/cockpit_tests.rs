@@ -317,7 +317,7 @@ fn goal_is_none_for_a_session_with_nothing_asked() {
     assert_eq!(focus.goal, GoalLine::None);
     assert_eq!(focus.goal.text(), None);
     assert_eq!(focus.context, Context::Nothing);
-    assert_eq!(focus.pill, ("Idle", None));
+    assert_eq!(focus.pill, ("Earlier", None), "the board's own word");
     assert_eq!(focus.position, (None, 0));
 }
 
@@ -340,10 +340,13 @@ fn context_is_you_last_said_when_it_differs_from_the_goal() {
 #[test]
 fn context_is_last_step_when_the_owner_said_only_the_goal() {
     let mut desk = desk(1);
-    desk.see(&told("a", "/goal  Fix the LOGIN form"));
+    // `/goal Fix the login form`, as the runtime shows the request it starts.
+    let shown = crate::code::goal::set_shown("Fix the login form");
+    assert_eq!(shown, "Goal: Fix the login form");
+    desk.see(&told("a", &shown));
     let goal = GoalState::new(1, "Fix the login form".into()).unwrap();
     let tail = tail_of(&[
-        told("a", "/goal  Fix the LOGIN form"),
+        told("a", &shown),
         call("a", "1", CallState::Done, None),
         call("a", "2", CallState::Failed, None),
     ]);
@@ -411,7 +414,7 @@ fn pill_has_no_minutes_after_a_restart() {
         focus(card, None, None, None, &queue, Timestamp(minutes * MINUTE)).pill
     };
     assert_eq!(pill("a", 3), ("Needs you", Some(3)));
-    assert_eq!(pill("b", 3), ("Idle", None));
+    assert_eq!(pill("b", 3), ("Earlier", None));
 }
 
 #[test]
@@ -447,6 +450,72 @@ fn pill_says_ready_to_review_for_a_finished_session() {
         focus(desk.board.get("b").unwrap(), None, None, None, &[], later).pill,
         ("Stuck", None)
     );
+}
+
+#[test]
+fn pill_of_an_interrupted_session_stays_needs_you_once_dealt_with() {
+    const MINUTE: i64 = 60_000;
+    let mut desk = desk(2);
+    desk.board.apply(&interrupted("a"), Timestamp(0));
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.state, AgentState::Stuck, "how the board stands it");
+    let cards = desk.board.by_number();
+    let later = Timestamp(3 * MINUTE);
+
+    let waits = queue(&cards, &[]);
+    assert_eq!(
+        focus(card, None, None, None, &waits, later).pill,
+        ("Needs you", Some(3))
+    );
+    // Carry on was pressed here and the board has not caught up: the same
+    // words, not the worse-sounding "Stuck", and no time.
+    let dealt = queue(&cards, &[skip("a", None)]);
+    assert_eq!(dealt, []);
+    assert_eq!(
+        focus(card, None, None, None, &dealt, later).pill,
+        ("Needs you", None)
+    );
+    // Its seat reads the same both times.
+    for queue in [&waits, &dealt] {
+        let seats = seats(&cards, queue, &no_model, None);
+        assert_eq!(seats[0].pill, "Needs you");
+        assert_eq!(seats[1].pill, "Earlier");
+    }
+    assert_eq!(pill_words(card), "Needs you");
+}
+
+#[test]
+fn context_repeats_nothing_when_words_were_added_to_the_goal() {
+    use crate::code::goal;
+    let mut desk = desk(1);
+    desk.see(&told("a", &goal::set_shown("Fix the login form")));
+    let added = GoalState::new(1, "Fix the login form".into())
+        .unwrap()
+        .add("make it blue")
+        .unwrap();
+    desk.see(&CodeEvent::Steered {
+        session_id: "a".into(),
+        prompt: goal::added_feedback("make it blue"),
+    });
+    assert_eq!(
+        focused(&desk, "a", Some(&added), None).context,
+        Context::YouLastSaid("make it blue".into()),
+        "their words, not Sovra's around them"
+    );
+}
+
+#[test]
+fn waited_turns_to_hours_and_days() {
+    let words = |minutes| waited(minutes);
+    assert_eq!(words(1), "1 min");
+    assert_eq!(words(59), "59 min");
+    assert_eq!(words(60), "1 hour");
+    assert_eq!(words(119), "1 hour");
+    assert_eq!(words(600), "10 hours");
+    assert_eq!(words(24 * 60 - 1), "23 hours");
+    assert_eq!(words(24 * 60), "1 day");
+    assert_eq!(words(3 * 24 * 60 + 5), "3 days");
+    assert_eq!(words(u32::MAX), "2982616 days");
 }
 
 #[test]

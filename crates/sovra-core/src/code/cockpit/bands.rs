@@ -4,7 +4,7 @@
 //! moves when one starts needing the person. The focus band is the session in
 //! front: who it is, where it works, what it is for and what was last said.
 
-use super::{Item, Need, Waiting, position};
+use super::{Item, Need, Waiting, pill_words, position};
 use crate::Timestamp;
 use crate::code::board::{AgentAsk, AgentCard, AgentState};
 use crate::code::goal::{self, GoalState, GoalStatus};
@@ -15,6 +15,24 @@ use crate::code::tail::{LiveTail, TailKind};
 pub const PROJECT_FOLDER: &str = "project folder";
 
 const MS_PER_MINUTE: i64 = 60_000;
+const MINUTES_PER_HOUR: u32 = 60;
+const HOURS_PER_DAY: u32 = 24;
+
+/// How long a session has waited, in words, from the whole minutes of
+/// [`Focus::pill`]: "4 min", "3 hours", "2 days". Whole hours from an hour on
+/// and whole days from a day on, since nobody reads "600 min" as ten hours.
+#[must_use]
+pub fn waited(minutes: u32) -> String {
+    let hours = minutes / MINUTES_PER_HOUR;
+    let days = hours / HOURS_PER_DAY;
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, 1) => "1 hour".to_owned(),
+        (0, hours) => format!("{hours} hours"),
+        (1, _) => "1 day".to_owned(),
+        (days, _) => format!("{days} days"),
+    }
+}
 
 /// Where a session works.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +55,12 @@ pub struct Seat {
     pub who: String,
     /// What it waits for, else what it is doing.
     pub doing: String,
+    /// Why it waits. While this is set, it says how the seat looks and reads:
+    /// an interrupted session is a request here and stuck in `state`.
     pub need: Option<Need>,
+    /// The state pill in words, the same as the focus band's ([`Focus::pill`]).
+    pub pill: &'static str,
+    /// Where it stands on the board, for a seat that does not wait.
     pub state: AgentState,
     /// It is the one in front.
     pub front: bool,
@@ -65,6 +88,7 @@ pub fn seats(
                     .first()
                     .map_or_else(|| card.doing.clone(), AgentAsk::line),
                 need: need_of(queue, &item),
+                pill: pill_words(card),
                 state: card.state,
                 front: front == Some(&item),
                 id: card.id.clone(),
@@ -130,7 +154,7 @@ pub struct Focus {
     pub who: String,
     pub place: Place,
     /// The state in words, and whole minutes waited when that was measured:
-    /// `("Needs you", Some(4))` reads "Needs you · waiting 4 min".
+    /// `("Needs you", Some(4))` reads "Needs you · waiting 4 min" ([`waited`]).
     pub pill: (&'static str, Option<u32>),
     pub goal: GoalLine,
     pub context: Context,
@@ -164,15 +188,8 @@ pub fn focus(
 fn pill(card: &AgentCard, need: Option<Need>, now: Timestamp) -> (&'static str, Option<u32>) {
     let Some(need) = need else {
         // Not in the queue while it still stands so: the person dealt with it
-        // here and the board has not caught up. Its state, without a time.
-        let words = match card.state {
-            AgentState::NeedsYou => Need::Request.pill(),
-            AgentState::Stuck => Need::Stuck.pill(),
-            AgentState::Finished => Need::Ready.pill(),
-            AgentState::Working => "Working",
-            AgentState::Quiet => "Idle",
-        };
-        return (words, None);
+        // here and the board has not caught up. The same words, without a time.
+        return (pill_words(card), None);
     };
     let minutes = match need {
         // How long it has been kept from working. Finished work is not kept from
@@ -246,6 +263,8 @@ fn context(card: &AgentCard, goal: &GoalLine, tail: Option<&LiveTail>) -> Contex
 /// Whether what the person said is only the goal again, so repeating it under the
 /// goal would tell them nothing. Spacing, capitals, quotation marks and a leading
 /// `/goal` do not count, and either may have been cut short where it is kept.
+/// The conversation's own wording around a goal ("Goal: …") is already gone from
+/// what the card keeps (`board::said_by_person`).
 fn says_the_same(said: &str, goal: &str) -> bool {
     let plain = |text: &str| {
         let text = text.trim().trim_end_matches('…');

@@ -208,7 +208,7 @@ impl Actor {
                 }
                 pending = Some(Pending {
                     prompt: goal::kickoff(&goal.objective),
-                    shown: format!("Goal: {}", goal.objective),
+                    shown: goal::set_shown(&goal.objective),
                     expected: goal,
                 });
             }
@@ -314,7 +314,7 @@ impl Actor {
         }
         Ok(Some(Pending {
             prompt: goal::continuation(&added.objective, &goal::added_feedback(words)),
-            shown: format!("Added to the goal: {}", words.trim()),
+            shown: goal::added_shown(words),
             expected: added,
         }))
     }

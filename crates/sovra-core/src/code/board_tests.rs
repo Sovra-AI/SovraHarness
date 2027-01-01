@@ -1397,6 +1397,137 @@ fn last_said_is_restored_by_a_peek() {
     assert_eq!(last_said(&desk, "a").as_deref(), Some("Now the footer"));
 }
 
+/// A saved conversation that ends with `prompts`.
+fn saved_prompts(prompts: &[&str]) -> CodeTranscript {
+    CodeTranscript {
+        entries: prompts
+            .iter()
+            .map(|prompt| crate::code::CodeEntry::Prompt((*prompt).to_owned()))
+            .collect(),
+        ..CodeTranscript::default()
+    }
+}
+
+fn peeked(id: &str, transcript: CodeTranscript) -> CodeEvent {
+    CodeEvent::Peeked {
+        session_id: id.into(),
+        transcript: Some(transcript),
+        error: None,
+    }
+}
+
+#[test]
+fn last_said_skips_a_letter_from_a_renamed_session() {
+    let mut desk = Desk::with(&[session("a", "/p"), session("b", "/p")]);
+    desk.see(&CodeEvent::Renamed {
+        session_id: "b".into(),
+        title: "Photo \"page\"".into(),
+    });
+    // A letter "Agent b" wrote before it was renamed, in a saved conversation.
+    desk.see(&peeked(
+        "a",
+        saved_prompts(&[
+            "Make the header darker",
+            "From Agent b: I touched the header",
+        ]),
+    ));
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("Make the header darker")
+    );
+
+    // One that waited for the turn to end arrives under the old name, and a
+    // later one under the new name, written as a letter writes it.
+    desk.see(&told("a", "From Agent b: the tests pass now"));
+    desk.see(&ended("a", None));
+    desk.see(&told("a", "From Photo 'page': and the build"));
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("Make the header darker")
+    );
+}
+
+#[test]
+fn last_said_skips_a_letter_from_a_removed_session() {
+    let mut desk = Desk::with(&[session("a", "/p"), session("b", "/p")]);
+    desk.see(&CodeEvent::Loaded {
+        sessions: vec![session("a", "/p")],
+        sandboxed: false,
+    });
+    assert!(desk.board.get("b").is_none());
+    desk.see(&told("a", "Fix the login form"));
+    desk.see(&ended("a", None));
+    desk.see(&told("a", "From Agent b: I renamed the route"));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("Fix the login form"));
+}
+
+#[test]
+fn last_said_in_a_saved_conversation_passes_over_anything_shaped_like_a_letter() {
+    // "Old name" is what a session was called before Sovra was last started:
+    // nothing here knows it, and the conversation does not say who wrote.
+    let mut desk = Desk::with(&[session("a", "/p"), session("b", "/p")]);
+    desk.see(&peeked(
+        "a",
+        saved_prompts(&["Add a dark theme", "From Old name: I touched the header"]),
+    ));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("Add a dark theme"));
+
+    // Only that shape: the word alone, or no name before the colon, is theirs.
+    let mut desk = Desk::with(&[session("a", "/p")]);
+    desk.see(&peeked(
+        "a",
+        saved_prompts(&["Add a dark theme", "From here it looks fine\nship: yes"]),
+    ));
+    assert_eq!(
+        last_said(&desk, "a").as_deref(),
+        Some("From here it looks fine ship: yes")
+    );
+    assert!(letter_shaped("  From Agent b: hello"));
+    assert!(!letter_shaped("From : hello"));
+    assert!(!letter_shaped("Fromage: hello"));
+}
+
+#[test]
+fn last_said_keeps_only_the_persons_words_about_a_goal() {
+    use crate::code::goal;
+    let mut desk = one();
+    // `/goal Fix the login form`, as the runtime shows the request it starts.
+    desk.see(&told("a", &goal::set_shown("Fix the login form")));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("Fix the login form"));
+
+    // Added while it works: steered in Sovra's wording.
+    desk.see(&CodeEvent::Steered {
+        session_id: "a".into(),
+        prompt: goal::added_feedback(" make it blue "),
+    });
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("make it blue"));
+
+    // Added while it is idle: the request that carries on.
+    desk.see(&ended("a", None));
+    desk.see(&told("a", &goal::added_shown("and the footer")));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("and the footer"));
+
+    // The same from a saved conversation.
+    let mut desk = one();
+    desk.see(&peeked(
+        "a",
+        saved_prompts(&[
+            "Goal: Fix the login form",
+            "Added to the goal: make it blue",
+        ]),
+    ));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("make it blue"));
+}
+
+#[test]
+fn last_said_is_not_a_button_the_person_pressed() {
+    let mut desk = one();
+    desk.see(&told("a", "Fix the login form"));
+    desk.see(&ended("a", None));
+    desk.see(&told("a", crate::code::unfinished::CARRY_ON_SHOWN));
+    assert_eq!(last_said(&desk, "a").as_deref(), Some("Fix the login form"));
+}
+
 #[test]
 fn waiting_since_is_none_for_a_card_built_at_start_up() {
     let mut saved = session("a", "/p");

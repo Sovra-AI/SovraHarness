@@ -13,7 +13,7 @@ use crate::Timestamp;
 
 pub mod bands;
 
-pub use bands::{Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, seats};
+pub use bands::{Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, seats, waited};
 
 /// How long a decision waits before it is sent, so it can still be cancelled.
 pub const HOLD_MS: i64 = 5_000;
@@ -120,21 +120,42 @@ fn need(card: &AgentCard, skip: &[Skip]) -> Option<Need> {
     if card.archived || skips().any(|skip| skip.call_id.is_none()) {
         return None;
     }
-    // An interruption stands until it is carried on or left, whatever else waits.
-    if card.unfinished.is_some() {
-        return Some(Need::Request);
-    }
-    match card.state {
-        AgentState::NeedsYou => card
+    let standing = standing(card)?;
+    // Its asks are what it waits for, so with each of them dealt with it does
+    // not wait. An interruption is not an ask and stands whatever else waits.
+    if card.unfinished.is_none() && card.state == AgentState::NeedsYou {
+        return card
             .asks
             .iter()
             .map(AgentAsk::call_id)
             .any(|ask| skips().all(|skip| skip.call_id.as_deref() != Some(ask)))
-            .then_some(Need::Request),
+            .then_some(standing);
+    }
+    Some(standing)
+}
+
+/// What `card` would wait for with nothing dealt with here. The one rule for the
+/// queue and for the words on a session the person just dealt with, so a session
+/// is never called one thing while it waits and another straight after.
+fn standing(card: &AgentCard) -> Option<Need> {
+    // An interrupted session stands as stuck on the board, but what it needs is
+    // an answer: carry on or leave it.
+    if card.unfinished.is_some() {
+        return Some(Need::Request);
+    }
+    match card.state {
+        AgentState::NeedsYou => Some(Need::Request),
         AgentState::Stuck => Some(Need::Stuck),
         AgentState::Finished => Some(Need::Ready),
         AgentState::Working | AgentState::Quiet => None,
     }
+}
+
+/// The words of the state pill for `card`, whether or not it still waits: what
+/// it needs, else the board's own word for a session that needs nothing.
+#[must_use]
+pub fn pill_words(card: &AgentCard) -> &'static str {
+    standing(card).map_or_else(|| card.state.label(), Need::pill)
 }
 
 /// Where `item` stands in `queue` and how many wait: "Needs you 1 of 3" is

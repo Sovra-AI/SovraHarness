@@ -377,3 +377,19 @@ fn a_new_agent_starting_on_a_goal_is_named_after_the_goal() {
         crate::code::board::title_for("/goal pause")
     );
 }
+
+#[test]
+fn own_words_are_what_the_person_typed_about_a_goal() {
+    assert_eq!(own_words(&set_shown("Fix the form")), Some("Fix the form"));
+    assert_eq!(
+        own_words(&added_shown(" make it blue ")),
+        Some("make it blue")
+    );
+    assert_eq!(
+        own_words(&added_feedback("make it blue")),
+        Some("make it blue")
+    );
+    assert_eq!(own_words("  Goal:  tidy up"), Some("tidy up"));
+    assert_eq!(own_words("Fix the form"), None);
+    assert_eq!(own_words("My goal: fix the form"), None);
+}
