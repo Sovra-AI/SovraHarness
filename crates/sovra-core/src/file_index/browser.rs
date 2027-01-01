@@ -146,7 +146,7 @@ mod tests {
                 .preview_error
                 .as_deref()
                 .unwrap()
-                .contains("did not match")
+                .contains("Another part of the file came back")
         );
         let IndexCommand::Preview {
             request_id: retry, ..
