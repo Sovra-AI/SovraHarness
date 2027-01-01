@@ -1376,7 +1376,7 @@ mod tests {
 
         assert_eq!(book.separate("person-3").as_deref(), Some("person-1"));
         assert_eq!(book.people, before, "the same cards, in the same order");
-        assert!(book.joined.is_empty());
+        assert_eq!(book.joined, []);
         assert_eq!(
             book.separate("person-3"),
             None,
@@ -1473,7 +1473,7 @@ mod tests {
         // Joining them by hand says they are one, whatever was said before.
         book.set_different("person-1", "person-3", true);
         book.link_people("person-1", "person-3").unwrap();
-        assert!(book.different.is_empty());
+        assert_eq!(book.different, [] as [(String, String); 0]);
     }
 
     #[test]

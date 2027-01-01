@@ -511,7 +511,7 @@ fn earlier_versions_keep_the_wording_of_each_reading() {
     let now = search(&store, "Thursday");
     let page: VersionPage = store
         .history(&FileHistoryQuery {
-            root_id: root.id.clone(),
+            root_id: root.id,
             file_id: Some(now[0].reference.file_id.clone()),
             ..FileHistoryQuery::default()
         })

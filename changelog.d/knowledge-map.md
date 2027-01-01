@@ -3,3 +3,4 @@
 - **Suggestions from your files are one sentence with its wording**, answered with **Yes, save it** or **No** under **Waiting for you**.
 - **Fix: a suggestion whose file has changed says so and leaves only No.** Before, it asked you to press Yes again, which could never work. With several links, each names the file it was read from.
 - **Fix:** typing quickly in Links no longer ends in an error about file requests, and words looked for while the whole map is being drawn are found right after it.
+- **Fix:** a WhatsApp group whose name your phone has not told yet is called **Group without a name**, and no longer by a row of digits.

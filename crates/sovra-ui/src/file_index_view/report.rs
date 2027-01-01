@@ -415,7 +415,7 @@ fn entries(
                 )
                 .child(bits::note(
                     ("scan-report-message", index),
-                    notice.message.clone(),
+                    words::noted(&notice.message),
                     Role::Note,
                     cx,
                 ))

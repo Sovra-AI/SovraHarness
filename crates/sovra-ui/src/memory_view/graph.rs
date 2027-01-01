@@ -348,9 +348,6 @@ impl MemoryView {
                 cx,
             ));
         }
-        if self.graph.list_open {
-            column = column.child(Self::graph_list(graph, selected.as_ref(), cx));
-        }
         column.child(self.turn_pages(cx))
     }
 
@@ -429,22 +426,25 @@ impl MemoryView {
             .rounded(t.radius.button)
             .bg(t.elevated)
             .shadow(vec![t.button_shadow])
-            .child(
-                zoom("memory-graph-zoom-out", "−", cx)
-                    .accessibility_label("Zoom out")
-                    .tooltip("Zoom out")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.zoom_map(1. / design::tokens(cx).graph.zoom_step, cx);
-                    })),
-            )
-            .child(
-                zoom("memory-graph-zoom-in", "+", cx)
-                    .accessibility_label("Zoom in")
-                    .tooltip("Zoom in")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.zoom_map(design::tokens(cx).graph.zoom_step, cx);
-                    })),
-            )
+            // A list has nothing to zoom into.
+            .when(!list_open, |pill| {
+                pill.child(
+                    zoom("memory-graph-zoom-out", "−", cx)
+                        .accessibility_label("Zoom out")
+                        .tooltip("Zoom out")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.zoom_map(1. / design::tokens(cx).graph.zoom_step, cx);
+                        })),
+                )
+                .child(
+                    zoom("memory-graph-zoom-in", "+", cx)
+                        .accessibility_label("Zoom in")
+                        .tooltip("Zoom in")
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.zoom_map(design::tokens(cx).graph.zoom_step, cx);
+                        })),
+                )
+            })
             .child(
                 zoom("memory-graph-fit", "Show all", cx)
                     .tooltip("Show the whole picture again")
@@ -501,7 +501,12 @@ impl MemoryView {
             .min_w_0()
             .gap(t.space.small)
             .child(self.graph_controls(cx))
-            .child(self.graph_canvas(graph, selected, window, cx));
+            .child(if self.graph.list_open {
+                Self::graph_list(graph, selected, cx).into_any_element()
+            } else {
+                self.graph_canvas(graph, selected, window, cx)
+                    .into_any_element()
+            });
         let inspector = self.graph_inspector(graph, selected, cx);
         if self.width_class.fits_detail_pane() {
             h_flex()
@@ -1158,7 +1163,7 @@ impl MemoryView {
         if let MemoryGraphNodeId::Detail(id) = selected
             && let Some(fact) = self.list.page.facts.iter().find(|fact| &fact.id == id)
         {
-            panel = panel.child(self.subject_buttons(fact, "memory-graph-subject", cx));
+            panel = panel.child(Self::subject_buttons(fact, "memory-graph-subject", cx));
         }
         // One row per neighbour, listing every reason it is linked.
         let mut neighbours: Vec<(usize, Vec<LinkKind>, Vec<String>)> = Vec::new();

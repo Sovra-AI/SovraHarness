@@ -45,7 +45,12 @@ fn about(shell: &Shell, entry: &CatalogEntry, cx: &mut Context<Shell>) -> AnyEle
         .then_some("Its size is not known.");
     let mut dates = Vec::new();
     if let Some(read) = entry.observed_at {
-        dates.push(format!("Read on {}.", words::day(&zone, read)));
+        let did = if entry.extraction == ExtractionState::Failed {
+            "Tried to read it"
+        } else {
+            "Read"
+        };
+        dates.push(format!("{did} on {}.", words::day(&zone, read)));
     }
     if let Some(changed) = entry.modified_at {
         dates.push(format!("Last changed on {}.", words::day(&zone, changed)));

@@ -314,7 +314,7 @@ mod tests {
             request_id: asked,
             result: Ok(page(vec![version(1, "a")], None)),
         });
-        assert!(state.versions.versions.is_empty());
+        assert_eq!(state.versions.versions, []);
         assert!(!state.versions.shows("r", "f"));
     }
 }

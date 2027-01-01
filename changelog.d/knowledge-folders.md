@@ -2,3 +2,7 @@
 - **Open and remove the answers you saved**, and read **Earlier versions** of a file where you read the file.
 - **Fix:** the search helpers open right under the button that asks for them, and what goes wrong is also said in a narrow window with a folder open.
 - **Fix:** a folder that Sovra no longer keeps up to date says so on its line and its page, with one press to change that.
+- **Fix: why a file could not be read is said in plain words**, with what you can do about it, also for files that an earlier version read.
+- **Fix:** the counts above your folders add up again. A folder that could not be read in full was counted twice.
+- **Fix:** after you stopped using a small or empty folder, **What is in your files** said that nothing was sorted yet.
+- **Fix:** pressing **Add folders** twice opened two windows for choosing one, and the first did nothing.

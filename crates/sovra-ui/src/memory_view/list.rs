@@ -427,7 +427,7 @@ impl MemoryView {
             include_history: self.query.include_history,
             ..MemoryListQuery::default()
         };
-        self.to_the_list(cx);
+        self.show_the_list(cx);
     }
 
     /// The list again, with only what came from one record. What was corrected
@@ -445,10 +445,10 @@ impl MemoryView {
             include_history: true,
             ..MemoryListQuery::default()
         };
-        self.to_the_list(cx);
+        self.show_the_list(cx);
     }
 
-    fn to_the_list(&mut self, cx: &mut Context<Self>) {
+    fn show_the_list(&mut self, cx: &mut Context<Self>) {
         self.back_to_page(cx);
         self.hush();
         self.reach.set(Reach::Always);

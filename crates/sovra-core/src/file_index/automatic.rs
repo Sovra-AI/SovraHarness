@@ -9,6 +9,9 @@ use super::{
 };
 use crate::knowledge_analysis::{FindingKind, Statement};
 
+/// Who a link is saved under when Sovra worked it out while reading the files.
+pub const BY_ITSELF: &str = "Automatic file analysis";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredFinding {
     pub id: i64,

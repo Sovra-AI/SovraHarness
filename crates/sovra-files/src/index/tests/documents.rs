@@ -22,7 +22,7 @@ fn binary_fragments_are_not_indexed_as_document_text() {
             assert_eq!(entry.extraction, ExtractionState::MetadataOnly, "{name}");
             assert_eq!(entry.passage_count, 0);
             assert!(entry.first_passage.is_none());
-            assert!(entry.note.as_deref().unwrap().contains("Attach it in chat"));
+            assert!(entry.note.as_deref().unwrap().contains("Add it to a chat"));
             assert_eq!(search(store, "Binaryfragmentneedle"), []);
             let report = store
                 .report(&NoticeQuery {

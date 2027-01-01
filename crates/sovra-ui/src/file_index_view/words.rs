@@ -5,7 +5,8 @@ use std::path::{Component, Path};
 
 use gpui_kit::assets::IconName;
 use sovra_core::file_index::{
-    CatalogEntry, ExtractionState, IndexState, IndexStatus, IndexedRoot, MonitorMode,
+    CatalogEntry, ExtractionState, IndexState, IndexStatus, IndexedRoot, MonitorMode, NO_WORDS,
+    NO_WORDS_IN_MEDIA,
     live::{ScanPicture, size_words},
     ontology::{FileKind, classify, group_digits},
 };
@@ -68,6 +69,15 @@ pub(super) fn reading(state: &IndexState, root: &IndexedRoot) -> (String, State)
         (words, needs)
     } else {
         (format!("{words}. Updates are paused"), needs)
+    }
+}
+
+impl super::FileIndexView {
+    /// A folder's own name, how reading it goes, and whether that needs the
+    /// person's eye: the same words wherever a folder is listed.
+    pub(crate) fn in_words(&self, root: &IndexedRoot) -> (String, String, State) {
+        let (words, needs) = reading(&self.state, root);
+        (folder_name(&root.path), words, needs)
     }
 }
 
@@ -201,6 +211,17 @@ pub(super) fn file_icon(entry: &CatalogEntry) -> IconName {
 /// What there is to know about how a file was read. The note is kept with each
 /// file, so the ones an older Sovra read still have the words it used.
 pub(super) fn noted(note: &str) -> String {
+    if note.starts_with("No searchable text was extracted from this media file.") {
+        return NO_WORDS_IN_MEDIA.to_owned();
+    }
+    if note.starts_with("No readable document text was decoded.")
+        || note.starts_with("No searchable text was extracted.")
+    {
+        return NO_WORDS.to_owned();
+    }
+    if note.starts_with("Permission denied (os error") {
+        return "Sovra is not allowed to open this. On your computer, allow it to be read, then read the folder again.".to_owned();
+    }
     let old = note.starts_with("Complete ") && note.contains(" source text indexed in blocks.");
     if !old {
         return note.to_owned();
@@ -325,6 +346,20 @@ mod tests {
             "Complete UTF-8 source text indexed in blocks. Markup and structured files are searchable as source, without rendering or executing them.",
         );
         assert!(!sure.contains("letters"), "{sure}");
+        for (old, today) in [
+            (
+                "No readable document text was decoded. Its filename and size remain in the file list.",
+                NO_WORDS,
+            ),
+            ("No searchable text was extracted.", NO_WORDS),
+            (
+                "No searchable text was extracted from this media file. Its filename is searchable.",
+                NO_WORDS_IN_MEDIA,
+            ),
+        ] {
+            assert_eq!(noted(old), today);
+        }
+        assert!(!noted("Permission denied (os error 13)").contains("os error"));
         let other = "The second slide could not be decoded.";
         assert_eq!(noted(other), other);
     }

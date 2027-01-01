@@ -126,6 +126,10 @@ enum Say {
     Failed(String, Again),
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about what is on the page"
+)]
 pub(crate) struct MapView {
     pub(crate) place: MapPlace,
     width: design::WidthClass,

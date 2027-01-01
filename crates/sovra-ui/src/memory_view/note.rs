@@ -61,13 +61,13 @@ impl MemoryView {
     pub(super) fn summary(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let learning = match &self.status {
-            MemoryStatus::Loading => "Looking whether Sovra is noting new ones…",
-            MemoryStatus::Unavailable => "Sovra cannot note new ones until it is opened again.",
+            MemoryStatus::Loading => "Looking whether Sovra takes notes while you chat…",
+            MemoryStatus::Unavailable => "Sovra cannot take notes until it is opened again.",
             MemoryStatus::Paused => {
                 "Remembering is off: Sovra notes nothing new and leaves these details out of its answers. They stay saved."
             }
-            MemoryStatus::WaitingForModel => "Sovra is not noting new ones yet.",
-            MemoryStatus::Ready => "Sovra notes new ones while you chat.",
+            MemoryStatus::WaitingForModel => "Sovra does not take notes while you chat yet.",
+            MemoryStatus::Ready => "Sovra takes notes while you chat.",
             MemoryStatus::Working => "Sovra is reading your last message for something to note…",
             MemoryStatus::Failed(_) => "Sovra could not read your last message.",
         };

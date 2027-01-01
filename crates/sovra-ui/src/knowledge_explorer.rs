@@ -83,6 +83,10 @@ struct Shown {
     found: Vec<Found>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about what is on the page"
+)]
 pub(crate) struct ExplorerView {
     query: Entity<InputState>,
     rules: Entity<TextareaState>,

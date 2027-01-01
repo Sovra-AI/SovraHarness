@@ -582,6 +582,19 @@ pub struct SyncedGroup {
     pub subject: String,
 }
 
+impl SyncedGroup {
+    /// The name a person reads. Until the phone told it, its id would be a row
+    /// of digits that says nothing to them.
+    pub fn title(&self) -> &str {
+        let subject = self.subject.trim();
+        if subject.is_empty() {
+            "Group without a name"
+        } else {
+            subject
+        }
+    }
+}
+
 /// Contacts and groups known to a linked `WhatsApp` session.
 ///
 /// An empty snapshot must not invent people or groups, and must not wipe

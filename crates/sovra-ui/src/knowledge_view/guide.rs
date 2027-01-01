@@ -246,10 +246,12 @@ fn finer(story: &MemoryExplanation, open: bool, cx: &mut Context<Shell>) -> AnyE
     if !open {
         return fold.into_any_element();
     }
-    let mut label = String::from("The times Sovra keeps for a detail.");
-    for note in story.times {
-        label.push_str(&format!(" {}. {}", note.heading, note.body));
-    }
+    let times: Vec<String> = story
+        .times
+        .iter()
+        .map(|note| format!("{}. {}", note.heading, note.body))
+        .collect();
+    let label = format!("The times Sovra keeps for a detail. {}", times.join(" "));
     fold.child(
         v_flex()
             .id("knowledge-finer")

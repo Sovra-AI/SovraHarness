@@ -227,7 +227,12 @@ pub fn list(
     items: Vec<Value>,
     next: Option<String>,
 ) -> Value {
-    json!({ "part": part, "total": total, "items": items, "next": next })
+    json!({
+        "part": part,
+        "total": total,
+        "items": Value::Array(items),
+        "next": next.map_or(Value::Null, Value::String),
+    })
 }
 
 // ---------------------------------------------------------------------------

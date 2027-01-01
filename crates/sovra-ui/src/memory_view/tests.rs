@@ -431,7 +431,7 @@ fn removing_says_that_the_words_stay_and_where_to_see_them(cx: &mut TestAppConte
     for at in [SMALL, WIDE] {
         let stand = Stand::with(at, vec![tea()], cx);
         let mark = stand.label("memory-history", cx);
-        assert!(!mark.is_empty());
+        assert_ne!(mark, "");
         stand.open(0, tea(), cx);
         stand.press("memory-stop", cx);
         let asked = stand.label("memory-remove-what", cx);
@@ -548,7 +548,7 @@ fn both_boxes_say_what_enter_does(cx: &mut TestAppContext) {
 fn a_note_is_saved_and_only_then_leaves_the_box(cx: &mut TestAppContext) {
     let stand = Stand::with(SMALL, vec![], cx);
     stand.press("memory-add-save", cx);
-    assert!(stand.sent().is_empty());
+    assert_eq!(stand.sent(), []);
     assert!(
         stand
             .label("memory-action-problem", cx)
@@ -660,7 +660,7 @@ fn the_first_visit_says_what_is_noted_and_gives_two_examples(cx: &mut TestAppCon
             "My sister’s name is Maya",
             "what is in the box stays"
         );
-        assert!(stand.sent().is_empty());
+        assert_eq!(stand.sent(), []);
         cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }
@@ -806,7 +806,7 @@ fn a_correction_can_be_cancelled_and_asks_before_words_are_dropped(cx: &mut Test
     assert!(!stand.there("memory-editor", cx));
     stand.press("memory-edit", cx);
     assert_eq!(stand.correction(cx), "I prefer tea");
-    assert!(stand.sent().is_empty());
+    assert_eq!(stand.sent(), []);
 }
 
 #[gpui_kit::test]
@@ -1052,7 +1052,7 @@ fn what_cannot_be_opened_has_a_way_back_and_another_try(cx: &mut TestAppContext)
         assert!(stand.there(("memory-source-open", 0usize), cx));
         stand.press("memory-sources-close", cx);
         assert!(stand.there(("memory-open", 0usize), cx));
-        assert!(stand.sent().is_empty());
+        assert_eq!(stand.sent(), []);
     }
 }
 
@@ -1304,7 +1304,7 @@ fn checking_for_repeats_says_what_it_does_before_and_after(cx: &mut TestAppConte
             .contains("Are they the same?")
     );
     stand.press(("memory-duplicate-keep", 0usize), cx);
-    assert!(stand.sent().is_empty());
+    assert_eq!(stand.sent(), []);
     assert!(
         stand
             .label("memory-action-notice", cx)
@@ -1579,7 +1579,7 @@ fn what_was_not_read_can_be_tried_again_or_says_why_not(cx: &mut TestAppContext)
                 cx,
             );
             stand.press("memory-retry-failed", cx);
-            assert!(stand.sent().is_empty());
+            assert_eq!(stand.sent(), []);
             assert!(
                 stand
                     .label("memory-capture-help", cx)
@@ -1753,7 +1753,7 @@ fn a_saved_detail_can_be_reworded_and_shared_with_the_group(cx: &mut TestAppCont
             "Sharing with Family…"
         );
         stand.press("memory-share-confirm", cx);
-        assert!(shares(&stand).is_empty());
+        assert_eq!(shares(&stand), [] as [(String, Vec<String>); 0]);
 
         group_says(
             &stand,

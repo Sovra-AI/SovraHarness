@@ -201,13 +201,20 @@ fn knowledge_lists_the_newest_details_folders_and_what_waits(cx: &mut TestAppCon
         progress: IndexProgress::default(),
         issues: vec![],
         completed_at: Some(100),
-        auto_refresh: false,
+        auto_refresh: true,
         scan_options: ScanOptions::default(),
         train_ok: false,
     };
     events
         .send_blocking(Event::FileIndex(IndexEvent::Roots(vec![
-            root("Letters", IndexStatus::Ready),
+            IndexedRoot {
+                progress: IndexProgress {
+                    indexed: 62,
+                    failed: 1,
+                    ..IndexProgress::default()
+                },
+                ..root("Letters", IndexStatus::Ready)
+            },
             root("Recipes", IndexStatus::Ready),
             root("Taxes", IndexStatus::Ready),
             root("Photos", IndexStatus::Failed),
@@ -228,10 +235,15 @@ fn knowledge_lists_the_newest_details_folders_and_what_waits(cx: &mut TestAppCon
         let broken = window.find(("knowledge-folder", 3usize));
         assert_eq!(
             broken.label(),
-            Some("Photos. Could not be read"),
+            Some("Photos. Could not be read to the end"),
             "the folder that needs a person comes first"
         );
         assert!(broken.bounds().top() < window.find(("knowledge-folder", 0usize)).bounds().top());
+        assert_eq!(
+            window.find(("knowledge-folder", 0usize)).label(),
+            Some("Letters. Read, 62 files. 1 file could not be read"),
+            "the home page says what the Folders page says"
+        );
         assert!(
             window.try_find(("knowledge-folder", 2usize)).is_none(),
             "three folders, and See all for the rest"

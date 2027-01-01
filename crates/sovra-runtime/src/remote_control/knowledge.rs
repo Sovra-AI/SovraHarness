@@ -436,7 +436,7 @@ impl PhoneKnowledge {
             && found.metadata.origin == MemorySourceOrigin::UserStatement
             && !found.episode.content.trim().is_empty();
         (
-            theirs.then(|| Original {
+            theirs.then_some(Original {
                 words: found.episode.content,
                 at: found.episode.occurred_at,
             }),

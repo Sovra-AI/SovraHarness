@@ -263,7 +263,7 @@ impl Shell {
         self.file_index.knowledge.wait = Some(cx.spawn(async move |shell, cx| {
             cx.background_executor().timer(AFTER_TYPING).await;
             // The window may be gone, and then nobody waits for it.
-            let _ = shell.update(cx, |shell, cx| shell.search_file_knowledge(cx));
+            let _ = shell.update(cx, Self::search_file_knowledge);
         }));
     }
 
@@ -776,9 +776,14 @@ fn nothing(shell: &Shell, page: &GraphPage, cx: &mut Context<Shell>) -> AnyEleme
                 .into_any_element(),
             ),
         )
-    } else {
+    } else if shell.file_index.state.still_reading() {
         (
             "There are no links yet. Sovra adds them while it reads your folders.".to_owned(),
+            None,
+        )
+    } else {
+        (
+            "There are no links yet. Sovra adds one when a file says how two things belong together, such as “The party depends on dry weather”.".to_owned(),
             None,
         )
     };

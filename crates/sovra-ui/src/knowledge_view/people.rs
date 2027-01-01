@@ -375,12 +375,12 @@ fn numbers(person: &Person) -> Vec<&Handle> {
         .collect()
 }
 
-fn group_title(group: &SyncedGroup) -> String {
-    if group.subject.is_empty() {
-        "WhatsApp group".to_owned()
-    } else {
-        group.subject.clone()
-    }
+/// Asks for something to do with people. False when it could not be asked.
+fn ask(command: ConnectionCommand, cx: &App) -> bool {
+    cx.global::<RuntimeClient>()
+        .0
+        .send(Command::Connections(command))
+        .is_ok()
 }
 
 impl Shell {
@@ -413,13 +413,6 @@ impl Shell {
         self.people_page
             .typed
             .get_mut(self.people_selected.as_deref()?)
-    }
-
-    fn send_people(&self, command: ConnectionCommand, cx: &Context<Self>) -> bool {
-        cx.global::<RuntimeClient>()
-            .0
-            .send(Command::Connections(command))
-            .is_ok()
     }
 
     /// Somebody was chosen in the list: they open with the keyboard in the
@@ -628,7 +621,7 @@ impl Shell {
         then: Option<Said>,
         cx: &mut Context<Self>,
     ) {
-        let sent = self.send_people(command, cx);
+        let sent = ask(command, cx);
         let open = &mut self.people_page.open;
         open.said = None;
         open.taken = None;
@@ -702,7 +695,7 @@ impl Shell {
         let problem = if text.is_empty() {
             Some(NO_WORDS)
         } else {
-            let sent = self.send_people(
+            let sent = ask(
                 ConnectionCommand::PrepareMessage {
                     session_id: self.workspace().session_id.clone(),
                     channel: ChannelKind::WhatsApp,
@@ -763,7 +756,7 @@ impl Shell {
     }
 
     fn ask_whatsapp_for_people(&mut self, cx: &mut Context<Self>) {
-        self.people_page.asking = self.send_people(ConnectionCommand::AskForPeople, cx);
+        self.people_page.asking = ask(ConnectionCommand::AskForPeople, cx);
         cx.notify();
     }
 }
@@ -780,32 +773,41 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         .borrow_mut()
         .sync(shell.people_revision, &connections.people, &query);
     let beside = page.room.fits_detail_pane();
-    let inside = if connections.people.people.is_empty() && connections.groups.is_empty() {
-        nobody_yet(shell, cx)
-    } else {
-        match (shell.people_open(), beside) {
-            (Some(open), false) => opened(shell, open, false, cx),
-            (None, false) => list(shell, &query, cx),
-            (open, true) => h_flex()
-                .w_full()
-                .min_w_0()
-                .items_start()
-                .gap(t.space.large)
-                .child(
-                    div()
-                        .w(t.layout.detail_width)
-                        .flex_shrink_0()
-                        .child(list(shell, &query, cx)),
-                )
-                .child(div().flex_1().min_w_0().pt(page.down).child(match open {
-                    Some(open) => opened(shell, open, true, cx),
-                    None => {
-                        parts::caption("people-choose", "Choose somebody to write to them.", cx)
-                    }
-                }))
-                .into_any_element(),
-        }
-    };
+    let inside =
+        if connections.people.people.is_empty() && connections.groups.is_empty() {
+            nobody_yet(shell, cx)
+        } else {
+            match (shell.people_open(), beside) {
+                (Some(open), false) => opened(shell, open, false, cx),
+                (None, false) => list(shell, &query, cx),
+                (open, true) => {
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .gap(t.space.large)
+                        .child(
+                            div()
+                                .w(t.layout.detail_width)
+                                .flex_shrink_0()
+                                .child(list(shell, &query, cx)),
+                        )
+                        .child(div().flex_1().min_w_0().pt(page.down).child(
+                            if let Some(open) = open {
+                                opened(shell, open, true, cx)
+                            } else {
+                                let words = if lists_groups(shell) {
+                                    "Choose a group to write to it."
+                                } else {
+                                    "Choose somebody to write to them."
+                                };
+                                parts::caption("people-choose", words, cx)
+                            },
+                        ))
+                        .into_any_element()
+                }
+            }
+        };
     let drawn = Rc::clone(&page.drawn);
     v_flex()
         .id("people-list")
@@ -956,9 +958,9 @@ fn nobody_yet(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 /// The press that asks `WhatsApp` for its people, and that it was asked.
 fn ask_again(shell: &Shell, words: &'static str, cx: &mut Context<Shell>) -> AnyElement {
+    const ASKING: &str = "Asking WhatsApp for your people…";
     if shell.people_page.asking {
         let t = design::tokens(cx);
-        const ASKING: &str = "Asking WhatsApp for your people…";
         return design::announced(
             div()
                 .id("people-asking")
@@ -1006,6 +1008,19 @@ fn sync_problem(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     ))
 }
 
+/// Whether the groups are listed and not the people.
+fn lists_groups(shell: &Shell) -> bool {
+    let connections = &shell.workspace().connections;
+    if connections.people.people.is_empty() || connections.groups.is_empty() {
+        return connections.people.people.is_empty();
+    }
+    match shell.people_open() {
+        Some(Open::Person(_)) => false,
+        Some(Open::Group(_)) => true,
+        None => shell.people_page.groups,
+    }
+}
+
 /// The search box and, under it, the people or the groups it finds.
 fn list(shell: &Shell, query: &str, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
@@ -1020,15 +1035,7 @@ fn list(shell: &Shell, query: &str, cx: &mut Context<Shell>) -> AnyElement {
         .collect();
     let found = shell.people_page.found.borrow().matches.len();
     let both = !people.is_empty() && !connections.groups.is_empty();
-    let of_groups = if both {
-        match shell.people_open() {
-            Some(Open::Person(_)) => false,
-            Some(Open::Group(_)) => true,
-            None => shell.people_page.groups,
-        }
-    } else {
-        people.is_empty()
-    };
+    let of_groups = lists_groups(shell);
     let choice = both.then(|| {
         let tab =
             |id: &'static str, name: &str, count: usize, groups: bool, cx: &Context<Shell>| {
@@ -1208,7 +1215,7 @@ fn groups_found(
             ("whatsapp-group-card", index).into(),
             ("whatsapp-group-kind", index).into(),
             ("whatsapp-group-unsent", index).into(),
-            (None, group_title(group), "WhatsApp group".to_owned()),
+            (None, group.title().to_owned(), "WhatsApp group".to_owned()),
             cx,
         ));
     }
@@ -1332,7 +1339,7 @@ fn opened(shell: &Shell, open: Open<'_>, beside: bool, cx: &mut Context<Shell>) 
         ),
         Open::Group(group) => (
             ("whatsapp-group-open", place_of(shell, open)).into(),
-            group_title(group),
+            group.title().to_owned(),
             None,
             "WhatsApp group".to_owned(),
         ),
@@ -1482,7 +1489,7 @@ fn group_body(shell: &Shell, group: &SyncedGroup, cx: &mut Context<Shell>) -> Ve
                 .child(design::paragraph(words))
         }));
     vec![
-        writing(shell, &group_title(group), press, cx),
+        writing(shell, group.title(), press, cx),
         details.into_any_element(),
     ]
 }
@@ -2019,7 +2026,7 @@ mod tests {
             found.sync(1, &book, "person 29");
         }
         assert_eq!(found.searches, 1);
-        assert!(!found.matches.is_empty());
+        assert_ne!(found.matches, [] as [usize; 0]);
         found.sync(1, &book, "");
         assert_eq!((found.searches, found.matches.len()), (2, 3_000));
         // The same query after the address book changed.

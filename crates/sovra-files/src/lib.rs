@@ -637,7 +637,7 @@ fn prepare_for(
                 decoded.foreground()
             )
         } else {
-            attachment.note = Some("No searchable text was extracted from this media file. Its filename is searchable. Attach it in chat to use a suitable picture, audio or video model.".into());
+            attachment.note = Some(sovra_core::file_index::NO_WORDS_IN_MEDIA.into());
             String::new()
         }
     } else if mime.starts_with("image/") {
@@ -930,7 +930,9 @@ fn read_single_document(
             undecodable = Some(known);
             known
         } {
-            warnings.push(format!("{name}: The file could not be decoded as text. Readable byte fragments are not treated as document content."));
+            warnings.push(format!(
+                "{name}: No words could be read in this file, so it is left out."
+            ));
             continue;
         }
         warnings.extend(
@@ -955,7 +957,7 @@ fn inspected(mut attachment: Attachment, bytes: &[u8], mode: ReadMode) -> FileCo
     attachment.note = Some(if bytes.is_empty() {
         "This file is empty. There is no content to read.".into()
     } else if mode.indexed() {
-        "No readable document text was decoded. Its filename and size remain in the file list. Attach it in chat for format and byte inspection, or export a readable copy from its original app and refresh the folder.".into()
+        sovra_core::file_index::NO_WORDS.into()
     } else {
         "File inspection available. Its contents have not been fully decoded; I can examine its format, readable fragments, and bytes.".into()
     });

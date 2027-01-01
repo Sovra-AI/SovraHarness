@@ -334,11 +334,19 @@ impl IndexRuntime {
                                             request_id,
                                             passages: result.passages,
                                         }));
-                                    if !result.notices.is_empty() {
+                                    // The notices are worded for a helper.
+                                    let told: Vec<_> = result
+                                        .notices
+                                        .iter()
+                                        .filter_map(|notice| {
+                                            sovra_core::file_index::semantic::for_person(notice)
+                                        })
+                                        .collect();
+                                    if !told.is_empty() {
                                         let _ = events.try_send(Event::FileIndex(
                                             IndexEvent::SearchNotice {
                                                 request_id,
-                                                message: result.notices.join(" "),
+                                                message: told.join(" "),
                                             },
                                         ));
                                     }

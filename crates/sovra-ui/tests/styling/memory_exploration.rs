@@ -59,7 +59,7 @@ pub(super) fn about_you(
     cx.update_window(window.into(), |_, window, cx| {
         crate::knowledge_support::open(window, "knowledge-memories", cx);
     })
-    .unwrap();
+    .expect("the window");
     let load = asked(commands).expect("the page asks for its list when it opens");
     assert!(matches!(load.action, MemoryAction::List(_)));
     respond(events, load.request_id, MemoryReviewResult::Page(page));

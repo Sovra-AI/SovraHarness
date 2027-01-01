@@ -3,6 +3,7 @@
 
 use super::*;
 use parts::{Line, State};
+use sovra_core::file_index::semantic;
 
 /// How many of a group show before all of it is asked for.
 const SHOWN: usize = 3;
@@ -157,12 +158,12 @@ pub(crate) fn results(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElemen
     if shown.found.is_empty() {
         return column
             .child(nothing(shell, shown, cx))
-            .children(notices(&shown.report, cx));
+            .children(notices(shell, &shown.report, cx));
     }
     column
         .child(filters(view, shown, cx))
         .child(found(shell, shown, cx))
-        .children(notices(&shown.report, cx))
+        .children(notices(shell, &shown.report, cx))
         .children(map::section(shell, shown, cx))
 }
 
@@ -351,12 +352,20 @@ fn nothing(shell: &Shell, shown: &Shown, cx: &mut Context<Shell>) -> impl IntoEl
 }
 
 /// What a source could not say, such as a folder that is not read to the end.
-fn notices(report: &Exploration, cx: &App) -> Option<AnyElement> {
-    let notes: Vec<_> = report
-        .notices
-        .iter()
-        .filter(|note| !map::is_about_links(note))
-        .collect();
+fn notices(shell: &Shell, report: &Exploration, cx: &App) -> Option<AnyElement> {
+    // Without a folder there is nothing to say about how files were searched.
+    let folders = !shell.file_index.state.roots.is_empty();
+    let mut notes = Vec::new();
+    for note in &report.notices {
+        let Some(told) = semantic::for_person(note) else {
+            continue;
+        };
+        let about_files = told != *note;
+        if map::is_about_links(note) || (about_files && !folders) || notes.contains(&told) {
+            continue;
+        }
+        notes.push(told);
+    }
     if notes.is_empty() {
         return None;
     }
@@ -368,7 +377,7 @@ fn notices(report: &Exploration, cx: &App) -> Option<AnyElement> {
             .gap(t.space.compact)
             .px(t.space.small)
             .children(notes.into_iter().enumerate().map(|(i, note)| {
-                let words = notice(note);
+                let words = notice(&note);
                 div()
                     .id(("explore-summary", i))
                     .test_support()

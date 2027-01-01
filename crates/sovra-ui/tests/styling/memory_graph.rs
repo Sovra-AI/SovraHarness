@@ -346,6 +346,17 @@ fn memory_graph_is_readable_at_every_size(cx: &mut TestAppContext) {
                 window.render_frame(cx);
                 assert_eq!(node_labels(window).len(), overview_count);
                 assert!(window.try_find("memory-graph-focus-status").is_none());
+                // Regression: the list stood under the picture, where nobody saw it
+                // come in a small window.
+                reveal(window, "memory-graph-list-toggle", cx);
+                window.click("memory-graph-list-toggle", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("memory-graph-list").is_some());
+                assert!(window.try_find("memory-graph-canvas").is_none());
+                assert!(window.try_find("memory-graph-zoom-in").is_none());
+                window.click("memory-graph-list-toggle", cx);
+                window.render_frame(cx);
+                assert!(window.try_find("memory-graph-canvas").is_some());
             })
             .unwrap();
             open_part(window, "memory-open-repeats", cx);

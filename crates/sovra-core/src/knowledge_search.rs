@@ -476,7 +476,7 @@ mod tests {
 
     #[test]
     fn an_empty_search_finds_nobody() {
-        assert!(found("  ", &report(vec![]), &book(&["Mia Ito"])).is_empty());
+        assert_eq!(found("  ", &report(vec![]), &book(&["Mia Ito"])), []);
     }
 
     #[test]
@@ -561,7 +561,7 @@ mod tests {
             found("mia", &report(vec![]), &some),
             found("mia", &report(vec![]), &book(&names))
         );
-        assert!(people_for(" ", &book(&names)).people.is_empty());
+        assert_eq!(people_for(" ", &book(&names)).people, []);
     }
 
     #[test]

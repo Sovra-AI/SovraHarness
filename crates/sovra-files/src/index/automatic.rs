@@ -539,7 +539,7 @@ fn process(db: &mut Connection, job: &Job, zone: &LocalZone) -> Result<()> {
     let origin = GraphOrigin {
         session_id: "local-file-index".into(),
         invocation_id: "source-analysis-v1".into(),
-        agent: "Automatic file analysis".into(),
+        agent: sovra_core::file_index::automatic::BY_ITSELF.into(),
     };
     for (draft, tier) in reading.claims {
         if let RelationKind::Property(prop) = &draft.relations[0].relation

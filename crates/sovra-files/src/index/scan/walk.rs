@@ -296,7 +296,7 @@ fn find(
             })
         }
         Ok(_) => refused(path, NOT_ORDINARY.into()),
-        Err(error) => refused(path, error.to_string()),
+        Err(error) => refused(path, trouble(error.kind())),
     }
 }
 

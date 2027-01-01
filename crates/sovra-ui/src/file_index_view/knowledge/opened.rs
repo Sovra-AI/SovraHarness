@@ -13,6 +13,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
     prelude::FluentBuilder as _,
 };
+use sovra_core::file_index::automatic::BY_ITSELF;
 use sovra_core::file_index::graph::{
     GraphDirection, GraphEndpoint, GraphPage, GraphQuery, GraphRelation, GraphSource,
 };
@@ -195,6 +196,9 @@ fn facts(
     };
     let saved = date(link.basis.recorded_at, &zone);
     let saved = match &link.origin {
+        Some(origin) if origin.agent == BY_ITSELF => {
+            format!("{saved}, by Sovra while it read the file")
+        }
         Some(origin) => format!("{saved}, by {}", origin.agent),
         None => saved,
     };

@@ -225,7 +225,7 @@ fn bar(s: &MapView, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
                         .sovra_text(TextRole::SectionTitle, cx)
                         .child("The whole map"),
                 )
-                .when(!compact, |title| title.child(count(s, cx))),
+                .when(!compact && !s.bare, |title| title.child(count(s, cx))),
         )
         .child(filters)
         .child(list)
@@ -581,7 +581,7 @@ fn filters(s: &MapView, wide: bool, cx: &mut Context<Shell>) -> impl IntoElement
                 .min_w_0()
                 .gap(t.space.large)
                 .when(s.width == design::WidthClass::Compact, |panel| {
-                    panel.child(count(s, cx))
+                    panel.when(!s.bare, |panel| panel.child(count(s, cx)))
                 })
                 .child(find)
                 .child(

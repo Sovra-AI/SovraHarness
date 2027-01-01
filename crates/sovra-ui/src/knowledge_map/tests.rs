@@ -544,6 +544,7 @@ fn an_empty_map_says_what_it_shows_and_where_to_begin(cx: &mut TestAppContext) {
         map.answer(Ok(hubs), cx);
         map.on_screen(cx, |window, _| {
             assert!(window.find("atlas-empty").visible());
+            assert!(window.try_find("atlas-count").is_none(), "nothing counts");
             assert!(window.try_find("atlas-add-folder").is_some());
             assert!(window.try_find("atlas-tell").is_some());
             assert!(window.try_find("atlas-show-all").is_none());

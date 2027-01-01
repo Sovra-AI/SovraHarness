@@ -127,7 +127,7 @@ impl MemoryView {
             .child(self.words_and_actions(detail, cx))
             .child(self.comes_from(detail, cx))
             .children(self.said_before(detail, cx))
-            .children(self.names_in(detail, cx))
+            .children(Self::names_in(detail, cx))
             .child(self.connected_details(detail, cx))
             .child(self.more_about(detail, cx))
             .into_any_element()
@@ -741,7 +741,7 @@ impl MemoryView {
         )
     }
 
-    fn names_in(&self, detail: &MemoryDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn names_in(detail: &MemoryDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         if detail.fact.entities.is_empty() {
             return None;
         }
@@ -752,7 +752,11 @@ impl MemoryView {
                 "People, places and projects in it",
                 cx,
             )
-            .child(self.subject_buttons(&detail.fact, "memory-detail-subject", cx))
+            .child(Self::subject_buttons(
+                &detail.fact,
+                "memory-detail-subject",
+                cx,
+            ))
             .into_any_element(),
         )
     }
@@ -1139,7 +1143,7 @@ impl MemoryView {
             known: groups.problem.clone(),
             wait: Some(cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(SHARE_WAIT).await;
-                let _ = view.update(cx, |view, cx| view.share_unanswered(cx));
+                let _ = view.update(cx, Self::share_unanswered);
             })),
         })
     }
@@ -1242,7 +1246,6 @@ impl MemoryView {
 
     /// The names in a detail. Each shows what else mentions it.
     pub(super) fn subject_buttons(
-        &self,
         fact: &sovra_core::Fact,
         prefix: &'static str,
         cx: &mut Context<Self>,

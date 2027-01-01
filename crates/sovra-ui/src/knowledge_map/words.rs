@@ -134,6 +134,10 @@ fn plain(node: &mut Node) {
             }
         }
         "claim" => {
+            // It stands as a name here, and a name has no full stop.
+            if node.label.ends_with('.') && !node.label.ends_with("..") {
+                node.label.pop();
+            }
             if let Some((says, known)) = node.detail.rsplit_once("\nEvidence · ") {
                 node.detail = format!("{says}\n{}", how_known(known));
             }
@@ -318,7 +322,7 @@ mod tests {
             ),
             (
                 "claim:1",
-                "Mia runs it",
+                "Mia runs it.",
                 "Mia runs it\nEvidence · ModelInference · older file version · replaced",
             ),
         ] {
@@ -341,6 +345,7 @@ mod tests {
             page.nodes["fact:1"].detail,
             "In use. Saved on 2026-03-01.\nMia runs it"
         );
+        assert_eq!(page.nodes["claim:1"].label, "Mia runs it");
         assert_eq!(
             page.nodes["claim:1"].detail,
             "Mia runs it\nA helper’s reading, not checked. The file has changed since. It was replaced since."

@@ -840,6 +840,10 @@ fn stored_whatsapp_group_shows_on_people_and_prepares_without_sending(cx: &mut T
             "groups are a list of their own"
         );
         window.click("people-show-groups", cx);
+        window.render_frame(cx);
+        if let Some(hint) = window.try_find("people-choose") {
+            assert_eq!(hint.label(), Some("Choose a group to write to it."));
+        }
         scroll_into(window, ("whatsapp-group-card", 0usize), cx);
         window.click(("whatsapp-group-card", 0usize), cx);
         write(&shell, "The school gate opens at 3.", window, cx);

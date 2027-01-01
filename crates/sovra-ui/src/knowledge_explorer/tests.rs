@@ -327,7 +327,7 @@ fn typing_waits_for_the_last_letter_and_sends_one_search(cx: &mut TestAppContext
     );
     assert_ne!(first.id, second.id);
     page.wait(2_000, cx);
-    assert!(page.sent().is_empty());
+    assert_eq!(page.sent(), []);
 }
 
 #[gpui_kit::test]
@@ -339,11 +339,11 @@ fn a_late_answer_to_older_words_is_dropped(cx: &mut TestAppContext) {
     page.write(" cake", cx);
     // Dropped already while nothing newer has been sent.
     page.answer(old.id, vec![file("old.txt", "lemon")], cx);
-    assert!(page.names(cx).is_empty());
+    assert_eq!(page.names(cx), [] as [String; 0]);
     page.wait(310, cx);
     let new = page.one_sent();
     page.answer(old.id, vec![file("old.txt", "lemon")], cx);
-    assert!(page.names(cx).is_empty());
+    assert_eq!(page.names(cx), [] as [String; 0]);
     page.answer(new.id, vec![file("new.txt", "lemon cake")], cx);
     assert_eq!(page.names(cx), ["new.txt"]);
     page.fail(old.id, "Too late.", cx);
@@ -407,7 +407,7 @@ fn the_home_page_gives_way_once_and_is_back_with_an_empty_box(cx: &mut TestAppCo
     page.draw(cx);
     assert!(page.there("knowledge-home", cx), "at once");
     page.wait(2_000, cx);
-    assert!(page.sent().is_empty());
+    assert_eq!(page.sent(), []);
     assert!(page.there("knowledge-home", cx));
 }
 
@@ -417,15 +417,59 @@ fn an_empty_search_keeps_the_results(cx: &mut TestAppContext) {
     // With nothing in the box nothing happens.
     page.on(cx, |window, cx| window.click("explore-query", cx));
     page.press("enter", cx);
-    assert!(page.sent().is_empty());
+    assert_eq!(page.sent(), []);
     assert!(page.there("knowledge-home", cx));
     page.search("lemon", vec![file("lemon.txt", "lemon")], cx);
     // A space asks for nothing new.
     page.write("  ", cx);
     page.wait(1_000, cx);
-    assert!(page.sent().is_empty());
+    assert_eq!(page.sent(), []);
     assert_eq!(page.names(cx), ["lemon.txt"]);
     assert!(!page.there("explore-renewing", cx));
+}
+
+/// Regression: what a helper is told about a search stood word for word under
+/// what a person had searched for, also when no folder was ever added.
+#[gpui_kit::test]
+fn how_files_were_searched_is_said_plainly_and_only_with_a_folder(cx: &mut TestAppContext) {
+    use sovra_core::file_index::semantic;
+    let page = Page::open(cx);
+    let notices = || {
+        vec![
+            semantic::vector_off_notice().to_owned(),
+            semantic::empty_result_notice().to_owned(),
+        ]
+    };
+    let search = |words: &str, excerpts: Vec<Excerpt>, cx: &mut TestAppContext| {
+        page.write(words, cx);
+        page.press("enter", cx);
+        let id = page.one_sent().id;
+        let result = Exploration::from_excerpts(
+            excerpts,
+            &AnalysisOptions::default(),
+            &sovra_core::LocalZone::utc(),
+            notices(),
+        )
+        .unwrap();
+        page.tell(
+            Event::Explored {
+                request_id: id,
+                result: Ok(result),
+            },
+            cx,
+        );
+    };
+    search("mia", vec![], cx);
+    assert!(page.there("explore-nothing", cx));
+    assert!(!page.there(("explore-summary", 0usize), cx));
+
+    page.tell(folders(IndexStatus::Ready, Some(1)), cx);
+    search(" lemon", mixed(), cx);
+    assert_eq!(
+        page.label(("explore-summary", 0usize), cx),
+        "Search by meaning is off for your folders. Your files were searched for the words alone."
+    );
+    assert!(!page.there(("explore-summary", 1usize), cx));
 }
 
 #[gpui_kit::test]
@@ -877,7 +921,7 @@ fn too_many_words_are_not_sent(cx: &mut TestAppContext) {
         });
     });
     page.press("enter", cx);
-    assert!(page.sent().is_empty());
+    assert_eq!(page.sent(), []);
     assert!(page.label("explore-problem", cx).contains("too long"));
 }
 

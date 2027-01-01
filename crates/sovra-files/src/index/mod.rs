@@ -852,13 +852,16 @@ impl FileIndex for LocalFileIndex {
                  INSERT INTO index_auto_counts(facet,label,n)
                      SELECT 'finding',category,count(*) FROM index_auto_findings GROUP BY category;
                  INSERT INTO index_auto_counts(facet,label,n)
-                     SELECT facet,label,count(*) FROM index_auto_terms GROUP BY facet,label;
-                 UPDATE index_auto_state SET revision=revision+1;",
+                     SELECT facet,label,count(*) FROM index_auto_terms GROUP BY facet,label;",
             )
             .map_err(|error| db_error(&error))?;
         }
         restore_row_triggers(&tx, &triggers)?;
         tx.execute("DELETE FROM index_roots WHERE id=?1", [root_id])
+            .map_err(|error| db_error(&error))?;
+        // What is on screen about the files is counted again, also when little
+        // or nothing went with the folder.
+        tx.execute("UPDATE index_auto_state SET revision=revision+1", [])
             .map_err(|error| db_error(&error))?;
         tx.commit().map_err(|error| db_error(&error))?;
         let _ = db.execute_batch("PRAGMA optimize;");

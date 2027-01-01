@@ -37,7 +37,10 @@ pub use catalogue::{
     CatalogCoverage, CatalogCursor, CatalogEntry, CatalogFilter, CatalogGroup, CatalogGroupBy,
     CatalogPage, CatalogQuery, ExtractionState,
 };
-pub use report::{NoticeCursor, NoticeKind, NoticePage, NoticeQuery, ReportState, ScanNotice};
+pub use report::{
+    NO_WORDS, NO_WORDS_IN_MEDIA, NoticeCursor, NoticeKind, NoticePage, NoticeQuery, ReportState,
+    ScanNotice,
+};
 
 pub const MAX_INDEX_ENTRIES: u64 = 100_000;
 pub const MAX_INDEX_ISSUES: usize = 50;
@@ -443,22 +446,20 @@ impl IndexState {
         let mut checked = 0;
         let mut attention = 0;
         let mut left_out = 0;
+        // Every folder counts once, so the numbers add up to how many there are.
         for root in &self.roots {
             match root.status {
                 IndexStatus::Scanning => reading += 1,
                 IndexStatus::Pending if root.auto_refresh => waiting += 1,
                 IndexStatus::Pending => paused += 1,
+                IndexStatus::Cancelled | IndexStatus::Interrupted | IndexStatus::Failed => {
+                    attention += 1;
+                }
+                IndexStatus::Ready if root.progress.failed > 0 => attention += 1,
+                IndexStatus::Ready if !root.issues.is_empty() || root.progress.skipped > 0 => {
+                    left_out += 1;
+                }
                 IndexStatus::Ready => checked += 1,
-                IndexStatus::Cancelled | IndexStatus::Interrupted | IndexStatus::Failed => {}
-            }
-            if matches!(
-                root.status,
-                IndexStatus::Cancelled | IndexStatus::Interrupted | IndexStatus::Failed
-            ) || root.progress.failed > 0
-            {
-                attention += 1;
-            } else if !root.issues.is_empty() || root.progress.skipped > 0 {
-                left_out += 1;
             }
         }
         let count = self.roots.len();
@@ -470,7 +471,7 @@ impl IndexState {
             (paused, "paused"),
             (checked, "read"),
             (attention, "not fully read"),
-            (left_out, "with something left out"),
+            (left_out, "read, with something left out"),
         ] {
             if count > 0 {
                 summary.push(' ');
@@ -481,6 +482,18 @@ impl IndexState {
             }
         }
         summary
+    }
+
+    /// Whether a folder is being read, or its files are still being sorted.
+    pub fn still_reading(&self) -> bool {
+        self.roots.iter().any(|root| match root.status {
+            IndexStatus::Scanning => true,
+            IndexStatus::Pending => root.auto_refresh,
+            IndexStatus::Ready
+            | IndexStatus::Cancelled
+            | IndexStatus::Interrupted
+            | IndexStatus::Failed => false,
+        }) || matches!(&self.discoveries, Some(Ok(overview)) if overview.working)
     }
 
     /// A review starts only from a visible proposal and cannot be submitted twice.
@@ -1343,7 +1356,7 @@ mod tests {
         state.roots[0].progress.skipped = 1;
         assert_eq!(
             state.capture_summary(),
-            "1 folder. 1 read. 1 with something left out."
+            "1 folder. 1 read, with something left out."
         );
         for status in [
             IndexStatus::Scanning,
@@ -1364,7 +1377,7 @@ mod tests {
         });
         assert_eq!(
             state.capture_summary(),
-            "7 folders. 1 being read now. 1 waiting to be read. 1 paused. 1 read. 3 not fully read. 1 with something left out."
+            "7 folders. 1 being read now. 1 waiting to be read. 1 paused. 3 not fully read. 1 read, with something left out."
         );
     }
 

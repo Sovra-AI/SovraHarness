@@ -989,7 +989,7 @@ impl<'a> Writer<'a> {
                 ExtractionState::Text
             };
             let note = if state == ExtractionState::MetadataOnly {
-                prepared.attachment.note.or_else(|| Some("No searchable text was extracted. Attach this file in chat for inspection with a suitable model.".into()))
+                prepared.attachment.note.or_else(|| Some("No words could be read in this file. You can still find it by its name. Add it to a chat to ask about it.".into()))
             } else {
                 prepared.attachment.note
             };
@@ -1168,9 +1168,10 @@ fn extraction_notice(
     detail: Option<&str>,
 ) {
     let (kind, otherwise) = match state {
-        ExtractionState::MetadataOnly => {
-            (NoticeKind::Unreadable, "No searchable text was extracted.")
-        }
+        ExtractionState::MetadataOnly => (
+            NoticeKind::Unreadable,
+            "No words could be read in this file.",
+        ),
         ExtractionState::PartialText => (
             NoticeKind::Partial,
             "Some content could not be read. Check the original file.",

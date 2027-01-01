@@ -6,7 +6,7 @@
 use super::*;
 use crate::projects_view::parts::{self, Line, State};
 use gpui_kit::{AnyElement, Role, SharedString};
-use sovra_core::file_index::{IndexStatus, IndexedRoot, live::ScanPicture};
+use sovra_core::file_index::{IndexStatus, IndexedRoot};
 use sovra_core::{
     MemoryAction, MemoryListQuery, MemoryReviewEvent, MemoryStatus, format_relative_time,
 };
@@ -319,7 +319,7 @@ fn folders(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .into_any_element();
     }
     part.children(first_to_look_at(roots).into_iter().map(|(index, root)| {
-        let (name, detail, state) = folder_words(root);
+        let (name, detail, state) = shell.file_index.in_words(root);
         let id = root.id.clone();
         parts::row(cx).child(design::in_sight(
             parts::short(
@@ -354,29 +354,6 @@ fn first_to_look_at(roots: &[IndexedRoot]) -> Vec<(usize, &IndexedRoot)> {
     });
     roots.truncate(SHOWN);
     roots
-}
-
-/// A folder's own name, how far reading it has come, and whether that needs
-/// the person's eye.
-fn folder_words(root: &IndexedRoot) -> (String, String, State) {
-    let name = root.path.file_name().map_or_else(
-        || root.path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let (detail, state) = match root.status {
-        IndexStatus::Scanning => (
-            ScanPicture::of(&root.progress).count_line.clone(),
-            State::Fine,
-        ),
-        IndexStatus::Pending if root.auto_refresh => ("Waiting to be read".to_owned(), State::Fine),
-        IndexStatus::Pending => ("Paused".to_owned(), State::Fine),
-        IndexStatus::Ready => ("Read".to_owned(), State::Fine),
-        IndexStatus::Cancelled | IndexStatus::Interrupted => {
-            ("Reading stopped".to_owned(), State::Failed)
-        }
-        IndexStatus::Failed => ("Could not be read".to_owned(), State::Failed),
-    };
-    (name, detail, state)
 }
 
 fn people(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {

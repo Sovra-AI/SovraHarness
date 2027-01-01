@@ -1502,7 +1502,7 @@ mod tests {
         actor.command(join.clone()).await;
         let (book, problems) = people_heard(&told);
         assert_eq!(book.expect("the page hears of it").people.len(), 1);
-        assert!(problems.is_empty());
+        assert_eq!(problems, [] as [(PeopleTopic, String); 0]);
         assert_eq!(
             actor.known_people.read().await.people.len(),
             1,
@@ -1534,7 +1534,7 @@ mod tests {
         };
         actor.command(apart(true)).await;
         let book = people_heard(&told).0.expect("kept");
-        assert!(book.possible_duplicates("person-1", 5).is_empty());
+        assert_eq!(book.possible_duplicates("person-1", 5).len(), 0);
         actor.command(apart(true)).await;
         let (book, problems) = people_heard(&told);
         assert!(
@@ -1640,7 +1640,7 @@ mod tests {
             .collect()
     }
 
-    /// Regression: the page said "Asking WhatsApp for your people…" for good,
+    /// Regression: the page said "Asking `WhatsApp` for your people…" for good,
     /// without a button, when the request was cut off on its way.
     #[tokio::test]
     async fn a_request_for_people_that_is_cut_off_is_told_to_whoever_asked() {
@@ -1705,7 +1705,7 @@ mod tests {
         actor.whatsapp.channel = Some(Arc::new(NoAnswer));
         actor.command(ConnectionCommand::AskForPeople).await;
         actor.begin_contact_pull().await;
-        assert!(lists_heard(&told).is_empty());
+        assert_eq!(lists_heard(&told), []);
         actor
             .contacts_pulled(Ok(sovra_core::connections::AddressBookSnapshot::default()))
             .await;

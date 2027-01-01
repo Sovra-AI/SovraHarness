@@ -47,6 +47,9 @@ mod words;
 /// A phone cannot show the computer's own window for choosing a folder.
 const ON_THE_COMPUTER: &str = "Add folders on the computer itself. From your phone you can look through the folders that are already here, and search in them.";
 
+const OPEN_ALREADY: &str =
+    "A window for choosing folders is open already. Choose your folders there, or close it first.";
+
 pub(crate) struct FileIndexView {
     pub(crate) discovery_source: Option<sovra_core::file_index::PassageRef>,
     knowledge: knowledge::KnowledgeView,
@@ -224,11 +227,23 @@ impl Shell {
     pub(crate) fn choose_index_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The phone is told at once, wherever it is. On Knowledge the words also
         // stand on the page of the folders, and that page opens for them.
-        if crate::remote_control_view::decline_phone_action(ON_THE_COMPUTER, cx) {
-            self.file_index.said = Some(ON_THE_COMPUTER.into());
+        let on_a_phone = crate::remote_control_view::decline_phone_action(ON_THE_COMPUTER, cx);
+        // A second window would take the place of the first one here, and what a
+        // person chooses in the first would go nowhere.
+        let why = if on_a_phone {
+            ON_THE_COMPUTER
+        } else if self.file_index.picker.is_some() {
+            OPEN_ALREADY
+        } else {
+            ""
+        };
+        if !why.is_empty() {
+            self.file_index.said = Some(why.into());
             if self.state.active_tab == NavTab::Knowledge {
                 opened::close(self);
                 self.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
+            } else if !on_a_phone {
+                self.skill_menu.notice = Some(why.to_owned());
             }
             cx.notify();
             return;
@@ -251,6 +266,13 @@ impl Shell {
         self.file_index.picker = Some(cx.spawn_in(window, async move |this, cx| {
             let result = selection.await;
             let _ = this.update_in(cx, |shell, window, cx| {
+                shell.file_index.picker = None;
+                if shell.file_index.said.as_deref() == Some(OPEN_ALREADY) {
+                    shell.file_index.said = None;
+                }
+                if shell.skill_menu.notice.as_deref() == Some(OPEN_ALREADY) {
+                    shell.skill_menu.notice = None;
+                }
                 match result {
                     Ok(Ok(Some(paths))) => {
                         if !paths.is_empty() {
@@ -1275,6 +1297,36 @@ mod tests {
         });
     }
 
+    /// Regression: each press opened one more window, and only what was chosen in
+    /// the last one was added.
+    #[gpui_kit::test]
+    fn a_second_press_points_to_the_window_for_choosing_that_is_open(cx: &mut TestAppContext) {
+        let page = Page::open(vec![root()], (1280., 1000.), 100, cx);
+        page.asked();
+        page.change(cx, |shell, window, cx| {
+            shell.choose_index_folder(window, cx);
+            shell.choose_index_folder(window, cx);
+        });
+        page.see(cx, |window| {
+            assert_eq!(
+                told(window, "index-said"),
+                (gpui_kit::Role::Status, OPEN_ALREADY.into())
+            );
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec!["/chosen/garden".into()]));
+        cx.run_until_parked();
+        assert!(!cx.did_prompt_for_paths(), "there is only one window");
+        assert!(matches!(
+            page.asked().as_slice(),
+            [IndexCommand::AddRoots { paths }] if paths == &[std::path::PathBuf::from("/chosen/garden")]
+        ));
+        // It is closed now, so the next press opens one again.
+        page.change(cx, |shell, window, cx| {
+            shell.choose_index_folder(window, cx);
+        });
+        assert!(cx.did_prompt_for_paths());
+    }
+
     /// Regression: an empty search passed for a failure of everything that was
     /// still waiting, and a folder being forgotten looked normal again.
     #[gpui_kit::test]
@@ -1290,7 +1342,7 @@ mod tests {
         for words in ["", long.as_str()] {
             page.change(cx, |shell, window, cx| {
                 shell.file_index.search.update(cx, |input, cx| {
-                    input.set_value(words.to_owned(), window, cx)
+                    input.set_value(words.to_owned(), window, cx);
                 });
             });
             page.asked();

@@ -61,7 +61,7 @@ pub(crate) fn proposal_from_steps(
     let mut name = format!("helper-{slug}");
     if name.len() > 64 {
         name.truncate(64);
-        name = name.trim_end_matches('-').to_owned();
+        name.truncate(name.trim_end_matches('-').len());
     }
     if !crate::skills::valid_name(&name) {
         return None;

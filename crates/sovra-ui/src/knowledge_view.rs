@@ -238,7 +238,7 @@ pub(crate) fn render_knowledge_view(
                 .min_w_0()
                 .flex_shrink_0()
                 .gap(t.space.large)
-                .when_some(floats, |page, high| page.pt(high))
+                .when_some(floats, gpui_kit::Styled::pt)
                 .children(along)
                 .child(inside)
                 .children(floats.map(design::library::clear_of_bar)),
