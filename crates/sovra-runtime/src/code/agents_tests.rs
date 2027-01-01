@@ -3,7 +3,7 @@
 //! brought into the project.
 
 use super::*;
-use sovra_core::code::starting_point::{self, NoCopy, StartingPoint};
+use sovra_core::code::starting_point::{self, Agreed, NoCopy, StartingPoint};
 use sovra_core::code::{AgentStart, PermissionMode};
 
 /// Keep the short test prompts as names. A naming request must neither trigger
@@ -295,11 +295,13 @@ async fn a_folder_with_no_history_is_asked_about_once_then_each_agent_gets_a_cop
         start,
         files,
         private,
+        secret,
     } = asked
     else {
         panic!("the person is asked first: {asked:?}");
     };
     assert_eq!((files, private), (2, 1), "the .env is left out and counted");
+    assert_eq!(secret, Vec::<String>::new());
     assert_eq!(
         starting_point::question(files),
         "To give each session its own copy, Sovra needs to save a starting point of this folder (2 files). Save it?"
@@ -313,7 +315,7 @@ async fn a_folder_with_no_history_is_asked_about_once_then_each_agent_gets_a_cop
     send(
         &client,
         CodeCommand::StartAgent(AgentStart {
-            starting_point: StartingPoint::Save,
+            starting_point: StartingPoint::Save(Agreed::default()),
             ..start
         }),
     );
@@ -346,6 +348,149 @@ async fn a_folder_with_no_history_is_asked_about_once_then_each_agent_gets_a_cop
     };
     assert_ne!(second.folder, first.folder);
     assert!(second.worktree_root.is_some());
+    stop(client).await;
+}
+
+/// A made-up key, in two parts so that no credential check takes this file for a leak.
+fn settings_with_a_key() -> String {
+    format!("const key = \"{}{}\";\n", "AKIA", "MADEUPKEY0000000")
+}
+
+#[tokio::test]
+async fn a_password_that_appears_after_the_question_is_asked_about_before_the_save() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = plain_project(root.path());
+    std::fs::write(folder.join("config.js"), settings_with_a_key()).unwrap();
+    let client = client_without_files(&root.path().join("code"));
+    let question = async || {
+        let asked = event(&client, |event| {
+            matches!(
+                event,
+                CodeEvent::StartingPointNeeded { .. }
+                    | CodeEvent::StartingPointSaved { .. }
+                    | CodeEvent::AgentNotStarted { .. }
+            )
+        })
+        .await;
+        match asked {
+            CodeEvent::StartingPointNeeded {
+                start,
+                files,
+                secret,
+                ..
+            } => (start, files, secret),
+            other => panic!("the person is asked: {other:?}"),
+        }
+    };
+    send(&client, start_with(&folder, StartingPoint::Ask));
+    let (start, files, secret) = question().await;
+    assert_eq!((files, secret), (2, vec!["config.js".to_owned()]));
+
+    // While the question is open, a second file gets a key.
+    std::fs::write(folder.join("late.js"), settings_with_a_key()).unwrap();
+    let agreed = Agreed {
+        left_out: vec!["config.js".into()],
+        included: Vec::new(),
+    };
+    send(
+        &client,
+        CodeCommand::StartAgent(AgentStart {
+            starting_point: StartingPoint::Save(agreed.clone()),
+            ..start
+        }),
+    );
+    let (again, files, secret) = question().await;
+    assert_eq!(again.starting_point, StartingPoint::Save(agreed));
+    assert_eq!(files, 2);
+    assert_eq!(secret, ["config.js", "late.js"]);
+    assert!(!folder.join(".git").exists(), "nothing is saved yet");
+
+    send(
+        &client,
+        CodeCommand::StartAgent(AgentStart {
+            starting_point: StartingPoint::Save(Agreed {
+                left_out: vec!["config.js".into()],
+                included: vec!["late.js".into()],
+            }),
+            ..again
+        }),
+    );
+    let session = started(&client).await;
+    let copy = Path::new(&session.folder);
+    assert!(copy.join("late.js").exists(), "the one the person ticked");
+    assert!(!copy.join("config.js").exists());
+    stop(client).await;
+}
+
+#[tokio::test]
+async fn work_with_a_password_in_it_is_brought_in_only_after_a_yes_that_names_it() {
+    use sovra_core::code::bring_in::{self, Blocked};
+    let root = tempfile::tempdir().unwrap();
+    let project = super::super::super::git::tests::repository();
+    let folder = project.path().canonicalize().unwrap();
+    let server = office();
+    let client = model_client(root.path(), &server).await;
+    send(
+        &client,
+        start(&folder, "Write the header", PermissionMode::Manual),
+    );
+    let agent = started(&client).await;
+    ended(&client, &agent.id).await;
+    let config = Path::new(&agent.folder).join("config.js");
+    std::fs::write(&config, settings_with_a_key()).unwrap();
+    let bring = |include: &[&str]| CodeCommand::BringIn {
+        session_id: agent.id.clone(),
+        include: include.iter().map(|&path| path.to_owned()).collect(),
+    };
+    let outcome = async || {
+        event(&client, |event| {
+            matches!(
+                event,
+                CodeEvent::NotBroughtIn { .. }
+                    | CodeEvent::BroughtIn { .. }
+                    | CodeEvent::ProjectChangesSaved { .. }
+                    | CodeEvent::GitFailed { .. }
+            )
+        })
+        .await
+    };
+    send(&client, bring(&[]));
+    assert_eq!(
+        outcome().await,
+        CodeEvent::NotBroughtIn {
+            session_id: agent.id.clone(),
+            blocked: Blocked::Secret {
+                files: vec!["config.js".into()],
+            },
+        }
+    );
+    assert!(!folder.join("config.js").exists());
+
+    // The project's own unsaved change to that file holds a key too. Saving it
+    // without having been told about the key is refused.
+    std::fs::write(folder.join("config.js"), settings_with_a_key()).unwrap();
+    let save = |secret: &[&str]| CodeCommand::SaveProjectChanges {
+        session_id: agent.id.clone(),
+        files: vec!["config.js".into()],
+        secret: secret.iter().map(|&path| path.to_owned()).collect(),
+    };
+    send(&client, save(&[]));
+    assert_eq!(
+        outcome().await,
+        CodeEvent::GitFailed {
+            session_id: agent.id.clone(),
+            message: bring_in::CHANGED.into(),
+        }
+    );
+    std::fs::remove_file(folder.join("config.js")).unwrap();
+
+    send(&client, bring(&["config.js"]));
+    let brought = outcome().await;
+    assert!(
+        matches!(brought, CodeEvent::BroughtIn { .. }),
+        "{brought:?}"
+    );
+    assert!(folder.join("config.js").exists());
     stop(client).await;
 }
 
@@ -435,6 +580,7 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
         &client,
         CodeCommand::BringIn {
             session_id: header.id.clone(),
+            include: Vec::new(),
         },
     );
     event(&client, |event| {
@@ -451,6 +597,7 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
         &client,
         CodeCommand::BringIn {
             session_id: footer.id.clone(),
+            include: Vec::new(),
         },
     );
     // The card forgets how the last try went as soon as this one starts.
@@ -486,6 +633,7 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
         CodeCommand::SaveProjectChanges {
             session_id: footer.id.clone(),
             files: vec!["nothing.txt".into()],
+            secret: Vec::new(),
         },
     );
     let refused = event(&client, |event| {
@@ -502,6 +650,7 @@ async fn work_that_clashes_is_named_and_its_agent_is_asked_to_fit_it() {
         CodeCommand::SaveProjectChanges {
             session_id: footer.id.clone(),
             files: vec!["notes.txt".into()],
+            secret: Vec::new(),
         },
     );
     event(&client, |event| {
@@ -591,6 +740,7 @@ async fn git_refresh_clears_stale_bring_in_after_copy_changes_are_merged() {
         &client,
         CodeCommand::BringIn {
             session_id: worker.id.clone(),
+            include: Vec::new(),
         },
     );
     event(&client, |event| {

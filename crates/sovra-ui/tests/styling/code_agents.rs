@@ -691,7 +691,8 @@ fn a_finished_copy_is_brought_in_from_its_conversation(cx: &mut TestAppContext) 
         });
         assert!(
             desk.drain().contains(&Command::Code(CodeCommand::BringIn {
-                session_id: "three".into()
+                session_id: "three".into(),
+                include: Vec::new(),
             })),
             "at {at:?}"
         );
@@ -792,6 +793,58 @@ fn work_that_clashes_or_meets_unsaved_changes_says_what_to_do_at_every_size(
             reveal(window, "code-agents", "code-fit-card-three", cx);
         });
 
+        // Something that looks like a password in the work: named, and brought in only
+        // after a question that names it again.
+        let secret = Blocked::Secret {
+            files: vec!["config.js".into()],
+        };
+        desk.deliver(
+            CodeEvent::NotBroughtIn {
+                session_id: "three".into(),
+                blocked: secret.clone(),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-fit-card-three").is_none());
+            assert_eq!(
+                window.find("code-not-brought-in-card-three").label(),
+                Some(secret.words("Add a photo page").as_str()),
+                "at {at:?}"
+            );
+            reveal(window, "code-agents", "code-bring-anyway-card-three", cx);
+            window.click("code-bring-anyway-card-three", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("code-bring-anyway-question-card-three").label(),
+                Some(bring_in::secret_question("Add a photo page", secret.files()).as_str())
+            );
+        });
+        assert!(
+            !desk
+                .drain()
+                .iter()
+                .any(|command| matches!(command, Command::Code(CodeCommand::BringIn { .. }))),
+            "nothing is brought in before the yes at {at:?}"
+        );
+        desk.draw(cx, |window, cx| {
+            reveal(
+                window,
+                "code-agents",
+                "code-bring-anyway-confirm-card-three",
+                cx,
+            );
+            window.click("code-bring-anyway-confirm-card-three", cx);
+        });
+        assert!(
+            desk.drain().contains(&Command::Code(CodeCommand::BringIn {
+                session_id: "three".into(),
+                include: vec!["config.js".into()],
+            })),
+            "at {at:?}"
+        );
+
         // Unsaved project files: named, and saved only after a question listing them.
         let files = vec!["README.md".to_owned(), "notes.txt".to_owned()];
         desk.deliver(
@@ -799,6 +852,7 @@ fn work_that_clashes_or_meets_unsaved_changes_says_what_to_do_at_every_size(
                 session_id: "three".into(),
                 blocked: Blocked::Unsaved {
                     files: files.clone(),
+                    secret: Vec::new(),
                 },
             },
             cx,
@@ -809,7 +863,7 @@ fn work_that_clashes_or_meets_unsaved_changes_says_what_to_do_at_every_size(
             reveal(window, "code-agents", "code-save-project-card-three", cx);
             window.click("code-save-project-card-three", cx);
             window.render_frame(cx);
-            let question = bring_in::save_question(PROJECT, &files);
+            let question = bring_in::save_question(PROJECT, &files, &[]);
             assert_eq!(
                 window.find("code-save-project-question-card-three").label(),
                 Some(question.as_str())
@@ -837,6 +891,7 @@ fn work_that_clashes_or_meets_unsaved_changes_says_what_to_do_at_every_size(
                 .contains(&Command::Code(CodeCommand::SaveProjectChanges {
                     session_id: "three".into(),
                     files: files.clone(),
+                    secret: Vec::new(),
                 })),
             "at {at:?}"
         );
@@ -3372,7 +3427,8 @@ fn bring_in_and_update_copy_shortcuts_reach_the_agent_they_name(cx: &mut TestApp
     let sent = desk.drain();
     assert!(
         !sent.contains(&Command::Code(CodeCommand::BringIn {
-            session_id: "three".into()
+            session_id: "three".into(),
+            include: Vec::new(),
         })),
         "{sent:?}"
     );

@@ -138,7 +138,9 @@ closes it too. Then, in this order:
   its next step"); only while it works does a line say so, with **Stop and switch**.
 - **Saving your work**: one line says **All saved** or how many files changed since the
   last save (click it to see which). **Save a checkpoint…** saves every change (a git
-  commit of the whole project) with a few words about it. **Try an idea on a new branch…**
+  commit of the whole project) with a few words about it. Unlike
+  [the saves Sovra makes for sessions' own copies](coding-agents.md#what-the-password-check-does-not-see),
+  it does not look for passwords in the files. **Try an idea on a new branch…**
   switches this folder to a new Git branch. Everyone working directly in the
   folder sees that branch. For a separate folder, give the session its own copy.
 - **Advanced**, closed until you press it: **Helper style** (OpenCode's agents such as

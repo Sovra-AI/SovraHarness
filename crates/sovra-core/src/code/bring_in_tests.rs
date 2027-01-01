@@ -64,6 +64,7 @@ fn a_clash_names_the_files_and_whose_work_in_plain_words() {
 fn unsaved_project_files_are_named_and_saying_so_uses_no_tool_words() {
     let one = Blocked::Unsaved {
         files: vec!["README.md".into()],
+        secret: Vec::new(),
     };
     let words = one.words("Fix the footer");
     assert!(words.contains("not saved yet in README.md"), "{words}");
@@ -72,18 +73,55 @@ fn unsaved_project_files_are_named_and_saying_so_uses_no_tool_words() {
     let many: Vec<String> = (1..=8).map(|n| format!("f{n}.txt")).collect();
     let words = Blocked::Unsaved {
         files: many.clone(),
+        secret: Vec::new(),
     }
     .words("x");
     assert!(words.contains("f5.txt and 3 more files"), "{words}");
     assert!(words.contains("those files too"), "{words}");
     plain(&words);
-    let question = save_question("/home/me/garden", &many);
+    let question = save_question("/home/me/garden", &many, &[]);
     plain(&question);
     // Every file it saves is listed, not just a few.
     for file in &many {
         assert!(question.contains(&format!("• {file}")), "{question}");
     }
     assert!(question.contains("“garden”"), "{question}");
+}
+
+#[test]
+fn a_file_with_a_password_is_named_first_in_every_question() {
+    let files: Vec<String> = vec!["README.md".into(), "config.js".into()];
+    let secret = [files[1].clone()];
+    let question = save_question("/home/me/garden", &files, &secret);
+    plain(&question);
+    let first = question.find("looks like a password or key").unwrap();
+    assert!(question.find("• config.js").unwrap() > first, "{question}");
+    assert!(question.find("• README.md").unwrap() > first, "{question}");
+    assert_eq!(question.matches("• config.js").count(), 2, "{question}");
+
+    let work = Blocked::Secret {
+        files: secret.to_vec(),
+    };
+    let words = work.words("Fix the footer");
+    plain(&words);
+    assert!(words.contains("password or key in config.js"), "{words}");
+    assert_eq!(work.files(), secret);
+    let anyway = secret_question("Fix the footer", &secret);
+    plain(&anyway);
+    assert!(
+        anyway.contains("“Fix the footer” in with this file?"),
+        "{anyway}"
+    );
+    assert!(anyway.ends_with("• config.js"), "{anyway}");
+    let many: Vec<String> = (1..=MAX_SAVE_FILES + 2).map(|n| format!("f{n}")).collect();
+    assert!(secret_question("x", &many).ends_with("• 2 more files"));
+
+    // A phone shows the question only when there is no password to decide about.
+    assert!(save_question_shown_exactly("/home/me/garden", &files, &[]).is_some());
+    assert_eq!(
+        save_question_shown_exactly("/home/me/garden", &files, &secret),
+        None
+    );
 }
 
 #[test]
@@ -231,6 +269,7 @@ fn a_clash_waits_on_the_card_until_the_agent_works_again_or_its_work_is_in() {
     assert_eq!(desk.board.get("b").unwrap().blocked, None);
     let unsaved = Blocked::Unsaved {
         files: vec!["README.md".into()],
+        secret: Vec::new(),
     };
     desk.see(&CodeEvent::NotBroughtIn {
         session_id: "a".into(),

@@ -1692,12 +1692,15 @@ impl CodeView {
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. }
             | CodeEvent::BroughtIn { .. }
-            | CodeEvent::NotBroughtIn { .. }
             | CodeEvent::CopyBehind { .. }
             | CodeEvent::CopyWorkStarted { .. }
             | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
+            // Something else may stand in its way now: an open question was about the last.
+            CodeEvent::NotBroughtIn { session_id, .. } => {
+                self.confirm_save.take_if(|id| id == session_id);
+            }
             CodeEvent::AskedByPhone => self.live_asked_by_phone(),
             CodeEvent::OpenedByPhone { session_id } => {
                 self.phone_opened = Some(session_id.clone());

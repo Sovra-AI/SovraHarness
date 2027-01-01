@@ -3,7 +3,8 @@
 //! **Bring into project** can be stopped by two things a person can do something
 //! about: another agent's work, already in the project, changed the same lines
 //! ([`Blocked::Clash`]), or the project folder has changes nobody saved yet in files
-//! this work changes too ([`Blocked::Unsaved`]). Each is said here in words without
+//! this work changes too ([`Blocked::Unsaved`]). A third is a question: the work holds
+//! something that looks like a password or key ([`Blocked::Secret`]). Each is said here in words without
 //! version-control terms, with what to do next: ask the agent to fit its work to the
 //! project ([`fit_request`]), or save those changes first ([`save_question`]).
 //!
@@ -82,8 +83,16 @@ pub enum Blocked {
         agents: Vec<String>,
     },
     /// The project folder has changes not saved yet in these files, and this work
-    /// changes them too. Paths from the top of the project's folder.
-    Unsaved { files: Vec<String> },
+    /// changes them too. Paths from the top of the project's folder. `secret` are
+    /// those of them whose changes add something that looks like a password or key.
+    Unsaved {
+        files: Vec<String>,
+        secret: Vec<String>,
+    },
+    /// These files of the work, as they are now or as one of its saved steps had
+    /// them, add something that looks like a password or key. Bringing the work in
+    /// would put it in the project's history.
+    Secret { files: Vec<String> },
 }
 
 impl Blocked {
@@ -112,7 +121,7 @@ impl Blocked {
                     files_named(files)
                 )
             }
-            Self::Unsaved { files } => format!(
+            Self::Unsaved { files, .. } => format!(
                 "The project folder has changes that are not saved yet in {}, and {title} changed {} too. Nothing in the project was changed. Save those changes first, then bring this work in.",
                 files_named(files),
                 if files.len() == 1 {
@@ -121,6 +130,10 @@ impl Blocked {
                     "those files"
                 }
             ),
+            Self::Secret { files } => format!(
+                "{title} has something that looks like a password or key in {}. Once it is in the project's saved history it is hard to take out, and it goes along when the project is published. Nothing in the project was changed. Ask {title} to take it out, also from the steps it has saved, then bring this work in again. If it is not a real password, you can bring it in anyway, at the computer.",
+                files_named(files)
+            ),
         }
     }
 
@@ -128,7 +141,9 @@ impl Blocked {
     #[must_use]
     pub fn files(&self) -> &[String] {
         match self {
-            Self::Clash { files, .. } | Self::Unsaved { files } => files,
+            Self::Clash { files, .. } | Self::Unsaved { files, .. } | Self::Secret { files } => {
+                files
+            }
         }
     }
 }
@@ -221,19 +236,63 @@ pub fn may_ask(card: Option<&AgentCard>, busy: bool) -> Result<(), &'static str>
 }
 
 /// The question **Save these changes** asks before anything is saved: every file it
-/// would save, by name.
+/// would save, by name. Those in `secret` come first, with what Sovra saw in them.
 #[must_use]
-pub fn save_question(project: &str, files: &[String]) -> String {
-    let named = files
+pub fn save_question(project: &str, files: &[String], secret: &[String]) -> String {
+    let warning = if secret.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n\nLook at {} first. {} something that looks like a password or key. Once saved it is hard to take out, and it goes along when the project is published:\n{}\n\nAll the files:",
+            if secret.len() == 1 {
+                "this file"
+            } else {
+                "these files"
+            },
+            if secret.len() == 1 {
+                "It holds"
+            } else {
+                "They hold"
+            },
+            listed(secret)
+        )
+    };
+    format!(
+        "Save these changes in {}? Sovra keeps the files below exactly as they are now in the project's own saved history, so the session's work can be brought in after them. Nothing else is saved, and the files themselves do not change.{warning}\n\n{}",
+        quoted(folder_name(project)),
+        listed(files)
+    )
+}
+
+/// The question **Bring in anyway** asks: the files that hold something that looks
+/// like a password or key, by name.
+#[must_use]
+pub fn secret_question(title: &str, files: &[String]) -> String {
+    format!(
+        "Bring the work of {} in with {}? Say yes only if what Sovra saw there is not a real password or key. Once it is in the project's saved history it is hard to take out, and it goes along when the project is published.\n\n{}",
+        quoted(title),
+        if files.len() == 1 {
+            "this file"
+        } else {
+            "these files"
+        },
+        listed(files)
+    )
+}
+
+/// One file to a line, every path made safe to show, and how many more there are.
+fn listed(files: &[String]) -> String {
+    let mut lines: Vec<String> = files
         .iter()
         .take(MAX_SAVE_FILES)
         .map(|path| format!("• {}", visible(path)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!(
-        "Save these changes in {}? Sovra keeps the files below exactly as they are now in the project's own saved history, so the session's work can be brought in after them. Nothing else is saved, and the files themselves do not change.\n\n{named}",
-        quoted(folder_name(project))
-    )
+        .collect();
+    match files.len().saturating_sub(MAX_SAVE_FILES) {
+        0 => {}
+        1 => lines.push("• 1 more file".to_owned()),
+        more => lines.push(format!("• {more} more files")),
+    }
+    lines.join("\n")
 }
 
 /// The question **Bring into project** asks before it changes the project:
@@ -277,10 +336,13 @@ pub fn may_save(board: &AgentBoard, project: &str) -> Result<(), &'static str> {
 /// Why **Save these changes** is refused while an agent works in the project folder.
 pub const WORKING_IN_PROJECT: &str = "A session is working in the project folder itself right now. Wait for it to finish, then save these changes.";
 
+/// Said when what would be saved is not what the person was shown.
+pub const CHANGED: &str =
+    "The project's unsaved changes are different now. Press Bring into project again to see them.";
+
 /// The files to save: exactly the ones the person was shown, each still unsaved.
 /// `dirty` is what the project folder has unsaved now, from the top of its folder.
 pub fn files_to_save(listed: &[String], dirty: &[String]) -> Result<Vec<String>, &'static str> {
-    const CHANGED: &str = "The project's unsaved changes are different now. Press Bring into project again to see them.";
     if listed.is_empty() || listed.len() > MAX_SAVE_FILES {
         return Err(CHANGED);
     }
@@ -309,16 +371,22 @@ pub fn safe_to_save(path: &str) -> bool {
 
 /// [`save_question`] for a screen that cannot ask the person again with other words
 /// (a paired phone): only when every file shows exactly as it is named and may be
-/// saved, so what the person agrees to is exactly what is saved. `None` means the
-/// changes are saved at the computer.
+/// saved, so what the person agrees to is exactly what is saved, and only when none
+/// holds something that looks like a password or key. `None` means the changes are
+/// saved at the computer.
 #[must_use]
-pub fn save_question_shown_exactly(project: &str, files: &[String]) -> Option<String> {
+pub fn save_question_shown_exactly(
+    project: &str,
+    files: &[String],
+    secret: &[String],
+) -> Option<String> {
     let exact = !files.is_empty()
+        && secret.is_empty()
         && files.len() <= MAX_SAVE_FILES
         && files
             .iter()
             .all(|path| safe_to_save(path) && visible(path) == path.as_str());
-    exact.then(|| save_question(project, files))
+    exact.then(|| save_question(project, files, &[]))
 }
 
 /// The titles of the agents of `project` working in their own copy on one of

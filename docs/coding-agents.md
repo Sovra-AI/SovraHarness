@@ -38,7 +38,8 @@ Already running a helper in a terminal? [Find it in your project](#agents-in-oth
    first time, Sovra asks on the same page: "To give each session its own copy, Sovra
    needs to save a starting point of this folder (12 files). Save it?" The answers are
    **Save a starting point**, **Start without its own copy** and **Cancel**. Nothing
-   is saved before you choose the first, and you are asked once per folder. See
+   is saved before you choose the first, and you are asked once per folder. Files that
+   look private, or that hold something that looks like a password, are left out. See
    [A starting point for a new project](#a-starting-point-for-a-new-project).
    With the switch off in a folder where another agent is working, or when that
    folder cannot be copied, Sovra asks before anything starts: "Another session is
@@ -137,6 +138,18 @@ conversation) says why in plain words, with one button for the way forward.
   stop it and are left alone, with one exception: when the project has moved on
   since the agent's copy was made, files you have staged yourself are named too,
   because the work cannot be joined to the project's latest work while they are.
+  A file whose changes add something that looks like a password or key is named
+  first in that question, because once it is saved it is hard to take out. If one
+  gets a password after you were shown the list, nothing is saved.
+- **The work holds something that looks like a password or key.** Sovra looks at
+  everything the work would add to the project's saved history: the files as they are
+  now, and the steps the session saved on the way, since a password it took out again
+  is still in the earlier step. The card names the files and nothing in the project
+  changes. Ask the session to take it out, also from the steps it has saved, then
+  bring the work in again. If it is not a real password, **Bring in anyway…** names
+  the files and brings the work in after your yes. A password that the project's
+  history already holds in that file is not asked about again.
+  [Some things are not checked](#what-the-password-check-does-not-see).
 - **The project folder has files kept only on this computer** (ones the project is
   set to leave out of its saved history, such as a settings file with your own keys)
   where the agent's work adds files with the same names. Bringing it in would
@@ -189,9 +202,17 @@ starting point every copy is made from.
   many were left out. The files stay in your folder untouched, but an agent's own
   copy does not have them, and they are left out of everything saved in that
   project afterwards (Sovra writes the names to `.git/info/exclude`). A file you
-  had already added to the history yourself stays in it. The list is by name
-  only: a password in a file with another name is saved like any other file, so
-  add such a file to `.gitignore` before you say yes.
+  had already added to the history yourself stays in it.
+- **Files that hold something that looks like a password or key are left out too.**
+  Sovra also looks inside the other files, on this computer. The question names
+  each file in which it saw one, with a box to tick. A file you do not tick is left
+  out of sessions' copies and of everything saved in the project later, like the
+  ones above, also when you had added it to the history yourself. Sovra writes its
+  path to `.git/info/exclude`; remove that line to have the file saved again. Tick a
+  file when what Sovra saw is not a real password, for example an example key in a
+  guide. If another such file appears before the save is done, nothing is saved and
+  you are asked once more, with your ticks kept. See
+  [What the password check does not see](#what-the-password-check-does-not-see).
 - **How.** Sovra starts a Git history in the folder when it has none (`git init`) and
   saves one state called "Starting point saved by Sovra". Your own settings for
   signing what you save, and checks you run before a save (hooks), are not applied
@@ -223,6 +244,26 @@ starting point every copy is made from.
   already has saved history needs no starting point: the copy is made of that project.
 - **From a phone** nobody can be asked, so a start with its own copy in such a
   folder is refused with the reason. Start it once at the computer.
+
+### What the password check does not see
+
+The check before a starting point, before **Save these changes** and before **Bring
+into project** is a help, not a guarantee. It runs on this computer and sends nothing.
+It does not see:
+
+- a password in a file that is not plain text, such as a picture, a PDF, a Word or
+  Excel file, a zip or a database;
+- anything after the first 1 MB of a file;
+- a password that does not look like one. It knows private key blocks, the usual forms
+  of keys from well-known services, and long random-looking values after a name such as
+  `password` or `api_key`. A short password, one made of plain words, or one after a
+  longer name such as `DB_PASSWORD` can be missed;
+- what you save yourself with **Save a checkpoint…** or in a terminal, and what an agent
+  saves itself, until you bring the work of its own copy in.
+
+Keep real passwords in a file that the project leaves out, such as `.env`. A password
+that did get into the saved history should be changed where it is used: taking the file
+out later leaves it in the earlier steps.
 
 ## Signing in to a helper
 
@@ -1163,7 +1204,9 @@ For a session in its own copy the phone offers what its card here offers: **Brin
 project**, asking the agent to fit its work to the project or to update its copy, and
 **Save these changes** for unsaved project changes that are in the way. Saving asks on
 the phone with the same list of files first, and the computer saves nothing if the list
-is different; when a file name cannot be shown exactly, saving is left to the computer.
+is different; when a file name cannot be shown exactly, or a file holds something that
+looks like a password or key, saving is left to the computer. So is bringing in work with
+such a file: the phone names the files and says so.
 The phone says how the last try went, for example that a bring-in stopped part way and
 was undone, so it can be tried again. Removing an agent's own copy, and choosing its
 model, thinking or helper, stay on the computer. What arrives while the app is

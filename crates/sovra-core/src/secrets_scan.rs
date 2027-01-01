@@ -63,6 +63,15 @@ pub fn redact_secrets(text: &str) -> SecretScanResult {
     }
 }
 
+/// The pieces of `text` that look like a secret, in order: for comparing two versions
+/// of a file. They are secrets, so never show, log or keep them.
+pub fn secrets_in(text: &str) -> Vec<&str> {
+    find_secret_ranges(text)
+        .into_iter()
+        .map(|(start, end)| &text[start..end])
+        .collect()
+}
+
 struct SecretSink<'a> {
     ranges: Option<&'a mut Vec<(usize, usize)>>,
     found: bool,
