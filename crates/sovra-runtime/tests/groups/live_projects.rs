@@ -483,6 +483,66 @@ async fn a_project_shared_with_both_groups_reaches_both() {
     never_hears(&mum, &boss, work, "only Dad").await;
 }
 
+/// Mum has Dad's garden from Family and shares her copy with Work. She takes in what Dad
+/// wrote, then does something else to the project: renames it, or moves his task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_family_wrote_does_not_go_on_to_work_with_another_change() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let net = Arc::new(Network::default());
+    let (dad, family) = owner(&net, 237, root.path(), "Family").await;
+    let (boss, work) = owner(&net, 238, root.path(), "Work").await;
+    let mum = start(&net, 239, root.path());
+    let_in(&dad, &mum, "Mum").await;
+    let_in(&boss, &mum, "Mum").await;
+    let copy = mum.join_garden(family).await;
+    mum.send(GroupCommand::In {
+        group: work,
+        command: Box::new(GroupCommand::ShareProjectLive {
+            project_id: copy.id.clone(),
+            space: Space::Group,
+            choice: LiveChoice::default(),
+            reviewed: None,
+            request_id: None,
+        }),
+    });
+    let passed_on = boss
+        .live(|live| live.project_uid != GARDEN)
+        .await
+        .project_uid;
+    mum.saved(|project| project.shared_places.len() == 2).await;
+
+    dad.set_about(GARDEN, "Dad's own words");
+    dad.add_task(GARDEN, 0, "Dad's own task");
+    let updated = mum
+        .join_until(family, |copy| {
+            copy.about == "Dad's own words" && !copy.board.cards.is_empty()
+        })
+        .await;
+    never_hears(&mum, &boss, work, "Dad's own words").await;
+
+    let task = updated.board.cards[0].id;
+    mum.board(
+        &copy.id,
+        updated.board.revision,
+        BoardAction::Move {
+            id: task,
+            column: BoardColumn::Done,
+        },
+    );
+    mum.project(ProjectCommand::Rename {
+        id: copy.id.clone(),
+        name: "Garden 2027".into(),
+    });
+    let there = boss
+        .live(|live| live.project_uid == passed_on && live.name == "Garden 2027")
+        .await;
+    assert_eq!(
+        (there.about.as_str(), titles(&there)),
+        ("", Vec::new()),
+        "what Dad wrote for Family went on to Work"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_that_could_not_be_shared_says_so_and_goes_through_later() {
     use std::sync::atomic::Ordering;
