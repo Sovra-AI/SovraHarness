@@ -32,6 +32,7 @@ fn start(net: &Arc<Network>, n: u8, root: &Path) -> Computer {
 
 fn start_with(net: &Arc<Network>, n: u8, root: &Path, records: Option<Arc<Records>>) -> Computer {
     let device = DeviceId([n; 32]);
+    let downloads = tempfile::tempdir().expect("temporary Downloads");
     let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
         me: device,
         net: net.clone(),
@@ -58,6 +59,7 @@ fn start_with(net: &Arc<Network>, n: u8, root: &Path, records: Option<Arc<Record
                 more: Some(more.clone()),
                 network: None,
                 blobs_dir: None,
+                downloads: Some(downloads.path().to_path_buf()),
             }),
             projects: Some(root.join(format!("projects-{n}"))),
             memory: records.map(|records| -> sovra_runtime::MemoryFactory {
@@ -75,6 +77,7 @@ fn start_with(net: &Arc<Network>, n: u8, root: &Path, records: Option<Arc<Record
         store,
         more,
         memberships: Mutex::default(),
+        downloads,
     }
 }
 
