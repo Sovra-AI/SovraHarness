@@ -8,7 +8,8 @@
 use super::*;
 use gpui_kit::component::Root;
 use gpui_kit::{
-    ElementId, ScrollDelta, TestAppContext, WindowHandle, point, px, size, test::TestWindowExt as _,
+    ElementId, Pixels, ScrollDelta, TestAppContext, WindowHandle, point, px, size,
+    test::TestWindowExt as _,
 };
 use sovra_core::{
     EpisodeId, MemoryReviewEvent, NavTab, Timestamp,
@@ -36,15 +37,18 @@ impl Page {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
         let mut shell = None;
-        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            let view = cx.new(|cx| {
-                let mut shell = Shell::new(0, window, cx);
-                shell.select_tab(NavTab::Knowledge, cx);
-                shell
-            });
-            shell = Some(view.clone());
-            Root::new(view, window, cx)
-        });
+        let window = cx.open_window(
+            size(Pixels::from(width), Pixels::from(height)),
+            |window, cx| {
+                let view = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Knowledge, cx);
+                    shell
+                });
+                shell = Some(view.clone());
+                Root::new(view, window, cx)
+            },
+        );
         let page = Self {
             window,
             shell: shell.unwrap(),
@@ -710,7 +714,10 @@ fn what_was_found_is_still_there_on_the_way_back(cx: &mut TestAppContext) {
                 Some(true)
             );
             let now = window.find(("explore-source", place)).bounds().top();
-            assert!((now - line).abs() < px(2.), "{now:?} was {line:?}");
+            assert!(
+                (now - line).abs() < Pixels::from(2.),
+                "{now:?} was {line:?}"
+            );
         });
     };
     // Another part of Sovra, and back.
