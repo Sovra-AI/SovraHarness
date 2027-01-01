@@ -517,12 +517,19 @@ meeting and save notes and actions. Each save checks the meeting revision.
 Action detection runs locally. A project chat can read that project's meeting
 notes, while document-only lookups exclude them. The bell and system alerts
 may show project names, to-do titles and times on paired or locked devices.
-Meeting records stay out of Group copies. Selected cards can include meeting
+Meeting records stay out of Group copies unless the person ticks **Meetings with
+their notes** for a live copy. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy (or, in **Live Sync** mode, causal
-`ProjectSyncBody` deltas for board cards, notes, meetings, and attached shared
-files) to the selected group, circle, or person. Static snapshot preview pages
+Sharing sends one reviewed text copy to the selected group, circle, or person. A live copy
+(**Live Sync**) sends `ProjectSyncBody` changes instead: the project's name and instructions
+and the tasks on its first board. Meetings with their notes and archived tasks go only if the
+person ticked them for that exact group and audience. Notes, files, chats, coding links,
+reminders and other boards never go. The choice and the exact place (group, people and the
+project's name there) are saved with the project. Later changes go only to recorded places, and
+Sovra never looks for another group that holds a project of the same name. A caller that gives
+no choice sends neither meetings nor archived tasks. If Sovra cannot tell who the person is in
+the chosen group, nothing is sent. Static snapshot preview pages
 hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
 local paths, coding links, and remembered details. Sovra rechecks membership,
 causal authority (`membership_heads`), permission, recipient, and previous
