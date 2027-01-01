@@ -105,7 +105,7 @@
         "x": 272.0,
         "y": 50.0,
         "width": 992.0,
-        "height": 23331.0
+        "height": 23359.0
       }
     },
     {
@@ -357,7 +357,7 @@
     },
     {
       "target": "1246ef96dfce6ccf",
-      "label": "130 skills ready to use. In chat, type / to pick one, or /help to come back here.",
+      "label": "131 skills ready to use. In chat, type / to pick one, or /help to come back here.",
       "visible": true,
       "bounds": {
         "x": 297.0,
@@ -498,7 +498,7 @@
     },
     {
       "target": "f2a3450cc5dc99f6",
-      "label": "All skills, 130 skills",
+      "label": "All skills, 131 skills",
       "role": "Button",
       "visible": true,
       "checked": true,
@@ -619,7 +619,7 @@
     },
     {
       "target": "73a43b3e990d89fc",
-      "label": "Quick actions, 89 skills",
+      "label": "Quick actions, 90 skills",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -753,7 +753,7 @@
       }
     },
     {
-      "target": "706ed1b9468ffe5d",
+      "target": "18b3c2c8defdeeb6",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -776,7 +776,7 @@
       }
     },
     {
-      "target": "5cb3688183bf60da",
+      "target": "76a9f1d9e856d16d",
       "label": "Search the live web\nCurrent information or sourced web research is needed.\nExample: “What are three easy, healthy Mediterranean dinner ideas?”",
       "role": "Note",
       "visible": true,
@@ -909,7 +909,7 @@
       }
     },
     {
-      "target": "0163a89bb51f8faa",
+      "target": "b17be4a346315d31",
       "visible": true,
       "bounds": {
         "x": 289.0,
@@ -939,7 +939,7 @@
       }
     },
     {
-      "target": "9e1f01626022c77b",
+      "target": "bbb23b003ec1b048",
       "label": "Try in chat: Search the live web",
       "role": "Button",
       "visible": true,
@@ -951,7 +951,7 @@
       }
     },
     {
-      "target": "be67c4f271f6b115",
+      "target": "29903e8250ee7b69",
       "label": "Help and examples for Search the live web",
       "role": "Button",
       "visible": true,
@@ -963,7 +963,7 @@
       }
     },
     {
-      "target": "b737df66a37cb562",
+      "target": "ee8f60ffbc3f3ae2",
       "label": "Try the example",
       "role": "Button",
       "visible": true,
@@ -1064,7 +1064,7 @@
       }
     },
     {
-      "target": "7d4dcabcf0092165",
+      "target": "34727442b65bbf61",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1074,7 +1074,7 @@
       }
     },
     {
-      "target": "a01565f35ff21554",
+      "target": "676de65d2c72f096",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1084,7 +1084,7 @@
       }
     },
     {
-      "target": "18b3c2c8defdeeb6",
+      "target": "ed5a2fa9d8e1331c",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1094,7 +1094,7 @@
       }
     },
     {
-      "target": "30c1e97b9e9215b0",
+      "target": "1f6a9a7b464acf95",
       "label": "Read and change records in a local database\nFind your lists, save and edit records, or archive and restore them in SQLite or MySQL.\nExample: “Show me the recipes I saved in SQLite”",
       "role": "Note",
       "visible": false,
@@ -1106,7 +1106,7 @@
       }
     },
     {
-      "target": "23cfd909890c6390",
+      "target": "2774bd6244f3d275",
       "label": "Save work to your library\nKeeping a complete document, code sample, diagram or other result in the artifact library.\nExample: “Our family trip packing checklist”",
       "role": "Note",
       "visible": false,
@@ -1118,7 +1118,7 @@
       }
     },
     {
-      "target": "76a9f1d9e856d16d",
+      "target": "d94d77532c2135d1",
       "label": "Read & explain attached files\nAsk Sovra or a helper to read, search or compare files attached to your current message.\nExample: “Summarize the main points of this document in plain English”",
       "role": "Note",
       "visible": false,
@@ -1130,7 +1130,7 @@
       }
     },
     {
-      "target": "2339e8632acaaffb",
+      "target": "3d5ede0f58832b23",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1140,7 +1140,7 @@
       }
     },
     {
-      "target": "4eb433375a772a70",
+      "target": "0bc15e88667c1a79",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1150,7 +1150,7 @@
       }
     },
     {
-      "target": "b17be4a346315d31",
+      "target": "0d73a2dd38ee90c0",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1160,7 +1160,7 @@
       }
     },
     {
-      "target": "6c50defdbe5315b5",
+      "target": "515b90c8ec96d648",
       "label": "Try in chat: Read and change records in a local database",
       "role": "Button",
       "visible": false,
@@ -1172,7 +1172,7 @@
       }
     },
     {
-      "target": "55305eb29382a585",
+      "target": "dc18d33ec8a2ee9b",
       "label": "Try in chat: Save work to your library",
       "role": "Button",
       "visible": false,
@@ -1184,7 +1184,7 @@
       }
     },
     {
-      "target": "bbb23b003ec1b048",
+      "target": "58cc5398382ecc74",
       "label": "Try in chat: Read & explain attached files",
       "role": "Button",
       "visible": false,
@@ -1196,7 +1196,7 @@
       }
     },
     {
-      "target": "ec093b4f37b5adfc",
+      "target": "85c6938b772aa4a3",
       "label": "Help and examples for Read and change records in a local database",
       "role": "Button",
       "visible": false,
@@ -1208,7 +1208,7 @@
       }
     },
     {
-      "target": "3b2522595b21cfc4",
+      "target": "69f1e174dbed4b90",
       "label": "Help and examples for Save work to your library",
       "role": "Button",
       "visible": false,
@@ -1220,7 +1220,7 @@
       }
     },
     {
-      "target": "29903e8250ee7b69",
+      "target": "4da02d17f1515c6c",
       "label": "Help and examples for Read & explain attached files",
       "role": "Button",
       "visible": false,
@@ -1232,7 +1232,7 @@
       }
     },
     {
-      "target": "112387166a00dcb3",
+      "target": "f9a0da4156527435",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -1244,7 +1244,7 @@
       }
     },
     {
-      "target": "6e41dab0263bdfcb",
+      "target": "d36c67eb1d18e770",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -1256,7 +1256,7 @@
       }
     },
     {
-      "target": "ee8f60ffbc3f3ae2",
+      "target": "42e894dcba514e87",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -1268,7 +1268,7 @@
       }
     },
     {
-      "target": "ed5a2fa9d8e1331c",
+      "target": "3e7f3057fe505e9f",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1278,7 +1278,7 @@
       }
     },
     {
-      "target": "3e7f3057fe505e9f",
+      "target": "c8d3e48527aee72d",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1288,7 +1288,7 @@
       }
     },
     {
-      "target": "c8d3e48527aee72d",
+      "target": "e1a7974315ae49ef",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1298,7 +1298,7 @@
       }
     },
     {
-      "target": "d94d77532c2135d1",
+      "target": "7576919ed997f570",
       "label": "Find answers in your folders\nAsk in your own words. Sovra reads the folders you connected and shows the sentence it found, without you naming a file. In a project chat, ask about linked documents to get file names and extracted line references. On Your folders, press Save this answer to keep that wording, the file, the lines, and the day that version was read. A later edit of the file does not replace what you saved.\nExample: “Find my CV, even if the file is called Resume or Profile”",
       "role": "Note",
       "visible": false,
@@ -1310,7 +1310,7 @@
       }
     },
     {
-      "target": "7576919ed997f570",
+      "target": "f027bcb75d2c1573",
       "label": "Connect people & topics in your files\nFind connections between people, projects and dates in your files, with the original passages for you to check before saving.\nExample: “Connect the people and key dates across these project notes”",
       "role": "Note",
       "visible": false,
@@ -1322,7 +1322,7 @@
       }
     },
     {
-      "target": "f027bcb75d2c1573",
+      "target": "0092baafc7de87c5",
       "label": "Explore how things in your files connect\nBrowse the links Sovra saved in Knowledge → Map, follow people and projects, and read the original wording they come from.\nExample: “Who and what is connected to our greenhouse project?”",
       "role": "Note",
       "visible": false,
@@ -1334,7 +1334,7 @@
       }
     },
     {
-      "target": "dbdf0453e7e0fab0",
+      "target": "acc85ea821f9e1a9",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1344,7 +1344,7 @@
       }
     },
     {
-      "target": "acc85ea821f9e1a9",
+      "target": "cfb56a65d3deb21c",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1354,7 +1354,7 @@
       }
     },
     {
-      "target": "0d73a2dd38ee90c0",
+      "target": "dbdf0453e7e0fab0",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1364,7 +1364,7 @@
       }
     },
     {
-      "target": "58cc5398382ecc74",
+      "target": "1c58f6e690bd4cc6",
       "label": "Try in chat: Find answers in your folders",
       "role": "Button",
       "visible": false,
@@ -1376,7 +1376,7 @@
       }
     },
     {
-      "target": "1c58f6e690bd4cc6",
+      "target": "80500a53226b1e95",
       "label": "Try in chat: Connect people & topics in your files",
       "role": "Button",
       "visible": false,
@@ -1388,7 +1388,7 @@
       }
     },
     {
-      "target": "80500a53226b1e95",
+      "target": "c93b500630b9d80b",
       "label": "Try in chat: Explore how things in your files connect",
       "role": "Button",
       "visible": false,
@@ -1400,7 +1400,7 @@
       }
     },
     {
-      "target": "4da02d17f1515c6c",
+      "target": "0c1d5614912fe53d",
       "label": "Help and examples for Find answers in your folders",
       "role": "Button",
       "visible": false,
@@ -1412,7 +1412,7 @@
       }
     },
     {
-      "target": "0c1d5614912fe53d",
+      "target": "0f2992a8c37402d9",
       "label": "Help and examples for Connect people & topics in your files",
       "role": "Button",
       "visible": false,
@@ -1424,7 +1424,7 @@
       }
     },
     {
-      "target": "0f2992a8c37402d9",
+      "target": "3d9511b530505bba",
       "label": "Help and examples for Explore how things in your files connect",
       "role": "Button",
       "visible": false,
@@ -1436,24 +1436,12 @@
       }
     },
     {
-      "target": "42e894dcba514e87",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1785.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "47412085edcfa503",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 1785.5,
         "width": 159.0,
         "height": 36.0
@@ -1465,6 +1453,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 1785.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "729925ac049cd5c0",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 1785.5,
         "width": 159.0,
@@ -1472,7 +1472,7 @@
       }
     },
     {
-      "target": "e1a7974315ae49ef",
+      "target": "3b7a6bcf448f3775",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1482,7 +1482,7 @@
       }
     },
     {
-      "target": "3b7a6bcf448f3775",
+      "target": "8811d993b62c27d1",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1492,7 +1492,7 @@
       }
     },
     {
-      "target": "8811d993b62c27d1",
+      "target": "b46f01a175bafbfa",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1502,7 +1502,7 @@
       }
     },
     {
-      "target": "0092baafc7de87c5",
+      "target": "3dec90324b065efc",
       "label": "See what's in your folders\nAsk what your connected folders hold: the kinds of files, the parts of life they cover, and the measurements, dates, tables and connections Sovra found in them, each with the line it came from.\nExample: “What measurements and dates are in my garden spreadsheets?”",
       "role": "Note",
       "visible": false,
@@ -1514,7 +1514,7 @@
       }
     },
     {
-      "target": "3dec90324b065efc",
+      "target": "6ab38d70cb0849d3",
       "label": "List & count files in your folders\nList, count and filter files across your connected folders without needing exact capitalization.\nExample: “Show all PDFs and spreadsheets in my connected folders”",
       "role": "Note",
       "visible": false,
@@ -1526,7 +1526,7 @@
       }
     },
     {
-      "target": "6ab38d70cb0849d3",
+      "target": "400cf5a9dc1e8e60",
       "label": "See what changed in a file over time\nInspect recorded changes, extraction provenance and historical source passages.\nExample: “What changed in our budget notes recently?”",
       "role": "Note",
       "visible": false,
@@ -1538,7 +1538,7 @@
       }
     },
     {
-      "target": "d07f38abce212ff1",
+      "target": "c7801ad56ea91941",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1548,7 +1548,7 @@
       }
     },
     {
-      "target": "ab509590ea0ef13c",
+      "target": "d07f38abce212ff1",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1558,7 +1558,7 @@
       }
     },
     {
-      "target": "cfb56a65d3deb21c",
+      "target": "ab509590ea0ef13c",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1568,7 +1568,7 @@
       }
     },
     {
-      "target": "c93b500630b9d80b",
+      "target": "d7db18aee6535406",
       "label": "Try in chat: See what's in your folders",
       "role": "Button",
       "visible": false,
@@ -1580,7 +1580,7 @@
       }
     },
     {
-      "target": "d7db18aee6535406",
+      "target": "e14401d33f6cc11c",
       "label": "Try in chat: List & count files in your folders",
       "role": "Button",
       "visible": false,
@@ -1592,7 +1592,7 @@
       }
     },
     {
-      "target": "e14401d33f6cc11c",
+      "target": "61913d4c1368ab1d",
       "label": "Try in chat: See what changed in a file over time",
       "role": "Button",
       "visible": false,
@@ -1604,7 +1604,7 @@
       }
     },
     {
-      "target": "3d9511b530505bba",
+      "target": "d04f173c80c34479",
       "label": "Help and examples for See what's in your folders",
       "role": "Button",
       "visible": false,
@@ -1616,7 +1616,7 @@
       }
     },
     {
-      "target": "d04f173c80c34479",
+      "target": "34cfe64df7f60bbd",
       "label": "Help and examples for List & count files in your folders",
       "role": "Button",
       "visible": false,
@@ -1628,7 +1628,7 @@
       }
     },
     {
-      "target": "34cfe64df7f60bbd",
+      "target": "7fd8d9b9bb98dfc8",
       "label": "Help and examples for See what changed in a file over time",
       "role": "Button",
       "visible": false,
@@ -1640,24 +1640,12 @@
       }
     },
     {
-      "target": "729925ac049cd5c0",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2210.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "907eb527ac4d6fb2",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 2210.5,
         "width": 159.0,
         "height": 36.0
@@ -1669,6 +1657,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 2210.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "403078ab4c6844a3",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 2210.5,
         "width": 159.0,
@@ -1676,7 +1676,7 @@
       }
     },
     {
-      "target": "676de65d2c72f096",
+      "target": "0de86bd90dd6ea89",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1686,7 +1686,7 @@
       }
     },
     {
-      "target": "0de86bd90dd6ea89",
+      "target": "702b1c037ed37d81",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1696,7 +1696,7 @@
       }
     },
     {
-      "target": "702b1c037ed37d81",
+      "target": "706ed1b9468ffe5d",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1706,7 +1706,7 @@
       }
     },
     {
-      "target": "2774bd6244f3d275",
+      "target": "28a6aae85df7125e",
       "label": "Build a screen of your own\nSomeone wants a live screen inside Sovra made for them, such as a dashboard, board, tracker or form over their connected services or their own entries.\nShow my open court cases as a board, with anything due this week at the top. Keep it, change it later by asking, or throw it away.",
       "role": "Note",
       "visible": false,
@@ -1718,7 +1718,7 @@
       }
     },
     {
-      "target": "28a6aae85df7125e",
+      "target": "6fa73b6812ab4716",
       "label": "Run your website on this computer\nOpen saved web pages or build React, Vue and other frontend website projects on this computer. Keep source together in folders and favorites.\nExample: “Run the garden club website we just made”",
       "role": "Note",
       "visible": false,
@@ -1730,7 +1730,7 @@
       }
     },
     {
-      "target": "6fa73b6812ab4716",
+      "target": "5cb3688183bf60da",
       "label": "Do things on your computer for you\nA task needs commands run on this computer: checking disk space, running a project's tests, organising files or installing a tool. Sovra asks before anything that changes your computer.\nExample: “How much free space is left on my computer?”",
       "role": "Note",
       "visible": false,
@@ -1742,7 +1742,7 @@
       }
     },
     {
-      "target": "0bc15e88667c1a79",
+      "target": "b4f0b895833f9609",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1752,7 +1752,7 @@
       }
     },
     {
-      "target": "b4f0b895833f9609",
+      "target": "e21d7ef658fa5112",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1762,7 +1762,7 @@
       }
     },
     {
-      "target": "e21d7ef658fa5112",
+      "target": "0163a89bb51f8faa",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1772,7 +1772,7 @@
       }
     },
     {
-      "target": "dc18d33ec8a2ee9b",
+      "target": "62c8d615ae2893eb",
       "label": "Try in chat: Build a screen of your own",
       "role": "Button",
       "visible": false,
@@ -1784,7 +1784,7 @@
       }
     },
     {
-      "target": "62c8d615ae2893eb",
+      "target": "b146454215dbb091",
       "label": "Try in chat: Run your website on this computer",
       "role": "Button",
       "visible": false,
@@ -1796,7 +1796,7 @@
       }
     },
     {
-      "target": "b146454215dbb091",
+      "target": "9e1f01626022c77b",
       "label": "Try in chat: Do things on your computer for you",
       "role": "Button",
       "visible": false,
@@ -1808,7 +1808,7 @@
       }
     },
     {
-      "target": "69f1e174dbed4b90",
+      "target": "7e9e69d59f9764b9",
       "label": "Help and examples for Build a screen of your own",
       "role": "Button",
       "visible": false,
@@ -1820,7 +1820,7 @@
       }
     },
     {
-      "target": "7e9e69d59f9764b9",
+      "target": "f0d9a625bf2c4cc0",
       "label": "Help and examples for Run your website on this computer",
       "role": "Button",
       "visible": false,
@@ -1832,7 +1832,7 @@
       }
     },
     {
-      "target": "f0d9a625bf2c4cc0",
+      "target": "be67c4f271f6b115",
       "label": "Help and examples for Do things on your computer for you",
       "role": "Button",
       "visible": false,
@@ -1844,24 +1844,12 @@
       }
     },
     {
-      "target": "d36c67eb1d18e770",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2739.0,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "0c9d89682e7effa8",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 2739.0,
         "width": 159.0,
         "height": 36.0
@@ -1873,6 +1861,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 2739.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b737df66a37cb562",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 2739.0,
         "width": 159.0,
@@ -1880,7 +1880,7 @@
       }
     },
     {
-      "target": "7a43920df4018b71",
+      "target": "f5c5da568487af4d",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1890,7 +1890,7 @@
       }
     },
     {
-      "target": "f5c5da568487af4d",
+      "target": "e732d9cbeb4b5564",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1900,7 +1900,7 @@
       }
     },
     {
-      "target": "e732d9cbeb4b5564",
+      "target": "413e1a43d03e94e8",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1910,7 +1910,7 @@
       }
     },
     {
-      "target": "9885bb29d350f4fd",
+      "target": "cb6dfe2cb61a40ec",
       "label": "Build a website or get help with code\nBuilding or changing a page, a small program, or a fix. Say what you want in everyday words. Sovra writes the files and saves them, so you can open a web page or keep the code.\nExample: “Build a website for our garden club with meeting times and upcoming events”",
       "role": "Note",
       "visible": false,
@@ -1922,7 +1922,7 @@
       }
     },
     {
-      "target": "cb6dfe2cb61a40ec",
+      "target": "6ce3fc58fbbe4ca8",
       "label": "Research a question and save a sourced report\nFollow each step and open the sources behind the findings. Choose a short overview, a detailed report, or a very detailed report with chapters and comparisons. Read it in chat or open the copy in Artifacts.\nExample: “Compare heat pumps vs gas boilers for a small family home and save a detailed report”",
       "role": "Note",
       "visible": false,
@@ -1934,7 +1934,7 @@
       }
     },
     {
-      "target": "6ce3fc58fbbe4ca8",
+      "target": "b13e0e119909fda0",
       "label": "Stock market & company helper\nShare prices, tickers, market data, and company financials.\nExample: “How did major technology companies perform this week?”",
       "role": "Note",
       "visible": false,
@@ -1946,7 +1946,7 @@
       }
     },
     {
-      "target": "968c5eabe2e24712",
+      "target": "e28a63aeee8613c3",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1956,7 +1956,7 @@
       }
     },
     {
-      "target": "e69ed223f91c612d",
+      "target": "487d85cf3d1cc299",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1966,7 +1966,7 @@
       }
     },
     {
-      "target": "487d85cf3d1cc299",
+      "target": "968c5eabe2e24712",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1976,7 +1976,7 @@
       }
     },
     {
-      "target": "1eaf48d7660b801d",
+      "target": "d2a7309d70b812c3",
       "label": "Try in chat: Research a question and save a sourced report",
       "role": "Button",
       "visible": false,
@@ -1988,7 +1988,7 @@
       }
     },
     {
-      "target": "d2a7309d70b812c3",
+      "target": "89f7d3d17f10ee12",
       "label": "Try in chat: Stock market & company helper",
       "role": "Button",
       "visible": false,
@@ -2000,7 +2000,7 @@
       }
     },
     {
-      "target": "f35a8eb5351f34a9",
+      "target": "1eaf48d7660b801d",
       "label": "Try in chat: Build a website or get help with code",
       "role": "Button",
       "visible": false,
@@ -2012,7 +2012,7 @@
       }
     },
     {
-      "target": "8724464fb662c389",
+      "target": "189df237f1ace844",
       "label": "Help and examples for Research a question and save a sourced report",
       "role": "Button",
       "visible": false,
@@ -2024,7 +2024,7 @@
       }
     },
     {
-      "target": "189df237f1ace844",
+      "target": "273abcb75d0e6185",
       "label": "Help and examples for Stock market & company helper",
       "role": "Button",
       "visible": false,
@@ -2036,7 +2036,7 @@
       }
     },
     {
-      "target": "65a18f85c40519e5",
+      "target": "8724464fb662c389",
       "label": "Help and examples for Build a website or get help with code",
       "role": "Button",
       "visible": false,
@@ -2048,7 +2048,7 @@
       }
     },
     {
-      "target": "6ae1dca71fe0ca4d",
+      "target": "9b3faf2c1e319f4b",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2060,7 +2060,7 @@
       }
     },
     {
-      "target": "9b3faf2c1e319f4b",
+      "target": "a8bf2f1399c2d4e0",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2072,7 +2072,7 @@
       }
     },
     {
-      "target": "413e1a43d03e94e8",
+      "target": "ab7df1c499df806a",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2082,7 +2082,7 @@
       }
     },
     {
-      "target": "ab7df1c499df806a",
+      "target": "16edf0ec4ebb89ec",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2092,7 +2092,7 @@
       }
     },
     {
-      "target": "16edf0ec4ebb89ec",
+      "target": "37267b8566172e20",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2102,7 +2102,7 @@
       }
     },
     {
-      "target": "b13e0e119909fda0",
+      "target": "c7a7c8e6ff5e4284",
       "label": "Home buying & rental explorer\nRenting, buying, property listings, neighbourhoods, and housing prices.\nExample: “What should I check when viewing an older house?”",
       "role": "Note",
       "visible": false,
@@ -2114,7 +2114,7 @@
       }
     },
     {
-      "target": "c7a7c8e6ff5e4284",
+      "target": "dfdbccd537806fb6",
       "label": "Mortgage & home budget advisor\nAffordability scenarios, mortgage calculations, and relocation guidance.\nExample: “How does a 15-year vs 30-year mortgage compare on monthly cost?”",
       "role": "Note",
       "visible": false,
@@ -2126,7 +2126,7 @@
       }
     },
     {
-      "target": "dfdbccd537806fb6",
+      "target": "24ca48086f9ac0ad",
       "label": "Science & medical paper explainer\nScientific literature, papers, citations, and methodology review.\nExample: “What does recent research say about daily walking and sleep quality?”",
       "role": "Note",
       "visible": false,
@@ -2138,7 +2138,7 @@
       }
     },
     {
-      "target": "a1249b7721350f4e",
+      "target": "e6433fc2de755999",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2148,7 +2148,7 @@
       }
     },
     {
-      "target": "e28a63aeee8613c3",
+      "target": "15027b103a2e8e02",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2158,7 +2158,7 @@
       }
     },
     {
-      "target": "15027b103a2e8e02",
+      "target": "a1249b7721350f4e",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2168,7 +2168,7 @@
       }
     },
     {
-      "target": "89f7d3d17f10ee12",
+      "target": "1bab1a423c24ac9f",
       "label": "Try in chat: Home buying & rental explorer",
       "role": "Button",
       "visible": false,
@@ -2180,7 +2180,7 @@
       }
     },
     {
-      "target": "1bab1a423c24ac9f",
+      "target": "353b0b68325caa95",
       "label": "Try in chat: Mortgage & home budget advisor",
       "role": "Button",
       "visible": false,
@@ -2192,7 +2192,7 @@
       }
     },
     {
-      "target": "353b0b68325caa95",
+      "target": "863083c4d8cdb6f2",
       "label": "Try in chat: Science & medical paper explainer",
       "role": "Button",
       "visible": false,
@@ -2204,7 +2204,7 @@
       }
     },
     {
-      "target": "273abcb75d0e6185",
+      "target": "81c4e0edeca96c7d",
       "label": "Help and examples for Home buying & rental explorer",
       "role": "Button",
       "visible": false,
@@ -2216,7 +2216,7 @@
       }
     },
     {
-      "target": "81c4e0edeca96c7d",
+      "target": "b5188da5624819cc",
       "label": "Help and examples for Mortgage & home budget advisor",
       "role": "Button",
       "visible": false,
@@ -2228,7 +2228,7 @@
       }
     },
     {
-      "target": "b5188da5624819cc",
+      "target": "ff61803567c219fe",
       "label": "Help and examples for Science & medical paper explainer",
       "role": "Button",
       "visible": false,
@@ -2240,24 +2240,12 @@
       }
     },
     {
-      "target": "a8bf2f1399c2d4e0",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 3671.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "84649db019602082",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 3671.5,
         "width": 159.0,
         "height": 36.0
@@ -2269,6 +2257,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 3671.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "b9419852bef70c9b",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 3671.5,
         "width": 159.0,
@@ -2276,7 +2276,7 @@
       }
     },
     {
-      "target": "37267b8566172e20",
+      "target": "fb4ac108884f570e",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2286,7 +2286,7 @@
       }
     },
     {
-      "target": "fb4ac108884f570e",
+      "target": "ffe60b307873ba9b",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2296,7 +2296,7 @@
       }
     },
     {
-      "target": "ffe60b307873ba9b",
+      "target": "1647e10e44f515a6",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2306,7 +2306,7 @@
       }
     },
     {
-      "target": "24ca48086f9ac0ad",
+      "target": "a3dd1c6083cb4846",
       "label": "Find reference pictures & photos\nFinding existing images, visual references, or photos on the web.\nExample: “Cozy sunlit Scandinavian living room ideas”",
       "role": "Note",
       "visible": false,
@@ -2318,7 +2318,7 @@
       }
     },
     {
-      "target": "a3dd1c6083cb4846",
+      "target": "7d3422bb0b018f7d",
       "label": "Create illustrations & pictures\nCreating or editing images, logos, and visual assets.\nExample: “A warm watercolor illustration of a cottage garden”",
       "role": "Note",
       "visible": false,
@@ -2330,7 +2330,7 @@
       }
     },
     {
-      "target": "7d3422bb0b018f7d",
+      "target": "6ecf6d0e44f7370f",
       "label": "Calculator & number cruncher\nRunning isolated scripts, calculations, and data transformations.\nExample: “Calculate compound interest on $5,000 over 10 years at 5%”",
       "role": "Note",
       "visible": false,
@@ -2342,7 +2342,7 @@
       }
     },
     {
-      "target": "e6433fc2de755999",
+      "target": "aa72116cc9b993a4",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2352,7 +2352,7 @@
       }
     },
     {
-      "target": "aa72116cc9b993a4",
+      "target": "b8294792a55b3ec1",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2362,7 +2362,7 @@
       }
     },
     {
-      "target": "b8294792a55b3ec1",
+      "target": "c9281be711a24da7",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2372,7 +2372,7 @@
       }
     },
     {
-      "target": "863083c4d8cdb6f2",
+      "target": "7791d1ddff0dcf75",
       "label": "Try in chat: Find reference pictures & photos",
       "role": "Button",
       "visible": false,
@@ -2384,7 +2384,7 @@
       }
     },
     {
-      "target": "7791d1ddff0dcf75",
+      "target": "c89c3a3ec7dfca6c",
       "label": "Try in chat: Create illustrations & pictures",
       "role": "Button",
       "visible": false,
@@ -2396,7 +2396,7 @@
       }
     },
     {
-      "target": "c89c3a3ec7dfca6c",
+      "target": "20797d7f45cdf092",
       "label": "Try in chat: Calculator & number cruncher",
       "role": "Button",
       "visible": false,
@@ -2408,7 +2408,7 @@
       }
     },
     {
-      "target": "ff61803567c219fe",
+      "target": "ddf4a9409165cbff",
       "label": "Help and examples for Find reference pictures & photos",
       "role": "Button",
       "visible": false,
@@ -2420,7 +2420,7 @@
       }
     },
     {
-      "target": "ddf4a9409165cbff",
+      "target": "6a8afcb228c51ab5",
       "label": "Help and examples for Create illustrations & pictures",
       "role": "Button",
       "visible": false,
@@ -2432,7 +2432,7 @@
       }
     },
     {
-      "target": "6a8afcb228c51ab5",
+      "target": "ecc77708c1d7ce30",
       "label": "Help and examples for Calculator & number cruncher",
       "role": "Button",
       "visible": false,
@@ -2444,24 +2444,12 @@
       }
     },
     {
-      "target": "b9419852bef70c9b",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 4051.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "17f13fa6b743fd49",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 4051.5,
         "width": 159.0,
         "height": 36.0
@@ -2473,6 +2461,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 4051.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0a72de3667b3b0a6",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 4051.5,
         "width": 159.0,
@@ -2480,7 +2480,7 @@
       }
     },
     {
-      "target": "1647e10e44f515a6",
+      "target": "2f9afaca2fbab6c1",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2490,7 +2490,7 @@
       }
     },
     {
-      "target": "2f9afaca2fbab6c1",
+      "target": "6121ffa1812b4577",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2500,7 +2500,7 @@
       }
     },
     {
-      "target": "6121ffa1812b4577",
+      "target": "f8e025edf077a0c1",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2510,7 +2510,7 @@
       }
     },
     {
-      "target": "6ecf6d0e44f7370f",
+      "target": "b9e598b38d398f2b",
       "label": "Clear how-to guide writer\nAPI references, architecture decision records, and developer guides.\nExample: “Write a simple step-by-step guide for guests using our home Wi-Fi”",
       "role": "Note",
       "visible": false,
@@ -2522,7 +2522,7 @@
       }
     },
     {
-      "target": "b9e598b38d398f2b",
+      "target": "0eb033437c09e680",
       "label": "Project & weekend task planner\nTracking deliverables, tasks, timelines, and project workspaces.\nExample: “Break our garage cleanout into 5 easy weekend steps”",
       "role": "Note",
       "visible": false,
@@ -2534,7 +2534,7 @@
       }
     },
     {
-      "target": "0eb033437c09e680",
+      "target": "93cbb402b0b2f4c0",
       "label": "Read & compare any document\nReads attached files of any kind (PDFs, Word, spreadsheets, slides, emails, ebooks, web pages, archives and more) cover to cover, several at once, and answers with file, section and line citations.\nExample: “Read these two contracts and list every difference in the cancellation rules”",
       "role": "Note",
       "visible": false,
@@ -2546,7 +2546,7 @@
       }
     },
     {
-      "target": "a1dce748ef567f95",
+      "target": "8f8fa4b56007da18",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2556,7 +2556,7 @@
       }
     },
     {
-      "target": "c9281be711a24da7",
+      "target": "a1dce748ef567f95",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2566,7 +2566,7 @@
       }
     },
     {
-      "target": "8f8fa4b56007da18",
+      "target": "c644c6420f1ba59a",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2576,7 +2576,7 @@
       }
     },
     {
-      "target": "20797d7f45cdf092",
+      "target": "64c360bc8424478f",
       "label": "Try in chat: Clear how-to guide writer",
       "role": "Button",
       "visible": false,
@@ -2588,7 +2588,7 @@
       }
     },
     {
-      "target": "64c360bc8424478f",
+      "target": "59abe12d3350fc60",
       "label": "Try in chat: Project & weekend task planner",
       "role": "Button",
       "visible": false,
@@ -2600,7 +2600,7 @@
       }
     },
     {
-      "target": "59abe12d3350fc60",
+      "target": "631a6eda40d6d216",
       "label": "Try in chat: Read & compare any document",
       "role": "Button",
       "visible": false,
@@ -2612,7 +2612,7 @@
       }
     },
     {
-      "target": "ecc77708c1d7ce30",
+      "target": "32d41588d13da844",
       "label": "Help and examples for Clear how-to guide writer",
       "role": "Button",
       "visible": false,
@@ -2624,7 +2624,7 @@
       }
     },
     {
-      "target": "32d41588d13da844",
+      "target": "d0bcc1cb73d0c807",
       "label": "Help and examples for Project & weekend task planner",
       "role": "Button",
       "visible": false,
@@ -2636,7 +2636,7 @@
       }
     },
     {
-      "target": "d0bcc1cb73d0c807",
+      "target": "b4df72311b1b23c5",
       "label": "Help and examples for Read & compare any document",
       "role": "Button",
       "visible": false,
@@ -2648,24 +2648,12 @@
       }
     },
     {
-      "target": "0a72de3667b3b0a6",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 4515.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "c8a32a765ab2490c",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 4515.5,
         "width": 159.0,
         "height": 36.0
@@ -2677,6 +2665,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 4515.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f90279524df189c8",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 4515.5,
         "width": 159.0,
@@ -2684,7 +2684,7 @@
       }
     },
     {
-      "target": "f8e025edf077a0c1",
+      "target": "3b7c0c1ab6de9318",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2694,7 +2694,7 @@
       }
     },
     {
-      "target": "3b7c0c1ab6de9318",
+      "target": "7a21d2a7bb07e957",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2704,7 +2704,7 @@
       }
     },
     {
-      "target": "7a21d2a7bb07e957",
+      "target": "847a2118e332f2b9",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2714,7 +2714,7 @@
       }
     },
     {
-      "target": "93cbb402b0b2f4c0",
+      "target": "89918d6fd1b8b907",
       "label": "Slide deck & talk outliner\nDesigning structured slide decks and executive briefings.\nExample: “Outline a friendly 5-slide family reunion presentation”",
       "role": "Note",
       "visible": false,
@@ -2726,7 +2726,7 @@
       }
     },
     {
-      "target": "89918d6fd1b8b907",
+      "target": "1dc929b2da26f591",
       "label": "Polite letter & report writer\nDrafting polished reports, memos, and long-form documents.\nExample: “Write a polite letter to our landlord about fixing a leaky tap”",
       "role": "Note",
       "visible": false,
@@ -2738,7 +2738,7 @@
       }
     },
     {
-      "target": "1dc929b2da26f591",
+      "target": "5ccc3b4b8c72ab76",
       "label": "Household budget & table builder\nBuilding structured tables, formulas, and quantitative models.\nExample: “Create a simple monthly household budget table”",
       "role": "Note",
       "visible": false,
@@ -2750,7 +2750,7 @@
       }
     },
     {
-      "target": "c644c6420f1ba59a",
+      "target": "6355ede8f61165cf",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2760,7 +2760,7 @@
       }
     },
     {
-      "target": "6355ede8f61165cf",
+      "target": "471ff9445a91829a",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2770,7 +2770,7 @@
       }
     },
     {
-      "target": "471ff9445a91829a",
+      "target": "895131709442abca",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2780,7 +2780,7 @@
       }
     },
     {
-      "target": "631a6eda40d6d216",
+      "target": "e953884a2ad10155",
       "label": "Try in chat: Slide deck & talk outliner",
       "role": "Button",
       "visible": false,
@@ -2792,7 +2792,7 @@
       }
     },
     {
-      "target": "e953884a2ad10155",
+      "target": "dc0b4077ac5fa1c4",
       "label": "Try in chat: Polite letter & report writer",
       "role": "Button",
       "visible": false,
@@ -2804,7 +2804,7 @@
       }
     },
     {
-      "target": "dc0b4077ac5fa1c4",
+      "target": "accef0cae3567bc1",
       "label": "Try in chat: Household budget & table builder",
       "role": "Button",
       "visible": false,
@@ -2816,7 +2816,7 @@
       }
     },
     {
-      "target": "b4df72311b1b23c5",
+      "target": "547f99200b325a4e",
       "label": "Help and examples for Slide deck & talk outliner",
       "role": "Button",
       "visible": false,
@@ -2828,7 +2828,7 @@
       }
     },
     {
-      "target": "547f99200b325a4e",
+      "target": "c2d93c6e493b6dd2",
       "label": "Help and examples for Polite letter & report writer",
       "role": "Button",
       "visible": false,
@@ -2840,7 +2840,7 @@
       }
     },
     {
-      "target": "c2d93c6e493b6dd2",
+      "target": "eb6cd94b3fbfa348",
       "label": "Help and examples for Household budget & table builder",
       "role": "Button",
       "visible": false,
@@ -2852,24 +2852,12 @@
       }
     },
     {
-      "target": "f90279524df189c8",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 4874.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "22aa1f76936f46c2",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 4874.5,
         "width": 159.0,
         "height": 36.0
@@ -2881,6 +2869,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 4874.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "974c1a6b0e875d61",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 4874.5,
         "width": 159.0,
@@ -2888,7 +2888,7 @@
       }
     },
     {
-      "target": "847a2118e332f2b9",
+      "target": "7ed81ac0edef0dad",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2898,7 +2898,7 @@
       }
     },
     {
-      "target": "7ed81ac0edef0dad",
+      "target": "d2f5a839d61e9842",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2908,7 +2908,7 @@
       }
     },
     {
-      "target": "d2f5a839d61e9842",
+      "target": "6b07a9ef1a41d166",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2918,7 +2918,7 @@
       }
     },
     {
-      "target": "5ccc3b4b8c72ab76",
+      "target": "a9eb0b67a25a3335",
       "label": "Find people and send messages\nCheck connected messaging, look up a saved person or a WhatsApp group, and prepare a message to a person or a WhatsApp group for you to review and send now, even before that person has written first. After a message goes out you can let Sovra send to that chat without asking next time. Groups are never answered automatically. A confirmed timed text is set up with the scheduler so it goes out at the chosen time.\nExample: “Find Sam Rivera in my WhatsApp contacts and prepare a message saying I will arrive at 3.”",
       "role": "Note",
       "visible": false,
@@ -2930,7 +2930,7 @@
       }
     },
     {
-      "target": "a9eb0b67a25a3335",
+      "target": "25f9d6f0d4612608",
       "label": "Gmail, Calendar & Drive helper\nGmail, Google Calendar, Google Drive, and Google Docs integration.\nExample: “Draft a warm thank-you email reply after Sunday dinner”",
       "role": "Note",
       "visible": false,
@@ -2942,7 +2942,7 @@
       }
     },
     {
-      "target": "25f9d6f0d4612608",
+      "target": "93d7767cf4df6961",
       "label": "Microsoft 365 email, files & tasks helper\nRead Outlook email and calendars, Word, Excel and PowerPoint files, Teams conversations, OneNote pages and Planner tasks; prepare Outlook drafts and add appointments or Microsoft To Do tasks when you ask.\nExample: “Find my latest project emails in Outlook and summarize the action items”",
       "role": "Note",
       "visible": false,
@@ -2954,7 +2954,7 @@
       }
     },
     {
-      "target": "db18311b8ec57ed1",
+      "target": "393dc82706e7c61e",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2964,7 +2964,7 @@
       }
     },
     {
-      "target": "393dc82706e7c61e",
+      "target": "54edb5439c39bcfe",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2974,7 +2974,7 @@
       }
     },
     {
-      "target": "895131709442abca",
+      "target": "db18311b8ec57ed1",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2984,7 +2984,7 @@
       }
     },
     {
-      "target": "accef0cae3567bc1",
+      "target": "dd6d6a10a6444253",
       "label": "Try in chat: Find people and send messages",
       "role": "Button",
       "visible": false,
@@ -2996,7 +2996,7 @@
       }
     },
     {
-      "target": "dd6d6a10a6444253",
+      "target": "fc181495ea32f1f5",
       "label": "Try in chat: Gmail, Calendar & Drive helper",
       "role": "Button",
       "visible": false,
@@ -3008,7 +3008,7 @@
       }
     },
     {
-      "target": "fc181495ea32f1f5",
+      "target": "4561c3d0a58035e5",
       "label": "Try in chat: Microsoft 365 email, files & tasks helper",
       "role": "Button",
       "visible": false,
@@ -3020,7 +3020,7 @@
       }
     },
     {
-      "target": "eb6cd94b3fbfa348",
+      "target": "96de416dfb2fac03",
       "label": "Help and examples for Find people and send messages",
       "role": "Button",
       "visible": false,
@@ -3032,7 +3032,7 @@
       }
     },
     {
-      "target": "96de416dfb2fac03",
+      "target": "3ee9a7e18dc6dcf5",
       "label": "Help and examples for Gmail, Calendar & Drive helper",
       "role": "Button",
       "visible": false,
@@ -3044,7 +3044,7 @@
       }
     },
     {
-      "target": "3ee9a7e18dc6dcf5",
+      "target": "0bd4e9af00b7f905",
       "label": "Help and examples for Microsoft 365 email, files & tasks helper",
       "role": "Button",
       "visible": false,
@@ -3056,24 +3056,12 @@
       }
     },
     {
-      "target": "974c1a6b0e875d61",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 5464.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "1ab238f0e24abdc8",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 5464.5,
         "width": 159.0,
         "height": 36.0
@@ -3085,6 +3073,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 5464.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "f89a0150da0dda4e",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 5464.5,
         "width": 159.0,
@@ -3092,7 +3092,7 @@
       }
     },
     {
-      "target": "6b07a9ef1a41d166",
+      "target": "bd0ffb9d12ab976a",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3102,7 +3102,7 @@
       }
     },
     {
-      "target": "bd0ffb9d12ab976a",
+      "target": "4a1323245c272e12",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -3112,7 +3112,7 @@
       }
     },
     {
-      "target": "4a1323245c272e12",
+      "target": "19e787ce7dca5f35",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -3122,7 +3122,7 @@
       }
     },
     {
-      "target": "93d7767cf4df6961",
+      "target": "c58b05fe06cca4dd",
       "label": "Set a repeating task, a timed text, or a morning search note\nSet something to happen in 1 minute, just once, every morning, on weekdays, every few hours, or on a chosen day — including a WhatsApp or Telegram text that goes out at that time, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time it runs — then list, pause, resume, or run it now.\nExample: “Text my dad every 10 minutes for 1 hour, and each time look up a new iPhone Duo feature and send just that”",
       "role": "Note",
       "visible": false,
@@ -3134,7 +3134,7 @@
       }
     },
     {
-      "target": "c58b05fe06cca4dd",
+      "target": "7860264676177a38",
       "label": "Personal to-do list organizer\nAdding, listing, prioritizing, and completing personal action items.\nExample: “Organize my errands by priority for tomorrow morning”",
       "role": "Note",
       "visible": false,
@@ -3146,7 +3146,7 @@
       }
     },
     {
-      "target": "7860264676177a38",
+      "target": "3f1bf35679d8d2d9",
       "label": "GitHub code & issue helper\nYour GitHub projects, once GitHub is connected in Connections: what needs you, code, issues, pull requests, reviews, branches, history, releases and whether the checks passed. Opens issues, comments, labels, branches and pull requests when you ask, and shows you an Allow button before it merges, changes a file or closes anything. It never deletes anything.\nExample: “What needs me on GitHub today? Then show me the pull requests waiting for my review.”",
       "role": "Note",
       "visible": false,
@@ -3158,7 +3158,7 @@
       }
     },
     {
-      "target": "0ded5e9d60668eab",
+      "target": "7deb255916356427",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -3168,7 +3168,7 @@
       }
     },
     {
-      "target": "7deb255916356427",
+      "target": "f7639cc789546c5b",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -3178,7 +3178,7 @@
       }
     },
     {
-      "target": "54edb5439c39bcfe",
+      "target": "0ded5e9d60668eab",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3188,7 +3188,7 @@
       }
     },
     {
-      "target": "4561c3d0a58035e5",
+      "target": "4255df25ef0977e6",
       "label": "Try in chat: Set a repeating task, a timed text, or a morning search note",
       "role": "Button",
       "visible": false,
@@ -3200,7 +3200,7 @@
       }
     },
     {
-      "target": "4255df25ef0977e6",
+      "target": "754a0979920e9d93",
       "label": "Try in chat: Personal to-do list organizer",
       "role": "Button",
       "visible": false,
@@ -3212,7 +3212,7 @@
       }
     },
     {
-      "target": "754a0979920e9d93",
+      "target": "f380d80e511390d1",
       "label": "Try in chat: GitHub code & issue helper",
       "role": "Button",
       "visible": false,
@@ -3224,7 +3224,7 @@
       }
     },
     {
-      "target": "0bd4e9af00b7f905",
+      "target": "e219577953210ced",
       "label": "Help and examples for Set a repeating task, a timed text, or a morning search note",
       "role": "Button",
       "visible": false,
@@ -3236,7 +3236,7 @@
       }
     },
     {
-      "target": "e219577953210ced",
+      "target": "0d467a492d6d2350",
       "label": "Help and examples for Personal to-do list organizer",
       "role": "Button",
       "visible": false,
@@ -3248,7 +3248,7 @@
       }
     },
     {
-      "target": "0d467a492d6d2350",
+      "target": "864749b44acf502d",
       "label": "Help and examples for GitHub code & issue helper",
       "role": "Button",
       "visible": false,
@@ -3260,24 +3260,12 @@
       }
     },
     {
-      "target": "f89a0150da0dda4e",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 6053.0,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "d89eb94e4b4c0964",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 6053.0,
         "width": 159.0,
         "height": 36.0
@@ -3289,6 +3277,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 6053.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7563589eb5d0a1fb",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 6053.0,
         "width": 159.0,
@@ -3296,7 +3296,7 @@
       }
     },
     {
-      "target": "19e787ce7dca5f35",
+      "target": "cffe7c7ee6bca6de",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3306,7 +3306,7 @@
       }
     },
     {
-      "target": "3f1bf35679d8d2d9",
+      "target": "e3aa630e3607e014",
       "label": "Online storage & file server helper\nYour files in linked online storage, once a bucket or file server is added in Connections: Amazon S3, Cloudflare R2, Backblaze, Wasabi, Google Cloud Storage, MinIO, Azure Blob, Nextcloud, ownCloud or another WebDAV server. Finds and reads files and documents there, and saves a new file only when you ask and saving is allowed.\nExample: “Find last year's tax receipts in my storage bucket and add up the totals”",
       "role": "Note",
       "visible": false,
@@ -3318,7 +3318,7 @@
       }
     },
     {
-      "target": "f7639cc789546c5b",
+      "target": "8d002816f2138b39",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3328,7 +3328,7 @@
       }
     },
     {
-      "target": "f380d80e511390d1",
+      "target": "5cbfca54c50cab58",
       "label": "Try in chat: Online storage & file server helper",
       "role": "Button",
       "visible": false,
@@ -3340,7 +3340,7 @@
       }
     },
     {
-      "target": "864749b44acf502d",
+      "target": "a2aef9ab0a4b7d0d",
       "label": "Help and examples for Online storage & file server helper",
       "role": "Button",
       "visible": false,
@@ -3352,7 +3352,7 @@
       }
     },
     {
-      "target": "7563589eb5d0a1fb",
+      "target": "1ba74dca2ea7189b",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3364,7 +3364,7 @@
       }
     },
     {
-      "target": "8a62f87dbc051732",
+      "target": "39e64fdf3079fad6",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3374,7 +3374,7 @@
       }
     },
     {
-      "target": "39e64fdf3079fad6",
+      "target": "7c9ceed3d68bb161",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -3384,7 +3384,7 @@
       }
     },
     {
-      "target": "7c9ceed3d68bb161",
+      "target": "32886fd5cbcec9f4",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -3394,7 +3394,7 @@
       }
     },
     {
-      "target": "da33d0193a11578c",
+      "target": "a7c29c07be9470f2",
       "label": "Summarize as a neat info card\nA concise interactive information card helps present the answer.\nExample: “Emergency contacts and hotel address for our trip”",
       "role": "Note",
       "visible": false,
@@ -3406,7 +3406,7 @@
       }
     },
     {
-      "target": "a7c29c07be9470f2",
+      "target": "632068cb415a46c9",
       "label": "Compare side-by-side in a table\nComparing structured records in a native table.\nExample: “Compare three easy-care indoor houseplants”",
       "role": "Note",
       "visible": false,
@@ -3418,7 +3418,7 @@
       }
     },
     {
-      "target": "632068cb415a46c9",
+      "target": "1f7c17dc28756baf",
       "label": "Show a clear yes/no choice card\nThe user needs a native confirmation or choice card.\nExample: “Should we send the warm friendly note or the formal letter?”",
       "role": "Note",
       "visible": false,
@@ -3430,7 +3430,7 @@
       }
     },
     {
-      "target": "af323e990d39d86c",
+      "target": "d6e5a92b92f3a7d9",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3440,7 +3440,7 @@
       }
     },
     {
-      "target": "d6e5a92b92f3a7d9",
+      "target": "e21cb5bd0587ac64",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -3450,7 +3450,7 @@
       }
     },
     {
-      "target": "e21cb5bd0587ac64",
+      "target": "5892b9941b170a3b",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -3460,7 +3460,7 @@
       }
     },
     {
-      "target": "288fad9b88e38756",
+      "target": "321646a3838d8f23",
       "label": "Try in chat: Summarize as a neat info card",
       "role": "Button",
       "visible": false,
@@ -3472,7 +3472,7 @@
       }
     },
     {
-      "target": "321646a3838d8f23",
+      "target": "50b6748490bc9227",
       "label": "Try in chat: Compare side-by-side in a table",
       "role": "Button",
       "visible": false,
@@ -3484,7 +3484,7 @@
       }
     },
     {
-      "target": "50b6748490bc9227",
+      "target": "8675c0d38f4455cc",
       "label": "Try in chat: Show a clear yes/no choice card",
       "role": "Button",
       "visible": false,
@@ -3496,7 +3496,7 @@
       }
     },
     {
-      "target": "3ecd3d81299d68d6",
+      "target": "e995cb673695c2c2",
       "label": "Help and examples for Summarize as a neat info card",
       "role": "Button",
       "visible": false,
@@ -3508,7 +3508,7 @@
       }
     },
     {
-      "target": "e995cb673695c2c2",
+      "target": "5578d634780b4eed",
       "label": "Help and examples for Compare side-by-side in a table",
       "role": "Button",
       "visible": false,
@@ -3520,7 +3520,7 @@
       }
     },
     {
-      "target": "5578d634780b4eed",
+      "target": "7321320032fc5d4c",
       "label": "Help and examples for Show a clear yes/no choice card",
       "role": "Button",
       "visible": false,
@@ -3532,24 +3532,12 @@
       }
     },
     {
-      "target": "305bdfea992cb6eb",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 7030.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "b856e8e607b30b6d",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
+        "x": 289.0,
         "y": 7030.5,
         "width": 159.0,
         "height": 36.0
@@ -3561,6 +3549,18 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 7030.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3aa9c43026db6d4a",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
         "y": 7030.5,
         "width": 159.0,
@@ -3568,7 +3568,7 @@
       }
     },
     {
-      "target": "32886fd5cbcec9f4",
+      "target": "382d0e80ccfc9d2d",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3578,7 +3578,7 @@
       }
     },
     {
-      "target": "382d0e80ccfc9d2d",
+      "target": "d05f6f1998f74679",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -3588,7 +3588,7 @@
       }
     },
     {
-      "target": "d05f6f1998f74679",
+      "target": "7a43920df4018b71",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -3598,7 +3598,7 @@
       }
     },
     {
-      "target": "1f7c17dc28756baf",
+      "target": "c8dcd098f3fc4d4b",
       "label": "Highlight an important reminder\nPresenting an actionable notice in a native alert.\nExample: “Reminder to check passport renewal dates”",
       "role": "Note",
       "visible": false,
@@ -3610,7 +3610,7 @@
       }
     },
     {
-      "target": "c8dcd098f3fc4d4b",
+      "target": "1bcc64618f3ec01e",
       "label": "Show a step-by-step progress bar\nDisplaying measured progress from completed work.\nExample: “Show our 4-step moving checklist progress”",
       "role": "Note",
       "visible": false,
@@ -3622,7 +3622,7 @@
       }
     },
     {
-      "target": "1bcc64618f3ec01e",
+      "target": "9885bb29d350f4fd",
       "label": "See your computer pool at a glance\nUse while setting up, checking or running a job on a computer pool, to show the setup steps, each computer, or the job on one card.\nExample: “Show which of my computers are in the pool and what each one is doing”",
       "role": "Note",
       "visible": false,
@@ -3634,7 +3634,7 @@
       }
     },
     {
-      "target": "5892b9941b170a3b",
+      "target": "966572d11e145f1a",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3644,7 +3644,7 @@
       }
     },
     {
-      "target": "966572d11e145f1a",
+      "target": "32f505969e432503",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -3654,7 +3654,7 @@
       }
     },
     {
-      "target": "32f505969e432503",
+      "target": "e69ed223f91c612d",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -3664,7 +3664,7 @@
       }
     },
     {
-      "target": "8675c0d38f4455cc",
+      "target": "3b2a2b6abd55a9cc",
       "label": "Try in chat: Highlight an important reminder",
       "role": "Button",
       "visible": false,
@@ -3676,7 +3676,7 @@
       }
     },
     {
-      "target": "3b2a2b6abd55a9cc",
+      "target": "9535a6db9153f0ea",
       "label": "Try in chat: Show a step-by-step progress bar",
       "role": "Button",
       "visible": false,
@@ -3688,7 +3688,7 @@
       }
     },
     {
-      "target": "9535a6db9153f0ea",
+      "target": "f35a8eb5351f34a9",
       "label": "Try in chat: See your computer pool at a glance",
       "role": "Button",
       "visible": false,
@@ -3700,7 +3700,7 @@
       }
     },
     {
-      "target": "7321320032fc5d4c",
+      "target": "575daaa53f447392",
       "label": "Help and examples for Highlight an important reminder",
       "role": "Button",
       "visible": false,
@@ -3712,7 +3712,7 @@
       }
     },
     {
-      "target": "575daaa53f447392",
+      "target": "4fa0f3a3ee0fea4d",
       "label": "Help and examples for Show a step-by-step progress bar",
       "role": "Button",
       "visible": false,
@@ -3724,7 +3724,7 @@
       }
     },
     {
-      "target": "4fa0f3a3ee0fea4d",
+      "target": "65a18f85c40519e5",
       "label": "Help and examples for See your computer pool at a glance",
       "role": "Button",
       "visible": false,
@@ -3736,7 +3736,7 @@
       }
     },
     {
-      "target": "3aa9c43026db6d4a",
+      "target": "766fab147f4b6c48",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3748,7 +3748,7 @@
       }
     },
     {
-      "target": "766fab147f4b6c48",
+      "target": "48a04cde23a7a913",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3760,7 +3760,7 @@
       }
     },
     {
-      "target": "48a04cde23a7a913",
+      "target": "b3fd3a12e2ddce01",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -8398,7 +8398,7 @@
         "x": 272.0,
         "y": 21394.5,
         "width": 320.0,
-        "height": 458.0
+        "height": 499.0
       }
     },
     {
@@ -8408,7 +8408,7 @@
         "x": 608.0,
         "y": 21394.5,
         "width": 320.0,
-        "height": 458.0
+        "height": 499.0
       }
     },
     {
@@ -8418,7 +8418,7 @@
         "x": 944.0,
         "y": 21394.5,
         "width": 320.0,
-        "height": 458.0
+        "height": 499.0
       }
     },
     {
@@ -8435,26 +8435,26 @@
     },
     {
       "target": "b8d8f86fc0859e36",
-      "label": "Share something Sovra remembers with your group\nOpen what Sovra remembers, choose a saved detail and share it with your group so everyone's helpers can use it.\nOpens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.",
+      "label": "Use what one of your groups shares in a chat\nChoose whether the open chat is Just me or uses what one of your groups shares. It uses one group at most, other chats stay as they are, and you can change it back at any time.\nA chat is Just me until you say otherwise. Choose Family, and this chat can use the notes and documents Family shares, and no other group's. Choose Just me to go back at any time. You can also press the choice above the message box.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 625.0,
         "y": 21411.5,
         "width": 286.0,
-        "height": 67.5
+        "height": 45.0
       }
     },
     {
       "target": "1a372eb627f4919c",
-      "label": "See your MCP servers and tools\nSee saved servers, their connection status and tools available in chat. Add a name to find a particular server.\nShow the servers and tools for my notes.",
+      "label": "Share something Sovra remembers with your group\nOpen what Sovra remembers, choose a saved detail and share it with your group so everyone's helpers can use it.\nOpens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 961.0,
         "y": 21411.5,
         "width": 286.0,
-        "height": 45.0
+        "height": 67.5
       }
     },
     {
@@ -8462,9 +8462,9 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21556.5,
+        "y": 21579.0,
         "width": 286.0,
-        "height": 44.0
+        "height": 98.0
       }
     },
     {
@@ -8472,9 +8472,9 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21579.0,
+        "y": 21598.5,
         "width": 286.0,
-        "height": 98.0
+        "height": 134.0
       }
     },
     {
@@ -8488,13 +8488,13 @@
       }
     },
     {
-      "target": "95d1a940ec8afd36",
-      "label": "Try in chat: See your MCP servers and tools",
+      "target": "5152817655c21a37",
+      "label": "Try in chat: Use what one of your groups shares in a chat",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 21711.5,
+        "x": 625.0,
+        "y": 21752.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8506,32 +8506,32 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21755.5,
+        "y": 21796.5,
         "width": 143.0,
         "height": 36.0
       }
     },
     {
-      "target": "5152817655c21a37",
-      "label": "Try in chat: Share something Sovra remembers with your group",
+      "target": "11702163a495d3d8",
+      "label": "Help and examples for Use what one of your groups shares in a chat",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21755.5,
-        "width": 143.0,
+        "y": 21796.5,
+        "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "3d0aba0ee909058d",
-      "label": "Help and examples for See your MCP servers and tools",
+      "target": "95d1a940ec8afd36",
+      "label": "Try in chat: Share something Sovra remembers with your group",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21755.5,
-        "width": 159.0,
+        "y": 21796.5,
+        "width": 143.0,
         "height": 36.0
       }
     },
@@ -8542,31 +8542,31 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21799.5,
+        "y": 21840.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "11702163a495d3d8",
-      "label": "Help and examples for Share something Sovra remembers with your group",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 21799.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "a2bbcc00416b774f",
+      "target": "526cfe7429a81cb0",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 21840.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3d0aba0ee909058d",
+      "label": "Help and examples for Share something Sovra remembers with your group",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
-        "y": 21799.5,
+        "y": 21840.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8576,9 +8576,9 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 21868.5,
+        "y": 21909.5,
         "width": 320.0,
-        "height": 427.0
+        "height": 388.0
       }
     },
     {
@@ -8586,65 +8586,55 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 21868.5,
+        "y": 21909.5,
         "width": 320.0,
-        "height": 427.0
+        "height": 388.0
       }
     },
     {
-      "target": "34727442b65bbf61",
+      "target": "7d4dcabcf0092165",
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 21868.5,
+        "y": 21909.5,
         "width": 320.0,
-        "height": 427.0
+        "height": 388.0
       }
     },
     {
       "target": "e6fccb1e8bf849a7",
-      "label": "Add an MCP server (extra tools)\nGive Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.\nConnect my recipe box with the address from its instructions.",
+      "label": "See your MCP servers and tools\nSee saved servers, their connection status and tools available in chat. Add a name to find a particular server.\nShow the servers and tools for my notes.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21885.5,
+        "y": 21926.5,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "89b602778286f9aa",
+      "label": "Add an MCP server (extra tools)\nGive Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.\nConnect my recipe box with the address from its instructions.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 21926.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "30c1e97b9e9215b0",
       "label": "Set up and manage local databases\nSet up SQLite or MySQL in one click. Pause a database or turn its tools back on from the same screen.\nSet up a place on this computer for my favorite recipes.",
       "role": "Note",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 21885.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "1f6a9a7b464acf95",
-      "label": "Start a database and sign-in on this computer\nStart the Supabase plugin in local Docker and connect Sovra automatically. Keep your app's database, sign-in and files on this computer. The first download takes a few minutes.\nStart Supabase here so my app can keep information and let people sign in.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
         "x": 961.0,
-        "y": 21885.5,
+        "y": 21926.5,
         "width": 286.0,
         "height": 45.0
-      }
-    },
-    {
-      "target": "a354e99bdc5a2b9d",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22030.5,
-        "width": 286.0,
-        "height": 44.0
       }
     },
     {
@@ -8652,89 +8642,99 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22051.5,
+        "y": 22071.5,
         "width": 286.0,
         "height": 44.0
       }
     },
     {
-      "target": "3d5ede0f58832b23",
+      "target": "2339e8632acaaffb",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22072.5,
+        "y": 22071.5,
         "width": 286.0,
-        "height": 62.0
+        "height": 44.0
+      }
+    },
+    {
+      "target": "a354e99bdc5a2b9d",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 22092.5,
+        "width": 286.0,
+        "height": 44.0
       }
     },
     {
       "target": "2ed15ace755f8850",
-      "label": "Try in chat: Add an MCP server (extra tools)",
+      "label": "Try in chat: See your MCP servers and tools",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22154.5,
+        "y": 22156.5,
         "width": 143.0,
         "height": 36.0
       }
     },
     {
       "target": "c972b11782811efe",
-      "label": "Manage databases: Set up and manage local databases",
+      "label": "Try in chat: Add an MCP server (extra tools)",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22154.5,
+        "y": 22156.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6c50defdbe5315b5",
+      "label": "Manage databases: Set up and manage local databases",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 22156.5,
         "width": 185.0,
         "height": 36.0
       }
     },
     {
-      "target": "515b90c8ec96d648",
-      "label": "Start Supabase: Start a database and sign-in on this computer",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 22154.5,
-        "width": 168.0,
-        "height": 36.0
-      }
-    },
-    {
       "target": "dade3141f34ff538",
-      "label": "Help and examples for Add an MCP server (extra tools)",
+      "label": "Help and examples for See your MCP servers and tools",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22198.5,
+        "y": 22200.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
       "target": "9ba781bae671921b",
-      "label": "Help and examples for Set up and manage local databases",
+      "label": "Help and examples for Add an MCP server (extra tools)",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22198.5,
+        "y": 22200.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "85c6938b772aa4a3",
-      "label": "Help and examples for Start a database and sign-in on this computer",
+      "target": "ec093b4f37b5adfc",
+      "label": "Help and examples for Set up and manage local databases",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22198.5,
+        "y": 22200.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8746,7 +8746,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22242.5,
+        "y": 22244.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8758,19 +8758,19 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22242.5,
+        "y": 22244.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "f9a0da4156527435",
+      "target": "112387166a00dcb3",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22242.5,
+        "y": 22244.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8780,7 +8780,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 22311.5,
+        "y": 22313.5,
         "width": 320.0,
         "height": 506.0
       }
@@ -8790,7 +8790,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 22311.5,
+        "y": 22313.5,
         "width": 320.0,
         "height": 506.0
       }
@@ -8800,45 +8800,55 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 22311.5,
+        "y": 22313.5,
         "width": 320.0,
         "height": 506.0
       }
     },
     {
       "target": "5783dc796b401016",
-      "label": "Set up and use your Raspberry Pi\nChoose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.\nConnect my Raspberry Pi, show its pins, and help me build a project that runs on it.",
+      "label": "Start a database and sign-in on this computer\nStart the Supabase plugin in local Docker and connect Sovra automatically. Keep your app's database, sign-in and files on this computer. The first download takes a few minutes.\nStart Supabase here so my app can keep information and let people sign in.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22328.5,
+        "y": 22330.5,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "0b3697064b0f11be",
-      "label": "Look through a website\nOpens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. If the Chrome plugin is not ready, install it from Plugins or with /install-chrome-plugin.\nExample: “Open en.wikipedia.org, search for Burj Khalifa, and tell me how tall it is.”",
+      "label": "Set up and use your Raspberry Pi\nChoose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.\nConnect my Raspberry Pi, show its pins, and help me build a project that runs on it.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22328.5,
+        "y": 22330.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "62ce4d9d3b0f0eda",
+      "label": "Look through a website\nOpens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. If the Chrome plugin is not ready, install it from Plugins or with /install-chrome-plugin.\nExample: “Open en.wikipedia.org, search for Burj Khalifa, and tell me how tall it is.”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 22330.5,
         "width": 286.0,
         "height": 40.0
       }
     },
     {
-      "target": "62ce4d9d3b0f0eda",
-      "label": "Install the Chrome plugin\nAdds Google Chrome if it is missing, loads Sovra's helper, and writes the connection. When it finishes, Chrome is ready. You do not choose a folder or turn anything on.\nExample: “Add Chrome and finish setup on this computer”",
-      "role": "Note",
+      "target": "fe9df84f31b2099f",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22328.5,
+        "x": 625.0,
+        "y": 22475.5,
         "width": 286.0,
-        "height": 45.0
+        "height": 62.0
       }
     },
     {
@@ -8846,7 +8856,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22473.5,
+        "y": 22517.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -8856,101 +8866,91 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22515.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "fe9df84f31b2099f",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22594.5,
+        "y": 22596.5,
         "width": 286.0,
         "height": 62.0
       }
     },
     {
-      "target": "9664c3202b566bb2",
-      "label": "Try in chat: Look through a website",
+      "target": "30987365772b9f3c",
+      "label": "Start Supabase: Start a database and sign-in on this computer",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 22676.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "cfc1295816b27144",
-      "label": "Install Chrome: Install the Chrome plugin",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 22676.5,
+        "x": 289.0,
+        "y": 22678.5,
         "width": 168.0,
         "height": 36.0
       }
     },
     {
-      "target": "a0bc450f2fc0d654",
-      "label": "Help and examples for Look through a website",
+      "target": "cfc1295816b27144",
+      "label": "Try in chat: Look through a website",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 22720.5,
+        "x": 961.0,
+        "y": 22678.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2eed91be45ef0800",
+      "label": "Help and examples for Start a database and sign-in on this computer",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 22722.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
       "target": "200bdf252a41349d",
-      "label": "Help and examples for Install the Chrome plugin",
+      "label": "Help and examples for Look through a website",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22720.5,
+        "y": 22722.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "30987365772b9f3c",
-      "label": "Open now: Set up and use your Raspberry Pi",
+      "target": "003adc8e1e3cb9a8",
+      "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22764.5,
+        "y": 22766.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "9664c3202b566bb2",
+      "label": "Open now: Set up and use your Raspberry Pi",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 22766.5,
         "width": 118.0,
         "height": 36.0
       }
     },
     {
-      "target": "2eed91be45ef0800",
+      "target": "a0bc450f2fc0d654",
       "label": "Help and examples for Set up and use your Raspberry Pi",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 415.0,
-        "y": 22764.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "8f162dccc3921044",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22764.5,
+        "x": 751.0,
+        "y": 22766.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8962,19 +8962,19 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22764.5,
+        "y": 22766.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "b46f01a175bafbfa",
+      "target": "a01565f35ff21554",
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 22833.5,
+        "y": 22835.5,
         "width": 320.0,
-        "height": 383.0
+        "height": 409.0
       }
     },
     {
@@ -8982,43 +8982,55 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 22833.5,
+        "y": 22835.5,
         "width": 320.0,
-        "height": 383.0
+        "height": 409.0
       }
     },
     {
-      "target": "400cf5a9dc1e8e60",
-      "label": "Speak instead of typing\nUse your microphone to add words to a chat draft. Review them before sending. The optional Voice plugin works on your computer.\nAdd voice, then say: Please help me plan dinner.",
+      "target": "8a62f87dbc051732",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 22835.5,
+        "width": 320.0,
+        "height": 409.0
+      }
+    },
+    {
+      "target": "23cfd909890c6390",
+      "label": "Install the Chrome plugin\nAdds Google Chrome if it is missing, loads Sovra's helper, and writes the connection. When it finishes, Chrome is ready. You do not choose a folder or turn anything on.\nExample: “Add Chrome and finish setup on this computer”",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22850.5,
+        "y": 22852.5,
         "width": 286.0,
-        "height": 40.0
+        "height": 45.0
       }
     },
     {
       "target": "326a6031d3b30272",
-      "label": "Listen to a message\nHear a message through your speakers. Add words after /read-aloud, or use Read aloud beside any chat message. Requires the optional Voice plugin.\nRead my message aloud so I can listen while I cook.",
+      "label": "Speak instead of typing\nUse your microphone to add words to a chat draft. Review them before sending. The optional Voice plugin works on your computer.\nAdd voice, then say: Please help me plan dinner.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22850.5,
+        "y": 22852.5,
         "width": 286.0,
         "height": 40.0
       }
     },
     {
-      "target": "c7801ad56ea91941",
+      "target": "da33d0193a11578c",
+      "label": "Listen to a message\nHear a message through your speakers. Add words after /read-aloud, or use Read aloud beside any chat message. Requires the optional Voice plugin.\nRead my message aloud so I can listen while I cook.",
+      "role": "Note",
       "visible": false,
       "bounds": {
-        "x": 289.0,
-        "y": 23011.5,
+        "x": 961.0,
+        "y": 22852.5,
         "width": 286.0,
-        "height": 44.0
+        "height": 40.0
       }
     },
     {
@@ -9026,67 +9038,123 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 23011.5,
+        "y": 23013.5,
         "width": 286.0,
         "height": 44.0
       }
     },
     {
-      "target": "d06cd34a9abeb203",
+      "target": "af323e990d39d86c",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 23013.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "4eb433375a772a70",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 23039.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "55305eb29382a585",
+      "label": "Install Chrome: Install the Chrome plugin",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 23103.5,
+        "width": 168.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "288fad9b88e38756",
       "label": "Try in chat: Listen to a message",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 23075.5,
+        "x": 961.0,
+        "y": 23103.5,
         "width": 143.0,
         "height": 36.0
       }
     },
     {
-      "target": "61913d4c1368ab1d",
-      "label": "Try in chat: Speak instead of typing",
+      "target": "3b2522595b21cfc4",
+      "label": "Help and examples for Install the Chrome plugin",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 23119.5,
+        "y": 23147.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d06cd34a9abeb203",
+      "label": "Try in chat: Speak instead of typing",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 23147.5,
         "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3ecd3d81299d68d6",
+      "label": "Help and examples for Listen to a message",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 23147.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6e41dab0263bdfcb",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 23191.5,
+        "width": 159.0,
         "height": 36.0
       }
     },
     {
       "target": "dd8efefcf971165b",
-      "label": "Help and examples for Listen to a message",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 23119.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "7fd8d9b9bb98dfc8",
       "label": "Help and examples for Speak instead of typing",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 289.0,
-        "y": 23163.5,
+        "x": 625.0,
+        "y": 23191.5,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "e2d0b9deb7ed9923",
+      "target": "305bdfea992cb6eb",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 23163.5,
+        "x": 961.0,
+        "y": 23191.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -9096,7 +9164,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 23264.5,
+        "y": 23292.5,
         "width": 992.0,
         "height": 116.5
       }
@@ -9108,13 +9176,13 @@
       "visible": false,
       "bounds": {
         "x": 1082.0,
-        "y": 23304.5,
+        "y": 23332.5,
         "width": 157.0,
         "height": 36.0
       }
     }
   ],
-  "total": 809,
+  "total": 815,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -9201,6 +9269,6 @@
     }
   ],
   "code_session": null,
-  "revision": "d0d3afedff14b166",
-  "view": "179e0fd0f1bc5d16"
+  "revision": "8e876119db545fe9",
+  "view": "ac520a7c44f396f9"
 }
