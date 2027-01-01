@@ -362,8 +362,14 @@ fn a_place_saved_before_the_ticks_sends_neither_meetings_nor_archived_tasks() {
     assert_eq!(place.choice, LiveChoice::default());
     // And an unused one is saved as it was, so an older Sovra reads it, too.
     let saved = serde_json::to_value(&place).expect("json");
-    let keys: Vec<_> = saved.as_object().expect("object").keys().cloned().collect();
-    assert_eq!(keys, ["choice", "group", "project_uid", "space"]);
+    // Their order depends on which crates are built together.
+    let keys: BTreeSet<_> = (saved.as_object().expect("object").keys())
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        BTreeSet::from(["choice", "group", "project_uid", "space"])
+    );
 }
 
 /// A copy the way the version before places were written down saved it.
