@@ -1675,6 +1675,10 @@ impl CodeView {
             // Folded into `CodeState.changes`; no page draws the counts yet.
             | CodeEvent::Changes { .. }
             | CodeEvent::ChangesUnread { .. }
+            // Folded into `CodeState.shipping` and `CodeState.pull_requests`; no
+            // page draws a session's way into the project or its pull request yet.
+            | CodeEvent::Shipping { .. }
+            | CodeEvent::PullRequests { .. }
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Console { .. }
             | CodeEvent::ApprovalSaved { .. }

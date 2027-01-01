@@ -94,6 +94,22 @@ pub(super) async fn call(api: &Api<'_>, request: GitHubRequest) -> Result<Value>
                 .await?;
             Ok(workflow_runs(&repo, &found))
         }
+        GitHubRequest::ListPullRequests {
+            repo,
+            branch,
+            limit,
+        } => {
+            let mut query = vec![
+                ("state", "open".to_owned()),
+                ("per_page", limit.clamp(1, 100).to_string()),
+            ];
+            if let Some(branch) = branch {
+                // GitHub wants the branch with the account it lives under.
+                query.push(("head", format!("{}:{branch}", repo.owner)));
+            }
+            let found = api.get(api.repo_url(&repo, &["pulls"])?, &query).await?;
+            Ok(super::pull_requests(&repo, &found))
+        }
         GitHubRequest::Label {
             repo,
             number,

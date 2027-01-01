@@ -48,10 +48,12 @@ mod path;
 mod permissions;
 pub mod plain;
 pub mod projects;
+pub mod pull_requests;
 pub mod question;
 pub mod readout;
 pub mod retry;
 pub mod run;
+pub mod ship;
 pub mod skills;
 pub mod start_check;
 pub mod starting_point;
@@ -792,6 +794,35 @@ pub enum CodeCommand {
         session_id: String,
         message: String,
     },
+    /// Takes a session's work to `target` ([`ship::Target`]): the runtime reads
+    /// where the work stands, runs the steps of [`ship::plan`] one after another
+    /// and stops at the first that fails. `message` is what **Save changes** saves
+    /// under, when the plan saves. Sent only by the owner's own press: a push and
+    /// a pull request send work away from this computer, and nothing else ever
+    /// starts them. Each step answers with [`CodeEvent::Shipping`].
+    Ship {
+        session_id: String,
+        target: ship::Target,
+        message: String,
+    },
+    /// Looks at the pull requests Sovra opened for sessions of `project` now, and
+    /// while `on` again every [`pull_requests::WATCH_BUSY_MS`] while a check runs
+    /// and every [`pull_requests::WATCH_QUIET_MS`] otherwise. The page showing
+    /// them sends `on: false` when it is left. Answers with
+    /// [`CodeEvent::PullRequests`].
+    WatchPullRequests {
+        project: String,
+        on: bool,
+    },
+    /// Merges pull request `number`, which Sovra opened for a session of
+    /// `project`, with the connected GitHub account. Sent only by the owner's own
+    /// press; refused unless the pull request was last read with every check
+    /// passed. Answers with [`CodeEvent::Shipping`] for [`ship::Step::Merge`] and
+    /// [`CodeEvent::PullRequests`].
+    MergePullRequest {
+        project: String,
+        number: u64,
+    },
     /// Checks out `branch` in the session's repository, creating it from HEAD when
     /// `create` is set.
     GitSwitch {
@@ -1292,6 +1323,21 @@ pub enum CodeEvent {
         /// The new commit's hash.
         commit: String,
     },
+    /// One step of [`CodeCommand::Ship`] or [`CodeCommand::MergePullRequest`]
+    /// started, finished or failed. A failure ends the plan: no later step runs.
+    Shipping {
+        session_id: String,
+        step: ship::Step,
+        state: ship::ShipState,
+    },
+    /// The pull requests Sovra opened for sessions of `project`, as just read,
+    /// each with the session that opened it. `problem` says why GitHub could not
+    /// be asked, in words for the person; `list` is then what was known before.
+    PullRequests {
+        project: String,
+        list: Vec<pull_requests::PullRequest>,
+        problem: Option<String>,
+    },
     /// A git action for this session failed; safe to show.
     GitFailed {
         session_id: String,
@@ -1442,6 +1488,11 @@ pub struct CodeState {
     /// looked yet, which is not the same as nothing having changed
     /// ([`changes::SessionChanges::none_changed`]).
     pub changes: BTreeMap<String, changes::SessionChanges>,
+    /// How each session's last [`CodeCommand::Ship`] stands: the step running now,
+    /// or the one it stopped at and why. No entry once it went through.
+    pub shipping: BTreeMap<String, ship::Progress>,
+    /// The pull requests Sovra opened, by project, as last read.
+    pub pull_requests: BTreeMap<String, pull_requests::Watched>,
     /// Every agent at a glance, and which ones are waiting for the person.
     pub board: board::AgentBoard,
     /// The last things each agent wrote and did, as plain text, for every session
@@ -1838,6 +1889,28 @@ impl CodeState {
             }
             CodeEvent::ChangesUnread { session_id } => {
                 self.changes.remove(session_id);
+            }
+            CodeEvent::Shipping {
+                session_id,
+                step,
+                state,
+            } => {
+                let progress = self.shipping.entry(session_id.clone()).or_default();
+                progress.apply(*step, state);
+                if progress.idle() {
+                    self.shipping.remove(session_id);
+                }
+            }
+            CodeEvent::PullRequests {
+                project,
+                list,
+                problem,
+            } => {
+                let clock = self.clock;
+                self.pull_requests
+                    .entry(project.clone())
+                    .or_default()
+                    .read(list, problem.as_deref(), clock);
             }
             CodeEvent::Attached { session_id, items } => {
                 if items.is_empty() {
@@ -2277,6 +2350,44 @@ impl CodeState {
             .iter()
             .find(|session| !session.archived && projects::same(&board::project_of(session), &here))
             .map(|session| session.id.clone())
+    }
+
+    /// The pull request Sovra opened for a session, as last read.
+    pub fn pull_request_of(&self, session_id: &str) -> Option<&pull_requests::PullRequest> {
+        self.pull_requests
+            .values()
+            .find_map(|watched| watched.of_session(session_id))
+    }
+
+    /// The git state of the project folder a session's own copy belongs to: what
+    /// any session working in that folder last read.
+    fn project_git(&self, card: &board::AgentCard) -> Option<&SessionGit> {
+        self.git.iter().find_map(|(id, git)| {
+            self.board
+                .get(id)
+                .filter(|other| !other.own_copy && projects::same(&other.folder, &card.project))
+                .map(|_| git)
+        })
+    }
+
+    /// Where a session's work stands on its way into the project or a pull
+    /// request, with the step running or failed. `message` is what **Save
+    /// changes** would save under. `None` until git has been read for it.
+    pub fn ship(&self, session_id: &str, message: String) -> Option<ship::Ship> {
+        let card = self.board.get(session_id)?;
+        let facts = ship::Facts::read(
+            card,
+            self.changes.get(session_id),
+            self.git.get(session_id),
+            self.project_git(card),
+            self.pull_request_of(session_id),
+        )?;
+        Some(ship::Ship::new(
+            facts.stage(),
+            facts.place,
+            self.shipping.get(session_id),
+            message,
+        ))
     }
 
     /// Whether `session_id` is an agent the page shows: of the project in front,

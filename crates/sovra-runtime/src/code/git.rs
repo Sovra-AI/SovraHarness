@@ -4,6 +4,7 @@
 
 pub(super) mod changes;
 pub(super) mod merge;
+pub(super) mod push;
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

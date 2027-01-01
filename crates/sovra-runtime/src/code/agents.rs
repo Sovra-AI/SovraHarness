@@ -573,7 +573,7 @@ impl Actor {
 
     /// One at a time in a project: two merges into the same folder would trip over
     /// each other, and the second could not tell whose half-done merge it met.
-    fn project_git_busy(&self, session_id: &str, project: &str) -> bool {
+    pub(super) fn project_git_busy(&self, session_id: &str, project: &str) -> bool {
         self.book.sessions.iter().any(|other| {
             other.id != session_id
                 && board::project_of(other) == project
@@ -696,6 +696,42 @@ impl Actor {
         Ok(())
     }
 
+    /// What bringing `session`'s copy into `project` needs to know.
+    pub(super) fn copy_work(&self, session: &CodeSessionSummary, project: &str) -> CopyWork {
+        // The others in their own copy of this project: once this work is in, the
+        // project has moved on from them.
+        let others: Vec<(String, PathBuf)> = self
+            .book
+            .sessions
+            .iter()
+            .filter(|other| {
+                other.id != session.id
+                    && !other.archived
+                    && other.folder != project
+                    && board::project_of(other) == project
+            })
+            .map(|other| (other.id.clone(), PathBuf::from(&other.folder)))
+            .collect();
+        // The checkpoint keeps the whole request, not the title shortened with "…".
+        let first_request = self
+            .events
+            .transcript(&session.id, None)
+            .entries
+            .iter()
+            .find_map(|entry| match entry {
+                sovra_core::code::CodeEntry::Prompt(text) => Some(text.clone()),
+                _ => None,
+            });
+        CopyWork {
+            session_id: session.id.clone(),
+            folder: PathBuf::from(&session.folder),
+            project: PathBuf::from(project),
+            name: board::checkpoint_name(&session.title, first_request.as_deref()),
+            title: session.title.clone(),
+            others,
+        }
+    }
+
     /// Puts the work of a session's own copy into the project it came from.
     pub(super) async fn bring_in(&mut self, session_id: String) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
@@ -730,88 +766,10 @@ impl Actor {
             .await;
             return Ok(());
         }
-        // The others in their own copy of this project: once this work is in, the
-        // project has moved on from them.
-        let others: Vec<(String, PathBuf)> = self
-            .book
-            .sessions
-            .iter()
-            .filter(|other| {
-                other.id != session_id
-                    && !other.archived
-                    && other.folder != project
-                    && board::project_of(other) == project
-            })
-            .map(|other| (other.id.clone(), PathBuf::from(&other.folder)))
-            .collect();
+        let work = self.copy_work(&session, &project);
         let events = self.events.clone();
-        let id = session_id.clone();
-        let counted = session_id.clone();
-        // The checkpoint keeps the whole request, not the title shortened with "…".
-        let first_request = self
-            .events
-            .transcript(&session_id, None)
-            .entries
-            .iter()
-            .find_map(|entry| match entry {
-                sovra_core::code::CodeEntry::Prompt(text) => Some(text.clone()),
-                _ => None,
-            });
-        let name = board::checkpoint_name(&session.title, first_request.as_deref());
         let task = self.spawner.spawn(async move {
-            let folder = PathBuf::from(&session.folder);
-            let project = PathBuf::from(&project);
-            let outcome = git::bring_in(&folder, &project, &name).await;
-            // The fresh status first, as every git action reports (see `start_git`).
-            if let Ok(status) = git::checkout_status(&folder).await {
-                let _ = events
-                    .send(Event::Code(CodeEvent::Git {
-                        session_id: id.clone(),
-                        status,
-                    }))
-                    .await;
-            }
-            let brought = outcome.is_ok();
-            let event = match outcome {
-                Ok(into) => {
-                    tell_project_status(&events, &project).await;
-                    CodeEvent::BroughtIn {
-                        session_id: id,
-                        into,
-                    }
-                }
-                Err(git::NotBroughtIn::Said(message)) => CodeEvent::GitFailed {
-                    session_id: id,
-                    message,
-                },
-                Err(git::NotBroughtIn::Unsaved { files }) => CodeEvent::NotBroughtIn {
-                    session_id: id,
-                    blocked: Blocked::Unsaved { files },
-                },
-                Err(git::NotBroughtIn::Clash { files, branches }) => {
-                    let agents = events.with_board(|board| {
-                        bring_in::agents_on(board, &project.to_string_lossy(), &branches)
-                    });
-                    CodeEvent::NotBroughtIn {
-                        session_id: id,
-                        blocked: Blocked::Clash { files, agents },
-                    }
-                }
-            };
-            // Its work is the project's now: the counts against the project say so.
-            // Read before the outcome is told, so this action is over once it is
-            // known and a refresh asked for then is not turned away.
-            let counts = if brought {
-                super::changes::count(counted, &folder, Some(&project), false).await
-            } else {
-                Vec::new()
-            };
-            for event in counts.into_iter().chain([event]) {
-                let _ = events.send(Event::Code(event)).await;
-            }
-            if brought {
-                tell_behind(&events, others, &project).await;
-            }
+            let _ = bring_in_work(&events, work).await;
         });
         self.git.insert(
             session_id,
@@ -823,6 +781,102 @@ impl Actor {
         );
         Ok(())
     }
+}
+
+/// One copy's work to bring into its project.
+pub(super) struct CopyWork {
+    pub(super) session_id: String,
+    /// The copy.
+    pub(super) folder: PathBuf,
+    pub(super) project: PathBuf,
+    /// What the saved point is called ([`board::checkpoint_name`]).
+    pub(super) name: String,
+    pub(super) title: String,
+    /// The other copies of the project: it has moved on from them afterwards.
+    pub(super) others: Vec<(String, PathBuf)>,
+}
+
+/// Brings a copy's work into its project and tells everyone how it went: the
+/// fresh status, the counts, then the outcome. Returns the project's branch, or
+/// why not in the words the card shows.
+pub(super) async fn bring_in_work(events: &Events, work: CopyWork) -> Result<String, String> {
+    let CopyWork {
+        session_id: id,
+        folder,
+        project,
+        name,
+        title,
+        others,
+    } = work;
+    let outcome = git::bring_in(&folder, &project, &name).await;
+    // The fresh status first, as every git action reports (see `start_git`).
+    if let Ok(status) = git::checkout_status(&folder).await {
+        let _ = events
+            .send(Event::Code(CodeEvent::Git {
+                session_id: id.clone(),
+                status,
+            }))
+            .await;
+    }
+    let (event, result) = match outcome {
+        Ok(into) => {
+            tell_project_status(events, &project).await;
+            (
+                CodeEvent::BroughtIn {
+                    session_id: id.clone(),
+                    into: into.clone(),
+                },
+                Ok(into),
+            )
+        }
+        Err(git::NotBroughtIn::Said(message)) => (
+            CodeEvent::GitFailed {
+                session_id: id.clone(),
+                message: message.clone(),
+            },
+            Err(message),
+        ),
+        Err(git::NotBroughtIn::Unsaved { files }) => {
+            let blocked = Blocked::Unsaved { files };
+            let words = blocked.words(&title);
+            (
+                CodeEvent::NotBroughtIn {
+                    session_id: id.clone(),
+                    blocked,
+                },
+                Err(words),
+            )
+        }
+        Err(git::NotBroughtIn::Clash { files, branches }) => {
+            let agents = events.with_board(|board| {
+                bring_in::agents_on(board, &project.to_string_lossy(), &branches)
+            });
+            let blocked = Blocked::Clash { files, agents };
+            let words = blocked.words(&title);
+            (
+                CodeEvent::NotBroughtIn {
+                    session_id: id.clone(),
+                    blocked,
+                },
+                Err(words),
+            )
+        }
+    };
+    // Its work is the project's now: the counts against the project say so.
+    // Read before the outcome is told, so this action is over once it is
+    // known and a refresh asked for then is not turned away.
+    let counts = if result.is_ok() {
+        super::changes::count(id, &folder, Some(&project), false).await
+    } else {
+        Vec::new()
+    };
+    for event in counts.into_iter().chain([event]) {
+        let _ = events.send(Event::Code(event)).await;
+    }
+    if result.is_ok() {
+        tell_behind(events, others, &project).await;
+    }
+    result
 }
 
 /// Looks up, for each agent's own copy, whether the project at `project` has saved
@@ -843,7 +897,7 @@ pub(super) async fn tell_behind(events: &Events, copies: Vec<(String, PathBuf)>,
 
 /// A successful save or bring-in changed the destination too. A single
 /// read updates every project-folder card through the shared board reducer.
-async fn tell_project_status(events: &Events, project: &Path) {
+pub(super) async fn tell_project_status(events: &Events, project: &Path) {
     let agent = events.with_board(|board| {
         board
             .cards()
@@ -861,7 +915,7 @@ async fn tell_project_status(events: &Events, project: &Path) {
 }
 
 /// Said when the project's own files are being worked on by another git action.
-const PROJECT_BUSY: &str =
+pub(super) const PROJECT_BUSY: &str =
     "Sovra is still busy with this project's files. Try again when that has finished.";
 /// Said when **Save these changes** failed; git's own words go to the log.
 const SAVE_FAILED: &str = "Sovra could not save those changes, so nothing was saved. The files themselves are as they were.";

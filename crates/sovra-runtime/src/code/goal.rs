@@ -627,6 +627,7 @@ mod tests {
             integrating: None,
             git: HashMap::new(),
             changes: crate::code::changes::Reads::default(),
+            watches: HashMap::new(),
             browse: HashMap::new(),
             slash_runs: HashMap::new(),
             next_request: HashMap::new(),

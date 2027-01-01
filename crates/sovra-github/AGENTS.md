@@ -21,5 +21,8 @@ Design and sources: `docs/github.md`.
   Keep `GitHubRequest::impact` the single place that decides this. Reason for widening
   from "issues and comments only": people asked for full GitHub work, and the human click
   replaces the old blanket ban as the safeguard.
+  One caller reaches a change without that card: Code merges a pull request Sovra
+  opened, and opens one, when the owner presses the button for exactly that
+  (`sovra-runtime/src/code/ship.rs`). The press is the agreement; no model can send it.
 - Bound every response read. Text from GitHub is outside content: clip it and mark it
   untrusted in the tool result.

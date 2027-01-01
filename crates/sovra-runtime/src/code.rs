@@ -26,6 +26,7 @@ mod project_links;
 mod projects;
 pub(crate) mod saving;
 mod shadow;
+mod ship;
 mod sign_ins;
 mod skill_files;
 mod slash;
@@ -111,6 +112,10 @@ pub(crate) struct CodeServices {
     pub(crate) show_unfinished: bool,
     /// Shared local-encryption cipher protecting persisted Code sessions & transcripts.
     pub(crate) vault: sovra_core::SharedVaultCipher,
+    /// The GitHub connection, for the three things Code asks of it when the
+    /// owner presses a button: open a pull request, read one, merge one. `None`
+    /// when this copy of Sovra has no GitHub adapter.
+    pub(crate) github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
 }
 
 pub(crate) struct CodeRuntime {
@@ -297,6 +302,14 @@ enum Report {
     AgentCopyRefused {
         start: Box<sovra_core::code::AgentStart>,
         answer: agents::NoCopyYet,
+    },
+    /// A project's pull requests were read: by the watch, or by a step that
+    /// opened or merged one (`rewatch`).
+    PullRequests {
+        project: String,
+        read: Vec<sovra_core::code::pull_requests::PullRequest>,
+        problem: Option<String>,
+        rewatch: bool,
     },
     /// One agent writes to another; the answer goes back to the writer.
     AgentMessage {
@@ -502,6 +515,10 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         // A git action of its own, which refuses while an agent works in the folder.
         | CodeCommand::SaveProjectChanges { .. }
         | CodeCommand::GitCommit { .. }
+        // Refused while the session works; never held back for it.
+        | CodeCommand::Ship { .. }
+        | CodeCommand::WatchPullRequests { .. }
+        | CodeCommand::MergePullRequest { .. }
         | CodeCommand::GitSwitch { .. }
         | CodeCommand::ForgetApprovals { .. }
         | CodeCommand::CheckBoardAccess { .. }
@@ -748,6 +765,7 @@ impl CodeRuntime {
                 integrating: None,
                 git: HashMap::new(),
                 changes: changes::Reads::default(),
+                watches: HashMap::new(),
                 browse: HashMap::new(),
                 slash_runs: HashMap::new(),
                 next_request: HashMap::new(),
@@ -860,7 +878,8 @@ impl CodeRuntime {
                             | CodeCommand::NewWorktree { .. }
                             | CodeCommand::RemoveWorktree { .. }
                     );
-                actor.dispatch(command).await;
+                // Boxed: a command's future holds copies of the saved session book.
+                Box::pin(actor.dispatch(command)).await;
                 if follow {
                     actor.follow_terminal_projects(refresh).await;
                 }
@@ -1013,6 +1032,9 @@ struct Actor {
     git: HashMap<String, GitTask>,
     /// Counting what each session changed: at most one read per session.
     changes: changes::Reads,
+    /// Looking at the pull requests Sovra opened, per project, while the page
+    /// that shows them asks for it.
+    watches: HashMap<String, tokio::task::JoinHandle<()>>,
     integrating: Option<integration::Job>,
     /// The Files pane's requests per session, keyed by what they ask for: a newer
     /// request for the same folder, file or search replaces an older still running,
@@ -1071,6 +1093,7 @@ impl Drop for Actor {
             git.task.abort();
         }
         self.changes.stop_all();
+        self.stop_watches();
         for (_, browse) in self.browse.drain() {
             browse.abort();
         }
@@ -1303,6 +1326,14 @@ impl Actor {
             }
             Report::AgentCopyRefused { start, answer } => {
                 self.agent_copy_refused(*start, answer).await;
+            }
+            Report::PullRequests {
+                project,
+                read,
+                problem,
+                rewatch,
+            } => {
+                Box::pin(self.pull_requests_read(project, read, problem, rewatch)).await;
             }
             Report::AgentMessage {
                 from,
@@ -1551,6 +1582,7 @@ impl Actor {
         for session in self.book.sessions.iter().filter(|known| !known.archived) {
             self.tell_unfinished(&session.id).await;
         }
+        self.tell_pull_requests().await;
     }
 
     async fn tell_unfinished(&self, session_id: &str) {
@@ -2450,6 +2482,17 @@ impl Actor {
             } => {
                 self.git_action(session_id, GitAction::Commit(message))
                     .await?;
+            }
+            CodeCommand::Ship {
+                session_id,
+                target,
+                message,
+            } => Box::pin(self.ship(session_id, target, message)).await?,
+            CodeCommand::WatchPullRequests { project, on } => {
+                self.watch_pull_requests(&project, on)?;
+            }
+            CodeCommand::MergePullRequest { project, number } => {
+                Box::pin(self.merge_pull_request(&project, number)).await?;
             }
             CodeCommand::GitSwitch {
                 session_id,
@@ -5172,7 +5215,7 @@ impl Actor {
         }
         // What was asked of this session while it stopped or was saved, in order.
         for command in run.deferred {
-            self.dispatch(command).await;
+            Box::pin(self.dispatch(command)).await;
         }
     }
 

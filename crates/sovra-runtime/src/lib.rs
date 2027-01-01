@@ -828,6 +828,9 @@ async fn serve(
         events.clone(),
     );
     let plugin_github = github.clone();
+    // Code asks the same connection to open, read and merge pull requests, only
+    // when the owner presses the button for it.
+    let code_github = github.clone();
     let github = github::GitHubRuntime::start(github, bug_reports, events.clone(), &handle);
     let microsoft =
         microsoft::MicrosoftRuntime::start(microsoft, files.clone(), events.clone(), &handle);
@@ -1035,6 +1038,7 @@ async fn serve(
             }),
             show_unfinished: presence.is_some(),
             vault: vault_cipher.clone(),
+            github: code_github,
         },
         events.clone(),
         &handle,

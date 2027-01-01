@@ -66,6 +66,9 @@ fn is_git(event: &CodeEvent) -> bool {
             // The count that follows a save or a turn; `changes_tests.rs` reads it.
             | CodeEvent::Changes { .. }
             | CodeEvent::ChangesUnread { .. }
+            // The steps of a plan and the pull requests; `ship_tests.rs` reads them.
+            | CodeEvent::Shipping { .. }
+            | CodeEvent::PullRequests { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::AgentsListed { .. }
             | CodeEvent::SuggestedServices { .. }
@@ -2809,3 +2812,5 @@ mod names;
 
 #[path = "changes_tests.rs"]
 mod changes;
+#[path = "ship_tests.rs"]
+mod ship_tests;

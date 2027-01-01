@@ -17,6 +17,7 @@ use super::bring_in::{self, Blocked};
 use super::feature::Feature;
 use super::goal::GoalStatus;
 use super::inbox::{Delivery, QueuedMessage};
+use super::pull_requests::Attention;
 use super::question::QuestionPrompt;
 use super::unfinished::{Interrupted, Leftovers};
 use super::visible::visible;
@@ -705,6 +706,9 @@ pub struct AgentBoard {
     pub helpers: Vec<String>,
     /// Those of them nobody is signed in to, as far as Sovra has heard.
     pub signed_out: BTreeSet<String>,
+    /// Pull requests Sovra opened that want the owner, by project: a check
+    /// failed, or every check passed and it can be merged.
+    pull_requests: BTreeMap<String, Vec<(u64, Attention)>>,
 }
 
 impl AgentBoard {
@@ -757,6 +761,12 @@ impl AgentBoard {
             loaded: self.loaded,
             helpers: self.helpers.clone(),
             signed_out: self.signed_out.clone(),
+            pull_requests: self
+                .pull_requests
+                .iter()
+                .filter(|(of, _)| same_folder(of, project))
+                .map(|(of, waiting)| (of.clone(), waiting.clone()))
+                .collect(),
         }
     }
 
@@ -950,6 +960,28 @@ impl AgentBoard {
             .count()
     }
 
+    /// Pull requests Sovra opened that want the owner, with why: failing checks
+    /// first. Kept apart from [`Self::wants_a_look`] so the mark beside Code
+    /// counts them only once a page shows them.
+    pub fn pull_requests_wanting_a_look(&self) -> Vec<(&str, u64, Attention)> {
+        let mut waiting: Vec<(&str, u64, Attention)> = self
+            .pull_requests
+            .iter()
+            .flat_map(|(project, list)| {
+                list.iter()
+                    .map(move |(number, why)| (project.as_str(), *number, *why))
+            })
+            .collect();
+        waiting.sort_by_key(|(project, number, why)| (*why, *project, *number));
+        waiting
+    }
+
+    /// Everything that needs the owner: the agents of [`Self::wants_a_look`] and
+    /// the pull requests of [`Self::pull_requests_wanting_a_look`].
+    pub fn needs_owner(&self) -> usize {
+        self.wants_a_look() + self.pull_requests_wanting_a_look().len()
+    }
+
     pub fn count(&self, state: AgentState) -> usize {
         self.cards
             .values()
@@ -1064,6 +1096,18 @@ impl AgentBoard {
             }
             CodeEvent::Integration(report) => {
                 self.integration = Some(report.clone());
+                None
+            }
+            CodeEvent::PullRequests { project, list, .. } => {
+                let waiting: Vec<(u64, Attention)> = list
+                    .iter()
+                    .filter_map(|pull| pull.attention().map(|why| (pull.number, why)))
+                    .collect();
+                if waiting.is_empty() {
+                    self.pull_requests.remove(project);
+                } else {
+                    self.pull_requests.insert(project.clone(), waiting);
+                }
                 None
             }
             CodeEvent::Loaded { sessions, .. } => {
@@ -1456,6 +1500,8 @@ impl AgentBoard {
             | CodeEvent::Reviewed { .. }
             | CodeEvent::Changes { .. }
             | CodeEvent::ChangesUnread { .. }
+            // Folded into `CodeState.shipping`; a card says nothing of it yet.
+            | CodeEvent::Shipping { .. }
             | CodeEvent::Attached { .. }
             | CodeEvent::Redone { .. }
             | CodeEvent::RedoAvailable { .. }

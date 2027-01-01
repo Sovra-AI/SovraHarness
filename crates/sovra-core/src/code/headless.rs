@@ -404,6 +404,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::Reviewed { session_id, .. }
         | CodeEvent::Changes { session_id, .. }
         | CodeEvent::ChangesUnread { session_id }
+        | CodeEvent::Shipping { session_id, .. }
         | CodeEvent::SuggestedServices { session_id, .. }
         | CodeEvent::Console { session_id, .. }
         | CodeEvent::LiveOutput { session_id, .. }
@@ -463,6 +464,7 @@ pub fn event_session(event: &CodeEvent) -> Option<&str> {
         | CodeEvent::AgentsTold { .. }
         | CodeEvent::AskedByPhone
         | CodeEvent::OpenedByPhone { .. }
+        | CodeEvent::PullRequests { .. }
         | CodeEvent::Error(_) => None,
     }
 }

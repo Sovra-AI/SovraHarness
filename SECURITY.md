@@ -962,6 +962,37 @@ lists; the rest are counted. When git cannot answer, Sovra drops the count it he
 for that session; it does not go on showing the old one. Like the status Sovra already reads there,
 git may run a content filter or file monitor the repository's own settings name. The
 counts stay on the computer: a paired phone cannot ask for them and is not sent them.
+
+A coding session's work leaves the computer only when the owner presses the button for
+it, every time. `CodeCommand::Ship` runs the steps up to the button pressed (save, bring
+into the project, push, open a pull request) one after another and stops at the first
+that fails; `CodeCommand::MergePullRequest` merges one pull request. Nothing is pushed,
+proposed or merged by itself, a failed step is never tried again without a press, and a
+helper, a paired phone or text in a repository cannot send either command: a phone's
+requests are a fixed list that does not include them. A push runs `git push` for the one
+branch checked out in that folder, with the computer's own git sign-in (its credential
+helper or SSH key), never with `--force`, and never a tag or another branch. Git's
+terminal prompt is off and the push is stopped after three minutes. Only `https`, `ssh`
+and local-folder addresses are allowed, so an address in the project's settings that
+names a program to run (`ext::`) is refused. The project's own `pre-push` hook runs, as
+its commit hooks already do when work is saved. When a push fails Sovra says why in its
+own words; git's output is neither shown nor logged, because it can contain the online
+address and a password written into it. Opening, reading and merging a pull request use
+the connected GitHub account, and only for a project whose git address is on
+`github.com`: the address is read to find `owner/name`, and any name or password in it is
+dropped. Opening one sends GitHub the branch name, the session's title and the fixed
+line "Opened from Sovra."; the commits themselves were sent by the push before it. These
+two changes do not show the GitHub Allow card: the owner's press on the named button is
+the agreement, and it cannot come from a model. A merge is refused unless the pull
+request was last read with no failed and no running check, is read again from GitHub
+immediately before, and uses GitHub's plain merge (no squash or rebase). It changes
+nothing in the project folder. While the page that shows them asks, Sovra re-reads the
+pull requests it opened (every 30 seconds while a check runs, every 5 minutes otherwise)
+and stops when the page is left; pull requests it did not open are never watched or
+merged this way. Their number, title, branch, address and check counts are kept with the
+session list on this computer. A title from GitHub is outside text: kept as one plain
+line, and sent to a helper only inside a fixed request that quotes it and says it is not
+an instruction.
 When an agent's work can't be brought into the project because the project folder has
 unsaved changes in the same files, **Save these changes** saves exactly the files the
 person was shown by name, and only after they agreed: one local step in the project's

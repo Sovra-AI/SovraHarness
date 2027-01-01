@@ -289,3 +289,15 @@ fn allow_cards_come_and_go_and_vanish_on_disconnect() {
     connection.apply(&changed(GitHubState::NotConnected));
     assert_eq!(connection.asking, Vec::<GitHubApproval>::new());
 }
+
+#[test]
+fn listing_pull_requests_only_looks() {
+    let request = GitHubRequest::ListPullRequests {
+        repo: RepoName::parse("a/b").expect("repo"),
+        branch: Some("sovra/fix".into()),
+        limit: 20,
+    };
+    assert_eq!(request.impact(), GitHubImpact::Reads);
+    assert!(!request.changes_things());
+    assert_eq!(approval_for(1, &request), None, "nothing to allow");
+}

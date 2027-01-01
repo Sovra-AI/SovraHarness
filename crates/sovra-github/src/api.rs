@@ -219,6 +219,7 @@ pub(crate) async fn call(
         | GitHubRequest::ListCommits { .. }
         | GitHubRequest::ListReleases { .. }
         | GitHubRequest::ListWorkflowRuns { .. }
+        | GitHubRequest::ListPullRequests { .. }
         | GitHubRequest::Label { .. }
         | GitHubRequest::Assign { .. }
         | GitHubRequest::CreateBranch { .. }
@@ -456,6 +457,34 @@ pub(crate) fn pull_request(repo: &RepoName, pull: &Value, files: &Value, checks:
         "untrusted": UNTRUSTED,
         "text": clip_text(text(&pull["body"]), BODY_CHARS),
         "files": changed,
+    })
+}
+
+/// The open pull requests of a repository, compact: number, title and branches.
+pub(crate) fn pull_requests(repo: &RepoName, found: &Value) -> Value {
+    let listed: Vec<Value> = found
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|pull| {
+            json!({
+                "number": pull["number"],
+                "title": clip_text(&one_line(text(&pull["title"])), TITLE_CHARS),
+                "state": pull["state"],
+                "draft": pull["draft"],
+                "author": pull["user"]["login"],
+                "from_branch": pull["head"]["ref"],
+                "into_branch": pull["base"]["ref"],
+                "url": pull["html_url"],
+            })
+        })
+        .collect();
+    json!({
+        "ok": true,
+        "repo": repo.full(),
+        "untrusted": UNTRUSTED,
+        "pull_requests": listed,
     })
 }
 

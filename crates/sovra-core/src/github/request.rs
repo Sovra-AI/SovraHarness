@@ -1,9 +1,11 @@
 //! Everything an agent may ask of GitHub, one variant per tool, and the checks that
 //! keep model-written names, paths and searches safe to put into a GitHub address.
 //!
-//! Writes are small and visible: a new issue or a comment, signed as the person, on
-//! a repository they name. Nothing merges, pushes, closes or deletes, so a prompt
-//! hidden in an issue cannot change code or remove anything.
+//! Every request says how much it changes ([`GitHubRequest::impact`]). A change
+//! that matters (a merge, a file, closing) happens only after the person's own
+//! click: the Allow card for a helper's tool, or the named button in Code for a
+//! pull request Sovra opened. Nothing is ever deleted, so a prompt hidden in an
+//! issue cannot change code or remove anything.
 
 /// A repository written `owner/name`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +295,14 @@ pub enum GitHubRequest {
         repo: RepoName,
         number: u64,
     },
+    /// A repository's pull requests, newest first: the open ones proposing
+    /// `branch` when one is named, otherwise every open one. Code asks before it
+    /// opens a pull request, so a branch never gets a second.
+    ListPullRequests {
+        repo: RepoName,
+        branch: Option<String>,
+        limit: u32,
+    },
     /// A pull request's changed files and whether its checks passed.
     ReadPullRequest {
         repo: RepoName,
@@ -391,6 +401,7 @@ impl GitHubRequest {
             | Self::ListReleases { .. }
             | Self::ListWorkflowRuns { .. }
             | Self::ReadIssue { .. }
+            | Self::ListPullRequests { .. }
             | Self::ReadPullRequest { .. }
             | Self::ReadFile { .. } => GitHubImpact::Reads,
             Self::CreateIssue { .. }

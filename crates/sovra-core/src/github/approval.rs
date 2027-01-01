@@ -172,6 +172,7 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
         | GitHubRequest::ListReleases { .. }
         | GitHubRequest::ListWorkflowRuns { .. }
         | GitHubRequest::ReadIssue { .. }
+        | GitHubRequest::ListPullRequests { .. }
         | GitHubRequest::ReadPullRequest { .. }
         | GitHubRequest::ReadFile { .. }
         | GitHubRequest::CreateIssue { .. }

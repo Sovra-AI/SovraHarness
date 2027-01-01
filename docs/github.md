@@ -120,6 +120,45 @@ other people. The defences are layered, as for Google:
   patch text is clipped. An issue title is flattened to one line before it is
   sent.
 
+## Pull requests from Code
+
+Code can take a coding session's work to GitHub without the helper being involved:
+Sovra pushes the session's branch, opens a pull request for it, reads how its checks are
+going, and merges it. Each of these happens only when the owner presses its button
+(`CodeCommand::Ship`, `CodeCommand::MergePullRequest`); nothing is pushed, opened or
+merged by itself. The pure rules are `sovra_core::code::ship` (which step is next) and
+`sovra_core::code::pull_requests` (reading GitHub's replies); the runtime side is
+`sovra-runtime/src/code/ship.rs` and `code/git/push.rs`. No page shows this yet: it is
+groundwork for the Code Cockpit.
+
+- **The push is git's, not GitHub's.** It uses the computer's own git sign-in and works
+  for a project kept anywhere. Sovra never forces a push.
+- **Four requests to GitHub**, through the same `GitHubConnector::call` the helper's
+  tools use: `ListPullRequests` (is one already open for this branch, so a second is
+  never opened), `CreatePullRequest`, `ReadPullRequest` and `Merge` with
+  `MergeMethod::Merge`. The repository is read from the project's git address with
+  `repo_from_remote`; an address that is not on `github.com` gets no pull request, and
+  GitHub is not asked about it.
+- **No Allow card for these two changes.** The Allow card exists so that a model's word
+  is never enough. Here no model is involved: the owner's press on the named button is
+  the agreement. The helper's own `github_merge` tool still shows the Allow card.
+- **Merging waits for the checks.** A pull request wants the owner when a check failed
+  (`Attention::CheckFailing`) or when nothing failed and nothing is running
+  (`Attention::Ready`). Only a ready one can be merged, and it is read again from
+  GitHub immediately before. Merging does not change the project folder.
+- **Checks are counts.** `ReadPullRequest` gives how many passed, failed and are
+  running, so Sovra shows "3 passed, 1 failed, 2 running" and the pull request's page
+  for the rest.
+- **Watching.** `CodeCommand::WatchPullRequests { project, on }` re-reads the pull
+  requests Sovra opened for that project every 30 seconds while a check runs and every
+  5 minutes otherwise, and stops on `on: false`, when none is open, or when GitHub is not
+  connected. Answers arrive as `CodeEvent::PullRequests`.
+- **Without GitHub connected** the push still works; opening a pull request answers
+  "Connect GitHub to open pull requests".
+- **Titles are outside text.** A pull request's title is kept as one plain line and is
+  sent to a helper only inside `pull_requests::fix_request`, quoted and named as not an
+  instruction.
+
 ## How it works
 
 ```
@@ -194,6 +233,10 @@ Until then, GitHub returns 403 and the tool says so in plain words.
   which Sovra does not ask for; GitHub refuses it and Sovra says so.
 - `github_write_file` writes one text file per change, up to 500,000 characters.
   Binary files and many-file changes are out of scope.
+- Pull requests from Code are merged with GitHub's plain merge only (no squash or
+  rebase), show check counts and not the named checks or their logs, and are for
+  sessions that work in their own copy of a project; a session that works in the project
+  folder itself is saved and pushed, not proposed.
 - Fine-grained keys work, but the key page link creates a classic key, because
   fine-grained keys cannot be pre-filled by URL.
 - GitHub Enterprise Server addresses are not configurable from the screen

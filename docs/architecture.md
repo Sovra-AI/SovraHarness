@@ -119,6 +119,21 @@ its own copy is counted from the commit where the copy left the project's branch
 recognises test, build and lint commands and reads their results from the output a step
 kept. No view draws either yet.
 
+A session's finished work has a journey: saved, then either brought into the project and
+the project pushed, or pushed on its own branch, proposed as a pull request and merged.
+`code::ship` in core decides where a session stands (`Facts`, `stage`), which steps a
+button runs (`plan`) and which buttons are offered (`actions`); `code::pull_requests`
+reads GitHub's replies and says when a pull request wants the owner. The runtime runs
+the steps for `CodeCommand::Ship` (`code/ship.rs`, with `code/git/push.rs` for the
+push), reusing the existing save and bring-in, and reports each as
+`CodeEvent::Shipping`, folded into `CodeState.shipping`. It asks GitHub through
+`CodeServices.github`, the same `GitHubConnector` the GitHub tools use, keeps each
+session's pull request in the saved session book, and re-reads them while
+`CodeCommand::WatchPullRequests` is on, answering with `CodeEvent::PullRequests`
+(`CodeState.pull_requests`; the board counts the ones that want the owner in
+`AgentBoard::needs_owner`). Every step that leaves the computer runs only on the owner's
+press. No view draws this yet.
+
 For a new capability, define its protocol and rules in core, perform IO through
 the runtime/adapters, and render the state in UI. Register user-facing capabilities
 in the Skills catalog; see [contribution rules](../CONTRIBUTING.md).

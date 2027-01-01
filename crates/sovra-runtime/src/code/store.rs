@@ -47,6 +47,10 @@ pub(super) struct Book {
     /// Counts only. Loading Sessions shouldn't read all the conversation files.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) subagents: BTreeMap<String, usize>,
+    /// The pull request Sovra opened for each session, as last read, so it is
+    /// still known (and looked at again) after a restart.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) pull_requests: BTreeMap<String, sovra_core::code::pull_requests::PullRequest>,
 }
 
 impl Default for Book {
@@ -58,6 +62,7 @@ impl Default for Book {
             goal_serial: 0,
             ran_on: BTreeMap::new(),
             subagents: BTreeMap::new(),
+            pull_requests: BTreeMap::new(),
         }
     }
 }

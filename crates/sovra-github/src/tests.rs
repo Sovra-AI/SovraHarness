@@ -263,6 +263,69 @@ fn pull_requests_show_files_and_some_patches() {
 }
 
 #[test]
+fn open_pull_requests_list_their_branches_and_one_line_titles() {
+    let found = json!([
+        {
+            "number": 12,
+            "title": "Add the\nexport button",
+            "state": "open",
+            "draft": false,
+            "user": { "login": "octocat" },
+            "head": { "ref": "sovra/export" },
+            "base": { "ref": "main" },
+            "html_url": "https://github.com/octocat/hello-world/pull/12",
+        },
+    ]);
+    let shaped = api::pull_requests(&repo(), &found);
+    assert_eq!(shaped["ok"], true);
+    assert_eq!(shaped["repo"], repo().full());
+    let listed = shaped["pull_requests"].as_array().expect("a list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["number"], 12);
+    assert_eq!(listed[0]["title"], "Add the export button");
+    assert_eq!(listed[0]["from_branch"], "sovra/export");
+    assert_eq!(listed[0]["into_branch"], "main");
+    assert!(shaped["untrusted"].is_string(), "titles are outside text");
+    // An answer that is not a list is an empty one, never a panic.
+    assert_eq!(
+        api::pull_requests(&repo(), &Value::Null)["pull_requests"]
+            .as_array()
+            .map(Vec::len),
+        Some(0)
+    );
+    // Core reads this shape back for Code.
+    assert_eq!(
+        sovra_core::code::pull_requests::open_for_branch(&shaped, "sovra/export"),
+        Ok(Some(12))
+    );
+}
+
+#[test]
+fn core_reads_the_pull_request_this_adapter_shapes() {
+    let pull = json!({
+        "number": 9,
+        "title": "Fix it",
+        "state": "open",
+        "merged": false,
+        "head": { "ref": "fix" },
+        "base": { "ref": "main" },
+        "html_url": "https://github.com/octocat/hello-world/pull/9",
+    });
+    let checks = json!({ "check_runs": [
+        { "name": "build", "status": "completed", "conclusion": "success" },
+        { "name": "lint", "status": "completed", "conclusion": "failure" },
+        { "name": "deploy", "status": "in_progress", "conclusion": null },
+    ]});
+    let shaped = api::pull_request(&repo(), &pull, &Value::Null, &checks);
+    let read = sovra_core::code::pull_requests::read_pull_request(&shaped).expect("readable");
+    assert_eq!(read.number, 9);
+    assert_eq!(read.branch, "fix");
+    let counted = read.checks.expect("checks known");
+    assert_eq!((counted.passed, counted.failed, counted.running), (1, 1, 1));
+    assert!(!read.merged);
+}
+
+#[test]
 fn files_decode_and_folders_list() {
     let encoded = base64::engine::general_purpose::STANDARD.encode("fn main() {}\n");
     let file = json!({
