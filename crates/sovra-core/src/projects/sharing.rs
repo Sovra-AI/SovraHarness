@@ -156,6 +156,18 @@ pub struct JoinedProject {
     pub written: String,
 }
 
+/// One place a project is shared live: the group, the people in it who see it, and
+/// the name the project has there. All three together say where a change goes. The
+/// project's name alone never does, because two groups can hold the same project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedPlace {
+    pub group: GroupId,
+    #[serde(default)]
+    pub space: Space,
+    /// What the project is called in that group's history.
+    pub project_uid: String,
+}
+
 /// A titled piece of text that goes into the shared document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedPiece {

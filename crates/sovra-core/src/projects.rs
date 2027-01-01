@@ -41,8 +41,8 @@ pub use chat::{
 mod sharing;
 pub use sharing::{
     JoinedProject, OfferedProject, ProjectAudience, ProjectGroup, ProjectPublication,
-    SHARED_PROJECT, SharedPiece, chat_piece, has_shared_chat, my_shared, my_shared_in_space,
-    offered_projects, offered_projects_for_person, shared_text,
+    SHARED_PROJECT, SharedPiece, SharedPlace, chat_piece, has_shared_chat, my_shared,
+    my_shared_in_space, offered_projects, offered_projects_for_person, shared_text,
 };
 
 /// Kind under which projects are kept in the shared record table.
@@ -154,6 +154,9 @@ pub struct Project {
     /// Set when it was added from a group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub joined: Option<JoinedProject>,
+    /// Every place this project is shared live, whether it was shared from here or joined.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_places: Vec<SharedPlace>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(default)]
@@ -171,6 +174,15 @@ fn is_zero(number: &u64) -> bool {
 impl Project {
     pub fn is_active(&self) -> bool {
         self.deleted_at.is_none()
+    }
+
+    /// The group its chats are for: the one it is shared with. Without exactly one
+    /// there is none, so a chat never has to guess between two.
+    pub fn only_group(&self) -> Option<crate::group::GroupId> {
+        let first = self.shared_places.first()?.group;
+        (self.shared_places.iter())
+            .all(|place| place.group == first)
+            .then_some(first)
     }
 
     /// How many things its chats read now.
@@ -589,6 +601,7 @@ impl ProjectBook {
             chats: Vec::new(),
             home: None,
             joined: None,
+            shared_places: Vec::new(),
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -714,6 +727,34 @@ impl ProjectBook {
                 });
             }
             project.joined = Some(joined);
+            Ok(())
+        })
+    }
+
+    /// Remembers a place the project is shared live. The same place is kept once.
+    pub fn add_shared_place(
+        &mut self,
+        id: &str,
+        place: SharedPlace,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            if !project.shared_places.contains(&place) {
+                project.shared_places.push(place);
+            }
+            Ok(())
+        })
+    }
+
+    /// Forgets every place in `group`, once the group or the sharing is over.
+    pub fn forget_shared_group(
+        &mut self,
+        id: &str,
+        group: crate::group::GroupId,
+        now: Timestamp,
+    ) -> Result<Project, ProjectError> {
+        self.change(id, now, |project| {
+            project.shared_places.retain(|place| place.group != group);
             Ok(())
         })
     }
@@ -1281,6 +1322,44 @@ mod tests {
         )
         .unwrap();
         book
+    }
+
+    #[test]
+    fn a_project_is_for_a_group_only_while_it_is_shared_with_exactly_one() {
+        use crate::group::{GroupId, PersonId, Space};
+        let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
+        let place = |group, space| SharedPlace {
+            group,
+            space,
+            project_uid: "garden".into(),
+        };
+        let mut book = book();
+        assert_eq!(book.get("garden").unwrap().only_group(), None);
+
+        let everyone = place(family, Space::Group);
+        let once = book
+            .add_shared_place("garden", everyone.clone(), NOW)
+            .unwrap();
+        assert_eq!(once.only_group(), Some(family));
+        let again = book.add_shared_place("garden", everyone, NOW).unwrap();
+        assert_eq!(again, once, "the same place is kept once");
+
+        // Two sets of people in one group are still one group.
+        let pair = Space::pair(PersonId([3; 32]), PersonId([4; 32]));
+        let two_spaces = book
+            .add_shared_place("garden", place(family, pair), NOW)
+            .unwrap();
+        assert_eq!(two_spaces.only_group(), Some(family));
+
+        let two_groups = book
+            .add_shared_place("garden", place(work, Space::Group), NOW)
+            .unwrap();
+        assert_eq!(two_groups.only_group(), None, "never guess between groups");
+
+        let saved = serde_json::to_string(&two_groups).unwrap();
+        assert_eq!(serde_json::from_str::<Project>(&saved).unwrap(), two_groups);
+        let left = book.forget_shared_group("garden", family, NOW).unwrap();
+        assert_eq!(left.only_group(), Some(work));
     }
 
     #[test]
