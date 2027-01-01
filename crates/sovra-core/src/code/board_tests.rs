@@ -1615,3 +1615,18 @@ fn seat_place_of_a_project_folder_session_is_project_folder() {
         ("garden-review", false)
     );
 }
+
+#[test]
+fn a_reply_that_is_only_a_block_of_code_is_told_by_what_is_in_it() {
+    let mut desk = one();
+    desk.see(&started("a"));
+    desk.see(&CodeEvent::Delta {
+        session_id: "a".into(),
+        thinking: false,
+        text: "```text\n24a12d9 first commit\n```".into(),
+    });
+    desk.see(&ended("a", None));
+    let card = desk.board.get("a").unwrap();
+    assert_eq!(card.doing, "24a12d9 first commit");
+    assert_eq!(card.said_last(), "24a12d9 first commit");
+}

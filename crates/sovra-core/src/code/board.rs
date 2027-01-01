@@ -355,6 +355,8 @@ impl AgentCard {
     pub fn said_last(&self) -> String {
         self.last_words
             .lines()
+            // The line that opens or closes a block of code holds no words of its own.
+            .filter(|line| !fence(line))
             .map(|line| match line.trim_start_matches('#') {
                 // Only a heading's marks: "#12" stays as it is.
                 heading if heading.starts_with(' ') && heading.len() < line.len() => heading.trim(),
@@ -1978,11 +1980,22 @@ fn said_by_person(prompt: &str) -> Option<String> {
 }
 
 /// The first line with words on it, without Markdown's marks, shortened.
+///
+/// A line that only opens or closes a block of code is passed over: its one word
+/// names a language ("text", "sh"), and is not something the helper said.
 fn first_line(text: &str) -> Option<String> {
     text.lines()
-        .map(|line| line.trim().trim_start_matches(['#', '*', '-', '>', ' ']))
+        .filter(|line| !fence(line))
+        .map(str::trim)
+        .map(|line| line.trim_start_matches(['#', '*', '-', '>', ' ']))
         .find(|line| !line.is_empty())
         .map(|line| short(&line.replace(['*', '`'], ""), MAX_LINE))
+}
+
+/// Whether `line` only opens or closes a block of code in Markdown.
+fn fence(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("```") || line.starts_with("~~~")
 }
 
 fn short(text: &str, max: usize) -> String {

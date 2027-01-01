@@ -117,3 +117,10 @@
   named under a wide page are only the ones that work on what is in front. In a
   low window the whole page is one scroll, and what a session said is kept to a
   readable line length on a wide monitor.
+- **A reply that is only a block of code is told by what is in it.** On the Cockpit
+  and on Sessions, a session whose last reply was a block of code showed the block's
+  language ("text", "sh") as what it said. It now shows the first line inside.
+- **The Cockpit names a save briefly and counts changed files once.** After **Save
+  changes** the card and the files rail show the save's short name (seven
+  characters) instead of all forty, and a finished session with unsaved work says
+  "Not saved yet: 1 file changed" without "1 file changed" in front of it.

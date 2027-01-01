@@ -284,7 +284,7 @@ pub fn changes_line(git: Option<&SessionGit>) -> String {
     if status.dirty() {
         let files = status.files.len();
         return format!(
-            "Not saved yet: {files}{} file{} changed",
+            "{NOT_SAVED}: {files}{} file{} changed",
             if status.truncated { " or more" } else { "" },
             if files == 1 && !status.truncated {
                 ""
@@ -294,7 +294,32 @@ pub fn changes_line(git: Option<&SessionGit>) -> String {
         );
     }
     match git.last_commit.as_deref().map(str::trim) {
-        Some(commit) if !commit.is_empty() => format!("All changes saved · last save {commit}"),
+        Some(commit) if !commit.is_empty() => {
+            format!("All changes saved · last save {}", short_save(commit))
+        }
         Some(_) | None => "All changes saved".to_owned(),
+    }
+}
+
+/// How a line about unsaved changes starts. A card that shows the line leaves
+/// its own count of changed files out: the line already gives one.
+pub const NOT_SAVED: &str = "Not saved yet";
+
+/// As many characters of a save's long name as git itself shows.
+const SAVE_NAME: usize = 7;
+
+/// `commit` as a person can read it: git's long name for a save, forty letters
+/// and digits, is cut to the short one git shows everywhere else. Words after
+/// it (what the save was called) are kept.
+fn short_save(commit: &str) -> String {
+    let (name, rest) = commit
+        .split_once(char::is_whitespace)
+        .map_or((commit, ""), |(name, rest)| (name, rest.trim()));
+    let long = name.len() > SAVE_NAME && name.chars().all(|c| c.is_ascii_hexdigit());
+    let name = if long { &name[..SAVE_NAME] } else { name };
+    if rest.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name} {rest}")
     }
 }

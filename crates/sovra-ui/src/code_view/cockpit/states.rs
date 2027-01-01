@@ -9,7 +9,7 @@ use crate::code_view::waiting::note;
 use crate::design::FitsPane as _;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::Input as Field;
-use sovra_core::code::cockpit::{CopyState, Save};
+use sovra_core::code::cockpit::{CopyState, NOT_SAVED, Save};
 use sovra_core::code::plain;
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::unfinished;
@@ -310,7 +310,11 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> Parts {
         let t = design::tokens(cx);
+        // The line about unsaved changes counts the files itself: the count is
+        // not said twice.
+        let counted = front.changes.starts_with(NOT_SAVED);
         let facts: Vec<String> = files_words(files)
+            .filter(|_| !counted)
             .into_iter()
             .chain([front.changes.clone()])
             .collect();

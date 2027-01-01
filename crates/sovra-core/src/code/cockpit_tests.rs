@@ -1175,6 +1175,12 @@ fn changes_line_says_not_looked_not_saved_or_saved() {
         changes_line(Some(&saved)),
         "All changes saved · last save 3f9c2ab Fix the login form"
     );
+    // After Save changes the runtime gives git's long name for the save.
+    saved.last_commit = Some("5f4a2384971eaa50e14afbfa63f8931ec5debfbd".into());
+    assert_eq!(
+        changes_line(Some(&saved)),
+        "All changes saved · last save 5f4a238"
+    );
 }
 
 #[test]
