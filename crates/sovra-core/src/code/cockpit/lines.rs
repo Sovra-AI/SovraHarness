@@ -5,10 +5,45 @@
 //! session is in front are each one line. With nothing in front the screen says
 //! that nothing needs the person, or lists every session.
 
-use super::bands::who;
+use super::bands::{doing, waited, waited_minutes, who};
 use super::{Cockpit, Item, Waiting, position};
 use crate::Timestamp;
 use crate::code::board::{AgentCard, AgentState};
+use crate::code::inbox::{Delivery, QueuedMessage};
+
+/// The one sentence on when a session at work reads a message: when its current
+/// step ends, before the next, which is when a message sent to it goes in
+/// (`inbox::Delivery::Steer`). The Sessions page says it in the same words.
+pub const READS_MESSAGE: &str = "If you send it a message, it reads it when its current step ends.";
+/// The note on the card of a session at work: [`READS_MESSAGE`] after the
+/// reason nothing is asked of the person.
+pub const WORKING_NOTE: &str =
+    "It does not need you. If you send it a message, it reads it when its current step ends.";
+/// Said in place of the next session when no other waits.
+pub const NOTHING_NEXT: &str = "After this, nothing else needs you.";
+
+/// A line in two weights: what was done, said strongly, and the rest of the
+/// sentence after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    /// "Allow once for #1 Claude", "Sent: Allow once for #1 Claude.", "#3 Grok
+    /// finished.".
+    pub lead: String,
+    /// "· sends in 4 s. Now showing #2 Codex.", or nothing.
+    pub rest: String,
+}
+
+impl Line {
+    /// The whole line as one sentence, for a label read aloud.
+    #[must_use]
+    pub fn joined(&self) -> String {
+        if self.rest.is_empty() {
+            self.lead.clone()
+        } else {
+            format!("{} {}", self.lead, self.rest)
+        }
+    }
+}
 
 fn find<'c>(cards: &[&'c AgentCard], item: &Item) -> Option<&'c AgentCard> {
     let Item::Session(id) = item;
@@ -22,9 +57,16 @@ fn find<'c>(cards: &[&'c AgentCard], item: &Item) -> Option<&'c AgentCard> {
 /// person may have gone to another session or to all of them since.
 #[must_use]
 pub fn hold_line(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Option<String> {
+    hold_parts(cockpit, cards, now).map(|line| line.joined())
+}
+
+/// [`hold_line`] in its two weights: the decision, then when it is sent and
+/// where the screen went.
+#[must_use]
+pub fn hold_parts(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Option<Line> {
     let hold = cockpit.hold.as_ref()?;
     let seconds = cockpit.seconds_left(now)?;
-    let mut line = format!("{} · sends in {seconds} s.", hold.label);
+    let mut line = format!("· sends in {seconds} s.");
     let queue = cockpit.queue(cards);
     let next = match &cockpit.front {
         // A decision that stays moved nothing.
@@ -47,7 +89,20 @@ pub fn hold_line(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Opt
         line.push(' ');
         line.push_str(&next);
     }
-    Some(line)
+    Some(Line {
+        lead: hold.label.clone(),
+        rest: line,
+    })
+}
+
+/// The last thing done ([`Cockpit::sent_words`]) as a line: all of it is what
+/// was done, so all of it is said strongly.
+#[must_use]
+pub fn sent_parts(cockpit: &Cockpit) -> Option<Line> {
+    Some(Line {
+        lead: cockpit.sent_words()?,
+        rest: String::new(),
+    })
 }
 
 /// "Back to #1": the way back to the session of the last thing done, while it
@@ -69,12 +124,100 @@ pub fn back_label(cockpit: &Cockpit, cards: &[&AgentCard]) -> Option<String> {
 /// moves. It is 2 of 3 in line."
 #[must_use]
 pub fn arrival_line(cockpit: &Cockpit, cards: &[&AgentCard]) -> Option<String> {
+    arrival_parts(cockpit, cards).map(|line| line.joined())
+}
+
+/// [`arrival_line`] in its two weights: what arrived, then that nothing moves
+/// and where it stands in line.
+#[must_use]
+pub fn arrival_parts(cockpit: &Cockpit, cards: &[&AgentCard]) -> Option<Line> {
     let arrival = cockpit.arrival.as_ref()?;
-    let mut line = format!("{} Nothing here moves.", arrival.words);
+    let mut rest = "Nothing here moves.".to_owned();
     if let (Some(at), total) = position(&cockpit.queue(cards), Some(&arrival.item)) {
-        line = format!("{line} It is {} of {total} in line.", at + 1);
+        rest = format!("{rest} It is {} of {total} in line.", at + 1);
     }
-    Some(line)
+    Some(Line {
+        lead: arrival.words.clone(),
+        rest,
+    })
+}
+
+/// What stands after "Next:" above the message box while a session is in front.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NextUp {
+    /// The next session that waits: "#2 Codex", then "Asks to run npm test ·
+    /// waiting 1 min". Pressing it shows that session.
+    Session {
+        item: Item,
+        /// `#2 Codex`.
+        name: String,
+        /// Its line, as its seat says it ([`doing`]).
+        doing: String,
+        /// Whole minutes it has been kept waiting, when that was measured and
+        /// is more than none.
+        minutes: Option<u32>,
+    },
+    /// No other session waits: [`NOTHING_NEXT`].
+    Nothing,
+}
+
+impl NextUp {
+    /// The words after the name: "Asks to run npm test · waiting 1 min".
+    #[must_use]
+    pub fn words(&self) -> String {
+        match self {
+            Self::Session { doing, minutes, .. } => match minutes {
+                Some(minutes) => format!("{doing} · waiting {}", waited(*minutes)),
+                None => doing.clone(),
+            },
+            Self::Nothing => NOTHING_NEXT.to_owned(),
+        }
+    }
+}
+
+/// Who is next once the session in front is dealt with: the first that waits
+/// and is not the one in front, in the same order **Next** goes. `None` with no
+/// session in front, where the screen already lists every session.
+#[must_use]
+pub fn next_up(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Option<NextUp> {
+    let front = cockpit.front.as_ref()?;
+    let queue = cockpit.queue(cards);
+    let next = queue
+        .iter()
+        .filter(|waiting| waiting.item != *front)
+        .find_map(|waiting| Some((waiting, find(cards, &waiting.item)?)));
+    Some(match next {
+        Some((waiting, card)) => NextUp::Session {
+            item: waiting.item.clone(),
+            name: who(card, None),
+            doing: doing(card, Some(waiting.need)),
+            minutes: waited_minutes(card, waiting.need, now),
+        },
+        None => NextUp::Nothing,
+    })
+}
+
+/// The messages that wait for a session, in one line: "1 message waiting:
+/// Claude reads it when its current step ends". When they go in depends on how each was
+/// sent, so the line promises only what holds for all of them: when its
+/// current step ends, when it finishes, or, for messages kept from a turn that stopped,
+/// nothing, since those are never sent by themselves. `None` with none.
+#[must_use]
+pub fn waiting_words(messages: &[QueuedMessage], helper: &str) -> Option<String> {
+    let count = messages.len();
+    let (noun, them) = match count {
+        0 => return None,
+        1 => ("message", "it"),
+        _ => ("messages", "them"),
+    };
+    let all = |delivery| messages.iter().all(|message| message.delivery == delivery);
+    Some(if all(Delivery::Steer) {
+        format!("{count} {noun} waiting: {helper} reads {them} when its current step ends")
+    } else if all(Delivery::Queue) {
+        format!("{count} {noun} waiting: {helper} reads {them} when it finishes")
+    } else {
+        format!("{count} {noun} waiting for {helper}")
+    })
 }
 
 /// Which screen stands in place of a session in front.

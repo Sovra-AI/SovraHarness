@@ -104,7 +104,7 @@ impl CodeView {
                     .min_w_0()
                     .truncate()
                     .sovra_text(TextRole::Item, cx)
-                    .child(seat.place.clone()),
+                    .child(seat.title.clone()),
             );
             if full {
                 words = words

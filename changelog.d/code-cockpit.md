@@ -132,3 +132,14 @@
   tick) on the three that wait for you. The state beside the name in front is a filled
   pill with a shape before its words, and the files rail is wider. The arc of a working
   session starts at the right of its ring, as in the chosen drawing.
+- **Sovra keeps when each thing in a coding conversation was said.** Every message,
+  reply and step is saved with the time it first appeared, so the sessions of a
+  project can be read as one conversation in time order. A conversation saved before
+  this opens as before; its entries have no time and are never given one.
+- **The Cockpit's seats say more in fewer words.** A seat is titled with the name of
+  its work (its own copy's folder, else the session's name) instead of "project
+  folder" on every seat, and its line says which kind it is: "Asks to run npm test",
+  "Stuck: …", "Finished: 3 files changed", or "Ready for a task". A session that does
+  nothing is **Idle** on its pill as on its card, and the note about a message to a
+  session at work is one sentence everywhere: "If you send it a message, it reads it
+  when its current step ends."

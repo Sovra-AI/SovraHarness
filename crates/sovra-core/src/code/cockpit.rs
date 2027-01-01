@@ -21,17 +21,23 @@ pub mod state;
 pub mod talk;
 
 pub use bands::{
-    Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, goal_line, monogram, name, seats,
-    waited,
+    Context, Focus, GoalLine, PROJECT_FOLDER, Place, READY_FOR_A_TASK, Seat, doing, focus,
+    goal_line, monogram, name, seats, title, waited,
 };
 pub use card::{Card, CopyState, card, instead_commands, save_message};
 pub use files::{
     EditedFile, NOT_SAVED, Save, changes_line, copy_line, edited, more_words, save, touches,
     trouble,
 };
-pub use lines::{Calm, CalmKind, arrival_line, back_label, calm, hold_line};
+pub use lines::{
+    Calm, CalmKind, Line, NOTHING_NEXT, NextUp, READS_MESSAGE, WORKING_NOTE, arrival_line,
+    arrival_parts, back_label, calm, hold_line, hold_parts, next_up, sent_parts, waiting_words,
+};
 pub use state::{Answered, Arrival, Busy, Cockpit, Effect, Hold, Input, Origin};
-pub use talk::{TalkRow, fold, steps_words};
+pub use talk::{
+    EVERY_SESSION, EVERYONE, MAX_OTHER_ROWS, OtherRow, Row, TalkRow, Timeline, UNTIMED, clock,
+    fold, only, only_label, only_words, steps_so_far, steps_words, timeline,
+};
 
 /// How long a decision waits before it is sent, so it can still be cancelled.
 pub const HOLD_MS: i64 = 5_000;
@@ -169,11 +175,25 @@ fn standing(card: &AgentCard) -> Option<Need> {
     }
 }
 
+/// What the pill and the card call a session that does nothing and needs
+/// nothing. The Sessions page calls it "Earlier" ([`AgentState::label`]), since
+/// there it stands for when the session last worked; here it says how it stands.
+pub const IDLE: &str = "Idle";
+
 /// The words of the state pill for `card`, whether or not it still waits: what
-/// it needs, else the board's own word for a session that needs nothing.
+/// it needs, else "Working" or "Idle" for a session that needs nothing.
 #[must_use]
 pub fn pill_words(card: &AgentCard) -> &'static str {
-    standing(card).map_or_else(|| card.state.label(), Need::pill)
+    standing(card).map_or_else(
+        || {
+            if card.state == AgentState::Working {
+                AgentState::Working.label()
+            } else {
+                IDLE
+            }
+        },
+        Need::pill,
+    )
 }
 
 /// Where `item` stands in `queue` and how many wait: "Needs you 1 of 3" is

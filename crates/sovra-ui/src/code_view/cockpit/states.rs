@@ -14,8 +14,9 @@ use sovra_core::code::plain;
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::unfinished;
 
-/// Said on the card of a session that works.
-const WORKING: &str = "It does not need you. A message you send is read at its next step.";
+/// Said on the card of a session that works: the one sentence on when it reads
+/// a message, from the rules.
+const WORKING: &str = sovra_core::code::cockpit::WORKING_NOTE;
 /// Said under the last words of a finished session when the card holds only
 /// their start.
 const SAID_CUT: &str =

@@ -13,6 +13,15 @@ use crate::code::tail::{LiveTail, TailKind};
 /// What a session that works in the project's own folder is called: that folder
 /// is named after the project, which every seat already shares.
 pub const PROJECT_FOLDER: &str = "project folder";
+/// What the line of a session says that does nothing and has nothing to say.
+pub const READY_FOR_A_TASK: &str = "Ready for a task";
+
+/// The first words of a step Sovra's own helper asks for, as its summary
+/// writes them (`tools::ToolAction::summary`): after one of these the line
+/// reads "Asks to run …". Anything else is said after "Asks:".
+const ASKED_VERBS: [&str; 8] = [
+    "Run", "Edit", "Write", "Read", "Patch", "List", "Find", "Search",
+];
 
 const MS_PER_MINUTE: i64 = 60_000;
 const MINUTES_PER_HOUR: u32 = 60;
@@ -49,15 +58,25 @@ pub struct Place {
 pub struct Seat {
     pub id: String,
     pub number: Option<u32>,
-    /// [`Place::name`].
+    /// The name of the work ([`title`]): what tells this seat from the others.
+    pub title: String,
+    /// [`Place::name`]: where it works, whatever the seat is titled.
     pub place: String,
-    /// `#3 Grok · Grok 4`, `#7 Sovra`, `#2 Codex`.
+    /// `#3 Grok · Grok 4`, `#7 Sovra`, `#2 Codex`: `name`, then `model`.
     pub who: String,
+    /// `#3 Grok`: its number and the program, without the model.
+    pub name: String,
+    /// What it runs on, when that is known. Apart from `name` so it can be
+    /// drawn quieter.
+    pub model: Option<String>,
     /// The program that does the work, by its id ([`AgentCard::engine`]). `None`
     /// is Sovra's own helper. Its letters are [`monogram`].
     pub engine: Option<String>,
-    /// What it waits for, else what it is doing.
+    /// What it waits for, else what it is doing, as one line ([`doing`]):
+    /// "Asks to run npm test", "Stuck: …", "Finished: 3 files changed".
     pub doing: String,
+    /// How many files it changed, as far as Sovra knows ([`AgentCard::files`]).
+    pub files: usize,
     /// Why it waits. While this is set, it says how the seat looks and reads:
     /// an interrupted session is a request here and stuck in `state`.
     pub need: Option<Need>,
@@ -82,16 +101,19 @@ pub fn seats(
         .iter()
         .map(|card| {
             let item = Item::Session(card.id.clone());
+            let need = need_of(queue, &item);
+            let model = known(model(card));
             Seat {
                 number: card.number,
+                title: title(card),
                 place: card.seat_place().name,
-                who: who(card, model(card).as_deref()),
+                who: who(card, model.as_deref()),
+                name: name(card),
+                model,
                 engine: card.engine.clone(),
-                doing: card
-                    .asks
-                    .first()
-                    .map_or_else(|| card.doing.clone(), AgentAsk::line),
-                need: need_of(queue, &item),
+                doing: doing(card, need),
+                files: card.files.len(),
+                need,
                 pill: pill_words(card),
                 state: card.state,
                 front: front == Some(&item),
@@ -99,6 +121,105 @@ pub fn seats(
             }
         })
         .collect()
+}
+
+impl Seat {
+    /// `#5 dark-mode`: what a line about this session calls it in the
+    /// conversation and on the message box ("To #5 dark-mode", "You to #5
+    /// dark-mode"). A session with no name of its own work is called by its
+    /// program: `#7 Sovra`.
+    #[must_use]
+    pub fn tag(&self) -> String {
+        if self.title == PROJECT_FOLDER {
+            return self.name.clone();
+        }
+        match self.number {
+            Some(number) => format!("#{number} {}", self.title),
+            None => self.title.clone(),
+        }
+    }
+}
+
+/// The name of the work a session does, for the first line of its seat: its
+/// own copy's folder when it has one, else the name the session has, and the
+/// plain "project folder" only for a session that was never named. Where it
+/// works is still [`AgentCard::seat_place`].
+#[must_use]
+pub fn title(card: &AgentCard) -> String {
+    let place = card.seat_place().name;
+    if place != PROJECT_FOLDER {
+        return place;
+    }
+    let own = card.title.trim();
+    if own.is_empty() || crate::code::title::is_untitled(own, &card.folder) {
+        place
+    } else {
+        own.to_owned()
+    }
+}
+
+/// What a session waits for or is doing, in one line that says which: "Asks to
+/// run npm test", "Asks: freeze the clock, or fix the cause?", "Stuck: the
+/// model could not be reached", "Finished: 3 files changed". A session at work
+/// says what it does with nothing before it, and one with nothing to say is
+/// "Ready for a task". `need` is why it waits ([`super::queue`]).
+#[must_use]
+pub fn doing(card: &AgentCard, need: Option<Need>) -> String {
+    let said = card.doing.trim();
+    let led = |lead: &str| {
+        if said.is_empty() || said == lead {
+            lead.to_owned()
+        } else {
+            format!("{lead}: {said}")
+        }
+    };
+    match need {
+        // An interrupted session asks nothing yet: its line is already a
+        // sentence on where Sovra stopped.
+        Some(Need::Request) if card.unfinished.is_some() => said.to_owned(),
+        Some(Need::Request) => match card.asks.first() {
+            Some(ask @ AgentAsk::Step { .. }) => asks_to(&ask.line()),
+            Some(ask @ AgentAsk::Question { .. }) => format!("Asks: {}", ask.line()),
+            None => led("Asks"),
+        },
+        Some(Need::Stuck) => led("Stuck"),
+        Some(Need::CheckFailing) => led(Need::CheckFailing.pill()),
+        // How much it changed says more than the first words of its reply,
+        // which the card shows in full. Whether tests pass is not known here.
+        Some(Need::Ready) => match card.files.len() {
+            0 => led("Finished"),
+            1 => "Finished: 1 file changed".to_owned(),
+            files => format!("Finished: {files} files changed"),
+        },
+        None if said.is_empty() && card.state == AgentState::Quiet => READY_FOR_A_TASK.to_owned(),
+        // Dealt with here and not yet moved on: what it asked still stands.
+        None => card
+            .asks
+            .first()
+            .map_or_else(|| said.to_owned(), AgentAsk::line),
+    }
+}
+
+/// "Asks to run npm test" for a step whose line starts with a verb Sovra
+/// wrote, "Asks: …" for any other, so no program's own wording is bent into a
+/// sentence it does not fit.
+fn asks_to(line: &str) -> String {
+    let line = line.trim();
+    let verb = ASKED_VERBS.iter().find(|verb| {
+        line.strip_prefix(**verb)
+            .is_some_and(|rest| rest.starts_with(' '))
+    });
+    match verb {
+        Some(verb) => format!("Asks to {}{}", verb.to_lowercase(), &line[verb.len()..]),
+        None => format!("Asks: {line}"),
+    }
+}
+
+/// `model` when it says something.
+fn known(model: Option<String>) -> Option<String> {
+    model
+        .map(|model| model.trim().to_owned())
+        .filter(|model| !model.is_empty())
 }
 
 /// The letters a program is known by on its round mark: `Cl` for Claude, `Cx` for
@@ -186,7 +307,17 @@ pub enum Context {
 /// The header of the session in front.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Focus {
+    /// `name`, then `model`: the whole heading, for a label read aloud.
     pub who: String,
+    /// `#3 Grok`: its number and the program.
+    pub name: String,
+    /// What it runs on, when that is known: drawn quieter after the name.
+    pub model: Option<String>,
+    /// The program that does the work, by its id; `None` is Sovra's own
+    /// helper. Its letters are [`monogram`].
+    pub engine: Option<String>,
+    /// The name of the work ([`title`]).
+    pub title: String,
     pub place: Place,
     /// The state in words, and whole minutes waited when that was measured:
     /// `("Needs you", Some(4))` reads "Needs you · waiting 4 min" ([`waited`]).
@@ -210,8 +341,13 @@ pub fn focus(
 ) -> Focus {
     let item = Item::Session(card.id.clone());
     let goal = goal_line(card, goal);
+    let model = known(model.map(str::to_owned));
     Focus {
-        who: who(card, model),
+        who: who(card, model.as_deref()),
+        name: name(card),
+        model,
+        engine: card.engine.clone(),
+        title: title(card),
         place: card.seat_place(),
         pill: pill(card, need_of(queue, &item), now),
         context: context(card, &goal, tail),
@@ -226,7 +362,13 @@ fn pill(card: &AgentCard, need: Option<Need>, now: Timestamp) -> (&'static str, 
         // here and the board has not caught up. The same words, without a time.
         return (pill_words(card), None);
     };
-    let minutes = match need {
+    (need.pill(), waited_minutes(card, need, now))
+}
+
+/// Whole minutes `card` has been kept waiting for `need`, when that was
+/// measured in this run of Sovra and is worth saying.
+pub(super) fn waited_minutes(card: &AgentCard, need: Need, now: Timestamp) -> Option<u32> {
+    match need {
         // How long it has been kept from working. Finished work is not kept from
         // anything, so it is not timed.
         Need::Request | Need::Stuck | Need::CheckFailing => card
@@ -236,8 +378,7 @@ fn pill(card: &AgentCard, need: Option<Need>, now: Timestamp) -> (&'static str, 
             // "waiting 0 min" says nothing.
             .filter(|minutes| *minutes > 0),
         Need::Ready => None,
-    };
-    (need.pill(), minutes)
+    }
 }
 
 /// What `card`'s session is for: its own goal (`goal`) while that stands, else

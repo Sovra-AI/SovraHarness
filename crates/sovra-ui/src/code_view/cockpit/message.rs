@@ -275,7 +275,7 @@ impl CodeView {
             .unwrap_or_default();
         let note = match (waiting, front.row.running) {
             (0, false) => None,
-            (0, true) => Some("It reads a message when its current step ends.".to_owned()),
+            (0, true) => Some(sovra_core::code::cockpit::READS_MESSAGE.to_owned()),
             (1, _) => Some("1 message is waiting for it.".to_owned()),
             (waiting, _) => Some(format!("{waiting} messages are waiting for it.")),
         };

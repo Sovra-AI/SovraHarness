@@ -874,6 +874,12 @@ what a step printed since the last save, but not the request, the steps that can
 something, or the messages that waited.
 Changing models keeps the conversation.
 
+A saved conversation also keeps when each message, reply and step first appeared: a
+step keeps the time it started, and a reply the time of its first words. A
+conversation saved before Sovra kept these times opens as before, and its entries
+have no time: none is made up for them. A conversation saved with times opens in an
+older build of Sovra without them.
+
 When Sovra quits, crashes or is ended in the middle of a turn, the session is shown as
 interrupted the next time Sovra opens, and its steps say what is known: a step that had
 begun may or may not have finished, and one that still waited for your OK did not run.

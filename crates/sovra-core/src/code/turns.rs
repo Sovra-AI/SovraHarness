@@ -5,6 +5,7 @@
 
 use super::diff::FileChange;
 use super::tools::{TodoItem, TodoStatus};
+use crate::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Entries one session keeps on screen; older ones scroll away for good.
@@ -256,6 +257,13 @@ pub struct CodeTranscript {
     /// conversation can go back to.
     #[serde(default)]
     pub request_starts: Vec<usize>,
+    /// When each entry first appeared, in the order of `entries`: a step keeps
+    /// the time it started, a reply the time of its first words. Either empty,
+    /// when no entry has a time (a conversation saved before times were kept),
+    /// or one per entry. Read it through [`Self::time`]; only the methods here
+    /// that change `entries` change it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub times: Vec<Option<Timestamp>>,
     /// What the model's stream was last doing, for the status while it works.
     /// Never saved: a restored session is waiting, not mid-stream.
     #[serde(skip)]
@@ -577,6 +585,11 @@ impl CodeTranscript {
             .ok_or("That request is outside the retained transcript; its files were preserved.")?;
         Ok(Self {
             entries: self.entries[..length].to_vec(),
+            times: settled(if self.timed() {
+                self.times[..length].to_vec()
+            } else {
+                Vec::new()
+            }),
             removed_entries: self.removed_entries,
             todos,
             running: false,
@@ -599,16 +612,61 @@ impl CodeTranscript {
     pub fn keep_last(&mut self, keep: usize) {
         let extra = self.entries.len().saturating_sub(keep);
         if extra > 0 {
+            let times = if self.timed() {
+                self.times.split_off(extra)
+            } else {
+                Vec::new()
+            };
+            self.times = settled(times);
             self.entries.drain(..extra);
             self.removed_entries = self.removed_entries.saturating_add(extra);
+        }
+    }
+
+    /// Whether `times` says something: it has one place per entry. Anything
+    /// else is a conversation without times, and is never read as one with them.
+    fn timed(&self) -> bool {
+        !self.times.is_empty() && self.times.len() == self.entries.len()
+    }
+
+    /// When the entry at `index` of `entries` first appeared. `None` when that
+    /// was not recorded: nothing is to be said about its time then.
+    #[must_use]
+    pub fn time(&self, index: usize) -> Option<Timestamp> {
+        self.timed()
+            .then(|| self.times.get(index).copied().flatten())
+            .flatten()
+    }
+
+    /// Gives every entry from position `from` on ([`Self::cursor`] before they
+    /// were added) the time `at`. The reducer calls it after each change, so an
+    /// entry is stamped once, when it appears, and a step or a reply that grows
+    /// afterwards keeps that time.
+    pub(super) fn stamp_from(&mut self, from: usize, at: Timestamp) {
+        let first = from.saturating_sub(self.removed_entries);
+        if first >= self.entries.len() {
+            return;
+        }
+        if !self.timed() {
+            self.times = vec![None; self.entries.len()];
+        }
+        for time in &mut self.times[first..] {
+            *time = Some(at);
         }
     }
 
     /// This saved conversation with what was noted about the session since, before
     /// it was started again: `later`'s lines follow the saved ones.
     pub(super) fn followed_by(mut self, later: Self) -> Self {
-        for entry in later.entries {
+        let times: Vec<_> = (0..later.entries.len())
+            .map(|index| later.time(index))
+            .collect();
+        for (entry, at) in later.entries.into_iter().zip(times) {
+            let from = self.cursor();
             self.push(entry);
+            if let Some(at) = at {
+                self.stamp_from(from, at);
+            }
         }
         self.running = later.running;
         self.live = later.live;
@@ -820,11 +878,30 @@ impl CodeTranscript {
     }
 
     pub(super) fn push(&mut self, entry: CodeEntry) {
+        let timed = self.timed();
+        if !timed {
+            self.times.clear();
+        }
         if self.entries.len() == MAX_ENTRIES {
             self.entries.remove(0);
+            if timed {
+                self.times.remove(0);
+            }
             self.removed_entries = self.removed_entries.saturating_add(1);
         }
         self.entries.push(entry);
+        if timed {
+            self.times.push(None);
+        }
+    }
+}
+
+/// `times` in the one form a conversation without times has: empty.
+fn settled(times: Vec<Option<Timestamp>>) -> Vec<Option<Timestamp>> {
+    if times.iter().all(Option::is_none) {
+        Vec::new()
+    } else {
+        times
     }
 }
 
@@ -1338,3 +1415,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "turns_times_tests.rs"]
+mod times_tests;

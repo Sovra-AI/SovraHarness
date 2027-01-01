@@ -181,7 +181,7 @@ impl CodeView {
             // Names stand in a column where the page has room for one.
             .flex_basis(t.cockpit.seat_min_width)
             .flex_grow(1.)
-            .child(line(seat.place.clone(), TextRole::Item, false, cx))
+            .child(line(seat.title.clone(), TextRole::Item, false, cx))
             .child(line(seat.who.clone(), TextRole::Caption, true, cx));
         let what = v_flex()
             .min_w_0()

@@ -432,8 +432,15 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   that need an answer, that are stuck, whose checks fail, and that are ready. Pressing a
   count shows the first such session. With nothing waiting it says **All clear**.
   **New session** starts one in this project.
-- **The presence bar** lists every session of the project in number order, each with its
-  number, where it works, which tool runs it and what it is doing. The session that has
+- **The presence bar** lists every session of the project in number order. A session's
+  first line is the name of its work: the folder of its own copy, else the name the
+  session has, and "project folder" only for a session that was never named. Under it
+  are its number and which tool runs it, then one line that says what kind of line it
+  is: "Asks to run npm test" or "Asks: which colour?" for a request, "Stuck: …" with
+  the reason, "Finished: 3 files changed" for finished work, what it is doing with
+  nothing before it while it works, and "Ready for a task" when it has nothing to
+  say. A session that does nothing and needs nothing is called **Idle** here (the
+  Sessions page says "Earlier"). The session that has
   waited longest for you is in front when the page opens; pressing another shows that
   one. Each session has a round mark with the letters of its program: **Cl** for Claude,
   **Cx** for Codex, **Gk** for Grok, **Oc** for OpenCode, **Ag** for Antigravity and **S**

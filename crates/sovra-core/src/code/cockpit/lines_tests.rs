@@ -269,3 +269,110 @@ fn steps_are_said_in_one_line() {
         "Took 3 steps · last: Didn't work: npm test (exit 1) · 2 failed"
     );
 }
+
+#[test]
+fn the_hold_line_has_the_decision_first_and_the_rest_after() {
+    let (desk, mut cockpit) = pit(&["a", "b"]);
+    feed(&mut cockpit, &desk, allow("a", "#1 Sovra"), 10_000);
+    let cards = desk.board.by_number();
+    let parts = hold_parts(&cockpit, &cards, Timestamp(11_200)).unwrap();
+    assert_eq!(parts.lead, "Allow once for #1 Sovra");
+    assert_eq!(parts.rest, "· sends in 4 s. Now showing #2 Sovra.");
+    // The same words as the one line, which is what is read aloud.
+    assert_eq!(
+        Some(parts.joined()),
+        hold_line(&cockpit, &cards, Timestamp(11_200))
+    );
+    assert_eq!(sent_parts(&cockpit), None);
+
+    // Sent: all of it is what was done.
+    feed(&mut cockpit, &desk, Input::Tick, 15_000);
+    let sent = sent_parts(&cockpit).unwrap();
+    assert_eq!(sent.lead, "Sent: Allow once for #1 Sovra.");
+    assert_eq!(sent.rest, "");
+    assert_eq!(Some(sent.joined()), cockpit.sent_words());
+    assert_eq!(hold_parts(&cockpit, &cards, Timestamp(15_000)), None);
+}
+
+#[test]
+fn the_arrival_line_has_what_arrived_first() {
+    let (mut desk, mut cockpit) = pit(&["a", "b"]);
+    finishes(&mut desk, "c");
+    feed(&mut cockpit, &desk, Input::Changed, 5_000);
+    let cards = desk.board.by_number();
+    let parts = arrival_parts(&cockpit, &cards).unwrap();
+    assert_eq!(parts.lead, "#3 Sovra finished.");
+    assert_eq!(parts.rest, "Nothing here moves. It is 3 of 3 in line.");
+    assert_eq!(Some(parts.joined()), arrival_line(&cockpit, &cards));
+}
+
+#[test]
+fn next_up_is_the_first_that_waits_and_is_not_in_front() {
+    let (desk, mut cockpit) = pit(&["a", "b"]);
+    let minute = 60_000;
+    let cards = desk.board.by_number();
+    // Two minutes after b began to wait, the line says so.
+    let since = desk
+        .board
+        .get("b")
+        .unwrap()
+        .waiting_since()
+        .unwrap()
+        .millis();
+    let next = next_up(&cockpit, &cards, Timestamp(since + 2 * minute)).unwrap();
+    assert_eq!(
+        next,
+        NextUp::Session {
+            item: super::super::tests::item("b"),
+            name: "#2 Sovra".into(),
+            doing: "Asks to run 1".into(),
+            minutes: Some(2),
+        }
+    );
+    assert_eq!(next.words(), "Asks to run 1 · waiting 2 min");
+    // Under a minute no waiting time is said.
+    let soon = next_up(&cockpit, &cards, Timestamp(since + 1_000)).unwrap();
+    assert_eq!(soon.words(), "Asks to run 1");
+
+    // With b in front, the next is a: the one in front is never its own next.
+    feed(
+        &mut cockpit,
+        &desk,
+        Input::Show(Some(super::super::tests::item("b"))),
+        1_000,
+    );
+    let cards = desk.board.by_number();
+    assert!(matches!(
+        next_up(&cockpit, &cards, Timestamp(1_000)),
+        Some(NextUp::Session { name, .. }) if name == "#1 Sovra"
+    ));
+
+    // Finished work is next too once nothing else waits, and is never timed:
+    // it is kept from nothing.
+    let (mut desk, mut cockpit) = pit(&["a"]);
+    finishes(&mut desk, "c");
+    feed(&mut cockpit, &desk, Input::Changed, 2_000);
+    let cards = desk.board.by_number();
+    assert_eq!(
+        next_up(&cockpit, &cards, Timestamp(90 * minute)),
+        Some(NextUp::Session {
+            item: super::super::tests::item("c"),
+            name: "#3 Sovra".into(),
+            doing: "Finished".into(),
+            minutes: None,
+        })
+    );
+}
+
+#[test]
+fn next_up_says_when_nothing_else_needs_the_person() {
+    let (desk, cockpit) = pit(&["a"]);
+    let cards = desk.board.by_number();
+    let next = next_up(&cockpit, &cards, Timestamp(0)).unwrap();
+    assert_eq!(next, NextUp::Nothing);
+    assert_eq!(next.words(), "After this, nothing else needs you.");
+    // With no session in front the screen lists them all: no line.
+    let mut calm = cockpit;
+    feed(&mut calm, &desk, Input::Show(None), 1_000);
+    assert_eq!(next_up(&calm, &cards, Timestamp(1_000)), None);
+}

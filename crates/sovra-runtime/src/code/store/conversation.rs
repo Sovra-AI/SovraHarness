@@ -349,4 +349,130 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         assert!(store.conversation(&session).await.unwrap().is_some());
     }
+
+    /// A conversation as the reducer stamps it: two entries with a time and,
+    /// before them, one from before times were kept.
+    fn timed() -> CodeTranscript {
+        let mut state = sovra_core::code::CodeState::default();
+        for (clock, prompt) in [(0, "from before"), (1_000, "first"), (2_000, "second")] {
+            state.clock = sovra_core::Timestamp(clock);
+            state.apply(&sovra_core::code::CodeEvent::Steered {
+                session_id: "a".into(),
+                prompt: prompt.into(),
+            });
+        }
+        state.transcripts.remove("a").unwrap()
+    }
+
+    fn times(transcript: &CodeTranscript) -> Vec<Option<i64>> {
+        (0..transcript.entries.len())
+            .map(|index| transcript.time(index).map(sovra_core::Timestamp::millis))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn saved_entries_come_back_with_their_times() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(temp.path()).unwrap();
+        let session = session(&folder);
+        let directory = folder.join("code");
+        let (store, _) = Store::open(directory.clone()).unwrap();
+        let shared = crate::code::turn::Shared::new(&session.id, &session.folder, session.mode);
+        let transcript = timed();
+        assert_eq!(times(&transcript), [None, Some(1_000), Some(2_000)]);
+        store
+            .save_conversation(session.clone(), shared.saved(None, transcript.clone()))
+            .await
+            .unwrap();
+        drop(store);
+        let (store, _) = Store::open(directory.clone()).unwrap();
+        let restored = store.conversation(&session).await.unwrap().unwrap();
+        assert_eq!(restored.transcript, transcript);
+        assert_eq!(
+            times(&restored.transcript),
+            [None, Some(1_000), Some(2_000)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_conversation_saved_before_times_still_loads() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(temp.path()).unwrap();
+        let session = session(&folder);
+        let directory = folder.join("code");
+        let (store, _) = Store::open(directory.clone()).unwrap();
+        let shared = crate::code::turn::Shared::new(&session.id, &session.folder, session.mode);
+        store
+            .save_conversation(session.clone(), shared.saved(None, timed()))
+            .await
+            .unwrap();
+        // What a build from before times wrote: the same file without them.
+        let path = directory.join(name(&session.id).unwrap());
+        let mut old: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(
+            old["transcript"]
+                .as_object_mut()
+                .unwrap()
+                .remove("times")
+                .is_some()
+        );
+        std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+        let restored = store.conversation(&session).await.unwrap().unwrap();
+        assert_eq!(restored.transcript.entries.len(), 3);
+        // Its entries have no time, and are given none.
+        assert_eq!(times(&restored.transcript), [None, None, None]);
+    }
+
+    /// An older build refuses a conversation with a field or a version it does
+    /// not know. The times are inside the transcript, which takes fields it
+    /// does not know, so the file keeps its version and its own fields, and a
+    /// conversation nobody stamped is written exactly as before.
+    #[tokio::test]
+    async fn an_older_build_shape_still_loads() {
+        #[derive(Deserialize)]
+        struct OlderShape {
+            entries: Vec<CodeEntry>,
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let folder = std::fs::canonicalize(temp.path()).unwrap();
+        let session = session(&folder);
+        let directory = folder.join("code");
+        let (store, _) = Store::open(directory.clone()).unwrap();
+        let shared = crate::code::turn::Shared::new(&session.id, &session.folder, session.mode);
+        let path = directory.join(name(&session.id).unwrap());
+        let written = |transcript: CodeTranscript| {
+            let (store, session, shared, path) = (&store, &session, &shared, &path);
+            async move {
+                store
+                    .save_conversation(session.clone(), shared.saved(None, transcript))
+                    .await
+                    .unwrap();
+                serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()
+            }
+        };
+        let plain = written(CodeTranscript {
+            entries: vec![CodeEntry::Prompt("Keep my work".into())],
+            ..CodeTranscript::default()
+        })
+        .await;
+        assert!(plain["transcript"].get("times").is_none(), "{plain}");
+        let stamped = written(timed()).await;
+        assert_eq!(stamped["version"], 1);
+        assert_eq!(
+            stamped["transcript"]["times"],
+            serde_json::json!([null, 1000, 2000])
+        );
+        let keys = |value: &serde_json::Value| -> Vec<String> {
+            value.as_object().unwrap().keys().cloned().collect()
+        };
+        assert_eq!(
+            keys(&stamped),
+            keys(&plain),
+            "no new field beside the transcript"
+        );
+        // The transcript as that build reads it: what it knows, nothing refused.
+        let before: OlderShape = serde_json::from_value(stamped["transcript"].clone()).unwrap();
+        assert_eq!(before.entries.len(), 3);
+    }
 }

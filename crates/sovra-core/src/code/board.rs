@@ -1949,6 +1949,14 @@ fn letter_shaped(prompt: &str) -> bool {
         .is_some_and(|(name, _)| !name.trim().is_empty())
 }
 
+/// Whether `prompt`, as a conversation keeps it, is something the person wrote:
+/// not shaped like a letter from another session, and not a request Sovra made
+/// by itself or a button they pressed. Nothing records who wrote a message, so
+/// the doubtful ones are not called theirs ([`AgentBoard::is_from_an_agent`]).
+pub(crate) fn written_by_person(prompt: &str) -> bool {
+    !letter_shaped(prompt) && said_by_person(prompt).is_some()
+}
+
 /// `prompt` as a card keeps it for "You last said": the person's own words on
 /// one line, nothing hidden, bounded. `None` when it has no words, is Sovra's own
 /// request about a copy, or is a button they pressed and not something they said.

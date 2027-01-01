@@ -2,6 +2,7 @@ use super::*;
 use crate::code::board::tests::{Desk, call, ended, session, started};
 use crate::code::feature::Feature;
 use crate::code::goal::GoalState;
+use crate::code::inbox::{Delivery, QueuedMessage};
 use crate::code::question::QuestionOption;
 use crate::code::question::QuestionPrompt;
 use crate::code::tail::LiveTail;
@@ -322,7 +323,8 @@ fn goal_is_none_for_a_session_with_nothing_asked() {
     assert_eq!(focus.goal, GoalLine::None);
     assert_eq!(focus.goal.text(), None);
     assert_eq!(focus.context, Context::Nothing);
-    assert_eq!(focus.pill, ("Earlier", None), "the board's own word");
+    // The Sessions page calls it "Earlier"; here the pill says how it stands.
+    assert_eq!(focus.pill, ("Idle", None));
     assert_eq!(focus.position, (None, 0));
 }
 
@@ -419,7 +421,7 @@ fn pill_has_no_minutes_after_a_restart() {
         focus(card, None, None, None, &queue, Timestamp(minutes * MINUTE)).pill
     };
     assert_eq!(pill("a", 3), ("Needs you", Some(3)));
-    assert_eq!(pill("b", 3), ("Earlier", None));
+    assert_eq!(pill("b", 3), ("Idle", None));
 }
 
 #[test]
@@ -484,7 +486,7 @@ fn pill_of_an_interrupted_session_stays_needs_you_once_dealt_with() {
     for queue in [&waits, &dealt] {
         let seats = seats(&cards, queue, &no_model, None);
         assert_eq!(seats[0].pill, "Needs you");
-        assert_eq!(seats[1].pill, "Earlier");
+        assert_eq!(seats[1].pill, "Idle");
     }
     assert_eq!(pill_words(card), "Needs you");
 }
@@ -552,7 +554,7 @@ fn seats_keep_number_order_when_one_starts_needing_you() {
             ("c", Some(3), Some(Need::Request), true),
         ]
     );
-    assert_eq!(seats[2].doing, "Which colour?");
+    assert_eq!(seats[2].doing, "Asks: Which colour?");
     assert_eq!(seats[2].state, AgentState::NeedsYou);
     assert_eq!(seats[0].doing, "Thinking…");
     assert_eq!(seats[0].place, PROJECT_FOLDER);
@@ -620,6 +622,232 @@ fn seat_who_has_no_model_when_none_is_known() {
     let focus = focus(cards[1], None, None, Some("GPT-5.5"), &[], Timestamp(0));
     assert_eq!(focus.who, "#2 Codex · GPT-5.5");
     assert_eq!(focus.place.name, PROJECT_FOLDER);
+}
+
+/// The pill of the Cockpit says how a session stands, in the drawing's words:
+/// one that does nothing and needs nothing is "Idle", never "Earlier".
+#[test]
+fn a_quiet_session_is_idle_and_a_working_one_is_working() {
+    let mut desk = desk(2);
+    desk.see(&started("b"));
+    let cards = desk.board.by_number();
+    assert_eq!(cards[0].state, AgentState::Quiet);
+    assert_eq!(pill_words(cards[0]), "Idle");
+    assert_eq!(pill_words(cards[0]), IDLE);
+    assert_eq!(pill_words(cards[1]), "Working");
+    // The Sessions page keeps its own word.
+    assert_eq!(AgentState::Quiet.label(), "Earlier");
+}
+
+/// A seat is titled with the name of the work: the copy's folder, else the
+/// session's own name, and "project folder" only with nothing better. Where
+/// it works is kept beside it.
+#[test]
+fn a_seat_is_titled_with_the_name_of_the_work() {
+    let mut copy = numbered("a", 1);
+    copy.folder = "/trees/checkout-validation".into();
+    copy.worktree_root = Some("/trees/checkout-validation".into());
+    copy.project = Some("/p".into());
+    let mut named = numbered("b", 2);
+    named.title = "Fix the flaky cart test".into();
+    let mut unnamed = numbered("c", 3);
+    unnamed.title = crate::code::NEW_AGENT_TITLE.into();
+    let mut blank = numbered("d", 4);
+    blank.title = "  ".into();
+    let desk = Desk::with(&[copy, named, unnamed, blank]);
+    let cards = desk.board.by_number();
+    assert!(cards[0].own_copy);
+    let seats = seats(&cards, &[], &no_model, None);
+    let shown: Vec<_> = seats
+        .iter()
+        .map(|seat| (seat.title.as_str(), seat.place.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("checkout-validation", "checkout-validation"),
+            ("Fix the flaky cart test", PROJECT_FOLDER),
+            (PROJECT_FOLDER, PROJECT_FOLDER),
+            (PROJECT_FOLDER, PROJECT_FOLDER),
+        ]
+    );
+    assert_eq!(title(cards[1]), "Fix the flaky cart test");
+    // What a line about it calls it: its number and the name of its work, or
+    // its program when the work has no name.
+    let tags: Vec<_> = seats.iter().map(Seat::tag).collect();
+    assert_eq!(
+        tags,
+        [
+            "#1 checkout-validation",
+            "#2 Fix the flaky cart test",
+            "#3 Sovra",
+            "#4 Sovra"
+        ]
+    );
+    let focus = focus(cards[1], None, None, None, &[], Timestamp(0));
+    assert_eq!(focus.title, "Fix the flaky cart test");
+    assert_eq!(focus.place.name, PROJECT_FOLDER);
+}
+
+/// The line of a seat says which kind of line it is, as the drawing words it.
+#[test]
+fn the_doing_line_says_asks_stuck_or_finished() {
+    let mut desk = desk(6);
+    for id in ["a", "b", "c", "d", "e"] {
+        desk.see(&started(id));
+    }
+    // a: a step Sovra worded. b: a step in another program's own words.
+    desk.see(&step("a", "1", "Run the tests: npm test", None));
+    desk.see(&step("b", "1", "bash: npm test", None));
+    desk.see(&CodeEvent::Question {
+        session_id: "c".into(),
+        call_id: "q".into(),
+        questions: Some(vec![prompt(
+            "Freeze the clock, or fix the cause?",
+            2,
+            false,
+        )]),
+    });
+    desk.see(&ended("d", Some("The model could not be reached.")));
+    // e works; f was never told anything.
+    let cards = desk.board.by_number();
+    let queue = queue(&cards, &[]);
+    let lines: Vec<_> = seats(&cards, &queue, &no_model, None)
+        .into_iter()
+        .map(|seat| seat.doing)
+        .collect();
+    assert_eq!(lines[0], "Asks to run the tests: npm test");
+    assert_eq!(lines[1], "Asks: bash: npm test");
+    assert_eq!(lines[2], "Asks: Freeze the clock, or fix the cause?");
+    assert!(lines[3].starts_with("Stuck: "), "{}", lines[3]);
+    assert_eq!(lines[3], format!("Stuck: {}", cards[3].doing));
+    // At work: what it does, with nothing before it.
+    assert_eq!(lines[4], cards[4].doing);
+    assert_eq!(lines[5], READY_FOR_A_TASK);
+    assert_eq!(lines[5], "Ready for a task");
+    // A word that only starts like a verb is not bent into a sentence.
+    desk.see(&step("e", "1", "Runner.cleanup()", None));
+    let cards = desk.board.by_number();
+    assert_eq!(
+        doing(cards[4], Some(Need::Request)),
+        "Asks: Runner.cleanup()"
+    );
+}
+
+/// Finished work says how much it changed; whether tests pass is not known
+/// and is never said.
+#[test]
+fn a_finished_line_counts_its_files_when_there_are_any() {
+    let mut desk = desk(3);
+    desk.see(&started("a"));
+    desk.see(&call("a", "1", CallState::Done, Some("src/a.rs")));
+    desk.see(&call("a", "2", CallState::Done, Some("src/b.rs")));
+    desk.see(&ended("a", None));
+    desk.see(&started("b"));
+    desk.see(&call("b", "1", CallState::Done, Some("src/c.rs")));
+    desk.see(&ended("b", None));
+    finishes(&mut desk, "c");
+    let cards = desk.board.by_number();
+    let queue = queue(&cards, &[]);
+    let seats = seats(&cards, &queue, &no_model, None);
+    assert_eq!(seats[0].doing, "Finished: 2 files changed");
+    assert_eq!(seats[0].files, 2);
+    assert_eq!(seats[1].doing, "Finished: 1 file changed");
+    // Nothing changed and nothing said: the one word, not "Finished: Finished".
+    assert_eq!(cards[2].doing, "Finished");
+    assert_eq!(seats[2].doing, "Finished");
+    assert_eq!(seats[2].files, 0);
+}
+
+/// An interrupted session asks nothing yet: its line is Sovra's sentence on
+/// where it stopped, with no "Asks" before it.
+#[test]
+fn an_interrupted_line_stays_a_sentence() {
+    let mut desk = desk(1);
+    desk.see(&interrupted("a"));
+    let cards = desk.board.by_number();
+    let queue = queue(&cards, &[]);
+    let seats = seats(&cards, &queue, &no_model, None);
+    assert_eq!(seats[0].need, Some(Need::Request));
+    assert_eq!(seats[0].doing, cards[0].doing);
+    assert!(
+        seats[0].doing.starts_with("Sovra stopped"),
+        "{}",
+        seats[0].doing
+    );
+}
+
+/// The name and the model are apart, so the model can be drawn quieter, and
+/// the session in front carries its program for its round mark.
+#[test]
+fn name_and_model_are_separate_and_the_focus_carries_its_engine() {
+    let mut other = numbered("b", 2);
+    other.engine = Some("codex".into());
+    let desk = Desk::with(&[numbered("a", 1), other]);
+    let cards = desk.board.by_number();
+    let model = |card: &AgentCard| (card.id == "b").then(|| " GPT-5.5 ".to_owned());
+    let seats = seats(&cards, &[], &model, None);
+    assert_eq!(
+        (seats[0].name.as_str(), seats[0].model.as_deref()),
+        ("#1 Sovra", None)
+    );
+    assert_eq!(
+        (seats[1].name.as_str(), seats[1].model.as_deref()),
+        ("#2 Codex", Some("GPT-5.5"))
+    );
+    assert_eq!(seats[1].who, "#2 Codex · GPT-5.5");
+    let front = focus(cards[1], None, None, Some("GPT-5.5"), &[], Timestamp(0));
+    assert_eq!(front.name, "#2 Codex");
+    assert_eq!(front.model.as_deref(), Some("GPT-5.5"));
+    assert_eq!(front.who, "#2 Codex · GPT-5.5");
+    assert_eq!(front.engine.as_deref(), Some("codex"));
+    assert_eq!(monogram(front.engine.as_deref()), "Cx");
+    let sovra = focus(cards[0], None, None, Some("  "), &[], Timestamp(0));
+    assert_eq!((sovra.model, sovra.engine), (None, None));
+    assert_eq!(sovra.who, "#1 Sovra");
+}
+
+/// One sentence says when a session at work reads a message, and the line
+/// about waiting messages promises only what holds for all of them.
+#[test]
+fn waiting_messages_say_when_they_are_read() {
+    let message = |id: u64, delivery: Delivery| QueuedMessage {
+        id,
+        text: "also add a test".into(),
+        delivery,
+    };
+    assert_eq!(waiting_words(&[], "Claude"), None);
+    assert_eq!(
+        waiting_words(&[message(1, Delivery::Steer)], "Claude").as_deref(),
+        Some("1 message waiting: Claude reads it when its current step ends")
+    );
+    assert_eq!(
+        waiting_words(
+            &[message(1, Delivery::Queue), message(2, Delivery::Queue)],
+            "Codex"
+        )
+        .as_deref(),
+        Some("2 messages waiting: Codex reads them when it finishes")
+    );
+    // Kept from a turn that stopped: never sent by itself, so nothing is
+    // promised. Mixed ones: nothing that is untrue for one of them.
+    assert_eq!(
+        waiting_words(&[message(1, Delivery::Held)], "Grok").as_deref(),
+        Some("1 message waiting for Grok")
+    );
+    assert_eq!(
+        waiting_words(
+            &[message(1, Delivery::Steer), message(2, Delivery::Queue)],
+            "Grok"
+        )
+        .as_deref(),
+        Some("2 messages waiting for Grok")
+    );
+    assert!(WORKING_NOTE.ends_with(READS_MESSAGE));
+    assert_eq!(
+        WORKING_NOTE,
+        "It does not need you. If you send it a message, it reads it when its current step ends."
+    );
 }
 
 // Card.

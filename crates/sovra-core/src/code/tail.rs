@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 
 use super::question::QuestionPrompt;
 use super::{CallState, CodeCall, CodeEntry, CodeTranscript};
+use crate::Timestamp;
 
 /// Entries one tail keeps; older ones are dropped for good.
 pub const MAX_TAIL_ENTRIES: usize = 200;
@@ -101,6 +102,15 @@ pub struct TailEntry {
     /// Some of the text is left out: the start of a long reply, the end of
     /// anything else. The whole of it is in the agent's conversation.
     pub clipped: bool,
+    /// When it first appeared: a step keeps the time it started, a reply the
+    /// time of its first words. `None` when that was not recorded (an entry of
+    /// a conversation saved before times were kept): then nothing is to be said
+    /// about its time, and no time is to be made up for it.
+    pub at: Option<Timestamp>,
+    /// Its place among every entry of every session this run of Sovra has
+    /// seen, rising as they appear: what tells two entries of one moment
+    /// apart. 0 for an entry nothing has numbered yet.
+    pub seq: u64,
     /// The step or question this entry follows.
     call_id: Option<String>,
     /// A command the session keeps running after its step returned; the end of
@@ -116,6 +126,8 @@ impl TailEntry {
             text,
             detail: None,
             clipped,
+            at: None,
+            seq: 0,
             call_id: None,
             background: false,
         }
@@ -271,26 +283,72 @@ impl LiveTail {
     pub fn from_transcript(transcript: &CodeTranscript) -> Self {
         let mut tail = Self::default();
         let skip = transcript.entries.len().saturating_sub(MAX_TAIL_ENTRIES);
-        for entry in &transcript.entries[skip..] {
-            match entry {
-                CodeEntry::Prompt(prompt) => tail.message(prompt),
-                CodeEntry::Reply { text, .. } => {
-                    if !text.trim().is_empty() {
-                        tail.said(text);
-                        // The next reply in the conversation is another message.
-                        tail.close_reply();
-                    }
+        for (index, entry) in transcript.entries.iter().enumerate().skip(skip) {
+            let seen = tail.seen();
+            tail.fold_saved(entry);
+            // What this entry added is as old as the conversation says it is.
+            if let Some(at) = transcript.time(index) {
+                for added in tail.since(seen) {
+                    added.at = Some(at);
                 }
-                CodeEntry::Call(call) => tail.call(call),
-                // A conversation saved before stops were said plainly still reads so.
-                CodeEntry::Notice { text, error: true } => {
-                    let (text, error) = super::plain::turn_end(text);
-                    tail.note(&text, error);
-                }
-                CodeEntry::Notice { text, error: false } => tail.note(text, false),
             }
         }
         tail
+    }
+
+    /// One entry of a saved conversation.
+    fn fold_saved(&mut self, entry: &CodeEntry) {
+        match entry {
+            CodeEntry::Prompt(prompt) => self.message(prompt),
+            CodeEntry::Reply { text, .. } => {
+                if !text.trim().is_empty() {
+                    self.said(text);
+                    // The next reply in the conversation is another message.
+                    self.close_reply();
+                }
+            }
+            CodeEntry::Call(call) => self.call(call),
+            // A conversation saved before stops were said plainly still reads so.
+            CodeEntry::Notice { text, error: true } => {
+                let (text, error) = super::plain::turn_end(text);
+                self.note(&text, error);
+            }
+            CodeEntry::Notice { text, error: false } => self.note(text, false),
+        }
+    }
+
+    /// How many entries this tail has ever been given. Taken before a change,
+    /// it names what the change added ([`Self::stamp_since`]).
+    pub(super) fn seen(&self) -> usize {
+        self.dropped.saturating_add(self.entries.len())
+    }
+
+    /// The entries added since [`Self::seen`] was `seen`.
+    fn since(&mut self, seen: usize) -> impl Iterator<Item = &mut TailEntry> {
+        let first = seen.saturating_sub(self.dropped);
+        self.entries.iter_mut().skip(first)
+    }
+
+    /// Gives what was added since [`Self::seen`] was `seen` its time and its
+    /// number: `at` is when the reducer folded the event, `sequence` the count
+    /// the whole state keeps. An entry is stamped once, when it appears, so a
+    /// step that changes state and a reply that grows keep their first time.
+    pub(super) fn stamp_since(&mut self, seen: usize, at: Option<Timestamp>, sequence: &mut u64) {
+        for entry in self.since(seen) {
+            *sequence = sequence.saturating_add(1);
+            entry.at = at;
+            entry.seq = *sequence;
+        }
+    }
+
+    /// Numbers every entry that has no number yet, oldest first: a restored
+    /// conversation keeps the times that were saved with it and is only given
+    /// its place in this run.
+    pub(super) fn number(&mut self, sequence: &mut u64) {
+        for entry in self.entries.iter_mut().filter(|entry| entry.seq == 0) {
+            *sequence = sequence.saturating_add(1);
+            entry.seq = *sequence;
+        }
     }
 
     /// The entries, oldest first.

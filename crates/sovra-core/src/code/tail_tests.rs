@@ -624,3 +624,158 @@ fn a_reply_cut_inside_a_code_block_does_not_turn_the_rest_into_code() {
     );
     assert_eq!(pane_markdown(TailKind::Reply, "```\nx\n```"), "```\nx\n```");
 }
+
+// Times and order.
+
+/// Folds `event` at `clock`.
+fn at(state: &mut CodeState, clock: i64, event: &CodeEvent) {
+    state.clock = crate::Timestamp(clock);
+    state.apply(event);
+}
+
+/// When each entry of `id`'s tail first appeared.
+fn stamps(state: &CodeState, id: &str) -> Vec<Option<i64>> {
+    state.tails[id]
+        .entries()
+        .map(|entry| entry.at.map(crate::Timestamp::millis))
+        .collect()
+}
+
+#[test]
+fn entries_are_stamped_with_the_fold_time_and_a_rising_sequence() {
+    let mut state = desk();
+    at(&mut state, 1_000, &started("a"));
+    at(&mut state, 1_500, &started("b"));
+    at(&mut state, 2_000, &says("a", "Hel"));
+    // The rest of a reply is the same entry: it keeps its first words' time.
+    at(&mut state, 3_000, &says("a", "lo"));
+    at(
+        &mut state,
+        4_000,
+        &ended("a", Some("The model could not be reached.")),
+    );
+    assert_eq!(stamps(&state, "a"), [Some(1_000), Some(2_000), Some(4_000)]);
+    assert_eq!(stamps(&state, "b"), [Some(1_500)]);
+    // One count for every session, in the order the entries appeared.
+    let seq = |id: &str| -> Vec<u64> { state.tails[id].entries().map(|entry| entry.seq).collect() };
+    assert_eq!(seq("a"), [1, 3, 4]);
+    assert_eq!(seq("b"), [2]);
+    // The conversation that is saved holds the same times.
+    let saved = &state.transcripts["a"];
+    assert_eq!(
+        (0..saved.entries.len())
+            .map(|index| saved.time(index).map(crate::Timestamp::millis))
+            .collect::<Vec<_>>(),
+        [Some(1_000), Some(2_000), Some(4_000)]
+    );
+}
+
+#[test]
+fn a_step_keeps_the_time_it_started() {
+    let mut state = desk();
+    at(&mut state, 1_000, &started("a"));
+    at(&mut state, 2_000, &call("a", "1", CallState::Asking, None));
+    at(&mut state, 9_000, &call("a", "1", CallState::Running, None));
+    at(&mut state, 12_000, &call("a", "1", CallState::Done, None));
+    assert_eq!(stamps(&state, "a"), [Some(1_000), Some(2_000)]);
+    assert_eq!(
+        state.transcripts["a"].time(1),
+        Some(crate::Timestamp(2_000))
+    );
+    // A question too: answering it does not make it newer.
+    at(
+        &mut state,
+        13_000,
+        &CodeEvent::Question {
+            session_id: "a".into(),
+            call_id: "q".into(),
+            questions: Some(asks("Which one?")),
+        },
+    );
+    at(
+        &mut state,
+        20_000,
+        &CodeEvent::Question {
+            session_id: "a".into(),
+            call_id: "q".into(),
+            questions: None,
+        },
+    );
+    assert_eq!(stamps(&state, "a").last(), Some(&Some(13_000)));
+}
+
+#[test]
+fn a_clock_nobody_set_stamps_no_time() {
+    let mut state = desk();
+    state.apply(&started("a"));
+    state.apply(&says("a", "Done."));
+    assert_eq!(stamps(&state, "a"), [None, None]);
+    // Numbered all the same, so the entries still have one order.
+    assert!(state.tails["a"].entries().all(|entry| entry.seq > 0));
+    assert_eq!(state.transcripts["a"].times, []);
+}
+
+#[test]
+fn a_restored_tail_gets_its_times_back() {
+    let mut first = desk();
+    at(&mut first, 1_000, &started("a"));
+    at(&mut first, 2_000, &call("a", "1", CallState::Done, None));
+    at(&mut first, 3_000, &says("a", "All done."));
+    at(&mut first, 4_000, &ended("a", None));
+    let saved = first.transcripts["a"].clone();
+
+    // Sovra starts again, much later: the entries are as old as they were.
+    let mut state = desk();
+    at(&mut state, 900_000, &started("b"));
+    at(
+        &mut state,
+        900_500,
+        &CodeEvent::ConversationRestored {
+            session_id: "a".into(),
+            transcript: saved.clone(),
+        },
+    );
+    assert_eq!(stamps(&state, "a"), [Some(1_000), Some(2_000), Some(3_000)]);
+    // Numbered in this run, after what this run already saw.
+    let seq: Vec<u64> = state.tails["a"].entries().map(|entry| entry.seq).collect();
+    assert_eq!(seq, [2, 3, 4]);
+    // What it says next is stamped now, and the old times stand.
+    at(&mut state, 901_000, &started("a"));
+    assert_eq!(
+        stamps(&state, "a"),
+        [Some(1_000), Some(2_000), Some(3_000), Some(901_000)]
+    );
+
+    // A pane that only peeks at it reads the same times.
+    let mut peeking = desk();
+    at(
+        &mut peeking,
+        900_000,
+        &CodeEvent::Peeked {
+            session_id: "a".into(),
+            transcript: Some(saved),
+            error: None,
+        },
+    );
+    assert_eq!(
+        stamps(&peeking, "a"),
+        [Some(1_000), Some(2_000), Some(3_000)]
+    );
+}
+
+#[test]
+fn a_conversation_saved_before_times_is_restored_without_any() {
+    let mut state = desk();
+    at(
+        &mut state,
+        900_000,
+        &CodeEvent::ConversationRestored {
+            session_id: "a".into(),
+            transcript: saved(),
+        },
+    );
+    assert!(!state.tails["a"].is_empty());
+    assert!(stamps(&state, "a").iter().all(Option::is_none));
+    // Not even the time it was restored at.
+    assert_eq!(state.transcripts["a"].times, []);
+}
