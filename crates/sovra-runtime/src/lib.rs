@@ -922,6 +922,7 @@ async fn serve(
         events.clone(),
         &handle,
     );
+    projects.share_live(groups.clone());
     projects.configure_recording(voice.as_ref().map(|v| v.audio.clone()), recording_selector);
     let mut memory_semantic = memory_semantic::SemanticRuntime::start(
         memory.clone(),
@@ -1628,169 +1629,46 @@ async fn serve(
             }
             Command::Workflow(command) => workflow_runs.send(command),
             Command::FollowWorkflowRuns { runs } => workflow_runs.follow(runs),
-            Command::Group(command) => match command {
-                sovra_core::group::GroupCommand::ShareProjectLive {
-                    project_id,
-                    name,
-                    about,
-                    space,
-                    request_id,
-                } => {
-                    let project = projects.project(&project_id).await;
-                    let ops = match project {
-                        Some(mut project) => {
-                            if !name.trim().is_empty() {
-                                project.name = name;
-                            }
-                            if !about.is_empty() {
-                                project.about = about;
-                            }
-                            projects_sync::project_sync_ops_from_local(
-                                &project,
-                                &project_id,
-                                &[],
-                                &[],
-                            )
-                        }
-                        None => vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
-                            project_uid: project_id,
-                            name,
-                            about,
-                        }],
-                    };
-                    if let Err(problem) = groups
-                        .publish_live_project(None, space, ops, request_id)
-                        .await
-                        && let Some(request_id) = request_id
-                    {
-                        let _ = events
-                            .send(Event::Group(Box::new(
-                                sovra_core::group::GroupEvent::ShareFailed {
-                                    request_id,
-                                    group: None,
-                                    problem,
-                                },
-                            )))
-                            .await;
-                    }
-                }
-                sovra_core::group::GroupCommand::JoinLiveProject { group, project_uid } => {
-                    match groups.live_project(group, &project_uid).await {
-                        Some((live, _)) => {
-                            if let Err(message) = projects.join_live(group, &live).await {
-                                let _ = events
-                                    .send(Event::Group(Box::new(
-                                        sovra_core::group::GroupEvent::Problem(
-                                            sovra_core::group::GroupProblem::Other(message),
-                                        ),
-                                    )))
-                                    .await;
-                            }
-                        }
-                        None => {
-                            let _ = events
-                                .send(Event::Group(Box::new(
-                                    sovra_core::group::GroupEvent::Problem(
-                                        sovra_core::group::GroupProblem::Other(
-                                            "That live project isn't synced yet.".into(),
-                                        ),
-                                    ),
-                                )))
-                                .await;
-                        }
-                    }
-                }
-                sovra_core::group::GroupCommand::In { group, command }
-                    if matches!(
-                        *command,
-                        sovra_core::group::GroupCommand::ShareProjectLive { .. }
-                    ) =>
-                {
-                    if let sovra_core::group::GroupCommand::ShareProjectLive {
-                        project_id,
-                        name,
-                        about,
-                        space,
-                        request_id,
-                    } = *command
-                    {
-                        let project = projects.project(&project_id).await;
-                        let ops = match project {
-                            Some(mut project) => {
-                                if !name.trim().is_empty() {
-                                    project.name = name;
-                                }
-                                if !about.is_empty() {
-                                    project.about = about;
-                                }
-                                projects_sync::project_sync_ops_from_local(
-                                    &project,
-                                    &project_id,
-                                    &[],
-                                    &[],
-                                )
-                            }
-                            None => {
-                                vec![sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
-                                    project_uid: project_id,
-                                    name,
-                                    about,
-                                }]
-                            }
+            Command::Group(command) => match groups::live_projects::LiveShare::take(command) {
+                Ok(share) => {
+                    let (group, request_id) = (share.group, share.request_id);
+                    if let Err(problem) = projects.share(share).await {
+                        let failed = match request_id {
+                            Some(request_id) => sovra_core::group::GroupEvent::ShareFailed {
+                                request_id,
+                                group,
+                                problem,
+                            },
+                            None => sovra_core::group::GroupEvent::Problem(problem),
                         };
-                        if let Err(problem) = groups
-                            .publish_live_project(Some(group), space, ops, request_id)
-                            .await
-                            && let Some(request_id) = request_id
-                        {
+                        let _ = events.send(Event::Group(Box::new(failed))).await;
+                    }
+                }
+                Err(command) => match *command {
+                    sovra_core::group::GroupCommand::JoinLiveProject {
+                        group,
+                        space,
+                        project_uid,
+                    } => {
+                        let place =
+                            sovra_core::projects::SharedPlace::new(group, space, project_uid);
+                        if let Err(message) = projects.join_live(place).await {
+                            let problem = sovra_core::group::GroupProblem::Other(message);
                             let _ = events
                                 .send(Event::Group(Box::new(
-                                    sovra_core::group::GroupEvent::ShareFailed {
-                                        request_id,
-                                        group: Some(group),
-                                        problem,
-                                    },
+                                    sovra_core::group::GroupEvent::Problem(problem),
                                 )))
                                 .await;
                         }
                     }
-                }
-                other => {
-                    if let Err(reply) = groups.send(other) {
-                        let _ = events.send(Event::Group(reply)).await;
+                    other => {
+                        if let Err(reply) = groups.send(other) {
+                            let _ = events.send(Event::Group(reply)).await;
+                        }
                     }
-                }
+                },
             },
-            Command::Projects(command) => {
-                let live_before = match &command {
-                    sovra_core::projects::ProjectCommand::Board { id, .. }
-                    | sovra_core::projects::ProjectCommand::CreateBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::RenameBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::DeleteBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::MoveCardToBoard { id, .. }
-                    | sovra_core::projects::ProjectCommand::SetAbout { id, .. }
-                    | sovra_core::projects::ProjectCommand::Rename { id, .. } => {
-                        projects.project(id).await.and_then(|p| {
-                            let shared = p.joined.as_ref()?.shared.strip_prefix("live:")?;
-                            let uid = shared.split(':').next()?.to_owned();
-                            Some((p, uid))
-                        })
-                    }
-                    _ => None,
-                };
-                projects.handle(command, &artifact_library).await;
-                if let Some((before, uid)) = live_before
-                    && let Some(after) = projects.project(&before.id).await
-                    && let Some((group_id, space)) = groups.find_live_project_space(&uid).await
-                {
-                    let deltas = projects_sync::diff_local_project(&before, &after, &uid);
-                    if !deltas.is_empty() {
-                        let _ = groups
-                            .publish_live_project(Some(group_id), space, deltas, None)
-                            .await;
-                    }
-                }
-            }
+            Command::Projects(command) => projects.handle(command, &artifact_library).await,
             Command::FileIndex(command) => {
                 match &command {
                     sovra_core::file_index::IndexCommand::AddRoot { path } => {

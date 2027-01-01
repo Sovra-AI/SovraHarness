@@ -4,13 +4,15 @@
 //! 1. Pick any Group (disables Viewer-only groups with a `"Read-only"` caption).
 //! 2. Pick Audience: Everyone, any Circle, or any 1-on-1 person (searchable, no cap).
 //! 3. Preview / item-specific options (Live vs Snapshot for Projects, Note vs Doc
-//!    for Chat messages, editable statement for Notes/Memories).
+//!    for Chat messages, editable statement for Notes/Memories). A live project shows
+//!    what [`sovra_core::projects::live::changes`] sends, and nothing else.
 //! 4. `ShareRequestId`-tracked submit so concurrent shares never cross-talk.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
     button::ButtonVariants as _,
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
@@ -18,20 +20,24 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Window, div,
+    KeyDownEvent, MouseButton, ParentElement as _, Role, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, div,
 };
 use sovra_core::Command;
 use sovra_core::artifacts::ArtifactKind;
 use sovra_core::group::{
-    GroupCommand, GroupEvent, GroupId, GroupSummary, OpHash, PersonId, ShareRequestId, Space,
-    Template,
+    GroupCommand, GroupEvent, GroupId, GroupSummary, GroupsView, OpHash, PersonId, ShareRequestId,
+    Space, Template,
 };
+use sovra_core::projects::{LiveChoice, LivePreview, ProjectBook, live};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::caption;
 use crate::shell::Shell;
+
+const WHO_IN_THAT_GROUP: &str =
+    "Sovra can't tell yet who you are in that group. Open the group once, then try again.";
 
 /// Payload prepared for sharing through the unified [`GroupShareSheet`].
 #[derive(Debug, Clone)]
@@ -82,10 +88,34 @@ pub(crate) struct GroupShareSheet {
     search: Entity<InputState>,
     draft: Entity<TextareaState>,
     next_request_id: u64,
+    /// The share that is on its way, and what to say once the group has taken it.
     pending: Option<(ShareRequestId, String)>,
+    /// What the person ticked for a live project. Until then the ticks show what goes
+    /// to the chosen people already, which at first is neither.
+    live_choice: Option<LiveChoice>,
+    live_details: bool,
     pub(crate) toast: Option<String>,
     error: Option<String>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A live project as it would be shared with the chosen people now.
+pub(crate) struct LiveShare {
+    revision: u64,
+    /// It is shared with them already.
+    shared: bool,
+    had: LiveChoice,
+    choice: LiveChoice,
+    preview: LivePreview,
+    meetings: usize,
+    archived: usize,
+    not_sent: &'static str,
+}
+
+impl LiveShare {
+    fn nothing_new(&self) -> bool {
+        self.shared && self.had == self.choice && self.preview == LivePreview::default()
+    }
 }
 
 impl GroupShareSheet {
@@ -116,6 +146,8 @@ impl GroupShareSheet {
             draft,
             next_request_id: 10_000,
             pending: None,
+            live_choice: None,
+            live_details: false,
             toast: None,
             error: None,
             _subscriptions: subscriptions,
@@ -141,6 +173,8 @@ impl GroupShareSheet {
         self.selected_group = default_group;
         self.selected_circle = None;
         self.selected_person = None;
+        self.live_choice = None;
+        self.live_details = false;
         self.toast = None;
         self.error = None;
         self.search
@@ -166,18 +200,14 @@ impl GroupShareSheet {
 
     pub(crate) fn apply_group_event(&mut self, event: &GroupEvent) {
         match event {
-            GroupEvent::Shared {
-                group_name,
-                request_id,
-                ..
-            } if self
-                .pending
-                .as_ref()
-                .is_some_and(|(id, _)| Some(*id) == *request_id) =>
+            GroupEvent::Shared { request_id, .. }
+                if self
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(id, _)| Some(*id) == *request_id) =>
             {
-                self.pending = None;
+                self.toast = self.pending.take().map(|(_, words)| words);
                 self.error = None;
-                self.toast = Some(format!("Shared with {group_name}."));
                 self.open = false;
             }
             GroupEvent::ShareFailed {
@@ -202,8 +232,66 @@ impl GroupShareSheet {
         id
     }
 
+    /// Exactly the people who are chosen, or nobody. Everyone has another ID in each
+    /// group, so the group on screen cannot say who this is in another one.
+    fn space(&self, groups: &GroupsView) -> Option<Space> {
+        if let Some(id) = self.selected_circle {
+            return Some(Space::Department { id });
+        }
+        let Some(person) = self.selected_person else {
+            return Some(Space::Group);
+        };
+        let group = self.selected_group?;
+        let me = (groups.project_groups.iter())
+            .find(|known| known.audience.id == group)
+            .map(|known| known.audience.person)
+            .or_else(|| {
+                let shown = groups.group.as_ref().is_some_and(|g| g.group == group);
+                shown.then(|| groups.my_person()).flatten()
+            })?;
+        Some(Space::pair(me, person))
+    }
+
+    /// What sharing the live project on this sheet would send now.
+    pub(crate) fn live(&self, book: &ProjectBook, groups: &GroupsView) -> Option<LiveShare> {
+        let Some(ShareItem::Project {
+            project_id,
+            live: true,
+            ..
+        }) = &self.item
+        else {
+            return None;
+        };
+        let project = book.get(project_id).filter(|project| project.is_active())?;
+        let group = self.selected_group?;
+        let space = self.space(groups)?;
+        let before = project.place_in(&group, &space);
+        let had = before.map(|place| place.choice).unwrap_or_default();
+        let choice = self.live_choice.unwrap_or(had);
+        // Which computer this is only goes into names nobody reads.
+        let mut place = before.map_or_else(|| project.new_place(group, space, ""), Clone::clone);
+        place.choice = choice;
+        let there = (groups.live_projects.iter()).find(|there| {
+            groups.group.as_ref().is_some_and(|g| g.group == group)
+                && there.space == space
+                && there.project_uid == place.project_uid
+        });
+        let items = live::newly_shared(project, before, choice, there);
+        Some(LiveShare {
+            revision: project.revision,
+            shared: before.is_some(),
+            had,
+            choice,
+            preview: LivePreview::of(&live::changes(project, &place, &items, there)),
+            meetings: project.meetings.len(),
+            archived: (project.board.cards.iter())
+                .filter(|card| card.archived)
+                .count(),
+            not_sent: live::stays_here(project),
+        })
+    }
+
     fn submit(shell: &mut Shell, cx: &mut Context<Shell>) {
-        let my_person = shell.models().read(cx).groups.my_person();
         let groups = shell.models().read(cx).groups.groups_to_share_with();
         let Some(group_id) = shell.share_sheet.selected_group else {
             shell.share_sheet.error = Some("Choose a group first.".into());
@@ -223,13 +311,10 @@ impl GroupShareSheet {
         let Some(item) = shell.share_sheet.item.clone() else {
             return;
         };
-        let space = match (
-            shell.share_sheet.selected_circle,
-            shell.share_sheet.selected_person,
-        ) {
-            (Some(id), _) => Space::Department { id },
-            (None, Some(person)) => my_person.map_or(Space::Group, |me| Space::pair(me, person)),
-            (None, None) => Space::Group,
+        let Some(space) = (shell.share_sheet).space(&shell.models().read(cx).groups) else {
+            shell.share_sheet.error = Some(WHO_IN_THAT_GROUP.into());
+            cx.notify();
+            return;
         };
         let draft_text = shell.share_sheet.draft.read(cx).value().trim().to_owned();
         let req = shell.share_sheet.alloc_id();
@@ -319,11 +404,18 @@ impl GroupShareSheet {
                 live,
             } => {
                 if live {
+                    let shown = (shell.share_sheet)
+                        .live(&shell.state.projects.book, &shell.models().read(cx).groups);
+                    let Some(shown) = shown else {
+                        shell.share_sheet.error = Some("This project is no longer here.".into());
+                        cx.notify();
+                        return;
+                    };
                     GroupCommand::ShareProjectLive {
                         project_id,
-                        name,
-                        about: draft_text,
                         space,
+                        choice: shown.choice,
+                        reviewed: Some(shown.revision),
                         request_id: Some(req),
                     }
                 } else {
@@ -366,6 +458,12 @@ impl GroupShareSheet {
                 | GroupCommand::ShareFile { .. }
         );
         let group_name = group_summary.name.clone();
+        // Nobody else has it yet: it waits for their computers.
+        let done = if matches!(inner, GroupCommand::ShareProjectLive { .. }) {
+            format!("Live in {group_name} now. People there get it when their Sovra is open.")
+        } else {
+            format!("Shared with {group_name}.")
+        };
         let command = GroupCommand::In {
             group: group_id,
             command: Box::new(inner),
@@ -378,9 +476,9 @@ impl GroupShareSheet {
         {
             shell.share_sheet.last_group = Some(group_id);
             if tracks_request {
-                shell.share_sheet.pending = Some((req, group_name));
+                shell.share_sheet.pending = Some((req, done));
             } else {
-                shell.share_sheet.toast = Some(format!("Shared with {group_name}."));
+                shell.share_sheet.toast = Some(done);
                 shell.share_sheet.open = false;
             }
             shell.share_sheet.error = None;
@@ -393,6 +491,7 @@ impl GroupShareSheet {
     pub(crate) fn render(
         &self,
         groups: &[GroupSummary],
+        live_share: Option<&LiveShare>,
         cx: &mut Context<Shell>,
     ) -> Option<AnyElement> {
         if !self.open {
@@ -443,6 +542,8 @@ impl GroupShareSheet {
                                 shell.share_sheet.selected_group = Some(id);
                                 shell.share_sheet.selected_circle = None;
                                 shell.share_sheet.selected_person = None;
+                                // A tick was for the people chosen before.
+                                shell.share_sheet.live_choice = None;
                                 cx.notify();
                             }))
                     }),
@@ -470,6 +571,7 @@ impl GroupShareSheet {
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.share_sheet.selected_circle = None;
                             shell.share_sheet.selected_person = None;
+                            shell.share_sheet.live_choice = None;
                             cx.notify();
                         })),
                 );
@@ -495,6 +597,7 @@ impl GroupShareSheet {
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.share_sheet.selected_circle = Some(cid);
                                     shell.share_sheet.selected_person = None;
+                                    shell.share_sheet.live_choice = None;
                                     cx.notify();
                                 }))
                         }),
@@ -523,6 +626,7 @@ impl GroupShareSheet {
                                 .on_click(cx.listener(move |shell, _, _, cx| {
                                     shell.share_sheet.selected_person = Some(person);
                                     shell.share_sheet.selected_circle = None;
+                                    shell.share_sheet.live_choice = None;
                                     cx.notify();
                                 }))
                         }),
@@ -596,7 +700,7 @@ impl GroupShareSheet {
                                 design::button("share-sheet-project-live", "Live Sync", cx)
                                     .xsmall()
                                     .selected(is_live)
-                                    .accessibility_label("Live Sync: keep changes updated automatically")
+                                    .accessibility_label("Live Sync: changes you make later are sent too")
                                     .on_click(cx.listener(|shell, _, _, cx| {
                                         if let Some(ShareItem::Project { live, .. }) =
                                             &mut shell.share_sheet.item
@@ -624,7 +728,7 @@ impl GroupShareSheet {
                     .child(
                         caption(
                             if is_live {
-                                "Live Sync keeps everyone's copy updated as cards, notes, and files change."
+                                "Live Sync also sends what you change here later. Others find it in this group and bring their own copy up to date there."
                             } else {
                                 "Static Snapshot sends a one-time copy that won't change when you edit your project."
                             },
@@ -634,12 +738,32 @@ impl GroupShareSheet {
                     ),
             );
         }
-        body = body.child(
-            v_flex()
-                .gap(t.space.hair)
-                .child(caption("3. Details", cx))
-                .child(Textarea::new(&self.draft).aria_label("Share details")),
-        );
+        let is_live = matches!(item, ShareItem::Project { live: true, .. });
+        body = match live_share {
+            _ if !is_live => body.child(
+                v_flex()
+                    .gap(t.space.hair)
+                    .child(caption("3. Details", cx))
+                    .child(Textarea::new(&self.draft).aria_label("Share details")),
+            ),
+            Some(live_share) => body.child(self.what_is_sent(live_share, cx)),
+            None => {
+                let why = match (self.selected_group, self.selected_person) {
+                    (Some(_), Some(_)) => WHO_IN_THAT_GROUP,
+                    (Some(_), None) => "This project is no longer here.",
+                    (None, _) => "Choose a group to see what will be sent.",
+                };
+                body.child(
+                    caption(why, cx)
+                        .id("share-sheet-live-unknown")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(why)
+                        .whitespace_normal(),
+                )
+            }
+        };
+        let nothing_to_share = is_live && live_share.is_none_or(LiveShare::nothing_new);
 
         if let Some(error) = &self.error {
             body = body.child(caption(error.clone(), cx).text_color(cx.theme().danger));
@@ -697,7 +821,9 @@ impl GroupShareSheet {
                                     if busy { "Sharing…" } else { "Share" },
                                     cx,
                                 )
-                                .disabled(busy || chosen.is_none_or(|g| !g.can_share))
+                                .disabled(
+                                    busy || nothing_to_share || chosen.is_none_or(|g| !g.can_share),
+                                )
                                 .on_click(cx.listener(
                                     |shell, _, _, cx| {
                                         Self::submit(shell, cx);
@@ -708,5 +834,147 @@ impl GroupShareSheet {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// The summary, the two ticks and, when asked for, every title that goes.
+    fn what_is_sent(&self, live: &LiveShare, cx: &mut Context<Shell>) -> AnyElement {
+        let t = design::tokens(cx);
+        let choice = live.choice;
+        let summary = match live.preview.in_words() {
+            Some(words) if live.shared => {
+                format!("Already shared with these people. Will also send: {words}.")
+            }
+            Some(words) => format!("Will send: {words}."),
+            None if live.shared => {
+                "Already shared with these people. What you change later follows by itself."
+                    .to_owned()
+            }
+            None => "This group has all of it already. What you change later follows by itself."
+                .to_owned(),
+        };
+        let nothing = live.preview == LivePreview::default();
+        let tick = |id: &'static str, words: String, on: bool| {
+            Checkbox::new(id).cursor_pointer().label(words).checked(on)
+        };
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(caption("3. What will be sent", cx))
+            .child(
+                div()
+                    .id("share-sheet-live-summary")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(summary.clone())
+                    .w_full()
+                    .min_w_0()
+                    .sovra_text(TextRole::Detail, cx)
+                    .child(design::paragraph(summary)),
+            )
+            .child(
+                tick(
+                    "share-sheet-live-meetings",
+                    format!("Meetings with their notes ({})", live.meetings),
+                    choice.meetings,
+                )
+                .on_click(cx.listener(move |shell, on: &bool, _, cx| {
+                    shell.share_sheet.live_choice = Some(LiveChoice {
+                        meetings: *on,
+                        ..choice
+                    });
+                    cx.notify();
+                })),
+            )
+            .child(
+                tick(
+                    "share-sheet-live-archived",
+                    format!("Archived tasks ({})", live.archived),
+                    choice.archived,
+                )
+                .on_click(cx.listener(move |shell, on: &bool, _, cx| {
+                    shell.share_sheet.live_choice = Some(LiveChoice {
+                        archived: *on,
+                        ..choice
+                    });
+                    cx.notify();
+                })),
+            )
+            .child(
+                caption(live.not_sent, cx)
+                    .id("share-sheet-live-not-sent")
+                    .test_support()
+                    .whitespace_normal(),
+            )
+            .when(!nothing, |part| {
+                part.child(
+                    h_flex().child(
+                        design::text_button(
+                            "share-sheet-live-more",
+                            if self.live_details {
+                                "Hide the list"
+                            } else {
+                                "See everything that will be sent"
+                            },
+                            cx,
+                        )
+                        .on_click(cx.listener(|shell, _, _, cx| {
+                            shell.share_sheet.live_details = !shell.share_sheet.live_details;
+                            cx.notify();
+                        })),
+                    ),
+                )
+            })
+            .when(!nothing && self.live_details, |part| {
+                part.child(Self::everything_sent(&live.preview, cx))
+            })
+            .into_any_element()
+    }
+
+    fn everything_sent(preview: &LivePreview, cx: &mut Context<Shell>) -> AnyElement {
+        let t = design::tokens(cx);
+        let about = preview.about.trim();
+        let parts = [
+            ("Name", preview.name.iter().cloned().collect()),
+            (
+                "Instructions",
+                if about.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![about.to_owned()]
+                },
+            ),
+            ("Tasks", preview.tasks.clone()),
+            ("Archived tasks", preview.archived.clone()),
+            ("Meetings with their notes", preview.meetings.clone()),
+            ("Notes", preview.notes.clone()),
+            ("Files", preview.files.clone()),
+        ];
+        v_flex()
+            .id("share-sheet-live-details")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .children(
+                parts
+                    .into_iter()
+                    .filter(|(_, lines)| !lines.is_empty())
+                    .map(|(heading, lines)| {
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .child(caption(heading, cx))
+                            .children(lines.into_iter().map(|line| {
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .sovra_text(TextRole::Detail, cx)
+                                    .child(design::paragraph(line))
+                            }))
+                    }),
+            )
+            .into_any_element()
     }
 }

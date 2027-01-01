@@ -6,11 +6,12 @@
 //! other. The person sees the exact text before it is sent. Files are named,
 //! never sent, and what Sovra remembers is never part of it.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Project, SourceKind};
+use super::{LiveChoice, LiveItem, LiveName, Project, SourceKind};
 use crate::group::{
     DeviceId, GroupId, GroupProblem, GroupState, MAX_SHARED_ARTIFACT_BYTES, OpHash, PersonId,
     SharedArtifact, Space, lineage_ids,
@@ -159,6 +160,7 @@ pub struct JoinedProject {
 /// One place a project is shared live: the group, the people in it who see it, and
 /// the name the project has there. All three together say where a change goes. The
 /// project's name alone never does, because two groups can hold the same project.
+/// Made with [`SharedPlace::new`]; the rules are in [`super::live`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedPlace {
     pub group: GroupId,
@@ -166,6 +168,22 @@ pub struct SharedPlace {
     pub space: Space,
     /// What the project is called in that group's history.
     pub project_uid: String,
+    /// What goes there beside the name, the instructions and the tasks. A place saved
+    /// without one sends neither meetings nor archived tasks.
+    #[serde(default)]
+    pub choice: LiveChoice,
+    /// Goes into the names of tasks added here, when the project began elsewhere.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub computer: String,
+    /// What the group calls things that have another number or ID here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<LiveName>,
+    /// What changed here and has not been shared there yet.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub waiting: BTreeSet<LiveItem>,
+    /// Why sharing did not work the last time, in words for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// A titled piece of text that goes into the shared document.

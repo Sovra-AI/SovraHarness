@@ -47,6 +47,7 @@ use tokio::sync::{Mutex, RwLock};
 mod audit_fleet;
 mod blobs;
 mod files;
+pub(crate) mod live_projects;
 mod remote;
 mod training;
 use audit_fleet::GroupFleetAudit;
@@ -479,6 +480,7 @@ impl sovra_core::MemoryReader for GroupReader {
 #[derive(Clone)]
 pub(crate) struct GroupRuntime {
     pub(crate) summary: tokio::sync::watch::Receiver<String>,
+    now: tokio::sync::watch::Receiver<live_projects::GroupsNow>,
     commands: Sender<GroupCommand>,
     pub(crate) knowledge: GroupKnowledge,
     /// Told once the network of groups is closed; see [`Self::stop`].
@@ -515,6 +517,8 @@ fn spawner(
 /// and decides which group the Groups page is showing.
 struct Host {
     summary: tokio::sync::watch::Sender<String>,
+    /// Told after every change of who is in which group.
+    now: tokio::sync::watch::Sender<live_projects::GroupsNow>,
     shared: Shared,
     /// Where the network choices are saved, and what they are now.
     network_file: Option<std::path::PathBuf>,
@@ -874,6 +878,8 @@ impl Host {
             state.groups.retain(|kept| kept.slot != groups.slot);
         }
         self.memberships(&state).await;
+        drop(state);
+        self.now.send_modify(live_projects::GroupsNow::changed);
     }
 
     /// The empty place for starting or joining one more group, made if needed.
@@ -1198,6 +1204,7 @@ impl GroupRuntime {
         let (summary_tx, summary) = tokio::sync::watch::channel(
             "Checking this computer’s Sovra groups… Try again in a moment.".to_owned(),
         );
+        let (now_tx, now_rx) = tokio::sync::watch::channel(live_projects::GroupsNow::Starting);
         let knowledge = GroupKnowledge::default();
         if let Some(model) = services
             .as_ref()
@@ -1223,6 +1230,7 @@ impl GroupRuntime {
             let unavailable_summary = "I couldn’t check this computer’s groups. Open Groups on the computer to try again.";
             let Some(services) = services else {
                 summary_tx.send_replace(unavailable_summary.into());
+                now_tx.send_replace(live_projects::GroupsNow::Unavailable);
                 while let Ok(command) = receiver.recv().await {
                     if matches!(command, GroupCommand::Load) {
                         // Say so instead of leaving "Getting your group ready…".
@@ -1247,6 +1255,7 @@ impl GroupRuntime {
                     Ok(transport) => break transport,
                     Err(why) => {
                         summary_tx.send_replace(unavailable_summary.into());
+                        now_tx.send_replace(live_projects::GroupsNow::Unavailable);
                         tracing::warn!(problem = why.message(), "groups could not start");
                         // Loads that queued while starting were answered by this try;
                         // anything else is told why it can't be done.
@@ -1275,6 +1284,7 @@ impl GroupRuntime {
             let uploads = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
             let host = Arc::new(Host {
                 summary: summary_tx,
+                now: now_tx,
                 network_file: services.network.clone(),
                 network: Mutex::new(network),
                 shared: Shared {
@@ -1331,6 +1341,7 @@ impl GroupRuntime {
         }));
         Self {
             summary,
+            now: now_rx,
             commands,
             knowledge,
             closed,
@@ -1414,63 +1425,6 @@ impl GroupRuntime {
                 ),
             )
         })
-    }
-
-    /// Reads the folded [`sovra_core::group::LiveProjectState`] for `project_uid` in `group`.
-    pub(crate) async fn live_project(
-        &self,
-        group: GroupId,
-        project_uid: &str,
-    ) -> Option<(sovra_core::group::LiveProjectState, Space)> {
-        let groups = self.knowledge.group(&group)?;
-        let inner = groups.inner.lock().await;
-        std::iter::once(&inner.view)
-            .chain(inner.pairs.values())
-            .find_map(|view| {
-                view.live_projects
-                    .get(project_uid)
-                    .cloned()
-                    .map(|live| (live, view.space))
-            })
-    }
-
-    /// Finds whichever group holds a live shared project with `project_uid`.
-    pub(crate) async fn find_live_project_space(
-        &self,
-        project_uid: &str,
-    ) -> Option<(GroupId, Space)> {
-        for (group_id, groups) in self.knowledge.all_groups() {
-            let inner = groups.inner.lock().await;
-            if let Some(space) = std::iter::once(&inner.view)
-                .chain(inner.pairs.values())
-                .find_map(|view| {
-                    view.live_projects
-                        .contains_key(project_uid)
-                        .then_some(view.space)
-                })
-            {
-                return Some((group_id, space));
-            }
-        }
-        None
-    }
-
-    /// Publishes live collaborative project sync operations to `group` (or the shown group).
-    pub(crate) async fn publish_live_project(
-        &self,
-        group: Option<GroupId>,
-        space: Space,
-        ops: Vec<sovra_core::group::ProjectSyncBody>,
-        request_id: Option<ShareRequestId>,
-    ) -> Result<(), GroupProblem> {
-        let target = match group {
-            Some(id) => self.knowledge.group(&id),
-            None => self.knowledge.groups(),
-        }
-        .ok_or_else(|| GroupProblem::Other("This computer isn't in that group.".into()))?;
-        target
-            .publish_live_project_ops(space, ops, request_id)
-            .await
     }
 }
 
@@ -4482,33 +4436,14 @@ impl Groups {
                     groups.save_file_locally(id, target_path).await;
                 }));
             }
-            GroupCommand::ShareProjectLive {
-                project_id,
-                name,
-                about,
-                space,
-                request_id,
-            } => {
-                let change = sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
-                    project_uid: project_id.clone(),
-                    name,
-                    about,
-                };
-                if let Err(problem) = self
-                    .save_knowledge_with_key(
-                        space,
-                        KnowledgeBody::ProjectOp {
-                            project_uid: project_id,
-                            change,
-                        },
-                        None,
-                        request_id,
-                        None,
-                    )
-                    .await
-                {
-                    self.report_share_problem(request_id, problem).await;
-                }
+            // The runtime answers this before it gets here. A group has no projects to
+            // read, and must not send words that nobody checked against one.
+            GroupCommand::ShareProjectLive { request_id, .. } => {
+                self.report_share_problem(
+                    request_id,
+                    GroupProblem::Other("Open the project on this computer to share it.".into()),
+                )
+                .await;
             }
         }
     }
@@ -6024,16 +5959,13 @@ impl Groups {
     }
 
     /// Publishes a batch of live collaborative project sync operations in `space`
-    /// with a single persist, refold, and broadcast.
+    /// with a single persist, refold, and broadcast. All of them are kept, or none.
     pub(super) async fn publish_live_project_ops(
         self: &Arc<Self>,
         space: Space,
         ops: Vec<sovra_core::group::ProjectSyncBody>,
         request_id: Option<ShareRequestId>,
     ) -> Result<(), GroupProblem> {
-        if ops.is_empty() {
-            return Ok(());
-        }
         for change in &ops {
             change.validate().map_err(|error| {
                 GroupProblem::Other(format!("That project update can't be shared: {error}."))
@@ -6043,10 +5975,24 @@ impl Groups {
         let Some(roster) = inner.roster.clone() else {
             return Err(GroupProblem::Other("Create or join a group first.".into()));
         };
+        live_projects::may_add(&roster, &self.me(), &space)?;
         if Self::view_of(&inner, &space).is_none() {
             return Err(GroupProblem::Other(
                 "That person isn't in your group.".into(),
             ));
+        }
+        if ops.is_empty() {
+            // Only the choice of what to share changed: there is nothing to send.
+            drop(inner);
+            if request_id.is_some() {
+                self.tell(GroupEvent::Shared {
+                    group: roster.group,
+                    group_name: roster.name.clone(),
+                    request_id,
+                })
+                .await;
+            }
+            return Ok(());
         }
         let saved_knowledge_len = inner.record.knowledge.len();
         let saved_audit_len = inner.record.audit.len();
@@ -6081,6 +6027,7 @@ impl Groups {
         };
         let mut added_audit = false;
         let mut last_hash = None;
+        let mut made = Vec::new();
         for change in ops {
             let project_uid = change.project_uid().to_owned();
             let body = KnowledgeBody::ProjectOp {
@@ -6123,6 +6070,7 @@ impl Groups {
                 .clone()
                 .sign(self.transport.sign(&unsigned.signing_bytes()));
             let op_hash = op.hash();
+            made.push(op_hash);
             inner.opened.insert(op_hash, body);
             inner.record.knowledge.push(op.clone());
             new_ops.push(op);
@@ -6152,6 +6100,23 @@ impl Groups {
             .filter(|entry| entry.unsigned().lane == lane)
             .count() as u64;
         self.refold(&mut inner).await;
+        // What the group's own rules refuse here, every other computer refuses too.
+        let refused = Self::view_of(&inner, &space).and_then(|view| {
+            made.iter()
+                .find_map(|hash| view.rejected.get(hash).copied())
+        });
+        if let Some(refused) = refused {
+            let unsaved = inner.record.knowledge.split_off(saved_knowledge_len);
+            for op in unsaved {
+                inner.opened.remove(&op.hash());
+            }
+            inner.lane_keys.retain(|id, _| saved_keys.contains(id));
+            inner.record.audit.truncate(saved_audit_len);
+            inner.audit = saved_audit;
+            inner.dirty_lanes.insert(lane);
+            self.refold(&mut inner).await;
+            return Err(knowledge_problem(refused));
+        }
         let snapshot = Self::snapshot_record(&mut inner);
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
@@ -6176,12 +6141,16 @@ impl Groups {
             self.announce_heads(roster.group, lane, lane_count, last_hash)
                 .await;
         }
-        self.tell(GroupEvent::Shared {
-            group: roster.group,
-            group_name: roster.name.clone(),
-            request_id,
-        })
-        .await;
+        // A change that follows by itself answers nobody: a page that waits for its own
+        // share must not take this for it.
+        if request_id.is_some() {
+            self.tell(GroupEvent::Shared {
+                group: roster.group,
+                group_name: roster.name.clone(),
+                request_id,
+            })
+            .await;
+        }
         self.publish_changed(roster_now, shared).await;
         if added_audit {
             self.publish_audit().await;
@@ -7288,6 +7257,7 @@ mod tests {
         let (commands, receiver) = async_channel::bounded(1);
         let worker = GroupRuntime {
             summary: tokio::sync::watch::channel(String::new()).1,
+            now: tokio::sync::watch::channel(live_projects::GroupsNow::Starting).1,
             commands,
             knowledge: GroupKnowledge::default(),
             closed: async_channel::bounded(1).1,

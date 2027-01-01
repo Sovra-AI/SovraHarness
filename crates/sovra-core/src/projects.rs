@@ -38,6 +38,9 @@ pub use chat::{
     lets_change_board, note_request, operation_request, project_action,
 };
 
+pub mod live;
+pub use live::{LiveChoice, LiveItem, LiveName, LivePreview};
+
 mod sharing;
 pub use sharing::{
     JoinedProject, OfferedProject, ProjectAudience, ProjectGroup, ProjectPublication,
@@ -157,6 +160,9 @@ pub struct Project {
     /// Every place this project is shared live, whether it was shared from here or joined.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_places: Vec<SharedPlace>,
+    /// Changes of a live copy whose group is not known yet. They go nowhere until it is.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unplaced: std::collections::BTreeSet<LiveItem>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     #[serde(default)]
@@ -393,6 +399,14 @@ pub enum ProjectCommand {
         shared: String,
         text: String,
     },
+    /// "Try again" beside changes that were saved here and not shared yet.
+    ShareWaiting,
+    /// Later changes no longer go to this place. What is there already stays there.
+    /// Without a place: a copy whose group could not be found becomes an ordinary project.
+    StopSharing {
+        id: String,
+        place: Option<Box<SharedPlace>>,
+    },
     Delete {
         id: String,
     },
@@ -602,6 +616,7 @@ impl ProjectBook {
             home: None,
             joined: None,
             shared_places: Vec::new(),
+            unplaced: std::collections::BTreeSet::new(),
             created_at: now,
             updated_at: now,
             deleted_at: None,
@@ -731,7 +746,8 @@ impl ProjectBook {
         })
     }
 
-    /// Remembers a place the project is shared live. The same place is kept once.
+    /// Remembers a place the project is shared live. The same place is kept once, as
+    /// it is given now.
     pub fn add_shared_place(
         &mut self,
         id: &str,
@@ -739,8 +755,9 @@ impl ProjectBook {
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
         self.change(id, now, |project| {
-            if !project.shared_places.contains(&place) {
-                project.shared_places.push(place);
+            match (project.shared_places.iter_mut()).find(|known| known.same(&place)) {
+                Some(known) => *known = place,
+                None => project.shared_places.push(place),
             }
             Ok(())
         })
@@ -755,6 +772,7 @@ impl ProjectBook {
     ) -> Result<Project, ProjectError> {
         self.change(id, now, |project| {
             project.shared_places.retain(|place| place.group != group);
+            project.end_live_copy();
             Ok(())
         })
     }
@@ -1328,11 +1346,7 @@ mod tests {
     fn a_project_is_for_a_group_only_while_it_is_shared_with_exactly_one() {
         use crate::group::{GroupId, PersonId, Space};
         let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
-        let place = |group, space| SharedPlace {
-            group,
-            space,
-            project_uid: "garden".into(),
-        };
+        let place = |group, space| SharedPlace::new(group, space, "garden");
         let mut book = book();
         assert_eq!(book.get("garden").unwrap().only_group(), None);
 

@@ -1,228 +1,38 @@
-//! Bridges local [`ProjectBook`] projects with live causal LWW group projects
-//! ([`LiveProjectState`], [`ProjectSyncBody`]).
+//! Brings what a group shares live into a project on this computer.
 //!
-//! Only explicitly shareable project data travels:
-//! - project `name` and `about`
-//! - board cards (`title`, `details`, `column`, `archived`)
-//! - meetings (`title`, `notes`, `recorded_at`)
-//! - explicitly selected markdown notes
-//! - explicitly attached shared file manifests
-//!
-//! Local-only `code_projects`, unticked `chats`, private `sources`, and personal
-//! memories are **never** serialized into [`ProjectSyncBody`] ops and are preserved
-//! untouched when applying remote live updates locally.
+//! What goes the other way is decided in [`sovra_core::projects::live`]. Chats, code,
+//! files and everything else that is only this computer's stays as it is here, and so
+//! does a change that waits to be shared.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::PathBuf;
 
 use sovra_core::Timestamp;
-use sovra_core::group::{
-    LiveProjectState, MAX_LIVE_BODY_BYTES, MAX_LIVE_DETAILS_CHARS, MAX_LIVE_TITLE_CHARS,
-    ProjectSyncBody, SharedFileManifest,
-};
+use sovra_core::group::{LiveProjectCard, LiveProjectState};
+use sovra_core::projects::live::{joined_meeting_id, one_line};
 use sovra_core::projects::{
-    BoardAction, JoinedProject, MAX_PROJECT_ABOUT, MAX_PROJECT_NAME, MeetingDraft, Project,
-    ProjectBook, ProjectError,
+    BoardAction, JoinedProject, LiveItem, MAX_MEETING_NOTES, MAX_MEETING_TITLE, MAX_PROJECT_ABOUT,
+    MAX_PROJECT_NAME, MeetingDraft, Project, ProjectBook, ProjectError, SharedPlace,
 };
-
-/// Stable UID for a local project card within a live shared project.
-pub(crate) fn card_uid(project_uid: &str, local_card_id: u64) -> String {
-    format!("{project_uid}:card:{local_card_id}")
-}
-
-/// Stable UID for a local meeting within a live shared project.
-pub(crate) fn meeting_uid(project_uid: &str, local_meeting_id: &str) -> String {
-    let raw = format!("{project_uid}:meeting:{local_meeting_id}");
-    if raw.len() <= 128 && !raw.chars().any(char::is_control) {
-        raw
-    } else {
-        let digest = sovra_core::group::ContentHash::of(raw.as_bytes()).to_hex();
-        format!("mtg-{}", &digest[..24])
-    }
-}
-
-/// Stable UID for a local project note within a live shared project.
-pub(crate) fn note_uid(project_uid: &str, title: &str) -> String {
-    let digest =
-        sovra_core::group::ContentHash::of(format!("{project_uid}:{title}").as_bytes()).to_hex();
-    format!("note-{}", &digest[..24])
-}
-
-/// Deterministic local project id for joining a live project from `group`.
-pub(crate) fn local_project_id(group: &sovra_core::group::GroupId, project_uid: &str) -> String {
-    let digest =
-        sovra_core::group::ContentHash::of(format!("{}:{project_uid}", group.to_hex()).as_bytes())
-            .to_hex();
-    format!("live-{}", &digest[..20])
-}
-
-/// Deterministic local meeting id derived from a remote `meeting_uid`.
-fn local_meeting_id(uid: &str) -> String {
-    if sovra_core::projects::valid_id(uid) {
-        uid.to_owned()
-    } else {
-        let digest = sovra_core::group::ContentHash::of(uid.as_bytes()).to_hex();
-        format!("m-{}", &digest[..20])
-    }
-}
-
-fn clean_title(text: &str, fallback: &str, max_chars: usize) -> String {
-    let cleaned: String = text
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max_chars)
-        .collect();
-    if cleaned.is_empty() {
-        fallback.to_owned()
-    } else {
-        cleaned
-    }
-}
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect()
 }
 
 fn truncate_bytes(text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    let mut end = max_bytes;
+    let mut end = text.len().min(max_bytes);
     while !text.is_char_boundary(end) {
         end -= 1;
     }
     text[..end].to_owned()
 }
 
-/// Builds the initial set of signed [`ProjectSyncBody`] ops when publishing a
-/// local project live. Local `code_projects`, unticked `chats`, and private
-/// `sources` are strictly omitted.
-pub(crate) fn project_sync_ops_from_local(
-    project: &Project,
-    project_uid: &str,
-    notes: &[(String, String)],
-    files: &[(String, SharedFileManifest)],
-) -> Vec<ProjectSyncBody> {
-    let mut ops = Vec::new();
-    ops.push(ProjectSyncBody::CreateOrUpdateMeta {
-        project_uid: project_uid.to_owned(),
-        name: clean_title(&project.name, "Shared project", MAX_LIVE_TITLE_CHARS),
-        about: truncate_chars(&project.about, MAX_LIVE_DETAILS_CHARS),
-    });
-    for card in &project.board.cards {
-        ops.push(ProjectSyncBody::UpsertBoardCard {
-            project_uid: project_uid.to_owned(),
-            card_uid: card_uid(project_uid, card.id),
-            title: clean_title(&card.title, "Card", MAX_LIVE_TITLE_CHARS),
-            details: truncate_chars(&card.details, MAX_LIVE_DETAILS_CHARS),
-            column: card.column,
-            archived: card.archived,
-        });
-    }
-    for meeting in &project.meetings {
-        ops.push(ProjectSyncBody::UpsertMeeting {
-            project_uid: project_uid.to_owned(),
-            meeting_uid: meeting_uid(project_uid, &meeting.id),
-            title: clean_title(&meeting.title, "Meeting", MAX_LIVE_TITLE_CHARS),
-            notes: Arc::from(truncate_bytes(&meeting.notes, MAX_LIVE_BODY_BYTES)),
-            recorded_at: meeting.updated_at,
-        });
-    }
-    for (title, markdown) in notes {
-        let trimmed = markdown.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        ops.push(ProjectSyncBody::UpsertNote {
-            project_uid: project_uid.to_owned(),
-            note_uid: note_uid(project_uid, title),
-            title: clean_title(title, "Note", MAX_LIVE_TITLE_CHARS),
-            markdown: Arc::from(truncate_bytes(trimmed, MAX_LIVE_BODY_BYTES)),
-        });
-    }
-    for (file_uid, manifest) in files {
-        ops.push(ProjectSyncBody::AttachFile {
-            project_uid: project_uid.to_owned(),
-            file_uid: file_uid.clone(),
-            manifest: manifest.clone(),
-            active: true,
-        });
-    }
-    ops
-}
-
-/// Computes minimal [`ProjectSyncBody`] deltas between two snapshots of a linked
-/// local project so subsequent edits sync bi-directionally without resending
-/// unchanged items or leaking local-only fields.
-pub(crate) fn diff_local_project(
-    before: &Project,
-    after: &Project,
-    project_uid: &str,
-) -> Vec<ProjectSyncBody> {
-    let mut ops = Vec::new();
-    if before.name != after.name || before.about != after.about {
-        ops.push(ProjectSyncBody::CreateOrUpdateMeta {
-            project_uid: project_uid.to_owned(),
-            name: clean_title(&after.name, "Shared project", MAX_LIVE_TITLE_CHARS),
-            about: truncate_chars(&after.about, MAX_LIVE_DETAILS_CHARS),
-        });
-    }
-    let old_cards: BTreeMap<u64, _> = before.board.cards.iter().map(|c| (c.id, c)).collect();
-    let new_cards: BTreeMap<u64, _> = after.board.cards.iter().map(|c| (c.id, c)).collect();
-    for (id, card) in &new_cards {
-        if old_cards.get(id).copied() != Some(*card) {
-            ops.push(ProjectSyncBody::UpsertBoardCard {
-                project_uid: project_uid.to_owned(),
-                card_uid: card_uid(project_uid, *id),
-                title: clean_title(&card.title, "Card", MAX_LIVE_TITLE_CHARS),
-                details: truncate_chars(&card.details, MAX_LIVE_DETAILS_CHARS),
-                column: card.column,
-                archived: card.archived,
-            });
-        }
-    }
-    for id in old_cards.keys() {
-        if !new_cards.contains_key(id) {
-            ops.push(ProjectSyncBody::RemoveItem {
-                project_uid: project_uid.to_owned(),
-                item_uid: card_uid(project_uid, *id),
-            });
-        }
-    }
-    let old_meetings: BTreeMap<&str, _> =
-        before.meetings.iter().map(|m| (m.id.as_str(), m)).collect();
-    let new_meetings: BTreeMap<&str, _> =
-        after.meetings.iter().map(|m| (m.id.as_str(), m)).collect();
-    for (id, meeting) in &new_meetings {
-        let changed = old_meetings
-            .get(id)
-            .is_none_or(|old| old.title != meeting.title || old.notes != meeting.notes);
-        if changed {
-            ops.push(ProjectSyncBody::UpsertMeeting {
-                project_uid: project_uid.to_owned(),
-                meeting_uid: meeting_uid(project_uid, id),
-                title: clean_title(&meeting.title, "Meeting", MAX_LIVE_TITLE_CHARS),
-                notes: Arc::from(truncate_bytes(&meeting.notes, MAX_LIVE_BODY_BYTES)),
-                recorded_at: meeting.updated_at,
-            });
-        }
-    }
-    for id in old_meetings.keys() {
-        if !new_meetings.contains_key(id) {
-            ops.push(ProjectSyncBody::RemoveItem {
-                project_uid: project_uid.to_owned(),
-                item_uid: meeting_uid(project_uid, id),
-            });
-        }
-    }
-    ops
+/// The note in a copy that holds what was shared.
+pub(crate) struct CopyNote {
+    pub(crate) home: PathBuf,
+    pub(crate) path: PathBuf,
+    pub(crate) written: String,
 }
 
 /// Renders a readable markdown snapshot of a [`LiveProjectState`] for `JoinedProject::note`
@@ -272,280 +82,374 @@ pub(crate) fn live_project_summary_markdown(live: &LiveProjectState) -> String {
     out
 }
 
-/// Materializes a folded [`LiveProjectState`] into `book` as a linked local [`Project`],
-/// preserving local-only `code_projects`, private `chats`, and unrelated `sources`.
-/// However much of it is new, it is one change of the project.
+/// Brings `live` into the project `local_id`, which is made when it is new, and writes
+/// down where it came from. `found` is that place for a project that does not have it
+/// yet. However much of it is new, it is one change of the project.
 pub(crate) fn apply_live_project_to_book(
     book: &mut ProjectBook,
     local_id: &str,
     live: &LiveProjectState,
-    home: &Path,
-    note_path: &Path,
-    written_fingerprint: String,
+    found: SharedPlace,
+    note: Option<CopyNote>,
     now: Timestamp,
 ) -> Result<Project, ProjectError> {
     let before = book.get(local_id).map_or(0, |project| project.revision);
-    let name = clean_title(&live.name, "Shared project", MAX_PROJECT_NAME);
+    let name = one_line(&live.name, "Shared project", MAX_PROJECT_NAME);
     if book.get(local_id).is_none() {
         book.create(local_id, &name, now)?;
-    } else if book.get(local_id).is_some_and(Project::is_active) {
-        book.rename(local_id, &name, now)?;
     }
-    let about = truncate_chars(&live.about, MAX_PROJECT_ABOUT);
-    book.set_about(local_id, &about, now)?;
-
-    let existing = book
-        .get(local_id)
-        .cloned()
-        .ok_or_else(|| ProjectError("Project disappeared while syncing.".into()))?;
-    let mut board_rev = existing.board.revision;
-    let mut existing_by_title: BTreeMap<String, u64> = existing
-        .board
-        .cards
-        .iter()
-        .map(|c| (c.title.to_lowercase(), c.id))
+    let project = read(book, local_id)?;
+    let mut place = project.place(&found).cloned().unwrap_or(found);
+    // A change that still waits, for this group or another, is newer than what is here.
+    let waiting: BTreeSet<LiveItem> = (project.shared_places.iter())
+        .flat_map(|place| place.waiting.iter().cloned())
         .collect();
-    let mut seen_titles = BTreeSet::new();
-    for card in live.cards.values() {
-        let title = clean_title(&card.title, "Card", 120);
-        let details = truncate_chars(&card.details, 2_000);
-        let key = title.to_lowercase();
-        seen_titles.insert(key.clone());
-        let target_id = existing_by_title.get(&key).copied();
-        let action = BoardAction::SetTask {
-            id: target_id,
-            title,
-            details,
-            column: card.column,
-            reminder: None,
-        };
-        if let Ok(updated) = book.change_board(local_id, board_rev, action, now) {
-            board_rev = updated.board.revision;
-            if let Some(id) = target_id {
-                if card.archived
-                    && let Ok(archived) =
-                        book.change_board(local_id, board_rev, BoardAction::Archive { id }, now)
-                {
-                    board_rev = archived.board.revision;
+    if !waiting.contains(&LiveItem::About) {
+        book.rename(local_id, &name, now)?;
+        book.set_about(
+            local_id,
+            &truncate_chars(&live.about, MAX_PROJECT_ABOUT),
+            now,
+        )?;
+    }
+
+    let mut cards: Vec<_> = live.cards.values().collect();
+    // By number, not by letter: task 10 comes after task 9.
+    cards.sort_by_key(|card| (card.card_uid.len(), &card.card_uid));
+    for card in cards {
+        match place.item_of(&project, &card.card_uid) {
+            Some(item) if waiting.contains(&item) => {}
+            Some(LiveItem::Task(id)) => bring_task(book, local_id, id, card, now)?,
+            Some(LiveItem::About | LiveItem::Meeting(_)) => {}
+            None => {
+                let id = read(book, local_id)?.next_card_id()?;
+                let add = BoardAction::Add {
+                    title: one_line(&card.title, "Card", 120),
+                    details: truncate_chars(&card.details, 2_000),
+                    column: card.column,
+                };
+                // A full board takes no more; the rest still comes.
+                if on_board(book, local_id, add, now).is_err() {
+                    continue;
                 }
-                existing_by_title.insert(key, id);
+                if card.archived {
+                    on_board(book, local_id, BoardAction::Archive { id }, now)?;
+                }
+                place.set_name(LiveItem::Task(id), &card.card_uid);
             }
+        }
+    }
+    // Somebody took it out. Nothing is erased here: it is put away.
+    for uid in (live.removed_items.keys()).filter(|uid| !live.cards.contains_key(*uid)) {
+        if let Some(item) = place.item_of(&project, uid)
+            && !waiting.contains(&item)
+            && let LiveItem::Task(id) = item
+            && (project.board.cards.iter()).any(|card| card.id == id && !card.archived)
+        {
+            on_board(book, local_id, BoardAction::Archive { id }, now)?;
         }
     }
 
     for meeting in live.meetings.values() {
-        let m_id = local_meeting_id(&meeting.meeting_uid);
-        let revision = book
-            .get(local_id)
-            .and_then(|p| p.meeting(&m_id))
-            .map_or(0, |m| m.revision);
+        let known = place.item_of(&project, &meeting.meeting_uid);
+        if known.as_ref().is_some_and(|item| waiting.contains(item)) {
+            continue;
+        }
+        let id = match known {
+            Some(LiveItem::Meeting(id)) => id,
+            Some(LiveItem::About | LiveItem::Task(_)) => continue,
+            None => {
+                // A group must not be able to name one of this project's own meetings.
+                let id = joined_meeting_id(&meeting.meeting_uid);
+                if project.meeting(&id).is_some() {
+                    joined_meeting_id(&format!("{}\n", meeting.meeting_uid))
+                } else {
+                    id
+                }
+            }
+        };
+        let title = one_line(&meeting.title, "Meeting", MAX_MEETING_TITLE);
+        let notes = truncate_bytes(&meeting.notes, MAX_MEETING_NOTES);
+        let here = project.meeting(&id);
+        // Meetings may not be shared from here. Then this is the only copy of the
+        // person's own words, and an older version must not replace them.
+        if here.is_some_and(|here| {
+            (here.title == title && here.notes == notes) || here.updated_at > meeting.recorded_at
+        }) {
+            continue;
+        }
         let draft = MeetingDraft {
-            id: m_id,
-            title: clean_title(
-                &meeting.title,
-                "Meeting",
-                sovra_core::projects::MAX_MEETING_TITLE,
-            ),
-            notes: truncate_bytes(&meeting.notes, sovra_core::projects::MAX_MEETING_NOTES),
-            revision,
+            id: id.clone(),
+            title,
+            notes,
+            revision: here.map_or(0, |here| here.revision),
             add_actions: false,
             board_id: None,
         };
-        let _ = book.save_meeting_in_zone(local_id, draft, now, &crate::user_zone());
+        if (book.save_meeting_in_zone(local_id, draft, now, &crate::user_zone())).is_ok() {
+            place.set_name(LiveItem::Meeting(id), &meeting.meeting_uid);
+        }
     }
 
-    let joined = JoinedProject {
-        shared: format!("live:{}:{}", live.project_uid, live.latest_op.to_hex()),
-        by: live.shared_by.clone(),
-        note: note_path.to_path_buf(),
-        written: written_fingerprint,
-    };
-    book.set_joined(local_id, home, joined, now)?;
+    if let Some(note) = note {
+        let joined = JoinedProject::live(live, note.path, note.written);
+        book.set_joined(local_id, &note.home, joined, now)?;
+    }
+    book.add_shared_place(local_id, place, now)?;
     book.as_one_change(local_id, before)
+}
+
+fn read(book: &ProjectBook, id: &str) -> Result<Project, ProjectError> {
+    book.get(id)
+        .cloned()
+        .ok_or_else(|| ProjectError("This project is no longer here.".into()))
+}
+
+/// Changes the board everyone sees, whatever its number is by now.
+fn on_board(
+    book: &mut ProjectBook,
+    id: &str,
+    action: BoardAction,
+    now: Timestamp,
+) -> Result<(), ProjectError> {
+    let revision = read(book, id)?.board.revision;
+    book.change_board(id, revision, action, now).map(|_| ())
+}
+
+/// Makes task `id` what the group has. One that stands on another board by now is left
+/// alone, and a reminder is only this computer's.
+fn bring_task(
+    book: &mut ProjectBook,
+    project: &str,
+    id: u64,
+    card: &LiveProjectCard,
+    now: Timestamp,
+) -> Result<(), ProjectError> {
+    let here = (read(book, project)?.board.cards)
+        .into_iter()
+        .find(|here| here.id == id);
+    let Some(here) = here.filter(|here| !(here.archived && card.archived)) else {
+        return Ok(());
+    };
+    if here.archived {
+        on_board(book, project, BoardAction::Restore { id }, now)?;
+    }
+    let set = BoardAction::SetTask {
+        id: Some(id),
+        title: one_line(&card.title, "Card", 120),
+        details: truncate_chars(&card.details, 2_000),
+        column: card.column,
+        reminder: here.reminder,
+    };
+    on_board(book, project, set, now)?;
+    if card.archived {
+        on_board(book, project, BoardAction::Archive { id }, now)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sovra_core::group::{ContentHash, LwwStamp, OpHash, PersonId, Space};
-    use sovra_core::projects::{BoardColumn, ProjectSource, SourceKind};
-    use std::path::PathBuf;
+    use sovra_core::group::{
+        ContentHash, GroupId, LwwStamp, OpHash, PersonId, ProjectSyncBody, SharedFileManifest,
+        Space,
+    };
+    use sovra_core::projects::BoardColumn;
+    use std::sync::Arc;
 
-    #[test]
-    fn publishing_live_project_never_leaks_code_projects_chats_or_private_sources() {
-        let mut book = ProjectBook::default();
-        let mut project = book.create("p1", "Kitchen", Timestamp(10)).expect("create");
-        project.about = "Renovation plan".into();
-        project.code_projects.push("/home/alice/secret-repo".into());
-        project.chats.push("private-chat-1".into());
-        project.sources.push(ProjectSource {
-            path: PathBuf::from("/home/alice/taxes.pdf"),
-            kind: SourceKind::File,
-            on: true,
-            shared: false,
-        });
-        let ops = project_sync_ops_from_local(
-            &project,
-            "proj-kitchen",
-            &[("Scope".into(), "Replace cabinets.".into())],
-            &[],
-        );
-        let encoded = serde_json::to_string(&ops).expect("json");
-        assert!(!encoded.contains("secret-repo"));
-        assert!(!encoded.contains("private-chat-1"));
-        assert!(!encoded.contains("taxes.pdf"));
-        assert!(encoded.contains("Renovation plan"));
-        assert!(encoded.contains("Replace cabinets."));
+    const ME: PersonId = PersonId([1; 32]);
+
+    fn kitchen(name: &str, about: &str) -> ProjectSyncBody {
+        ProjectSyncBody::CreateOrUpdateMeta {
+            project_uid: "uid-kitchen".into(),
+            name: name.into(),
+            about: about.into(),
+        }
+    }
+
+    fn card(uid: &str, title: &str, archived: bool) -> ProjectSyncBody {
+        ProjectSyncBody::UpsertBoardCard {
+            project_uid: "uid-kitchen".into(),
+            card_uid: uid.into(),
+            title: title.into(),
+            details: "White subway".into(),
+            column: BoardColumn::ToDo,
+            archived,
+        }
+    }
+
+    fn meeting(notes: &str, at: i64) -> ProjectSyncBody {
+        ProjectSyncBody::UpsertMeeting {
+            project_uid: "uid-kitchen".into(),
+            meeting_uid: "m1".into(),
+            title: "Contractor call".into(),
+            notes: Arc::from(notes),
+            recorded_at: Timestamp(at),
+        }
+    }
+
+    struct Group(LiveProjectState, u8);
+
+    impl Group {
+        fn new() -> Self {
+            let empty = serde_json::json!({
+                "project_uid": "uid-kitchen", "name": "", "about": "", "cards": {},
+                "notes": {}, "meetings": {}, "files": {}, "space": Space::Group,
+                "shared_by": "Mum", "person": ME, "latest_op": OpHash([9; 32]),
+                "updated_at": 0, "from_former_member": false, "removed_items": {}
+            });
+            let mut group = Self(serde_json::from_value(empty).expect("live project"), 0);
+            group.takes(&kitchen("Kitchen", "Shared remodel"));
+            group.takes(&card("c1", "Order tiles", false));
+            group.takes(&meeting("Starts Monday.", 300));
+            group
+        }
+
+        fn takes(&mut self, change: &ProjectSyncBody) {
+            self.1 += 1;
+            let stamp = LwwStamp {
+                rank: u64::from(self.1),
+                at: Timestamp(i64::from(self.1)),
+                op: OpHash([self.1; 32]),
+            };
+            self.0.apply_change(stamp, ME, "Mum", false, change);
+        }
+    }
+
+    fn join(book: &mut ProjectBook, group: &Group, at: i64) -> Project {
+        let mut place = SharedPlace::new(GroupId([3; 32]), Space::Group, "uid-kitchen");
+        place.computer = "abc".into();
+        let note = CopyNote {
+            home: "/p".into(),
+            path: "/p/live.md".into(),
+            written: "fp".into(),
+        };
+        apply_live_project_to_book(book, "live-1", &group.0, place, Some(note), Timestamp(at))
+            .expect("joined")
+    }
+
+    fn change(book: &mut ProjectBook, action: BoardAction) {
+        let revision = book.get("live-1").expect("copy").board.revision;
+        (book.change_board("live-1", revision, action, Timestamp(1_500))).expect("board");
     }
 
     #[test]
-    fn joining_live_project_materializes_cards_meetings_and_preserves_local_only_fields() {
-        let mut book = ProjectBook::default();
-        let mut local = book.create("live-1", "Old", Timestamp(1)).expect("create");
-        local.code_projects.push("local-workspace-id".into());
-        local.chats.push("local-chat".into());
-        let mut updated_book = ProjectBook::default();
-        updated_book
-            .create("live-1", "Old", Timestamp(1))
-            .expect("create");
-        let stamp = |n: u8| LwwStamp {
-            rank: u64::from(n),
-            at: Timestamp(i64::from(n) * 100),
-            op: OpHash([n; 32]),
-        };
-        let mut live: LiveProjectState = serde_json::from_value(serde_json::json!({
-            "project_uid": "uid-kitchen",
-            "name": "Kitchen",
-            "about": "Shared remodel",
-            "cards": {},
-            "notes": {},
-            "meetings": {},
-            "files": {},
-            "space": Space::Group,
-            "shared_by": "Mum",
-            "person": PersonId([1; 32]),
-            "latest_op": OpHash([9; 32]),
-            "updated_at": Timestamp(900),
-            "from_former_member": false,
-            "removed_items": {}
-        }))
-        .expect("live project json");
-        live.apply_change(
-            stamp(1),
-            PersonId([1; 32]),
-            "Mum",
-            false,
-            &ProjectSyncBody::CreateOrUpdateMeta {
-                project_uid: "uid-kitchen".into(),
-                name: "Kitchen".into(),
-                about: "Shared remodel".into(),
+    fn joining_is_one_change_and_leaves_alone_what_is_only_here() {
+        let mut group = Group::new();
+        group.takes(&ProjectSyncBody::AttachFile {
+            project_uid: "uid-kitchen".into(),
+            file_uid: "f1".into(),
+            manifest: SharedFileManifest {
+                file_name: "floorplan.pdf".into(),
+                mime_type: "application/pdf".into(),
+                total_bytes: 100,
+                root_hash: ContentHash([5; 32]),
+                chunks: vec![ContentHash([6; 32])],
+                preview_blob: None,
             },
-        );
-        live.apply_change(
-            stamp(2),
-            PersonId([1; 32]),
-            "Mum",
-            false,
-            &ProjectSyncBody::UpsertBoardCard {
-                project_uid: "uid-kitchen".into(),
-                card_uid: "c1".into(),
-                title: "Order tiles".into(),
-                details: "White subway".into(),
-                column: BoardColumn::ToDo,
-                archived: false,
-            },
-        );
-        live.apply_change(
-            stamp(3),
-            PersonId([1; 32]),
-            "Mum",
-            false,
-            &ProjectSyncBody::UpsertMeeting {
-                project_uid: "uid-kitchen".into(),
-                meeting_uid: "m1".into(),
-                title: "Contractor call".into(),
-                notes: Arc::from("Starts Monday."),
-                recorded_at: Timestamp(300),
-            },
-        );
-        live.apply_change(
-            stamp(4),
-            PersonId([1; 32]),
-            "Mum",
-            false,
-            &ProjectSyncBody::AttachFile {
-                project_uid: "uid-kitchen".into(),
-                file_uid: "f1".into(),
-                manifest: SharedFileManifest {
-                    file_name: "floorplan.pdf".into(),
-                    mime_type: "application/pdf".into(),
-                    total_bytes: 100,
-                    root_hash: ContentHash([5; 32]),
-                    chunks: vec![ContentHash([6; 32])],
-                    preview_blob: None,
-                },
-                active: true,
-            },
-        );
-        let join = |book: &mut ProjectBook, live: &LiveProjectState, at: i64| {
-            apply_live_project_to_book(
-                book,
-                "live-1",
-                live,
-                Path::new("/tmp/proj"),
-                Path::new("/tmp/proj/live.md"),
-                "fp".into(),
-                Timestamp(at),
-            )
-            .expect("apply")
-        };
+            active: true,
+        });
         // The store takes only the next revision. A join that counted each of its
         // steps could never be saved, and nothing after it was saved either.
-        let mut empty = ProjectBook::default();
-        let first = join(&mut empty, &live, 1000);
+        let mut book = ProjectBook::default();
+        let first = join(&mut book, &group, 1_000);
         assert_eq!(first.revision, 1);
-        assert_eq!(empty.get("live-1"), Some(&first));
-        assert_eq!(join(&mut empty, &live, 1001).revision, 1, "nothing is new");
-        live.about = "Shared remodel, phase two".into();
-        assert_eq!(join(&mut empty, &live, 1002).revision, 2);
-        live.about = "Shared remodel".into();
-        let applied = join(&mut updated_book, &live, 1000);
-        assert_eq!(applied.revision, 2);
-        assert_eq!(applied.name, "Kitchen");
-        assert_eq!(applied.about, "Shared remodel");
-        assert_eq!(applied.board.cards.len(), 1);
-        assert_eq!(applied.board.cards[0].title, "Order tiles");
-        assert_eq!(applied.meetings.len(), 1);
-        assert_eq!(applied.meetings[0].title, "Contractor call");
-        assert!(applied.joined.is_some());
-        let md = live_project_summary_markdown(&live);
-        assert!(md.contains("Order tiles"));
-        assert!(md.contains("floorplan.pdf"));
+        assert_eq!(first.name, "Kitchen");
+        assert_eq!(first.about, "Shared remodel");
+        assert_eq!(first.board.cards[0].title, "Order tiles");
+        assert_eq!(first.meetings[0].title, "Contractor call");
+        assert_eq!(first.shared_places.len(), 1);
+        assert_eq!(
+            first.joined.as_ref().and_then(|j| j.live_uid()),
+            Some("uid-kitchen")
+        );
+        assert_eq!(join(&mut book, &group, 1_001).revision, 1, "nothing is new");
+
+        (book.add_chat("live-1", "my-chat", Timestamp(1_002))).expect("chat");
+        group.takes(&kitchen("Kitchen", "Phase two"));
+        let second = join(&mut book, &group, 1_003);
+        assert_eq!((second.revision, second.about.as_str()), (3, "Phase two"));
+        assert_eq!(second.chats, ["my-chat"]);
+        assert_eq!(second.board.cards.len(), 1);
+        let words = live_project_summary_markdown(&group.0);
+        assert!(words.contains("Order tiles") && words.contains("floorplan.pdf"));
     }
 
     #[test]
-    fn diff_local_project_emits_meta_card_and_meeting_deltas() {
+    fn tasks_are_told_apart_by_what_the_group_calls_them() {
+        let mut group = Group::new();
         let mut book = ProjectBook::default();
-        let before = book.create("p1", "Trip", Timestamp(1)).expect("create");
-        book.set_about("p1", "Summer", Timestamp(2)).expect("about");
-        let after = book
-            .change_board(
-                "p1",
-                0,
-                BoardAction::Add {
-                    title: "Book flights".into(),
-                    details: "Window seat".into(),
-                    column: BoardColumn::ToDo,
-                },
-                Timestamp(3),
-            )
-            .expect("card");
-        let deltas = diff_local_project(&before, &after, "uid-trip");
-        assert_eq!(deltas.len(), 2);
-        assert!(matches!(
-            deltas[0],
-            ProjectSyncBody::CreateOrUpdateMeta { .. }
-        ));
-        assert!(matches!(deltas[1], ProjectSyncBody::UpsertBoardCard { .. }));
+        join(&mut book, &group, 1_000);
+        group.takes(&card("c1", "Order better tiles", false));
+        group.takes(&card("c2", "Order tiles", false));
+        group.takes(&card("c3", "Paint", true));
+        let copy = join(&mut book, &group, 1_001);
+        let seen: Vec<_> = (copy.board.cards.iter())
+            .map(|card| (card.id, card.title.as_str(), card.archived))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (1, "Order better tiles", false),
+                (2, "Order tiles", false),
+                (3, "Paint", true)
+            ]
+        );
+
+        // Put away, or taken out, there: put away here. Nothing is erased.
+        group.takes(&card("c1", "Order better tiles", true));
+        group.takes(&ProjectSyncBody::RemoveItem {
+            project_uid: "uid-kitchen".into(),
+            item_uid: "c2".into(),
+        });
+        let copy = join(&mut book, &group, 1_002);
+        assert!(copy.board.cards.iter().all(|card| card.archived));
+        assert_eq!(copy.board.cards.len(), 3);
+    }
+
+    #[test]
+    fn what_waits_to_be_shared_is_not_overwritten_by_what_arrives() {
+        let mut group = Group::new();
+        let mut book = ProjectBook::default();
+        let before = join(&mut book, &group, 1_000);
+        change(
+            &mut book,
+            BoardAction::Edit {
+                id: 1,
+                title: "Order my tiles".into(),
+                details: String::new(),
+            },
+        );
+        book.mark_unshared(&before);
+        group.takes(&kitchen("Kitchen", "Phase two"));
+        group.takes(&card("c1", "Order cheap tiles", false));
+        let copy = join(&mut book, &group, 2_000);
+        assert_eq!(copy.board.cards[0].title, "Order my tiles");
+        assert_eq!(copy.about, "Phase two");
+        assert!(copy.shared_places[0].waiting.contains(&LiveItem::Task(1)));
+    }
+
+    /// Meetings are not shared back unless ticked, so these may be the only ones.
+    #[test]
+    fn newer_meeting_notes_of_ones_own_are_kept() {
+        let mut group = Group::new();
+        let mut book = ProjectBook::default();
+        let copy = join(&mut book, &group, 1_000);
+        let mine = MeetingDraft {
+            id: copy.meetings[0].id.clone(),
+            title: "Contractor call".into(),
+            notes: "My own notes".into(),
+            revision: copy.meetings[0].revision,
+            add_actions: false,
+            board_id: None,
+        };
+        (book.save_meeting("live-1", mine, Timestamp(2_000))).expect("notes");
+        group.takes(&meeting("Starts Tuesday.", 1_500));
+        let copy = join(&mut book, &group, 2_500);
+        assert_eq!(copy.meetings[0].notes, "My own notes");
+        group.takes(&meeting("Starts Friday.", 3_000));
+        let copy = join(&mut book, &group, 3_500);
+        assert_eq!(copy.meetings[0].notes, "Starts Friday.");
     }
 }

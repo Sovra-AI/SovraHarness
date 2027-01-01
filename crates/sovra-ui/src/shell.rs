@@ -6113,9 +6113,13 @@ impl Shell {
                     .share_sheet
                     .is_open()
                     .then(|| self.models.read(cx).groups.groups_to_share_with());
+                let live_share = share_groups.as_ref().and_then(|_| {
+                    self.share_sheet
+                        .live(&self.state.projects.book, &self.models.read(cx).groups)
+                });
                 let share_overlay = share_groups
                     .as_deref()
-                    .and_then(|groups| self.share_sheet.render(groups, cx));
+                    .and_then(|groups| self.share_sheet.render(groups, live_share.as_ref(), cx));
                 body = body.children(pane);
                 let share_toast = self.share_sheet.toast.clone().map(|message| {
                     let t = design::tokens(cx);

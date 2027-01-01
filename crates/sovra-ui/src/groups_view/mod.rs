@@ -140,7 +140,8 @@ pub(crate) struct GroupsForm {
     pub(super) feed_shown: usize,
     pub(super) share_toast: Option<String>,
     pub(super) imported_ops: BTreeSet<OpHash>,
-    pub(super) joined_projects: BTreeSet<String>,
+    /// What was added from here, and the last change the copy has.
+    pub(super) joined_projects: BTreeMap<(GroupId, Space, String), OpHash>,
     pub(super) pending_file_path: Option<String>,
     pub(super) file_caption: Option<String>,
     pub(super) start_or_join_modal: bool,
@@ -406,7 +407,7 @@ impl GroupsForm {
             feed_shown: 20,
             share_toast: None,
             imported_ops: BTreeSet::new(),
-            joined_projects: BTreeSet::new(),
+            joined_projects: BTreeMap::new(),
             pending_file_path: None,
             file_caption: None,
             start_or_join_modal: false,

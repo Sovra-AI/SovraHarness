@@ -34,8 +34,9 @@ and did not save stands in its part as **Not saved yet**; press it to go on.
 - **Share** sends a copy to a [group](groups.md).
 - The **•••** button has **Rename**, **Instructions**, **Helpers** and
   **Delete project**. Where the page stands beside a chat it also makes that side
-  wider or narrower, or fills the page with it. If a group can work on a copy with
-  you, **Share a live copy…** is here too.
+  wider or narrower, or fills the page with it. If you are in a group you can
+  add things to, **Share a live copy…** is here too. It also sends what you change
+  later; [see what goes and what stays](groups.md#share-a-project-live-or-snapshot).
 
 On a wide window the page stands beside the conversation. The button at the end of
 the top bar puts it away and brings it back. In a smaller window it covers the
@@ -390,6 +391,9 @@ looks up to the AI you chose, as any chat does.
   everything back. Until then, what it held stays out of your other chats.
 
 ## Share it with a group
+
+This sends one copy, as it is now. To keep a group up to date with what you change
+later, use [a live copy](groups.md#share-a-project-live-or-snapshot) instead.
 
 1. Open the project and press **Share**. Choose a [group](groups.md) from the
    list. You can pick any group where you can add things, regardless of which

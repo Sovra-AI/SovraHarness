@@ -43,6 +43,7 @@ pub(crate) mod chat;
 mod code;
 mod home;
 mod library;
+mod live;
 mod meetings;
 mod menus;
 pub(crate) mod parts;
@@ -2355,6 +2356,10 @@ impl Render for ProjectsView {
 
         self.board
             .sync(project, shell.read(cx).state.projects.failed_updates);
+        let live = project.map_or_else(Vec::new, |project| {
+            let groups = shell.read(cx).groups(cx).memberships.clone();
+            self.live_part(project, &groups, cx)
+        });
         let body = match project {
             Some(project) => self.detail(&shown, project, cx),
             None => self.list(&shown, cx),
@@ -2422,6 +2427,7 @@ impl Render for ProjectsView {
                             cx,
                         )
                     }))
+                    .children(live)
                     .child(body),
             )
             .map(|page| design::follows_keyboard(scroll, page))

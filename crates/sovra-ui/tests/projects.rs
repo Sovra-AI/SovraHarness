@@ -5,6 +5,7 @@ mod chat;
 mod coding;
 mod home;
 mod library;
+mod live;
 mod meetings;
 mod reader;
 mod source_review;

@@ -131,15 +131,55 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
 
 ## Share a project (live or snapshot)
 
-Open a [project](projects.md#share-it-with-a-group), press **Share** for a
-reviewed static snapshot or **Share Live…** to open the `GroupShareSheet` in
-**Live Sync** mode. Live collaborative projects synchronize board cards, notes,
-meetings, and attached files bi-directionally via causal LWW-element-set
-operations (`ProjectSyncBody`). Private coding repo links, unticked chats, and
-personal reminder settings stay local.
+Open a [project](projects.md#share-it-with-a-group) and press **Share** for a
+one-time copy that you review first. To keep sharing what you change later, open
+**•••** and press **Share a live copy…**. Choose the group and who in it gets the
+project. Each person has a different ID in each group, so if Sovra cannot tell who
+you are in the chosen group, it sends nothing and says so.
 
-On the recipient's side, open **Groups → Shared** and press **Join Live
-Project** (for live projects) or **Add to my projects** (for snapshots).
+**What will be sent** then lists exactly what goes out, and **See everything that
+will be sent** shows every title:
+
+| Sent | Only if you tick it | Never sent |
+| --- | --- | --- |
+| Name and instructions | Meetings, with their notes | Notes, files, chats and code |
+| Tasks on the first board | Archived tasks | Reminders and your other boards |
+
+Both ticks start off. They are remembered for that group and those people, and
+later changes keep to them: a meeting you write next month stays here unless
+**Meetings with their notes** is ticked. To change a tick, open **Share a live
+copy…** again and choose the same people. Only what you ticked since is sent.
+Unticking stops later changes; what the group has already stays there.
+
+**Where changes go.** Sovra writes down each place a project is shared with: the
+group, the people in it, and the project's name there. A change goes to those
+places and nowhere else, even if another group holds a project with the same name.
+What you receive from one group is not passed on to another by itself.
+
+**Archived and removed tasks.** When you archive a task the group already has, the
+group is told to put it away, in the words it already had. Otherwise everybody
+else would keep an old task. An archived task the group never had is not
+mentioned. A task you move to another board is taken out of the group's copy.
+
+**When it does not work.** The project page says **Saved here, not shared yet** with
+the group's name and the reason. Your change is kept. Sovra tries again when your
+groups change and when it starts, or press **Try again**. The line goes away when
+the group has accepted the change. Others receive it when their Sovra is open.
+
+**Stop sharing** is on the project page, beside the group's name. Later changes
+then stay here, and the group keeps what it has. Leaving the group does the same.
+
+On the recipient's side, open **Groups → Shared** and press **Join Live Project**
+(for live projects) or **Add to my projects** (for snapshots). Changes other people
+make show there, and your own copy keeps its words until you press **Update my
+copy** or join again. What you change in your copy is sent to the group you joined
+it from, if your role lets you add things.
+
+**Copies joined before this was written down.** Their ID was made from the group
+and the project's name there, so Sovra works out the right group from it and
+remembers it. If nothing fits exactly, or two places do, nothing is sent and the
+project page says so when you change something. Projects you shared live yourself
+have no such ID. Share them again once to go on sending changes.
 
 ## Who can do what
 

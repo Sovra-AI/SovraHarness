@@ -73,6 +73,7 @@ impl Meetings {
             telling: Arc::new(tokio::sync::Mutex::new(())),
             asked: std::sync::atomic::AtomicBool::new(true),
             wake: tokio::sync::Notify::new(),
+            unshared: tokio::sync::Notify::new(),
         }))
     }
 
@@ -344,9 +345,13 @@ impl Pending {
 
     pub(super) async fn publish(
         shared: &Shared,
-        next: ProjectBook,
+        mut next: ProjectBook,
         saved: &Project,
     ) -> Result<(), String> {
+        // A change from a phone or a chat is shared like one made in the window.
+        let marked =
+            (shared.gate.current()).and_then(|book| next.mark_unshared(book.get(&saved.id)?));
+        let saved = marked.as_ref().unwrap_or(saved);
         if let Some(store) = shared.services.store.as_ref() {
             match save(store.as_ref(), saved).await {
                 Saved::Yes => {}
@@ -364,6 +369,9 @@ impl Pending {
             }
         }
         shared.gate.publish(Some(next));
+        if marked.is_some() {
+            shared.unshared.notify_one();
+        }
         shared
             .say(ProjectEvent::Changed(Box::new(saved.clone())))
             .await;
@@ -390,6 +398,7 @@ async fn a_timed_out_meeting_in_a_stalled_queue_releases_the_project_lock() {
         telling: Arc::default(),
         asked: std::sync::atomic::AtomicBool::new(false),
         wake: tokio::sync::Notify::new(),
+        unshared: tokio::sync::Notify::new(),
     });
     let draft = MeetingDraft {
         id: "m1".into(),

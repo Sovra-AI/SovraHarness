@@ -26,6 +26,7 @@ pub(crate) use meetings::Meetings;
 use meetings::Write;
 mod chat;
 mod files;
+pub(crate) mod live;
 pub(crate) mod phone;
 pub(crate) mod reader;
 #[cfg(test)]
@@ -142,6 +143,8 @@ pub(crate) struct ProjectsRuntime {
     saves: Sender<Write>,
     saver: tokio::task::JoinHandle<()>,
     jobs: tokio::task::JoinSet<()>,
+    /// Shares changes of live projects, once groups are there to share them with.
+    live: Option<Arc<live::LiveSharing>>,
     handle: tokio::runtime::Handle,
 }
 
@@ -160,6 +163,8 @@ struct Shared {
     asked: std::sync::atomic::AtomicBool,
     /// Ends the wait before the next try: Sovra was unlocked, or is closing.
     wake: tokio::sync::Notify,
+    /// Something in a live project waits to be shared.
+    unshared: tokio::sync::Notify,
 }
 
 impl Shared {
@@ -188,10 +193,28 @@ impl Shared {
         .await;
     }
 
-    /// Applies one change at once, then queues what changed to be saved.
+    /// Applies one change at once, then queues what changed to be saved. In a live
+    /// project it is also written down as something to share.
     fn apply(
         &self,
         change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
+    ) -> Result<Vec<Project>, String> {
+        self.apply_change(change, true)
+    }
+
+    /// As `apply`, for what came from a group. That is never shared by itself, neither
+    /// back to that group nor on to another one.
+    fn apply_from_group(
+        &self,
+        change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
+    ) -> Result<Vec<Project>, String> {
+        self.apply_change(change, false)
+    }
+
+    fn apply_change(
+        &self,
+        change: impl FnOnce(&mut ProjectBook) -> Result<Vec<Project>, ProjectError>,
+        to_share: bool,
     ) -> Result<Vec<Project>, String> {
         let _writing = self
             .writing
@@ -207,7 +230,25 @@ impl Shared {
                 .get(&project.id)
                 .is_none_or(|old| old.revision != project.revision)
         });
+        let mut waits = false;
+        if to_share {
+            for project in &mut changed {
+                if let Some(before) = current.get(&project.id)
+                    && let Some(marked) = next.mark_unshared(before)
+                    // One step can touch a project twice; only its last state counts.
+                    && marked.revision == project.revision
+                {
+                    *project = marked;
+                    waits = true;
+                }
+            }
+        }
         self.gate.publish(Some(next));
+        if waits {
+            // Only now. Woken any earlier, the one who shares it would find the book
+            // as it was, go back to sleep, and the change would stay here unsaid.
+            self.unshared.notify_one();
+        }
         for project in &changed {
             let _ = self
                 .saves
@@ -936,6 +977,7 @@ impl ProjectsRuntime {
             telling: Arc::default(),
             asked: std::sync::atomic::AtomicBool::new(false),
             wake: tokio::sync::Notify::new(),
+            unshared: tokio::sync::Notify::new(),
         });
         if shared.services.store.is_some() {
             shared.gate.publish(None);
@@ -949,6 +991,7 @@ impl ProjectsRuntime {
             recorder,
             saver,
             jobs,
+            live: None,
             handle: handle.clone(),
         }
     }
@@ -965,63 +1008,6 @@ impl ProjectsRuntime {
                 .await;
         }
         self.recorder.refresh();
-    }
-
-    /// Returns a snapshot of project `id` if loaded.
-    pub(crate) async fn project(&self, id: &str) -> Option<Project> {
-        self.shared.gate.book().await.ok()?.get(id).cloned()
-    }
-
-    /// Materializes a folded [`sovra_core::group::LiveProjectState`] into the local
-    /// [`ProjectBook`] while keeping local-only fields untouched.
-    pub(crate) async fn join_live(
-        &self,
-        group: sovra_core::group::GroupId,
-        live: &sovra_core::group::LiveProjectState,
-    ) -> Result<Project, String> {
-        let local_id = crate::projects_sync::local_project_id(&group, &live.project_uid);
-        let markdown = crate::projects_sync::live_project_summary_markdown(live);
-        let fp = fingerprint(markdown.as_bytes());
-        let shared = self.shared.clone();
-        let home = shared.home(&local_id)?;
-        let note_path = home.join(note_file_name(&format!("Live - {}", live.name)));
-        let md_owned = markdown.clone();
-        let path_owned = note_path.clone();
-        tokio::task::spawn_blocking(move || std::fs::write(&path_owned, md_owned))
-            .await
-            .map_err(|error| error.to_string())?
-            .map_err(|error| reason(&error))?;
-        let live_owned = live.clone();
-        let now = crate::now();
-        let _in_order = shared.telling.lock().await;
-        let changed = shared.apply(|book| {
-            let applied = crate::projects_sync::apply_live_project_to_book(
-                book,
-                &local_id,
-                &live_owned,
-                &home,
-                &note_path,
-                fp,
-                now,
-            )?;
-            Ok(vec![applied])
-        })?;
-        let Some(project) = changed.into_iter().next() else {
-            return shared
-                .gate
-                .book()
-                .await?
-                .get(&local_id)
-                .cloned()
-                .ok_or_else(|| "Project was not saved.".to_owned());
-        };
-        shared
-            .say(ProjectEvent::Changed(Box::new(project.clone())))
-            .await;
-        if let Some(index) = &shared.services.index_commands {
-            let _ = index.send(IndexCommand::AddRoot { path: home }).await;
-        }
-        Ok(project)
     }
 
     /// Returns once the change holds for everything that runs after it.
@@ -1288,6 +1274,23 @@ impl ProjectsRuntime {
             ProjectCommand::RemoveChat { session_id } => {
                 shared
                     .run(None, |book| Ok(book.remove_chat(&session_id, now)))
+                    .await;
+            }
+            ProjectCommand::ShareWaiting => {
+                shared
+                    .run(None, |book| Ok(book.try_sharing_again(now)))
+                    .await;
+                shared.unshared.notify_one();
+            }
+            ProjectCommand::StopSharing { id, place } => {
+                shared
+                    .run(Some(&id), |book| {
+                        Ok(vec![book.forget_shared_place(
+                            &id,
+                            place.as_deref(),
+                            now,
+                        )?])
+                    })
                     .await;
             }
             ProjectCommand::Delete { id } => {

@@ -2088,7 +2088,12 @@ fn someone_joining_is_announced_once_and_can_be_dismissed(cx: &mut TestAppContex
 
 // ---- several groups, large groups, and sharing from a chat ------------------
 
-fn membership(name: &str, id: u8, people: usize, shown: bool) -> sovra_core::group::GroupSummary {
+pub(crate) fn membership(
+    name: &str,
+    id: u8,
+    people: usize,
+    shown: bool,
+) -> sovra_core::group::GroupSummary {
     sovra_core::group::GroupSummary {
         group: if id == 0 {
             family().group

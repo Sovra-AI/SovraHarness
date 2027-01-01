@@ -1058,7 +1058,12 @@ impl ModelsView {
         let t = design::tokens(cx);
         let group_id = self.groups.group.as_ref().map(|g| g.group);
         let uid = live.project_uid.clone();
-        let joined = self.groups_form.joined_projects.contains(&uid);
+        // Another group, or other people in this one, can share the same project.
+        let space = live.space;
+        let key = group_id.map(|group| (group, space, uid.clone()));
+        let latest = live.latest_op;
+        let copy = (key.as_ref()).and_then(|key| self.groups_form.joined_projects.get(key));
+        let joined = copy == Some(&latest);
         let meta = format!(
             "Live project · {} · {} · {} cards, {} notes, {} files",
             live.shared_by,
@@ -1083,28 +1088,29 @@ impl ModelsView {
                 h_flex().gap(t.space.compact).child(
                     design::primary_button(
                         ("groups-project-join-live", index),
-                        if joined {
-                            "Joined ✓"
-                        } else {
-                            "Join Live Project"
+                        match copy {
+                            Some(_) if joined => "Joined ✓",
+                            Some(_) => "Update my copy",
+                            None => "Join Live Project",
                         },
                         cx,
                     )
                     .small()
                     .disabled(joined || group_id.is_none())
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        let Some(group) = group_id else { return };
-                        if view.groups_form.joined_projects.contains(&uid) {
+                        let Some(key) = key.clone() else { return };
+                        if view.groups_form.joined_projects.get(&key) == Some(&latest) {
                             return;
                         }
                         if sent(
                             GroupCommand::JoinLiveProject {
-                                group,
+                                group: key.0,
+                                space,
                                 project_uid: uid.clone(),
                             },
                             cx,
                         ) {
-                            view.groups_form.joined_projects.insert(uid.clone());
+                            view.groups_form.joined_projects.insert(key, latest);
                         }
                         cx.notify();
                     })),

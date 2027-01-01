@@ -484,6 +484,7 @@ mod tests {
             telling: Arc::default(),
             asked: std::sync::atomic::AtomicBool::new(false),
             wake: tokio::sync::Notify::new(),
+            unshared: tokio::sync::Notify::new(),
         });
         let write = async |text: &str| {
             let book = shared.gate.book().await.unwrap();

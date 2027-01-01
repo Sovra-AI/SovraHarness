@@ -189,17 +189,23 @@ pub enum GroupCommand {
     FetchFile {
         id: OpHash,
     },
-    /// Publish a project as a live causal LWW shared project in `space`.
+    /// Share a project live with `space`, and keep sharing what changes in it. What goes
+    /// is the saved project itself, never words given here.
     ShareProjectLive {
         project_id: String,
-        name: String,
-        about: String,
         space: Space,
+        /// What was ticked. The default sends neither meetings nor archived tasks.
+        choice: crate::projects::LiveChoice,
+        /// The version of the project the person read through. Nothing is sent when it
+        /// has changed since.
+        reviewed: Option<u64>,
         request_id: Option<ShareRequestId>,
     },
-    /// Subscribe/copy a live shared project from `group` into local projects.
+    /// Copy a live shared project into this computer's projects, or bring the copy up to
+    /// date. A group can hold the same project for different people, so `space` says which.
     JoinLiveProject {
         group: GroupId,
+        space: Space,
         project_uid: String,
     },
     /// Fetch a shared trained model announced in `group`.
