@@ -28,7 +28,6 @@ pub(crate) enum PatternPlace {
 
 impl Shell {
     pub(crate) fn look_for_patterns(&mut self, query: &str, cx: &mut Context<Self>) {
-        self.knowledge_more_open = true;
         self.pattern_added = None;
         self.dispatch_pattern(
             SkillCommand::Discover {
@@ -39,7 +38,6 @@ impl Shell {
     }
 
     pub(crate) fn confirm_offered_helper(&mut self, name: &str, cx: &mut Context<Self>) {
-        self.knowledge_more_open = true;
         // Skills Try and `/confirm-helper` arrive with no extra words. They add
         // the same helper the Knowledge button is showing.
         let typed = name.trim();
@@ -80,7 +78,6 @@ impl Shell {
     }
 
     fn dispatch_pattern(&mut self, command: SkillCommand, cx: &mut Context<Self>) {
-        self.knowledge_more_open = true;
         let sent = cx
             .global::<RuntimeClient>()
             .0
@@ -187,6 +184,37 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .whitespace_normal()
                 .sovra_text(TextRole::Caption, cx)
                 .child(added)
+        }))
+}
+
+/// The helper that was offered, with the press that adds it: one of the things
+/// that wait for a person's yes or no.
+pub(super) fn offer(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let words = shell.pattern_message().to_owned();
+    v_flex()
+        .id("knowledge-waiting-helper")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(
+            div()
+                .id("knowledge-waiting-helper-text")
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(words.clone())
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .child(design::paragraph(words)),
+        )
+        .children(shell.pattern_offer.clone().map(|name| {
+            design::calm_button("knowledge-waiting-add-helper", "Add this helper", cx)
+                .self_start()
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.confirm_offered_helper(&name, cx);
+                }))
         }))
 }
 

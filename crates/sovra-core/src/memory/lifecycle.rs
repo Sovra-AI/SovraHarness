@@ -196,6 +196,16 @@ pub struct MemoryReviewState {
 }
 
 impl MemoryReviewState {
+    /// A second view of the same store. It numbers its requests from `first`
+    /// on, so an answer meant for one view is never taken by the other.
+    #[must_use]
+    pub fn counting_from(first: u64) -> Self {
+        Self {
+            request_id: first,
+            ..Self::default()
+        }
+    }
+
     pub fn begin(&mut self, action: MemoryAction) -> MemoryCommand {
         self.request_id = self.request_id.wrapping_add(1);
         self.loading = true;

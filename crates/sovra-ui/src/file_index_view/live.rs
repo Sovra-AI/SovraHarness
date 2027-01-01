@@ -383,7 +383,7 @@ mod tests {
                     .state
                     .apply(&IndexEvent::Roots(vec![waiting.clone(), counting()]));
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
             });
             window.render_frame(cx);
             window.render_frame(cx);
@@ -451,7 +451,7 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 shell.file_index.state.apply(&IndexEvent::Roots(vec![done]));
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
             });
             window.render_frame(cx);
             window.render_frame(cx);
@@ -483,8 +483,8 @@ mod tests {
                         .state
                         .apply(&IndexEvent::Roots(vec![reading()]));
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Files,
+                    shell.open_knowledge(
+                        crate::knowledge_view::KnowledgePlace::Folders,
                         cx,
                     );
                 });

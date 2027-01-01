@@ -36,6 +36,7 @@ pub mod group;
 mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
+pub mod knowledge_search;
 pub mod map;
 pub mod mcp;
 pub mod media_playback;

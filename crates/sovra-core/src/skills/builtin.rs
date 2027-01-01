@@ -1180,7 +1180,7 @@ pub fn builtin_skills() -> Vec<Skill> {
             "share-memory",
             "Share a memory",
             "Open what Sovra remembers, choose a saved detail and share it with your group so everyone's helpers can use it.",
-            SkillAction::Knowledge,
+            SkillAction::AboutYou,
             &["share-detail"],
         ),
         action(

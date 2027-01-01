@@ -60,7 +60,7 @@ impl Shell {
         self.file_index.knowledge.selected = None;
         let command = self.file_index.state.knowledge_browser.browse(query);
         self.index_command(command, cx);
-        self.scroll_to_knowledge(crate::knowledge_view::KnowledgeSection::Relationships);
+        self.back_to_top_of(crate::knowledge_view::KnowledgePlace::Map);
     }
 
     pub(crate) fn filter_by_relationship_type(
@@ -518,7 +518,7 @@ fn card(
         )
         .on_click(cx.listener(move |shell, _, _, cx| {
             shell.file_index.knowledge.selected = Some(id.clone());
-            shell.scroll_to_knowledge(crate::knowledge_view::KnowledgeSection::Relationships);
+            shell.back_to_top_of(crate::knowledge_view::KnowledgePlace::Map);
             cx.notify();
         }))
 }
@@ -651,8 +651,8 @@ fn detail(
                 .self_start()
                 .on_click(cx.listener(|shell, _, _, cx| {
                     shell.file_index.knowledge.selected = None;
-                    shell.scroll_to_knowledge(
-                        crate::knowledge_view::KnowledgeSection::Relationships,
+                    shell.back_to_top_of(
+                        crate::knowledge_view::KnowledgePlace::Map,
                     );
                     cx.notify();
                 })),
@@ -825,8 +825,8 @@ fn detail(
                                     shell.file_index.state.knowledge_browser.read_evidence(id)
                                 {
                                     shell.index_command(command, cx);
-                                    shell.scroll_to_knowledge(
-                                        crate::knowledge_view::KnowledgeSection::Relationships,
+                                    shell.back_to_top_of(
+                                        crate::knowledge_view::KnowledgePlace::Map,
                                     );
                                 }
                             })),
@@ -849,7 +849,7 @@ fn evidence(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> 
             .max_w_full()
             .on_click(cx.listener(|shell, _, _, cx| {
                 shell.file_index.state.knowledge_browser.close_evidence();
-                shell.scroll_to_knowledge(crate::knowledge_view::KnowledgeSection::Relationships);
+                shell.back_to_top_of(crate::knowledge_view::KnowledgePlace::Map);
                 cx.notify();
             })),
     );

@@ -424,8 +424,8 @@ mod tests {
                         .state
                         .apply(&IndexEvent::KnowledgePending(vec![proposal()]));
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Relationships,
+                    shell.open_knowledge(
+                        crate::knowledge_view::KnowledgePlace::Map,
                         cx,
                     );
                 });

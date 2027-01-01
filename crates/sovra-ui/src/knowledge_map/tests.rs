@@ -170,8 +170,8 @@ fn knowledge_map_fits_the_pane_and_expands_through_the_native_controls(cx: &mut 
         cx.update_window(window.into(), |_, window, cx| {
             window.render_frame(cx);
             shell.update(cx, |shell, cx| {
-                shell.select_knowledge_section(
-                    crate::knowledge_view::KnowledgeSection::Relationships,
+                shell.open_knowledge(
+                    crate::knowledge_view::KnowledgePlace::Map,
                     cx,
                 );
             });

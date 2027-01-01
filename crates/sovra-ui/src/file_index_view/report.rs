@@ -47,7 +47,7 @@ pub(super) fn active_root(shell: &Shell) -> Option<&str> {
 pub(super) fn close(shell: &mut Shell) {
     shell.file_index.report.root = None;
     shell.file_index.state.report.invalidate();
-    shell.scroll_to_knowledge(crate::knowledge_view::KnowledgeSection::Files);
+    shell.back_to_top_of(crate::knowledge_view::KnowledgePlace::Folders);
 }
 
 impl Shell {
@@ -58,7 +58,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         browser::close(self);
-        self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+        self.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
         self.file_index.detailed_roots.remove(id);
         self.file_index.report.root = Some(id.into());
         self.file_index.report.kind = None;
@@ -301,7 +301,7 @@ mod tests {
         cx.update_window(window.into(), |_, window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+                shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
             });
             click_control(window, cx, "scan-report-chosen");
         })
@@ -425,8 +425,8 @@ mod tests {
                 shell.update(cx, |shell, cx| {
                     shell.file_index.apply(&IndexEvent::Roots(vec![root()]));
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Files,
+                    shell.open_knowledge(
+                        crate::knowledge_view::KnowledgePlace::Folders,
                         cx,
                     );
                     shell.open_scan_report("chosen", window, cx);

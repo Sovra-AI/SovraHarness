@@ -15,6 +15,7 @@ use sovra_core::NavTab;
 use sovra_core::skills::{Offered, Skill, SkillAction, SkillKind, slash_query};
 
 use crate::design::{self, SovraStyled as _, TextRole};
+use crate::knowledge_view::KnowledgePlace;
 use crate::shell::Shell;
 
 /// How long a set-up waits for its plugin to be added before giving up.
@@ -770,10 +771,17 @@ impl Shell {
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
             SkillAction::ExploreKnowledge => {
-                self.select_tab(NavTab::Knowledge, cx);
-                self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Explore, cx);
+                self.clear_composer(window, cx);
+                self.find_in_knowledge(arguments, window, cx);
             }
-            SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
+            SkillAction::Knowledge => {
+                self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Home, cx);
+            }
+            SkillAction::AboutYou => {
+                self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::AboutYou, cx);
+            }
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
             SkillAction::Workflows => {
                 // With words it is a request to Sovra's helper, who answers
@@ -999,16 +1007,19 @@ impl Shell {
             SkillAction::ConfirmHelper => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Happened, cx);
                 self.confirm_offered_helper(arguments, cx);
             }
             SkillAction::TryHelperFirst => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Happened, cx);
                 self.ask_which_helper(cx);
             }
             SkillAction::LabelTeaching => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Happened, cx);
                 self.ask_what_to_teach(cx);
             }
         }

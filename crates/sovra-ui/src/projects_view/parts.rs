@@ -10,7 +10,7 @@ use gpui_kit::{Div, ElementId, FontWeight, relative};
 /// Whether a line needs the person's eye. What it is about is told by its icon
 /// and its words, never by a colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum State {
+pub(crate) enum State {
     Fine,
     /// Words that were typed and not saved yet.
     Unsaved,
@@ -40,27 +40,27 @@ fn sign(icon: IconName, state: State, cx: &App) -> Div {
 }
 
 /// One thing in a list.
-pub(super) struct Line {
-    pub(super) icon: IconName,
-    pub(super) state: State,
-    pub(super) name: SharedString,
+pub(crate) struct Line {
+    pub(crate) icon: IconName,
+    pub(crate) state: State,
+    pub(crate) name: SharedString,
     /// The quieter line under the name; empty for none.
-    pub(super) detail: SharedString,
+    pub(crate) detail: SharedString,
     /// Set when the quieter line is something to be told by itself, such as
     /// how far reading has come.
-    pub(super) told: Option<Told>,
+    pub(crate) told: Option<Told>,
 }
 
 /// How a screen reader finds the quieter line of a [`Line`].
-pub(super) struct Told {
-    pub(super) id: ElementId,
-    pub(super) role: Role,
-    pub(super) words: SharedString,
+pub(crate) struct Told {
+    pub(crate) id: ElementId,
+    pub(crate) role: Role,
+    pub(crate) words: SharedString,
 }
 
 /// The press that opens `what`. `spoken` is what a screen reader says for it,
 /// and `here` marks the one that is open. It lies in a [`row`].
-pub(super) fn line(
+pub(crate) fn line(
     id: impl Into<ElementId>,
     spoken: impl Into<SharedString>,
     what: Line,
@@ -121,7 +121,7 @@ pub(super) fn line(
 
 /// One thing on the project's page, in one line: what it is, its name and, at
 /// the end, the little that is worth knowing before it is opened.
-pub(super) fn short(
+pub(crate) fn short(
     id: impl Into<ElementId>,
     spoken: impl Into<SharedString>,
     what: Line,
@@ -157,7 +157,7 @@ pub(super) fn short(
 }
 
 /// A [`line`] in a list of its own, and a [`short`] one on the project's page.
-pub(super) fn line_for(
+pub(crate) fn line_for(
     on_the_page: bool,
     id: impl Into<ElementId>,
     spoken: impl Into<SharedString>,
@@ -172,7 +172,7 @@ pub(super) fn line_for(
 }
 
 /// A [`short`] line with any sign before its name.
-pub(super) fn in_one_line(
+pub(crate) fn in_one_line(
     id: impl Into<ElementId>,
     spoken: impl Into<SharedString>,
     sign: impl IntoElement,
@@ -221,7 +221,7 @@ pub(super) fn in_one_line(
         }))
 }
 
-pub(super) fn section_title(
+pub(crate) fn section_title(
     id: &'static str,
     text: &'static str,
     cx: &App,
@@ -236,7 +236,7 @@ pub(super) fn section_title(
 }
 
 /// A sentence that explains what stands beside it.
-pub(super) fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub(crate) fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElement {
     let text = text.into();
     div()
         .id(id)
@@ -254,14 +254,14 @@ pub(super) fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App)
 }
 
 /// Holds a [`line`] and, after it, what else can be done with the thing.
-pub(super) fn row(cx: &App) -> Div {
+pub(crate) fn row(cx: &App) -> Div {
     let t = design::tokens(cx);
     h_flex().w_full().min_w_0().items_center().gap(t.space.hair)
 }
 
 /// One part of the project's page: its name, what leads to all of it, and the
 /// lines the caller adds. Each part keeps its place, also while it is empty.
-pub(super) fn part(
+pub(crate) fn part(
     id: &'static str,
     title_id: &'static str,
     title: &'static str,
@@ -293,7 +293,7 @@ pub(super) fn part(
 }
 
 /// "See all 6", said in full as "See all 6 chats". One is not counted.
-pub(super) fn see_all(id: &'static str, count: Option<usize>, what: &str, cx: &App) -> Button {
+pub(crate) fn see_all(id: &'static str, count: Option<usize>, what: &str, cx: &App) -> Button {
     let shown = match count {
         Some(count) if count > 1 => format!("See all {count}"),
         _ => "See all".to_owned(),
@@ -303,7 +303,7 @@ pub(super) fn see_all(id: &'static str, count: Option<usize>, what: &str, cx: &A
 
 /// What a menu shows. It paints outside what its button stands in, and says so:
 /// otherwise a phone or an assistant takes it for cut off, and cannot press it.
-pub(super) fn floating(id: &'static str, what: AnyElement) -> AnyElement {
+pub(crate) fn floating(id: &'static str, what: AnyElement) -> AnyElement {
     div()
         .id(id)
         .test_support()
@@ -314,7 +314,7 @@ pub(super) fn floating(id: &'static str, what: AnyElement) -> AnyElement {
 
 /// The one quiet line of a part with nothing in it: what goes there, and the
 /// press that puts something there.
-pub(super) fn quiet(
+pub(crate) fn quiet(
     id: &'static str,
     words: impl Into<SharedString>,
     action: Option<AnyElement>,
@@ -346,7 +346,7 @@ pub(super) fn quiet(
 }
 
 /// Something that went wrong, beside what it is about, with what puts it right.
-pub(super) fn problem(
+pub(crate) fn problem(
     id: &'static str,
     words: impl Into<SharedString>,
     action: Option<AnyElement>,
@@ -395,7 +395,7 @@ pub(super) fn problem(
 
 /// The top of what opens in the place of the list: the way back, its name, and
 /// what can be done with the whole of it.
-pub(super) fn panel_head(
+pub(crate) fn panel_head(
     back: Button,
     title_id: &'static str,
     title: impl Into<SharedString>,
@@ -429,7 +429,7 @@ pub(super) fn panel_head(
 }
 
 /// A field with its name over it.
-pub(super) fn field(name: impl Into<SharedString>, what: impl IntoElement, cx: &App) -> Div {
+pub(crate) fn field(name: impl Into<SharedString>, what: impl IntoElement, cx: &App) -> Div {
     let t = design::tokens(cx);
     v_flex()
         .w_full()

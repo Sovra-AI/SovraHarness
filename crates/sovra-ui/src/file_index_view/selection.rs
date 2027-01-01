@@ -14,7 +14,7 @@ impl Shell {
         browser::close(self);
         report::close(self);
         self.select_tab(NavTab::Knowledge, cx);
-        self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Files, cx);
+        self.open_knowledge(crate::knowledge_view::KnowledgePlace::Folders, cx);
         self.file_index.state.folder_addition = None;
         let noun = if paths.len() == 1 {
             "folder"
@@ -129,8 +129,8 @@ mod tests {
                     let view = cx.new(|cx| {
                         let mut shell = Shell::new(0, window, cx);
                         shell.select_tab(NavTab::Knowledge, cx);
-                        shell.select_knowledge_section(
-                            crate::knowledge_view::KnowledgeSection::Files,
+                        shell.open_knowledge(
+                            crate::knowledge_view::KnowledgePlace::Folders,
                             cx,
                         );
                         shell

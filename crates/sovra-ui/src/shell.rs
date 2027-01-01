@@ -296,8 +296,7 @@ pub struct Shell {
     /// Enter and live change subscriptions for the login and setup fields.
     _login_input_events: Vec<Subscription>,
     pub(crate) knowledge_times_open: bool,
-    pub(crate) knowledge_more_open: bool,
-    pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
+    pub(crate) knowledge: crate::knowledge_view::KnowledgePage,
     pub(crate) pattern_place: crate::knowledge_view::PatternPlace,
     pub(crate) pattern_offer: Option<String>,
     pub(crate) pattern_added: Option<String>,
@@ -952,8 +951,11 @@ impl Shell {
                         shell.explorer.observe(&event);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell
-                                .knowledge_open
-                                .contains(&crate::knowledge_view::KnowledgeSection::Memories);
+                                .knowledge
+                                .shows(crate::knowledge_view::KnowledgePlace::AboutYou);
+                        if let sovra_core::Event::Memory(event) = &event {
+                            shell.observe_newest_details(event, cx);
+                        }
                         if let sovra_core::Event::Memory(sovra_core::MemoryEvent::Processed(job)) =
                             &event
                         {
@@ -993,8 +995,8 @@ impl Shell {
                                 reset_scroll
                             });
                             if reset_scroll && memory_visible {
-                                shell.scroll_to_knowledge(
-                                    crate::knowledge_view::KnowledgeSection::Memories,
+                                shell.back_to_top_of(
+                                    crate::knowledge_view::KnowledgePlace::AboutYou,
                                 );
                             }
                         }
@@ -1017,9 +1019,9 @@ impl Shell {
                             };
                             let update_graph = discoveries_changed
                                 && shell.state.active_tab == NavTab::Knowledge
-                                && shell.knowledge_open.contains(
-                                    &crate::knowledge_view::KnowledgeSection::Relationships,
-                                )
+                                && shell
+                                    .knowledge
+                                    .shows(crate::knowledge_view::KnowledgePlace::Map)
                                 && shell.file_index.can_refresh_relationships();
                             shell.file_index.apply(event);
                             if update_graph
@@ -1098,7 +1100,6 @@ impl Shell {
                             {
                                 shell.skill_library.notice.clone_from(message);
                                 shell.skill_menu.notice = Some(message.clone());
-                                shell.knowledge_more_open = true;
                                 shell.pattern_offer.clone_from(offer);
                                 shell.pattern_place =
                                     if message == sovra_core::mining::NOTHING_FOUND {
@@ -2266,8 +2267,7 @@ impl Shell {
             pending_focus_login: false,
             _login_input_events: login_input_events,
             knowledge_times_open: false,
-            knowledge_more_open: false,
-            knowledge_open: std::collections::BTreeSet::new(),
+            knowledge: crate::knowledge_view::KnowledgePage::new(cx),
             pattern_place: crate::knowledge_view::PatternPlace::Empty,
             pattern_offer: None,
             pattern_added: None,
@@ -2800,7 +2800,7 @@ impl Shell {
 
     pub fn open_memory_source(&mut self, action: sovra_core::MemoryAction, cx: &mut Context<Self>) {
         self.select_tab(NavTab::Knowledge, cx);
-        self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Memories, cx);
+        self.open_knowledge(crate::knowledge_view::KnowledgePlace::AboutYou, cx);
         self.memory_view
             .update(cx, |view, cx| view.open_source(action, cx));
     }
@@ -2834,8 +2834,12 @@ impl Shell {
         if tab == NavTab::Projects {
             self.press_projects(window, cx);
         }
+        let again = tab == NavTab::Knowledge && self.state.active_tab == tab;
         self.history_overlay_open = false;
         self.select_tab(tab, cx);
+        if again {
+            self.knowledge_pressed_again(cx);
+        }
     }
 
     /// Opens the unified [`crate::group_share_sheet::GroupShareSheet`] overlay for `item`.
@@ -2869,8 +2873,7 @@ impl Shell {
             ));
         }
         if tab == NavTab::Knowledge {
-            self.memory_view
-                .update(cx, crate::memory_view::MemoryView::load);
+            self.knowledge_arrives(cx);
         }
         if tab == NavTab::Workflows {
             self.list_workflows(cx);

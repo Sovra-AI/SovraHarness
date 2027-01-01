@@ -266,6 +266,37 @@ impl MemoryView {
         self.send(MemoryAction::List(self.query.clone()), cx);
     }
 
+    /// The page has come on screen. What was half done on it is still there;
+    /// otherwise the list is asked for again.
+    pub(crate) fn arrive(&mut self, cx: &mut Context<Self>) {
+        let busy = self.adding
+            || self.editing.is_some()
+            || self.stopping.is_some()
+            || self.source_stop.is_some()
+            || self.sharing.is_some()
+            || self.state.loading;
+        if !busy || self.source_only {
+            self.load(cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows one saved detail, chosen somewhere else on Knowledge.
+    pub(crate) fn see(&mut self, id: FactId, cx: &mut Context<Self>) {
+        self.trail.clear();
+        self.state.detail = None;
+        self.inspect(id, cx);
+    }
+
+    /// Opens the box for a detail in the person's own words. What was begun
+    /// there before is kept.
+    pub(crate) fn begin_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding = true;
+        self.notice = None;
+        self.note.update(cx, |note, cx| note.focus(window, cx));
+        cx.notify();
+    }
+
     pub(crate) fn source_only(&self) -> bool {
         self.source_only && matches!(self.source_navigation, SourceNavigation::Conversation)
     }
@@ -1339,8 +1370,8 @@ mod tests {
             let shell = cx.new(|cx| {
                 let mut shell = crate::Shell::new(0, window, cx);
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(
-                    crate::knowledge_view::KnowledgeSection::Memories,
+                shell.open_knowledge(
+                    crate::knowledge_view::KnowledgePlace::AboutYou,
                     cx,
                 );
                 shell
@@ -1451,8 +1482,8 @@ mod tests {
             let shell = cx.new(|cx| {
                 let mut shell = crate::Shell::new(0, window, cx);
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.select_knowledge_section(
-                    crate::knowledge_view::KnowledgeSection::Memories,
+                shell.open_knowledge(
+                    crate::knowledge_view::KnowledgePlace::AboutYou,
                     cx,
                 );
                 shell
@@ -1535,8 +1566,8 @@ mod tests {
                 design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
                 shell.update(cx, |shell, cx| {
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Memories,
+                    shell.open_knowledge(
+                        crate::knowledge_view::KnowledgePlace::AboutYou,
                         cx,
                     );
                 });
@@ -1742,8 +1773,8 @@ mod tests {
             cx.update_window(window.into(), |_, window, cx| {
                 shell.update(cx, |shell, cx| {
                     shell.select_tab(NavTab::Knowledge, cx);
-                    shell.select_knowledge_section(
-                        crate::knowledge_view::KnowledgeSection::Memories,
+                    shell.open_knowledge(
+                        crate::knowledge_view::KnowledgePlace::AboutYou,
                         cx,
                     );
                 });

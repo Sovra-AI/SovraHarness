@@ -1,0 +1,2 @@
+- **Knowledge is one calm page.** One search box on top, then a few lines each of About you, Folders, People and the Map, with **See all** for the rest. Each opens on a page of its own with one way back.
+- **Search of Knowledge puts the best match first**, whichever part it comes from, and finds the people you can message too.

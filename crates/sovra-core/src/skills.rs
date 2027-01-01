@@ -99,6 +99,8 @@ pub enum SkillAction {
     CodeSave,
     Knowledge,
     ExploreKnowledge,
+    /// What Sovra knows about the person: to read, correct, remove or share.
+    AboutYou,
     Schedules,
     /// `/workflows` opens Workflows; words after it go to Sovra's helper, who
     /// answers with a plan for a workflow.

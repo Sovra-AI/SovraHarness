@@ -51,13 +51,37 @@ fn kind_pills(report: &DiscoveryOverview, limit: usize) -> Vec<(String, Option<u
     pills
 }
 
-/// Summary card for what Sovra found in indexed files. Pass `show_link = false`
-/// when rendered inside `Relationships` so the jump button is not redundant.
-pub(super) fn overview(
-    shell: &Shell,
-    show_link: bool,
-    cx: &mut Context<Shell>,
-) -> Option<impl IntoElement + use<>> {
+/// How many links between things were found, when the files have been sorted.
+pub(super) fn links(shell: &Shell) -> Option<u64> {
+    let report = shell.file_index.state.discoveries.as_ref()?.as_ref().ok()?;
+    Some(count_of(report, FindingKind::Relation))
+}
+
+/// The **Map** place: the picture, the numbers, the links that are saved, and
+/// the other findings. What is folded stays so until asked for.
+pub(super) fn place(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    v_flex()
+        .id("knowledge-map-place")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.large)
+        .child(
+            design::primary_button("open-knowledge-map", "See the whole map", cx)
+                .icon(IconName::Workflow)
+                .self_start()
+                .on_click(cx.listener(|shell, _, _, cx| shell.open_knowledge_map(cx))),
+        )
+        .children(overview(shell, cx))
+        .children(details(shell, cx))
+        .child(crate::file_index_view::knowledge::render(shell, cx))
+        .children(findings(shell, cx))
+        .child(vocabulary::render(shell, cx))
+}
+
+/// What Sovra found in the folders it read, in short.
+fn overview(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
     let state = &shell.file_index.state;
     let report = state.discoveries.as_ref()?;
     let t = design::tokens(cx);
@@ -69,7 +93,7 @@ pub(super) fn overview(
         .gap(t.space.small)
         .p(t.space.medium)
         .sovra_surface(Surface::Subtle, cx);
-    let mut top = h_flex()
+    let top = h_flex()
         .w_full()
         .min_w_0()
         .flex_wrap()
@@ -90,19 +114,6 @@ pub(super) fn overview(
         }
         Ok(report) => summary(report),
     };
-    if show_link
-        && let Ok(report) = report
-        && !report.kinds.is_empty()
-    {
-        top = top.child(
-            design::button("knowledge-auto-open", "See relationships", cx)
-                .small()
-                .icon(IconName::ChevronRight)
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.select_knowledge_section(KnowledgeSection::Relationships, cx);
-                })),
-        );
-    }
     panel = panel.child(top).child(
         div()
             .id("knowledge-auto-status")
@@ -131,7 +142,7 @@ pub(super) fn overview(
 }
 
 /// Numbers and categories at the top of the section.
-pub(super) fn details(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
+fn details(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
     let report = shell.file_index.state.discoveries.as_ref()?.as_ref().ok()?;
     if report.kinds.is_empty() {
         return None;
@@ -210,7 +221,7 @@ pub(super) fn details(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Int
 }
 
 /// Everything else Sovra noticed, one kind at a time so the page stays short.
-pub(super) fn findings(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
+fn findings(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl IntoElement + use<>> {
     let report = shell.file_index.state.discoveries.as_ref()?.as_ref().ok()?;
     if report.counts.is_empty() {
         return None;

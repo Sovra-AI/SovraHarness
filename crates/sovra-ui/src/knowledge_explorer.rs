@@ -37,7 +37,6 @@ pub(crate) struct ExplorerView {
     settings: Entity<InputState>,
     _enter: gpui_kit::Subscription,
     options: Options,
-    results_folded: bool,
     analysis_open: bool,
     language: Language,
     window_seconds: u32,
@@ -67,7 +66,6 @@ impl ExplorerView {
             settings,
             _enter: enter,
             options: Options::Closed,
-            results_folded: false,
             analysis_open: false,
             language: Language::English,
             window_seconds: 86_400,
@@ -80,11 +78,6 @@ impl ExplorerView {
             reading_personal_source: false,
         }
     }
-    pub(crate) fn fold_results(&mut self) {
-        self.results_folded = true;
-        self.options = Options::Closed;
-    }
-
     pub(crate) fn observe(&mut self, event: &Event) {
         if let Event::Explored { request_id, result } = event {
             if self.pending_request == Some(*request_id) {
@@ -152,11 +145,33 @@ fn configured_options(
 }
 
 impl Shell {
+    /// Opens Knowledge with `words` already searched for. Without words it
+    /// stands at the empty search box.
+    pub(crate) fn find_in_knowledge(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(sovra_core::NavTab::Knowledge, cx);
+        self.open_knowledge(crate::knowledge_view::KnowledgePlace::Home, cx);
+        let words = words.trim().to_owned();
+        let asked = !words.is_empty();
+        self.explorer.query.update(cx, |query, cx| {
+            if asked {
+                query.set_value(words, window, cx);
+            }
+            query.focus(window, cx);
+        });
+        if asked {
+            self.explore_sources(cx);
+        }
+    }
+
     pub(crate) fn explore_sources(&mut self, cx: &mut Context<Self>) {
         let view = &mut self.explorer;
         view.sequence = view.sequence.wrapping_add(1);
         view.result = None;
-        view.results_folded = false;
         view.pending_request = None;
         view.opened = None;
         let options = view.settings.read(cx).value();
@@ -186,64 +201,61 @@ impl Shell {
         cx.notify();
     }
 }
-pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+/// Whether something is being searched for. What was found takes the place of
+/// the home page until the box is empty again.
+pub(crate) fn searching(shell: &Shell, cx: &gpui_kit::App) -> bool {
+    let view = &shell.explorer;
+    !view.query.read(cx).value().trim().is_empty() || view.result.is_some()
+}
+
+/// The one search box of Knowledge. It stands on the glass the page gives it.
+pub(crate) fn search_box(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let view = &shell.explorer;
     let t = design::tokens(cx);
-    let mut column = v_flex()
+    h_flex()
         .id("knowledge-explorer")
         .test_support()
         .w_full()
         .min_w_0()
+        .items_center()
         .gap(t.space.small)
         .child(
-            div()
-                .id("knowledge-explore")
-                .test_support()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child("Search your knowledge"),
+            div().flex_1().min_w_0().child(
+                Input::new(&view.query)
+                    .id("explore-query")
+                    .prefix(gpui_kit::component::Icon::new(IconName::Search).small())
+                    .cleanable(true)
+                    .aria_label("Find anything in Knowledge"),
+            ),
         )
         .child(
-            Input::new(&view.query)
-                .id("explore-query")
-                .aria_label("Search connected knowledge"),
+            design::quiet_icon_button(
+                "explore-settings",
+                IconName::SlidersHorizontal,
+                "Search options",
+                cx,
+            )
+            .toggled(view.options != Options::Closed)
+            .on_click(cx.listener(|shell, _, _, cx| {
+                shell.explorer.options = match shell.explorer.options {
+                    Options::Closed => Options::Open,
+                    Options::Open | Options::Expert => Options::Closed,
+                };
+                cx.notify();
+            })),
         )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap(t.space.small)
-                .child(
-                    design::primary_button("explore-submit", "Search", cx)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.explore_sources(cx))),
-                )
-                .child(
-                    design::button("knowledge-add-folders", "Add folders", cx)
-                        .icon(IconName::FolderOpen)
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.select_knowledge_section(
-                                crate::knowledge_view::KnowledgeSection::Files,
-                                cx,
-                            );
-                            shell.choose_index_folder(window, cx);
-                        })),
-                )
-                .child(
-                    design::button("explore-settings", "Search options", cx)
-                        .ghost()
-                        .icon(if view.options == Options::Closed {
-                            IconName::ChevronRight
-                        } else {
-                            IconName::ChevronDown
-                        })
-                        .selected(view.options != Options::Closed)
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            shell.explorer.options = match shell.explorer.options {
-                                Options::Closed => Options::Open,
-                                Options::Open | Options::Expert => Options::Closed,
-                            };
-                            cx.notify();
-                        })),
-                ),
-        );
+}
+
+/// What was found, and how it was searched for.
+pub(crate) fn results(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+    let view = &shell.explorer;
+    let t = design::tokens(cx);
+    let mut column = v_flex()
+        .id("knowledge-results")
+        .test_support()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small);
     column = column.child(
         div()
             .id("knowledge-folder-status")
@@ -378,20 +390,6 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
         );
     }
     if let Some(result) = &view.result {
-        if view.results_folded && !result.readings.is_empty() {
-            return column.child(
-                design::button(
-                    "explore-show-results",
-                    format!("Show search results ({})", result.readings.len()),
-                    cx,
-                )
-                .self_start()
-                .on_click(cx.listener(|shell, _, _, cx| {
-                    shell.explorer.results_folded = false;
-                    cx.notify();
-                })),
-            );
-        }
         for (i, note) in result.notices.iter().enumerate() {
             column = column.child(
                 div()
