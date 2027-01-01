@@ -1,13 +1,18 @@
 //! Counts what a session changed without reading the lines: `git diff --numstat`
 //! and the list of new files. Reads only; nothing is staged, saved or fetched.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use sovra_core::code::changes::{Against, SessionChanges, count_lines, listing, parse_numstat};
+use sovra_core::code::changes::{
+    Against, MAX_CHANGE_FILES, SessionChanges, count_lines, listing, parse_numstat,
+};
 use sovra_core::code::parse_name_status;
 
-use super::{Output, QUICK, SLOW, failure, git, not_a_repository, read_text};
+use super::{
+    MAX_ERROR_CHARS, Output, QUICK, SLOW, failure, git, git_env_records, not_a_repository,
+    read_text,
+};
 
 /// The options every comparison here shares. No renames, so a moved file is one
 /// taken out and one added, as the review shows it; no outside diff program or
@@ -55,21 +60,11 @@ pub(in crate::code) async fn changes(
         ),
         None => (Vec::new(), Vec::new()),
     };
-    let mut others = vec!["ls-files", "--others", "--exclude-standard", "-z"];
-    if base.is_none() {
+    let new = {
+        let counted: HashSet<&str> = counted.iter().map(|file| file.path.as_str()).collect();
         // Nothing saved yet: what git follows is new as well.
-        others.push("--cached");
-    }
-    let untracked = git(folder, &others, SLOW).await?;
-    if !untracked.success {
-        return Err(failure(&untracked));
-    }
-    let untracked: Vec<String> = untracked
-        .stdout
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .collect();
+        new_files(folder, base.is_none(), &counted).await?
+    };
     // Against the copy's own last save everything listed is unsaved; against the
     // project, only what also differs from that save.
     let unsaved = match (&against, &base) {
@@ -85,12 +80,13 @@ pub(in crate::code) async fn changes(
         _ => None,
     };
 
-    let mut listed = listing(counted, &statuses, &untracked, unsaved.as_ref());
+    let mut listed = listing(counted, &statuses, &new.named, new.more, unsaved.as_ref());
     // Only the new files that are listed are read, so a folder full of new files
-    // costs no more than the limit.
-    let new: BTreeSet<&str> = untracked.iter().map(String::as_str).collect();
+    // costs no more than the limit. One git counted as taken out and that is there
+    // again is read too: git counted none of its lines.
+    let named: HashSet<&str> = new.named.iter().map(String::as_str).collect();
     for file in &mut listed.files {
-        if new.contains(file.path.as_str()) {
+        if named.contains(file.path.as_str()) {
             file.added = new_lines(&folder.join(&file.path)).await;
         }
     }
@@ -100,6 +96,61 @@ pub(in crate::code) async fn changes(
         more: listed.more,
         unsaved: listed.unsaved,
     })
+}
+
+/// The new files of a folder, which can be any number: a folder of downloaded
+/// packages that nothing tells git to leave out holds tens of thousands.
+struct NewFiles {
+    /// The first [`MAX_CHANGE_FILES`] by path, and every one that is in `counted`.
+    named: Vec<String>,
+    /// How many more there are.
+    more: usize,
+}
+
+/// Lists the files git does not follow yet (with `followed`, those it follows as
+/// well), reading the list as it arrives and keeping only what an answer can
+/// show. Holding the whole list would fail for a folder with a great many new
+/// files, and the session would then have no count at all.
+async fn new_files(
+    folder: &Path,
+    followed: bool,
+    counted: &HashSet<&str>,
+) -> Result<NewFiles, String> {
+    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if followed {
+        args.push("--cached");
+    }
+    let (send, mut batches) = tokio::sync::mpsc::channel::<Vec<String>>(4);
+    let listing = git_env_records(folder, &[], &args, SLOW, 512, send);
+    let keeping = async {
+        let mut first: BTreeSet<String> = BTreeSet::new();
+        let mut again = Vec::new();
+        let mut more = 0usize;
+        while let Some(batch) = batches.recv().await {
+            for path in batch {
+                if counted.contains(path.as_str()) {
+                    again.push(path);
+                } else if first.len() < MAX_CHANGE_FILES {
+                    first.insert(path);
+                } else if first.last().is_some_and(|last| path < *last) {
+                    if first.insert(path) {
+                        first.pop_last();
+                        more += 1;
+                    }
+                } else if first.last() != Some(&path) {
+                    more += 1;
+                }
+            }
+        }
+        again.extend(first);
+        NewFiles { named: again, more }
+    };
+    let (listed, new) = tokio::join!(listing, keeping);
+    let (success, stderr) = listed?;
+    if !success {
+        return Err(stderr.trim().chars().take(MAX_ERROR_CHARS).collect());
+    }
+    Ok(new)
 }
 
 /// The lines of a new file; none for one too big to read, not text, or a link

@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_channel::{SendError, Sender};
 use sovra_core::{
     Event, Timestamp,
-    code::{CallState, CodeEntry, CodeEvent, CodeState, CodeTranscript, unfinished::can_change},
+    code::{
+        CallKind, CallState, CodeEntry, CodeEvent, CodeState, CodeTranscript,
+        unfinished::can_change,
+    },
 };
 
 #[derive(Clone)]
@@ -16,6 +19,8 @@ pub(super) struct Events {
     state: Arc<Mutex<CodeState>>,
     /// Sessions whose agent started, asked or stopped since this was last read.
     worked: Arc<Mutex<BTreeSet<String>>>,
+    /// Sessions where a step finished changing a file since this was last read.
+    edited: Arc<Mutex<BTreeSet<String>>>,
     /// Rung when there is something new in `worked`, or a conversation to save soon.
     news: Arc<tokio::sync::Notify>,
     /// Conversations that changed since they were last saved, and whether something
@@ -106,6 +111,7 @@ impl From<Sender<Event>> for Events {
             outgoing,
             state: Arc::default(),
             worked: Arc::default(),
+            edited: Arc::default(),
             news: Arc::default(),
             unsaved: Arc::default(),
             records: Arc::default(),
@@ -153,6 +159,17 @@ impl Events {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .insert(id.clone());
+                self.news.notify_one();
+            }
+            if let CodeEvent::Call { session_id, call } = event
+                && call.kind == CallKind::Change
+                && call.state == CallState::Done
+            {
+                // The actor counts the session's changes again, in its own time.
+                self.edited
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(session_id.clone());
                 self.news.notify_one();
             }
             match event {
@@ -262,6 +279,11 @@ impl Events {
                 })
                 .collect()
         })
+    }
+
+    /// The sessions where a step finished changing a file since the last call.
+    pub(super) fn take_edited(&self) -> BTreeSet<String> {
+        std::mem::take(&mut *self.edited.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Reads the sessions as of the last event sent.

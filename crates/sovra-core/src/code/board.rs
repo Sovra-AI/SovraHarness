@@ -1455,6 +1455,7 @@ impl AgentBoard {
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Reviewed { .. }
             | CodeEvent::Changes { .. }
+            | CodeEvent::ChangesUnread { .. }
             | CodeEvent::Attached { .. }
             | CodeEvent::Redone { .. }
             | CodeEvent::RedoAvailable { .. }

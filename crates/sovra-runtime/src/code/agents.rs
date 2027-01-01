@@ -804,7 +804,7 @@ impl Actor {
             let counts = if brought {
                 super::changes::count(counted, &folder, Some(&project), false).await
             } else {
-                None
+                Vec::new()
             };
             for event in counts.into_iter().chain([event]) {
                 let _ = events.send(Event::Code(event)).await;

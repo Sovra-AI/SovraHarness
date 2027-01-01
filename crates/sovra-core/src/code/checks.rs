@@ -133,8 +133,38 @@ fn base_name(word: &str) -> &str {
         .unwrap_or(name)
 }
 
+/// Switches that make a tool tell about itself or list what it would do, and
+/// run nothing: `tsc --version`, `xcodebuild -list`, `pytest --collect-only`.
+const ONLY_TELLS: [&str; 13] = [
+    "--version",
+    "-version",
+    "-V",
+    "--help",
+    "-help",
+    "-h",
+    "--list",
+    "-list",
+    "--listTests",
+    "-showBuildSettings",
+    "--collect-only",
+    "--co",
+    "--init",
+];
+
+/// The command only asks a tool about itself. `-V` is "say more" to the two
+/// tools named, which still run.
+fn only_tells(name: &str, args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        ONLY_TELLS.contains(&arg.as_str())
+            && !(arg == "-V" && matches!(name, "ctest" | "mvn" | "mvnw"))
+    })
+}
+
 fn classify(name: &str, args: &[String]) -> Option<CheckKind> {
     use CheckKind::{Build, Lint, Test};
+    if only_tells(name, args) {
+        return None;
+    }
     // What is named, without the switches (`--release`) and cargo's `+nightly`.
     let named: Vec<&str> = args
         .iter()
@@ -285,6 +315,8 @@ fn segments(command: &str) -> Vec<Vec<String>> {
     let mut words: Vec<String> = Vec::new();
     let mut word: Option<String> = None;
     let mut quote: Option<char> = None;
+    // Here-documents opened on this line: their text starts on the next.
+    let mut heredocs: Vec<Heredoc> = Vec::new();
     let mut chars = command.chars().peekable();
     while let Some(c) = chars.next() {
         match quote {
@@ -322,10 +354,27 @@ fn segments(command: &str) -> Vec<Vec<String>> {
                     }
                 }
                 '&' if chars.peek() == Some(&'>') => word.get_or_insert_default().push(c),
+                '<' if chars.peek() == Some(&'<') => {
+                    chars.next();
+                    if chars.next_if_eq(&'<').is_some() {
+                        // `<<< word` hands one word to the command: an argument.
+                        word.get_or_insert_default().push_str("<<<");
+                    } else {
+                        words.extend(word.take());
+                        heredocs.extend(Heredoc::opened(&mut chars));
+                    }
+                }
                 '\n' | ';' | '|' | '&' | '(' | ')' => {
                     words.extend(word.take());
                     if !words.is_empty() {
                         all.push(std::mem::take(&mut words));
+                    }
+                    if c == '\n' {
+                        // What a here-document holds is text for the command, not
+                        // commands: `cat > ci.sh <<EOF` runs no `cargo test`.
+                        for heredoc in heredocs.drain(..) {
+                            heredoc.skip(&mut chars);
+                        }
                     }
                 }
                 c if c.is_whitespace() => words.extend(word.take()),
@@ -340,6 +389,69 @@ fn segments(command: &str) -> Vec<Vec<String>> {
     all
 }
 
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// `<<EOF` or `<<-EOF`: text for a command, up to a line that is only the word.
+struct Heredoc {
+    end: String,
+    /// `<<-`: tabs before each line, the last included, do not count.
+    tabs: bool,
+}
+
+impl Heredoc {
+    /// Reads what follows `<<`: the word that ends the text, its quotes taken off.
+    /// `None` when there is no word, which no shell accepts.
+    fn opened(chars: &mut Chars<'_>) -> Option<Self> {
+        let tabs = chars.next_if_eq(&'-').is_some();
+        while chars.next_if(|c| matches!(c, ' ' | '\t')).is_some() {}
+        let mut end = String::new();
+        let mut quote: Option<char> = None;
+        while let Some(c) = chars.peek().copied() {
+            if quote == Some(c) {
+                quote = None;
+            } else if quote.is_none() && matches!(c, '\'' | '"') {
+                quote = Some(c);
+            } else if quote.is_none()
+                && (c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>'))
+            {
+                break;
+            } else if quote.is_none() && c == '\\' {
+                chars.next();
+                end.extend(chars.peek().copied());
+            } else {
+                end.push(c);
+            }
+            chars.next();
+        }
+        (!end.is_empty()).then_some(Self { end, tabs })
+    }
+
+    /// Passes over the text, its last line included; all that is left when the
+    /// text is never ended.
+    fn skip(&self, chars: &mut Chars<'_>) {
+        loop {
+            let mut line = String::new();
+            let mut ended = false;
+            for c in chars.by_ref() {
+                if c == '\n' {
+                    ended = true;
+                    break;
+                }
+                line.push(c);
+            }
+            let line = line.strip_suffix('\r').unwrap_or(&line);
+            let line = if self.tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if line == self.end || !ended {
+                return;
+            }
+        }
+    }
+}
+
 /// The last check a session ran, as its row says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckLine {
@@ -349,7 +461,10 @@ pub struct CheckLine {
     /// `14 passed, 2 failed`, or `Ran cargo test · exit 0` when the output holds
     /// no counts Sovra can read.
     pub words: String,
-    /// Whether it went well; `None` when neither the counts nor the step say.
+    /// Whether it went well. A step that failed did not, whatever was counted.
+    /// Otherwise the counts say; with no counts to read (`words` then says how
+    /// the step ended) a step that ended well went well. `None` when the output
+    /// was read and says neither, as when no test ran: that is not a pass.
     pub passed: Option<bool>,
     /// A step changed a file after it ([`STALE`]).
     pub stale: bool,
@@ -381,9 +496,10 @@ fn check_line(call: &CodeCall, stale: bool) -> Option<CheckLine> {
     let read = reading(kind, &call.output);
     let failed = call.state == CallState::Failed;
     // The step's own end wins over counts: tests can pass and the command still fail.
-    let passed = match (failed, read.as_ref().and_then(|read| read.passed)) {
+    let passed = match (failed, &read) {
         (true, _) => Some(false),
-        (false, Some(passed)) => Some(passed),
+        (false, Some(read)) => read.passed,
+        // Nothing to read: the step ending well is all there is to go by.
         (false, None) => Some(true),
     };
     let command = one_line(command);

@@ -106,10 +106,16 @@ Linux only), and `code_view/unfinished.rs` in sovra-ui draws the offer to carry 
 What each coding session changed is kept as numbers, per file: lines added and removed,
 and whether the work is saved. What the numbers mean, and which files are a session's own
 in a folder two sessions share, is `code::changes` in core. The runtime reads git for it
-(`code/git/changes.rs`) when `CodeCommand::Changes` asks, when a session's turn ends, and
-after its work is saved or brought into the project, and answers with
-`CodeEvent::Changes`, folded into `CodeState.changes`. A session in its own copy is
-counted from the commit where the copy left the project's branch. `code::checks` in core
+(`code/git/changes.rs`) when `CodeCommand::Changes` asks, when a session's turn ends,
+after its work is saved or brought into the project, and while a turn runs after a step
+changed a file: the runtime owns that trigger (`code/changes.rs`, `changes::due` in
+core), at most one read every three seconds for a session and none over a read still
+under way, so a page need not time its own asks. It answers with
+`CodeEvent::Changes`, folded into `CodeState.changes`; when git cannot say, with
+`CodeEvent::ChangesUnread`, which takes the session's entry out so an old count is not
+shown as current. The list of new files is read as it arrives and only the first 200 by
+name are kept, so a folder full of new files is counted and not refused. A session in
+its own copy is counted from the commit where the copy left the project's branch. `code::checks` in core
 recognises test, build and lint commands and reads their results from the output a step
 kept. No view draws either yet.
 

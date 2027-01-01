@@ -7,7 +7,7 @@
 //! changed a file in a folder two sessions share, so [`own`] keeps only the files
 //! the session itself is known to have changed and counts the rest.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -135,52 +135,69 @@ pub struct Listing {
 /// Puts git's answers together. `counted` and `statuses` compare the folder with
 /// the base (`git diff --numstat` and `--name-status`); `untracked` are new files
 /// git does not follow yet, listed with no lines until the caller has read them.
-/// `unsaved` names the files that differ from the folder's last save; `None` when
-/// the base is that save, so every file is unsaved.
+/// `more_new` counts new files the caller did not name, having more of them than
+/// fit in an answer. `unsaved` names the files that differ from the folder's last
+/// save; `None` when the base is that save, so every file is unsaved.
+///
+/// A path git both counts and lists as new was saved as taken out and then
+/// written again without telling git: it is there, and unsaved. It keeps the
+/// lines taken out; the caller reads its lines as for any new file.
 pub fn listing(
     counted: Vec<Counted>,
     statuses: &[(char, String)],
     untracked: &[String],
+    more_new: usize,
     unsaved: Option<&BTreeSet<String>>,
 ) -> Listing {
     let is_unsaved = |path: &str| unsaved.is_none_or(|set| set.contains(path));
-    let status_of = |path: &str| {
-        statuses
-            .iter()
-            .find(|(_, changed)| changed == path)
-            .map(|(status, _)| *status)
-    };
-    let mut files: Vec<FileStat> = counted
-        .into_iter()
-        .map(|file| {
-            let status = status_of(&file.path);
-            FileStat {
-                created: status == Some('A'),
-                deleted: status == Some('D'),
-                saved: !is_unsaved(&file.path),
-                path: file.path,
-                added: file.added,
-                removed: file.removed,
-            }
-        })
+    // Looked up once for each file: both lists can be tens of thousands long.
+    let statuses: BTreeMap<&str, char> = statuses
+        .iter()
+        .map(|(status, path)| (path.as_str(), *status))
         .collect();
+    let new: BTreeSet<&str> = untracked.iter().map(String::as_str).collect();
+    let mut files: BTreeMap<String, FileStat> = BTreeMap::new();
+    for file in counted {
+        let status = statuses.get(file.path.as_str()).copied();
+        let written_again = new.contains(file.path.as_str());
+        let stat = FileStat {
+            // It was in the base when git says it was taken out of it or changed.
+            created: status == Some('A') || (written_again && !matches!(status, Some('D' | 'M'))),
+            deleted: status == Some('D') && !written_again,
+            saved: !written_again && !is_unsaved(&file.path),
+            added: file.added,
+            removed: file.removed,
+            path: file.path.clone(),
+        };
+        files.insert(file.path, stat);
+    }
     // A new file is unsaved by being new, whatever the list of unsaved files says.
-    files.extend(untracked.iter().map(|path| FileStat {
-        path: path.clone(),
-        added: 0,
-        removed: 0,
-        created: true,
-        deleted: false,
-        saved: false,
-    }));
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    // Git names a file once; one that is both would be a file replaced by a new one.
-    files.dedup_by(|later, first| later.path == first.path);
-    let unsaved = files.iter().filter(|file| !file.saved).count();
-    let more = files.len().saturating_sub(MAX_CHANGE_FILES);
-    files.truncate(MAX_CHANGE_FILES);
+    for path in new {
+        if !files.contains_key(path) {
+            files.insert(
+                path.to_owned(),
+                FileStat {
+                    path: path.to_owned(),
+                    added: 0,
+                    removed: 0,
+                    created: true,
+                    deleted: false,
+                    saved: false,
+                },
+            );
+        }
+    }
+    let unsaved = files
+        .values()
+        .filter(|file| !file.saved)
+        .count()
+        .saturating_add(more_new);
+    let more = files
+        .len()
+        .saturating_sub(MAX_CHANGE_FILES)
+        .saturating_add(more_new);
     Listing {
-        files,
+        files: files.into_values().take(MAX_CHANGE_FILES).collect(),
         more,
         unsaved,
     }
@@ -244,6 +261,8 @@ pub fn own(changes: &SessionChanges, card: &AgentCard, cards: &[&AgentCard]) -> 
 
 /// Whether to read a session's changes again now, having last asked at `asked`:
 /// at most once every [`SETTLE_GAP_MS`], so a run of quick edits is one read.
+/// The runtime asks this after each step that changed a file, and before it
+/// starts a read over one still under way; a page need not time its own asks.
 pub fn due(asked: Option<Timestamp>, now: Timestamp) -> bool {
     asked.is_none_or(|asked| {
         let waited = now.millis().saturating_sub(asked.millis());

@@ -310,3 +310,96 @@ async fn a_new_link_is_listed_without_reading_where_it_points() {
         }]
     );
 }
+
+#[tokio::test]
+async fn a_file_saved_as_taken_out_and_written_again_is_there_and_unsaved() {
+    let repo = repository();
+    let project = repo.path();
+    let copy = copy_of(project, "side");
+    // The copy saves the file as taken out, then writes it again without
+    // telling git: against the project git counts it as gone, and new.
+    run(&copy, &["rm", "--quiet", "README.md"]);
+    run(&copy, &["commit", "--quiet", "-m", "Take it out"]);
+    write(&copy, "README.md", "back\nwith\nthree lines\n");
+
+    let read = changes(&copy, Some(project)).await.expect("read");
+    assert_eq!(
+        read.files,
+        vec![stat("README.md", 3, 1)],
+        "there, not saved, and not new: the project has it"
+    );
+    assert_eq!((read.more, read.unsaved), (0, 1));
+
+    // Left gone, it is gone and saved.
+    std::fs::remove_file(copy.join("README.md")).expect("remove");
+    let read = changes(&copy, Some(project)).await.expect("read");
+    assert_eq!(
+        read.files,
+        vec![FileStat {
+            deleted: true,
+            saved: true,
+            ..stat("README.md", 0, 1)
+        }]
+    );
+    assert_eq!(read.unsaved, 0);
+}
+
+#[tokio::test]
+async fn a_file_git_was_told_to_forget_is_still_there() {
+    let repo = repository();
+    let dir = repo.path();
+    // Taken out of what git follows, and left in the folder.
+    run(dir, &["rm", "--quiet", "--cached", "README.md"]);
+    let read = changes(dir, None).await.expect("read");
+    assert_eq!(read.files, vec![stat("README.md", 1, 1)]);
+    assert_eq!(read.unsaved, 1);
+}
+
+/// A folder of downloaded packages that nothing tells git to leave out: more
+/// new files than git's answer may be held in one piece.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_with_a_great_many_new_files_is_still_counted() {
+    use sovra_core::code::changes::MAX_CHANGE_FILES;
+    const FILES: usize = 7_200;
+    let repo = repository();
+    let dir = repo.path();
+    write(dir, "README.md", "hello\nworld\n");
+    let deep = format!(
+        "packages/{}/{}/{}",
+        "a".repeat(200),
+        "b".repeat(200),
+        "c".repeat(200)
+    );
+    std::fs::create_dir_all(dir.join(&deep)).expect("folders");
+    for n in 0..FILES {
+        std::fs::write(dir.join(format!("{deep}/file{n:05}.js")), "").expect("write");
+    }
+    // The list is longer than the most one git answer may be: read whole, it fails.
+    let whole = git(
+        dir,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        SLOW,
+    )
+    .await;
+    assert_eq!(whole.err().as_deref(), Some(super::super::TOO_MUCH_OUTPUT));
+
+    let read = changes(dir, None).await.expect("counted all the same");
+    assert_eq!(read.files.len(), MAX_CHANGE_FILES);
+    assert_eq!(read.files[0], stat("README.md", 1, 0));
+    assert_eq!(read.files[1].path, format!("{deep}/file00000.js"));
+    assert_eq!(
+        read.files[MAX_CHANGE_FILES - 1].path,
+        format!("{deep}/file{:05}.js", MAX_CHANGE_FILES - 2)
+    );
+    assert_eq!(read.more, FILES + 1 - MAX_CHANGE_FILES);
+    assert_eq!(read.unsaved, FILES + 1);
+}
+
+#[tokio::test]
+async fn a_folder_git_cannot_read_is_an_error() {
+    let repo = repository();
+    write(repo.path(), ".git/index", "not an index");
+    let error = changes(repo.path(), None).await.expect_err("git fails");
+    assert_ne!(error, "");
+}

@@ -143,10 +143,90 @@ fn detect_ignores_a_command_that_only_mentions_test() {
         "# cargo test",
         "curl https://example.com/test",
         "docker build .",
+        // A tool asked about itself, or for a list, runs nothing.
+        "xcodebuild -version",
+        "xcodebuild -list",
+        "xcodebuild -showBuildSettings -scheme App",
+        "tsc --version",
+        "tsc --init",
+        "ruff --version",
+        "eslint --version",
+        "eslint --init",
+        "mypy --help",
+        "pytest --version",
+        "pytest --collect-only",
+        "pytest --co -q",
+        "python -m pytest --collect-only",
+        "jest --listTests",
+        "cargo test -- --list",
+        "cargo -V",
+        "cargo test --help",
+        "go test -h",
+        "npm test -- --help",
+        "make test --version",
+        "bash -c 'pytest --version'",
     ];
     for command in not_checks {
         assert_eq!(detect(command), None, "{command}");
     }
+    // `-V` is "say more" to these two, which still run.
+    assert_eq!(detect("ctest -V"), Some(Test));
+    assert_eq!(detect("mvn -V test"), Some(Test));
+    // The switch of one command says nothing of the next.
+    assert_eq!(detect("tsc --version && tsc --noEmit"), Some(Lint));
+}
+
+#[test]
+fn detect_ignores_a_heredoc_body() {
+    let not_checks = [
+        "cat > ci.sh <<'EOF'\ncargo test\nEOF",
+        "cat > ci.sh <<EOF\ncargo test\nEOF\n",
+        "cat > ci.sh << \"EOF\"\nnpm test && cargo build\nEOF",
+        "cat <<-END > Makefile\n\ttest:\n\t\tcargo test\n\tEND",
+        "cat<<EOF>notes.md\npytest\nEOF",
+        "python3 - <<'PY'\nimport pytest\npytest\nPY",
+        "tee a.sh <<A b.sh <<B\ncargo test\nA\nnpm test\nB",
+        // Never ended: all that is left is its text.
+        "cat > ci.sh <<EOF\ncargo test\nnpm test",
+        "cat <<EOF\r\ncargo test\r\nEOF\r\n",
+        // `<<<` hands over one word.
+        "grep -c test <<< 'cargo test'",
+        "bash -c \"cat > ci.sh <<EOF\ncargo test\nEOF\"",
+    ];
+    for command in not_checks {
+        assert_eq!(detect(command), None, "{command:?}");
+    }
+    // What runs on the line that opens it, and after it ends, still counts.
+    assert_eq!(
+        detect("cat > ci.sh <<'EOF'\ncargo build\nEOF\ncargo test"),
+        Some(Test)
+    );
+    assert_eq!(
+        detect("cat <<EOF > notes.md && cargo clippy\ncargo test\nEOF"),
+        Some(Lint)
+    );
+    assert_eq!(
+        detect("cat <<EOF | tee notes.md; npm run build\nhello\nEOF"),
+        Some(Build)
+    );
+    // A line that only holds the word ends it, not one that starts with it.
+    assert_eq!(
+        detect("cat <<EOF\nEOF2\ncargo test\nEOF\ngo vet ./..."),
+        Some(Lint)
+    );
+    // A script written to a file is not a run of what it names.
+    let talk = transcript(vec![
+        command("Run cargo build", CallState::Done, CARGO_BUILD_OK),
+        command(
+            "Run cat > ci.sh <<'EOF'\ncargo test\nEOF",
+            CallState::Done,
+            "",
+        ),
+    ]);
+    assert_eq!(
+        last_check(&talk).map(|line| line.command),
+        Some("cargo build".to_owned())
+    );
 }
 
 #[test]
@@ -932,6 +1012,54 @@ fn last_check_says_how_the_step_ended_when_it_reads_no_counts() {
     assert_eq!(line.kind, Lint);
     assert_eq!(line.words, "Ran npm run lint · exit 101");
     assert_eq!(line.passed, Some(false));
+}
+
+#[test]
+fn last_check_does_not_call_a_run_of_no_tests_a_pass() {
+    const NONE_RAN: &str = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n";
+    const ONLY_SKIPPED: &str = "running 3 tests\n\ntest result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    // The output was read and no test ran: ending well is not passing.
+    let line = last_check(&transcript(vec![command(
+        "Run cargo test login",
+        CallState::Done,
+        NONE_RAN,
+    )]))
+    .expect("a check");
+    assert_eq!(line.words, "no tests ran");
+    assert_eq!(line.passed, None);
+    let line = last_check(&transcript(vec![command(
+        "Run cargo test",
+        CallState::Done,
+        ONLY_SKIPPED,
+    )]))
+    .expect("a check");
+    assert_eq!(line.words, "no tests ran, 3 skipped");
+    assert_eq!(line.passed, None);
+    // A step that failed did not go well, whatever was read.
+    let line = last_check(&transcript(vec![command(
+        "Run cargo test login",
+        CallState::Failed,
+        NONE_RAN,
+    )]))
+    .expect("a check");
+    assert_eq!(line.passed, Some(false));
+    // Nothing to read at all: how the step ended is all there is to go by.
+    let line = last_check(&transcript(vec![command(
+        "Run make test",
+        CallState::Done,
+        "ok\n",
+    )]))
+    .expect("a check");
+    assert_eq!(line.words, "Ran make test · exit 0");
+    assert_eq!(line.passed, Some(true));
+    // Counts that were read decide.
+    let line = last_check(&transcript(vec![command(
+        "Run cargo test",
+        CallState::Done,
+        CARGO_TEST_MANY,
+    )]))
+    .expect("a check");
+    assert_eq!(line.passed, Some(true));
 }
 
 #[test]

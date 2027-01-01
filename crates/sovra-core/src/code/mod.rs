@@ -596,7 +596,10 @@ pub enum CodeCommand {
     /// Counts what a session changed, file by file, without reading the lines: for
     /// a session in its own copy against where the copy left the project's branch,
     /// otherwise against the folder's last save. Answers with
-    /// [`CodeEvent::Changes`], or [`CodeEvent::GitFailed`] when git could not say.
+    /// [`CodeEvent::Changes`]; when git could not say, with
+    /// [`CodeEvent::ChangesUnread`] and [`CodeEvent::GitFailed`]. A page may ask as
+    /// often as it likes: a read under way that is younger than
+    /// [`changes::SETTLE_GAP_MS`] answers, and no second one is started.
     Changes {
         session_id: String,
     },
@@ -1126,7 +1129,9 @@ pub enum CodeEvent {
     },
     /// What a session changed, as numbers ([`changes::SessionChanges`]): asked for
     /// with [`CodeCommand::Changes`], and sent by itself when the session's turn
-    /// ends and after its work is saved or brought into the project.
+    /// ends, after its work is saved or brought into the project, and while a
+    /// turn runs after a step changed a file (at most once every
+    /// [`changes::SETTLE_GAP_MS`]).
     Changes {
         session_id: String,
         against: changes::Against,
@@ -1135,6 +1140,11 @@ pub enum CodeEvent {
         more: usize,
         /// Changed files with work that is not saved.
         unsaved: usize,
+    },
+    /// The session's changes could not be counted just now, so what was known
+    /// before may no longer be true: the session is back to not looked at yet.
+    ChangesUnread {
+        session_id: String,
     },
     /// What the next request carries, in the order attached.
     Attached {
@@ -1825,6 +1835,9 @@ impl CodeState {
                         unsaved: *unsaved,
                     },
                 );
+            }
+            CodeEvent::ChangesUnread { session_id } => {
+                self.changes.remove(session_id);
             }
             CodeEvent::Attached { session_id, items } => {
                 if items.is_empty() {

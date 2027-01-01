@@ -65,6 +65,7 @@ fn is_git(event: &CodeEvent) -> bool {
             | CodeEvent::GitFailed { .. }
             // The count that follows a save or a turn; `changes_tests.rs` reads it.
             | CodeEvent::Changes { .. }
+            | CodeEvent::ChangesUnread { .. }
             | CodeEvent::SlashCommandsLoaded { .. }
             | CodeEvent::AgentsListed { .. }
             | CodeEvent::SuggestedServices { .. }

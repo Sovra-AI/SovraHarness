@@ -111,6 +111,7 @@ fn files_come_from_git_counts_for_a_copy() {
         counted,
         &statuses,
         &["notes.txt".to_owned()],
+        0,
         Some(&unsaved),
     );
     assert_eq!(
@@ -159,6 +160,7 @@ fn against_the_last_save_every_file_is_unsaved() {
         parse_numstat("1\t1\ta.rs\x002\t0\tb.rs\x00"),
         &[('M', "a.rs".to_owned()), ('M', "b.rs".to_owned())],
         &[],
+        0,
         None,
     );
     assert!(listed.files.iter().all(|file| !file.saved));
@@ -171,6 +173,7 @@ fn a_new_file_is_unsaved_whatever_the_unsaved_list_says() {
         Vec::new(),
         &[],
         &["new.rs".to_owned()],
+        0,
         Some(&BTreeSet::new()),
     );
     assert_eq!(listed.unsaved, 1);
@@ -187,6 +190,7 @@ fn files_past_the_limit_are_counted_not_listed() {
         parse_numstat(&numstat),
         &[],
         &["zz-new.rs".to_owned()],
+        0,
         None,
     );
     assert_eq!(listed.files.len(), MAX_CHANGE_FILES);
@@ -205,9 +209,87 @@ fn a_path_named_twice_is_listed_once() {
         parse_numstat("3\t1\ta.rs\x00"),
         &[('M', "a.rs".to_owned())],
         &["a.rs".to_owned()],
+        0,
         None,
     );
     assert_eq!(listed.files, vec![stat("a.rs", 3, 1)]);
+}
+
+#[test]
+fn a_file_saved_as_taken_out_and_written_again_is_there_and_unsaved() {
+    // What git says of a copy that saved `old file.txt` as taken out and then
+    // wrote it again without `git add`: taken out against the base, new in the
+    // folder, and no different from the copy's last save (which has no such file).
+    let saved_elsewhere = BTreeSet::new();
+    let listed = listing(
+        parse_numstat("0\t2\told file.txt\x004\t0\tsaved.rs\x00"),
+        &[
+            ('D', "old file.txt".to_owned()),
+            ('A', "saved.rs".to_owned()),
+        ],
+        &["old file.txt".to_owned()],
+        0,
+        Some(&saved_elsewhere),
+    );
+    assert_eq!(
+        listed.files,
+        vec![
+            // Not gone, not saved, and not new: it was in the base. Its lines are
+            // the caller's to read, as for any new file.
+            stat("old file.txt", 0, 2),
+            FileStat {
+                created: true,
+                saved: true,
+                ..stat("saved.rs", 4, 0)
+            },
+        ]
+    );
+    assert_eq!(listed.unsaved, 1, "the rail must not say all is saved");
+
+    // Only a file the base did not have is new.
+    let listed = listing(
+        parse_numstat("0\t0\todd.bin\x00"),
+        &[],
+        &["odd.bin".to_owned()],
+        0,
+        Some(&saved_elsewhere),
+    );
+    assert!(listed.files[0].created && !listed.files[0].saved);
+}
+
+#[test]
+fn new_files_that_were_not_named_are_counted() {
+    let listed = listing(
+        parse_numstat("1\t0\ta.rs\x00"),
+        &[('M', "a.rs".to_owned())],
+        &["b.rs".to_owned()],
+        5_000,
+        Some(&BTreeSet::new()),
+    );
+    assert_eq!(paths(&listed.files), ["a.rs", "b.rs"]);
+    assert_eq!(listed.more, 5_000);
+    assert_eq!(listed.unsaved, 5_001, "every new file is unsaved");
+}
+
+#[test]
+fn a_great_many_files_are_put_together_quickly() {
+    // Each file's status is looked up, not searched for: this many files searched
+    // one by one would be over a billion comparisons.
+    let count = 40_000;
+    let numstat = (0..count)
+        .map(|n| format!("1\t1\tsrc/deep/folder/file{n:05}.rs"))
+        .collect::<Vec<_>>()
+        .join("\x00");
+    let statuses: Vec<(char, String)> = (0..count)
+        .rev()
+        .map(|n| ('M', format!("src/deep/folder/file{n:05}.rs")))
+        .collect();
+    let untracked: Vec<String> = (0..count).map(|n| format!("new/file{n:05}.rs")).collect();
+    let listed = listing(parse_numstat(&numstat), &statuses, &untracked, 0, None);
+    assert_eq!(listed.files.len(), MAX_CHANGE_FILES);
+    assert_eq!(listed.more, 2 * count - MAX_CHANGE_FILES);
+    assert_eq!(listed.unsaved, 2 * count);
+    assert_eq!(listed.files[0].path, "new/file00000.rs");
 }
 
 #[test]
@@ -355,6 +437,26 @@ fn not_looked_yet_is_not_none_changed() {
         !state.changes["b"].none_changed(),
         "a folder without history cannot say that nothing changed"
     );
+}
+
+#[test]
+fn a_read_that_failed_leaves_no_old_count_behind() {
+    let mut state = CodeState::default();
+    state.apply(&CodeEvent::Changes {
+        session_id: "a".into(),
+        against: Against::LastSave,
+        files: vec![stat("a.rs", 1, 0)],
+        more: 0,
+        unsaved: 1,
+    });
+    state.apply(&CodeEvent::ChangesUnread {
+        session_id: "b".into(),
+    });
+    assert!(state.changes.contains_key("a"), "another session's is kept");
+    state.apply(&CodeEvent::ChangesUnread {
+        session_id: "a".into(),
+    });
+    assert_eq!(state.changes.get("a"), None, "not looked at, not stale");
 }
 
 #[test]

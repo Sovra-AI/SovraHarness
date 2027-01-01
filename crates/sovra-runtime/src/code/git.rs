@@ -170,17 +170,31 @@ async fn git_with(
         let mut err = Vec::new();
         let mut stdout = stdout.take(MAX_OUTPUT_BYTES);
         let mut stderr = stderr.take(MAX_OUTPUT_BYTES);
-        let (read_out, read_err) =
-            tokio::join!(stdout.read_to_end(&mut out), stderr.read_to_end(&mut err),);
-        read_out.and(read_err).map_err(|error| error.to_string())?;
+        let read_out = async {
+            stdout
+                .read_to_end(&mut out)
+                .await
+                .map_err(|error| error.to_string())?;
+            // At the bound git was still writing, and what was read is not the
+            // whole answer. Said at once: git waits for its output to be read and
+            // keeps its error pipe open meanwhile, so waiting for that pipe to end
+            // would wait until the time allowed is up.
+            if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MAX_OUTPUT_BYTES {
+                return Err(TOO_MUCH_OUTPUT.to_owned());
+            }
+            Ok(())
+        };
+        let read_err = async {
+            stderr
+                .read_to_end(&mut err)
+                .await
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        };
+        tokio::try_join!(read_out, read_err)?;
         // Close the pipes first so git can't block writing past the bound.
         drop(stdout);
         drop(stderr);
-        // At the bound git was still writing: it is stopped by the closed pipe,
-        // and what was read is not the whole answer.
-        if u64::try_from(out.len()).unwrap_or(u64::MAX) >= MAX_OUTPUT_BYTES {
-            return Err(TOO_MUCH_OUTPUT.to_owned());
-        }
         let status = child.wait().await.map_err(|error| error.to_string())?;
         Ok::<_, String>(Output {
             stdout: String::from_utf8_lossy(&out).into_owned(),

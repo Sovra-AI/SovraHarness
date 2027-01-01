@@ -776,11 +776,14 @@ impl CodeRuntime {
             goal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut save_tick = tokio::time::interval(saving::LOOK);
             save_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut settle_tick = tokio::time::interval(std::time::Duration::from_secs(1));
+            settle_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let events = actor.events.clone();
             actor.show_unfinished().await;
             loop {
                 actor.save_worked().await;
                 actor.save_due().await;
+                actor.settle_changes();
                 let command = tokio::select! {
                     command = incoming.recv() => match command {
                         Ok(command) => command,
@@ -801,6 +804,8 @@ impl CodeRuntime {
                     _ = save_tick.tick(), if actor.turns_to_save() => continue,
                     // Saved at the top of the loop, also while an agent waits.
                     () = events.news() => continue,
+                    // Counted at the top of the loop, once the settle gap is over.
+                    _ = settle_tick.tick(), if actor.changes.settling() => continue,
                     Ok(session_id) = wakes.recv() => {
                         actor.pending_background.insert(session_id.clone());
                         actor.continue_background(&session_id).await;

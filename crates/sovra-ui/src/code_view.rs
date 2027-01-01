@@ -1674,6 +1674,7 @@ impl CodeView {
             | CodeEvent::Reviewed { .. }
             // Folded into `CodeState.changes`; no page draws the counts yet.
             | CodeEvent::Changes { .. }
+            | CodeEvent::ChangesUnread { .. }
             | CodeEvent::SuggestedServices { .. }
             | CodeEvent::Console { .. }
             | CodeEvent::ApprovalSaved { .. }

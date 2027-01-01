@@ -253,3 +253,61 @@ async fn changes_for_a_session_that_is_not_there_is_an_error() {
     ));
     stop(client).await;
 }
+
+#[tokio::test]
+async fn a_count_that_fails_says_the_old_one_is_no_longer_known() {
+    let repo = crate::code::git::tests::repository();
+    std::fs::write(repo.path().join(".git/index"), "not an index").unwrap();
+    let count = crate::code::changes::count;
+
+    // One Sovra started by itself: no error for a page nobody looks at, and no
+    // old numbers left standing either.
+    let quiet = count("a".into(), repo.path(), None, false).await;
+    assert_eq!(
+        quiet,
+        vec![CodeEvent::ChangesUnread {
+            session_id: "a".into()
+        }]
+    );
+    // One the person asked for says why as well.
+    let asked = count("a".into(), repo.path(), None, true).await;
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert_eq!(asked[0], quiet[0]);
+    assert!(
+        matches!(&asked[1], CodeEvent::GitFailed { session_id, message }
+            if session_id == "a" && !message.is_empty()),
+        "{asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_count_through_the_actor_clears_what_was_counted() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = crate::code::git::tests::repository();
+    let client = client(&temp.path().join("code"));
+    let session = open(&client, repo.path()).await;
+    std::fs::write(repo.path().join("README.md"), "changed\n").unwrap();
+    ask(&client, &session);
+    assert_eq!(counted(&client, &session).await.unsaved, 1);
+
+    std::fs::write(repo.path().join(".git/index"), "not an index").unwrap();
+    // Past the moment in which asking again waits for the read before.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    ask(&client, &session);
+    let id = session.id.clone();
+    let unread = next_for(&client, move |event| {
+        matches!(
+            event,
+            CodeEvent::ChangesUnread { session_id } | CodeEvent::Changes { session_id, .. }
+                if *session_id == id
+        )
+    })
+    .await;
+    assert_eq!(
+        unread,
+        CodeEvent::ChangesUnread {
+            session_id: session.id.clone()
+        }
+    );
+    stop(client).await;
+}

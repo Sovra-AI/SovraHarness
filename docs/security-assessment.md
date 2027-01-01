@@ -1021,11 +1021,16 @@ not permission. That is the same kind of label as on a message, not an enforced
 barrier. The note never crosses projects and grants nothing: each agent's own
 permission mode still decides every step.
 A session's own copy (a Git worktree) keeps edits apart. It is not a sandbox.
-After a session's turn ends, and after its work is saved or brought into the project,
+After a session's turn ends, after its work is saved or brought into the project, and
+while a turn runs after a step changed a file (at most once every three seconds for a
+session, and never while an earlier count of it is still being read),
 Sovra counts the lines each file gained and lost with `git diff --numstat` and a list of
 new files, in the session's folder only. It is a read: nothing is staged, saved or
 fetched, no outside diff program or text converter the project names is used, a new
-file over 1 MB is listed without being read, and a new link is never followed. Like the status Sovra already reads there,
+file over 1 MB is listed without being read, and a new link is never followed. Of a
+folder's new files only the first 200 by name are kept and read, however many git
+lists; the rest are counted. When git cannot answer, Sovra drops the count it held
+for that session; it does not go on showing the old one. Like the status Sovra already reads there,
 git may run a content filter or file monitor the repository's own settings name. The
 counts stay on the computer: a paired phone cannot ask for them and is not sent them.
 When an agent's work can't be brought into the project because the project folder has
