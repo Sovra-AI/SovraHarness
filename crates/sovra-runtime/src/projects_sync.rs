@@ -274,6 +274,7 @@ pub(crate) fn live_project_summary_markdown(live: &LiveProjectState) -> String {
 
 /// Materializes a folded [`LiveProjectState`] into `book` as a linked local [`Project`],
 /// preserving local-only `code_projects`, private `chats`, and unrelated `sources`.
+/// However much of it is new, it is one change of the project.
 pub(crate) fn apply_live_project_to_book(
     book: &mut ProjectBook,
     local_id: &str,
@@ -283,6 +284,7 @@ pub(crate) fn apply_live_project_to_book(
     written_fingerprint: String,
     now: Timestamp,
 ) -> Result<Project, ProjectError> {
+    let before = book.get(local_id).map_or(0, |project| project.revision);
     let name = clean_title(&live.name, "Shared project", MAX_PROJECT_NAME);
     if book.get(local_id).is_none() {
         book.create(local_id, &name, now)?;
@@ -358,7 +360,8 @@ pub(crate) fn apply_live_project_to_book(
         note: note_path.to_path_buf(),
         written: written_fingerprint,
     };
-    book.set_joined(local_id, home, joined, now)
+    book.set_joined(local_id, home, joined, now)?;
+    book.as_one_change(local_id, before)
 }
 
 #[cfg(test)]
@@ -484,16 +487,30 @@ mod tests {
                 active: true,
             },
         );
-        let applied = apply_live_project_to_book(
-            &mut updated_book,
-            "live-1",
-            &live,
-            Path::new("/tmp/proj"),
-            Path::new("/tmp/proj/live.md"),
-            "fp".into(),
-            Timestamp(1000),
-        )
-        .expect("apply");
+        let join = |book: &mut ProjectBook, live: &LiveProjectState, at: i64| {
+            apply_live_project_to_book(
+                book,
+                "live-1",
+                live,
+                Path::new("/tmp/proj"),
+                Path::new("/tmp/proj/live.md"),
+                "fp".into(),
+                Timestamp(at),
+            )
+            .expect("apply")
+        };
+        // The store takes only the next revision. A join that counted each of its
+        // steps could never be saved, and nothing after it was saved either.
+        let mut empty = ProjectBook::default();
+        let first = join(&mut empty, &live, 1000);
+        assert_eq!(first.revision, 1);
+        assert_eq!(empty.get("live-1"), Some(&first));
+        assert_eq!(join(&mut empty, &live, 1001).revision, 1, "nothing is new");
+        live.about = "Shared remodel, phase two".into();
+        assert_eq!(join(&mut empty, &live, 1002).revision, 2);
+        live.about = "Shared remodel".into();
+        let applied = join(&mut updated_book, &live, 1000);
+        assert_eq!(applied.revision, 2);
         assert_eq!(applied.name, "Kitchen");
         assert_eq!(applied.about, "Shared remodel");
         assert_eq!(applied.board.cards.len(), 1);
