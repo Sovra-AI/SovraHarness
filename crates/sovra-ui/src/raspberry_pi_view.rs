@@ -2,7 +2,7 @@
 
 use crate::{
     RuntimeClient,
-    design::{self, SovraStyled as _, Surface, TextRole},
+    design::{self, SovraStyled as _, TextRole},
     model_connection_editor::field,
     models_view::{ModelsView, caption},
 };
@@ -514,8 +514,7 @@ impl ModelsView {
                     .aria_label(text.clone())
                     .w_full()
                     .min_w_0()
-                    .p(t.space.small)
-                    .sovra_surface(Surface::Matte, cx)
+                    .pt(t.space.small)
                     .whitespace_normal()
                     .sovra_text(TextRole::Body, cx)
                     .child(

@@ -217,6 +217,11 @@ pub struct ModelsView {
     pub(crate) groups: sovra_core::group::GroupsView,
     pub(crate) groups_form: crate::groups_view::GroupsForm,
     pub(crate) connections_scroll: gpui_kit::ScrollHandle,
+    /// How far down Connections home was scrolled when a connection was opened.
+    pub(crate) connections_home_at: gpui_kit::Point<gpui_kit::Pixels>,
+    /// Measured room of the Connections search bar and page, in points.
+    pub(crate) connections_bar_size: Option<(u16, u16)>,
+    pub(crate) connections_page_size: Option<(u16, u16)>,
     /// How long the chat AI thinks and an AI per question difficulty, drawn under
     /// the chat AI on the model home. The shell owns that view. It holds this one,
     /// so it is held weakly here.
@@ -511,6 +516,9 @@ impl ModelsView {
             groups: sovra_core::group::GroupsView::default(),
             groups_form,
             connections_scroll: gpui_kit::ScrollHandle::new(),
+            connections_home_at: gpui_kit::Point::default(),
+            connections_bar_size: None,
+            connections_page_size: None,
             ai_tiers: None,
             home_scroll: gpui_kit::ScrollHandle::new(),
             connection_search,

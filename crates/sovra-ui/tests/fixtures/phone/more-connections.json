@@ -16,9 +16,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1081.0,
+        "x": 1083.0,
         "y": 0.0,
-        "width": 169.0,
+        "width": 167.0,
         "height": 33.0
       }
     },
@@ -40,12 +40,12 @@
       "bounds": {
         "x": 12.0,
         "y": 7.5,
-        "width": 1069.0,
+        "width": 1071.0,
         "height": 18.0
       }
     },
     {
-      "target": "6e12bf86b8eb7bbf",
+      "target": "2c35e821dcffafa1",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -65,7 +65,17 @@
       }
     },
     {
-      "target": "a7a31be7634f0f21",
+      "target": "847b97eb48f4beb8",
+      "visible": true,
+      "bounds": {
+        "x": 256.0,
+        "y": 34.0,
+        "width": 1024.0,
+        "height": 60.0
+      }
+    },
+    {
+      "target": "c4cc787f0d584ae4",
       "visible": true,
       "bounds": {
         "x": 256.0,
@@ -75,986 +85,1312 @@
       }
     },
     {
-      "target": "9d8f7ab14edf7fc0",
+      "target": "87bf8c7d555e5eae",
       "label": "Collapse sidebar",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 221.0,
+        "x": 222.0,
         "y": 42.0,
         "width": 22.0,
         "height": 28.0
       }
     },
     {
-      "target": "b1d30f56c97b5b86",
+      "target": "e9930da20af7ed2c",
+      "label": "Check links",
+      "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 272.0,
+        "x": 1009.0,
         "y": 50.0,
-        "width": 992.0,
-        "height": 2079.5
+        "width": 143.0,
+        "height": 36.0
       }
     },
     {
-      "target": "e459a54b8a904b32",
+      "target": "285f5fa225ac76f4",
       "label": "Connections",
-      "role": "ScrollView",
+      "role": "Heading",
       "visible": true,
       "bounds": {
-        "x": 272.0,
-        "y": 50.0,
-        "width": 992.0,
-        "height": 808.0
+        "x": 384.0,
+        "y": 51.0,
+        "width": 185.0,
+        "height": 33.5
       }
     },
     {
-      "target": "c036f3a86838116a",
+      "target": "158892fa5873a61f",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
       "bounds": {
         "x": 8.0,
         "y": 78.0,
-        "width": 239.0,
+        "width": 240.0,
         "height": 36.0
       }
     },
     {
-      "target": "02790a6977720701",
-      "label": "Check links",
-      "role": "Button",
+      "target": "d66d1b361fc43cb2",
+      "label": "Connections",
+      "role": "ScrollView",
       "visible": true,
       "bounds": {
-        "x": 1113.0,
-        "y": 97.5,
-        "width": 151.0,
-        "height": 36.0
+        "x": 256.0,
+        "y": 94.0,
+        "width": 1024.0,
+        "height": 780.0
       }
     },
     {
-      "target": "b510c572597a08e0",
+      "target": "87b223bb5f0114ea",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 94.0,
+        "width": 768.0,
+        "height": 1283.5
+      }
+    },
+    {
+      "target": "9c7eee2c3907ce47",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 110.0,
+        "width": 768.0,
+        "height": 42.0
+      }
+    },
+    {
+      "target": "bb4d6f0e7369d53a",
+      "visible": true,
+      "bounds": {
+        "x": 389.0,
+        "y": 115.0,
+        "width": 758.0,
+        "height": 32.0
+      }
+    },
+    {
+      "target": "efccf13ebc3fd723",
       "label": "Chat",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 106.0,
-        "width": 239.0,
+        "y": 116.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "9675ce4392c154ff",
+      "target": "4e81a4e4721c2c6e",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 111.0,
-        "width": 201.0,
+        "y": 121.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "926edb8b815e5098",
+      "target": "45e9756319a09e67",
+      "label": "Find a connection",
+      "role": "TextInput",
       "visible": true,
       "bounds": {
-        "x": 16.0,
-        "y": 113.0,
-        "width": 14.0,
-        "height": 14.0
+        "x": 420.0,
+        "y": 121.0,
+        "width": 716.0,
+        "height": 20.0
       }
     },
     {
-      "target": "544d9685f72f3529",
+      "target": "0741c543e99f7db4",
       "label": "Sidebar navigation",
       "role": "ScrollView",
       "visible": true,
       "bounds": {
         "x": 8.0,
         "y": 122.0,
-        "width": 239.0,
-        "height": 430.0
+        "width": 240.0,
+        "height": 440.0
       }
     },
     {
-      "target": "d0b0cff6bb35a8eb",
+      "target": "fda678626ec8980b",
+      "visible": true,
+      "bounds": {
+        "x": 16.0,
+        "y": 123.0,
+        "width": 14.0,
+        "height": 14.0
+      }
+    },
+    {
+      "target": "eeec23d5c926a340",
       "label": "Projects",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 136.0,
-        "width": 239.0,
+        "y": 146.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "645c958809630585",
+      "target": "ac5ca32aea8ddab4",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 141.0,
-        "width": 201.0,
+        "y": 151.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "7ce7da4a7c6d76a8",
+      "target": "35a0c327db42392c",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 143.0,
+        "y": 153.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "74c933bc89c48efc",
-      "label": "Sovra on your phone",
+      "target": "2839a25747f04c2b",
       "visible": true,
       "bounds": {
-        "x": 272.0,
-        "y": 157.5,
-        "width": 992.0,
-        "height": 130.5
+        "x": 384.0,
+        "y": 166.0,
+        "width": 768.0,
+        "height": 18.0
       }
     },
     {
-      "target": "db0b6a59a2669033",
+      "target": "f3cdb29c5d11f346",
+      "label": "0 linked",
+      "visible": true,
+      "bounds": {
+        "x": 392.0,
+        "y": 166.0,
+        "width": 77.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "380245a745001bcc",
+      "label": "3 working on it",
+      "visible": true,
+      "bounds": {
+        "x": 485.0,
+        "y": 166.0,
+        "width": 127.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "8775b19beea12dea",
+      "label": "7 ready to add",
+      "visible": true,
+      "bounds": {
+        "x": 628.0,
+        "y": 166.0,
+        "width": 120.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "b00c1d5add2c36e0",
       "label": "Code",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 166.0,
-        "width": 239.0,
+        "y": 176.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "b6d6b836883ee1a1",
+      "target": "61a77c8a31ffabc0",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 171.0,
-        "width": 201.0,
+        "y": 181.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "347bd61f0c4093fc",
+      "target": "f4de28c106c7cdc7",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 173.0,
+        "y": 183.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "43738c30d04e29bb",
+      "target": "acb2bc775fb52d90",
       "label": "Skills",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 196.0,
-        "width": 239.0,
+        "y": 206.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "d9a307728abaf3ab",
+      "target": "572f95742eb437f9",
+      "label": "Your connections",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 208.0,
+        "width": 768.0,
+        "height": 26.5
+      }
+    },
+    {
+      "target": "3a62a040b90f9f9b",
+      "label": "Your connections",
+      "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 208.0,
+        "width": 768.0,
+        "height": 185.5
+      }
+    },
+    {
+      "target": "6be229eba95b7a48",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 201.0,
-        "width": 201.0,
+        "y": 211.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "a5563600d5d37bc1",
+      "target": "b2d2eab97ba057d2",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 203.0,
+        "y": 213.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "a2be3a00acaa935e",
-      "label": "Install on Android. Untested on a phone",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 289.0,
-        "y": 213.0,
-        "width": 475.0,
-        "height": 58.0
-      }
-    },
-    {
-      "target": "0634ee99c609e080",
-      "label": "Install on iPhone or iPad. Untested on a phone",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 772.0,
-        "y": 213.0,
-        "width": 475.0,
-        "height": 58.0
-      }
-    },
-    {
-      "target": "5816df565b9d39b9",
+      "target": "ed3d2adfaf9a5572",
       "label": "Plugins",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 226.0,
-        "width": 239.0,
+        "y": 236.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "25a653c5698153e8",
+      "target": "0906e2f542ba42ef",
+      "label": "Connect Google",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 236.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "3e5f21150848d6bd",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 236.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "7de6a40bbc2339ad",
+      "label": "Google",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 240.5,
+        "width": 559.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "f96d22bba127557d",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 231.0,
-        "width": 201.0,
+        "y": 241.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "5874da4cc73984a2",
+      "target": "982b8a9a0cea86be",
+      "label": "Working on it",
+      "visible": true,
+      "bounds": {
+        "x": 1003.0,
+        "y": 242.0,
+        "width": 113.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "fb57248297144b21",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 233.0,
+        "y": 243.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "2a150ec7dd0a5821",
+      "target": "5fe81ef005b9095b",
+      "label": "Sign in with Google in your browser and choose what Sovra may use.",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 264.0,
+        "width": 680.0,
+        "height": 19.5
+      }
+    },
+    {
+      "target": "d5ca61f7d6d395bd",
       "label": "Team",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 256.0,
-        "width": 239.0,
+        "y": 266.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "746fec32f2a79ff7",
+      "target": "de5d4a82d1802dd2",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 261.0,
-        "width": 201.0,
+        "y": 271.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "a050ce5c5eebbd9a",
+      "target": "cb9bdd73908bdac6",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 263.0,
+        "y": 273.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "88f18e08db43d2a6",
+      "target": "db4ffc9e2f06dd26",
+      "label": "Connect GitHub",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 289.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "4040b63b812e3423",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 289.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "db46990dd9088d10",
+      "label": "GitHub",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 293.5,
+        "width": 559.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "6df0de661ba6eabe",
+      "label": "Working on it",
+      "visible": true,
+      "bounds": {
+        "x": 1003.0,
+        "y": 295.0,
+        "width": 113.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "0e0cae98586ced87",
       "label": "Artifacts",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 286.0,
-        "width": 239.0,
+        "y": 296.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "bd4b0006a52fbe6c",
+      "target": "7267b101c5152c0f",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 291.0,
-        "width": 201.0,
+        "y": 301.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "6bc25d648d09c663",
+      "target": "0df0f0cf3e391089",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 293.0,
+        "y": 303.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "fcab4eb28de2ccdd",
-      "label": "0 linked",
+      "target": "206d9dde25463021",
+      "label": "Approve Sovra on GitHub's page and it can help with your code projects there.",
       "visible": true,
       "bounds": {
-        "x": 272.0,
-        "y": 312.0,
-        "width": 100.0,
-        "height": 26.0
+        "x": 436.0,
+        "y": 317.0,
+        "width": 680.0,
+        "height": 19.5
       }
     },
     {
-      "target": "31b04879bbd9dd83",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 312.0,
-        "width": 992.0,
-        "height": 26.0
-      }
-    },
-    {
-      "target": "967d49a448d43a85",
-      "label": "3 working on it",
-      "visible": true,
-      "bounds": {
-        "x": 380.0,
-        "y": 312.0,
-        "width": 150.0,
-        "height": 26.0
-      }
-    },
-    {
-      "target": "d180cb77752709de",
-      "label": "7 ready to add",
-      "visible": true,
-      "bounds": {
-        "x": 538.0,
-        "y": 312.0,
-        "width": 143.0,
-        "height": 26.0
-      }
-    },
-    {
-      "target": "cb32437cfdce3db1",
+      "target": "61618084125e3ed9",
       "label": "Schedules",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 316.0,
-        "width": 239.0,
+        "y": 326.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "d51380d83fa1c37a",
+      "target": "84b399840446b0cc",
       "label": "2",
       "visible": true,
       "bounds": {
-        "x": 223.0,
-        "y": 319.0,
+        "x": 224.0,
+        "y": 329.0,
         "width": 16.0,
         "height": 22.0
       }
     },
     {
-      "target": "7fc2647edb5aeb94",
+      "target": "7b1d3182992980c6",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 321.0,
-        "width": 177.0,
+        "y": 331.0,
+        "width": 178.0,
         "height": 17.5
       }
     },
     {
-      "target": "08110c86adecfb58",
+      "target": "0029684e8626123a",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 323.0,
+        "y": 333.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "c1d48d6f6c85b27f",
+      "target": "0f4d664fbfd76096",
+      "label": "Connect Microsoft 365",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 342.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "45a6530706e79b4e",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 342.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "307985f519e6e406",
+      "label": "Microsoft 365",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 346.5,
+        "width": 559.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "7329bf16316826ef",
+      "label": "Working on it",
+      "visible": true,
+      "bounds": {
+        "x": 1003.0,
+        "y": 348.0,
+        "width": 113.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "fb34ac26513b8fcb",
       "label": "Workflows",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 346.0,
-        "width": 239.0,
+        "y": 356.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "805e18a941cc5fef",
+      "target": "e5587d38b6d65b06",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 351.0,
-        "width": 201.0,
+        "y": 361.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "545559b82438ac65",
+      "target": "2139aca991589b40",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 353.0,
+        "y": 363.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "3f6a19b1ca52bc63",
+      "target": "1a0f1e85b6012efd",
+      "label": "Connect your own Outlook, OneDrive and other Microsoft services with guided setup.",
       "visible": true,
       "bounds": {
-        "x": 272.0,
-        "y": 362.0,
-        "width": 768.0,
-        "height": 32.0
+        "x": 436.0,
+        "y": 370.0,
+        "width": 680.0,
+        "height": 19.5
       }
     },
     {
-      "target": "f6aa50eed4a8069a",
-      "label": "Find a connection",
-      "role": "TextInput",
-      "visible": true,
-      "bounds": {
-        "x": 303.0,
-        "y": 368.0,
-        "width": 726.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "0239347af3f49b10",
+      "target": "27ee2bec21707e5c",
       "label": "Groups",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 376.0,
-        "width": 239.0,
+        "y": 386.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "6c02e800e469228e",
+      "target": "4eb03def68bc09ee",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 381.0,
-        "width": 201.0,
+        "y": 391.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "1493db006d09ebd6",
+      "target": "4133ca484ab8858e",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 383.0,
+        "y": 393.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "843b67dc90f51a60",
+      "target": "83ca75da1b59922f",
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 406.0,
-        "width": 239.0,
+        "y": 416.0,
+        "width": 240.0,
         "height": 26.0
       }
     },
     {
-      "target": "29210749a6770f0b",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 418.0,
-        "width": 992.0,
-        "height": 520.5
-      }
-    },
-    {
-      "target": "60172c2215c05739",
+      "target": "ebd81e58b2060134",
       "label": "Models",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 434.0,
-        "width": 239.0,
+        "y": 444.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "d059c00e9b6dfc69",
+      "target": "9421df00a877df19",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 439.0,
-        "width": 201.0,
+        "y": 449.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "9008e088fc008bca",
+      "target": "0bac9d0d6c701e52",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 441.0,
+        "y": 451.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "fc17ba17b7cc0465",
+      "target": "f8e1903b067c8b68",
       "label": "Training",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 464.0,
-        "width": 239.0,
+        "y": 474.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "2fc41e76355e1d40",
+      "target": "64c5146219f42165",
+      "label": "AI that answers you",
+      "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 476.5,
+        "width": 768.0,
+        "height": 260.0
+      }
+    },
+    {
+      "target": "b519d796ea3ce454",
+      "label": "AI that answers you",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 392.0,
+        "y": 476.5,
+        "width": 752.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "8a8570988287a9e5",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 469.0,
-        "width": 201.0,
+        "y": 479.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "fc7b1dabc7d440e1",
+      "target": "b6fcf4f06303a7ae",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 471.0,
+        "y": 481.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "8f729d0f777b60ef",
-      "visible": true,
-      "bounds": {
-        "x": 272.0,
-        "y": 474.5,
-        "width": 320.0,
-        "height": 203.0
-      }
-    },
-    {
-      "target": "79f2eee4c157caa2",
-      "visible": true,
-      "bounds": {
-        "x": 608.0,
-        "y": 474.5,
-        "width": 320.0,
-        "height": 203.0
-      }
-    },
-    {
-      "target": "8d59a90c1409927b",
-      "visible": true,
-      "bounds": {
-        "x": 944.0,
-        "y": 474.5,
-        "width": 320.0,
-        "height": 203.0
-      }
-    },
-    {
-      "target": "03a64ffb45a5b0e6",
-      "label": "An online AI",
-      "visible": true,
-      "bounds": {
-        "x": 345.0,
-        "y": 491.5,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "ef420ee411679dc4",
-      "label": "An AI on this computer",
-      "visible": true,
-      "bounds": {
-        "x": 681.0,
-        "y": 491.5,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "915f12c6a1365a07",
-      "label": "Another compatible service",
-      "visible": true,
-      "bounds": {
-        "x": 1017.0,
-        "y": 491.5,
-        "width": 230.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "d130dc122394e051",
+      "target": "83eb0165ff915097",
       "label": "Knowledge",
       "role": "Button",
       "visible": true,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 494.0,
-        "width": 239.0,
+        "y": 504.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "9bbfc235a0bd52e1",
+      "target": "bdd46f0a07684cc6",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 499.0,
-        "width": 201.0,
+        "y": 509.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "ce624969ed82ad03",
+      "target": "136fb55b2287d2fb",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 501.0,
+        "y": 511.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "0ed099bec3d2f982",
-      "label": "Not linked",
+      "target": "9ca7d07a7118fae7",
+      "label": "Link an online AI",
+      "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 345.0,
-        "y": 516.0,
-        "width": 230.0,
-        "height": 20.0
+        "x": 384.0,
+        "y": 526.5,
+        "width": 768.0,
+        "height": 51.0
       }
     },
     {
-      "target": "cb9755f1cd655bdc",
-      "label": "Not linked",
+      "target": "2a31295d7a421175",
       "visible": true,
       "bounds": {
-        "x": 681.0,
-        "y": 516.0,
-        "width": 230.0,
-        "height": 20.0
+        "x": 384.0,
+        "y": 526.5,
+        "width": 768.0,
+        "height": 51.0
       }
     },
     {
-      "target": "e56c397db5185f76",
+      "target": "885cb48c280c233b",
+      "label": "An online AI",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 530.5,
+        "width": 581.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "24b5c897b225ca39",
+      "label": "Not linked",
+      "visible": true,
+      "bounds": {
+        "x": 1025.0,
+        "y": 532.0,
+        "width": 91.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "6489b76530e89ff8",
       "label": "Connections",
       "role": "Button",
       "visible": true,
       "checked": true,
       "bounds": {
         "x": 8.0,
-        "y": 524.0,
-        "width": 239.0,
+        "y": 534.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "75d5f19ec6a38499",
+      "target": "6b4a834d61894bc1",
       "visible": true,
       "bounds": {
         "x": 38.0,
-        "y": 529.0,
-        "width": 201.0,
+        "y": 539.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "b07adf6c7ea568dd",
+      "target": "7fd37291a33424fb",
       "visible": true,
       "bounds": {
         "x": 16.0,
-        "y": 531.0,
+        "y": 541.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "4d33afe6ae8526f3",
-      "label": "Not linked",
-      "visible": true,
-      "bounds": {
-        "x": 1017.0,
-        "y": 538.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "20f13ae85cff72c5",
+      "target": "9a54d2ddd0005e84",
       "label": "Use an AI on the internet when you want Sovra to answer from there.",
       "visible": true,
       "bounds": {
-        "x": 289.0,
-        "y": 544.0,
-        "width": 286.0,
-        "height": 63.0
+        "x": 436.0,
+        "y": 554.0,
+        "width": 680.0,
+        "height": 19.5
       }
     },
     {
-      "target": "19b6a3569add1907",
-      "label": "Use a free AI that stays on this computer.",
-      "visible": true,
-      "bounds": {
-        "x": 625.0,
-        "y": 544.0,
-        "width": 286.0,
-        "height": 42.0
-      }
-    },
-    {
-      "target": "5805256e3e869db2",
-      "label": "Connect a different AI service you already run.",
-      "visible": true,
-      "bounds": {
-        "x": 961.0,
-        "y": 566.5,
-        "width": 286.0,
-        "height": 42.0
-      }
-    },
-    {
-      "target": "5a31ae52308c693e",
+      "target": "0f82fdc483abe14e",
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 569.0,
-        "width": 239.0,
+        "y": 570.0,
+        "width": 240.0,
         "height": 200.0
       }
     },
     {
-      "target": "145122b19d685590",
+      "target": "4eb51475dd4d342a",
       "visible": true,
       "bounds": {
         "x": 33.0,
-        "y": 572.0,
-        "width": 205.0,
+        "y": 573.0,
+        "width": 206.0,
         "height": 24.0
       }
     },
     {
-      "target": "3a43523d50f9cf57",
+      "target": "7fd393542b5aaeb1",
       "label": "Search chats",
       "role": "TextInput",
       "visible": true,
       "bounds": {
         "x": 41.0,
-        "y": 574.0,
-        "width": 189.0,
+        "y": 575.0,
+        "width": 190.0,
         "height": 20.0
       }
     },
     {
-      "target": "dc49972604c23f03",
+      "target": "ff6f4403a30b5c55",
+      "label": "Use an AI on this computer",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 579.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "04cb744312da5d9d",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 579.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "dd31c68c7df63fb5",
+      "label": "An AI on this computer",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 583.5,
+        "width": 581.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "0079e7f03836d616",
+      "label": "Not linked",
+      "visible": true,
+      "bounds": {
+        "x": 1025.0,
+        "y": 585.0,
+        "width": 91.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "e347815b5ec3d3a9",
       "label": "Filter conversations",
       "role": "RadioGroup",
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 603.0,
-        "width": 239.0,
+        "y": 604.0,
+        "width": 240.0,
         "height": 32.0
       }
     },
     {
-      "target": "ba6c87bee3dea93a",
+      "target": "42c27d86ff0c1c3b",
       "label": "Chats",
       "role": "Button",
       "visible": true,
       "bounds": {
         "x": 10.0,
-        "y": 605.0,
-        "width": 116.5,
+        "y": 606.0,
+        "width": 117.0,
         "height": 28.0
       }
     },
     {
-      "target": "13b2caf2a5e5fd41",
+      "target": "d2248b3edfcf9442",
       "label": "Scheduled",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 128.5,
-        "y": 605.0,
-        "width": 116.5,
+        "x": 129.0,
+        "y": 606.0,
+        "width": 117.0,
         "height": 28.0
       }
     },
     {
-      "target": "d5c6ea1ea0f08ebf",
-      "label": "Link an online AI",
-      "role": "Button",
+      "target": "ce07309ebf851b7e",
+      "label": "Use a free AI that stays on this computer.",
       "visible": true,
       "bounds": {
-        "x": 400.0,
-        "y": 624.5,
-        "width": 175.0,
-        "height": 36.0
+        "x": 436.0,
+        "y": 607.0,
+        "width": 680.0,
+        "height": 19.5
       }
     },
     {
-      "target": "59f5152bfb81ec73",
-      "label": "Use an AI on this computer",
-      "role": "Button",
-      "visible": true,
-      "bounds": {
-        "x": 660.0,
-        "y": 624.5,
-        "width": 251.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "6a8f6772b7e83098",
+      "target": "467b6d6a7f4bcbde",
       "label": "Add a compatible service",
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1013.0,
-        "y": 624.5,
-        "width": 234.0,
-        "height": 36.0
+        "x": 384.0,
+        "y": 632.5,
+        "width": 768.0,
+        "height": 51.0
       }
     },
     {
-      "target": "f7145cdfac5b3a57",
+      "target": "28d7d2ba7b1e4cb5",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 632.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "f15ea9db082d5d5d",
+      "label": "Another compatible service",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 636.5,
+        "width": 581.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "5556359901ce3409",
+      "label": "Not linked",
+      "visible": true,
+      "bounds": {
+        "x": 1025.0,
+        "y": 638.0,
+        "width": 91.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "ab8fcc490a29259a",
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 639.0,
-        "width": 239.0,
+        "y": 640.0,
+        "width": 240.0,
         "height": 70.0
       }
     },
     {
-      "target": "90451dd3265635f7",
+      "target": "fa0a9ff79a66a136",
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 639.0,
-        "width": 239.0,
+        "y": 640.0,
+        "width": 240.0,
         "height": 130.0
       }
     },
     {
-      "target": "639d9de5bf7b9747",
+      "target": "f699092472cb1b82",
+      "label": "Connect a different AI service you already run.",
       "visible": true,
       "bounds": {
-        "x": 272.0,
-        "y": 693.5,
-        "width": 320.0,
-        "height": 245.0
+        "x": 436.0,
+        "y": 660.0,
+        "width": 680.0,
+        "height": 19.5
       }
     },
     {
-      "target": "cb2831c478e6fc8b",
+      "target": "7e414aca3200163e",
+      "label": "Coming soon",
+      "role": "Button",
+      "visible": true,
+      "disabled": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 685.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "538f41d069814aa3",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 685.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "b1d116a322a51bd2",
       "label": "Microsoft Foundry (Azure)",
       "visible": true,
       "bounds": {
-        "x": 345.0,
-        "y": 710.5,
-        "width": 230.0,
-        "height": 45.0
+        "x": 436.0,
+        "y": 689.5,
+        "width": 601.0,
+        "height": 21.5
       }
     },
     {
-      "target": "9ce21bf19fa64f81",
+      "target": "c58baf622a54e2a9",
       "label": "Coming soon",
       "visible": true,
       "bounds": {
-        "x": 345.0,
-        "y": 757.5,
-        "width": 230.0,
-        "height": 20.0
+        "x": 1045.0,
+        "y": 691.0,
+        "width": 99.0,
+        "height": 18.0
       }
     },
     {
-      "target": "f8828caee89c0ae9",
+      "target": "963598685055191d",
+      "label": "Use the AI models your organization runs on Microsoft Azure, including Claude and OpenAI models.",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 713.0,
+        "width": 708.0,
+        "height": 19.5
+      }
+    },
+    {
+      "target": "ad03b887005f96b6",
+      "label": "Chat apps",
+      "role": "Group",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 760.5,
+        "width": 768.0,
+        "height": 154.0
+      }
+    },
+    {
+      "target": "68fcc8d95650c10f",
+      "label": "Chat apps",
+      "role": "Heading",
+      "visible": true,
+      "bounds": {
+        "x": 392.0,
+        "y": 760.5,
+        "width": 752.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "ec973e3c540ca721",
       "label": "Take a guided tour",
       "role": "Button",
       "visible": true,
       "bounds": {
         "x": 8.0,
         "y": 782.0,
-        "width": 239.0,
+        "width": 240.0,
         "height": 36.0
       }
     },
     {
-      "target": "e2a8d83a5943110c",
-      "label": "Use the AI models your organization runs on Microsoft Azure, including Claude and OpenAI models.",
+      "target": "343ce8a344d8cd86",
+      "label": "Connect WhatsApp",
+      "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 289.0,
-        "y": 785.5,
-        "width": 286.0,
-        "height": 84.0
+        "x": 384.0,
+        "y": 810.5,
+        "width": 768.0,
+        "height": 51.0
       }
     },
     {
-      "target": "02ed487fa0ef56bd",
+      "target": "b50249f0252c7e19",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 810.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "33eb86cf07f9c0e5",
+      "label": "WhatsApp",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 814.5,
+        "width": 581.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "2bcf5f5e7b7aa4b8",
+      "label": "Not linked",
+      "visible": true,
+      "bounds": {
+        "x": 1025.0,
+        "y": 816.0,
+        "width": 91.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "d7f543863d35d352",
       "label": "Account & security",
       "role": "Button",
       "visible": true,
       "bounds": {
         "x": 8.0,
         "y": 822.0,
-        "width": 239.0,
+        "width": 240.0,
         "height": 44.0
+      }
+    },
+    {
+      "target": "77adf58058727aee",
+      "label": "Message Sovra from your own WhatsApp after you link this computer.",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 838.0,
+        "width": 680.0,
+        "height": 19.5
+      }
+    },
+    {
+      "target": "182497eec022385f",
+      "label": "Connect Telegram",
+      "role": "Button",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 863.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "96d7006a8b90ffb9",
+      "visible": true,
+      "bounds": {
+        "x": 384.0,
+        "y": 863.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "524ed95a2722a276",
+      "label": "Telegram",
+      "visible": true,
+      "bounds": {
+        "x": 436.0,
+        "y": 867.5,
+        "width": 581.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "be49d9bc7657918a",
+      "label": "Not linked",
+      "visible": true,
+      "bounds": {
+        "x": 1025.0,
+        "y": 869.0,
+        "width": 91.0,
+        "height": 18.0
       }
     },
     {
@@ -1062,7 +1398,7 @@
       "visible": true,
       "bounds": {
         "x": 8.0,
-        "y": 878.5,
+        "y": 878.0,
         "width": 60.0,
         "height": 18.0
       }
@@ -1073,9 +1409,9 @@
       "role": "Button",
       "visible": true,
       "bounds": {
-        "x": 1255.0,
-        "y": 878.5,
-        "width": 17.0,
+        "x": 1220.0,
+        "y": 878.0,
+        "width": 52.0,
         "height": 18.0
       }
     },
@@ -1090,478 +1426,257 @@
       }
     },
     {
-      "target": "54f4490fe703a179",
+      "target": "49862b451b07f967",
       "label": "Settings",
       "role": "Button",
       "visible": false,
       "checked": false,
       "bounds": {
         "x": 8.0,
-        "y": 554.0,
-        "width": 239.0,
+        "y": 564.0,
+        "width": 240.0,
         "height": 28.0
       }
     },
     {
-      "target": "54c29653ec5ed2d8",
+      "target": "bad1d197f9b50899",
       "visible": false,
       "bounds": {
         "x": 38.0,
-        "y": 559.0,
-        "width": 201.0,
+        "y": 569.0,
+        "width": 202.0,
         "height": 17.5
       }
     },
     {
-      "target": "adf1cd736db1e2f7",
+      "target": "fa08933e4127e1d0",
       "visible": false,
       "bounds": {
         "x": 16.0,
-        "y": 561.0,
+        "y": 571.0,
         "width": 14.0,
         "height": 14.0
       }
     },
     {
-      "target": "fecd9f16a2f74ac4",
-      "label": "Coming soon",
-      "role": "Button",
-      "visible": false,
-      "disabled": true,
-      "bounds": {
-        "x": 448.0,
-        "y": 885.5,
-        "width": 127.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "9014007e9fc2fb5a",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 962.5,
-        "width": 992.0,
-        "height": 258.0
-      }
-    },
-    {
-      "target": "c01910c7a9b1f19a",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1019.0,
-        "width": 320.0,
-        "height": 201.5
-      }
-    },
-    {
-      "target": "0aff629bef7bcbff",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 1019.0,
-        "width": 320.0,
-        "height": 201.5
-      }
-    },
-    {
-      "target": "346d0ffbc2aef3d6",
-      "label": "WhatsApp",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1036.0,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "6a344096d4f39455",
-      "label": "Telegram",
-      "visible": false,
-      "bounds": {
-        "x": 681.0,
-        "y": 1036.0,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "70b694354c86c167",
-      "label": "Not linked",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1060.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "2a31ae03b6894d50",
-      "label": "Not linked",
-      "visible": false,
-      "bounds": {
-        "x": 681.0,
-        "y": 1060.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "7b80fd1893a2a7bd",
-      "label": "Message Sovra from your own WhatsApp after you link this computer.",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1088.5,
-        "width": 286.0,
-        "height": 63.0
-      }
-    },
-    {
-      "target": "8429b068e0ff0630",
+      "target": "d2f89e1962daa9a7",
       "label": "Talk to Sovra from Telegram after you link your bot.",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 1088.5,
-        "width": 286.0,
-        "height": 42.0
+        "x": 436.0,
+        "y": 891.0,
+        "width": 680.0,
+        "height": 19.5
       }
     },
     {
-      "target": "d26f8eab93c5a55e",
-      "label": "Connect WhatsApp",
-      "role": "Button",
+      "target": "99b10dfddd38a9b0",
+      "label": "Files and storage",
+      "role": "Group",
       "visible": false,
       "bounds": {
-        "x": 408.0,
-        "y": 1167.5,
-        "width": 167.0,
-        "height": 36.0
+        "x": 384.0,
+        "y": 938.5,
+        "width": 768.0,
+        "height": 101.0
       }
     },
     {
-      "target": "6e102f818a8bf637",
-      "label": "Connect Telegram",
-      "role": "Button",
+      "target": "4b329768daf086ec",
+      "label": "Files and storage",
+      "role": "Heading",
       "visible": false,
       "bounds": {
-        "x": 744.0,
-        "y": 1167.5,
-        "width": 167.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "24ba81a687fe7eb2",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1244.5,
-        "width": 992.0,
-        "height": 258.0
-      }
-    },
-    {
-      "target": "2a41b316e9542f0c",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1301.0,
-        "width": 320.0,
-        "height": 201.5
-      }
-    },
-    {
-      "target": "f333c2cd1c25bac1",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 1301.0,
-        "width": 320.0,
-        "height": 201.5
-      }
-    },
-    {
-      "target": "a3b2467871edba27",
-      "visible": false,
-      "bounds": {
-        "x": 944.0,
-        "y": 1301.0,
-        "width": 320.0,
-        "height": 201.5
-      }
-    },
-    {
-      "target": "2354ea8bf41d0dd0",
-      "label": "Google",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1318.0,
-        "width": 230.0,
+        "x": 392.0,
+        "y": 938.5,
+        "width": 752.0,
         "height": 22.5
       }
     },
     {
-      "target": "6d834ffa679bb93e",
-      "label": "GitHub",
-      "visible": false,
-      "bounds": {
-        "x": 681.0,
-        "y": 1318.0,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "14cb4df47b10f32c",
-      "label": "Microsoft 365",
-      "visible": false,
-      "bounds": {
-        "x": 1017.0,
-        "y": 1318.0,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "5c891db9afe57fbc",
-      "label": "Working on it",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1342.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "706d011239c424bd",
-      "label": "Working on it",
-      "visible": false,
-      "bounds": {
-        "x": 681.0,
-        "y": 1342.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "088abfde29e4fe99",
-      "label": "Working on it",
-      "visible": false,
-      "bounds": {
-        "x": 1017.0,
-        "y": 1342.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "a6f12e598069c028",
-      "label": "Sign in with Google in your browser and choose what Sovra may use.",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1370.5,
-        "width": 286.0,
-        "height": 63.0
-      }
-    },
-    {
-      "target": "5c36c2ba5a5a8b76",
-      "label": "Approve Sovra on GitHub's page and it can help with your code projects there.",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1370.5,
-        "width": 286.0,
-        "height": 63.0
-      }
-    },
-    {
-      "target": "6342792d21b9c00f",
-      "label": "Connect your own Outlook, OneDrive and other Microsoft services with guided setup.",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1370.5,
-        "width": 286.0,
-        "height": 63.0
-      }
-    },
-    {
-      "target": "8448a04801cb71c7",
-      "label": "Connect Google",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 423.0,
-        "y": 1449.5,
-        "width": 152.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "1b82cf71a0925bad",
-      "label": "Connect GitHub",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 759.0,
-        "y": 1449.5,
-        "width": 152.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "4bac9571cdae090d",
-      "label": "Connect Microsoft 365",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 1036.0,
-        "y": 1449.5,
-        "width": 211.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "70e4f4b208cf36fd",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1526.5,
-        "width": 992.0,
-        "height": 300.0
-      }
-    },
-    {
-      "target": "234b2676ea6a8fab",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1583.0,
-        "width": 320.0,
-        "height": 243.5
-      }
-    },
-    {
-      "target": "02ab593c5c1a754f",
-      "label": "Storage",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1600.0,
-        "width": 230.0,
-        "height": 22.5
-      }
-    },
-    {
-      "target": "605339a289f2153d",
-      "label": "Not linked",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1624.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "9b9608f68911e24f",
-      "label": "Set up SQLite or MySQL on this computer, or link an online bucket or file server like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud.",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1652.5,
-        "width": 286.0,
-        "height": 105.0
-      }
-    },
-    {
-      "target": "264cd7237327f223",
+      "target": "8c94a93d4330108f",
       "label": "Open storage",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 442.0,
-        "y": 1773.5,
-        "width": 133.0,
-        "height": 36.0
+        "x": 384.0,
+        "y": 988.5,
+        "width": 768.0,
+        "height": 51.0
       }
     },
     {
-      "target": "c3c08f285c4446cb",
+      "target": "d75f2ad3869d94e3",
       "visible": false,
       "bounds": {
-        "x": 272.0,
-        "y": 1850.5,
-        "width": 992.0,
-        "height": 279.0
+        "x": 384.0,
+        "y": 988.5,
+        "width": 768.0,
+        "height": 51.0
       }
     },
     {
-      "target": "5d1784adad10bc24",
+      "target": "172b8d3a45a5d54e",
+      "label": "Storage",
       "visible": false,
       "bounds": {
-        "x": 272.0,
-        "y": 1907.0,
-        "width": 320.0,
-        "height": 222.5
+        "x": 436.0,
+        "y": 992.5,
+        "width": 581.0,
+        "height": 21.5
       }
     },
     {
-      "target": "8e018db7cf766e67",
-      "label": "Apps and MCP servers",
+      "target": "210ea21f6c67a3f6",
+      "label": "Not linked",
       "visible": false,
       "bounds": {
-        "x": 345.0,
-        "y": 1924.0,
-        "width": 230.0,
+        "x": 1025.0,
+        "y": 994.0,
+        "width": 91.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "1953318f947f316f",
+      "label": "Set up SQLite or MySQL on this computer, or link an online bucket or file server like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud.",
+      "visible": false,
+      "bounds": {
+        "x": 436.0,
+        "y": 1016.0,
+        "width": 680.0,
+        "height": 19.5
+      }
+    },
+    {
+      "target": "9f17ec07ea5814ea",
+      "label": "Other apps and extra tools",
+      "role": "Group",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1063.5,
+        "width": 768.0,
+        "height": 101.0
+      }
+    },
+    {
+      "target": "d24396a3392e299a",
+      "label": "Other apps and extra tools",
+      "role": "Heading",
+      "visible": false,
+      "bounds": {
+        "x": 392.0,
+        "y": 1063.5,
+        "width": 752.0,
         "height": 22.5
       }
     },
     {
-      "target": "e3c8d0bddda1cea7",
-      "label": "Not linked",
-      "visible": false,
-      "bounds": {
-        "x": 345.0,
-        "y": 1948.5,
-        "width": 230.0,
-        "height": 20.0
-      }
-    },
-    {
-      "target": "fc52e40283d0f7c6",
-      "label": "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1976.5,
-        "width": 286.0,
-        "height": 84.0
-      }
-    },
-    {
-      "target": "7b0295e0b3c9f04b",
+      "target": "e4a7df2ba15be322",
       "label": "Connect an app",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 425.0,
-        "y": 2076.5,
-        "width": 150.0,
-        "height": 36.0
+        "x": 384.0,
+        "y": 1113.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "49de07fcd144d448",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1113.5,
+        "width": 768.0,
+        "height": 51.0
+      }
+    },
+    {
+      "target": "55ea1117dfefa84b",
+      "label": "Apps and MCP servers",
+      "visible": false,
+      "bounds": {
+        "x": 436.0,
+        "y": 1117.5,
+        "width": 581.0,
+        "height": 21.5
+      }
+    },
+    {
+      "target": "dc06c0e66b2eed18",
+      "label": "Not linked",
+      "visible": false,
+      "bounds": {
+        "x": 1025.0,
+        "y": 1119.0,
+        "width": 91.0,
+        "height": 18.0
+      }
+    },
+    {
+      "target": "23ced0f4e975aa92",
+      "label": "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
+      "visible": false,
+      "bounds": {
+        "x": 436.0,
+        "y": 1141.0,
+        "width": 680.0,
+        "height": 19.5
+      }
+    },
+    {
+      "target": "f02f78797ff96453",
+      "label": "Sovra on your phone",
+      "role": "Group",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1188.5,
+        "width": 768.0,
+        "height": 189.0
+      }
+    },
+    {
+      "target": "8f5d627a501ee3e3",
+      "label": "Sovra on your phone",
+      "role": "Heading",
+      "visible": false,
+      "bounds": {
+        "x": 392.0,
+        "y": 1213.5,
+        "width": 752.0,
+        "height": 22.5
+      }
+    },
+    {
+      "target": "018c7b56ac39a495",
+      "label": "Install on Android. Untested on a phone",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1265.5,
+        "width": 768.0,
+        "height": 55.0
+      }
+    },
+    {
+      "target": "938f2e7c5b2b4ae2",
+      "label": "Install on iPhone or iPad. Untested on a phone",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 384.0,
+        "y": 1322.5,
+        "width": 768.0,
+        "height": 55.0
       }
     }
   ],
-  "total": 142,
+  "total": 151,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -1648,6 +1763,6 @@
     }
   ],
   "code_session": null,
-  "revision": "01f5d0e297fd39bf",
-  "view": "e2a90452afbfd1ba"
+  "revision": "520aa53ed78f78d4",
+  "view": "cfcbd58074fcd5b3"
 }

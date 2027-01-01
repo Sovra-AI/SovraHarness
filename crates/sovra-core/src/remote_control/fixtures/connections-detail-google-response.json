@@ -1,0 +1,64 @@
+{
+  "computer_only_note": "Signing in, allowing new Google services, bringing your own client, and disconnecting stay on your computer.",
+  "detail": {
+    "account_email": "sam@example.com",
+    "account_name": "Sam Lee",
+    "identity_only": false,
+    "services": [
+      {
+        "can_toggle": true,
+        "explanation": "Find and read your emails, and write drafts for you to check and send yourself. Sovra never sends email on its own.",
+        "granted": true,
+        "id": "mail",
+        "label": "Email",
+        "on": true,
+        "product": "Gmail"
+      },
+      {
+        "can_toggle": true,
+        "explanation": "See what's coming up and add events when you ask.",
+        "granted": true,
+        "id": "calendar",
+        "label": "Calendar",
+        "on": false,
+        "product": "Google Calendar"
+      },
+      {
+        "can_toggle": false,
+        "explanation": "Find and read your documents, spreadsheets and slides. Sovra only reads them.",
+        "granted": false,
+        "id": "files",
+        "label": "Files",
+        "on": false,
+        "product": "Google Drive"
+      },
+      {
+        "can_toggle": false,
+        "explanation": "Look up people's email addresses and phone numbers. Sovra only reads them.",
+        "granted": false,
+        "id": "contacts",
+        "label": "Contacts",
+        "on": false,
+        "product": "Google Contacts"
+      },
+      {
+        "can_toggle": false,
+        "explanation": "See your to-do list and add things to it when you ask.",
+        "granted": false,
+        "id": "tasks",
+        "label": "To-dos",
+        "on": false,
+        "product": "Google Tasks"
+      }
+    ],
+    "status": "connected",
+    "status_label": "Connected",
+    "type": "google"
+  },
+  "kind": "google",
+  "notice": null,
+  "phase": "linked",
+  "phase_label": "Linked",
+  "sentence": "Sign in with Google in your browser and choose what Sovra may use.",
+  "title": "Google"
+}

@@ -322,6 +322,7 @@ fn an_address_that_cannot_be_used_keeps_what_was_typed(cx: &mut TestAppContext) 
         reveal(window, "mcp-service-name", cx);
         window.click("mcp-service-name", cx);
         window.input("Recipe box", cx);
+        reveal(window, "mcp-service-address", cx);
         window.click("mcp-service-address", cx);
         // Not a secure address: the runtime would refuse it.
         window.input("http://recipes.example.com", cx);

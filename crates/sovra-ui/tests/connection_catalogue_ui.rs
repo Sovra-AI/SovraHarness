@@ -521,6 +521,33 @@ fn connections_search_finds_a_link_by_everyday_words(cx: &mut TestAppContext) {
     .expect("window");
 }
 
+fn reveal(
+    window: &mut gpui_kit::Window,
+    id: impl Into<gpui_kit::ElementId>,
+    cx: &mut gpui_kit::App,
+) {
+    let id = id.into();
+    for _ in 0..80 {
+        window.render_frame(cx);
+        let pane = window.find("connections-scroll").bounds();
+        let item = window.find(id.clone()).bounds();
+        if item.top() >= pane.top() && item.bottom() <= pane.bottom() {
+            return;
+        }
+        let delta = if item.top() < pane.top() {
+            pane.top() - item.top()
+        } else {
+            pane.bottom() - item.bottom()
+        };
+        window.scroll(
+            "connections-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), delta)),
+            cx,
+        );
+    }
+    panic!("{id:?} must be reachable");
+}
+
 #[gpui_kit::test]
 fn phone_install_moves_into_chat_and_ignores_an_old_lookup(cx: &mut TestAppContext) {
     use sovra_core::{
@@ -542,10 +569,12 @@ fn phone_install_moves_into_chat_and_ignores_an_old_lookup(cx: &mut TestAppConte
         nav::click_in_sidebar(window, "nav-connections", cx);
         window.render_frame(cx);
         for id in ["install-android", "install-iphone"] {
+            reveal(window, id, cx);
             let option = window.find(id);
             assert!(option.visible());
             assert!(option.label().unwrap().contains("Untested on a phone"));
         }
+        reveal(window, "install-android", cx);
         window.click("install-android", cx);
     })
     .unwrap();
@@ -609,4 +638,93 @@ fn phone_install_moves_into_chat_and_ignores_an_old_lookup(cx: &mut TestAppConte
         assert!(window.find("chat-composer-input").visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn connections_responsive_layout_orders_sections_and_caps_reading_column(cx: &mut TestAppContext) {
+    use sovra_core::models::InterfaceScale;
+
+    for mode in [ThemeMode::Dark, ThemeMode::Light] {
+        for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+            let (client, _commands, events) = sovra_runtime::Client::loopback();
+            cx.update(|cx| {
+                sovra_ui::init(client, cx);
+                Theme::change(mode, None, cx);
+                sovra_ui::design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| sovra_ui::Shell::new(0, window, cx));
+                Root::new(shell, window, cx)
+            });
+            events
+                .send_blocking(Event::Connections(ConnectionEvent::StatusChanged(
+                    linked_whatsapp(),
+                )))
+                .unwrap();
+            events
+                .send_blocking(Event::Google(GoogleEvent::Changed(
+                    GoogleState::NeedsSignIn(GoogleAccount::default()),
+                )))
+                .unwrap();
+            settle(cx);
+
+            cx.update_window(window.into(), |_, window, cx| {
+                nav::click_in_sidebar(window, "nav-connections", cx);
+                window.render_frame(cx);
+                let page = window.find("connections-page").bounds();
+                let column = window.find("connections-column").bounds();
+                let cap = sovra_ui::design::tokens(cx)
+                    .layout
+                    .reading_width
+                    .to_pixels(window.rem_size());
+                assert!(
+                    column.size.width <= cap + px(2.),
+                    "{mode:?} {width}x{height}@{scale}% column {:?} > cap {cap:?}",
+                    column.size.width
+                );
+                assert!(
+                    column.left() >= page.left() - px(1.)
+                        && column.right() <= page.right() + px(1.),
+                    "{mode:?} {width}x{height}@{scale}% column {column:?} outside {page:?}"
+                );
+                assert!(window.find("connections-refresh").visible());
+                assert!(window.find("connection-search").visible());
+                reveal(window, "connection-card-google", cx);
+                assert!(window.find("connections-section-needs-you").visible());
+                let needs_top = window.find("connections-section-needs-you").bounds().top();
+                let linked_top = window.find("connections-section-linked").bounds().top();
+                assert!(
+                    needs_top < linked_top,
+                    "Needs you must appear above Your connections"
+                );
+                reveal(window, "connection-card-whatsapp", cx);
+                assert!(window.find("connections-section-linked").visible());
+                // Every shipped kind appears exactly once (no duplicate card IDs) and is reachable.
+                for kind in CatalogueKind::ALL {
+                    let slug = kind.slug();
+                    reveal(window, format!("connection-card-{slug}"), cx);
+                    assert!(
+                        window.find(format!("connection-card-{slug}")).visible(),
+                        "{slug} missing"
+                    );
+                }
+                // Scroll back to the top before checking the search bar.
+                reveal(window, "connections-search-bar", cx);
+                // On short windows at 200% text, search scrolls inside the column;
+                // on wide tall windows, the floating search bar stays pinned near the top.
+                let scroll = window.find("connections-scroll").bounds();
+                let bar = window.find("connections-search-bar").bounds();
+                assert!(
+                    bar.top() >= scroll.top() - px(2.)
+                        && bar.left() >= page.left() - px(1.)
+                        && bar.right() <= page.right() + px(1.),
+                    "{mode:?} {width}x{height}@{scale}% bar {bar:?} outside {scroll:?}"
+                );
+            })
+            .unwrap();
+        }
+    }
+    cx.update(|cx| {
+        sovra_ui::design::set_interface_scale(InterfaceScale::default(), cx);
+    });
 }

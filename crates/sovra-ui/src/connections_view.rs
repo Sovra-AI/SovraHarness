@@ -32,7 +32,11 @@ use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, ShowLocalAi, caption, pill};
 use crate::service_connect_view::{AddMode, needs_you_words};
-use crate::settings_view::connection_section;
+use crate::settings_view::settings_section;
+
+/// The search box floats while it and the space around it take at most one part
+/// in four of the page's height.
+const SEARCH_FLOAT_PARTS: f32 = 4.;
 
 pub(crate) struct WhatsAppForm {
     pub(crate) phone: Entity<InputState>,
@@ -74,8 +78,14 @@ impl ModelsView {
         let phase = whatsapp_phase(&state.whatsapp);
         let phase_color = match phase {
             LinkPhase::Linked => cx.theme().success,
-            LinkPhase::NeedsYou => cx.theme().danger,
+            LinkPhase::NeedsYou => t.board.failed,
             LinkPhase::NotLinked | LinkPhase::Working => t.text_secondary,
+        };
+        let phase_icon = match phase {
+            LinkPhase::Linked => IconName::CircleCheck,
+            LinkPhase::NeedsYou => IconName::CircleAlert,
+            LinkPhase::Working => IconName::LoaderCircle,
+            LinkPhase::NotLinked => IconName::Circle,
         };
         let copy = KINDS
             .iter()
@@ -87,22 +97,29 @@ impl ModelsView {
             .test_support()
             .w_full()
             .min_w_0()
-            .p(t.space.medium)
-            .gap(t.space.small)
-            .sovra_surface(Surface::Matte, cx)
+            .gap(t.space.medium)
             .child(
-                div()
-                    .id("settings-connections-title")
-                    .test_support()
-                    .aria_label(copy.title)
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child(copy.title),
-            )
-            .child(
-                div()
+                v_flex()
+                    .w_full()
                     .min_w_0()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(copy.sentence),
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .id("settings-connections-title")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(copy.title)
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(copy.title),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(t.text_secondary)
+                            .child(copy.sentence),
+                    ),
             )
             .child(
                 h_flex()
@@ -112,14 +129,18 @@ impl ModelsView {
                     .justify_between()
                     .gap(t.space.small)
                     .child(
-                        div()
+                        h_flex()
                             .id("whatsapp-status-badge")
                             .test_support()
                             .aria_label(phase.label())
                             .min_w_0()
+                            .items_center()
+                            .gap(t.space.compact)
                             .text_color(phase_color)
-                            .sovra_text(TextRole::Caption, cx)
-                            .child(phase.label()),
+                            .child(design::status_icon(phase_icon, |icon| {
+                                icon.size(t.board.icon_small)
+                            }))
+                            .child(div().sovra_text(TextRole::Caption, cx).child(phase.label())),
                     )
                     .child(if linked {
                         design::button("whatsapp-disconnect-top", "Unlink WhatsApp", cx)
@@ -147,9 +168,14 @@ impl ModelsView {
                     .role(gpui_kit::Role::Status)
                     .aria_label(notice.clone())
                     .w_full()
-                    .p(t.space.small)
-                    .sovra_surface(Surface::Subtle, cx)
+                    .min_w_0()
+                    .whitespace_normal()
+                    .py(t.space.small)
+                    .border_t_1()
+                    .border_b_1()
+                    .border_color(t.material_border)
                     .sovra_text(TextRole::Caption, cx)
+                    .text_color(t.text_secondary)
                     .child(notice.clone()),
             );
         }
@@ -157,79 +183,76 @@ impl ModelsView {
         if let WhatsAppStatus::Connected { device, online } = &state.whatsapp {
             let settings = state.settings;
             let waiting_whatsapp = state.waiting_for_reconnect.contains(&ChannelKind::WhatsApp);
-            section = section
-                .child(
-                    v_flex()
-                        .id("whatsapp-connected-details")
-                        .test_support()
-                        .w_full()
-                        .p(t.space.medium)
-                        .gap(t.space.small)
-                        .sovra_surface(Surface::Subtle, cx)
-                        .child(
-                            div()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child(format!("Linked to {}", device.phone_display)),
-                        )
-                        .child(caption(
-                            if *online {
-                                format!(
-                                    "Shows as “{}” under Linked devices on your phone. Messages are end-to-end encrypted.",
-                                    device.companion_name
-                                )
-                            } else if waiting_whatsapp {
-                                "Not connected. Press Reconnect to try again.".to_owned()
-                            } else {
-                                "Reconnecting to WhatsApp…".to_owned()
-                            },
-                            cx,
-                        ))
-                        .children((!*online).then(|| {
-                            reconnect_button("whatsapp-reconnect", ChannelKind::WhatsApp, cx)
-                        }))
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .flex_wrap()
-                                .gap(t.space.medium)
-                                .child(
-                                    Switch::new("whatsapp-toggle-self-only")
-                                        .checked(settings.only_self_chat)
-                                        .label("Only answer in my own chat (“Message yourself”)")
-                                        .on_click(cx.listener(
-                                            move |view, checked: &bool, _, cx| {
-                                                view.send_connection(
-                                                    ConnectionCommand::UpdateWhatsAppSettings {
-                                                        settings: WhatsAppSettings {
-                                                            only_self_chat: *checked,
-                                                            ..settings
-                                                        },
-                                                    },
-                                                    cx,
-                                                );
+            section = section.child(
+                v_flex()
+                    .id("whatsapp-connected-details")
+                    .test_support()
+                    .w_full()
+                    .min_w_0()
+                    .pt(t.space.medium)
+                    .border_t_1()
+                    .border_color(t.material_border)
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child(format!("Linked to {}", device.phone_display)),
+                    )
+                    .child(caption(
+                        if *online {
+                            format!(
+                                "Shows as “{}” under Linked devices on your phone. Messages are end-to-end encrypted.",
+                                device.companion_name
+                            )
+                        } else if waiting_whatsapp {
+                            "Not connected. Press Reconnect to try again.".to_owned()
+                        } else {
+                            "Reconnecting to WhatsApp…".to_owned()
+                        },
+                        cx,
+                    ))
+                    .children((!*online).then(|| {
+                        reconnect_button("whatsapp-reconnect", ChannelKind::WhatsApp, cx)
+                    }))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .flex_wrap()
+                            .gap(t.space.medium)
+                            .child(
+                                Switch::new("whatsapp-toggle-self-only")
+                                    .checked(settings.only_self_chat)
+                                    .label("Only answer in my own chat (“Message yourself”)")
+                                    .on_click(cx.listener(move |view, checked: &bool, _, cx| {
+                                        view.send_connection(
+                                            ConnectionCommand::UpdateWhatsAppSettings {
+                                                settings: WhatsAppSettings {
+                                                    only_self_chat: *checked,
+                                                    ..settings
+                                                },
                                             },
-                                        )),
-                                )
-                                .child(
-                                    Switch::new("whatsapp-toggle-auto-reply")
-                                        .checked(settings.auto_reply_enabled)
-                                        .label("Answer WhatsApp messages automatically")
-                                        .on_click(cx.listener(
-                                            move |view, checked: &bool, _, cx| {
-                                                view.send_connection(
-                                                    ConnectionCommand::UpdateWhatsAppSettings {
-                                                        settings: WhatsAppSettings {
-                                                            auto_reply_enabled: *checked,
-                                                            ..settings
-                                                        },
-                                                    },
-                                                    cx,
-                                                );
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Switch::new("whatsapp-toggle-auto-reply")
+                                    .checked(settings.auto_reply_enabled)
+                                    .label("Answer WhatsApp messages automatically")
+                                    .on_click(cx.listener(move |view, checked: &bool, _, cx| {
+                                        view.send_connection(
+                                            ConnectionCommand::UpdateWhatsAppSettings {
+                                                settings: WhatsAppSettings {
+                                                    auto_reply_enabled: *checked,
+                                                    ..settings
+                                                },
                                             },
-                                        )),
-                                ),
-                        ),
-                );
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    ),
+            );
         }
 
         if !state.trusted_recipients.is_empty() {
@@ -238,6 +261,10 @@ impl ModelsView {
                     .id("trusted-recipients")
                     .test_support()
                     .w_full()
+                    .min_w_0()
+                    .pt(t.space.medium)
+                    .border_t_1()
+                    .border_color(t.material_border)
                     .gap(t.space.small)
                     .child(
                         div()
@@ -257,12 +284,14 @@ impl ModelsView {
                                 .id(("trusted-recipient-row", idx))
                                 .test_support()
                                 .w_full()
+                                .min_w_0()
                                 .flex_wrap()
                                 .items_center()
                                 .justify_between()
                                 .gap(t.space.small)
-                                .p(t.space.small)
-                                .sovra_surface(Surface::Subtle, cx)
+                                .py(t.space.snug)
+                                .border_b_1()
+                                .border_color(t.material_border)
                                 .child(
                                     div()
                                         .min_w_0()
@@ -299,6 +328,10 @@ impl ModelsView {
                     .id("whatsapp-bridged-messages")
                     .test_support()
                     .w_full()
+                    .min_w_0()
+                    .pt(t.space.medium)
+                    .border_t_1()
+                    .border_color(t.material_border)
                     .gap(t.space.small)
                     .child(caption("Recent messages from your linked apps", cx))
                     .children(state.recent_messages.iter().enumerate().map(|(idx, msg)| {
@@ -306,9 +339,11 @@ impl ModelsView {
                             .id(("whatsapp-msg-row", idx))
                             .test_support()
                             .w_full()
-                            .p(t.space.small)
+                            .min_w_0()
+                            .py(t.space.snug)
                             .gap(t.space.hair)
-                            .sovra_surface(Surface::Subtle, cx)
+                            .border_b_1()
+                            .border_color(t.material_border)
                             .child(
                                 div()
                                     .sovra_text(TextRole::Caption, cx)
@@ -319,7 +354,14 @@ impl ModelsView {
                                         msg.channel.label()
                                     )),
                             )
-                            .child(div().sovra_text(TextRole::Body, cx).child(msg.text.clone()))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .whitespace_normal()
+                                    .sovra_text(TextRole::Body, cx)
+                                    .child(msg.text.clone()),
+                            )
                             .children(
                                 msg.reply_text
                                     .clone()
@@ -343,12 +385,13 @@ impl ModelsView {
         let status = &state.telegram;
         let linked = status.is_linked();
 
-        let mut section = connection_section(
+        let mut section = settings_section(
             "settings-telegram",
             "Telegram",
             "Talk to Sovra from Telegram through a bot of your own. In Telegram, open @BotFather, send /newbot, and paste the token it gives you here.",
             cx,
         )
+        .gap(t.space.medium)
         .child(
             h_flex()
                 .w_full()
@@ -357,18 +400,10 @@ impl ModelsView {
                 .justify_between()
                 .gap(t.space.small)
                 .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(t.space.compact)
-                        .child(Icon::new(IconName::Send).small().text_color(cx.theme().link))
-                        .child(div().sovra_text(TextRole::Body, cx).child("Telegram"))
-                        .child(
-                            div()
-                                .id("telegram-status-badge")
-                                .test_support()
-                                .child(pill(status.badge_label().to_owned(), cx)),
-                        ),
+                    div()
+                        .id("telegram-status-badge")
+                        .test_support()
+                        .child(pill(status.badge_label().to_owned(), cx)),
                 )
                 .children(linked.then(|| {
                     design::button("telegram-disconnect-btn", "Disconnect Telegram", cx)
@@ -440,9 +475,11 @@ impl ModelsView {
                         .id("telegram-link-code")
                         .test_support()
                         .w_full()
-                        .p(t.space.medium)
+                        .min_w_0()
+                        .pt(t.space.medium)
+                        .border_t_1()
+                        .border_color(t.material_border)
                         .gap(t.space.small)
-                        .sovra_surface(Surface::Subtle, cx)
                         .child(
                             div()
                                 .sovra_text(TextRole::SectionTitle, cx)
@@ -508,9 +545,11 @@ impl ModelsView {
                         .id("telegram-connected-details")
                         .test_support()
                         .w_full()
-                        .p(t.space.medium)
+                        .min_w_0()
+                        .pt(t.space.medium)
+                        .border_t_1()
+                        .border_color(t.material_border)
                         .gap(t.space.small)
-                        .sovra_surface(Surface::Subtle, cx)
                         .child(
                             div()
                                 .sovra_text(TextRole::SectionTitle, cx)
@@ -624,9 +663,7 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .max_w_full()
-            .p(t.space.medium)
             .gap(t.space.medium)
-            .sovra_surface(Surface::Elevated, cx)
             .child(
                 v_flex()
                     .w_full()
@@ -698,8 +735,6 @@ impl ModelsView {
                     .child(
                         v_flex()
                             .gap(t.space.small)
-                            .p(t.space.small)
-                            .sovra_surface(Surface::Subtle, cx)
                             .child(
                                 div()
                                     .sovra_text(TextRole::SectionTitle, cx)
@@ -898,6 +933,11 @@ impl ModelsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.open_kind.is_none() {
+            self.connections_home_at = self.connections_scroll.offset();
+        }
+        self.connections_scroll
+            .set_offset(gpui_kit::Point::default());
         self.manual_form = None;
         self.discard_confirm = false;
         if kind == CatalogueKind::WebAddress && self.services_screen.mode == AddMode::RaspberryPi {
@@ -947,14 +987,17 @@ impl ModelsView {
             let modal = self
                 .render_whatsapp_qr_modal(&self.connections, cx)
                 .into_any_element();
-            return self.connections_frame(cx, modal);
+            return self.connections_frame(cx, None, None, modal);
         }
         if let Some(kind) = self.open_kind {
+            let header = self.render_detail_header(kind, cx);
             let editor = self.render_open_connection(kind, cx);
-            return self.connections_frame(cx, editor);
+            return self.connections_frame(cx, Some(header), None, editor);
         }
+        let header = self.render_home_header(cx);
+        let search = render_search_bar(self, cx);
         let catalogue = self.render_catalogue(cx);
-        self.connections_frame(cx, catalogue)
+        self.connections_frame(cx, Some(header), Some(search), catalogue)
     }
 
     fn current_catalogue(&self) -> ConnectionCatalogue {
@@ -979,48 +1022,276 @@ impl ModelsView {
         self.current_catalogue().nav_summary()
     }
 
-    fn connections_frame(&self, cx: &mut Context<Self>, body: AnyElement) -> AnyElement {
+    fn render_home_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let narrow = !self.width_class.fits_detail_pane();
-        let column = if self.open_kind.is_some() {
-            t.layout.reading_width
+        let side = if narrow {
+            t.space.small
         } else {
-            t.layout.page_width
+            t.space.medium
         };
+        div()
+            .id("connections-header")
+            .test_support()
+            .w_full()
+            .flex_shrink_0()
+            .px(side)
+            .pt(if narrow {
+                t.space.compact
+            } else {
+                t.space.medium
+            })
+            .pb(if narrow {
+                t.space.compact
+            } else {
+                t.space.small
+            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .max_w(t.layout.reading_width)
+                    .mx_auto()
+                    .min_w_0()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(t.space.small)
+                    .child(
+                        div()
+                            .id("page-title")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label("Connections")
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::PageTitle, cx)
+                            .child("Connections"),
+                    )
+                    .child(
+                        design::button("connections-refresh", "Check links", cx)
+                            .ghost()
+                            .small()
+                            .icon(IconName::CircleCheck)
+                            .tooltip("Ask every linked service whether it still works")
+                            .flex_shrink_0()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.send_connection(ConnectionCommand::Refresh, cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_detail_header(&self, kind: CatalogueKind, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let narrow = !self.width_class.fits_detail_pane();
+        let side = if narrow {
+            t.space.small
+        } else {
+            t.space.medium
+        };
+        let title = kind_title(kind);
+        let back_label = if self.discard_confirm {
+            "Discard what you typed and go back"
+        } else {
+            "Back to Connections"
+        };
+        v_flex()
+            .id("connections-header")
+            .test_support()
+            .w_full()
+            .flex_shrink_0()
+            .px(side)
+            .pt(if narrow {
+                t.space.compact
+            } else {
+                t.space.medium
+            })
+            .pb(if narrow {
+                t.space.compact
+            } else {
+                t.space.small
+            })
+            .child(
+                v_flex()
+                    .w_full()
+                    .max_w(t.layout.reading_width)
+                    .mx_auto()
+                    .min_w_0()
+                    .gap(t.space.hair)
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(t.space.small)
+                            .child(
+                                design::text_button("connections-back", "", cx)
+                                    .accessibility_label(back_label)
+                                    .justify_start()
+                                    .child(
+                                        h_flex()
+                                            .min_w_0()
+                                            .items_center()
+                                            .gap(t.space.compact)
+                                            .child(
+                                                Icon::new(IconName::ChevronLeft)
+                                                    .size(t.board.icon_small)
+                                                    .flex_shrink_0(),
+                                            )
+                                            .child(
+                                                div()
+                                                    .min_w_0()
+                                                    .whitespace_normal()
+                                                    .text_left()
+                                                    .child(back_label),
+                                            ),
+                                    )
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        // Never lose work on one press: a half-filled form
+                                        // asks first, as Remove and Unlink do.
+                                        let typing = view.storage_form_has_typing(cx)
+                                            || view
+                                                .connection_form
+                                                .as_ref()
+                                                .is_some_and(|form| form.has_typing(cx))
+                                            || view
+                                                .manual_form
+                                                .as_ref()
+                                                .is_some_and(|form| form.has_typing(cx));
+                                        if typing && !view.discard_confirm {
+                                            view.discard_confirm = true;
+                                            cx.notify();
+                                            return;
+                                        }
+                                        view.discard_confirm = false;
+                                        view.open_kind = None;
+                                        view.drop_storage_form();
+                                        view.storage_remove_confirm = None;
+                                        view.connection_form = None;
+                                        view.form_subscriptions.clear();
+                                        view.manual_form = None;
+                                        view.connections_scroll
+                                            .set_offset(view.connections_home_at);
+                                        cx.notify();
+                                    })),
+                            )
+                            .children(self.discard_confirm.then(|| {
+                                design::button("connections-back-stay", "Keep editing", cx)
+                                    .ghost()
+                                    .small()
+                                    .on_click(cx.listener(|view, _, _, cx| {
+                                        view.discard_confirm = false;
+                                        cx.notify();
+                                    }))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("page-title")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(title)
+                            .min_w_0()
+                            .truncate()
+                            .sovra_text(TextRole::PageTitle, cx)
+                            .child(title),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn connections_frame(
+        &self,
+        cx: &mut Context<Self>,
+        header: Option<AnyElement>,
+        search: Option<AnyElement>,
+        body: AnyElement,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
+        let narrow = !self.width_class.fits_detail_pane();
+        let side = if narrow {
+            t.space.small
+        } else {
+            t.space.medium
+        };
+        let home = search.is_some();
+        let floats = if home { search_floats(self, cx) } else { None };
+        let (afloat, along) = match floats {
+            Some(_) => (
+                search.map(|bar| float_over_page(bar, side, t.layout.reading_width, cx)),
+                None,
+            ),
+            None => (None, search),
+        };
+        let show_top_edge = floats.is_some() || (!home && header.is_some());
+        let column = v_flex()
+            .id("connections-column")
+            .test_support()
+            .relative()
+            .w_full()
+            .max_w(t.layout.reading_width)
+            .min_w_0()
+            .mx_auto()
+            .flex_shrink_0()
+            .gap(t.space.large)
+            .when_some(floats, gpui_kit::Styled::pt)
+            .when(floats.is_none() && header.is_some(), |col| {
+                col.pt(t.space.small)
+            })
+            .when(header.is_none(), |col| {
+                col.pt(if narrow {
+                    t.space.small
+                } else {
+                    t.space.medium
+                })
+            })
+            .children(along)
+            .child(body)
+            .children(floats.map(design::library::clear_of_bar));
+        let scroll = v_flex()
+            .id("connections-scroll")
+            .role(gpui_kit::Role::ScrollView)
+            .aria_label("Connections")
+            .test_support()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .items_center()
+            .overflow_y_scroll()
+            .track_scroll(&self.connections_scroll)
+            .px(side)
+            .pb(t.space.large)
+            .child(column);
         v_flex()
             .id("connections-page")
             .test_support()
             .size_full()
             .min_w_0()
             .min_h_0()
-            .p(if narrow {
-                t.space.small
-            } else {
-                t.space.medium
-            })
+            .children(header)
             .child(
-                v_flex()
-                    .id("connections-scroll")
-                    .role(gpui_kit::Role::ScrollView)
-                    .aria_label("Connections")
-                    .w_full()
+                div()
+                    .relative()
                     .flex_1()
+                    .w_full()
+                    .min_w_0()
                     .min_h_0()
-                    .items_center()
-                    .overflow_y_scroll()
-                    .test_support()
-                    .child(
-                        v_flex()
-                            .id("connections-column")
-                            .test_support()
-                            .w_full()
-                            .max_w(column)
-                            .min_w_0()
-                            .mx_auto()
-                            .gap(t.space.medium)
-                            .child(body),
-                    )
-                    .map(|page| design::follows_keyboard(&self.connections_scroll, page)),
+                    .when(home, |area| {
+                        area.child(design::room_points_probe(cx, |view: &mut Self| {
+                            &mut view.connections_page_size
+                        }))
+                    })
+                    .child(design::follows_keyboard(&self.connections_scroll, scroll))
+                    .when(show_top_edge, |area| {
+                        area.child(design::scroll_edge(
+                            design::ScrollEnd::Top,
+                            &self.connections_scroll,
+                            cx,
+                        ))
+                    })
+                    .children(afloat),
             )
             .into_any_element()
     }
@@ -1028,7 +1299,38 @@ impl ModelsView {
     fn render_catalogue(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let catalogue = self.current_catalogue();
-        let columns = crate::skill_library::columns(self.width_class);
+        let query = self.connection_search.read(cx).value().to_string();
+        if !query.trim().is_empty() {
+            let found = catalogue.search(&query);
+            let planned = search_upcoming(&query);
+            if found.is_empty() && planned.is_empty() {
+                return Self::render_no_connection_found(&query, cx);
+            }
+            let mut results = v_flex().w_full().min_w_0().gap(t.space.large);
+            for group in CatalogueGroup::ALL {
+                let mut rows: Vec<AnyElement> = Vec::new();
+                for hit in found.iter().filter(|hit| hit.kind.group() == group) {
+                    rows.push(Self::render_catalogue_card(
+                        catalogue.card(hit.kind),
+                        hit.because_of
+                            .as_ref()
+                            .map(|name| format!("Matches your link “{name}”"))
+                            .or_else(|| hit.app.map(|app| format!("You can connect {app} here"))),
+                        hit.app.is_some(),
+                        cx,
+                    ));
+                }
+                for copy in planned.iter().filter(|copy| copy.group == group) {
+                    rows.push(Self::render_upcoming_card(copy, cx));
+                }
+                if rows.is_empty() {
+                    continue;
+                }
+                results = results.child(render_group_section(group, rows, cx));
+            }
+            return results.into_any_element();
+        }
+
         let count = |phase: LinkPhase| {
             catalogue
                 .cards()
@@ -1042,7 +1344,12 @@ impl ModelsView {
             count(LinkPhase::Working),
         );
         let available = catalogue.cards().len() - linked - needs_you - working;
-        let chip = |id: &'static str, icon: IconName, text: String, color: Hsla, cx: &App| {
+        let stat = |id: &'static str,
+                    icon: IconName,
+                    text: String,
+                    icon_color: Hsla,
+                    text_color: Hsla,
+                    cx: &App| {
             h_flex()
                 .id(id)
                 .test_support()
@@ -1050,16 +1357,15 @@ impl ModelsView {
                 .flex_shrink_0()
                 .items_center()
                 .gap(t.space.compact)
-                .px(t.space.small)
-                .py(t.space.hair)
-                .rounded(t.radius.pill)
-                .border_1()
-                .border_color(t.material_border)
-                .bg(t.subtle)
                 .child(design::status_icon(icon, |icon| {
-                    icon.size(t.layout.icon_small).text_color(color)
+                    icon.size(t.board.icon_small).text_color(icon_color)
                 }))
-                .child(div().sovra_text(TextRole::Caption, cx).child(text))
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(text_color)
+                        .child(text),
+                )
         };
         let mut summary = h_flex()
             .id("connections-summary")
@@ -1067,36 +1373,42 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .flex_wrap()
-            .gap(t.space.small)
-            .child(chip(
+            .items_center()
+            .px(t.space.small)
+            .gap(t.space.medium)
+            .child(stat(
                 "connections-summary-linked",
                 IconName::CircleCheck,
                 format!("{linked} linked"),
                 cx.theme().success,
+                t.text_secondary,
                 cx,
             ));
         if needs_you > 0 {
-            summary = summary.child(chip(
+            summary = summary.child(stat(
                 "connections-summary-needs-you",
                 IconName::CircleAlert,
                 needs_you_words(needs_you),
-                cx.theme().danger,
+                t.board.failed,
+                t.board.failed,
                 cx,
             ));
         }
         if working > 0 {
-            summary = summary.child(chip(
+            summary = summary.child(stat(
                 "connections-summary-working",
                 IconName::LoaderCircle,
                 format!("{working} working on it"),
                 t.text_secondary,
+                t.text_secondary,
                 cx,
             ));
         }
-        summary = summary.child(chip(
+        summary = summary.child(stat(
             "connections-summary-available",
             IconName::Plus,
             format!("{available} ready to add"),
+            t.text_secondary,
             t.text_secondary,
             cx,
         ));
@@ -1105,95 +1417,132 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .gap(t.space.large)
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_wrap()
-                    .items_end()
-                    .justify_between()
-                    .gap(t.space.medium)
-                    .child(div().flex_1().min_w_0().child(design::page_header(
-                        "Connections",
-                        "Link the apps, accounts and storage you already use. Each link is separate, and you can switch any of them off.",
-                        cx,
-                    )))
-                    .child(
-                        design::button("connections-refresh", "Check links", cx)
-                            .icon(IconName::CircleCheck)
-                            .tooltip("Ask every linked service whether it still works")
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.send_connection(ConnectionCommand::Refresh, cx);
-                            })),
-                    ),
-            )
-            .child(Self::render_phone_install_connections(cx))
             .child(summary);
 
-        let query = self.connection_search.read(cx).value().to_string();
-        let found = catalogue.search(&query);
-        let planned = search_upcoming(&query);
-        page = page.child(
-            div().w_full().max_w(t.layout.reading_width).child(
-                Input::new(&self.connection_search)
-                    .id("connection-search")
-                    .aria_label("Find a connection")
-                    .prefix(
-                        Icon::new(IconName::Search)
-                            .small()
-                            .text_color(t.text_secondary),
-                    )
-                    .cleanable(true),
-            ),
-        );
-        if found.is_empty() && planned.is_empty() {
-            return page
-                .child(Self::render_no_connection_found(&query, cx))
-                .into_any_element();
-        }
-        for group in CatalogueGroup::ALL {
-            let mut cells: Vec<AnyElement> = Vec::new();
-            for hit in found.iter().filter(|hit| hit.kind.group() == group) {
-                cells.push(Self::render_catalogue_card(
-                    catalogue.card(hit.kind),
-                    hit.because_of
-                        .as_ref()
-                        .map(|name| format!("Matches your link “{name}”"))
-                        .or_else(|| hit.app.map(|app| format!("You can connect {app} here"))),
-                    hit.app.is_some(),
-                    cx,
-                ));
-            }
-            // Planned links sit after the shipped ones in their section.
-            for copy in planned.iter().filter(|copy| copy.group == group) {
-                cells.push(Self::render_upcoming_card(copy, cx));
-            }
-            // A search hides sections with nothing in them.
-            if cells.is_empty() {
-                continue;
-            }
+        let needs_you_rows: Vec<AnyElement> = catalogue
+            .cards()
+            .iter()
+            .filter(|card| card.phase == LinkPhase::NeedsYou)
+            .map(|card| Self::render_catalogue_card(card, None, false, cx))
+            .collect();
+        if !needs_you_rows.is_empty() {
             page = page.child(
                 v_flex()
-                    .id(gpui_kit::SharedString::from(format!(
-                        "connections-group-{}",
-                        group.slug()
-                    )))
+                    .id("connections-section-needs-you")
                     .test_support()
+                    .role(gpui_kit::Role::Group)
+                    .aria_label("Needs you")
                     .w_full()
                     .min_w_0()
-                    .gap(t.space.small)
+                    .gap(t.space.compact)
                     .child(
-                        div()
+                        h_flex()
+                            .w_full()
                             .min_w_0()
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child(group.title()),
+                            .items_center()
+                            .gap(t.space.small)
+                            .px(t.space.small)
+                            .py(t.space.snug)
+                            .rounded(t.radius.input)
+                            .bg(t.board.failed_soft)
+                            .child(
+                                Icon::new(IconName::CircleAlert)
+                                    .size(t.board.icon)
+                                    .flex_shrink_0()
+                                    .text_color(t.board.failed),
+                            )
+                            .child(
+                                div()
+                                    .id("connections-section-needs-you-title")
+                                    .test_support()
+                                    .role(gpui_kit::Role::Heading)
+                                    .aria_label("Needs you")
+                                    .sovra_text(TextRole::SectionTitle, cx)
+                                    .text_color(t.board.failed)
+                                    .child("Needs you"),
+                            ),
                     )
-                    .child(caption(group.sentence(), cx))
-                    .child(crate::skill_library::grid(cells, columns, cx)),
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .children(needs_you_rows),
+                    ),
             );
         }
-        page.into_any_element()
+
+        let active_rows: Vec<AnyElement> = catalogue
+            .cards()
+            .iter()
+            .filter(|card| matches!(card.phase, LinkPhase::Linked | LinkPhase::Working))
+            .map(|card| Self::render_catalogue_card(card, None, false, cx))
+            .collect();
+        if !active_rows.is_empty() {
+            page = page.child(
+                v_flex()
+                    .id("connections-section-linked")
+                    .test_support()
+                    .role(gpui_kit::Role::Group)
+                    .aria_label("Your connections")
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.hair)
+                    .child(
+                        div()
+                            .id("connections-section-linked-title")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label("Your connections")
+                            .px(t.space.small)
+                            .pb(t.space.compact)
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child("Your connections"),
+                    )
+                    .children(active_rows),
+            );
+        }
+
+        let planned = search_upcoming("");
+        let mut group_sections: Vec<AnyElement> = Vec::new();
+        for group in CatalogueGroup::ALL {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            for card in catalogue
+                .cards()
+                .iter()
+                .filter(|card| card.phase == LinkPhase::NotLinked && card.kind.group() == group)
+            {
+                rows.push(Self::render_catalogue_card(card, None, false, cx));
+            }
+            for copy in planned.iter().filter(|copy| copy.group == group) {
+                rows.push(Self::render_upcoming_card(copy, cx));
+            }
+            if rows.is_empty() {
+                continue;
+            }
+            group_sections.push(render_group_section(group, rows, cx));
+        }
+        if !group_sections.is_empty() {
+            let has_active = needs_you > 0 || linked + working > 0;
+            if has_active {
+                page = page.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .border_t_1()
+                        .border_color(t.material_border)
+                        .pt(t.space.medium)
+                        .px(t.space.small)
+                        .sovra_text(TextRole::Caption, cx)
+                        .text_color(t.text_secondary)
+                        .child("Add a connection"),
+                );
+            }
+            page = page.children(group_sections);
+        }
+
+        page.child(Self::render_phone_install_connections(cx))
+            .into_any_element()
     }
 
     /// Nothing matched: say so, offer the way to add any other app, and a way back.
@@ -1243,6 +1592,8 @@ impl ModelsView {
                                 view.connection_search.update(cx, |input, cx| {
                                     input.set_value("", window, cx);
                                 });
+                                view.connections_scroll
+                                    .set_offset(gpui_kit::Point::default());
                                 cx.notify();
                             })),
                     ),
@@ -1262,223 +1613,264 @@ impl ModelsView {
         let phase = card.phase.label();
         let (color, status_icon) = match card.phase {
             LinkPhase::Linked => (cx.theme().success, IconName::CircleCheck),
-            LinkPhase::NeedsYou => (cx.theme().danger, IconName::CircleAlert),
+            LinkPhase::NeedsYou => (t.board.failed, IconName::CircleAlert),
             LinkPhase::Working => (t.text_secondary, IconName::LoaderCircle),
             LinkPhase::NotLinked => (t.text_secondary, IconName::Circle),
         };
-        let tone = t.tiles.categories[match kind.group() {
-            CatalogueGroup::Ai => 0,
-            CatalogueGroup::Chat => 1,
-            CatalogueGroup::Accounts => 2,
-            CatalogueGroup::Storage => 3,
-            CatalogueGroup::Tools => 4,
-        }];
-        let mut tile = v_flex()
+        let row_badge = if card.phase == LinkPhase::NeedsYou {
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_center()
+                .size(t.board.tile)
+                .rounded(t.board.tile_radius)
+                .bg(t.board.failed_soft)
+                .child(
+                    Icon::new(kind_icon(kind))
+                        .size(t.board.icon)
+                        .text_color(t.board.failed),
+                )
+        } else {
+            crate::artifacts_view::tile::badge(kind_icon(kind), cx)
+        };
+        div()
             .id(gpui_kit::SharedString::from(format!(
                 "connection-card-{slug}"
             )))
             .test_support()
-            .size_full()
+            .w_full()
             .min_w_0()
-            .p(t.space.medium)
-            .gap(t.space.small)
-            .sovra_surface(Surface::Matte, cx);
-        // The edge says at a glance which links work and which need a look.
-        tile = match card.phase {
-            LinkPhase::Linked => tile.border_color(cx.theme().success.opacity(0.55)),
-            LinkPhase::NeedsYou => tile.border_color(cx.theme().danger.opacity(0.6)),
-            LinkPhase::NotLinked | LinkPhase::Working => tile,
-        };
-        let action = design::button(
-            gpui_kit::SharedString::from(format!("connection-action-{slug}")),
-            card.action,
-            cx,
-        );
-        let action = match card.phase {
-            LinkPhase::NotLinked | LinkPhase::NeedsYou => action.primary(),
-            LinkPhase::Linked | LinkPhase::Working => action,
-        };
-        tile.child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_start()
-                .gap(t.space.medium)
-                .child(crate::skill_library::tile(kind_icon(kind), tone, cx))
+            .child(
+                gpui_kit::Styled::rounded(
+                    design::button(
+                        gpui_kit::SharedString::from(format!("connection-action-{slug}")),
+                        "",
+                        cx,
+                    )
+                    .ghost()
+                    .accessibility_label(card.action)
+                    .w_full()
+                    .min_w_0()
+                    .h_auto()
+                    .justify_start()
+                    .px(t.space.small)
+                    .py(t.space.compact),
+                    t.radius.input,
+                )
                 .child(
-                    v_flex()
-                        .flex_1()
+                    h_flex()
+                        .w_full()
                         .min_w_0()
-                        .gap(t.space.hair)
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(row_badge)
                         .child(
-                            div()
-                                .id(gpui_kit::SharedString::from(format!(
-                                    "connection-title-{slug}"
-                                )))
-                                .aria_label(card.title)
-                                .test_support()
+                            v_flex()
+                                .flex_1()
                                 .min_w_0()
-                                .sovra_text(TextRole::SectionTitle, cx)
-                                .child(card.title),
+                                .items_start()
+                                .gap(t.space.hair)
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(t.space.small)
+                                        .child(
+                                            div()
+                                                .id(gpui_kit::SharedString::from(format!(
+                                                    "connection-title-{slug}"
+                                                )))
+                                                .aria_label(card.title)
+                                                .test_support()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .text_left()
+                                                .sovra_text(TextRole::Item, cx)
+                                                .child(card.title),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .id(gpui_kit::SharedString::from(format!(
+                                                    "connection-status-{slug}"
+                                                )))
+                                                .aria_label(phase)
+                                                .test_support()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap(t.space.compact)
+                                                .text_color(color)
+                                                .child(design::status_icon(status_icon, |icon| {
+                                                    icon.size(t.board.icon_small)
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .sovra_text(TextRole::Caption, cx)
+                                                        .child(phase),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id(gpui_kit::SharedString::from(format!(
+                                            "connection-sentence-{slug}"
+                                        )))
+                                        .aria_label(card.sentence)
+                                        .test_support()
+                                        .w_full()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_left()
+                                        .sovra_text(TextRole::Detail, cx)
+                                        .text_color(t.text_secondary)
+                                        .child(card.sentence),
+                                )
+                                .children(found_for.map(|words| {
+                                    div()
+                                        .id(gpui_kit::SharedString::from(format!(
+                                            "connection-match-{slug}"
+                                        )))
+                                        .aria_label(words.clone())
+                                        .test_support()
+                                        .w_full()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_left()
+                                        .sovra_text(TextRole::Caption, cx)
+                                        .text_color(cx.theme().link)
+                                        .child(words)
+                                })),
                         )
                         .child(
-                            h_flex()
-                                .id(gpui_kit::SharedString::from(format!(
-                                    "connection-status-{slug}"
-                                )))
-                                .aria_label(phase)
-                                .test_support()
-                                .min_w_0()
-                                .items_center()
-                                .gap(t.space.compact)
-                                .text_color(color)
-                                .child(design::status_icon(status_icon, |icon| {
-                                    icon.size(t.layout.icon_small)
-                                }))
-                                .child(div().sovra_text(TextRole::Caption, cx).child(phase)),
+                            Icon::new(IconName::ChevronRight)
+                                .size(t.layout.icon_small)
+                                .flex_shrink_0()
+                                .text_color(t.text_secondary),
                         ),
-                ),
-        )
-        .child(
-            div()
-                .id(gpui_kit::SharedString::from(format!(
-                    "connection-sentence-{slug}"
-                )))
-                .aria_label(card.sentence)
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .whitespace_normal()
-                .sovra_text(TextRole::Body, cx)
-                .text_color(t.text_secondary)
-                .child(card.sentence),
-        )
-        .children(found_for.map(|words| {
-            div()
-                .id(gpui_kit::SharedString::from(format!(
-                    "connection-match-{slug}"
-                )))
-                .aria_label(words.clone())
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .truncate()
-                .sovra_text(TextRole::Caption, cx)
-                .text_color(t.text_secondary)
-                .child(words)
-        }))
-        // Keeps every card's button on the same line within a row.
-        .child(div().flex_1())
-        .child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .justify_end()
-                .child(
-                    action
-                        .flex_shrink_0()
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            view.open_catalogue_kind(kind, window, cx);
-                            // Looked for by name: the list it is in is open already.
-                            if lists_apps && view.services_screen.mode == AddMode::Closed {
-                                view.services_screen.mode = AddMode::Paste;
-                            }
-                        })),
-                ),
-        )
-        .into_any_element()
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.open_catalogue_kind(kind, window, cx);
+                    // Looked for by name: the list it is in is open already.
+                    if lists_apps && view.services_screen.mode == AddMode::Closed {
+                        view.services_screen.mode = AddMode::Paste;
+                    }
+                })),
+            )
+            .into_any_element()
     }
 
     /// A planned link, greyed out: readable, but it cannot be opened yet.
     ///
-    /// Greyed with the neutral tile and secondary text rather than lowered opacity,
-    /// so the words keep the theme's readable contrast in both themes.
+    /// Greyed with secondary text rather than lowered opacity, so the words keep
+    /// the theme's readable contrast in both themes.
     fn render_upcoming_card(copy: &UpcomingCopy, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let slug = copy.slug;
         let status = UpcomingCopy::STATUS;
-        v_flex()
+        div()
             .id(gpui_kit::SharedString::from(format!(
                 "connection-card-{slug}"
             )))
             .test_support()
-            .size_full()
+            .w_full()
             .min_w_0()
-            .p(t.space.medium)
-            .gap(t.space.small)
-            .sovra_surface(Surface::Matte, cx)
-            .bg(t.subtle)
             .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .items_start()
-                    .gap(t.space.medium)
-                    .child(crate::skill_library::tile(
-                        IconName::Cloud,
-                        t.tiles.neutral,
-                        cx,
-                    ))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(t.space.hair)
-                            .child(
-                                div()
-                                    .id(gpui_kit::SharedString::from(format!(
-                                        "connection-title-{slug}"
-                                    )))
-                                    .aria_label(copy.title)
-                                    .test_support()
-                                    .min_w_0()
-                                    .sovra_text(TextRole::SectionTitle, cx)
-                                    .text_color(t.text_secondary)
-                                    .child(copy.title),
-                            )
-                            .child(
-                                h_flex()
-                                    .id(gpui_kit::SharedString::from(format!(
-                                        "connection-status-{slug}"
-                                    )))
-                                    .aria_label(status)
-                                    .test_support()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap(t.space.compact)
-                                    .text_color(t.text_secondary)
-                                    .child(design::status_icon(IconName::CalendarClock, |icon| {
-                                        icon.size(t.layout.icon_small)
-                                    }))
-                                    .child(div().sovra_text(TextRole::Caption, cx).child(status)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .id(gpui_kit::SharedString::from(format!(
-                        "connection-sentence-{slug}"
-                    )))
-                    .aria_label(copy.sentence)
-                    .test_support()
-                    .w_full()
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .text_color(t.text_secondary)
-                    .child(copy.sentence),
-            )
-            .child(div().flex_1())
-            .child(
-                h_flex().w_full().min_w_0().justify_end().child(
+                gpui_kit::Styled::rounded(
                     design::button(
                         gpui_kit::SharedString::from(format!("connection-action-{slug}")),
-                        status,
+                        "",
                         cx,
                     )
+                    .ghost()
                     .disabled(true)
+                    .accessibility_label(status)
                     .tooltip("Not ready yet. It will appear here when it is.")
-                    .flex_shrink_0(),
+                    .w_full()
+                    .min_w_0()
+                    .h_auto()
+                    .justify_start()
+                    .px(t.space.small)
+                    .py(t.space.compact),
+                    t.radius.input,
+                )
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(crate::artifacts_view::tile::badge(IconName::Cloud, cx))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_start()
+                                .gap(t.space.hair)
+                                .child(
+                                    h_flex()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(t.space.small)
+                                        .child(
+                                            div()
+                                                .id(gpui_kit::SharedString::from(format!(
+                                                    "connection-title-{slug}"
+                                                )))
+                                                .aria_label(copy.title)
+                                                .test_support()
+                                                .min_w_0()
+                                                .flex_1()
+                                                .truncate()
+                                                .text_left()
+                                                .sovra_text(TextRole::Item, cx)
+                                                .text_color(t.text_secondary)
+                                                .child(copy.title),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .id(gpui_kit::SharedString::from(format!(
+                                                    "connection-status-{slug}"
+                                                )))
+                                                .aria_label(status)
+                                                .test_support()
+                                                .flex_shrink_0()
+                                                .items_center()
+                                                .gap(t.space.compact)
+                                                .text_color(t.text_secondary)
+                                                .child(design::status_icon(
+                                                    IconName::CalendarClock,
+                                                    |icon| icon.size(t.board.icon_small),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .sovra_text(TextRole::Caption, cx)
+                                                        .child(status),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id(gpui_kit::SharedString::from(format!(
+                                            "connection-sentence-{slug}"
+                                        )))
+                                        .aria_label(copy.sentence)
+                                        .test_support()
+                                        .w_full()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_left()
+                                        .sovra_text(TextRole::Detail, cx)
+                                        .text_color(t.text_secondary)
+                                        .child(copy.sentence),
+                                ),
+                        ),
                 ),
             )
             .into_any_element()
@@ -1547,56 +1939,6 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .gap(t.space.medium)
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        design::button(
-                            "connections-back",
-                            if self.discard_confirm {
-                                "Discard what you typed and go back"
-                            } else {
-                                "All connections"
-                            },
-                            cx,
-                        )
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            // Never lose work on one press: a half-filled form
-                            // asks first, as Remove and Unlink do.
-                            let typing = view.storage_form_has_typing(cx)
-                                || view
-                                    .connection_form
-                                    .as_ref()
-                                    .is_some_and(|form| form.has_typing(cx))
-                                || view
-                                    .manual_form
-                                    .as_ref()
-                                    .is_some_and(|form| form.has_typing(cx));
-                            if typing && !view.discard_confirm {
-                                view.discard_confirm = true;
-                                cx.notify();
-                                return;
-                            }
-                            view.discard_confirm = false;
-                            view.open_kind = None;
-                            view.drop_storage_form();
-                            view.storage_remove_confirm = None;
-                            view.connection_form = None;
-                            view.form_subscriptions.clear();
-                            view.manual_form = None;
-                            cx.notify();
-                        })),
-                    )
-                    .children(self.discard_confirm.then(|| {
-                        design::button("connections-back-stay", "Keep editing", cx)
-                            .ghost()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.discard_confirm = false;
-                                cx.notify();
-                            }))
-                    })),
-            )
             .children(feedback)
             .child(editor)
             .into_any_element()
@@ -1618,19 +1960,152 @@ impl ModelsView {
         v_flex()
             .w_full()
             .min_w_0()
-            .gap(t.space.small)
-            .child(caption(
-                "A free AI can stay on this computer. Setting it up opens the model list so you can download one.",
-                cx,
-            ))
+            .gap(t.space.medium)
             .child(
-                design::primary_button("connection-local-setup", "Set up on this computer", cx)
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(ShowLocalAi);
-                    })),
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .id("connection-local-title")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label("Run AI on this computer")
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child("Run AI on this computer"),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Body, cx)
+                            .text_color(t.text_secondary)
+                            .child(
+                                "A free AI can stay on this computer. Setting it up opens the model list so you can download one.",
+                            ),
+                    ),
+            )
+            .child(
+                h_flex().child(
+                    design::primary_button("connection-local-setup", "Set up on this computer", cx)
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.emit(ShowLocalAi);
+                        })),
+                ),
             )
             .into_any_element()
     }
+}
+
+fn search_floats(view: &ModelsView, cx: &App) -> Option<gpui_kit::Rems> {
+    let margin = design::tokens(cx).space.medium;
+    let ((_, bar), (_, page)) = (view.connections_bar_size?, view.connections_page_size?);
+    let high = design::from_points(bar) + margin + margin;
+    (high.0 * SEARCH_FLOAT_PARTS <= design::from_points(page).0).then_some(high)
+}
+
+fn render_search_bar(view: &ModelsView, cx: &mut Context<ModelsView>) -> AnyElement {
+    let t = design::tokens(cx);
+    div()
+        .id("connections-search-bar")
+        .test_support()
+        .relative()
+        .w_full()
+        .min_w_0()
+        .p(t.space.compact)
+        .sovra_surface(Surface::Glass, cx)
+        .rounded(t.radius.panel)
+        // The wheel still moves the page. A press stays on the box.
+        .block_mouse_except_scroll()
+        .child(
+            Input::new(&view.connection_search)
+                .id("connection-search")
+                .aria_label("Find a connection")
+                .w_full()
+                .min_w_0()
+                .prefix(
+                    Icon::new(IconName::Search)
+                        .small()
+                        .text_color(t.text_secondary),
+                )
+                .cleanable(true),
+        )
+        .child(design::room_points_probe(cx, |view: &mut ModelsView| {
+            &mut view.connections_bar_size
+        }))
+        .into_any_element()
+}
+
+fn float_over_page(
+    bar: AnyElement,
+    side: gpui_kit::Rems,
+    width: gpui_kit::Rems,
+    cx: &App,
+) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    div().absolute().top_0().left_0().right_0().child(
+        div()
+            .w_full()
+            .px(side)
+            .py(t.space.medium)
+            .child(div().w_full().max_w(width).mx_auto().child(bar)),
+    )
+}
+
+fn render_group_section(group: CatalogueGroup, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+    let t = design::tokens(cx);
+    v_flex()
+        .id(gpui_kit::SharedString::from(format!(
+            "connections-group-{}",
+            group.slug()
+        )))
+        .test_support()
+        .role(gpui_kit::Role::Group)
+        .aria_label(group.title())
+        .w_full()
+        .min_w_0()
+        .gap(t.space.hair)
+        .child(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .px(t.space.small)
+                .pb(t.space.compact)
+                .gap(t.space.hair)
+                .child(
+                    div()
+                        .id(gpui_kit::SharedString::from(format!(
+                            "connections-group-{}-title",
+                            group.slug()
+                        )))
+                        .test_support()
+                        .role(gpui_kit::Role::Heading)
+                        .aria_label(group.title())
+                        .min_w_0()
+                        .sovra_text(TextRole::SectionTitle, cx)
+                        .child(group.title()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .sovra_text(TextRole::Detail, cx)
+                        .text_color(t.text_secondary)
+                        .child(group.sentence()),
+                ),
+        )
+        .children(rows)
+        .into_any_element()
+}
+
+fn kind_title(kind: CatalogueKind) -> &'static str {
+    KINDS
+        .iter()
+        .find(|row| row.kind == kind)
+        .map_or("Connection", |row| row.title)
 }
 
 /// The picture on each kind's card.

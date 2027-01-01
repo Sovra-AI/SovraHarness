@@ -1252,6 +1252,7 @@ async fn a_paired_phone_reads_records_without_the_window() {
 }
 
 mod agents;
+mod connections;
 mod knowledge;
 mod workspaces;
 

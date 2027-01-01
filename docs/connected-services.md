@@ -8,18 +8,21 @@ In the app this is the **Apps and MCP servers** card in **Connections** (the but
 
 ## Finding a connection
 
-The Connections page opens with a search box. People type what they want, not the
-card's title: *gmail*, *Outlook*, *photos*, *phone*, *ollama*, *pull request*. Every
-word must match the card's own words, its everyday keywords
-(`CatalogueKind::keywords`), or the name the person gave one of their own links under
-it, such as a bucket called "Family photos" or a server called "Shop stock". A match
-found only through such a name says so on the card ("Matches your link …"). The apps in
-`KNOWN_APPS` are found by name too: *Notion* shows this card with "You can connect Notion
-here".
+The Connections page opens with a floating glass search box (which scrolls with the
+page on short windows and at 200% text). Links that need attention appear first under
+**Needs you**, linked and working items sit under **Your connections**, available links
+are grouped under **Add a connection**, and **Sovra on your phone** sits quietly at
+the bottom. People type what they want, not the row's title: *gmail*, *Outlook*,
+*photos*, *phone*, *ollama*, *pull request*. Every word must match the row's own words,
+its everyday keywords (`CatalogueKind::keywords`), or the name the person gave one of
+their own links under it, such as a bucket called "Family photos" or a server called
+"Shop stock". A match found only through such a name says so on the row ("Matches your
+link …"). The apps in `KNOWN_APPS` are found by name too: *Notion* shows this row with
+"You can connect Notion here".
 Sections with no match are hidden. When nothing matches, the page suggests everyday
 words and offers **Add another app**, since most other apps reach Sovra by an address.
-A planned link, such as **Microsoft Foundry (Azure)**, is found the same way. Its card is
-greyed out, says **Coming soon** and cannot be opened.
+A planned link, such as **Microsoft Foundry (Azure)**, is found the same way. Its row is
+quiet and disabled, says **Coming soon** and cannot be opened.
 `/connections email` opens the page with the search already filled in. The matching is
 pure and tested in `sovra-core/src/connection_catalogue/search.rs`.
 

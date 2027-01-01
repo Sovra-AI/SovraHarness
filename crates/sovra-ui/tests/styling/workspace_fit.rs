@@ -565,7 +565,7 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                     "connections-refresh",
                     Some(CappedColumn {
                         id: "connections-column",
-                        cap: |tokens| tokens.layout.page_width,
+                        cap: |tokens| tokens.layout.reading_width,
                     }),
                 );
 

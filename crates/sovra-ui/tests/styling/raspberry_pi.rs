@@ -94,10 +94,10 @@ fn leaving_pi_setup_keeps_other_service_connections_available(cx: &mut TestAppCo
                     window.find("mcp-connect-section-title").label(),
                     Some("Raspberry Pi")
                 );
-                for id in ["connections-back", "connection-action-web-address"] {
-                    reveal(window, id, cx);
-                    window.click(id, cx);
-                }
+                assert!(window.find("connections-back").visible());
+                window.click("connections-back", cx);
+                reveal(window, "connection-action-web-address", cx);
+                window.click("connection-action-web-address", cx);
                 window.render_frame(cx);
                 assert_eq!(
                     window.find("mcp-connect-section-title").label(),

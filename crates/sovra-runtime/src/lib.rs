@@ -796,6 +796,11 @@ async fn serve(
     let known_people = Arc::new(tokio::sync::RwLock::new(
         sovra_core::people::PeopleBook::default(),
     ));
+    // Observe all connection events before the window receives them, including
+    // WhatsApp and Telegram, so paired phones can inspect Connections while closed.
+    let mut phone_connections =
+        remote_control::connections::PhoneConnections::new(None, commands_tx.clone());
+    let ui_events = phone_connections.observe_events(ui_events, &handle);
     // Every event passes the connections task first: answers for WhatsApp and Telegram
     // sessions go back to the phone instead of the chat window.
     let connections = connections::ConnectionsRuntime::start(
@@ -1334,6 +1339,10 @@ async fn serve(
                 commands: commands_tx.clone(),
             }),
             research: Some(commands_tx.clone()),
+            connections: Some({
+                phone_connections.attach_desk(workflow_desk.reader());
+                phone_connections
+            }),
             vault: vault_cipher,
             workspace_locked_or_signed_out: access_gate.flag(),
             live_attachments: live_attachments.clone(),

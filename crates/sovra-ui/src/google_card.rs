@@ -137,7 +137,18 @@ fn render(
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let body = match &google.state {
-        GoogleState::Loading => caption("Checking your Google connection…", cx).into_any_element(),
+        GoogleState::Loading => h_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.small)
+            .items_center()
+            .child(design::status_icon(IconName::LoaderCircle, |icon| {
+                icon.size(t.layout.icon_small)
+                    .flex_shrink_0()
+                    .text_color(t.text_secondary)
+            }))
+            .child(caption("Checking your Google connection…", cx))
+            .into_any_element(),
         GoogleState::Unavailable { .. } => client_setup(view, cx).into_any_element(),
         GoogleState::NotConnected => {
             not_connected(google.signed_in_without_services(), cx).into_any_element()
@@ -147,23 +158,39 @@ fn render(
             connected(account, view.confirm_disconnect, cx).into_any_element()
         }
         GoogleState::NeedsSignIn(account) => v_flex()
+            .w_full()
+            .min_w_0()
             .gap(t.space.medium)
             .child(identity(account, cx))
             .child(
                 h_flex()
+                    .w_full()
+                    .min_w_0()
                     .gap(t.space.small)
                     .items_start()
-                    .child(Icon::new(IconName::TriangleAlert).text_color(t.accent.amber))
-                    .child(paragraph(
-                        "Google needs you to sign in again before Sovra can keep helping. \
-                         This happens now and then, for your safety.",
-                        cx,
-                    )),
+                    .px(t.space.medium)
+                    .py(t.space.small)
+                    .sovra_surface(Surface::Subtle, cx)
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .flex_shrink_0()
+                            .text_color(t.accent.amber),
+                    )
+                    .child(
+                        paragraph(
+                            "Google needs you to sign in again before Sovra can keep helping. \
+                             This happens now and then, for your safety.",
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
             )
             .child(
-                design::primary_button("google-reconnect", "Sign in again", cx)
-                    .icon(Icon::new(IconName::Plug))
-                    .on_click(cx.listener(|_, _, _, cx| send(GoogleCommand::Connect, cx))),
+                h_flex().w_full().min_w_0().flex_wrap().child(
+                    design::primary_button("google-reconnect", "Sign in again", cx)
+                        .icon(Icon::new(IconName::Plug))
+                        .on_click(cx.listener(|_, _, _, cx| send(GoogleCommand::Connect, cx))),
+                ),
             )
             .into_any_element(),
     };
@@ -172,9 +199,7 @@ fn render(
         .test_support()
         .w_full()
         .min_w_0()
-        .gap(t.space.medium)
-        .p(t.space.large)
-        .sovra_surface(Surface::Matte, cx)
+        .gap(t.space.large)
         .child(header(google, cx))
         .children(google.notice.clone().map(|notice| {
             div()
@@ -182,6 +207,11 @@ fn render(
                 .test_support()
                 .role(gpui_kit::Role::Status)
                 .aria_label(notice.clone())
+                .w_full()
+                .min_w_0()
+                .px(t.space.medium)
+                .py(t.space.small)
+                .sovra_surface(Surface::Subtle, cx)
                 .sovra_text(TextRole::Body, cx)
                 .text_color(cx.theme().foreground)
                 .child(notice)
@@ -207,16 +237,42 @@ fn paragraph(text: impl Into<gpui_kit::SharedString>, cx: &Context<GoogleCard>) 
 fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let account_only = google.signed_in_without_services().is_some();
-    let connected = matches!(google.state, GoogleState::Connected(_));
     let status = if account_only {
         "Signed in (identity only)"
     } else {
         google.state.status_label()
     };
-    let (pill_bg, pill_fg) = if account_only {
-        (t.tiles.neutral.background, t.tiles.neutral.foreground)
-    } else {
-        (t.status_pill_background, cx.theme().foreground)
+    let (pill_bg, pill_fg, icon_name, icon_color) = match &google.state {
+        _ if account_only => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::Circle,
+            t.tiles.neutral.foreground,
+        ),
+        GoogleState::Connected(_) => (
+            t.status_pill_background,
+            cx.theme().foreground,
+            IconName::CircleCheck,
+            cx.theme().success,
+        ),
+        GoogleState::NeedsSignIn(_) => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::TriangleAlert,
+            t.accent.amber,
+        ),
+        GoogleState::Loading | GoogleState::Connecting { .. } => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::LoaderCircle,
+            t.tiles.neutral.foreground,
+        ),
+        GoogleState::Unavailable { .. } | GoogleState::NotConnected => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::Circle,
+            t.tiles.neutral.foreground,
+        ),
     };
     h_flex()
         .w_full()
@@ -224,7 +280,7 @@ fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoEleme
         .flex_wrap()
         .gap(t.space.small)
         .items_center()
-        .child(Icon::new(IconName::Globe).size(t.layout.icon_medium))
+        .child(crate::artifacts_view::tile::badge(IconName::Globe, cx))
         .child(
             div()
                 .flex_1()
@@ -236,26 +292,29 @@ fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoEleme
             h_flex()
                 .id("google-status")
                 .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(status)
+                .max_w_full()
                 .gap(t.space.compact)
                 .items_center()
                 .px(t.space.small)
+                .py(t.space.hair)
                 .rounded(t.radius.pill)
                 .bg(pill_bg)
                 .text_color(pill_fg)
                 .sovra_text(TextRole::Caption, cx)
-                .children(connected.then(|| {
-                    Icon::new(IconName::CircleCheck)
-                        .size(t.layout.icon_small)
-                        .text_color(t.accent.green)
+                .child(design::status_icon(icon_name, |icon| {
+                    icon.size(t.layout.icon_small)
+                        .flex_shrink_0()
+                        .text_color(icon_color)
                 }))
-                .aria_label(status)
-                .child(status),
+                .child(div().min_w_0().whitespace_normal().child(status)),
         )
 }
 
 fn client_setup(view: &GoogleCard, cx: &mut Context<GoogleCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let lead = v_flex().gap(t.space.medium).child(
+    let lead = v_flex().w_full().min_w_0().gap(t.space.medium).child(
         div()
             .id("google-not-included")
             .aria_label(GOOGLE_NOT_INCLUDED)
@@ -266,7 +325,7 @@ fn client_setup(view: &GoogleCard, cx: &mut Context<GoogleCard>) -> impl IntoEle
     );
     if !view.show_client_form {
         return lead.child(
-            h_flex().flex_wrap().child(
+            h_flex().w_full().min_w_0().flex_wrap().child(
                 design::button("google-own-client", "Use my own Google Cloud client", cx)
                     .ghost()
                     .small()
@@ -302,11 +361,24 @@ fn client_setup(view: &GoogleCard, cx: &mut Context<GoogleCard>) -> impl IntoEle
         cx,
     ))
     .child(
-        h_flex().flex_wrap().child(
-            design::primary_button("google-save-client", "Save", cx)
-                .disabled(id_empty)
-                .on_click(cx.listener(|view, _, window, cx| view.save_client(window, cx))),
-        ),
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .flex_wrap()
+            .gap(t.space.small)
+            .child(
+                design::primary_button("google-save-client", "Save", cx)
+                    .disabled(id_empty)
+                    .on_click(cx.listener(|view, _, window, cx| view.save_client(window, cx))),
+            )
+            .child(
+                design::button("google-client-cancel", "Hide", cx)
+                    .ghost()
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.show_client_form = false;
+                        cx.notify();
+                    })),
+            ),
     )
 }
 
@@ -417,7 +489,7 @@ fn connecting(
 
 fn identity(account: &GoogleAccount, cx: &Context<GoogleCard>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    let theme = cx.theme();
+    let tone = t.tiles.categories[0];
     let name = if account.name.is_empty() {
         account.email.clone()
     } else {
@@ -438,13 +510,14 @@ fn identity(account: &GoogleAccount, cx: &Context<GoogleCard>) -> impl IntoEleme
                 .justify_center()
                 .size(t.layout.profile_avatar)
                 .rounded_full()
-                .bg(theme.primary)
-                .text_color(theme.primary_foreground)
+                .bg(tone.background)
+                .text_color(tone.foreground)
                 .sovra_text(TextRole::SectionTitle, cx)
                 .child(account.initial()),
         )
         .child(
             v_flex()
+                .flex_1()
                 .min_w_0()
                 .child(
                     div()
@@ -534,9 +607,23 @@ fn connected(
         .enumerate()
         .map(|(index, info)| {
             let prompt = example(info.service);
-            design::button(("google-try", index), format!("“{prompt}”"), cx)
+            let label = format!("“{prompt}”");
+            design::button(("google-try", index), "", cx)
                 .small()
                 .ghost()
+                .h_auto()
+                .min_h(t.layout.compact_control_height)
+                .px(t.space.small)
+                .py(t.space.compact)
+                .accessibility_label(label.clone())
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w_full()
+                        .whitespace_normal()
+                        .text_left()
+                        .child(label),
+                )
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.emit(TryAsking {
                         prompt: prompt.to_owned(),
@@ -546,32 +633,57 @@ fn connected(
         })
         .collect();
     let disconnect = if confirm_disconnect {
-        h_flex()
+        v_flex()
             .id("google-disconnect-confirm")
             .test_support()
-            .flex_wrap()
+            .w_full()
+            .min_w_0()
+            .p(t.space.medium)
             .gap(t.space.small)
-            .items_center()
-            .child(paragraph(
-                "Disconnect Google? Sovra will stop using your account until you connect again.",
-                cx,
-            ))
+            .sovra_surface(Surface::Subtle, cx)
             .child(
-                design::button("google-disconnect-yes", "Disconnect", cx)
-                    .danger()
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.confirm_disconnect = false;
-                        send(GoogleCommand::Disconnect, cx);
-                        cx.notify();
-                    })),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.small)
+                    .items_start()
+                    .child(
+                        Icon::new(IconName::TriangleAlert)
+                            .flex_shrink_0()
+                            .text_color(t.accent.amber),
+                    )
+                    .child(
+                        paragraph(
+                            "Disconnect Google? Sovra will stop using your account until you \
+                             connect again.",
+                            cx,
+                        )
+                        .flex_1(),
+                    ),
             )
             .child(
-                design::button("google-disconnect-no", "Keep connected", cx).on_click(cx.listener(
-                    |view, _, _, cx| {
-                        view.confirm_disconnect = false;
-                        cx.notify();
-                    },
-                )),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .child(
+                        design::button("google-disconnect-yes", "Disconnect", cx)
+                            .danger()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.confirm_disconnect = false;
+                                send(GoogleCommand::Disconnect, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        design::button("google-disconnect-no", "Keep connected", cx)
+                            .ghost()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.confirm_disconnect = false;
+                                cx.notify();
+                            })),
+                    ),
             )
             .into_any_element()
     } else {
@@ -584,20 +696,32 @@ fn connected(
             .into_any_element()
     };
     v_flex()
-        .gap(t.space.medium)
+        .w_full()
+        .min_w_0()
+        .gap(t.space.large)
         .child(identity(account, cx))
         .child(
             v_flex()
                 .w_full()
-                .border_t_1()
-                .border_color(t.material_border)
+                .min_w_0()
+                .gap(t.space.small)
+                .pt(t.space.small)
                 .children(rows),
         )
         .children((!examples.is_empty()).then(|| {
             v_flex()
+                .w_full()
+                .min_w_0()
                 .gap(t.space.compact)
                 .child(caption("Try asking Sovra:", cx))
-                .child(h_flex().flex_wrap().gap(t.space.compact).children(examples))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .flex_wrap()
+                        .gap(t.space.compact)
+                        .children(examples),
+                )
         }))
-        .child(h_flex().flex_wrap().child(disconnect))
+        .child(h_flex().w_full().min_w_0().flex_wrap().child(disconnect))
 }

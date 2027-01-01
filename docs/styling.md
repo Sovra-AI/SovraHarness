@@ -262,6 +262,18 @@ claims that a design system prescribes this exact palette or layout.
   (a quarter of its height at most); otherwise it scrolls with the page. Lines, rows and
   **See all** come from `projects_view/parts.rs`, shared with Projects. What is used
   rarely is behind **•••**.
+- **Connections:** one calm reading column (`layout.reading_width`) with a fixed header
+  (**Connections** and **Check links**), a floating `Surface::Glass` search bar with
+  `design::scroll_edge` (collapsing into the scroll flow when the bar plus margins
+  exceed a quarter of the pane's height), and a plain status summary. Sections appear in
+  order: **Needs you** (only when a link needs attention), **Your connections** (linked
+  and working items), grouped borderless rows under **Add a connection** (neutral
+  monochrome badges, status icon + words, trailing chevron — no competing violet primary
+  buttons or colored card outlines), subtle **Coming soon** rows, and **Sovra on your
+  phone** quietly at the bottom. Opening any item shows a fixed top bar with one
+  **Back to Connections** button and a single flat reading-column scroller, preserving
+  the home scroll position on return. Storage service choices and browser folders use
+  real `design::button` controls so keyboard focus and activation work natively.
 - **Schedules:** the same page/card rhythm, a swimlane of past and upcoming runs,
   and a “now” marker. Repeating tasks run in the background; pause one anytime.
 - **Artifacts gallery:** saved items render as first pages inside soft frames on plain ground (`Surface::Matte`), never glass; search, tabs, filters, and open-item controls float on one `Surface::Glass` bar with `design::scroll_edge` fading the gallery beneath it. Gallery dimensions live in `crates/sovra-ui/src/design/library.rs`. A **Make something new** row starts documents, checklists, tables, web pages, pictures, diagrams, and programs in Chat.

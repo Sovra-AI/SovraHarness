@@ -19,6 +19,7 @@ use sovra_core::{
 
 use crate::{
     RuntimeClient,
+    artifacts_view::tile::badge,
     connections_view::scan_code_named,
     design::{self, SovraStyled as _, Surface, TextRole},
     models_view::{ModelsView, caption},
@@ -72,63 +73,109 @@ impl ModelsView {
         v_flex()
             .id("connections-phone-apps")
             .test_support()
+            .role(gpui_kit::Role::Group)
             .aria_label("Sovra on your phone")
             .w_full()
             .min_w_0()
-            .p(t.space.medium)
-            .gap(t.space.medium)
-            .sovra_surface(Surface::Matte, cx)
+            .border_t_1()
+            .border_color(t.material_border)
+            .pt(t.space.large)
+            .gap(t.space.small)
             .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child("Sovra on your phone"),
-            )
-            .child(
-                h_flex()
+                v_flex()
                     .w_full()
                     .min_w_0()
-                    .flex_wrap()
-                    .gap(t.space.small)
+                    .px(t.space.small)
+                    .gap(t.space.hair)
+                    .child(
+                        div()
+                            .id("connections-phone-apps-title")
+                            .test_support()
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label("Sovra on your phone")
+                            .sovra_text(TextRole::SectionTitle, cx)
+                            .child("Sovra on your phone"),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .sovra_text(TextRole::Detail, cx)
+                            .text_color(t.text_secondary)
+                            .child("Use Sovra on your phone to talk to this computer."),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.hair)
                     .children(choices.map(|(id, label, platform)| {
-                        design::button(id, "", cx)
-                            .accessibility_label(format!("{label}. {UNTESTED}"))
-                            .w(t.layout.card_min_width)
-                            .flex_grow_1()
-                            .h_auto()
-                            .p(t.space.small)
-                            .child(
-                                h_flex()
-                                    .w_full()
-                                    .min_w_0()
-                                    .gap(t.space.small)
-                                    .child(tile(phone_icon(platform), t.tiles.categories[1], cx))
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .whitespace_normal()
-                                            .text_left()
-                                            .child(
-                                                div().sovra_text(TextRole::Body, cx).child(label),
-                                            )
-                                            .child(caption(UNTESTED, cx)),
-                                    )
-                                    .child(
-                                        Icon::new(IconName::ChevronRight).size(t.layout.icon_small),
-                                    ),
-                            )
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                if is_remote_input(cx) {
-                                    window.push_notification(
-                                        Notification::info(
-                                            "Open Connections directly on your computer to install Sovra on your phone.",
+                        gpui_kit::Styled::rounded(
+                            design::button(id, "", cx)
+                                .ghost()
+                                .accessibility_label(format!("{label}. {UNTESTED}"))
+                                .w_full()
+                                .min_w_0()
+                                .h_auto()
+                                .justify_start()
+                                .px(t.space.small)
+                                .py(t.space.snug),
+                            t.radius.input,
+                        )
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .items_center()
+                                .gap(t.space.small)
+                                .child(badge(phone_icon(platform), cx))
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .items_start()
+                                        .gap(t.space.hair)
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .text_left()
+                                                .sovra_text(TextRole::Item, cx)
+                                                .child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .text_left()
+                                                .sovra_text(TextRole::Detail, cx)
+                                                .text_color(t.text_secondary)
+                                                .child(UNTESTED),
                                         ),
-                                        cx,
-                                    );
-                                    return;
-                                }
-                                cx.emit(InstallPhone(platform));
-                            }))
+                                )
+                                .child(
+                                    Icon::new(IconName::ChevronRight)
+                                        .size(t.layout.icon_small)
+                                        .flex_shrink_0()
+                                        .text_color(t.text_secondary),
+                                ),
+                        )
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            if is_remote_input(cx) {
+                                window.push_notification(
+                                    Notification::info(
+                                        "Open Connections directly on your computer to install Sovra on your phone.",
+                                    ),
+                                    cx,
+                                );
+                                return;
+                            }
+                            cx.emit(InstallPhone(platform));
+                        }))
                     })),
             )
             .into_any_element()

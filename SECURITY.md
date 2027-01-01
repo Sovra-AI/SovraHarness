@@ -377,6 +377,17 @@ is only looked up among what is there and is never used as a path. Questions fro
 folder you removed are not shown. Anyone holding your unlocked phone can do all of this:
 disconnect a lost phone on the computer.
 
+A paired phone can read Connections and toggle safe settings while Sovra is unlocked
+and signed in, also while no window is open. Replies omit API keys, tokens, passwords,
+client IDs, OAuth sign-in URLs, pairing codes, raw local commands, and `device_jid`
+values. A phone can check links, reconnect already-linked WhatsApp, Telegram, or
+approved MCP connections, check a saved online storage place, toggle WhatsApp or
+Telegram reply switches, toggle already-granted Google or Microsoft 365 services,
+pause or resume approved MCP servers (or installed local databases), and switch known
+MCP tools on or off. It cannot enter secrets, URLs, or commands, start browser OAuth
+consent for new services, approve unapproved local programs, download MySQL, show QR
+codes, or disconnect, unlink, or remove any account.
+
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
 up to 20 group names from the paired computer. It carries no member names,
