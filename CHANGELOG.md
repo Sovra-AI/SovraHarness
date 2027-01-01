@@ -13,6 +13,15 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.83.3] — 2027-01-01
+
+- **A project you join from a group stays.** **Join Live Project** showed the
+  project, but it could not be saved: it was gone after closing Sovra, and
+  changes to your other projects waited unsaved until then. Joining now saves
+  the project at once and holds nothing else up.
+- **The guided tour uses the same words as Projects.** Its Projects step says
+  boards and tasks, no longer "task board" and "board cards".
+
 ## [0.83.2] — 2027-01-01
 
 - **Chats with many pictures are saved and opened faster.** The small previews are now saved in
@@ -7023,7 +7032,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...HEAD
+[0.83.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...v0.83.3
 [0.83.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...v0.83.2
 [0.83.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.0...v0.83.1
 [0.83.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.82.0...v0.83.0
