@@ -256,8 +256,8 @@ It does not see:
 - anything after the first 1 MB of a file;
 - a password that does not look like one. It knows private key blocks, the usual forms
   of keys from well-known services, and long random-looking values after a name such as
-  `password` or `api_key`. A short password, one made of plain words, or one after a
-  longer name such as `DB_PASSWORD` can be missed;
+  `password`, `api_key` or `DB_PASSWORD`. A short password or one made of plain words can
+  be missed;
 - what you save yourself with **Save a checkpoint…** or in a terminal, and what an agent
   saves itself, until you bring the work of its own copy in.
 
