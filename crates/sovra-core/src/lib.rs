@@ -9,6 +9,7 @@ mod agui;
 pub mod ai_tiers;
 pub mod artifacts;
 pub mod auth;
+mod base64;
 pub mod bug_reports;
 mod capabilities;
 pub mod chat_history;
@@ -95,10 +96,10 @@ mod workspace;
 pub use agent::{AgentConfig, DEFAULT_GEMINI_MODEL, DEFAULT_SYSTEM_INSTRUCTION};
 pub use agui::{
     AgUiEvent, AgUiWidget, BuildStep, BuildStepState, ChartKind, ChartValue, ChatMessage,
-    ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageRole, PictureKind,
-    PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent, default_llm_setup_widget,
-    default_personal_ai_build_widget, latitude_micro, layout_places, llm_setup_widget_for_stage,
-    longitude_micro, microdegrees, picture_kind, thousandths,
+    ClarifyChip, LLM_SETUP_SURFACE_ID, LiveActivity, MapPlace, MessageParts, MessageRole,
+    PictureKind, PlacedPlace, ResponseModel, Speaker, SubagentOutcome, UiComponent,
+    default_llm_setup_widget, default_personal_ai_build_widget, latitude_micro, layout_places,
+    llm_setup_widget_for_stage, longitude_micro, microdegrees, picture_kind, thousandths,
 };
 pub use auth::{AuthCommand, AuthEvent, AuthPhase, AuthSession, AuthState};
 pub use capabilities::{

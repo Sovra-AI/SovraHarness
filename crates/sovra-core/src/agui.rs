@@ -3,6 +3,11 @@
 //! `sovra-adk` translates `adk-ui` (`ag_ui` / `a2ui`) surfaces and `adk-core` events
 //! into these pure, deterministic types so `sovra-ui` can render them natively in GPUI.
 
+use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
 /// Role of a participant in a conversation thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -208,8 +213,20 @@ pub struct ResponseModel {
 }
 
 /// A single message in the main chat conversation stream.
+///
+/// A copy shares what is in it. The chat on screen, the same chat in the list and the copies
+/// that are sent away to be saved hold each message once, and to copy a chat costs next to
+/// nothing however much was said in it.
+///
+/// Its [`MessageParts`] are read and written as if they were its own. A message that has a
+/// copy takes its parts for itself when it is first written to, so look before writing where
+/// a whole chat is gone through: `for widget in &mut message.widgets` is a write.
+#[derive(PartialEq, Eq)]
+pub struct ChatMessage(Arc<MessageParts>);
+
+/// What is in a [`ChatMessage`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ChatMessage {
+pub struct MessageParts {
     pub id: String,
     pub role: MessageRole,
     pub author: String,
@@ -236,14 +253,72 @@ pub struct ChatMessage {
     pub speaker: Option<Speaker>,
 }
 
+impl Clone for ChatMessage {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+
+    /// Bringing a copy of a chat up to date goes through all of it, and nearly every message
+    /// is as it was.
+    fn clone_from(&mut self, source: &Self) {
+        if !self.is_shared_with(source) {
+            self.0 = Arc::clone(&source.0);
+        }
+    }
+}
+
+impl Deref for ChatMessage {
+    type Target = MessageParts;
+
+    fn deref(&self) -> &MessageParts {
+        &self.0
+    }
+}
+
+impl DerefMut for ChatMessage {
+    fn deref_mut(&mut self) -> &mut MessageParts {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<MessageParts> for ChatMessage {
+    fn from(parts: MessageParts) -> Self {
+        Self(Arc::new(parts))
+    }
+}
+
+impl std::fmt::Debug for ChatMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+// Saved as its parts, and nothing about the sharing.
+impl Serialize for ChatMessage {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        MessageParts::serialize(&self.0, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ChatMessage {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        MessageParts::deserialize(deserializer).map(Self::from)
+    }
+}
+
 impl ChatMessage {
+    /// Whether one is a copy of the other and neither was written to since.
+    pub fn is_shared_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Constructs a new user message bubble.
     pub fn user(
         id: impl Into<String>,
         text: impl Into<String>,
         timestamp: impl Into<String>,
     ) -> Self {
-        Self {
+        Self::from(MessageParts {
             id: id.into(),
             role: MessageRole::User,
             author: "AA".to_owned(),
@@ -257,7 +332,7 @@ impl ChatMessage {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
-        }
+        })
     }
 
     /// Constructs a new SOVRA assistant message with optional AG-UI widgets.
@@ -267,7 +342,7 @@ impl ChatMessage {
         timestamp: impl Into<String>,
         widgets: Vec<AgUiWidget>,
     ) -> Self {
-        Self {
+        Self::from(MessageParts {
             id: id.into(),
             role: MessageRole::Assistant,
             author: "SOVRA".to_owned(),
@@ -281,7 +356,7 @@ impl ChatMessage {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
-        }
+        })
     }
 }
 
@@ -894,6 +969,53 @@ impl From<StoredComponent> for UiComponent {
                 values,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod shared_message_tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_is_shared_until_one_of_the_two_is_written_to() {
+        let mut shown = ChatMessage::user("1", "Is the shed dry?", "Now");
+        let saved = shown.clone();
+        assert!(saved.is_shared_with(&shown));
+        shown.text.push_str(" And warm?");
+        assert!(!saved.is_shared_with(&shown));
+        assert_eq!(saved.text, "Is the shed dry?");
+        assert_eq!(shown.text, "Is the shed dry? And warm?");
+        // Nobody else holds it now, so the next word is added where it is.
+        let at = std::ptr::from_ref(&*shown);
+        shown.text.push('!');
+        assert_eq!(at, std::ptr::from_ref(&*shown));
+    }
+
+    #[test]
+    fn bringing_a_chat_up_to_date_shares_what_changed_and_keeps_the_rest() {
+        let message = |at: usize| ChatMessage::user(at.to_string(), "And then?", "Now");
+        let mut shown: Vec<ChatMessage> = (0..50).map(message).collect();
+        let mut listed = shown.clone();
+        shown[49].text.push_str(" Go on.");
+        shown.push(message(50));
+        listed.clone_from(&shown);
+        assert!(listed.len() == 51 && listed.iter().zip(&shown).all(|(a, b)| a.is_shared_with(b)));
+    }
+
+    #[test]
+    fn it_is_saved_as_the_parts_it_has() {
+        let mut message = ChatMessage::assistant("2", "It is.", "Now", Vec::new());
+        message.thinking = "Let me look.".into();
+        let parts: MessageParts = (*message).clone();
+        let saved = serde_json::to_string(&message).unwrap();
+        assert_eq!(saved, serde_json::to_string(&parts).unwrap());
+        assert_eq!(
+            saved,
+            r#"{"id":"2","role":"assistant","author":"SOVRA","timestamp":"Now","text":"It is.","widgets":[],"thinking":"Let me look."}"#
+        );
+        let read: ChatMessage = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read, message);
+        assert_eq!(format!("{message:?}"), format!("{parts:?}"));
     }
 }
 

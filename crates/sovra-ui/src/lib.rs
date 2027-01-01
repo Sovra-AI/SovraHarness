@@ -46,8 +46,11 @@ mod model_details;
 mod model_home;
 mod models_view;
 mod native_surface;
+mod near_rows;
 mod notifications_view;
 mod onboarding_bar;
+#[cfg(test)]
+mod page_costs;
 mod phone_install_view;
 mod phone_words;
 mod plugin_browser;

@@ -361,7 +361,9 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   instead (`code_view/rows.rs`): an empty box of the row's height, which says what the
   drawn row said in the frames a phone or a testing tool reads. A row that changes by
   itself or can be answered from anywhere is always drawn. Whatever changes a row's
-  looks belongs in its `Looks`, or the old row stays.
+  looks belongs in its `Looks`, or the old row stays. An ordinary long list on a page
+  uses `near_rows.rs`: far rows are empty boxes there too, and all of them are drawn in
+  the frames that somebody reads ([Other pages](#other-pages)).
 - **What stands beside the chat keeps its looks.** The sidebar and the workflow pane are
   drawn through `drawn_when_told` in `shell.rs`: they are built again when they or the
   shell are told of a change, not for each letter typed or word that arrives beside them.
@@ -388,6 +390,11 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   workflow writes in that chat or the chat is deleted, and before Sovra closes or locks. A
   phone that reads a saved chat can be that far behind. The window never holds a copy back
   itself: when Sovra is told to stop, nothing asks the window first.
+- **A copy of a chat shares its messages.** `ChatMessage` holds what is in it behind an `Arc`,
+  so the chat on screen, the same chat in the list and the copy sent away at each step hold
+  every message once. A message takes its parts for itself when it is written to while a copy
+  of it is around. Look before you write where a whole chat is gone through: `iter_mut()` alone
+  copies nothing, `&mut message.widgets` does (`stop_unfinished_boards` in `workspace.rs`).
 
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
@@ -555,12 +562,127 @@ What was measured and left as it is:
   is worked out once for each change of the workflow (7 ms for 200 steps), never for a
   frame.
 - Opening a workflow takes about 20 ms with 5 steps and 50 ms with 200, in two frames.
-- **Past runs**, the **Workflows** page, **Skills** and the menu under `/` build every row,
-  also those out of sight, which a phone or a testing tool can read. One redraw of the runs
+- **Past runs**, the **Workflows** page and the menu under `/` build every row, also
+  those out of sight, which a phone or a testing tool can read. One redraw of the runs
   takes 13 ms with 20 runs, 18 ms with 50 and 45 ms with 200, the most that are kept. The
   page takes 9 ms with 10 workflows, 27 ms with 100 and 113 ms with 500. The menu takes 15
   to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
-  be too slow, `code_view/rows.rs` shows the way.
+  be too slow, `near_rows.rs` shows the way.
+
+## Other pages
+
+Every page with a lot in it: 300 projects with 200 tasks each, 600 chats, 2,000 saved
+documents, 256 skills (the most there may be), 100 schedules with 200 runs (the same), a
+group with 2,000 notes, 2,000 models, 1,000 people and a knowledge map of 5,000 points.
+Milliseconds of processor time for one of each, in headless tests on one Linux machine
+with this repository's crates built with `opt-level = 2`. A frame has 16 ms. Take them
+again with
+
+```sh
+CARGO_PROFILE_TEST_OPT_LEVEL=2 cargo nextest run -p sovra-ui --lib page_costs \
+  --run-ignored all --no-capture
+```
+
+| Page | Open | Redraw | Letter typed | Word of an answer |
+| --- | --- | --- | --- | --- |
+| Skills | 89 → 14 | 92 → 11 | 21 → 7 | 0 |
+| A board, beside its chat | 40 → 20 | 44 → 14 | 47 → 13 | 43 → 12 |
+| List of projects | 35 → 9 | 37 → 7 | 39 → 6 | 36 → 0 |
+| Schedules | 34 → 16 | 37 → 12 | | 0 |
+| One project, beside its chat | 7 | 6 | 4 | 3 |
+| Artifacts | 10 | 11 | 7 | 0 |
+| Knowledge | 3 | 3 | 2 | 0 |
+| Knowledge, 50 saved details | 34 | 17 | | 0 |
+| Knowledge, people | 7 | 7 | | 0 |
+| Knowledge map | 54 | 26 | | 0 |
+| Group, what is shared | 55 | 9 | 7 | 0 |
+| Models | 5 | 5 | | 0 |
+| Every model | 34 | 4 | 6 | 0 |
+
+The letter is typed in the page's search box or, beside a chat, in the message box. Two
+numbers with an arrow are before and after; the other pages were not changed. To open a
+group or every model takes one more click, which is in the number.
+
+- **The four slow pages built every row for every redraw**, and everything redraws them: a
+  letter, a word that arrives beside them and the blinking of the text cursor. They now
+  build the rows on screen and one page above and below (`near_rows.rs`). The rest are
+  empty boxes as tall as the rows are, or as rows usually are until they were on screen.
+- **Whoever reads the whole page still gets it.** Everything is built in the frames that a
+  phone or a testing tool reads, and always while a screen reader is connected. The Tab
+  key goes on from row to row, because the rows beside the one it came to are built, and
+  so are the first and the last two.
+- **The list of projects copied every project**, with every task and note in it, and went
+  through all chats for each. It now takes the name and the counts.
+- **While a new, empty chat was open, each word of an answer in another chat redrew the
+  whole window**, whatever page it showed. Now only a page with that empty chat on it.
+- **What was measured and left as it is:** the knowledge map with 5,000 points takes 26 ms
+  for a frame, and draws only while it is moved or touched. A page of 50 saved
+  details takes 17 ms. **Artifacts** goes through everything it has for each redraw but
+  builds only one page of cards. While nothing happens, none of these pages draws.
+
+How many rows are built, and that a screen reader is told all of them, is held by the tests in
+`page_costs.rs`.
+
+## Long chats
+
+What a chat costs the window by how many messages are in it. Half of them are questions, and
+the answers have code, tables, lists and pictures. A piece is one or two words of a reply, and
+a step is one line more in its record of steps. Both include drawing the window. Processor time
+on one Linux development machine, the mean of 400 pieces, 100 steps, 60 letters and 10 changes
+between this chat and a short one, with this repository's crates built with `opt-level = 2`.
+Each number is the median of four such runs. "Before" is version 0.83.1.
+
+| What happens | 20 messages, before | 2,000 messages, before | 20 messages, after | 2,000 messages, after |
+| --- | --- | --- | --- | --- |
+| A piece of a reply arrives | 2.6 ms | 6.8 ms | 2.7 ms | 2.7 ms |
+| A step of a reply arrives | 3.4 ms | 7.7 ms | 3.6 ms | 3.7 ms |
+| The chat is opened, or left for a short one | 17.8 ms | 29.0 ms | 17.9 ms | 17.7 ms |
+| The first message after Sovra was started | 6.5 ms | 17.4 ms | 7.0 ms | 8.4 ms |
+| A letter is typed | 1.0 ms | 1.1 ms | 1.0 ms | 1.0 ms |
+
+Three things went through the whole chat:
+
+- Each step made two copies of all messages, one for the list of chats and one to be saved.
+  They share the messages now. A copy of 2,000 messages takes 0.02 ms and not 0.5 ms.
+- Each piece asked whether a plan for a workflow was still to come, which reads every message
+  of the person back to the first one: 1.8 ms each time. That is asked now only about a message that
+  needs an app (`AppsInChat::now`).
+- The first message after a start tried each number for its name against all messages. The
+  names are now gone through once (`next_free` in `workspace.rs`).
+
+What a piece costs now is drawing the rows near what is on screen. Two things still take
+longer in a longer chat. Sending a message reads the chat back to see whether it is about a
+workflow. While a workflow is open beside the chat, each drawing of the window asks the same:
+0.8 ms each time in a chat of 2,000 messages without a word of a workflow (it was 1.8 ms).
+
+Measure it again with
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo test -p sovra-ui --lib -- --ignored --nocapture what_a_long_chat_costs
+```
+
+The tests that count the work are `what_is_saved_at_each_step_holds_the_earlier_messages_once`
+in `chat_view/long_chats.rs`, `a_reply_copies_no_message_but_itself` in `workspace.rs` and
+`the_whole_chat_is_gone_through_only_for_a_message_that_needs_an_app` in `apps_in_chat.rs`.
+
+## Chats with pictures
+
+A chat is saved whole, over and over while a reply is written, and every picture in it has a
+small preview that is saved with it. One chat of 100 messages in a database on disk, the
+middle one of 15, in a development build on one Linux machine:
+
+| | No pictures | 20 pictures before | 20 pictures now |
+| --- | --- | --- | --- |
+| Size of what is saved | 68 KB | 2,860 KB | 1,113 KB |
+| Saving it | 4 ms | 138 ms | 87 ms |
+| Reading it | 1 ms | 116 ms | 63 ms |
+
+The preview of 40 KB was saved as a list of numbers, one for each byte. Now it is text
+(`files/saved_picture.rs`), under another name, so that a Sovra from before the change still
+opens the chat and only leaves the previews out. The old form is still read. Measured with
+`what_whole_chats_cost` in `sovra-store-surreal`, which also reads the chats of a large
+project: 200 chats of 100 messages take 0.08 to 0.1 seconds. That happens once when a project
+is opened, so it stays as it is.
 
 ## Follow-up messages
 
