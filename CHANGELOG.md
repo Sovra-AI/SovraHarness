@@ -13,6 +13,53 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.83.4] — 2027-01-01
+
+- **A large file that keeps changing no longer keeps the processor busy.** Sovra read a big
+  log in a connected folder again from its first line each time a program added to it, as
+  often as every 30 seconds, and worked out its meaning again. Now such a file rests after a
+  reading: one minute for each MiB it holds, at most two hours. **Refresh** still reads it at
+  once.
+- **A file that changes while Sovra reads it stays in search.** Its saved text was thrown
+  away and had to be made again. Now the last reading stays until a new one succeeds, and
+  the scan report says that the file was changing.
+- **A log that never stops growing can be searched.** A large text file was refused when a
+  program added a line while Sovra read it, so a busy log was read by luck or never. It is
+  now read up to where it ended when the reading began, and the rest at the next look.
+- **A log that ends in half a letter keeps its words.** Programs that write in blocks leave one
+  at the end, and Sovra took the whole log for text in an old encoding: “Größe” became
+  “GrÃ¶ÃŸe”. Now it leaves out the half letter until the rest is written.
+
+- **Sovra uses less of your processor while it looks for your other coding agents.** It
+  looks every 5 seconds for Claude, Codex, Grok and the others at work in your projects.
+  With many projects or a long history that used to keep the processor busy all day. Now
+  Sovra reads only what changed since it last looked, and starts Git only where a worktree
+  or a branch changed. New and changed sessions show up as soon as before.
+
+- **Sovra gives memory back on Linux.** After hours of use it held on to memory it no longer
+  needed. It now returns freed memory to the computer after a second, and that includes the
+  memory of the search index and other libraries. In a long test it held 194 instead of 431 MB,
+  for 6% more processor time. macOS and Windows are unchanged. See [Performance](docs/performance.md#memory-on-linux).
+
+- **Less work on your computer while your phone is connected.** The phone asks for the list of
+  chats and the open chat every few seconds, and each time Sovra read all of them from the
+  first message on. Now it reads a chat again only after something was written in it. What the
+  phone shows is the same.
+
+- **Searching your folders by meaning is faster.** Sovra looked up the file of every passage
+  before it knew which ones fit. Now it does that only for the best ones: 61 instead of 241
+  milliseconds in a folder with 36,000 passages, with the same results. Searching a small part
+  of it takes 1 instead of 119 milliseconds. Every answer that uses your files gains from it.
+
+- **The first look through a folder is easier on the processor when you start Sovra with
+  `cargo xtask dev`.** The helper that finds things by meaning was built without
+  optimisations there. Reading 2,000 files for the first time took 159 seconds of processor
+  time and now takes 69.
+
+- **Saved Claude Code and Gemini sessions from every worktree show up.** Code → Sessions left out
+  those that ran in a worktree in a folder of its own beside the project. They are now listed
+  with the project, as the sessions of the other helpers are.
+
 ## [0.83.3] — 2027-01-01
 
 - **A project you join from a group stays.** **Join Live Project** showed the
@@ -7032,7 +7079,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...HEAD
+[0.83.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...v0.83.4
 [0.83.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...v0.83.3
 [0.83.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...v0.83.2
 [0.83.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.0...v0.83.1
