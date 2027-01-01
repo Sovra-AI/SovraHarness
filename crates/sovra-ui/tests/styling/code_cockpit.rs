@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// The focus band and the decision card of the session in front.
+#[path = "code_cockpit_card.rs"]
+mod card;
+
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";
 
@@ -538,14 +542,14 @@ fn a_terminal_session_that_needs_input_is_named_in_the_title(cx: &mut TestAppCon
                 window.try_find(seat("claude-42")).is_none(),
                 "it has no seat at {at:?}"
             );
-            reveal(window, "code-cockpit", "code-cockpit-manage", cx);
+            reveal(window, "code-cockpit", "code-cockpit-outside-manage", cx);
             let page = window.find("code-cockpit").bounds();
-            let manage = window.find("code-cockpit-manage").bounds();
+            let manage = window.find("code-cockpit-outside-manage").bounds();
             assert!(
                 manage.right() <= page.right() + px(1.),
                 "{at:?}: {manage:?} in {page:?}"
             );
-            window.click("code-cockpit-manage", cx);
+            window.click("code-cockpit-outside-manage", cx);
             for _ in 0..3 {
                 window.render_frame(cx);
             }

@@ -104,6 +104,13 @@ fn need_of(queue: &[Waiting], item: &Item) -> Option<Need> {
         .map(|waiting| waiting.need)
 }
 
+/// `#3 Grok`: what a session is called in a line about it ("Allow once for #3
+/// Grok"), the same as the reducer says it aloud.
+#[must_use]
+pub fn name(card: &AgentCard) -> String {
+    who(card, None)
+}
+
 /// `#3 Grok · Grok 4`: its number, the program, and the model only when one is
 /// known. A session whose program has not run in this run of Sovra is `#3 Grok`.
 pub(super) fn who(card: &AgentCard, model: Option<&str>) -> String {

@@ -1758,13 +1758,17 @@ impl CodeView {
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. }
-            | CodeEvent::BroughtIn { .. }
             | CodeEvent::NotBroughtIn { .. }
             | CodeEvent::CopyBehind { .. }
             | CodeEvent::CopyWorkStarted { .. }
             | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
+            // Its work is in the project: on the Cockpit that is the session dealt
+            // with, which the next frame there says.
+            CodeEvent::BroughtIn { session_id, .. } => {
+                self.cockpit.brought_in.push(session_id.clone());
+            }
             CodeEvent::AskedByPhone => self.live_asked_by_phone(),
             CodeEvent::OpenedByPhone { session_id } => {
                 self.phone_opened = Some(session_id.clone());

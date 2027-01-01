@@ -11,16 +11,16 @@ use sovra_core::code::{CallKind, CallState, CodeAnswer, CodeCall, CodeEvent, Per
 use sovra_core::{Command, NavTab};
 use sovra_runtime::Client;
 
-const GARDEN: &str = "/projects/garden";
-const RECIPES: &str = "/projects/recipes";
+pub(super) const GARDEN: &str = "/projects/garden";
+pub(super) const RECIPES: &str = "/projects/recipes";
 
 /// An ordinary desktop window. Its size is the window's own, which is the one
 /// thing that is not taken from the design tokens.
-fn desk_size() -> Size<Pixels> {
+pub(super) fn desk_size() -> Size<Pixels> {
     size(Pixels::from(1280_u32), Pixels::from(820_u32))
 }
 
-fn session(number: u32, id: &str, title: &str, folder: &str) -> CodeSessionSummary {
+pub(super) fn session(number: u32, id: &str, title: &str, folder: &str) -> CodeSessionSummary {
     CodeSessionSummary {
         feature: None,
         last_active: None,
@@ -42,7 +42,7 @@ fn session(number: u32, id: &str, title: &str, folder: &str) -> CodeSessionSumma
     }
 }
 
-fn asking(call: &str, summary: &str) -> CodeCall {
+pub(super) fn asking(call: &str, summary: &str) -> CodeCall {
     CodeCall {
         request: None,
         call_id: call.into(),
@@ -56,7 +56,7 @@ fn asking(call: &str, summary: &str) -> CodeCall {
     }
 }
 
-fn asks(id: &str, call: &str) -> [CodeEvent; 2] {
+pub(super) fn asks(id: &str, call: &str) -> [CodeEvent; 2] {
     [
         CodeEvent::TurnStarted {
             session_id: id.into(),
@@ -69,7 +69,7 @@ fn asks(id: &str, call: &str) -> [CodeEvent; 2] {
     ]
 }
 
-fn allow(id: &str, call: &str) -> CodeCommand {
+pub(super) fn allow(id: &str, call: &str) -> CodeCommand {
     CodeCommand::Answer {
         session_id: id.into(),
         call_id: call.into(),
@@ -78,7 +78,7 @@ fn allow(id: &str, call: &str) -> CodeCommand {
 }
 
 /// Code on the garden, which has two sessions; the recipes have one.
-fn desk(
+pub(super) fn desk(
     cx: &mut TestAppContext,
 ) -> (
     Entity<Shell>,
@@ -115,7 +115,7 @@ fn desk(
     (shell, window, commands)
 }
 
-fn happen(shell: &Entity<Shell>, events: &[CodeEvent], cx: &mut App) {
+pub(super) fn happen(shell: &Entity<Shell>, events: &[CodeEvent], cx: &mut App) {
     shell.update(cx, |shell, cx| {
         for event in events {
             shell.state.code.apply(event);
@@ -124,14 +124,14 @@ fn happen(shell: &Entity<Shell>, events: &[CodeEvent], cx: &mut App) {
     });
 }
 
-fn frames(window: &mut Window, cx: &mut App) {
+pub(super) fn frames(window: &mut Window, cx: &mut App) {
     for _ in 0..3 {
         window.render_frame(cx);
     }
 }
 
 /// The Code commands sent so far, without what the page asks for by itself.
-fn sent(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
+pub(super) fn sent(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
     std::iter::from_fn(|| commands.try_recv().ok())
         .filter_map(|command| match command {
             Command::Code(
@@ -149,7 +149,7 @@ fn sent(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
 }
 
 /// The same without the saving of what a box holds: what was said to a helper.
-fn said(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
+pub(super) fn said(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
     sent(commands)
         .into_iter()
         .filter(|command| !matches!(command, CodeCommand::SaveDraft { .. }))
@@ -158,7 +158,7 @@ fn said(commands: &async_channel::Receiver<Command>) -> Vec<CodeCommand> {
 
 /// Allow once for `one`, decided from the message box so the moment after the
 /// screen moved does not swallow it.
-fn hold_allow(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+pub(super) fn hold_allow(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     let code = shell.read(cx).code_view.clone();
     code.update(cx, |view, cx| {
         view.cockpit_feed(
@@ -168,7 +168,7 @@ fn hold_allow(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
                 commands: vec![allow("one", "c1")],
                 label: "Allow once for #1 Claude".into(),
                 draft: None,
-                origin: rules::Origin::Box,
+                origin: Origin::Box,
                 stay: false,
             },
             window,
@@ -177,7 +177,7 @@ fn hold_allow(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     });
 }
 
-fn open_cockpit(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+pub(super) fn open_cockpit(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     let code = shell.read(cx).code_view.clone();
     code.update(cx, CodeView::show_cockpit);
     frames(window, cx);

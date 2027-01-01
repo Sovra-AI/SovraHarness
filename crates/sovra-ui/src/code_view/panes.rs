@@ -1654,7 +1654,7 @@ impl CodeView {
     /// What a waiting step would change, file by file, as the conversation shows it. It
     /// scrolls with the words above it, so one set of keys reads all of it. The second
     /// part says which files were left out and stays in view beside the answers.
-    fn waiting_change(
+    pub(super) fn waiting_change(
         &self,
         row: &SessionRow,
         ask: &AgentAsk,

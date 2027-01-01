@@ -942,7 +942,7 @@ impl CodeView {
     /// click; otherwise options are picked (several where the question allows it)
     /// and sent together. Every question can also take a typed answer. Skip
     /// dismisses the card.
-    fn question_card(
+    pub(super) fn question_card(
         &self,
         session_id: &str,
         call_id: &str,
@@ -978,7 +978,7 @@ impl CodeView {
                     .selected(selected)
                     .tooltip(option.description.clone())
                     .accessibility_label(readout::option_label(&question.header, &option.label))
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         if together {
                             let picks = view.picks.entry((cid.clone(), index)).or_default();
                             if multiple {
@@ -991,7 +991,7 @@ impl CodeView {
                             }
                             cx.notify();
                         } else {
-                            view.answer_question(&sid, &cid, vec![vec![label.clone()]], cx);
+                            view.answer_question(&sid, &cid, vec![vec![label.clone()]], window, cx);
                         }
                     })),
                 );
@@ -1085,8 +1085,8 @@ impl CodeView {
             footer = footer.child(
                 design::primary_button("code-question-send", "Send answers", cx)
                     .disabled(!ready)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.answer_question(&sid, &cid, answers.clone(), cx);
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.answer_question(&sid, &cid, answers.clone(), window, cx);
                     })),
             );
         }
@@ -1095,14 +1095,12 @@ impl CodeView {
             footer.child(
                 design::button("code-question-skip", "Skip", cx)
                     .ghost()
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.forget_card(&cid);
-                        view.dispatch(
-                            CodeCommand::AnswerQuestion {
-                                session_id: sid.clone(),
-                                call_id: cid.clone(),
-                                reply: QuestionReply::Dismissed { note: None },
-                            },
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.reply_to_question(
+                            &sid,
+                            &cid,
+                            QuestionReply::Dismissed { note: None },
+                            window,
                             cx,
                         );
                     })),
@@ -1138,17 +1136,40 @@ impl CodeView {
         session_id: &str,
         call_id: &str,
         answers: Vec<Vec<String>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.forget_card(call_id);
-        self.dispatch(
-            CodeCommand::AnswerQuestion {
-                session_id: session_id.to_owned(),
-                call_id: call_id.to_owned(),
-                reply: QuestionReply::Answered(answers),
-            },
+        self.reply_to_question(
+            session_id,
+            call_id,
+            QuestionReply::Answered(answers),
+            window,
             cx,
         );
+    }
+
+    /// Sends what the person did with a question card: its answers, or that they
+    /// skipped it. On the Cockpit it is held like every other decision there, and
+    /// what was picked stays on the card in case it is cancelled.
+    fn reply_to_question(
+        &mut self,
+        session_id: &str,
+        call_id: &str,
+        reply: QuestionReply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = CodeCommand::AnswerQuestion {
+            session_id: session_id.to_owned(),
+            call_id: call_id.to_owned(),
+            reply,
+        };
+        if self.page == super::Page::Cockpit {
+            self.cockpit_answer_question(command, window, cx);
+            return;
+        }
+        self.forget_card(call_id);
+        self.dispatch(command, cx);
     }
 
     /// Drops what the person picked or typed on a card once it is answered.
@@ -1173,7 +1194,8 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.expanded.insert(format!("more:{call_id}"));
+        // The key the conversation's own More choices reads, so they stand open.
+        self.expanded.insert(format!("more:{session_id}:{call_id}"));
         self.open_agent(session_id, cx);
         self.open_reply(
             ReplyBox {
@@ -1263,7 +1285,7 @@ impl CodeView {
                 self.typed.insert((open.call_id.clone(), index), text);
                 if !answers_together(&questions) {
                     let answers = self.collected_answers(&open.call_id, &questions);
-                    self.answer_question(&open.session_id, &open.call_id, answers, cx);
+                    self.answer_question(&open.session_id, &open.call_id, answers, window, cx);
                 }
             }
         }

@@ -1340,9 +1340,17 @@ impl CodeView {
                         .small()
                         .tooltip(option.description.clone())
                         .accessibility_label(format!("Answer {title}: {}", option.label))
-                        .on_click(cx.listener(move |view, _, _, cx| {
-                            view.answer_question(&sid, &cid, vec![vec![label.clone()]], cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |view, _, window, cx| {
+                                view.answer_question(
+                                    &sid,
+                                    &cid,
+                                    vec![vec![label.clone()]],
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
                     );
                 }
                 let sid = session_id.to_owned();
@@ -1489,28 +1497,31 @@ impl CodeView {
         .into_any_element()
     }
 
+    /// This one session's row only: the whole list is not rebuilt to find it. It
+    /// does not name the model, which the places that ask for one row do not show.
+    pub(super) fn session_row(&self, session_id: &str, cx: &App) -> Option<SessionRow> {
+        let shell = self.shell.upgrade()?;
+        let shell = shell.read(cx);
+        let code = &shell.state.code;
+        let card = code.board.get(session_id)?;
+        Some(SessionRow::new(
+            card,
+            None,
+            code.transcripts.get(session_id),
+            None,
+            session_list::family::managed_provider(card, shell.models_state(cx)),
+            code.subagent_counts
+                .get(session_id)
+                .copied()
+                .unwrap_or_default(),
+        ))
+    }
+
     /// Under an open conversation: what to do with a finished copy, and who else
     /// changed the same files.
     pub(super) fn copy_note(&self, session_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = design::tokens(cx);
-        let shell = self.shell.upgrade()?;
-        // This one agent's row only: the whole list is not rebuilt to find it.
-        let row = {
-            let code = &shell.read(cx).state.code;
-            let card = code.board.get(session_id)?;
-            SessionRow::new(
-                card,
-                None,
-                code.transcripts.get(session_id),
-                // Copy actions do not name the model.
-                None,
-                session_list::family::managed_provider(card, shell.read(cx).models_state(cx)),
-                code.subagent_counts
-                    .get(session_id)
-                    .copied()
-                    .unwrap_or_default(),
-            )
-        };
+        let row = self.session_row(session_id, cx)?;
         let shared = self.shared_files(session_id, cx);
         let ready = row.copy == OwnCopy::ToBringIn && !row.running;
         if self.confirm_bring.as_deref() == Some(session_id) {

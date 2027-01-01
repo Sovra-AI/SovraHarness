@@ -10,18 +10,23 @@
 //! (`CodeState.active`): stepping through what waits must not reorder the
 //! sessions, start helpers or mark news as read.
 
+mod card;
+mod decide;
+mod focus;
 mod presence;
+mod states;
 mod title;
 
 use std::collections::HashSet;
 use std::time::Duration;
 
 use super::*;
+pub(super) use decide::Decision;
 use gpui_kit::{FocusHandle, ScrollHandle, Task};
 use sovra_core::Timestamp;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::cockpit::{
-    self as rules, Busy, Cockpit, Effect, Input, Item, Need, Seat, Waiting,
+    self as rules, Busy, Card, Cockpit, Effect, Focus, Input, Item, Need, Origin, Seat, Waiting,
 };
 
 /// How often a held decision is looked at again: often enough that its count of
@@ -65,6 +70,69 @@ pub(super) struct View {
     /// The page drew its bands at the last frame, not the first-use page: only
     /// then is the card there to take the keyboard.
     seated: bool,
+    /// What the message box is for: a message, or the words of an answer the
+    /// card asked to be typed.
+    pub(super) mode: BoxMode,
+    /// The session whose other ways on (**Open full conversation**, **Manage
+    /// sessions**) stand open under its header.
+    more: Option<String>,
+    /// Where the request on the card is scrolled to, and whose request it is.
+    request: Option<Reading>,
+    /// The message **Save changes** would save under, for the session it was
+    /// proposed for. Kept while that session is in front, so an edit is not lost.
+    save_message: Option<SaveAs>,
+    /// Sessions whose work went into the project since the last frame.
+    pub(super) brought_in: Vec<String>,
+    /// Draws the card again the moment its answers count, and from when that is.
+    arming: Option<(Timestamp, Task<()>)>,
+}
+
+/// What the words in the Cockpit's message box are.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum BoxMode {
+    /// A message for the session in front.
+    #[default]
+    Message,
+    /// What it should do instead of the step `call_id`.
+    Instead { call_id: String },
+    /// The person's own answer to the question `call_id`.
+    OwnAnswer { call_id: String },
+}
+
+/// The box under **Saves as** on a finished session's card.
+struct SaveAs {
+    session_id: String,
+    /// What was proposed, for a box the person emptied.
+    proposed: String,
+    input: Entity<InputState>,
+    /// Enter in the box saves.
+    _enter: Subscription,
+}
+
+/// The room the request on the card is read in.
+struct Reading {
+    call_id: String,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+}
+
+/// The session in front, as its header and its card draw it.
+struct Front {
+    id: String,
+    /// `#1 Claude`, as lines about it name it.
+    name: String,
+    seat: Seat,
+    focus: Focus,
+    card: Card,
+    /// The request the card shows, whole.
+    ask: Option<AgentAsk>,
+    row: SessionRow,
+    /// Whether its changes are saved, in one line.
+    changes: String,
+    /// It has changes that can be saved now.
+    can_save: bool,
+    /// The message **Save changes** proposes.
+    save_as: String,
 }
 
 /// What of a session the waiting order is decided by.
@@ -99,6 +167,8 @@ struct Shown {
     outside: usize,
     /// Sessions of other projects that wait.
     elsewhere: usize,
+    /// The session in front; `None` for all sessions and while nothing waits.
+    front: Option<Front>,
 }
 
 impl View {
@@ -119,6 +189,12 @@ impl View {
             presence: ScrollHandle::new(),
             revealed: None,
             seated: false,
+            mode: BoxMode::default(),
+            more: None,
+            request: None,
+            save_message: None,
+            brought_in: Vec::new(),
+            arming: None,
         }
     }
 }
@@ -293,6 +369,9 @@ impl CodeView {
         let on_screen = self.cockpit_on_screen(cx);
         let busy = Busy {
             typing: self.cockpit_typing(cx),
+            // The question before work goes into the project is not to be
+            // covered by a request that arrives.
+            sheet_open: self.confirm_bring.is_some(),
             ..Busy::default()
         };
         let effects = {
@@ -402,6 +481,8 @@ impl CodeView {
     /// on every frame of Code.
     pub(super) fn sync_cockpit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let on = self.page == Page::Cockpit;
+        // Work that went in while another page was in front was seen there.
+        let brought_in = std::mem::take(&mut self.cockpit.brought_in);
         if self.cockpit.shown && !on {
             // Leaving sends what is held: nobody is left to cancel it.
             self.cockpit_feed_among(Input::Leave, Among::Everywhere, window, cx);
@@ -428,6 +509,9 @@ impl CodeView {
             }
         } else if now != self.cockpit.marks {
             self.cockpit_feed(Input::Changed, window, cx);
+        }
+        for session_id in brought_in {
+            self.cockpit_brought_in(&session_id, window, cx);
         }
         if let Some(left) = self.cockpit.left.take() {
             self.cockpit.said = Some(match self.cockpit.said.take() {
@@ -506,6 +590,53 @@ impl CodeView {
             }
         };
         let seats = rules::seats(&cards, &queue, &model, self.cockpit.state.front.as_ref());
+        let front = self.cockpit_front().and_then(|id| {
+            let card = cards.iter().find(|card| card.id == id)?;
+            let seat = seats.iter().find(|seat| seat.id == id)?.clone();
+            let shown = rules::card(
+                card,
+                code.questions.get(&id),
+                self.cockpit.state.hold.as_ref(),
+                &self.cockpit.state.dealt_with(&cards),
+            );
+            let ask = match &shown {
+                Card::Approve { call_id, .. } | Card::Ask { call_id, .. } => card
+                    .asks
+                    .iter()
+                    .find(|ask| ask.call_id() == call_id)
+                    .cloned(),
+                Card::Interrupted { .. }
+                | Card::Stuck { .. }
+                | Card::Ready { .. }
+                | Card::Working { .. }
+                | Card::Idle { .. }
+                | Card::Sending { .. }
+                | Card::Sent => None,
+            };
+            let focus = rules::focus(
+                card,
+                code.goals.get(&id),
+                code.tails.get(&id),
+                model(card).as_deref(),
+                &queue,
+                crate::notifications_view::now(),
+            );
+            let git = code.git.get(&id);
+            Some(Front {
+                name: rules::name(card),
+                seat,
+                card: shown,
+                ask,
+                row: self.session_row(&id, cx)?,
+                changes: rules::changes_line(git),
+                can_save: git
+                    .and_then(|git| git.status.as_ref())
+                    .is_some_and(|status| status.dirty() && !status.conflicted()),
+                save_as: rules::save_message(&focus.goal, card.number),
+                focus,
+                id,
+            })
+        });
         let others: Vec<&AgentCard> = code
             .board
             .by_number()
@@ -529,6 +660,7 @@ impl CodeView {
             elsewhere: rules::queue(&others, &[]).len(),
             outside: terminal_agents::waiting(&code.board.terminal),
             queue,
+            front,
         })
     }
 
@@ -536,7 +668,7 @@ impl CodeView {
     pub(super) fn cockpit_page(
         &mut self,
         snapshot: &Snapshot,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let shown = self.cockpit_shown(snapshot, cx);
@@ -549,14 +681,75 @@ impl CodeView {
         self.cockpit.seated = true;
         let t = design::tokens(cx);
         let said = self.cockpit.said.clone().unwrap_or_default();
+        // What belongs to a session that is no longer in front is put away.
+        let front_id = shown.front.as_ref().map(|front| front.id.as_str());
+        self.cockpit
+            .more
+            .take_if(|open| Some(open.as_str()) != front_id);
+        self.cockpit
+            .save_message
+            .take_if(|saving| Some(saving.session_id.as_str()) != front_id);
+        if front_id.is_none() {
+            self.cockpit.request = None;
+        }
+        // Words asked for by a card belong to the request that card showed:
+        // once another is shown, the box is for a message again.
+        let asked = shown.front.as_ref().and_then(|front| match &front.card {
+            Card::Approve { call_id, .. } | Card::Ask { call_id, .. } => Some(call_id.as_str()),
+            Card::Interrupted { .. }
+            | Card::Stuck { .. }
+            | Card::Ready { .. }
+            | Card::Working { .. }
+            | Card::Idle { .. }
+            | Card::Sending { .. }
+            | Card::Sent => None,
+        });
+        let stale = match &self.cockpit.mode {
+            BoxMode::Message => false,
+            BoxMode::Instead { call_id } | BoxMode::OwnAnswer { call_id } => {
+                asked != Some(call_id.as_str())
+            }
+        };
+        if stale {
+            self.cockpit.mode = BoxMode::Message;
+        }
+        let mut in_front = None;
+        if let Some(front) = &shown.front {
+            let band = self.cockpit_focus_band(front, &shown, cx);
+            let card = self.cockpit_card(front, window, cx);
+            in_front = Some(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .px(t.space.medium)
+                    .py(t.space.small)
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        // What is read is capped and centred on a wide page.
+                        v_flex()
+                            .w_full()
+                            .min_w_0()
+                            .max_w(t.layout.page_width)
+                            .gap(t.space.small)
+                            .child(band)
+                            .child(card),
+                    ),
+            );
+        }
+        let calm = in_front.is_none();
         v_flex()
             .id("code-cockpit")
             .test_support()
             .role(Role::Group)
             .aria_label("Cockpit")
             .key_context("CodeCockpit")
-            // Until the decision card is drawn the page itself takes its keys.
-            .track_focus(&self.cockpit.card_focus)
+            // With no session in front there is no card: the page itself takes
+            // the keys it would.
+            .when(calm, |page| page.track_focus(&self.cockpit.card_focus))
             .relative()
             .flex_1()
             .size_full()
@@ -571,6 +764,7 @@ impl CodeView {
             .child(self.cockpit_title(&shown, cx))
             .children(Self::cockpit_outside(shown.outside, cx))
             .child(self.cockpit_presence(&shown.seats, cx))
+            .children(in_front)
             .child(
                 // What moved and what was sent, for a screen reader. The bands
                 // show the same to the eye.
@@ -619,5 +813,7 @@ fn mark(need: Option<Need>, state: AgentState, cx: &App) -> AnyElement {
     agents::state_icon(shown, cx)
 }
 
+#[cfg(test)]
+mod card_tests;
 #[cfg(test)]
 mod tests;

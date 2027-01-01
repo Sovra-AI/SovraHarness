@@ -19,7 +19,9 @@ pub mod files;
 pub mod state;
 pub mod talk;
 
-pub use bands::{Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, seats, waited};
+pub use bands::{
+    Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, name, seats, waited,
+};
 pub use card::{Card, CopyState, card, instead_commands, save_message};
 pub use files::{EditedFile, changes_line, edited, touches};
 pub use state::{Answered, Arrival, Busy, Cockpit, Effect, Hold, Input, Origin};

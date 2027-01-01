@@ -28,3 +28,21 @@
   a narrow window still shows how many sessions wait in other projects. Words a
   shortcut or a phone puts into the open session's message box open that
   conversation instead of waiting unseen behind the Cockpit.
+- **The Cockpit shows the session in front and what it needs decided.** Under the
+  row of sessions stands the one that has waited longest: who it is and on which
+  model, how long it has waited, the folder and branch it works in, its goal and
+  the last thing you told it, and "Needs you 1 of 3" with previous and next. Its
+  card shows the exact request, never shortened, with why Sovra asks and the
+  change it would make, and the answers **Allow once**, **Always allow**, **Tell
+  it what to do instead** and **Deny**. A question with a few answers is answered
+  with one press; a stuck session offers **Give a hint** and **Leave it for now**;
+  an interrupted one **Carry on** and **Leave it**; a finished one says whether its
+  changes are saved and offers **Save changes** under a message proposed from its
+  goal, and **Bring into project** for a session that worked in its own copy. An
+  answer is held 5 seconds before it is sent, and one pressed in the moment after
+  the screen moved to another session is not taken. **More** opens the full
+  conversation or the Sessions list. The message box these cards point to, the
+  line that cancels a held answer, the files beside the card and the conversation
+  under it follow.
+- **Tell it what to do instead, from a session's card on Sessions, opens the
+  conversation with its other choices showing.** They stayed folded before.

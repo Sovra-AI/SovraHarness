@@ -15,6 +15,40 @@ fn says(seat: &Seat) -> String {
     words
 }
 
+/// The round mark of a session: its number in a ring of its state's colour, with
+/// the state's own mark on it. Colour is never the only sign: the mark's shape
+/// says the state too.
+pub(super) fn ring(seat: &Seat, size: gpui_kit::Rems, cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    div()
+        .relative()
+        .flex_shrink_0()
+        .size(size)
+        .child(
+            h_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .rounded(t.radius.pill)
+                .border_2()
+                .border_color(tone(seat.need, seat.state, cx))
+                .sovra_text(TextRole::Caption, cx)
+                .child(
+                    seat.number
+                        .map_or_else(|| "·".to_owned(), |number| number.to_string()),
+                ),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .right_0()
+                .rounded(t.radius.pill)
+                .sovra_surface(Surface::Chrome, cx)
+                .child(mark(seat.need, seat.state, cx)),
+        )
+}
+
 impl CodeView {
     /// The row of seats. It scrolls sideways when there are many, and moves by
     /// itself only to bring a newly shown seat into view.
@@ -70,34 +104,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let width = self.cockpit.width;
         let full = width >= design::WidthClass::Expanded;
-        let ring = div()
-            .relative()
-            .flex_shrink_0()
-            .size(t.cockpit.ring)
-            .child(
-                h_flex()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .rounded(t.radius.pill)
-                    .border_2()
-                    .border_color(tone(seat.need, seat.state, cx))
-                    .sovra_text(TextRole::Caption, cx)
-                    .child(
-                        seat.number
-                            .map_or_else(|| "·".to_owned(), |number| number.to_string()),
-                    ),
-            )
-            // Colour is never the only sign: the mark's shape says the state too.
-            .child(
-                div()
-                    .absolute()
-                    .bottom_0()
-                    .right_0()
-                    .rounded(t.radius.pill)
-                    .sovra_surface(Surface::Chrome, cx)
-                    .child(mark(seat.need, seat.state, cx)),
-            );
+        let ring = ring(seat, t.cockpit.ring, cx);
         let mut body = h_flex()
             .w_full()
             .min_w_0()

@@ -581,6 +581,8 @@ fn seat_who_has_no_model_when_none_is_known() {
         who(&|_| Some("  ".to_owned())),
         ["#1 Sovra", "#2 Codex", "Sovra"]
     );
+    // A line about a session never names the model: "Allow once for #2 Codex".
+    assert_eq!(name(cards[1]), "#2 Codex");
     let focus = focus(cards[1], None, None, Some("GPT-5.5"), &[], Timestamp(0));
     assert_eq!(focus.who, "#2 Codex · GPT-5.5");
     assert_eq!(focus.place.name, PROJECT_FOLDER);

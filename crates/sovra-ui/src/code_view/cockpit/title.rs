@@ -261,7 +261,7 @@ impl CodeView {
                         .child(words),
                 )
                 .child(
-                    design::button("code-cockpit-manage", "Manage sessions", cx)
+                    design::button("code-cockpit-outside-manage", "Manage sessions", cx)
                         .ghost()
                         .small()
                         .tooltip("Open Sessions, where they are listed")

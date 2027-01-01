@@ -335,6 +335,13 @@ pub struct CockpitTokens {
     pub seat_min_width: Rems,
     /// The round mark of a seat, with the session's number in it.
     pub ring: Rems,
+    /// The same mark on the session in front.
+    pub ring_front: Rems,
+    /// The column of the words "Goal" and "You last said" before what they name.
+    pub label_width: Rems,
+    /// How solid the answers of the card are while a press would not count yet:
+    /// the moment after the screen moved to another session.
+    pub unarmed_opacity: f32,
 }
 
 impl SovraTokens {
@@ -496,6 +503,9 @@ fn build_tokens(cx: &App) -> SovraTokens {
             seat_width: rem(256.),
             seat_min_width: rem(192.),
             ring: rem(32.),
+            ring_front: rem(52.),
+            label_width: rem(86.),
+            unarmed_opacity: 0.4,
         },
         diff: DiffTokens {
             added_background: green.alpha(if dark { 0.16 } else { 0.12 }),
