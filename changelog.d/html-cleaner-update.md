@@ -1,1 +1,0 @@
-- **Security:** The part of the database that cleans web page text is updated (`ammonia` 4.2.9). The version before could stop on purpose-made styles in a page ([RUSTSEC-2026-0756](https://rustsec.org/advisories/RUSTSEC-2026-0756)).

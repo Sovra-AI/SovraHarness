@@ -13,6 +13,46 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.84.0] — 2027-01-01
+
+- **Security:** The part of the database that cleans web page text is updated (`ammonia` 4.2.9). The version before could stop on purpose-made styles in a page ([RUSTSEC-2026-0756](https://rustsec.org/advisories/RUSTSEC-2026-0756)).
+
+- **About you is easier to keep right.** Tell Sovra something in a box that is always there, and correct or remove a detail where you read it. Words you have not saved yet stay while you look elsewhere, removing asks once, and the way back leads to the same place in the list.
+- **Fix:** correcting or removing a detail no longer closes a note you were writing and calls it saved. A search without a match no longer says that nothing is saved, and the list follows changes made from a phone.
+- **Check for repeats says first what it will do**, and **No, keep both** leaves two details as they are.
+- **Fix: "Shared with…" is only said once the group has it.** When the group refuses, the page says why and keeps your words.
+- **Removing says what really happens.** Sovra stops using the detail, its earlier wordings and what they were learned from. The words stay on this computer, and **Include corrected and removed details** shows them.
+- **Fix:** **Read as a list** puts the list in the place of the picture of your details. It stood under the picture, out of sight in a small window.
+
+- **Folders has one line for each folder, and everything about it inside.** Its files, how reading goes and its settings open beside the list, or in its place in a narrow window. What was left out has one name everywhere: **What could not be read**.
+- **Open and remove the answers you saved**, and read **Earlier versions** of a file where you read the file.
+- **Fix:** the search helpers open right under the button that asks for them, and what goes wrong is also said in a narrow window with a folder open.
+- **Fix:** a folder that Sovra no longer keeps up to date says so on its line and its page, with one press to change that.
+- **Fix: why a file could not be read is said in plain words**, with what you can do about it, also for files that an earlier version read.
+- **Fix:** the counts above your folders add up again. A folder that could not be read in full was counted twice.
+- **Fix:** after you stopped using a small or empty folder, **What is in your files** said that nothing was sorted yet.
+- **Fix:** pressing **Add folders** twice opened two windows for choosing one, and the first did nothing.
+
+- **The Map shows how things connect as short sentences**, with the whole picture one press away. Its tools float over the picture, every collection can be switched on or off in plain words, and arrow keys, plus and minus move it.
+- **The whole map stays as you left it when something changes elsewhere**, and offers **Show what is new**. **Stop** holds, and a step that failed can be tried again.
+- **Suggestions from your files are one sentence with its wording**, answered with **Yes, save it** or **No** under **Waiting for you**.
+- **Fix: a suggestion whose file has changed says so and leaves only No.** Before, it asked you to press Yes again, which could never work. With several links, each names the file it was read from.
+- **Fix:** typing quickly in Links no longer ends in an error about file requests, and words looked for while the whole map is being drawn are found right after it.
+- **Fix:** a WhatsApp group whose name your phone has not told yet is called **Group without a name**, and no longer by a row of digits.
+
+- **A paired phone can see and change Knowledge, also while Sovra's window on the computer is closed.** It reads your saved details, folders, people and how things connect, and searches them in the same order as the computer. It can save, correct and remove a detail, switch remembering on or off, answer what waits for a yes, and have a folder read again or stop that. Needs a phone app that knows these messages; see [Knowledge in the phone guide](docs/remote-control.md#knowledge).
+- **Some things stay on the computer.** A phone cannot add or remove a folder, choose a search helper or an AI service, mark anything for training, join people, or message somebody from Knowledge. [What a paired phone can read and change](SECURITY.md) is written down in full.
+
+- **Knowledge is one calm page.** One search box on top, then a few lines each of About you, Folders, People and the Map, with **See all** for the rest. Each opens on a page of its own with one way back. What waits for your yes or no stands at the top, and **•••** has the whole map, what has happened and how remembering works.
+- **Search of Knowledge answers while you type and puts the best match first**, whichever part it comes from. It finds the people you can message too. What was found stays until you empty the box, also when something changes elsewhere or you come back from a result.
+- **Notes under what was found are written for you.** They say which folder could not be read in full, and no longer give a file path and instructions for a helper.
+
+- **People opens somebody with the message box ready.** What you wrote to one person stays with them, marked **Not sent yet**. Joining two cards asks first and can be undone, and **Different people** is remembered.
+- **Fix:** words written for one person were shown with the next one you opened. Somebody who cannot be messaged now has the reason in place of a box that led nowhere.
+- **What has happened speaks plainly.** It says how often in words instead of ratios, tells you what helps when nothing was found, and another question no longer takes an offered helper away.
+- **How remembering works is a short read**, with the made-up example clearly marked.
+- **Fix: asking WhatsApp for your people always ends with an answer.** When the connection drops meanwhile, the page says so and offers **Try again**.
+
 ## [0.83.4] — 2027-01-01
 
 - **A large file that keeps changing no longer keeps the processor busy.** Sovra read a big
@@ -7079,7 +7119,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.84.0...HEAD
+[0.84.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...v0.84.0
 [0.83.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...v0.83.4
 [0.83.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...v0.83.3
 [0.83.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...v0.83.2
