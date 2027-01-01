@@ -13,6 +13,25 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.83.2] — 2027-01-01
+
+- **Chats with many pictures are saved and opened faster.** The small previews are now saved in
+  a form that takes well under half the room. Chats you already have are read as before. If you
+  go back to an older Sovra, new chats still open there, without the previews.
+
+- **A fix for messages between programs on Linux.** The package Sovra uses for them (`zbus`) is
+  now 5.19.3, which closes RUSTSEC-2026-0752: a program that offers services over D-Bus could
+  stop answering until it was restarted.
+
+- **Long chats stay quick while Sovra answers.** In a chat with thousands of messages, each
+  new word of a reply, opening the chat and sending the first message took longer the more had
+  been said. A reply now appears as easily in a chat of 2,000 messages as in a new one
+  ([measurements](docs/performance.md#long-chats)).
+
+- **Long pages stay quick.** **Skills**, the list of projects, a project's board and
+  **Schedules** answer several times faster when there is a lot on them, also while Sovra
+  writes an answer beside them. They look and work as before.
+
 ## [0.83.1] — 2026-12-31
 
 - **Refreshed documentation and README screenshots.** Updated `README.md`, `docs/README.md`, `AGENTS.md`, and user and technical guides to match SovraHarness 0.83.0, replaced all five README screenshots with fresh captures of the current interface, and removed stale implementation plans, historical OpenCode audit files and benchmarks, the one-off Supabase verification log, and unused download badge SVGs.
@@ -7004,7 +7023,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...HEAD
+[0.83.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...v0.83.2
 [0.83.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.0...v0.83.1
 [0.83.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.82.0...v0.83.0
 [0.82.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.1...v0.82.0
