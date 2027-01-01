@@ -23,7 +23,7 @@ pub use bands::{
     Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, name, seats, waited,
 };
 pub use card::{Card, CopyState, card, instead_commands, save_message};
-pub use files::{EditedFile, changes_line, edited, touches};
+pub use files::{EditedFile, Save, changes_line, edited, save, touches, trouble};
 pub use state::{Answered, Arrival, Busy, Cockpit, Effect, Hold, Input, Origin};
 pub use talk::{TalkRow, fold};
 

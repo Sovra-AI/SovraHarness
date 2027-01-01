@@ -78,12 +78,18 @@ pub(super) struct View {
     more: Option<String>,
     /// Where the request on the card is scrolled to, and whose request it is.
     request: Option<Reading>,
+    /// The same for what a finished session said, by session.
+    it_said: Option<Reading>,
+    /// What went wrong with the changes of the session in front, as last said
+    /// for a screen reader: it is said once, when it happens.
+    troubled: Option<String>,
     /// The message **Save changes** would save under, for the session it was
     /// proposed for. Kept while that session is in front, so an edit is not lost.
     save_message: Option<SaveAs>,
     /// Sessions whose work went into the project since the last frame.
     pub(super) brought_in: Vec<String>,
-    /// Draws the card again the moment its answers count, and from when that is.
+    /// Draws the card again as its answers grow solid and the moment they
+    /// count, and when that next frame is due.
     arming: Option<(Timestamp, Task<()>)>,
 }
 
@@ -109,11 +115,20 @@ struct SaveAs {
     _enter: Subscription,
 }
 
-/// The room the request on the card is read in.
+/// A room on the card in which something long is read: the request, or what a
+/// finished session said.
 struct Reading {
-    call_id: String,
+    /// What is read there: the request's call, or the session.
+    key: String,
     scroll: ScrollHandle,
     focus: FocusHandle,
+}
+
+/// Which of the card's rooms.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Room {
+    Request,
+    ItSaid,
 }
 
 /// The session in front, as its header and its card draw it.
@@ -129,8 +144,12 @@ struct Front {
     row: SessionRow,
     /// Whether its changes are saved, in one line.
     changes: String,
-    /// It has changes that can be saved now.
-    can_save: bool,
+    /// The card holds only the start of what it said last.
+    said_cut: bool,
+    /// Whether its changes can be saved now, and why not.
+    save: rules::Save,
+    /// What went wrong with its changes last, with the way on.
+    trouble: Option<String>,
     /// The message **Save changes** proposes.
     save_as: String,
 }
@@ -192,6 +211,8 @@ impl View {
             mode: BoxMode::default(),
             more: None,
             request: None,
+            it_said: None,
+            troubled: None,
             save_message: None,
             brought_in: Vec::new(),
             arming: None,
@@ -629,9 +650,9 @@ impl CodeView {
                 ask,
                 row: self.session_row(&id, cx)?,
                 changes: rules::changes_line(git),
-                can_save: git
-                    .and_then(|git| git.status.as_ref())
-                    .is_some_and(|status| status.dirty() && !status.conflicted()),
+                said_cut: card.said_is_cut(),
+                save: rules::save(git),
+                trouble: rules::trouble(git),
                 save_as: rules::save_message(&focus.goal, card.number),
                 focus,
                 id,
@@ -680,6 +701,14 @@ impl CodeView {
         };
         self.cockpit.seated = true;
         let t = design::tokens(cx);
+        // A save that did not work is said the moment its card shows it.
+        let trouble = shown.front.as_ref().and_then(|front| front.trouble.clone());
+        if trouble != self.cockpit.troubled {
+            if let Some(words) = &trouble {
+                self.cockpit.said = Some(words.clone());
+            }
+            self.cockpit.troubled = trouble;
+        }
         let said = self.cockpit.said.clone().unwrap_or_default();
         // What belongs to a session that is no longer in front is put away.
         let front_id = shown.front.as_ref().map(|front| front.id.as_str());
@@ -689,6 +718,15 @@ impl CodeView {
         self.cockpit
             .save_message
             .take_if(|saving| Some(saving.session_id.as_str()) != front_id);
+        // The question before work goes into the project is asked on the card
+        // of its session. Left open behind another, it would count as a sheet
+        // that keeps every new request off a clear screen, and would stand
+        // there already open, one press from going in, on the way back.
+        self.confirm_bring
+            .take_if(|asked| Some(asked.as_str()) != front_id);
+        self.cockpit
+            .it_said
+            .take_if(|room| Some(room.key.as_str()) != front_id);
         if front_id.is_none() {
             self.cockpit.request = None;
         }
@@ -815,5 +853,7 @@ fn mark(need: Option<Need>, state: AgentState, cx: &App) -> AnyElement {
 
 #[cfg(test)]
 mod card_tests;
+#[cfg(test)]
+mod ready_tests;
 #[cfg(test)]
 mod tests;

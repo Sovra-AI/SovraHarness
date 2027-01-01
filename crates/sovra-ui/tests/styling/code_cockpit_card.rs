@@ -168,6 +168,29 @@ fn ready_offers_bring_into_project_for_a_copy(cx: &mut TestAppContext) {
                 "the first that waits comes in front at {at:?}"
             );
         });
-        none_sent(&desk, &format!("after the work went in at {at:?}"));
+        // It is marked as looked at, so it does not come back among what waits
+        // a moment later. Nothing else is sent.
+        let sent: Vec<Command> = desk
+            .drain()
+            .into_iter()
+            .filter(|command| {
+                !matches!(
+                    command,
+                    Command::Code(
+                        CodeCommand::Peek { .. }
+                            | CodeCommand::GitRefresh { .. }
+                            | CodeCommand::ListFolder { .. }
+                            | CodeCommand::CheckEngines
+                    )
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            vec![Command::Code(CodeCommand::Seen {
+                session_id: "four".into()
+            })],
+            "after the work went in at {at:?}"
+        );
     }
 }

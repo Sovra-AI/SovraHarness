@@ -1177,6 +1177,112 @@ fn changes_line_says_not_looked_not_saved_or_saved() {
     );
 }
 
+#[test]
+fn a_card_knows_when_it_holds_only_the_start_of_what_was_said() {
+    let mut desk = desk(1);
+    let says = |desk: &mut Desk, text: &str| {
+        desk.see(&started("a"));
+        desk.see(&CodeEvent::Delta {
+            session_id: "a".into(),
+            thinking: false,
+            text: text.into(),
+        });
+        desk.see(&ended("a", None));
+    };
+    says(&mut desk, "The soup page is done.");
+    let card = desk.board.get("a").expect("the session");
+    assert_eq!(card.said_last(), "The soup page is done.");
+    assert!(!card.said_is_cut());
+    says(&mut desk, &"I looked at the menu again. ".repeat(40));
+    let card = desk.board.get("a").expect("the session");
+    assert!(card.said_is_cut(), "{}", card.said_last().len());
+}
+
+#[test]
+fn save_says_whether_it_can_be_pressed_and_why_not() {
+    let file = |staged| GitFile {
+        path: "menu.html".into(),
+        original: None,
+        staged,
+        unstaged: FileState::Modified,
+    };
+    let checked = |status: Option<GitStatus>| SessionGit {
+        status,
+        checked: true,
+        ..SessionGit::default()
+    };
+    let with = |staged| {
+        checked(Some(GitStatus {
+            files: vec![file(staged)],
+            ..GitStatus::default()
+        }))
+    };
+    // Not looked yet: the button waits, and says so itself.
+    assert_eq!(save(None), Save::Checking);
+    assert_eq!(save(Some(&SessionGit::default())), Save::Checking);
+    assert!(
+        Save::Checking
+            .why_not()
+            .is_some_and(|why| why.contains("checking"))
+    );
+    assert_eq!(Save::Checking.caption(), None, "the first line says it");
+    assert_eq!(save(Some(&checked(None))), Save::NoCheckpoints);
+    assert_eq!(
+        save(Some(&checked(Some(GitStatus::default())))),
+        Save::Nothing
+    );
+    let ready = with(FileState::Unchanged);
+    assert_eq!(save(Some(&ready)), Save::Ready);
+    assert_eq!((Save::Ready.why_not(), Save::Ready.caption()), (None, None));
+    // Clashing changes: unsaved work beside a button that cannot be pressed
+    // says why in sight, with the way on.
+    let clashing = with(FileState::Conflicted);
+    assert_eq!(save(Some(&clashing)), Save::Clashing);
+    assert_eq!(Save::Clashing.caption(), Some(files::CLASHING));
+    assert_eq!(Save::Clashing.why_not(), Some(files::CLASHING));
+    assert!(files::CLASHING.contains("full conversation"));
+}
+
+#[test]
+fn trouble_says_what_failed_and_the_way_on() {
+    let dirty = GitStatus {
+        files: vec![GitFile {
+            path: "menu.html".into(),
+            original: None,
+            staged: FileState::Unchanged,
+            unstaged: FileState::Modified,
+        }],
+        ..GitStatus::default()
+    };
+    let mut git = SessionGit {
+        status: Some(dirty),
+        checked: true,
+        ..SessionGit::default()
+    };
+    assert_eq!(trouble(None), None);
+    assert_eq!(trouble(Some(&git)), None);
+    git.error = Some("  ".into());
+    assert_eq!(trouble(Some(&git)), None);
+    git.error = Some("Your name is not set for saving".into());
+    assert_eq!(
+        trouble(Some(&git)).as_deref(),
+        Some(
+            "That did not work: Your name is not set for saving. Nothing is lost, and the \
+             message is kept: press Save changes to try again."
+        )
+    );
+    // Where saving is not on offer, the way on is the full conversation.
+    git.status = None;
+    git.error = Some("The folder could not be read.".into());
+    assert_eq!(
+        trouble(Some(&git)).as_deref(),
+        Some(
+            "That did not work: The folder could not be read. Nothing is lost. Open the full \
+             conversation, under More, to look into it."
+        )
+    );
+}
+
 // Conversation rows.
 
 /// What each row is, in a few words.

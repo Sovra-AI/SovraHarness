@@ -336,6 +336,19 @@ impl Cockpit {
         now >= self.armed_at
     }
 
+    /// How much of the moment in which decisions do not count is still to come,
+    /// in hundredths of [`ARM_MS`]: 100 as the screen moves, `None` once they
+    /// count. The card's answers grow solid by it.
+    #[must_use]
+    pub fn arming(&self, now: Timestamp) -> Option<u8> {
+        let left = self.armed_at.millis().saturating_sub(now.millis());
+        if left <= 0 {
+            return None;
+        }
+        let share = left.min(ARM_MS).saturating_mul(100) / ARM_MS;
+        Some(u8::try_from(share).unwrap_or(100))
+    }
+
     /// Whole seconds until the hold is sent, rounded up: "sends in 5 s".
     #[must_use]
     pub fn seconds_left(&self, now: Timestamp) -> Option<u8> {

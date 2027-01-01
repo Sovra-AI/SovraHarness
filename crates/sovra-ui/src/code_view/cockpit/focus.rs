@@ -66,10 +66,11 @@ impl CodeView {
             .child(Self::cockpit_fact(
                 "code-cockpit-goal",
                 "Goal",
-                goal,
-                // The goal is one line; all of it is in its label and the card.
+                &goal,
                 matches!(focus.goal, GoalLine::None),
-                1,
+                // One line while the band is at rest. A longer goal is read whole
+                // with the other ways on open (More), and under the pointer.
+                (!more_open).then_some(1),
                 cx,
             ));
         // A narrow page keeps the goal and folds the line under it away with
@@ -79,9 +80,9 @@ impl CodeView {
             words = words.child(Self::cockpit_fact(
                 "code-cockpit-context",
                 whose,
-                said,
+                &said,
                 true,
-                2,
+                (!more_open).then_some(2),
                 cx,
             ));
         }
@@ -211,17 +212,29 @@ impl CodeView {
     fn cockpit_fact(
         id: &'static str,
         name: &'static str,
-        words: String,
+        words: &str,
         dim: bool,
-        lines: usize,
+        lines: Option<usize>,
         cx: &App,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        // Cut to a line or two, its line breaks go too: each would start a line
+        // of its own past the cut, and words of many short lines would push the
+        // card off the page. Its label keeps them.
+        let shown = if lines.is_some() {
+            words.split_whitespace().collect::<Vec<_>>().join(" ")
+        } else {
+            words.to_owned()
+        };
         h_flex()
             .id(id)
             .test_support()
             .role(Role::Note)
             .aria_label(format!("{name}: {words}"))
+            // Cut to its lines, all of it is still one rest of the pointer away.
+            .when(lines.is_some(), |fact| {
+                fact.tooltip(design::says(words.to_owned()))
+            })
             .w_full()
             .min_w_0()
             .items_start()
@@ -239,10 +252,10 @@ impl CodeView {
                     .flex_1()
                     .min_w_0()
                     .whitespace_normal()
-                    .line_clamp(lines)
+                    .when_some(lines, gpui_kit::Styled::line_clamp)
                     .sovra_text(TextRole::Detail, cx)
                     .when(dim, |words| words.text_color(t.text_secondary))
-                    .child(words),
+                    .child(shown),
             )
             .into_any_element()
     }
@@ -338,9 +351,9 @@ impl CodeView {
                     .accessibility_label(if more_open {
                         "Hide the other ways on"
                     } else {
-                        "More: open the full conversation, or manage sessions"
+                        "More: the whole goal, the full conversation, or manage sessions"
                     })
-                    .tooltip("Open the full conversation, or manage sessions")
+                    .tooltip("Read the whole goal, open the full conversation, or manage sessions")
                     .selected(more_open)
                     .toggled(more_open)
                     .on_click(cx.listener(move |view, _, _, cx| {

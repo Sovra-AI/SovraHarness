@@ -610,6 +610,67 @@ fn leave_it_for_now_sends_seen_and_advances() {
 }
 
 #[test]
+fn work_brought_into_the_project_stays_dealt_with() {
+    let mut pit = Pit::new(3);
+    finishes(&mut pit.desk, "a");
+    finishes(&mut pit.desk, "b");
+    pit.feed(Input::Head);
+    // The page sent Seen itself, as it does for Stop: the moment after the
+    // screen moved is no reason to lose what was already done.
+    assert!(!pit.cockpit.armed(pit.now()));
+    let effects = pit.feed(done("a", "Brought in", Vec::new(), Origin::Card));
+    assert_eq!(
+        effects,
+        [
+            Effect::FocusCard,
+            say("Brought in #1 Sovra. Now showing #2 Sovra."),
+        ]
+    );
+    assert_eq!((pit.front(), pit.waits().as_str()), (Some("b"), "b"));
+    pit.see(&CodeEvent::Seen {
+        session_id: "a".into(),
+    });
+    pit.later(SETTLE_MS + 1);
+    assert_eq!(pit.feed(Input::Tick), []);
+    assert_eq!((pit.waits().as_str(), pit.arrival()), ("b", None));
+}
+
+#[test]
+fn what_the_board_still_shows_finished_waits_again_after_a_while() {
+    // Why the page sends Seen with it: dealt with here alone lasts a moment.
+    let mut pit = Pit::new(3);
+    finishes(&mut pit.desk, "a");
+    finishes(&mut pit.desk, "b");
+    pit.feed(Input::Head);
+    pit.feed(done("a", "Brought in", Vec::new(), Origin::Card));
+    pit.later(SETTLE_MS + 1);
+    pit.feed(Input::Tick);
+    assert_eq!(pit.waits().as_str(), "ab");
+}
+
+#[test]
+fn arming_counts_down_the_moment_decisions_do_not_count() {
+    let mut pit = Pit::new(2);
+    pit.asks("a", "1");
+    pit.asks("b", "1");
+    pit.feed(Input::Head);
+    pit.later(1_000);
+    assert_eq!(pit.cockpit.arming(pit.now()), None);
+    // An answer moved the screen on by itself: the whole moment is ahead.
+    pit.feed(allow("a", "1"));
+    assert_eq!(pit.cockpit.arming(pit.now()), Some(100));
+    pit.later(ARM_MS / 2);
+    assert_eq!(pit.cockpit.arming(pit.now()), Some(50));
+    pit.later(ARM_MS / 2);
+    assert_eq!(pit.cockpit.arming(pit.now()), None);
+    assert!(pit.cockpit.armed(pit.now()));
+    // A seat they picked themselves starts part of the way there.
+    pit.feed(Input::Show(Some(item("b"))));
+    let share = pit.cockpit.arming(pit.now());
+    assert_eq!(share, u8::try_from(ARM_SHOWN_MS * 100 / ARM_MS).ok());
+}
+
+#[test]
 fn stop_on_a_stuck_session_shows_the_next() {
     let mut pit = Pit::new(3);
     fails(&mut pit.desk, "a");

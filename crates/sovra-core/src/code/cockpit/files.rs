@@ -22,6 +22,88 @@ pub const CHECKING: &str = "Checking whether its changes are saved…";
 pub const NO_CHECKPOINTS: &str =
     "This folder doesn't keep checkpoints, so there is nothing to save here.";
 
+/// Said under a finished session whose changes clash, where **Save changes**
+/// cannot be pressed.
+pub const CLASHING: &str = "Some files have clashing changes, so they cannot be saved yet. Open the full conversation, under More, and settle them there first.";
+
+/// Whether **Save changes** can be pressed now, and why not when it cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Save {
+    /// There are changes, and nothing stands in the way of saving them.
+    Ready,
+    /// Every change is saved.
+    Nothing,
+    /// Changes clash: they are settled before anything is saved.
+    Clashing,
+    /// Sovra has not looked yet.
+    Checking,
+    /// The folder keeps no checkpoints.
+    NoCheckpoints,
+}
+
+impl Save {
+    /// Why the button cannot be pressed, for the button itself to say. `None`
+    /// when it can.
+    #[must_use]
+    pub fn why_not(self) -> Option<&'static str> {
+        match self {
+            Self::Ready => None,
+            Self::Nothing => Some("There is nothing to save: every change is saved."),
+            Self::Clashing => Some(CLASHING),
+            Self::Checking => Some("Sovra is still checking whether there is anything to save."),
+            Self::NoCheckpoints => Some(NO_CHECKPOINTS),
+        }
+    }
+
+    /// What the card says under its first line, where that line does not
+    /// already say why: unsaved work beside a button that cannot be pressed
+    /// needs its reason in sight.
+    #[must_use]
+    pub fn caption(self) -> Option<&'static str> {
+        match self {
+            Self::Clashing => Some(CLASHING),
+            Self::Ready | Self::Nothing | Self::Checking | Self::NoCheckpoints => None,
+        }
+    }
+}
+
+/// Whether the session's changes can be saved now, from git's last report.
+#[must_use]
+pub fn save(git: Option<&SessionGit>) -> Save {
+    let Some(git) = git.filter(|git| git.checked) else {
+        return Save::Checking;
+    };
+    match &git.status {
+        None => Save::NoCheckpoints,
+        Some(status) if !status.dirty() => Save::Nothing,
+        Some(status) if status.conflicted() => Save::Clashing,
+        Some(_) => Save::Ready,
+    }
+}
+
+/// What went wrong with the session's changes last, with the way on: a save
+/// that failed is said on the card, never left as "Not saved yet" alone.
+#[must_use]
+pub fn trouble(git: Option<&SessionGit>) -> Option<String> {
+    let error = git?
+        .error
+        .as_deref()
+        .map(str::trim)
+        .filter(|e| !e.is_empty())?;
+    let stop = if error.ends_with(['.', '!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    let on = match save(git) {
+        Save::Ready => "Nothing is lost, and the message is kept: press Save changes to try again.",
+        Save::Nothing | Save::Clashing | Save::Checking | Save::NoCheckpoints => {
+            "Nothing is lost. Open the full conversation, under More, to look into it."
+        }
+    };
+    Some(format!("That did not work: {error}{stop} {on}"))
+}
+
 /// One file in **Files edited**.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditedFile {

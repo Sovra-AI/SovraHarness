@@ -1657,6 +1657,41 @@ answer, hint, save, pull request, merge, all clear; then the same decisions from
   heaviest plumbing for the least visible gain; the phone's decisions before "Everyone"
   too, because they need nothing new from the computer.
 
+## Settled in review of T10 to T12
+
+These fill gaps the tasks above left open. Later tasks build on them.
+
+- **Which controls the moment after the screen moved covers.** Every control of the
+  card: the actions row, the lettered choices, the not-simple question card, Stop, Skip
+  for now and the three buttons that ask for words. All ask `cockpit_too_soon`, which
+  drops the press and says so through `code-cockpit-said`; all are dimmed from the one
+  value `cockpit_arming` returns. The dim grows solid in steps over the moment
+  (`Cockpit::arming`), and changes once for reduced motion. It is stepped by a timer,
+  not a GPUI animation, as `design/moments.rs` asks.
+- **Until T16 draws the message box**, `cockpit_to_box` opens the session's full
+  conversation (`instead_from_card` for Instead, `open_agent` for an own answer and a
+  hint) instead of focusing a box that is on no page. T16 changes that one function
+  back to setting `BoxMode` and focusing its box, and tightens
+  `tell_it_what_to_do_instead_sends_nothing_until_words_are_sent` and
+  `stuck_offers_a_hint_and_no_retry`. **Until T14 draws the hold line**, the Sending
+  card says "Press Esc to cancel"; T14 may return it to "Cancel above".
+- **Bring into project** sends `Seen` itself and then feeds `Input::Done` with no
+  commands: the board leaves the session Finished, which would bring it back after
+  `SETTLE_MS`. The bring-in question is closed whenever its session is not in front.
+- **Save changes** reads `cockpit::save` (`Save::Ready`, `Nothing`, `Clashing`,
+  `Checking`, `NoCheckpoints`); the button says `why_not`, the card shows `caption`
+  for clashing changes, and `cockpit::trouble` is the line for `SessionGit.error`
+  (`code-cockpit-save-failed`), said once when it appears.
+- **What it said** is read in the same room as the request (`cockpit_room`). The board
+  keeps only the start of a reply (`AgentCard::said_is_cut`); the card then says so.
+- **The request room** is the Cockpit's own, not `waiting_step`: that one draws a
+  `CodeCall` of the open conversation's transcript and sizes itself by that page, and
+  the Cockpit's front is known by its board card alone. They share `scroll_by`,
+  `more_below`, `MORE` and `waiting_change`.
+- **A goal longer than one line** is whole under the pointer and with **More** open.
+- **More** is an inline row under the band, not a menu; nothing is in front when
+  `busy.sheet_open` matters, so it does not count as a sheet.
+
 ## Open questions for the owner
 
 1. **Should a typed message also wait 5 seconds?** The mockup holds every message with

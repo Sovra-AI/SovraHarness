@@ -13,12 +13,12 @@ use sovra_core::code::engine::EngineSignIn;
 use sovra_core::code::question::{QuestionOption, QuestionPrompt, QuestionReply};
 use sovra_core::code::{CodeAnswer, CodeEvent, FileState, GitFile, GitStatus};
 
-fn code(shell: &Entity<Shell>, cx: &App) -> Entity<CodeView> {
+pub(super) fn code(shell: &Entity<Shell>, cx: &App) -> Entity<CodeView> {
     shell.read(cx).code_view.clone()
 }
 
 /// The moment after the screen moved is over: answers count.
-fn arm(shell: &Entity<Shell>, cx: &mut App) {
+pub(super) fn arm(shell: &Entity<Shell>, cx: &mut App) {
     code(shell, cx).update(cx, |view, cx| {
         view.cockpit.state.armed_at = Timestamp(0);
         cx.notify();
@@ -26,7 +26,7 @@ fn arm(shell: &Entity<Shell>, cx: &mut App) {
 }
 
 /// The hold's five seconds are over.
-fn due(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
+pub(super) fn due(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     code(shell, cx).update(cx, |view, cx| {
         if let Some(hold) = &mut view.cockpit.state.hold {
             hold.due = Timestamp(0);
@@ -35,18 +35,18 @@ fn due(shell: &Entity<Shell>, window: &mut Window, cx: &mut App) {
     });
 }
 
-fn label(window: &Window, id: &'static str) -> String {
+pub(super) fn label(window: &Window, id: &'static str) -> String {
     window.find(id).label().unwrap_or_default().to_owned()
 }
 
-fn started(id: &str, prompt: &str) -> CodeEvent {
+pub(super) fn started(id: &str, prompt: &str) -> CodeEvent {
     CodeEvent::TurnStarted {
         session_id: id.into(),
         prompt: prompt.into(),
     }
 }
 
-fn ended(id: &str, error: Option<&str>) -> CodeEvent {
+pub(super) fn ended(id: &str, error: Option<&str>) -> CodeEvent {
     CodeEvent::TurnEnded {
         session_id: id.into(),
         error: error.map(Into::into),
@@ -92,7 +92,7 @@ fn question(id: &str, call: &str, questions: Vec<QuestionPrompt>) -> [CodeEvent;
 }
 
 /// One file of the session's folder is changed and not saved.
-fn unsaved(id: &str) -> CodeEvent {
+pub(super) fn unsaved(id: &str) -> CodeEvent {
     CodeEvent::Git {
         session_id: id.into(),
         status: Some(GitStatus {
@@ -108,7 +108,7 @@ fn unsaved(id: &str) -> CodeEvent {
     }
 }
 
-fn held(shell: &Entity<Shell>, cx: &App) -> Option<(String, Vec<CodeCommand>, bool)> {
+pub(super) fn held(shell: &Entity<Shell>, cx: &App) -> Option<(String, Vec<CodeCommand>, bool)> {
     code(shell, cx)
         .read(cx)
         .cockpit
@@ -118,7 +118,7 @@ fn held(shell: &Entity<Shell>, cx: &App) -> Option<(String, Vec<CodeCommand>, bo
         .map(|hold| (hold.label.clone(), hold.commands.clone(), hold.stay))
 }
 
-fn front(shell: &Entity<Shell>, cx: &App) -> Option<String> {
+pub(super) fn front(shell: &Entity<Shell>, cx: &App) -> Option<String> {
     code(shell, cx).read(cx).cockpit_front()
 }
 
@@ -203,6 +203,11 @@ fn a_click_straight_after_an_advance_does_nothing(cx: &mut TestAppContext) {
             held(&shell, cx),
             None,
             "a press in that moment is not taken"
+        );
+        assert_eq!(
+            label(window, "code-cockpit-said"),
+            decide::TOO_SOON,
+            "and the person is told why nothing happened"
         );
 
         arm(&shell, cx);
@@ -390,27 +395,25 @@ fn tell_it_what_to_do_instead_sends_nothing_until_words_are_sent(cx: &mut TestAp
     cx.update_window(window.into(), |_, window, cx| {
         happen(&shell, &asks("one", "c1"), cx);
         open_cockpit(&shell, window, cx);
+        // Not in the moment after the screen moved, like every answer here.
+        window.click("code-cockpit-instead", cx);
+        frames(window, cx);
+        assert_eq!(sent(&commands), Vec::new());
         arm(&shell, cx);
         window.click("code-cockpit-instead", cx);
         frames(window, cx);
+        // The Cockpit has no message box of its own yet: the words are typed
+        // in the session's full conversation, with its other choices open.
         assert_eq!(
-            code(&shell, cx).read(cx).cockpit.mode,
-            BoxMode::Instead {
-                call_id: "c1".into()
-            }
+            sent(&commands),
+            vec![CodeCommand::Resume {
+                session_id: "one".into()
+            }],
+            "the conversation is opened, and nothing is answered"
         );
+        assert!(code(&shell, cx).read(cx).expanded.contains("more:one:c1"));
         assert_eq!(held(&shell, cx), None);
-        assert_eq!(sent(&commands), Vec::new());
         assert_eq!(front(&shell, cx).as_deref(), Some("one"));
-
-        // The words were for that step: with another session in front the box
-        // is for a message again.
-        happen(&shell, &asks("two", "c2"), cx);
-        code(&shell, cx).update(cx, |view, cx| {
-            view.cockpit_show(Some("two".into()), window, cx);
-        });
-        frames(window, cx);
-        assert_eq!(code(&shell, cx).read(cx).cockpit.mode, BoxMode::Message);
     })
     .expect("the window is open");
 }
@@ -427,12 +430,25 @@ fn a_choice_is_answered_and_held(cx: &mut TestAppContext) {
             "Which colour should the button be?"
         );
         assert!(window.try_find("code-cockpit-choice-2").is_some());
+        // The answers themselves look not ready while a press would not count,
+        // and such a press is not taken.
+        assert!(
+            label(window, "code-cockpit-choices").ends_with(", ready in a moment"),
+            "{}",
+            label(window, "code-cockpit-choices")
+        );
+        window.click("code-cockpit-choice-1", cx);
+        frames(window, cx);
+        assert_eq!(held(&shell, cx), None);
+        assert_eq!(label(window, "code-cockpit-said"), decide::TOO_SOON);
         assert!(window.try_find("code-cockpit-own-answer").is_some());
         assert!(
             window.try_find("code-question").is_none(),
             "one question with a few answers is answered by one press"
         );
         arm(&shell, cx);
+        frames(window, cx);
+        assert!(!label(window, "code-cockpit-choices").contains("ready in a moment"));
         window.click("code-cockpit-choice-1", cx);
         frames(window, cx);
         let reply = CodeCommand::AnswerQuestion {
@@ -457,7 +473,7 @@ fn a_choice_is_answered_and_held(cx: &mut TestAppContext) {
         assert_eq!(label(window, "code-cockpit-card-label"), "Sending");
         assert_eq!(
             label(window, "code-cockpit-card-about"),
-            "Answer “Green” for #1 Claude is on its way. Cancel above."
+            "Answer “Green” is on its way. Press Esc to cancel."
         );
         assert!(window.try_find("code-cockpit-choice-1").is_none());
         due(&shell, window, cx);
@@ -473,6 +489,11 @@ fn skip_for_now_shows_the_next_and_answers_nothing(cx: &mut TestAppContext) {
         happen(&shell, &question("one", "q1", vec![colour()]), cx);
         happen(&shell, &asks("two", "c2"), cx);
         open_cockpit(&shell, window, cx);
+        // A second press meant for the question before must not skip this one.
+        window.click("code-cockpit-skip", cx);
+        frames(window, cx);
+        assert_eq!(front(&shell, cx).as_deref(), Some("one"));
+        arm(&shell, cx);
         window.click("code-cockpit-skip", cx);
         frames(window, cx);
         assert_eq!(front(&shell, cx).as_deref(), Some("two"));
@@ -499,6 +520,11 @@ fn a_question_with_two_parts_uses_the_full_card(cx: &mut TestAppContext) {
         );
         assert!(window.try_find("code-question").is_some());
         assert!(window.try_find("code-cockpit-choice-1").is_none());
+        // Its Send is held like every answer, so it looks not ready with them.
+        assert_eq!(
+            label(window, "code-cockpit-question"),
+            "Its questions, ready in a moment"
+        );
         window.click("code-question-0-0", cx);
         window.click("code-question-1-1", cx);
         frames(window, cx);
@@ -543,18 +569,18 @@ fn stuck_offers_a_hint_and_no_retry(cx: &mut TestAppContext) {
             "there is nothing Sovra could try again"
         );
         assert!(window.try_find("code-cockpit-allow").is_none());
+        arm(&shell, cx);
         window.click("code-cockpit-hint", cx);
         frames(window, cx);
-        let view = code(&shell, cx);
-        assert_eq!(view.read(cx).cockpit.mode, BoxMode::Message);
-        assert!(
-            view.read(cx).drafts.contains_key("one"),
-            "its message box is ready for the hint"
-        );
+        // A hint is what the person types. The Cockpit has no message box of
+        // its own yet, so the session's full conversation is opened for it:
+        // the keyboard never goes to a box that is on no page.
         assert_eq!(
             sent(&commands),
-            Vec::new(),
-            "a hint is what the person types"
+            vec![CodeCommand::Resume {
+                session_id: "one".into()
+            }],
+            "nothing is sent to it but what the person types there"
         );
     })
     .expect("the window is open");
@@ -648,7 +674,7 @@ fn ready_offers_save_changes_with_a_proposed_message(cx: &mut TestAppContext) {
         );
         assert_eq!(
             label(window, "code-cockpit-save"),
-            "Save changes: All changes saved"
+            "Save changes, not available: There is nothing to save: every change is saved."
         );
         assert!(window.try_find("code-cockpit-save-message").is_none());
     })
@@ -718,6 +744,8 @@ fn a_working_session_is_stopped_at_once(cx: &mut TestAppContext) {
             Vec::new(),
             "not in the moment after it came in front"
         );
+        frames(window, cx);
+        assert_eq!(label(window, "code-cockpit-said"), decide::TOO_SOON);
         arm(&shell, cx);
         window.click("code-cockpit-stop", cx);
         assert_eq!(

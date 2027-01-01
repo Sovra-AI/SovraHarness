@@ -13,8 +13,12 @@ use gpui_kit::component::button::ButtonVariants;
 use sovra_core::code::CodeAnswer;
 use sovra_core::code::plain;
 
-/// Said on the card of a session that does nothing.
-const IDLE: &str = "Send it a message to give it something to do.";
+/// Said on the card of a session that does nothing. The Cockpit has no message
+/// box of its own yet, so the words name the place that has one.
+const IDLE: &str =
+    "To give it something to do, open its full conversation, under More, and send it a message.";
+/// Added to what a group of answers is called while a press would not count.
+const NOT_YET: &str = "ready in a moment";
 /// Said once everything it asked was answered from here.
 const SENT: &str = "Your answer was sent. It carries on from here.";
 
@@ -47,6 +51,16 @@ impl Parts {
     }
 }
 
+/// What a group of answers is called, with "ready in a moment" while a press
+/// on it would not count (`dim`).
+pub(super) fn not_yet(name: impl Into<String>, dim: Option<f32>) -> String {
+    let name = name.into();
+    match dim {
+        Some(_) => format!("{name}, {NOT_YET}"),
+        None => name,
+    }
+}
+
 /// "1 more request from this session after this one".
 pub(super) fn more_after_words(more_after: usize) -> Option<String> {
     match more_after {
@@ -67,7 +81,9 @@ impl CodeView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
-        let armed = self.cockpit_armed(window, cx);
+        // One look at the time for the whole card: every control that would
+        // not take a press now is drawn so, and no other.
+        let dim = self.cockpit_arming(window, cx);
         let parts = match &front.card {
             Card::Approve {
                 call_id,
@@ -88,21 +104,28 @@ impl CodeView {
                 questions,
                 simple,
                 more_after,
-            } => self.cockpit_ask(front, call_id, questions, *simple, *more_after, cx),
+            } => self.cockpit_ask(front, call_id, questions, *simple, *more_after, dim, cx),
             Card::Interrupted { line } => Self::cockpit_interrupted(front, line, cx),
             Card::Stuck { line } => Self::cockpit_stuck(front, line, cx),
             Card::Ready { said, files, copy } => {
                 self.cockpit_ready(front, said, *files, *copy, window, cx)
             }
-            Card::Working { doing } => Self::cockpit_working(front, doing, cx),
+            Card::Working { doing } => Self::cockpit_working(front, doing, dim, cx),
             Card::Idle { doing } => {
                 let mut parts = Parts::new("Idle", doing.clone());
                 parts.body.push(caption(IDLE, cx).into_any_element());
                 parts
             }
             Card::Sending { label } => {
-                // The way to take it back is the line above the card.
-                Parts::new("Sending", format!("{label} is on its way. Cancel above."))
+                // The card is this session's own, so its name is not said again.
+                // Esc is the way to take it back until a line above offers it.
+                let what = label
+                    .strip_suffix(&format!(" for {}", front.name))
+                    .unwrap_or(label);
+                Parts::new(
+                    "Sending",
+                    format!("{what} is on its way. Press Esc to cancel."),
+                )
             }
             Card::Sent => Parts::new("Sent", SENT),
         };
@@ -149,11 +172,7 @@ impl CodeView {
                 .id("code-cockpit-actions")
                 .test_support()
                 .role(Role::Group)
-                .aria_label(if armed {
-                    "Answers"
-                } else {
-                    "Answers, ready in a moment"
-                })
+                .aria_label(not_yet("Answers", dim))
                 .w_full()
                 .min_w_0()
                 .flex_wrap()
@@ -161,7 +180,7 @@ impl CodeView {
                 .gap(t.space.small)
                 // A press in the moment after the screen moved was meant for the
                 // session before and is not taken: the answers look it.
-                .when(!armed, |row| row.opacity(t.cockpit.unarmed_opacity))
+                .when_some(dim, gpui_kit::Styled::opacity)
                 .children(parts.actions)
         });
         // The group the keyboard rests on, and that takes the card's own keys.
@@ -284,7 +303,11 @@ impl CodeView {
             let call_id = call_id.to_owned();
             design::button("code-cockpit-instead", plain::INSTEAD.label, cx)
                 .ghost()
-                .tooltip(plain::INSTEAD.explains)
+                // Where the words are typed, until the Cockpit has its own box.
+                .tooltip(format!(
+                    "{} Opens its full conversation for your words.",
+                    plain::INSTEAD.explains
+                ))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.cockpit_to_box(
                         BoxMode::Instead {
@@ -318,6 +341,12 @@ impl CodeView {
     /// Everything the step asks to do, never shortened, with what it would
     /// change. It wraps and scrolls in a room of its own, so a long request
     /// leaves the answers in sight and is read to its end with the arrow keys.
+    ///
+    /// Not the conversation's own `waiting_step`: that one draws a step of the
+    /// open conversation's transcript and sizes and scrolls itself by that
+    /// page, and the session in front here is known by its board card alone,
+    /// with no transcript loaded. The two share how a room scrolls and what it
+    /// says (`scroll_by`, `more_below`, `MORE`) and the change (`waiting_change`).
     fn cockpit_request(
         &mut self,
         front: &Front,
@@ -328,39 +357,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let whole = ask.whole();
         let (changes, rest) = self.waiting_change(&front.row, ask, cx).unzip();
-        if self
-            .cockpit
-            .request
-            .as_ref()
-            .is_none_or(|room| room.call_id != ask.call_id())
-        {
-            // Measured when this frame is laid out; the next one can say so if
-            // there is more of it than shows.
-            let page = cx.entity().downgrade();
-            window.on_next_frame(move |_, cx| {
-                page.update(cx, |_, cx| cx.notify()).ok();
-            });
-            self.cockpit.request = Some(Reading {
-                call_id: ask.call_id().to_owned(),
-                scroll: ScrollHandle::new(),
-                focus: cx.focus_handle().tab_index(0).tab_stop(true),
-            });
-        }
-        let Some(room) = &self.cockpit.request else {
-            return Vec::new();
-        };
-        let (scroll, focus) = (room.scroll.clone(), room.focus.clone());
-        let line = t.layout.control_height.to_pixels(window.rem_size());
-        let mut request = div()
-            .id("code-cockpit-request")
-            .test_support()
-            .role(Role::Note)
-            .aria_label(whole.clone())
-            .w_full()
-            .min_w_0()
-            .max_h(t.layout.pane_request_max_height)
-            .overflow_y_scroll()
-            .track_scroll(&scroll)
+        let inside = div()
             .rounded(t.radius.small)
             .border_1()
             .border_color(t.material_border)
@@ -369,8 +366,76 @@ impl CodeView {
             .whitespace_normal()
             .font_family(cx.theme().mono_font_family.clone())
             .sovra_text(TextRole::Caption, cx)
-            .child(whole)
+            .child(whole.clone())
             .children(changes);
+        let (request, more) = self.cockpit_room(
+            Room::Request,
+            ask.call_id(),
+            ("code-cockpit-request", "code-cockpit-request-more"),
+            whole,
+            inside,
+            window,
+            cx,
+        );
+        std::iter::once(request)
+            .chain(more)
+            .chain(rest.flatten())
+            .collect()
+    }
+
+    /// Makes `inside` a room of the card: it is capped, scrolls by itself, is
+    /// read to its end with the arrow and page keys, and says so while some of
+    /// it is below what shows. `ids` are the room's own and that of the line
+    /// that says there is more; `label` is all of what is read there.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one room: which, whose, its two ids, its words and its look"
+    )]
+    pub(super) fn cockpit_room(
+        &mut self,
+        room: Room,
+        key: &str,
+        ids: (&'static str, &'static str),
+        label: String,
+        inside: gpui_kit::Div,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<AnyElement>) {
+        let t = design::tokens(cx);
+        let slot = match room {
+            Room::Request => &mut self.cockpit.request,
+            Room::ItSaid => &mut self.cockpit.it_said,
+        };
+        if slot.as_ref().is_none_or(|known| known.key != key) {
+            // Measured when this frame is laid out; the next one can say so if
+            // there is more of it than shows.
+            let page = cx.entity().downgrade();
+            window.on_next_frame(move |_, cx| {
+                page.update(cx, |_, cx| cx.notify()).ok();
+            });
+            *slot = Some(Reading {
+                key: key.to_owned(),
+                scroll: ScrollHandle::new(),
+                focus: cx.focus_handle().tab_index(0).tab_stop(true),
+            });
+        }
+        let Some((scroll, focus)) = slot
+            .as_ref()
+            .map(|known| (known.scroll.clone(), known.focus.clone()))
+        else {
+            return (inside.into_any_element(), None);
+        };
+        let line = t.layout.control_height.to_pixels(window.rem_size());
+        let mut shown = inside
+            .id(ids.0)
+            .test_support()
+            .role(Role::Note)
+            .aria_label(label)
+            .w_full()
+            .min_w_0()
+            .max_h(t.layout.pane_request_max_height)
+            .overflow_y_scroll()
+            .track_scroll(&scroll);
         // A stop for the keyboard only where there is something to scroll.
         if scroll.max_offset().y > gpui_kit::Pixels::ZERO {
             let ring = cx.theme().ring;
@@ -383,7 +448,7 @@ impl CodeView {
             };
             let (up, down) = (reads(false, false), reads(true, false));
             let (page_up, page_down) = (reads(false, true), reads(true, true));
-            request = request
+            shown = shown
                 .track_focus(&focus)
                 .key_context("CodeWaitingStep")
                 .focus(move |style| style.border_color(ring))
@@ -392,11 +457,7 @@ impl CodeView {
                 .on_action(cx.listener(move |view, _: &PanePageUp, _, cx| page_up(view, cx)))
                 .on_action(cx.listener(move |view, _: &PanePageDown, _, cx| page_down(view, cx)));
         }
-        let more = more_below(&scroll, line)
-            .then(|| note("code-cockpit-request-more".to_owned(), MORE.to_owned(), cx));
-        std::iter::once(request.into_any_element())
-            .chain(more)
-            .chain(rest.flatten())
-            .collect()
+        let more = more_below(&scroll, line).then(|| note(ids.1.to_owned(), MORE.to_owned(), cx));
+        (shown.into_any_element(), more)
     }
 }

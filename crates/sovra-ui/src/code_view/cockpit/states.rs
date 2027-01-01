@@ -2,19 +2,26 @@
 //! question, an interrupted or stuck session, finished work with **Save
 //! changes** and **Bring into project**, and a session that works.
 
-use super::card::{Parts, more_after_words};
+use super::card::{Parts, more_after_words, not_yet};
 use super::*;
 use crate::code_view::agents::caption;
+use crate::code_view::waiting::note;
 use crate::design::FitsPane as _;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::input::Input as Field;
-use sovra_core::code::cockpit::CopyState;
+use sovra_core::code::cockpit::{CopyState, Save};
 use sovra_core::code::plain;
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::unfinished;
 
-/// Said on the card of a session that works.
-const WORKING: &str = "It does not need you. A message you send is read at its next step.";
+/// Said on the card of a session that works. The Cockpit has no message box of
+/// its own yet, so the words name the place that has one.
+const WORKING: &str =
+    "It does not need you. A message sent in its full conversation is read at its next step.";
+/// Said under the last words of a finished session when the card holds only
+/// their start.
+const SAID_CUT: &str =
+    "That is the start of what it said. Open the full conversation, under More, to read all of it.";
 /// Said on the card of a session Sovra closed on.
 const INTERRUPTED: &str = "Sovra closed while it was working. Carry on lets it first check what its last steps did before it goes on.";
 
@@ -42,6 +49,10 @@ fn letter(index: usize) -> String {
 impl CodeView {
     /// It asks a question. One question with a few answers is answered by one
     /// press; anything else gets the conversation's own question card.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the fields of one card variant, and how solid its answers are"
+    )]
     pub(super) fn cockpit_ask(
         &mut self,
         front: &Front,
@@ -49,6 +60,7 @@ impl CodeView {
         questions: &[QuestionPrompt],
         simple: bool,
         more_after: usize,
+        dim: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Parts {
         let t = design::tokens(cx);
@@ -67,9 +79,20 @@ impl CodeView {
                 count => format!("It has {count} questions for you"),
             };
             let mut parts = Parts::new("Asks", about);
-            parts
-                .body
-                .push(self.question_card(&front.id, call_id, questions, cx));
+            // Its Send and its Skip are held like every answer here, so in the
+            // moment a press would not count the whole of it looks so.
+            parts.body.push(
+                div()
+                    .id("code-cockpit-question")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label(not_yet("Its questions", dim))
+                    .w_full()
+                    .min_w_0()
+                    .when_some(dim, gpui_kit::Styled::opacity)
+                    .child(self.question_card(&front.id, call_id, questions, cx))
+                    .into_any_element(),
+            );
             parts.body.extend(after);
             return parts;
         };
@@ -78,10 +101,12 @@ impl CodeView {
             .id("code-cockpit-choices")
             .test_support()
             .role(Role::Group)
-            .aria_label(readout::question_label(
-                &question.header,
-                &question.question,
+            .aria_label(not_yet(
+                readout::question_label(&question.header, &question.question),
+                dim,
             ))
+            // Not taken in the moment after the screen moved, and drawn so.
+            .when_some(dim, gpui_kit::Styled::opacity)
             .w_full()
             .min_w_0()
             .flex_wrap()
@@ -158,7 +183,9 @@ impl CodeView {
             design::button("code-cockpit-own-answer", "Type your own answer", cx)
                 .small()
                 .ghost()
-                .tooltip("Write the answer in the message box below")
+                .tooltip(
+                    "Opens its full conversation, where the question has a box for your own words",
+                )
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.cockpit_to_box(
                         BoxMode::OwnAnswer {
@@ -174,6 +201,11 @@ impl CodeView {
                 .ghost()
                 .tooltip("Show the next session that waits. This one keeps waiting.")
                 .on_click(cx.listener(|view, _, window, cx| {
+                    // A second press meant for this question must not skip the
+                    // one that came in front.
+                    if view.cockpit_too_soon(cx) {
+                        return;
+                    }
                     view.cockpit_step(true, window, cx);
                 }))
                 .into_any_element(),
@@ -237,7 +269,11 @@ impl CodeView {
     pub(super) fn cockpit_stuck(front: &Front, line: &str, cx: &mut Context<Self>) -> Parts {
         let mut parts = Parts::new("Stuck", line);
         let hint = design::primary_button("code-cockpit-hint", plain::GIVE_A_HINT.label, cx)
-            .tooltip(plain::GIVE_A_HINT.explains)
+            // Where the hint is typed, until the Cockpit has its own box.
+            .tooltip(format!(
+                "{} Opens its full conversation for your words.",
+                plain::GIVE_A_HINT.explains
+            ))
             .accessibility_label(format!("Give {} a hint", front.name))
             .on_click(cx.listener(|view, _, window, cx| {
                 view.cockpit_to_box(BoxMode::Message, window, cx);
@@ -285,19 +321,57 @@ impl CodeView {
             .collect();
         let mut parts = Parts::new("Finished", facts.join(" · "));
         if !said.is_empty() {
+            // The whole of its last words, which can be long: read in a room
+            // like the request's, to the end with the keyboard too.
+            let inside = div()
+                .rounded(t.radius.small)
+                .border_1()
+                .border_color(design::unseen())
+                .whitespace_normal()
+                .sovra_text(TextRole::Detail, cx)
+                .child(said.to_owned());
+            let (room, more) = self.cockpit_room(
+                Room::ItSaid,
+                &front.id,
+                ("code-cockpit-it-said", "code-cockpit-it-said-more"),
+                format!("It said: {said}"),
+                inside,
+                window,
+                cx,
+            );
+            parts.body.push(room);
+            parts.body.extend(more);
+            if front.said_cut {
+                // The board keeps the start of a reply: never cut without a sign.
+                parts.body.push(note(
+                    "code-cockpit-it-said-cut".to_owned(),
+                    SAID_CUT.to_owned(),
+                    cx,
+                ));
+            }
+        }
+        // A save that did not work, and why unsaved work cannot be saved now:
+        // said in sight, with the way on, never a dead button alone.
+        if let Some(trouble) = &front.trouble {
             parts.body.push(
-                div()
-                    .id("code-cockpit-it-said")
+                caption(trouble.clone(), cx)
+                    .id("code-cockpit-save-failed")
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(trouble.clone())
+                    .whitespace_normal()
+                    .text_color(cx.theme().danger)
+                    .into_any_element(),
+            );
+        }
+        if let Some(why) = front.save.caption() {
+            parts.body.push(
+                caption(why, cx)
+                    .id("code-cockpit-save-why-not")
                     .test_support()
                     .role(Role::Note)
-                    .aria_label(format!("It said: {said}"))
-                    .w_full()
-                    .min_w_0()
-                    .max_h(t.layout.pane_request_max_height)
-                    .overflow_y_scroll()
+                    .aria_label(why)
                     .whitespace_normal()
-                    .sovra_text(TextRole::Detail, cx)
-                    .child(said.to_owned())
                     .into_any_element(),
             );
         }
@@ -307,23 +381,22 @@ impl CodeView {
             CopyState::ToBringIn => parts.body.extend(self.copy_note(&front.id, cx)),
             CopyState::ProjectFolder | CopyState::BroughtIn => {}
         }
-        let field = front
-            .can_save
-            .then(|| self.cockpit_save_field(front, window, cx));
+        let can_save = front.save == Save::Ready;
+        let field = can_save.then(|| self.cockpit_save_field(front, window, cx));
         self.cockpit.save_message.take_if(|_| field.is_none());
         parts.field = field;
         let session_id = front.id.clone();
         parts.actions = vec![
             design::button("code-cockpit-save", plain::SAVE_CHANGES.label, cx)
-                .when(front.can_save, ButtonVariants::primary)
+                .when(can_save, ButtonVariants::primary)
                 .icon(IconName::GitCommitHorizontal)
-                .tooltip(plain::SAVE_CHANGES.explains)
-                .accessibility_label(if front.can_save {
-                    format!("Save the changes of {}", front.name)
-                } else {
-                    format!("Save changes: {}", front.changes)
+                // Why it cannot be pressed, where it cannot.
+                .tooltip(front.save.why_not().unwrap_or(plain::SAVE_CHANGES.explains))
+                .accessibility_label(match front.save.why_not() {
+                    None => format!("Save the changes of {}", front.name),
+                    Some(why) => format!("Save changes, not available: {why}"),
                 })
-                .disabled(!front.can_save)
+                .disabled(!can_save)
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.cockpit_save(&session_id, Origin::Card, window, cx);
                 }))
@@ -446,36 +519,46 @@ impl CodeView {
     }
 
     /// It works and needs nothing: what it is doing, and **Stop**.
-    pub(super) fn cockpit_working(front: &Front, doing: &str, cx: &mut Context<Self>) -> Parts {
+    pub(super) fn cockpit_working(
+        front: &Front,
+        doing: &str,
+        dim: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> Parts {
         let mut parts = Parts::new("Working", doing);
         let (session_id, name) = (front.id.clone(), front.name.clone());
+        let stop = design::button("code-cockpit-stop", "Stop", cx)
+            .small()
+            .ghost()
+            .icon(IconName::Square)
+            .accessibility_label(format!("Stop {}", front.name))
+            .tooltip("Stop what it is doing. Its changes are kept.")
+            .on_click(cx.listener(move |view, _, window, cx| {
+                // Not in the moment after the screen moved: the press was
+                // meant for the session before.
+                if view.cockpit_too_soon(cx) {
+                    return;
+                }
+                view.dispatch(
+                    CodeCommand::Stop {
+                        session_id: session_id.clone(),
+                    },
+                    cx,
+                );
+                view.cockpit_done(
+                    &session_id,
+                    format!("Stopped {name}"),
+                    Vec::new(),
+                    window,
+                    cx,
+                );
+            }));
         parts.beside = Some(
-            design::button("code-cockpit-stop", "Stop", cx)
-                .small()
-                .ghost()
-                .icon(IconName::Square)
-                .accessibility_label(format!("Stop {}", front.name))
-                .tooltip("Stop what it is doing. Its changes are kept.")
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    // Not in the moment after the screen moved: the press was
-                    // meant for the session before.
-                    if !view.cockpit.state.armed(crate::notifications_view::now()) {
-                        return;
-                    }
-                    view.dispatch(
-                        CodeCommand::Stop {
-                            session_id: session_id.clone(),
-                        },
-                        cx,
-                    );
-                    view.cockpit_done(
-                        &session_id,
-                        format!("Stopped {name}"),
-                        Vec::new(),
-                        window,
-                        cx,
-                    );
-                }))
+            // Drawn as not ready for as long as it would not take the press.
+            div()
+                .flex_shrink_0()
+                .when_some(dim, gpui_kit::Styled::opacity)
+                .child(stop)
                 .into_any_element(),
         );
         parts.body.push(caption(WORKING, cx).into_any_element());

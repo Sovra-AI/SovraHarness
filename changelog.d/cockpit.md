@@ -40,9 +40,25 @@
   changes are saved and offers **Save changes** under a message proposed from its
   goal, and **Bring into project** for a session that worked in its own copy. An
   answer is held 5 seconds before it is sent, and one pressed in the moment after
-  the screen moved to another session is not taken. **More** opens the full
-  conversation or the Sessions list. The message box these cards point to, the
-  line that cancels a held answer, the files beside the card and the conversation
-  under it follow.
+  the screen moved to another session is not taken. **More** shows the whole goal
+  and opens the full conversation or the Sessions list. The Cockpit's own message
+  box, the line that cancels a held answer, the files beside the card and the
+  conversation under it follow; until then **Tell it what to do instead**, **Type
+  your own answer** and **Give a hint** open the session's full conversation for
+  your words, and Esc cancels a held answer.
+- **The Cockpit's card says why nothing happened, and never leaves a dead button.**
+  Every answer on the card, the lettered choices, a question's own card, Skip and
+  Stop included, grows solid together in the moment after the screen moved, and a
+  press in that moment says "That press was not taken" instead of doing nothing
+  silently. A save that fails says why on the card, keeps the message you typed and
+  can be pressed again. **Save changes** that cannot be pressed says why: changes
+  that clash name the way to settle them, and a folder Sovra is still checking says
+  so. What a finished session said is read to its end with the arrow and page keys,
+  and says so when the card holds only the start of a long reply. Work you brought
+  into the project stays dealt with instead of returning to the queue ten seconds
+  later, and the question before bringing in closes when you step to another
+  session, so it no longer keeps new requests off a clear screen or waits there
+  already open. A last reply of many short lines no longer pushes the card off the
+  page.
 - **Tell it what to do instead, from a session's card on Sessions, opens the
   conversation with its other choices showing.** They stayed folded before.

@@ -438,6 +438,21 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   one. In a narrow window a session is its numbered ring alone.
 - A session run outside Sovra that needs you is named in a line under the title, with
   **Manage sessions**, which opens the Sessions page.
+- **The session in front** stands under the presence bar: who it is, how long it has
+  waited, where it works, its goal and the last thing said, and "Needs you 1 of 3" with
+  previous and next. **More** shows the whole goal and opens the full conversation or the
+  Sessions page.
+- **Its card** shows what it needs. A step that waits shows the exact request with
+  **Allow once**, **Always allow**, **Tell it what to do instead** and **Deny**; a
+  question with a few answers is answered with one press; a stuck session offers **Give
+  a hint** and **Leave it for now**; an interrupted one **Carry on** and **Leave it**; a
+  finished one says what it said and whether its changes are saved, with **Save
+  changes** and, for a session that worked in its own copy, **Bring into project**. An
+  answer is held 5 seconds before it is sent; Esc cancels it. In the moment after the
+  screen moved the answers are dim and a press is not taken, and the page says so. When
+  **Save changes** cannot be pressed, or a save failed, the card says why and what to do.
+  **Tell it what to do instead**, **Type your own answer** and **Give a hint** open the
+  session's full conversation for your words.
 
 The Cockpit has no terminal. Code still opens on the conversation, and the Sessions
 page is unchanged.

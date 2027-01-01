@@ -342,6 +342,13 @@ pub struct AgentCard {
 }
 
 impl AgentCard {
+    /// Whether [`Self::said_last`] is only the start of what it said: the board keeps
+    /// the beginning of a reply, and a card that shows it says that there is more.
+    #[must_use]
+    pub fn said_is_cut(&self) -> bool {
+        self.last_words.chars().count() >= MAX_WORDS
+    }
+
     /// What it said last, as plain words: cards show it without formatting, so a reply's
     /// marks would only be noise.
     #[must_use]
