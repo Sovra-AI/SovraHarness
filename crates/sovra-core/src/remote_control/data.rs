@@ -1732,6 +1732,8 @@ mod tests {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
+            group: None,
+            from_phone: false,
         });
         let thread = ChatThread {
             id: "chat-42".into(),
@@ -1745,6 +1747,7 @@ mod tests {
             messages: vec![message.clone()],
             deleted_at: None,
             room: crate::teams::TeamRoom::default(),
+            chat_for: crate::chat_group::ChatFor::default(),
         };
         let rendered = messages(&thread, None, None, &[]);
         let items = rendered["messages"][0]["media_items"].as_array().unwrap();

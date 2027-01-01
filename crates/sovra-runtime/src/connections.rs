@@ -1847,6 +1847,7 @@ impl Actor {
             | Event::Code(_)
             | Event::Training(_)
             | Event::Group(_)
+            | Event::ChatGroup(_)
             | Event::ChatHistoryLoaded { .. }
             | Event::ChatHistoryNotice { .. }
             | Event::MediaPlayback(_)

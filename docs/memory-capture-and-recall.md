@@ -112,6 +112,9 @@ inputs stay unknown.
 Helper output can be eligible for cross-chat retrieval only when its dependency
 manifest is complete and the store can resolve the supporting ancestors.
 Untracked file/tool inputs prevent assuming a closed dependency set.
+A reply that had a group's notes among its inputs counts as untracked, so it stays
+in its own chat. Inside that chat it is left out of later turns that are not for
+[the same group](groups.md#use-a-group-in-a-chat).
 
 ## A later question
 

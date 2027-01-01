@@ -450,13 +450,7 @@ impl Shell {
             .min_w_0()
             .w_full()
             .overflow_hidden()
-            .when(show_chat, |row| {
-                row.child(if let Some(picker) = &self.chat_model_picker {
-                    picker.render(self, cx).into_any_element()
-                } else {
-                    render_chat_column(self, cx).into_any_element()
-                })
-            })
+            .when(show_chat, |row| row.child(self.chat_pane(cx)))
             .when(place.tools, |row| {
                 row.child(
                     div()

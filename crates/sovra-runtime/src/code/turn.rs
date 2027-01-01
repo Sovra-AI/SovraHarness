@@ -747,7 +747,7 @@ pub(super) struct Access {
     /// Reaches connected services (MCP); `None` when none can be called.
     pub(super) remote: Option<Arc<dyn sovra_core::mcp::RemoteToolCaller>>,
     /// What Sovra remembers; `None` when memory is off or unavailable.
-    pub(super) knowledge: Option<super::knowledge::Knowledge>,
+    pub(super) knowledge: Option<super::knowledge::ProjectKnowledge>,
     /// The way to the project's other agents; `None` for a subagent.
     pub(super) talk: Option<super::agents::Talk>,
     /// Runs background commands as owned tasks.

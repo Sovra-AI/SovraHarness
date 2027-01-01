@@ -3746,7 +3746,9 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
-                knowledge: self.services.knowledge.clone(),
+                knowledge: (self.services.knowledge.as_ref()).map(|knowledge| {
+                    knowledge.for_project(sovra_core::code::board::project_of(session))
+                }),
                 talk: Some(agents::Talk {
                     session_id: session.id.clone(),
                     events: self.events.clone(),
@@ -6601,7 +6603,9 @@ impl Actor {
         let servers: Vec<_> = self
             .knowledge_server
             .iter()
-            .filter_map(|server| server.tool_for(&session_id))
+            .filter_map(|server| {
+                server.tool_for(&session_id, &sovra_core::code::board::project_of(&session))
+            })
             .collect();
         let remembers = !servers.is_empty() && self.services.knowledge.is_some();
         let others = self.briefed.next(&self.events, &session_id);

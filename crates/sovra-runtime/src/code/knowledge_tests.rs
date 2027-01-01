@@ -110,15 +110,22 @@ async fn server() -> Server {
 async fn every_session_has_its_own_secret_and_is_known_by_it() {
     let server = server().await;
     let (one, two) = (
-        server.tool_for("one").expect("a secret"),
-        server.tool_for("two").expect("a secret"),
+        server.tool_for("one", "/code/site").expect("a secret"),
+        server.tool_for("two", "/code/site").expect("a secret"),
     );
     assert_ne!(one.bearer, two.bearer);
-    assert_eq!(server.tool_for("one").expect("a secret").bearer, one.bearer);
-    assert_eq!(server.offers.session(&one.bearer).as_deref(), Some("one"));
-    assert_eq!(server.offers.session(&two.bearer).as_deref(), Some("two"));
-    assert_eq!(server.offers.session(""), None);
-    assert_eq!(server.offers.session("one"), None);
+    assert_eq!(
+        server
+            .tool_for("one", "/code/site")
+            .expect("a secret")
+            .bearer,
+        one.bearer
+    );
+    let session = |given: &str| server.offers.session(given).map(|asker| asker.session_id);
+    assert_eq!(session(&one.bearer).as_deref(), Some("one"));
+    assert_eq!(session(&two.bearer).as_deref(), Some("two"));
+    assert_eq!(session(""), None);
+    assert_eq!(session("one"), None);
 }
 
 #[test]
@@ -209,11 +216,92 @@ fn messages_are_routed_without_guessing() {
 async fn a_search_with_remembering_off_says_so_instead_of_failing() {
     assert!(
         knowledge()
+            .for_project("/code/site")
             .search("my editor", 5)
             .await
             .is_ok_and(|text| text.contains("switched off"))
     );
-    assert!(knowledge().search("   ", 5).await.is_err());
+    assert!(
+        knowledge()
+            .for_project("/code/site")
+            .search("   ", 5)
+            .await
+            .is_err()
+    );
+}
+
+/// A coding session works in a folder, and the folder is what says which group it is
+/// for. The coding agent asks over the local server, so this is asked there too.
+#[tokio::test]
+async fn a_coding_session_gets_the_notes_of_its_projects_one_group_only() {
+    use sovra_core::group::{GroupId, Space};
+    use sovra_core::projects::{ProjectBook, SharedPlace};
+    let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
+    let mut book = ProjectBook::default();
+    for (id, folder, groups) in [
+        ("home", "/code/home", vec![family]),
+        ("site", "/code/site", vec![work]),
+        ("both", "/code/both", vec![family, work]),
+        ("own", "/code/own", Vec::new()),
+        // A folder that a shared and a private project are both about.
+        ("mixed", "/code/mixed", vec![family]),
+        ("mixed-own", "/code/mixed", Vec::new()),
+    ] {
+        book.create(id, id, Timestamp(1)).expect("created");
+        for group in groups {
+            let place = SharedPlace::new(group, Space::Group, id);
+            (book.add_shared_place(id, place, Timestamp(1))).expect("shared");
+        }
+        let mut project = book.get(id).expect("there").clone();
+        project.code_projects = vec![folder.into()];
+        book.put(project);
+    }
+    let control = MemoryControl::new();
+    control.publish(true, None, false);
+    control.projects().set(book);
+    let groups = crate::groups::GroupKnowledge::holding(&[
+        (family, "Family", "boiler serviced by zebra lantern"),
+        (work, "Work", "boiler serviced by copper falcon"),
+    ])
+    .await;
+    let (events, _seen) = async_channel::unbounded::<sovra_core::Event>();
+    let (reports, _reported) = async_channel::unbounded();
+    let server = Server::start(
+        Some(Knowledge::new(Arc::new(Empty), control, None).with_groups(groups)),
+        events.into(),
+        reports,
+        &tokio::runtime::Handle::current(),
+    )
+    .await
+    .expect("server");
+    for (folder, in_it) in [
+        ("/code/home", Some("zebra lantern")),
+        ("/code/site", Some("copper falcon")),
+        ("/code/both", None),
+        ("/code/own", None),
+        ("/code/mixed", None),
+        ("/code/nobody-knows", None),
+    ] {
+        let tool = server.tool_for(folder, folder).expect("a secret");
+        let call = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": super::TOOL, "arguments": { "query": "boiler" } },
+        })
+        .to_string();
+        let (status, said) = http(
+            &server,
+            post(&server, "127.0.0.1:{port}", &tool.bearer, &call),
+        )
+        .await;
+        assert!(status.contains("200"), "{folder}: {status}");
+        for words in ["zebra lantern", "copper falcon"] {
+            assert_eq!(
+                said.contains(words),
+                in_it == Some(words),
+                "{words} in {folder}: {said}"
+            );
+        }
+    }
 }
 
 /// Sends one raw HTTP request and returns the status line and body.
@@ -243,7 +331,7 @@ fn post(server: &Server, host: &str, token: &str, body: &str) -> String {
 #[tokio::test]
 async fn only_a_program_given_the_address_and_the_secret_can_search() {
     let server = server().await;
-    let tool = server.tool_for("one").expect("a secret");
+    let tool = server.tool_for("one", "/code/site").expect("a secret");
     assert_eq!(tool.name, "sovra");
     assert!(tool.url.starts_with("http://127.0.0.1:") && tool.url.ends_with("/mcp"));
     assert_eq!(tool.bearer.len(), 64);

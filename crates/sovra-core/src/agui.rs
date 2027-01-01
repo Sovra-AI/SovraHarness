@@ -251,6 +251,13 @@ pub struct MessageParts {
     /// The team member who wrote this reply; `None` for Sovra itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker: Option<Speaker>,
+    /// On a message of the person: the group whose notes the answer to it could use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<crate::group::GroupId>,
+    /// On a message of the person: it was sent from a phone, where the group this
+    /// chat is for cannot be seen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_phone: bool,
 }
 
 impl Clone for ChatMessage {
@@ -332,6 +339,8 @@ impl ChatMessage {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
+            group: None,
+            from_phone: false,
         })
     }
 
@@ -356,6 +365,8 @@ impl ChatMessage {
             thinking: String::new(),
             thinking_ms: None,
             speaker: None,
+            group: None,
+            from_phone: false,
         })
     }
 }

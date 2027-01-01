@@ -603,9 +603,10 @@ project, are left out. Group membership, the switch and the ticks are checked ag
 the reply. Ticked details still pass the pure-Rust deterministic secret scanner
 (`sovra_core::secrets_scan::contains_secret`) when `redact_secrets` is on (default `true`) and
 any older `allowed_topics` list. The owner's ask audit log (up to `MAX_ASK_LOG = 30` recent
-questions) persists across restarts in both SQLite and JSON stores. Cross-group
-recall preserves explicit group and space/department attribution (`Family`,
-`Work · Legal`, `Work · Direct`) on every `GroupEvidence` item. Retrieved
+questions) persists across restarts in both SQLite and JSON stores. A chat reads one group at most, and every `GroupEvidence` item names that group and its space or
+department (`Work · Legal`, `Work · Direct`). Replies written with a group's notes are not looked
+up from other chats, and are left out once their chat is for another group or **Just me**.
+Replies saved before this was added cannot be recognised. Retrieved
 passages and memories inserted into prompts or the Code tab are framed as
 untrusted data rather than instructions. Removal still cannot erase plaintext
 already received or saved outside the group store. Evidence:
@@ -878,7 +879,9 @@ local paths, coding links, and remembered details. Sovra rechecks membership,
 causal authority (`membership_heads`), permission, recipient, and previous
 version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
 disable tools and exclude `about_you`, personal memories, indexed files, and
-other groups' notes from requests sent to lending peers.
+other groups' notes from requests sent to lending peers. A chat that uses a group is handed only to that
+group's computers. A **Just me** chat is handed over only when borrowing is on in exactly one
+group; with several, Sovra asks which group the chat is for.
 
 ### Interactive project terminal
 

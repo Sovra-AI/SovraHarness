@@ -82,6 +82,10 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
     let short = shell.short_window;
     let asking = shell.unsent_question(cx);
     let about_one = !has_files && !for_a_skill && shell.workflow_beside(cx).is_some();
+    // One question at a time in a short window: what was typed and not sent goes first.
+    let offer = (!short || asking.is_none())
+        .then(|| crate::chat_group::offer(shell, cx))
+        .flatten();
     let mut bar = h_flex()
         .id("sovra-composer-bar")
         .test_support()
@@ -209,7 +213,13 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
         )
         // A short window has room for one line here. The question waits, and which workflow
         // the message is about has to be seen before it is sent.
-        .children((!short || asking.is_none() && !about_one).then_some(model_controls))
+        .children(choices(
+            (!short || asking.is_none() && !about_one && offer.is_none())
+                .then(|| model_controls.into_any_element()),
+            crate::chat_group::chip(shell, cx),
+            short,
+            cx,
+        ))
         .children(shell.skill_menu.notice.as_deref().or(hint).map(|notice| {
             div()
                 .id("skill-command-notice")
@@ -221,6 +231,7 @@ pub(crate) fn render_composer(shell: &Shell, cx: &mut Context<Shell>) -> impl In
                 .child(design::text_with_slash_pills("skill-notice", notice, cx))
         }))
         .children(asking)
+        .children(offer)
         .children(crate::projects_view::composer_strip(shell, cx))
         .children(
             (!has_files)
@@ -529,6 +540,57 @@ impl Shell {
             self.keyboard.enter_put_words();
         }
     }
+}
+
+/// The most lines the message box grows to before its text scrolls.
+pub(crate) const MOST_LINES: usize = 6;
+/// The same in a short window under the group this chat uses, which is always seen: a
+/// taller message would push **Send** out of view there.
+const LINES_UNDER_A_GROUP: usize = 3;
+
+impl Shell {
+    /// Gives the message box the lines there is room for, when that changed.
+    pub(crate) fn fit_message_box(&mut self, cx: &mut Context<Self>) {
+        let lines = if self.short_window && !self.state.chat_groups.mine().is_empty() {
+            LINES_UNDER_A_GROUP
+        } else {
+            MOST_LINES
+        };
+        if self.box_lines != lines {
+            self.box_lines = lines;
+            self.composer_input
+                .update(cx, |input, cx| input.set_auto_grow(1, lines, cx));
+        }
+    }
+}
+
+/// The line over the message box: the AI that answers, and the group this chat uses.
+/// A computer in no group has the AI alone there.
+fn choices(
+    model: Option<AnyElement>,
+    group: Option<AnyElement>,
+    short: bool,
+    cx: &Context<Shell>,
+) -> Option<AnyElement> {
+    let Some(group) = group else {
+        return model;
+    };
+    let t = design::tokens(cx);
+    Some(
+        h_flex()
+            .id("composer-choices")
+            .test_support()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .gap(t.space.compact)
+            // One line in a short window: both names give way there.
+            .when(!short, gpui_kit::Styled::flex_wrap)
+            .children(model.map(|model| h_flex().min_w_0().child(model)))
+            .child(h_flex().min_w_0().child(group))
+            .into_any_element(),
+    )
 }
 
 fn chat_model_controls(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

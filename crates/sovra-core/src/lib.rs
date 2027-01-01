@@ -12,6 +12,7 @@ pub mod auth;
 mod base64;
 pub mod bug_reports;
 mod capabilities;
+pub mod chat_group;
 pub mod chat_history;
 pub mod chat_media;
 pub mod chrome_helper;

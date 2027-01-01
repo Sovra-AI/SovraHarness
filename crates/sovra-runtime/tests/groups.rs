@@ -73,6 +73,8 @@ struct Network {
     /// How many of each catch-up question every computer was sent:
     /// (short questions, full lists).
     catch_ups: Mutex<BTreeMap<DeviceId, (usize, usize)>>,
+    /// Every question that left a computer for another: from, to and the words.
+    asked: Mutex<Vec<(DeviceId, DeviceId, String)>>,
 }
 
 /// Recipient, topic and content hash, matching content-based gossip suppression.
@@ -294,6 +296,10 @@ impl GroupTransport for LoopTransport {
             let _through = gate.acquire().await.expect("the gate stays open");
         }
         match &request {
+            PeerRequest::Ask { question, .. } => {
+                let asked = (self.me, to.device, question.clone());
+                self.net.asked.lock().expect("not poisoned").push(asked);
+            }
             PeerRequest::SyncCheck { .. } => {
                 let mut asked = self.net.catch_ups.lock().expect("not poisoned");
                 asked.entry(to.device).or_default().0 += 1;
@@ -514,6 +520,23 @@ impl Computer {
         more: Arc<MemoryStores>,
         memory: Option<sovra_runtime::MemoryFactory>,
     ) -> Self {
+        let services = RuntimeServices {
+            training,
+            memory,
+            ..RuntimeServices::default()
+        };
+        Self::open_serving(net, n, helper, store, more, services)
+    }
+
+    /// A computer that has more than groups, such as an AI or a memory.
+    fn open_serving(
+        net: &Arc<Network>,
+        n: u8,
+        helper: Option<Arc<dyn sovra_core::group::WorkModel>>,
+        store: Arc<MemoryStore>,
+        more: Arc<MemoryStores>,
+        services: RuntimeServices,
+    ) -> Self {
         let device = DeviceId([n; 32]);
         let downloads = tempfile::tempdir().expect("temporary Downloads");
         let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
@@ -542,9 +565,7 @@ impl Computer {
                     blobs_dir: None,
                     downloads: Some(downloads.path().to_path_buf()),
                 }),
-                training,
-                memory,
-                ..RuntimeServices::default()
+                ..services
             },
         )
         .expect("runtime starts");
@@ -3305,6 +3326,9 @@ mod live_projects;
 
 #[path = "groups/answers.rs"]
 mod answers;
+
+#[path = "groups/chats.rs"]
+mod chats;
 
 // ---- groups across the internet --------------------------------------------
 
