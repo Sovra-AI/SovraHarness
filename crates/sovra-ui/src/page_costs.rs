@@ -775,6 +775,71 @@ mod tests {
         );
     }
 
+    /// A long list with no window of Sovra around it.
+    struct Listing {
+        rows: crate::near_rows::NearRows,
+        scroll: gpui_kit::ScrollHandle,
+        read_aloud: bool,
+    }
+
+    impl gpui_kit::Render for Listing {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{
+                InteractiveElement as _, IntoElement as _, ParentElement as _,
+                StatefulInteractiveElement as _, Styled as _, div,
+            };
+            let keys: Vec<u64> = (0..200).collect();
+            let page = crate::near_rows::Page {
+                scroll: &self.scroll,
+                read_aloud: self.read_aloud,
+                stays: None,
+            };
+            let rows = self.rows.list(&keys, page, cx, |_| {
+                super::built("listed");
+                div().h(px(40.)).into_any_element()
+            });
+            div()
+                .id("listing")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(rows)
+        }
+    }
+
+    /// It is told only what is drawn, and a person who cannot see the page cannot tell that
+    /// something is missing. A test window has no screen reader, so the list is told of one.
+    #[gpui_kit::test]
+    fn a_screen_reader_is_told_every_row(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let window = cx.open_window(size(px(600.), px(400.)), |_, _| Listing {
+            rows: crate::near_rows::NearRows::default(),
+            scroll: gpui_kit::ScrollHandle::new(),
+            read_aloud: false,
+        });
+        let mut built_when = |read_aloud: bool| {
+            settle(cx);
+            super::taken("listed");
+            window
+                .update(cx, |listing, _, cx| {
+                    listing.read_aloud = read_aloud;
+                    cx.notify();
+                })
+                .expect("the window is open");
+            cx.run_until_parked();
+            super::taken("listed")
+        };
+        let near = built_when(false);
+        assert!((10..100).contains(&near), "{near} rows near the top");
+        assert_eq!(built_when(true), 200);
+        assert_eq!(built_when(false), near);
+    }
+
     /// The Tab key goes from row to row, also to those that were not built yet.
     #[gpui_kit::test]
     fn the_tab_key_goes_through_a_long_list_without_a_gap(cx: &mut TestAppContext) {

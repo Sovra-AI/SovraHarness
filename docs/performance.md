@@ -620,7 +620,8 @@ group or every model takes one more click, which is in the number.
   details takes 17 ms. **Artifacts** goes through everything it has for each redraw but
   builds only one page of cards. While nothing happens, none of these pages draws.
 
-How many rows are built is held by the tests in `page_costs.rs`.
+How many rows are built, and that a screen reader is told all of them, is held by the tests in
+`page_costs.rs`.
 
 ## Long chats
 
