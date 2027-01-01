@@ -54,8 +54,10 @@ impl CodeView {
                     .id("code-cockpit-branch")
                     .test_support()
                     .aria_label(format!("Branch {branch}"))
+                    // A long branch is cut, and never takes more than half of
+                    // the name's room: the project stays readable beside it.
                     .min_w_0()
-                    .flex_shrink_0()
+                    .max_w(gpui_kit::relative(0.5))
                     .items_center()
                     .gap(t.space.hair)
                     .text_color(t.text_secondary)
@@ -92,22 +94,22 @@ impl CodeView {
                 1 => "1 needs you in another project".to_owned(),
                 count => format!("{count} need you in other projects"),
             };
+            let way = "Open Sessions, where every project is listed";
+            // A narrow page keeps the number beside the folder: that something
+            // waits elsewhere, and how much, is seen at every width.
+            let (label, tip) = if compact {
+                (shown.elsewhere.to_string(), format!("{words}. {way}"))
+            } else {
+                (words.clone(), way.to_owned())
+            };
             row = row.child(
-                design::button(
-                    "code-cockpit-elsewhere",
-                    if compact {
-                        String::new()
-                    } else {
-                        words.clone()
-                    },
-                    cx,
-                )
-                .ghost()
-                .small()
-                .icon(IconName::Folder)
-                .accessibility_label(format!("{words}. Show every project's sessions"))
-                .tooltip("Open Sessions, where every project is listed")
-                .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx))),
+                design::button("code-cockpit-elsewhere", label, cx)
+                    .ghost()
+                    .small()
+                    .icon(IconName::Folder)
+                    .accessibility_label(format!("{words}. Show every project's sessions"))
+                    .tooltip(tip)
+                    .on_click(cx.listener(|view, _, _, cx| view.show_agents(cx))),
             );
         }
         row.child(div().flex_1())

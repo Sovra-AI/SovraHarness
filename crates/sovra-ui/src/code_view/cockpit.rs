@@ -51,6 +51,8 @@ pub(super) struct View {
     pub(super) starting: Option<String>,
     /// The last line for a screen reader: what moved and what was sent.
     said: Option<String>,
+    /// What leaving the project before sent, said with the first line of this one.
+    left: Option<String>,
     /// How the project's sessions stood at the last frame, to tell the reducer
     /// only when something it decides by changed.
     marks: Vec<Mark>,
@@ -60,6 +62,9 @@ pub(super) struct View {
     presence: ScrollHandle,
     /// The seat the row last brought into view, so it moves only for a new one.
     revealed: Option<Item>,
+    /// The page drew its bands at the last frame, not the first-use page: only
+    /// then is the card there to take the keyboard.
+    seated: bool,
 }
 
 /// What of a session the waiting order is decided by.
@@ -108,10 +113,12 @@ impl View {
             peeked: HashSet::new(),
             starting: None,
             said: None,
+            left: None,
             marks: Vec::new(),
             width: design::WidthClass::Compact,
             presence: ScrollHandle::new(),
             revealed: None,
+            seated: false,
         }
     }
 }
@@ -230,9 +237,37 @@ impl CodeView {
     pub(super) fn cockpit_step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.cockpit.state.hold.is_some() {
             self.cockpit_feed(Input::Cancel, window, cx);
-        } else if !self.cockpit.card_focus.is_focused(window) {
-            self.cockpit.card_focus.focus(window, cx);
+        } else if !self.cockpit_keyboard().is_focused(window) {
+            self.cockpit_keyboard().focus(window, cx);
         }
+    }
+
+    /// Who takes the keyboard on the Cockpit when nothing else has it: the card,
+    /// or the workspace while the first-use page is drawn in its place. A handle
+    /// that is in no drawn element would leave Code's shortcuts dead.
+    pub(super) fn cockpit_keyboard(&self) -> FocusHandle {
+        if self.cockpit.seated {
+            self.cockpit.card_focus.clone()
+        } else {
+            self.focus.clone()
+        }
+    }
+
+    /// Whether the Cockpit is what the person looks at: the page of Code, with
+    /// Code the tab in front.
+    fn cockpit_on_screen(&self, cx: &App) -> bool {
+        self.page == Page::Cockpit
+            && self
+                .shell
+                .upgrade()
+                .is_some_and(|shell| shell.read(cx).state.active_tab == NavTab::Code)
+    }
+
+    /// The project the Cockpit would show now; `None` for all projects.
+    fn cockpit_project_now(&self, cx: &App) -> Option<String> {
+        let shell = self.shell.upgrade()?;
+        let code = &shell.read(cx).state.code;
+        code.current_project().filter(|_| !code.all_projects())
     }
 
     /// Gives the reducer what happened and carries out what it asks for.
@@ -255,6 +290,7 @@ impl CodeView {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
+        let on_screen = self.cockpit_on_screen(cx);
         let busy = Busy {
             typing: self.cockpit_typing(cx),
             ..Busy::default()
@@ -272,19 +308,29 @@ impl CodeView {
         for effect in effects {
             match effect {
                 Effect::Send(command) => self.dispatch(command, cx),
-                Effect::FocusCard => self.cockpit.card_focus.focus(window, cx),
-                Effect::FocusBox => {
+                // The keyboard moves only on the page itself: a decision sent
+                // by the ticker must not take it from another page's box.
+                Effect::FocusCard if on_screen => self.cockpit_keyboard().focus(window, cx),
+                Effect::FocusBox if on_screen => {
                     if let Some(draft) = self.cockpit_front().and_then(|id| self.drafts.get(&id)) {
                         draft.input.read(cx).focus_handle(cx).focus(window, cx);
                     }
                 }
+                Effect::FocusCard | Effect::FocusBox => {}
                 Effect::RestoreDraft { session_id, text } => {
                     if let Some(session) = self.session_summary(&session_id, cx) {
                         let draft = self.draft(&session, window, cx);
                         draft.update(cx, |input, cx| input.set_value(text, window, cx));
                     }
                 }
-                Effect::Say(words) => self.cockpit.said = Some(words),
+                Effect::Say(words) => {
+                    // Off its page the Cockpit's own line is not drawn: what was
+                    // sent by leaving is said above the page that took its place.
+                    if self.page != Page::Cockpit {
+                        self.say(words.clone(), cx);
+                    }
+                    self.cockpit.said = Some(words);
+                }
             }
         }
         self.keep_cockpit_time(window, cx);
@@ -295,7 +341,11 @@ impl CodeView {
     /// not tied to the page being drawn: a held decision is sent when it is due
     /// even with another tab in front.
     fn keep_cockpit_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.cockpit.state.ticking() {
+        // With another page or tab in front only a hold still needs the time:
+        // what was dealt with is looked at again when the Cockpit is back.
+        let wanted = self.cockpit.state.ticking()
+            && (self.cockpit.state.hold.is_some() || self.cockpit_on_screen(cx));
+        if !wanted {
             self.cockpit.hold_ticker = None;
             return;
         }
@@ -306,14 +356,46 @@ impl CodeView {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let going = view.update_in(cx, |view, window, cx| {
-                    view.cockpit_feed(Input::Tick, window, cx);
-                    view.cockpit.state.ticking()
+                    view.cockpit_tick(window, cx);
+                    view.cockpit.hold_ticker.is_some()
                 });
                 if !matches!(going, Ok(true)) {
                     break;
                 }
             }
         }));
+    }
+
+    /// One beat of the ticker. It can land before the next frame, or with another
+    /// tab in front where Code is not drawn at all, so it checks for itself that
+    /// the Cockpit still shows the project its state belongs to.
+    fn cockpit_tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.cockpit_project_now(cx);
+        if self.page != Page::Cockpit {
+            // As leaving does, should this land before the frame that notices.
+            self.cockpit_feed_among(Input::Leave, Among::Everywhere, window, cx);
+        } else if project != self.cockpit.project {
+            self.cockpit_change_project(project, window, cx);
+        } else if self.cockpit_on_screen(cx) {
+            self.cockpit_feed(Input::Tick, window, cx);
+        } else {
+            // Another tab is in front. The hold is still sent when it is due, and
+            // that is all: the sessions are looked at again on the next frame of
+            // the Cockpit, so nothing comes in front and takes the keyboard from
+            // the page that is on screen.
+            let now = crate::notifications_view::now();
+            let due = self
+                .cockpit
+                .state
+                .hold
+                .as_ref()
+                .is_some_and(|hold| hold.due <= now);
+            if due {
+                self.cockpit_feed(Input::SendNow, window, cx);
+            } else {
+                self.keep_cockpit_time(window, cx);
+            }
+        }
     }
 
     /// Keeps the Cockpit in step with the page and the project in front. Called
@@ -331,30 +413,51 @@ impl CodeView {
         let Some(shell) = self.shell.upgrade() else {
             return;
         };
-        let (project, now) = {
-            let code = &shell.read(cx).state.code;
-            (
-                code.current_project().filter(|_| !code.all_projects()),
-                marks(&here(code)),
-            )
-        };
+        let project = self.cockpit_project_now(cx);
+        let now = marks(&here(&shell.read(cx).state.code));
         if project != self.cockpit.project {
-            self.cockpit_feed_among(Input::Leave, Among::Everywhere, window, cx);
-            self.cockpit.state = Cockpit::default();
-            self.cockpit.project = project;
-            self.cockpit.revealed = None;
-            self.cockpit.said = None;
-            self.cockpit.arriving = true;
+            self.cockpit_change_project(project, window, cx);
         }
         if std::mem::take(&mut self.cockpit.arriving) {
-            if self.cockpit.state.front.is_none() {
+            if self.cockpit.state.front.is_some() {
+                // Nothing watched the sessions while another page was in front:
+                // the one in front may be gone or answered there.
+                self.cockpit_feed(Input::Changed, window, cx);
+            } else {
                 self.cockpit_feed(Input::Head, window, cx);
             }
         } else if now != self.cockpit.marks {
             self.cockpit_feed(Input::Changed, window, cx);
         }
+        if let Some(left) = self.cockpit.left.take() {
+            self.cockpit.said = Some(match self.cockpit.said.take() {
+                Some(said) => format!("{left} {said}"),
+                None => left,
+            });
+        }
         self.cockpit.marks = now;
+        // The ticker rests while another tab is in front and nothing is held.
+        self.keep_cockpit_time(window, cx);
         self.cockpit_look_into_front(cx);
+    }
+
+    /// Another project is in front: what was held for the one before is sent,
+    /// and the Cockpit starts from nothing on its next frame.
+    fn cockpit_change_project(
+        &mut self,
+        project: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cockpit.said = None;
+        // Judged against every session: among the new project's own the hold's
+        // session is not found, and it would be dropped as gone.
+        self.cockpit_feed_among(Input::Leave, Among::Everywhere, window, cx);
+        self.cockpit.left = self.cockpit.said.take().or(self.cockpit.left.take());
+        self.cockpit.state = Cockpit::default();
+        self.cockpit.project = project;
+        self.cockpit.revealed = None;
+        self.cockpit.arriving = true;
     }
 
     /// Asks once for the saved conversation and the changes of the session in
@@ -440,8 +543,10 @@ impl CodeView {
         let Some(shown) = shown.filter(|shown| !shown.seats.is_empty() || snapshot.here.is_some())
         else {
             // No project yet: the first step is the same as everywhere in Code.
+            self.cockpit.seated = false;
             return self.welcome(snapshot, cx);
         };
+        self.cockpit.seated = true;
         let t = design::tokens(cx);
         let said = self.cockpit.said.clone().unwrap_or_default();
         v_flex()

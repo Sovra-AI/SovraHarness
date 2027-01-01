@@ -248,7 +248,7 @@ impl CodeView {
     }
 
     /// Says something plain above the page, such as "Nobody needs you."
-    fn say(&mut self, words: String, cx: &mut Context<Self>) {
+    pub(super) fn say(&mut self, words: String, cx: &mut Context<Self>) {
         self.notice = None;
         self.info = Some(words);
         cx.notify();
@@ -483,7 +483,7 @@ impl CodeView {
             Page::Agents => self.attended_pane(),
             Page::Session => None,
             // The card: what is asked next is there.
-            Page::Cockpit => Some(self.cockpit.card_focus.clone()),
+            Page::Cockpit => Some(self.cockpit_keyboard()),
             Page::Start | Page::New | Page::Git | Page::Terminal => return,
         };
         match pane {

@@ -558,6 +558,156 @@ fn a_terminal_session_that_needs_input_is_named_in_the_title(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_long_project_and_branch_stay_inside_the_title(cx: &mut TestAppContext) {
+    const LONG: &str = "/projects/the-community-garden-planting-calendar-and-seed-swap-website";
+    let long = |number, id: &str, title: &str| CodeSessionSummary {
+        folder: LONG.into(),
+        ..numbered(number, id, title, Some("claude"))
+    };
+    for at in SIZES {
+        let (desk, _) = desk_and_shell(
+            cx,
+            at,
+            &[
+                long(1, "one", "Fix the login page"),
+                long(2, "two", "Write the tests"),
+            ],
+        );
+        desk.deliver(
+            CodeEvent::Git {
+                session_id: "one".into(),
+                status: Some(sovra_core::code::GitStatus {
+                    branch: Some(
+                        "feat/a-very-long-ticket-description-for-the-login-page-rework".into(),
+                    ),
+                    ..Default::default()
+                }),
+            },
+            cx,
+        );
+        desk.starts("one", cx);
+        desk.asks("one", step("c1", "Run the tests: npm test"), cx);
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            open_cockpit(window, cx);
+            assert_eq!(
+                label(window, "code-cockpit-branch"),
+                "Branch feat/a-very-long-ticket-description-for-the-login-page-rework",
+                "{at:?}"
+            );
+            let title = window.find("code-cockpit-title").bounds();
+            let page = window.find("code-cockpit").bounds();
+            assert!(
+                title.right() <= page.right() + px(1.),
+                "the row is no wider than the page at {at:?}: {title:?} in {page:?}"
+            );
+            for id in [
+                "code-cockpit-project",
+                "code-cockpit-branch",
+                "code-cockpit-all",
+                "code-cockpit-new",
+            ] {
+                let part = window.find(id).bounds();
+                assert!(
+                    part.left() >= title.left() - px(1.) && part.right() <= title.right() + px(1.),
+                    "{id} stays inside the title at {at:?}: {part:?} in {title:?}"
+                );
+            }
+            let project = window.find("code-cockpit-project").bounds();
+            let branch = window.find("code-cockpit-branch").bounds();
+            assert!(
+                project.size.width >= branch.size.width - px(1.),
+                "the branch leaves the project's name its room at {at:?}: {project:?}, {branch:?}"
+            );
+            assert!(
+                branch.left() >= project.right() - px(1.),
+                "one beside the other at {at:?}: {project:?}, {branch:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_narrow_page_still_shows_how_many_wait_elsewhere(cx: &mut TestAppContext) {
+    for at in [SIZES[0], SIZES[3]] {
+        let (desk, _) = desk_and_shell(
+            cx,
+            at,
+            &[
+                numbered(1, "one", "Fix the login page", Some("claude")),
+                CodeSessionSummary {
+                    folder: RECIPES.into(),
+                    ..numbered(2, "soup", "Add a soup page", Some("claude"))
+                },
+            ],
+        );
+        desk.starts("soup", cx);
+        desk.asks("soup", step("s1", "Run the oven: make bake"), cx);
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            open_cockpit(window, cx);
+            assert_eq!(
+                label(window, "code-cockpit-elsewhere"),
+                "1 needs you in another project. Show every project's sessions",
+                "{at:?}"
+            );
+            // All sessions is a bare icon at this width. This one carries its
+            // number beside the icon, so it is the wider of the two.
+            let bare = window.find("code-cockpit-all").bounds();
+            let counted = window.find("code-cockpit-elsewhere").bounds();
+            assert!(
+                counted.size.width > bare.size.width + px(2.),
+                "the count is drawn at {at:?}: {counted:?} against {bare:?}"
+            );
+            let title = window.find("code-cockpit-title").bounds();
+            assert!(
+                counted.right() <= title.right() + px(1.),
+                "{at:?}: {counted:?} in {title:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_row_of_seats_keeps_its_place_when_something_else_changes(cx: &mut TestAppContext) {
+    let desk = cockpit(cx, SIZES[0]);
+    let before = desk.draw(cx, |window, cx| {
+        assert!(in_front(window, "one"));
+        // The person scrolls the row to its end.
+        see_seat(window, "six", cx);
+        window.find(seat("six")).bounds().left()
+    });
+    // A session that is not in front asks: one line, and the row stays.
+    desk.asks("five", step("c5", "Run the build: npm run build"), cx);
+    desk.draw(cx, |window, cx| {
+        window.render_frame(cx);
+        assert!(in_front(window, "one"), "the front did not move");
+        let after = window.find(seat("six")).bounds().left();
+        assert!(
+            (after - before).abs() <= px(1.),
+            "the row stayed where it was scrolled to: {before:?} then {after:?}"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_error_shows_on_the_cockpit(cx: &mut TestAppContext) {
+    for at in [SIZES[0], SIZES[1]] {
+        let desk = cockpit(cx, at);
+        desk.deliver(CodeEvent::Error("The folder could not be read.".into()), cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-cockpit").is_some(), "{at:?}");
+            assert_eq!(
+                label(window, "code-error"),
+                "The folder could not be read.",
+                "{at:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn another_program_is_a_conversation_in_the_cockpit(cx: &mut TestAppContext) {
     let desk = cockpit(cx, SIZES[1]);
     desk.draw(cx, |window, _| {

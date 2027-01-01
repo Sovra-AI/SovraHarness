@@ -17,3 +17,14 @@
   of the page (the request, the changes, the message box) follows. Phone apps that
   read the Code page see one more button, **Cockpit**; the fixtures in
   `crates/sovra-ui/tests/fixtures/phone/` are rewritten.
+- **The Cockpit keeps up when you come back to it, and says what it sent.** Returning
+  to the Cockpit looks at the sessions again, so one that was archived or answered
+  on another page is no longer in front. A decision that is sent because you left
+  the page or changed project is said above the page you went to ("Sent: Allow
+  once for #1 Claude."), and is sent rather than dropped when the project changes
+  first. With another tab in front nothing comes in front and the keyboard stays
+  where you are typing. Before any project exists, Code's shortcuts keep working on
+  the Cockpit. A long branch name is cut so the project's name stays readable, and
+  a narrow window still shows how many sessions wait in other projects. Words a
+  shortcut or a phone puts into the open session's message box open that
+  conversation instead of waiting unseen behind the Cockpit.

@@ -386,7 +386,7 @@ impl CodeView {
                     Page::Agents => view.attended_pane(),
                     // The card, so its keys answer at once. The message box is
                     // inside the page and keeps the keyboard when it has it.
-                    Page::Cockpit => Some(view.cockpit.card_focus.clone()),
+                    Page::Cockpit => Some(view.cockpit_keyboard()),
                     Page::Session | Page::Start | Page::Git | Page::Terminal | Page::New => None,
                 };
                 match held {

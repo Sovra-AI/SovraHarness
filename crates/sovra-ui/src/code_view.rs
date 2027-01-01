@@ -1295,6 +1295,11 @@ impl CodeView {
     /// Puts a request from chat into the composer of the session that is open, or
     /// the next one opened. `by_phone`: a press on a phone did, and nobody typed it.
     pub(crate) fn prefill(&mut self, prompt: String, by_phone: bool, cx: &mut Context<Self>) {
+        // The words are for the open session's box. The Cockpit shows another
+        // session's, so it gives way to the conversation they belong to.
+        if self.page == Page::Cockpit {
+            self.page = Page::Session;
+        }
         self.carried = Some(Carried {
             prompt,
             send: false,
