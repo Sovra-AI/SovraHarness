@@ -256,7 +256,14 @@ async fn a_computer_with_groups_and_a_memory_closes_at_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_computers_form_a_group_and_share_over_the_real_network() {
-    let mum = Computer::start_remembering("mum", 31, &["User's dentist is Dr Patel"]);
+    let mum = Computer::start_remembering(
+        "mum",
+        31,
+        &[
+            "User's dentist is Dr Patel",
+            "User's dentist bill is PURPLE HERON, the dentist says",
+        ],
+    );
     let dad = Computer::start("dad", 32);
 
     mum.send(GroupCommand::Create {
@@ -390,7 +397,39 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
     })
     .await;
     // Dad's earlier unanswered ask put Mum on a short cooldown for automatic recall;
-    // an explicit "Ask my group" always asks.
+    // an explicit "Ask my group" always asks. Nothing is ticked yet.
+    dad.send(GroupCommand::AskGroup {
+        question: "who is the dentist".into(),
+    });
+    let none = dad
+        .wait("answers while nothing is ticked", |event| match event {
+            GroupEvent::Answers { answers, .. } => Some(answers),
+            _ => None,
+        })
+        .await;
+    assert_eq!(none, Vec::new(), "nothing is answered until it is ticked");
+    mum.send(GroupCommand::ListAnswerChoices {
+        search: "dr patel".into(),
+        after: None,
+    });
+    let choices = mum
+        .wait("Mum's list of details", |event| match event {
+            GroupEvent::AnswerChoices(found) => Some(*found),
+            _ => None,
+        })
+        .await;
+    assert!(!choices.failed);
+    assert_eq!(choices.choices.len(), 1);
+    assert_eq!(choices.choices[0].said, "Mum's dentist is Dr Patel");
+    mum.send(GroupCommand::SetAnswerDetail {
+        id: choices.choices[0].id.clone(),
+        on: true,
+    });
+    mum.wait("one detail Mum can answer with", |event| match event {
+        GroupEvent::AnswerReady { ready, .. } if ready.details == 1 => Some(()),
+        _ => None,
+    })
+    .await;
     dad.send(GroupCommand::AskGroup {
         question: "who is the dentist".into(),
     });
@@ -400,6 +439,11 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
             _ => None,
         })
         .await;
+    assert_eq!(
+        answers.len(),
+        1,
+        "the other detail about the dentist is not ticked"
+    );
     assert_eq!(answers[0].from, "Mum");
     assert_eq!(answers[0].computer, "Mum's laptop");
     assert!(
@@ -409,13 +453,17 @@ async fn two_computers_form_a_group_and_share_over_the_real_network() {
     );
     let log = mum
         .wait("Mum's log of the question", |event| match event {
-            GroupEvent::Federated { recent, .. } if !recent.is_empty() => Some(recent),
+            GroupEvent::Federated { recent, .. }
+                if recent.first().is_some_and(|ask| ask.answered > 0) =>
+            {
+                Some(recent)
+            }
             _ => None,
         })
         .await;
     assert_eq!(log[0].asked_by, "Dad");
     assert_eq!(log[0].question, "who is the dentist");
-    assert!(log[0].answered >= 1);
+    assert_eq!(log[1].answered, 0, "asked before anything was ticked");
     // What left Mum's memory is in her signed history, checked with real Ed25519 keys.
     let history = mum
         .wait("Mum's audit history", |event| match event {

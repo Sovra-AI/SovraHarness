@@ -19,7 +19,7 @@ use sovra_core::group::GossipHandler;
 use sovra_core::group::check_template;
 use sovra_core::group::{
     AskLimiter, AskRecord, Bytes, GroupCipher, OpHash, SharedHit, Space, check_ask,
-    federated_items_filtered, fold_space_with_membership, log_ask, sealed_aad, spaces_of,
+    fold_space_with_membership, sealed_aad, spaces_of,
 };
 use sovra_core::group::{
     DeviceId, GroupCommand, GroupEvent, GroupGossip, GroupId, GroupNetwork, GroupProblem,
@@ -44,12 +44,14 @@ use sovra_core::swarm::ledger::{
 use sovra_core::{Event, Timestamp};
 use tokio::sync::{Mutex, RwLock};
 
+mod answering;
 mod audit_fleet;
 mod blobs;
 mod files;
 pub(crate) mod live_projects;
 mod remote;
 mod training;
+pub(crate) use answering::AnswerMemory;
 use audit_fleet::GroupFleetAudit;
 use blobs::BlobStore;
 use remote::PendingUpload;
@@ -144,11 +146,6 @@ struct SharedNow {
     live_projects: Vec<sovra_core::group::LiveProjectState>,
 }
 
-/// Opens this computer's own recall when another computer asks (federated recall).
-/// A fresh reader each time, so pausing remembering takes effect at once.
-pub(crate) type LocalMemory =
-    Arc<dyn Fn() -> Option<Arc<dyn sovra_core::MemoryReader>> + Send + Sync>;
-
 /// This computer's currently selected AI, for answering group members' chat jobs
 /// (work handoff). Looked up per job so switching models takes effect at once.
 pub(crate) type LocalModel = Arc<
@@ -164,7 +161,7 @@ pub(crate) struct GroupKnowledge(
     /// For each group this computer is in (by its place in the host): one view
     /// per space its person is in, the whole group first. Helpers read them all.
     Arc<RwLock<std::collections::BTreeMap<u64, VisibleGroup>>>,
-    Arc<std::sync::RwLock<Option<LocalMemory>>>,
+    Arc<std::sync::RwLock<Option<AnswerMemory>>>,
     Arc<std::sync::RwLock<Option<std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<LocalModel>>>,
     Arc<std::sync::RwLock<Option<crate::training::PeerInbox>>>,
@@ -205,13 +202,12 @@ fn space_group_label(
 mod knowledge_map;
 
 impl GroupKnowledge {
-    fn local_reader(&self) -> Option<Arc<dyn sovra_core::MemoryReader>> {
-        let local = self
-            .1
+    /// Where answers for a group come from: saved details by identity, no search.
+    fn answer_memory(&self) -> Option<AnswerMemory> {
+        self.1
             .read()
             .expect("local memory lock is never poisoned")
-            .clone();
-        local.and_then(|open| open())
+            .clone()
     }
 
     fn groups(&self) -> Option<Arc<Groups>> {
@@ -489,7 +485,7 @@ pub(crate) struct GroupRuntime {
     /// Told once the network of groups is closed; see [`Self::stop`].
     closed: async_channel::Receiver<()>,
     /// Owns every group task; dropping the runtime cancels them all.
-    _tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
+    tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
 }
 
 /// How long the other computers of a group are given to hear that this one is
@@ -1349,7 +1345,7 @@ impl GroupRuntime {
             commands,
             knowledge,
             closed,
-            _tasks: tasks,
+            tasks,
         }
     }
 
@@ -1411,13 +1407,24 @@ impl GroupRuntime {
         fallback.map(|groups| Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
     }
 
-    /// Lets other computers' helpers ask this computer's memory (when the owner allows).
-    pub(crate) fn attach_memory(&self, open: LocalMemory) {
+    /// Lets other computers' helpers ask about details ticked for their group (when
+    /// the owner allows). A correction, removal or pause made meanwhile is told to the
+    /// screen, so the number of details it shows is the number that would be used.
+    pub(crate) fn attach_memory(&self, memory: AnswerMemory, handle: &tokio::runtime::Handle) {
+        let mut changes = memory.changes();
         *self
             .knowledge
             .1
             .write()
-            .expect("local memory lock is never poisoned") = Some(open);
+            .expect("local memory lock is never poisoned") = Some(memory);
+        let knowledge = self.knowledge.clone();
+        spawner(&self.tasks, handle)(Box::pin(async move {
+            while changes.next().await {
+                for (_, groups) in knowledge.all_groups() {
+                    groups.publish_answer_ready().await;
+                }
+            }
+        }));
     }
 
     pub(crate) fn send(&self, command: GroupCommand) -> Result<(), Box<GroupEvent>> {
@@ -3158,6 +3165,7 @@ impl Groups {
         .await;
         self.publish_shared(shared).await;
         self.emit(GroupEvent::Federated { settings, recent }).await;
+        self.publish_answer_ready().await;
         self.emit(GroupEvent::TrainingHelp(training_help)).await;
         self.publish_work().await;
         self.publish_audit().await;
@@ -3694,6 +3702,22 @@ impl Groups {
         // Invites to a group this computer is no longer in admit nobody.
         record.invites.clear();
         inner.invites = InviteBook::default();
+        Self::start_switched_off(inner);
+    }
+
+    /// What was allowed for one group says nothing about the next: a group that is
+    /// made or joined starts with answering, asking, lending, borrowing and training
+    /// help off, and with nothing ticked.
+    fn start_switched_off(inner: &mut Inner) {
+        let record = &mut inner.record;
+        record.federated = sovra_core::group::FederatedSettings::default();
+        record.work = sovra_core::group::WorkSettings::default();
+        record.help_train = false;
+        record.training_help = false;
+        // Who asked what belonged to the group that was left.
+        record.asks.clear();
+        inner.asks.clear();
+        inner.work_log.clear();
     }
 
     /// Asks every other computer what this one missed, and sends what they missed.
@@ -4350,15 +4374,12 @@ impl Groups {
                 self.publish_work().await;
                 let _ = self.changed.try_send(());
             }
-            GroupCommand::SetFederated(settings) => {
-                let recent = {
-                    let mut inner = self.inner.lock().await;
-                    inner.record.federated = settings.clone();
-                    self.persist(&inner).await;
-                    inner.asks.clone()
-                };
-                self.emit(GroupEvent::Federated { settings, recent }).await;
+            GroupCommand::SetFederated(settings) => self.set_federated(settings).await,
+            GroupCommand::ListAnswerChoices { search, after } => {
+                self.list_answer_choices(search, after).await;
             }
+            GroupCommand::SetAnswerDetail { id, on } => self.set_answer_detail(id, on).await,
+            GroupCommand::AnswerNoticeRead => self.answer_notice_read().await,
             GroupCommand::SetTrainingHelp(on) => self.set_training_help(on).await,
             GroupCommand::ShareArtifact {
                 title,
@@ -5230,6 +5251,7 @@ impl Groups {
                 .await;
             return;
         }
+        Self::start_switched_off(&mut inner);
         inner.record = GroupRecord {
             person: Some(person),
             person_name: your_name,
@@ -5241,12 +5263,12 @@ impl Groups {
             shown_at: Some(now()),
             // A new group starts with no invites out.
             invites: Vec::new(),
-            federated: inner.record.federated.clone(),
+            // Everything off and nothing ticked, whatever an earlier group had.
+            federated: sovra_core::group::FederatedSettings::default(),
             asks: Vec::new(),
-            work: inner.record.work,
-            // Read by nothing; kept so an older record's value is not lost.
-            training_help: inner.record.training_help,
-            help_train: inner.record.help_train,
+            work: sovra_core::group::WorkSettings::default(),
+            training_help: false,
+            help_train: false,
             // History outlives any one group.
             audit: std::mem::take(&mut inner.record.audit),
             peer_audit: std::mem::take(&mut inner.record.peer_audit),
@@ -5516,6 +5538,8 @@ impl Groups {
     ) {
         let me = self.me();
         let mut inner = self.inner.lock().await;
+        // Also covers a record an older Sovra left with the switches of another group.
+        Self::start_switched_off(&mut inner);
         inner.record.group = Some(group);
         inner.record.membership = membership;
         inner.record.knowledge = knowledge;
@@ -6959,109 +6983,6 @@ impl Groups {
         }
     }
 
-    /// Federated recall, answering side: searches this computer's own memory for a
-    /// member's question, if the owner turned answering on, and logs what was asked.
-    async fn answer(&self, from: DeviceId, question: &str) -> PeerResponse {
-        let refused = PeerResponse::Refused {
-            reason: Refusal::NotAnswering,
-        };
-        let Some(question) = check_ask(question) else {
-            return PeerResponse::Refused {
-                reason: Refusal::Malformed,
-            };
-        };
-        let (owner, asked_by, computer, asker, lane, federated_settings) = {
-            let mut inner = self.inner.lock().await;
-            let Some(roster) = inner.roster.clone() else {
-                return refused;
-            };
-            let asker = roster.owner_of(&from).map(|member| member.person);
-            let lane = Space::Group.lane(&roster.group);
-            let reads = roster
-                .role_of(&from)
-                .is_some_and(sovra_core::group::Role::reads);
-            if !inner.record.federated.answer || !reads || !inner.limiter.allow(from, now()) {
-                return refused;
-            }
-            let me = self.me();
-            let name_of = |device: &DeviceId| roster.owner_of(device).map(|m| m.name.clone());
-            let computer = roster
-                .owner_of(&from)
-                .and_then(|member| member.devices.get(&from))
-                .map(|entry| entry.name.clone())
-                .unwrap_or_default();
-            (
-                name_of(&me).unwrap_or_default(),
-                name_of(&from).unwrap_or_default(),
-                computer,
-                asker,
-                lane,
-                inner.record.federated.clone(),
-            )
-        };
-        let found = match self.knowledge.local_reader() {
-            Some(reader) => {
-                let search = reader.search(sovra_core::MemorySearch {
-                    text: question.clone(),
-                    entity: None,
-                    valid_at: None,
-                    known_at: None,
-                });
-                match tokio::time::timeout(ASK_TIMEOUT, search).await {
-                    Ok(Ok(context)) => context
-                        .memories
-                        .into_iter()
-                        .map(|memory| (memory.statement, memory.learned_at))
-                        .collect(),
-                    Ok(Err(error)) => {
-                        tracing::debug!(%error, "federated recall search failed");
-                        Vec::new()
-                    }
-                    Err(_) => Vec::new(),
-                }
-            }
-            // Remembering is paused or there is no memory: nothing to share.
-            None => Vec::new(),
-        };
-        let items = federated_items_filtered(found, &owner, &federated_settings);
-        let (settings, recent) = {
-            let mut inner = self.inner.lock().await;
-            // Every memory that leaves for someone else's helpers is on the record.
-            if let Some(asker) = asker {
-                for item in &items {
-                    self.record_audit(
-                        &mut inner,
-                        AuditEvent::Read {
-                            item: ContentHash::of(item.statement.as_bytes()),
-                            department: audit::lane_department(&lane),
-                            person: asker,
-                            helper: Some(format!("{asked_by}'s helpers")),
-                        },
-                    );
-                }
-            }
-            log_ask(
-                &mut inner.asks,
-                AskRecord {
-                    asked_by,
-                    computer,
-                    question,
-                    answered: items.len(),
-                    at: now(),
-                },
-            );
-            let asks_snapshot = inner.asks.clone();
-            inner.record.asks = asks_snapshot;
-            self.persist(&inner).await;
-            (inner.record.federated.clone(), inner.asks.clone())
-        };
-        self.emit(GroupEvent::Federated { settings, recent }).await;
-        if !items.is_empty() && asker.is_some() {
-            self.publish_audit().await;
-        }
-        PeerResponse::Answered { items }
-    }
-
     /// Federated recall, asking side: sends `question` to every other computer in the
     /// group at once and turns their answers into attributed evidence. Computers that
     /// do not answer are skipped for a while so recall never keeps waiting on them.
@@ -7270,7 +7191,7 @@ mod tests {
             commands,
             knowledge: GroupKnowledge::default(),
             closed: async_channel::bounded(1).1,
-            _tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),
+            tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),
         };
         assert!(worker.send(GroupCommand::Load).is_ok());
         assert!(worker.send(GroupCommand::Load).is_err());

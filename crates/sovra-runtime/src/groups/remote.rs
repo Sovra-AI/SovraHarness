@@ -728,12 +728,10 @@ impl GroupRuntime {
                 let target = find_group(&host, &group).await?;
                 {
                     let mut inner = target.inner.lock().await;
-                    if let Some(v) = answer_questions {
-                        inner.record.federated.answer = v;
-                    }
-                    if let Some(v) = ask_group {
-                        inner.record.federated.ask = v;
-                    }
+                    let mut wanted = inner.record.federated.clone();
+                    wanted.answer = answer_questions.unwrap_or(wanted.answer);
+                    wanted.ask = ask_group.unwrap_or(wanted.ask);
+                    inner.record.federated.switch(wanted);
                     if let Some(v) = lend_ai {
                         inner.record.work.help_others = v;
                     }
@@ -749,10 +747,20 @@ impl GroupRuntime {
                     target.persist(&inner).await;
                 }
                 target.publish_loaded().await;
+                // The phone cannot tick details yet, so it says where that is done.
+                let nothing_ticked = answer_questions == Some(true)
+                    && target
+                        .answer_ready()
+                        .await
+                        .is_some_and(|(_, ready)| ready.details == 0);
                 Ok(group_mutate_result(
                     true,
                     target.group().await.as_ref(),
-                    "AI settings saved.",
+                    if nothing_ticked {
+                        "Saved, but Sovra has nothing to answer with yet. On your computer, open Groups, then AI & Settings, and choose what this group may ask about."
+                    } else {
+                        "AI settings saved."
+                    },
                     None,
                 ))
             }

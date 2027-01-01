@@ -1180,6 +1180,10 @@ impl MemoryStore for SurrealStore {
         self.exact_fact(id).await
     }
 
+    async fn memory_facts(&self, ids: &[FactId]) -> Result<Vec<Fact>, MemoryError> {
+        self.exact_facts(ids).await
+    }
+
     async fn correct_memory(
         &self,
         correction: sovra_core::MemoryCorrection,

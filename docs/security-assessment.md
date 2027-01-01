@@ -596,11 +596,14 @@ exchange bound to both peer keys, and audit origins are scoped by
 (`AdkHarness::through_group`) disable tools and strip personal profile, private
 memory recall, indexed files, and other groups' notes before leaving the
 machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the
-lending peer. Outbound federated recall answers are filtered through the pure-Rust
-deterministic secret scanner (`sovra_core::secrets_scan::contains_secret`) when
-`redact_secrets` is on (default `true`), support an optional `allowed_topics`
-allow-list, and persist the owner's ask audit log (up to `MAX_ASK_LOG = 30`
-recent questions) across restarts in both SQLite and JSON stores. Cross-group
+lending peer. Outbound group answers use only saved details the owner ticked for the asking group
+(`FederatedSettings::details`). `AnswerMemory` reads those ids and has no search, so unticked
+details are never ranked. Corrected, stopped and removed details, and details said in a
+project, are left out. Group membership, the switch and the ticks are checked again just before
+the reply. Ticked details still pass the pure-Rust deterministic secret scanner
+(`sovra_core::secrets_scan::contains_secret`) when `redact_secrets` is on (default `true`) and
+any older `allowed_topics` list. The owner's ask audit log (up to `MAX_ASK_LOG = 30` recent
+questions) persists across restarts in both SQLite and JSON stores. Cross-group
 recall preserves explicit group and space/department attribution (`Family`,
 `Work · Legal`, `Work · Direct`) on every `GroupEvidence` item. Retrieved
 passages and memories inserted into prompts or the Code tab are framed as

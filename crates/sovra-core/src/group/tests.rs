@@ -1632,6 +1632,8 @@ fn the_owner_sees_recent_questions_newest_first_and_answering_starts_off() {
         FederatedSettings {
             answer: false,
             ask: false,
+            details: BTreeSet::new(),
+            details_explained: false,
             allowed_topics: Vec::new(),
             redact_secrets: true,
         }
@@ -1664,9 +1666,8 @@ fn the_owner_sees_recent_questions_newest_first_and_answering_starts_off() {
     ];
     let scoped = FederatedSettings {
         answer: true,
-        ask: false,
         allowed_topics: vec!["Dentist".into()],
-        redact_secrets: true,
+        ..FederatedSettings::default()
     };
     let filtered = federated_items_filtered(candidates.clone(), "Mum", &scoped);
     assert_eq!(filtered.len(), 1);
@@ -1675,9 +1676,7 @@ fn the_owner_sees_recent_questions_newest_first_and_answering_starts_off() {
 
     let unscoped_safe = FederatedSettings {
         answer: true,
-        ask: false,
-        allowed_topics: Vec::new(),
-        redact_secrets: true,
+        ..FederatedSettings::default()
     };
     let safe_items = federated_items_filtered(candidates, "Mum", &unscoped_safe);
     assert_eq!(safe_items.len(), 2);
@@ -1710,6 +1709,286 @@ fn the_owner_sees_recent_questions_newest_first_and_answering_starts_off() {
     assert!(view.answers.is_some());
     view.apply(GroupEvent::LeftGroup);
     assert!(view.recent_asks.is_empty() && view.answers.is_none());
+}
+
+fn saved(n: u32, content: &str) -> crate::Fact {
+    crate::Fact {
+        id: crate::FactId(format!("fact:{n}")),
+        content: content.into(),
+        entities: vec!["user".into()],
+        source: None,
+        replaces: None,
+        extraction: None,
+        created_at: Timestamp(i64::from(n)),
+        valid_at: None,
+        invalid_at: None,
+        expired_at: None,
+        stopped_at: None,
+    }
+}
+
+fn answering(ticked: &[&crate::Fact]) -> FederatedSettings {
+    FederatedSettings {
+        answer: true,
+        details: ticked.iter().map(|fact| fact.id.clone()).collect(),
+        ..FederatedSettings::default()
+    }
+}
+
+fn answers(question: &str, facts: &[crate::Fact], settings: &FederatedSettings) -> Vec<String> {
+    answers_from_ticked(question, facts, "Mum", settings, Timestamp(1_000))
+        .into_iter()
+        .map(|item| item.statement)
+        .collect()
+}
+
+#[test]
+fn an_answer_uses_ticked_details_that_are_still_current_and_nothing_else() {
+    let dentist = saved(1, "User's dentist is Dr Patel");
+    let plumber = saved(2, "User's plumber is Ms Amber");
+    let secret = saved(3, "dentist dentist dentist PURPLE HERON");
+    let facts = [dentist.clone(), plumber.clone(), secret];
+    let settings = answering(&[&dentist, &plumber]);
+    assert_eq!(
+        answers("who is the dentist", &facts, &settings),
+        ["Mum's dentist is Dr Patel"],
+        "the best match is not ticked, so it is not there"
+    );
+    assert_eq!(
+        answers("purple heron", &facts, &settings),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        answers("what does Mum like", &facts, &settings),
+        Vec::<String>::new(),
+        "the owner's name is put in afterwards and matches nothing"
+    );
+    assert_eq!(
+        answers("dentist", &facts, &answering(&[])),
+        Vec::<String>::new()
+    );
+    let off = FederatedSettings {
+        answer: false,
+        ..settings.clone()
+    };
+    assert_eq!(answers("dentist", &facts, &off), Vec::<String>::new());
+
+    for change in [
+        (|fact: &mut crate::Fact| fact.expired_at = Some(Timestamp(5))) as fn(&mut crate::Fact),
+        |fact| fact.invalid_at = Some(Timestamp(5)),
+        |fact| fact.stopped_at = Some(Timestamp(5)),
+        |fact| fact.valid_at = Some(Timestamp(5_000)),
+    ] {
+        let mut gone = dentist.clone();
+        change(&mut gone);
+        assert_eq!(answers("dentist", &[gone], &settings), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn ticks_follow_neither_a_switch_nor_a_correction() {
+    let old = saved(1, "The dentist is Dr Patel");
+    let mut new = saved(2, "The dentist is Dr Shah");
+    new.replaces = Some(old.id.clone());
+    let mut settings = answering(&[&old]);
+    settings.switch(FederatedSettings::default());
+    assert!(!settings.answer);
+    assert_eq!(settings.details.len(), 1, "a switch keeps the ticks");
+    settings.switch(answering(&[&new]));
+    assert!(settings.answer);
+    assert!(!settings.details.contains(&new.id), "and can't add one");
+
+    let choice = AnswerChoice::of(&new, "Mum", &settings, false);
+    assert!(choice.reworded);
+    assert!(
+        choice
+            .note(false)
+            .is_some_and(|note| note.contains("Tick it again"))
+    );
+    assert_eq!(choice.note(true), None);
+    let none = BTreeSet::new();
+    settings.tick(&new, &none, Timestamp(9)).expect("current");
+    assert_eq!(settings.details, [new.id.clone()].into());
+
+    let mut gone = old;
+    gone.expired_at = Some(Timestamp(5));
+    assert_eq!(
+        settings.tick(&gone, &none, Timestamp(9)),
+        Err(TickProblem::Changed)
+    );
+
+    // A full list makes room with details that are no longer current.
+    settings.details = (0..u32::try_from(MAX_ANSWER_DETAILS).expect("small"))
+        .map(|n| saved(1_000 + n, "").id)
+        .collect();
+    assert_eq!(
+        settings.tick(&new, &none, Timestamp(9)),
+        Err(TickProblem::TooMany)
+    );
+    let stale = [saved(1_000, "").id].into();
+    settings
+        .tick(&new, &stale, Timestamp(9))
+        .expect("room made");
+    assert_eq!(settings.details.len(), MAX_ANSWER_DETAILS);
+}
+
+#[test]
+fn what_is_held_back_is_said_on_the_list_without_showing_a_password() {
+    let key = saved(1, "My api key is ghp_1234567890abcdefghijklmnop");
+    let settings = answering(&[&key]);
+    let choice = AnswerChoice::of(&key, "Mum", &settings, false);
+    assert_eq!(choice.held_back, Some(HeldBack::Secret));
+    assert!(!choice.said.contains("ghp_"), "{}", choice.said);
+    let list = saved(2, "The plumber is Ms Amber");
+    assert_eq!(
+        AnswerChoice::of(&list, "Mum", &settings, true).held_back,
+        Some(HeldBack::Project)
+    );
+    let limited = FederatedSettings {
+        allowed_topics: vec!["dentist".into()],
+        ..settings
+    };
+    assert_eq!(
+        AnswerChoice::of(&list, "Mum", &limited, false).held_back,
+        Some(HeldBack::Topic)
+    );
+    for why in [HeldBack::Secret, HeldBack::Topic, HeldBack::Project] {
+        assert!(why.message().starts_with("Never said: "));
+    }
+}
+
+#[test]
+fn the_list_is_searched_in_the_words_the_group_would_read() {
+    let search = AnswerSearch::new("  Mum's DENTIST ");
+    assert_eq!(search.saved_word("Mum"), "dentist");
+    assert!(search.matches("Mum's dentist is Dr Patel"));
+    assert!(!search.matches("The dentist is Dr Patel"));
+    assert_eq!(AnswerSearch::new("mum").saved_word("Mum"), "");
+    assert!(AnswerSearch::new("").matches("anything"));
+}
+
+#[test]
+fn older_records_load_answer_nothing_and_are_told_about_once() {
+    #[derive(serde::Deserialize)]
+    struct Before {
+        answer: bool,
+        ask: bool,
+        allowed_topics: Vec<String>,
+        redact_secrets: bool,
+    }
+
+    let mut old: FederatedSettings = serde_json::from_str(
+        r#"{"answer":true,"ask":true,"allowed_topics":["dentist"],"redact_secrets":true}"#,
+    )
+    .expect("saved before details were ticked");
+    assert!(old.answer && old.ask && old.details.is_empty());
+    assert_eq!(old.allowed_topics, ["dentist"]);
+    assert!(old.waits_for_ticks());
+    let dentist = saved(1, "The dentist is Dr Patel");
+    assert_eq!(
+        answers("dentist", std::slice::from_ref(&dentist), &old),
+        Vec::<String>::new()
+    );
+    old.tick(&dentist, &BTreeSet::new(), Timestamp(9))
+        .expect("current");
+    assert!(!old.waits_for_ticks());
+
+    // An older Sovra reads what this one saves: it skips what it does not know.
+    let before: Before =
+        serde_json::from_str(&serde_json::to_string(&old).expect("saves")).expect("still loads");
+    assert!(before.answer && before.ask && before.redact_secrets);
+    assert_eq!(before.allowed_topics, ["dentist"]);
+
+    // Turning it on by hand says what it does, so nothing needs telling later.
+    let mut fresh = FederatedSettings::default();
+    fresh.switch(FederatedSettings {
+        answer: true,
+        ..FederatedSettings::default()
+    });
+    assert!(!fresh.waits_for_ticks());
+}
+
+#[test]
+fn the_screen_says_what_a_group_may_ask_and_forgets_it_with_the_group() {
+    let state = family_of_three().state();
+    let group = state.group;
+    let mut view = GroupsView::default();
+    view.apply(GroupEvent::Loaded {
+        this_computer: device(1),
+        group: Some(state),
+    });
+    let name = view.group.as_ref().expect("loaded").name.clone();
+    let mut line = |answer: bool, ready: Option<AnswerReady>| {
+        view.apply(GroupEvent::Federated {
+            settings: FederatedSettings {
+                answer,
+                ..FederatedSettings::default()
+            },
+            recent: Vec::new(),
+        });
+        view.answer_ready = None;
+        if let Some(ready) = ready {
+            view.apply(GroupEvent::AnswerReady { group, ready });
+        }
+        view.answer_line()
+    };
+    let ready = |details, paused| Some(AnswerReady { details, paused });
+    assert!(line(true, ready(0, false)).contains("nothing to answer with yet"));
+    assert_eq!(
+        line(true, ready(4, false)),
+        format!("{name} can ask about 4 details you ticked.")
+    );
+    assert!(line(true, ready(1, false)).contains("1 detail you"));
+    assert!(line(true, ready(0, true)).contains("remembering is off"));
+    assert!(line(false, ready(4, false)).contains("Nothing is answered while this is off"));
+
+    let choices = |group, search: &str, n, further| {
+        GroupEvent::AnswerChoices(Box::new(AnswerChoices {
+            group,
+            search: search.into(),
+            choices: vec![AnswerChoice::of(
+                &saved(n, "The dentist is Dr Patel"),
+                "Mum",
+                &FederatedSettings::default(),
+                false,
+            )],
+            next: None,
+            further,
+            failed: false,
+        }))
+    };
+    let other = GroupId([99; 32]);
+    view.apply(choices(other, "", 1, false));
+    assert!(view.answer_choices.is_none(), "another group's list");
+    view.apply(GroupEvent::AnswerReady {
+        group: other,
+        ready: AnswerReady {
+            details: 9,
+            paused: false,
+        },
+    });
+    assert_ne!(view.answer_ready.map(|ready| ready.details), Some(9));
+    view.apply(choices(group, "", 1, false));
+    for n in [2, 2] {
+        view.apply(choices(group, "", n, true));
+    }
+    view.apply(choices(group, "typed since", 3, true));
+    assert_eq!(
+        view.answer_choices.as_ref().map(|c| c.choices.len()),
+        Some(2)
+    );
+
+    view.apply(GroupEvent::Federated {
+        settings: serde_json::from_str(r#"{"answer":true}"#).expect("older"),
+        recent: Vec::new(),
+    });
+    assert!(
+        view.answer_notice()
+            .is_some_and(|notice| notice.contains(&name))
+    );
+    view.apply(GroupEvent::LeftGroup);
+    assert!(view.answer_choices.is_none() && view.answer_ready.is_none());
+    assert!(!view.federated.answer && view.answer_notice().is_none());
 }
 
 // ---- lane encryption -----------------------------------------------------
@@ -5039,6 +5318,7 @@ fn gossip_v3_wire_cpace_audit_origin_sharing_and_tabs_work_cleanly() {
     assert_eq!(GroupPage::Invite.tab(), GroupTab::People);
     assert_eq!(GroupPage::Departments.tab(), GroupTab::People);
     assert_eq!(GroupPage::Ask.tab(), GroupTab::AiSettings);
+    assert_eq!(GroupPage::Answers.tab(), GroupTab::AiSettings);
     assert_eq!(GroupPage::BorrowAi.tab(), GroupTab::AiSettings);
     assert_eq!(GroupPage::History.tab(), GroupTab::AiSettings);
 

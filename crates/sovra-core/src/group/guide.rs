@@ -35,7 +35,7 @@ pub const BENEFITS: [Benefit; 4] = [
     Benefit {
         icon: "🔎",
         title: "Ask each other",
-        example: "Ask “Who is our plumber?” and get an answer from what your family has told Sovra.",
+        example: "Ask “Who is our plumber?” and get an answer from the details your family allows.",
     },
     Benefit {
         icon: "💻",
@@ -96,6 +96,7 @@ pub enum GroupPage {
     Notes,
     Helpers,
     Ask,
+    Answers,
     BorrowAi,
     Departments,
     History,
@@ -106,13 +107,14 @@ impl GroupPage {
         match self {
             Self::Notes | Self::Helpers => GroupTab::Shared,
             Self::People | Self::Invite | Self::Departments => GroupTab::People,
-            Self::Ask | Self::BorrowAi | Self::History => GroupTab::AiSettings,
+            Self::Ask | Self::Answers | Self::BorrowAi | Self::History => GroupTab::AiSettings,
         }
     }
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Invite,
         Self::Notes,
         Self::Ask,
+        Self::Answers,
         Self::People,
         Self::Helpers,
         Self::BorrowAi,
@@ -134,6 +136,7 @@ impl GroupPage {
             Self::Notes => "notes",
             Self::Helpers => "helpers",
             Self::Ask => "ask",
+            Self::Answers => "answers",
             Self::BorrowAi => "borrow-ai",
             Self::Departments => "departments",
             Self::History => "history",
@@ -147,6 +150,7 @@ impl GroupPage {
             Self::Notes => "📝",
             Self::Helpers => "🤝",
             Self::Ask => "🔎",
+            Self::Answers => "✅",
             Self::BorrowAi => "💻",
             Self::Departments => "🏢",
             Self::History => "📜",
@@ -160,6 +164,7 @@ impl GroupPage {
             Self::Notes => "Shared notes",
             Self::Helpers => "Shared helpers",
             Self::Ask => "Ask the group",
+            Self::Answers => "What they may ask about",
             Self::BorrowAi => "Borrow an AI",
             Self::Departments => "Smaller circles",
             Self::History => "History",
@@ -180,7 +185,10 @@ impl GroupPage {
                 "Ready-made helpers, skills and reminders that people in your group made and shared with you."
             }
             Self::Ask => {
-                "Ask a question and get answers from what your group has told Sovra on their computers."
+                "Ask a question and get answers from the saved details people in your group allow."
+            }
+            Self::Answers => {
+                "Choose which saved details Sovra may use when your group asks this computer a question."
             }
             Self::BorrowAi => {
                 "A computer that isn't set up with an AI can use the AI on another computer in your group."
@@ -223,8 +231,14 @@ impl GroupPage {
             ],
             Self::Ask => &[
                 "Type a question, like “Who is our plumber?”, and press Ask my group.",
-                "The people who allow it get your question looked up in what they told Sovra, and short answers come back with their name on.",
-                "Others can only look things up on your computer if you turn on Answer questions from my group.",
+                "The people who allow it get your question looked up in the saved details they ticked for your group, and short answers come back with their name on.",
+                "Your computer answers others only if you turn on Answer questions from my group, and only with the details you tick.",
+            ],
+            Self::Answers => &[
+                "Press Choose details next to Answer questions from my group.",
+                "Tick what this group may ask about. Each detail is shown in the words the other person would read.",
+                "Turn on Answer questions from my group. Sovra answers with the ticked details and nothing else.",
+                "If you correct a detail later, tick its new words. Until then it is not answered with.",
             ],
             Self::BorrowAi => &[
                 "On the computer that has an AI, turn on Lend this computer's AI.",

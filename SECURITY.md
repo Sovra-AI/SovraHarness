@@ -148,13 +148,17 @@ profile in the sidebar). See
 
 **Secret scrubbing, directory permissions, and federated recall:** On Unix,
 `memory/` and `groups/` (including `groups/blobs/` and JSON fallback records)
-are tightened to owner-only `0700`, with record files at `0600`. Before
-outbound federated group answers leave the computer, `sovra_core::secrets_scan`
-checks every candidate memory and drops matches containing recognizable keys,
-private keys, JWTs, or high-entropy credential assignments when
-`redact_secrets` is enabled (the default, including for older saved records).
-Federated recall also supports an optional `allowed_topics` allow-list and
-persists the owner's ask audit log (up to 30 recent asks) across restarts.
+are tightened to owner-only `0700`, with record files at `0600`. A question from another group member is answered only from saved details the owner ticked for
+that one group. Nothing is ticked at the start, and a tick does not carry over to a corrected
+detail. Sovra reads only the ticked details and ranks only those, so an unticked detail is
+never a candidate, and the reply does not reveal that one exists. Details said in a project are
+never used. Before an answer leaves the computer, `sovra_core::secrets_scan` also drops any
+ticked detail containing recognizable keys, private keys, JWTs, or high-entropy credential
+assignments when `redact_secrets` is enabled (the default, including for older saved records).
+An `allowed_topics` list from an older record still applies as a further limit. Ticks are kept
+in the group record on this computer, encrypted when local encryption is on, and are never sent
+to another computer. The owner's log of questions (up to 30 recent asks) is kept across
+restarts.
 Retrieved snippets in prompts and the Code tab are framed as untrusted data
 rather than instructions.
 

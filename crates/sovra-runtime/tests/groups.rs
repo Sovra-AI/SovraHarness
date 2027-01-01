@@ -501,6 +501,19 @@ impl Computer {
         training: Option<TrainingConfig>,
         more: Arc<MemoryStores>,
     ) -> Self {
+        Self::open_remembering(net, n, helper, store, training, more, None)
+    }
+
+    /// As `open_with`, for a computer that also has saved details of its own.
+    fn open_remembering(
+        net: &Arc<Network>,
+        n: u8,
+        helper: Option<Arc<dyn sovra_core::group::WorkModel>>,
+        store: Arc<MemoryStore>,
+        training: Option<TrainingConfig>,
+        more: Arc<MemoryStores>,
+        memory: Option<sovra_runtime::MemoryFactory>,
+    ) -> Self {
         let device = DeviceId([n; 32]);
         let downloads = tempfile::tempdir().expect("temporary Downloads");
         let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
@@ -530,6 +543,7 @@ impl Computer {
                     downloads: Some(downloads.path().to_path_buf()),
                 }),
                 training,
+                memory,
                 ..RuntimeServices::default()
             },
         )
@@ -3288,6 +3302,9 @@ mod training_together;
 
 #[path = "groups/live_projects.rs"]
 mod live_projects;
+
+#[path = "groups/answers.rs"]
+mod answers;
 
 // ---- groups across the internet --------------------------------------------
 

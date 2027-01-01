@@ -89,6 +89,7 @@ impl Skill {
             "share-artifact" => "Share a document or list with your group",
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
+            "group-answers" => "Choose what your group may ask about",
             "share-privately" => "Share something with just one person",
             "group-roles" => "Choose what each person in your group can do",
             "correct-note" => "Fix a note your group shared",
@@ -407,8 +408,12 @@ impl Skill {
                 "/own-relay ".to_owned(),
             ),
             "ask-group" => (
-                "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in their own memory and send back a short answer with who it came from. Your memories stay on your computer unless you turn on Answer questions from my group.".to_owned(),
+                "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in the saved details their person ticked, and send back a short answer with who it came from. Your computer answers only if you turn on Answer questions from my group, and only with details you tick.".to_owned(),
                 "/ask-group ".to_owned(),
+            ),
+            "group-answers" => (
+                "Opens Groups → AI & Settings → What may Family ask about? Tick “Mum's dentist is Dr Patel” and Sovra can answer when Family asks who the dentist is. Anything you leave unticked is never said.".to_owned(),
+                "/group-answers ".to_owned(),
             ),
             "share-memory" => (
                 "Opens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.".to_owned(),
@@ -1172,9 +1177,16 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "ask-group",
             "Ask my group",
-            "Open Groups to ask the memories of your group's computers, choose whether your own memory answers them, and see every question you were asked.",
+            "Open Groups to ask the memories of your group's computers, choose whether your own computer answers them, and see every question you were asked.",
             SkillAction::Groups(GroupPage::Ask),
             &["federated", "ask-family"],
+        ),
+        action(
+            "group-answers",
+            "Choose what my group may ask about",
+            "Open the list of your saved details and tick the ones Sovra may use when someone in your group asks this computer a question. Nothing is ticked at the start, and nothing else is ever said.",
+            SkillAction::Groups(GroupPage::Answers),
+            &["answer-group", "answer-questions"],
         ),
         action(
             "share-memory",

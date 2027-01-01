@@ -6,8 +6,8 @@ someone saved. Choose who gets each note. You can also share documents,
 helpers, skills and schedules, or borrow another computer's AI.
 
 Type `/groups` or `group` in Chat and press Enter to see your Sovra groups
-and all eight pages right in Chat. **Open Groups** opens the Groups tab, and
-**Open** beside any of the eight pages takes you straight to that page (you can
+and all nine pages right in Chat. **Open Groups** opens the Groups tab, and
+**Open** beside any of the nine pages takes you straight to that page (you can
 also run `/groups people` or another page shortcut directly). Opening a page
 never sends a note or invitation.
 
@@ -340,14 +340,61 @@ Private chat history and files are not automatically copied to **Groups → Shar
 
 Open **Groups → AI & Settings**. Type a question and press **Ask group** to
 query participating computers. **Answer questions from my group** lets this
-computer answer from its memory; **Use group memories in my chats** permits
-asking during chat. Both switches start off. Questions answered by this
-computer are listed right below in **Recent questions asked to this computer**
-and persisted across restarts (up to the 30 most recent asks).
+computer answer with the saved details you tick for that group; **Use group
+memories in my chats** permits asking during chat. Both switches start off.
+Questions asked to this computer are listed right below in **Recent questions
+asked to this computer** and persisted across restarts (up to the 30 most
+recent asks).
 
-Outbound federated answers filter out any memory containing a detected secret
-or credential by default (`redact_secrets`, defaults to `true`) and support an
-optional topic allow-list (`allowed_topics`, empty means all topics allowed).
+### Choose what your group may ask about
+
+Next to **Answer questions from my group**, press **Choose details**. The page
+**What may Family ask about?** lists your saved details, each in the words the
+other person would read. Tick the ones Sovra may use. Nothing is ticked at the
+start. Type in the search box to find a detail, and press **Show more** to go
+further back. A line at the top counts what can be answered with, such as
+**Family can ask about 4 details you ticked.** You can also open the page from
+**Skills** (**Choose what your group may ask about**), or by typing
+`/groups answers` in a chat. Typing only `/group-answers` explains it and offers
+a button to the list.
+
+- **Only ticked details are used.** A question is compared with the details
+  ticked for the group that asked, and with nothing else. If none of them fits,
+  the other person gets no answer. They see the same thing whether or not you
+  have an unticked detail about it.
+- **Each group has its own ticks.** A detail ticked for Family is never
+  answered to Work. One group can have up to 200 ticked details.
+- **A correction is not ticked for you.** When you correct a ticked detail,
+  Sovra stops answering with it. The new words are on the list with a note that
+  you changed them, and are used once you tick them. A detail you stop or remove
+  is no longer used either.
+- **Some details are never said, even when ticked.** Anything that looks like a
+  password or a key, and anything said in a [project](projects.md). The list
+  says so under the detail.
+- **Nothing is answered while remembering is off.** The list is empty then, too.
+  Turn on **Remember things from my chats** in Settings to use it.
+- **Your ticks stay on this computer.** They are saved in the group's record
+  here, which is encrypted when local encryption is on, and are never sent to
+  another computer. A paired phone can turn answering on and off. Ticks are
+  changed on the computer.
+
+If you turn answering on with nothing ticked, the page says **Sovra has nothing
+to answer with yet** and **Choose details** takes you to the list.
+
+Earlier versions answered from everything Sovra remembers. If you had answering
+on, the switch stays on, but nothing is answered until you tick something.
+Groups says this once, with a button to the list.
+
+A group you start or join begins with answering, asking, lending, borrowing and
+training help off, and with nothing ticked. Leaving a group forgets its ticks.
+
+For maintainers: ticks are `FederatedSettings::details`, a set of fact ids in the
+group record. `SetFederated` and a phone's switches cannot change them; only
+`SetAnswerDetail` can. `AnswerMemory` (`crates/sovra-runtime/src/groups/answering.rs`)
+reads the ticked ids and has no search, so an unticked detail is never ranked.
+The secret filter (`redact_secrets`, on by default) still applies. A record with
+an older `allowed_topics` list keeps it as a further limit; no screen sets it.
+
 When cross-group recall includes results from multiple groups or spaces, each
 result is attributed with its group name and space (for example `Work · Legal`
 or `Work · Direct`).
@@ -439,8 +486,8 @@ The record (`GroupRecord`) holds this computer's person id, person name and
 computer name, the group id, the full membership log, the full knowledge log,
 the last address learned for each peer, when this group was last on screen
 (`shown_at`), unused invites, whether this computer answers and asks the
-group's memories (`federated`), whether it lends or borrows chat
-(`work`), the remembered **Help the group train** switch (`help_train`), this
+group's memories and which saved details it may answer with (`federated`),
+whether it lends or borrows chat (`work`), the remembered **Help the group train** switch (`help_train`), this
 computer's audit history and the copies and witness marks it keeps, and the
 lane keys it holds, each sealed to its own device key. `training_help` is
 still in the file from the first training release and nothing reads it: a run
@@ -629,10 +676,10 @@ the removal, their own group file is cleared.
 | Commands the screen sends and the events it applies | `crates/sovra-core/src/group/session.rs` |
 | QUIC messages and the `GroupStore` / `GroupTransport` ports | `crates/sovra-core/src/group/wire.rs` |
 | iroh endpoint, Ed25519, SQLite WAL + blob store | `crates/sovra-mesh/src/lib.rs`, `crates/sovra-mesh/src/sqlite_store.rs`, `crates/sovra-mesh/src/store.rs` |
-| Create, invite, join, admit, sync, broadcast, recall wrapper, multi-group registry | `crates/sovra-runtime/src/groups.rs`, `crates/sovra-runtime/src/groups/{audit_fleet,blobs,files,remote,training}.rs` |
+| Create, invite, join, admit, sync, broadcast, recall wrapper, multi-group registry | `crates/sovra-runtime/src/groups.rs`, `crates/sovra-runtime/src/groups/{answering,audit_fleet,blobs,files,remote,training}.rs` |
 | Live collaborative project sync bridge | `crates/sovra-runtime/src/projects_sync.rs`, `crates/sovra-core/src/group/files_and_projects.rs` |
 | Remote control Groups API (native iOS & Android) | `crates/sovra-core/src/remote_control/groups.rs`, `crates/sovra-runtime/src/groups/remote.rs` |
-| Groups workspace (two-pane rail + Shared / People / AI & Settings) | `crates/sovra-ui/src/groups_view/` (`mod.rs`, `rail.rs`, `onboarding.rs`, `invite_modal.rs`, `feed.rs`, `people.rs`, `ai_settings.rs`) |
+| Groups workspace (two-pane rail + Shared / People / AI & Settings) | `crates/sovra-ui/src/groups_view/` (`mod.rs`, `rail.rs`, `onboarding.rs`, `invite_modal.rs`, `feed.rs`, `people.rs`, `ai_settings.rs`, `answer_details.rs`) |
 | Unified `GroupShareSheet` | `crates/sovra-ui/src/group_share_sheet.rs` |
 | Groups tab wording, pages and Getting started | `crates/sovra-core/src/group/guide.rs` |
 | Spaces, lane keys, shared artifacts, templates, federated recall, work jobs | `crates/sovra-core/src/group/{space,lane_keys,shared_artifact,template,federated,work}.rs` |

@@ -1045,14 +1045,13 @@ async fn serve(
     let mut routing_config = RoutingConfig::default();
     let mut specialists = default_sovra_srx_agents();
     auth.attach_store(memory.clone());
-    {
-        // Federated recall answers from this computer's own memory, by keyword, and
-        // only while remembering is on (the reader is `None` when it is paused).
-        let store = memory.clone();
-        let control = memory_control.clone();
-        groups.attach_memory(Arc::new(move || {
-            recalling::reader(store.as_ref(), &control, None, projects::Viewer::Outside)
-        }));
+    if let Some(store) = &memory {
+        // A group is answered from the details ticked for it, and only while
+        // remembering is on.
+        groups.attach_memory(
+            groups::AnswerMemory::new(store.clone(), memory_control.clone()),
+            &handle,
+        );
     }
     {
         // Work handoff answers group members with whichever AI is selected now.
