@@ -91,6 +91,25 @@ impl Pit {
             .collect()
     }
 
+    /// The decision card of `id`, as the page draws it.
+    fn card(&self, id: &str) -> Card {
+        let cards = self.desk.board.by_number();
+        card(
+            self.desk.board.get(id).unwrap(),
+            None,
+            self.cockpit.hold.as_ref(),
+            &self.cockpit.dealt_with(&cards),
+        )
+    }
+
+    /// The interruption of `id` was dealt with somewhere else.
+    fn resolved_elsewhere(&mut self, id: &str) {
+        self.see(&CodeEvent::Unfinished {
+            session_id: id.into(),
+            interrupted: None,
+        });
+    }
+
     fn arrival(&self) -> Option<(&str, &str)> {
         self.cockpit.arrival.as_ref().map(|arrival| {
             let Item::Session(id) = &arrival.item;
@@ -207,12 +226,9 @@ fn decide_stays_when_the_same_session_asks_again() {
     assert_eq!((pit.front(), pit.waits().as_str()), (Some("a"), "ab"));
     // Its card now shows the other request, so the guard is up here too.
     assert!(!pit.cockpit.armed(pit.now()));
-    let shown = card(
-        pit.desk.board.get("a").unwrap(),
-        None,
-        pit.cockpit.hold.as_ref(),
+    assert!(
+        matches!(pit.card("a"), Card::Approve { call_id, more_after: 0, .. } if call_id == "2")
     );
-    assert!(matches!(shown, Card::Approve { call_id, more_after: 0, .. } if call_id == "2"));
 }
 
 #[test]
@@ -385,7 +401,10 @@ fn cancel_sends_nothing_and_goes_back() {
     let effects = pit.feed(Input::Cancel);
     assert_eq!(
         effects,
-        [Effect::FocusCard, say("Cancelled. Nothing was sent.")]
+        [
+            Effect::FocusCard,
+            say("Cancelled. Nothing was sent. Now showing #1 Sovra."),
+        ]
     );
     assert_eq!((pit.front(), pit.waits().as_str()), (Some("a"), "ab"));
     assert_eq!(pit.cockpit.hold, None);
@@ -415,7 +434,7 @@ fn cancel_restores_the_draft() {
                 text: "Use the test database".into(),
             },
             Effect::FocusBox,
-            say("Cancelled. Nothing was sent."),
+            say("Cancelled. Nothing was sent. Now showing #1 Sovra."),
         ]
     );
     assert_eq!(pit.front(), Some("a"));
@@ -427,10 +446,11 @@ fn cancel_without_a_hold_goes_back_to_what_was_last_done() {
     pit.feed(allow("a", "1"));
     pit.feed(Input::SendNow);
     assert_eq!(pit.front(), Some("b"));
+    // It is sent: this only goes back. The line that was pressed goes away,
+    // so the keyboard is put on the card.
     assert_eq!(
         pit.feed(Input::Cancel),
-        [],
-        "it is sent: this only goes back"
+        [Effect::FocusCard, say("Now showing #1 Sovra.")]
     );
     assert_eq!(pit.front(), Some("a"));
     assert_eq!(pit.cockpit.sent, None);
@@ -635,9 +655,21 @@ fn stepping_past_a_ready_session_keeps_it_waiting() {
     fails(&mut pit.desk, "b");
     pit.feed(Input::Head);
     assert_eq!((pit.front(), pit.waits().as_str()), (Some("b"), "ba"));
-    assert_eq!(pit.feed(Input::Step { forward: true }), []);
-    assert_eq!(pit.feed(Input::Step { forward: true }), []);
-    assert_eq!(pit.feed(Input::Show(Some(item("c")))), []);
+    assert_eq!(
+        pit.feed(Input::Step { forward: true }),
+        [say("Now showing #1 Sovra.")]
+    );
+    assert_eq!(
+        pit.feed(Input::Step { forward: true }),
+        [say("Now showing #2 Sovra.")]
+    );
+    assert_eq!(
+        pit.feed(Input::Show(Some(item("c")))),
+        [say("Now showing #3 Sovra.")]
+    );
+    assert_eq!(pit.feed(Input::Show(Some(item("c")))), [], "it is there");
+    assert_eq!(pit.feed(Input::Show(None)), [say("Showing all sessions.")]);
+    assert_eq!(pit.feed(Input::Head), [say("Now showing #2 Sovra.")]);
     // Looking and moving on marks nothing read and sends nothing, ever.
     pit.later(60_000);
     assert_eq!(pit.feed(Input::Tick), []);
@@ -765,7 +797,11 @@ fn a_new_request_waits_as_an_arrival_while_typing() {
         assert_eq!(pit.feed(Input::Changed), []);
         assert_eq!(pit.feed(Input::Tick), []);
         assert_eq!(pit.front(), None);
-        pit.feed(Input::ShowArrival);
+        // The line they pressed goes away: the keyboard goes to the card.
+        assert_eq!(
+            pit.feed(Input::ShowArrival),
+            [Effect::FocusCard, say("Now showing #3 Sovra.")]
+        );
         assert_eq!((pit.front(), pit.arrival()), (Some("c"), None));
         assert!(!pit.cockpit.armed(pit.now()));
         assert!(pit.cockpit.armed(Timestamp(pit.now + ARM_SHOWN_MS)));
@@ -979,13 +1015,319 @@ fn the_same_decision_twice_is_held_once() {
     assert_eq!(pit.feed(Input::Tick), []);
 
     // A request that is not there, or a session that is not, is not decided.
-    assert_eq!(pit.feed(allow("a", "9")), []);
-    assert_eq!(pit.feed(allow("z", "1")), []);
+    // It is said, so a press that did nothing is not a riddle.
+    assert_eq!(
+        pit.feed(allow("a", "9")),
+        [say("#1 Sovra was already answered. Nothing was sent.")]
+    );
+    assert_eq!(
+        pit.feed(allow("z", "1")),
+        [say(
+            "Allow once for #26 Sovra: that session is gone. Nothing was sent."
+        )]
+    );
     assert_eq!(
         pit.feed(done("z", "Left", vec![seen("z")], Origin::Card)),
         []
     );
     assert_eq!(pit.cockpit.hold, None);
+}
+
+/// An answer to the request `call_id` of `id`, sent at once from the box.
+fn answered_at_once(id: &str, call_id: &str) -> Input {
+    Input::Done {
+        session_id: id.into(),
+        call_id: Some(call_id.into()),
+        label: format!("Answered {}", name(id)),
+        commands: vec![answer(id, call_id, CodeAnswer::Allow)],
+        origin: Origin::Box,
+    }
+}
+
+#[test]
+fn done_sends_nothing_for_a_request_that_is_gone_and_nothing_twice() {
+    let words = "#1 Sovra was already answered. Nothing was sent.";
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    pit.answered_elsewhere("a", "1");
+    assert_eq!(pit.feed(answered_at_once("a", "1")), [say(words)]);
+    assert_eq!(pit.cockpit.note.as_deref(), Some(words));
+    assert_eq!(pit.cockpit.sent, None);
+    assert!(!pit.cockpit.ticking(), "nothing was dealt with");
+
+    // One that stands is answered once, however often it is fed.
+    let effects = pit.feed(answered_at_once("b", "1"));
+    assert_eq!(sends(&effects), [answer("b", "1", CodeAnswer::Allow)]);
+    assert_eq!(pit.feed(answered_at_once("b", "1")), []);
+
+    // Nor beside the same answer that waits in the hold.
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    pit.feed(allow("a", "1"));
+    assert_eq!(pit.feed(answered_at_once("a", "1")), []);
+    assert_eq!(
+        sends(&pit.feed(Input::SendNow)),
+        [answer("a", "1", CodeAnswer::Allow)]
+    );
+}
+
+#[test]
+fn instead_words_survive_a_request_answered_elsewhere() {
+    let back = |id: &str| {
+        [
+            Effect::RestoreDraft {
+                session_id: id.into(),
+                text: "Use the test database".into(),
+            },
+            Effect::FocusBox,
+        ]
+    };
+    // It was answered from the phone while they typed.
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    let typed = instead(&pit, "a", "Use the test database");
+    pit.answered_elsewhere("a", "1");
+    let words = "#1 Sovra was already answered. Nothing was sent.";
+    let effects = pit.feed(typed.clone());
+    assert_eq!(effects[..2], back("a"));
+    assert_eq!(effects[2..], [say(words)]);
+    assert_eq!(pit.cockpit.note.as_deref(), Some(words));
+    assert_eq!((pit.cockpit.hold.as_ref(), pit.front()), (None, Some("a")));
+
+    // Its session was archived while they typed.
+    pit.archive("a");
+    let words = "Your words for #1 Sovra: that session is gone. Nothing was sent.";
+    let effects = pit.feed(typed);
+    assert_eq!(effects[..2], back("a"));
+    assert_eq!(effects[2..], [say(words)]);
+
+    // Entered twice: the words of the second are given back, with the reason.
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    let typed = instead(&pit, "a", "Use the test database");
+    pit.feed(typed.clone());
+    let effects = pit.feed(typed.clone());
+    assert_eq!(effects[..2], back("a"));
+    assert_eq!(
+        effects[2..],
+        [say("#1 Sovra already has an answer waiting to be sent.")]
+    );
+    pit.feed(Input::SendNow);
+    let effects = pit.feed(typed);
+    assert_eq!(effects[..2], back("a"));
+    assert_eq!(
+        effects[2..],
+        [say("#1 Sovra was already answered. Nothing was sent.")]
+    );
+}
+
+#[test]
+fn a_held_draft_is_given_back_when_the_hold_is_dropped() {
+    let draft = Effect::RestoreDraft {
+        session_id: "a".into(),
+        text: "Use the test database".into(),
+    };
+    // Answered elsewhere: at the next look at the board, or when the time is up.
+    for end in [Input::Changed, Input::Tick, Input::SendNow, Input::Leave] {
+        let mut pit = Pit::waiting(2, &["a", "b"]);
+        let typed = instead(&pit, "a", "Use the test database");
+        pit.feed(typed);
+        pit.answered_elsewhere("a", "1");
+        pit.later(HOLD_MS);
+        assert_eq!(
+            pit.feed(end),
+            [
+                draft.clone(),
+                Effect::FocusBox,
+                say("#1 Sovra was already answered. Nothing was sent."),
+            ]
+        );
+        assert_eq!(pit.cockpit.hold, None);
+    }
+
+    // Its session is gone: the words are still theirs.
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    let typed = instead(&pit, "a", "Use the test database");
+    pit.feed(typed);
+    pit.archive("a");
+    assert_eq!(
+        pit.feed(Input::Changed),
+        [
+            draft,
+            Effect::FocusBox,
+            say("Your words for #1 Sovra: that session is gone. Nothing was sent."),
+        ]
+    );
+}
+
+/// **Save changes** on `id` with `message`.
+fn save(id: &str, message: &str) -> (CodeCommand, Input) {
+    let command = CodeCommand::GitCommit {
+        session_id: id.into(),
+        message: message.into(),
+    };
+    let input = Input::Decide {
+        session_id: id.into(),
+        call_id: None,
+        commands: vec![command.clone()],
+        label: format!("Save changes for {}", name(id)),
+        draft: None,
+        origin: Origin::Card,
+        stay: true,
+    };
+    (command, input)
+}
+
+#[test]
+fn two_different_decisions_on_one_session_are_not_one() {
+    let mut pit = Pit::new(2);
+    finishes(&mut pit.desk, "a");
+    pit.feed(Input::Head);
+    pit.later(1_000);
+    let (_, first) = save("a", "Fix the login form");
+    let (second_save, second) = save("a", "Fix the login form and its test");
+    pit.feed(first);
+    pit.later(1_000);
+    // They changed the message and saved again: that is the one to save, once.
+    let effects = pit.feed(second.clone());
+    assert_eq!(
+        effects,
+        [
+            Effect::FocusCard,
+            say("Save changes for #1 Sovra, sends in 5 seconds."),
+        ]
+    );
+    assert_eq!(pit.cockpit.seconds_left(pit.now()), Some(5));
+    // The very same again is the same decision.
+    assert_eq!(pit.feed(second), []);
+
+    // Cancelled where nothing moved, only that is said.
+    let mut other = pit.cockpit.clone();
+    let cards = pit.desk.board.by_number();
+    assert_eq!(
+        other.step(Input::Cancel, &cards, pit.busy, pit.now()),
+        [Effect::FocusCard, say("Cancelled. Nothing was sent.")]
+    );
+
+    // Another thing on the same session does not swallow the save: it is sent
+    // first, as an older hold always is.
+    let leave = Input::Decide {
+        session_id: "a".into(),
+        call_id: None,
+        commands: vec![seen("a")],
+        label: "Left #1 Sovra".into(),
+        draft: None,
+        origin: Origin::Card,
+        stay: true,
+    };
+    let effects = pit.feed(leave);
+    assert_eq!(sends(&effects), [second_save]);
+    assert_eq!(sends(&pit.feed(Input::SendNow)), [seen("a")]);
+}
+
+/// **Carry on** for the interrupted session `id`.
+fn carry_on(id: &str) -> (CodeCommand, Input) {
+    let command = CodeCommand::CarryOn {
+        session_id: id.into(),
+    };
+    let input = Input::Decide {
+        session_id: id.into(),
+        call_id: None,
+        commands: vec![command.clone()],
+        label: format!("Carry on for {}", name(id)),
+        draft: None,
+        origin: Origin::Card,
+        stay: false,
+    };
+    (command, input)
+}
+
+#[test]
+fn a_held_carry_on_is_dropped_when_the_interruption_was_dealt_with_elsewhere() {
+    let words = "#1 Sovra was already dealt with. Nothing was sent.";
+    for end in [Input::Changed, Input::Tick, Input::SendNow, Input::Leave] {
+        let mut pit = Pit::new(2);
+        pit.see(&interrupted("a"));
+        pit.feed(Input::Head);
+        pit.later(1_000);
+        let (_, input) = carry_on("a");
+        pit.feed(input);
+        assert!(pit.cockpit.hold.is_some());
+        assert_eq!(
+            pit.card("a"),
+            Card::Sending {
+                label: "Carry on for #1 Sovra".into()
+            }
+        );
+        // Left, or carried on, from the phone or the Sessions list.
+        pit.resolved_elsewhere("a");
+        pit.later(HOLD_MS);
+        assert_eq!(pit.feed(end), [say(words)]);
+        assert_eq!(pit.cockpit.hold, None);
+        assert_eq!(pit.cockpit.note.as_deref(), Some(words));
+    }
+
+    // Left alone it is sent, once: while the board still shows the
+    // interruption, its card offers nothing and a second press does nothing.
+    let mut pit = Pit::new(2);
+    pit.see(&interrupted("a"));
+    pit.feed(Input::Head);
+    pit.later(1_000);
+    let (command, input) = carry_on("a");
+    pit.feed(input.clone());
+    assert_eq!(sends(&pit.feed(Input::SendNow)), [command]);
+    assert_eq!(pit.card("a"), Card::Sent);
+    pit.feed(Input::Show(Some(item("a"))));
+    pit.later(1_000);
+    assert_eq!(pit.feed(input), []);
+    assert_eq!(pit.cockpit.hold, None);
+}
+
+#[test]
+fn what_was_just_sent_is_not_offered_again() {
+    let mut pit = Pit::waiting(2, &["a"]);
+    pit.asks("a", "2");
+    pit.feed(allow("a", "1"));
+    pit.later(ARM_MS);
+    assert!(matches!(pit.card("a"), Card::Approve { call_id, .. } if call_id == "2"));
+    // Sent, and the board still shows it: the card stays on the other request.
+    pit.feed(Input::SendNow);
+    assert_eq!(pit.desk.board.get("a").unwrap().asks.len(), 2);
+    assert!(
+        matches!(pit.card("a"), Card::Approve { call_id, more_after: 0, .. } if call_id == "2")
+    );
+    assert!(pit.cockpit.armed(pit.now()), "nothing moved under the keys");
+
+    pit.feed(allow("a", "2"));
+    assert!(matches!(pit.card("a"), Card::Sending { .. }));
+    pit.feed(Input::SendNow);
+    // They go back to it: nothing is left to press until it carries on.
+    pit.feed(Input::Cancel);
+    assert_eq!(pit.front(), Some("a"));
+    assert_eq!(pit.card("a"), Card::Sent);
+
+    pit.answered_elsewhere("a", "1");
+    pit.answered_elsewhere("a", "2");
+    pit.feed(Input::Changed);
+    assert!(matches!(pit.card("a"), Card::Working { .. }));
+}
+
+#[test]
+fn going_back_to_a_session_that_is_gone_says_so() {
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    pit.feed(allow("a", "1"));
+    pit.feed(Input::SendNow);
+    pit.archive("a");
+    let words = "Allow once for #1 Sovra: that session is gone.";
+    assert_eq!(pit.feed(Input::Cancel), [say(words)]);
+    assert_eq!(pit.cockpit.note.as_deref(), Some(words));
+    assert_eq!((pit.front(), &pit.cockpit.sent), (Some("b"), &None));
+
+    // Once the board was looked at there is no "Back to #1" to press.
+    let mut pit = Pit::waiting(2, &["a", "b"]);
+    pit.feed(allow("a", "1"));
+    pit.feed(Input::SendNow);
+    assert!(pit.cockpit.sent.is_some());
+    pit.archive("a");
+    pit.feed(Input::Changed);
+    assert_eq!(pit.cockpit.sent, None);
+    assert_eq!(pit.feed(Input::Cancel), []);
 }
 
 #[test]
@@ -1029,6 +1371,9 @@ mod random {
         Fail(usize),
         Archive(usize),
         Seen(usize),
+        Interrupt(usize),
+        /// Its interruption was dealt with from somewhere else.
+        Resolved(usize),
         // What the person does.
         Head,
         Show(Option<usize>),
@@ -1041,6 +1386,10 @@ mod random {
         DecideAny(usize, usize),
         /// The request decided last, decided once more: a second press.
         DecideAgain,
+        /// An answer sent at once, to any request, whether or not it is there.
+        AnswerAtOnce(usize, usize),
+        /// **Carry on** for an interrupted session, from the card or the box.
+        CarryOn(usize, bool),
         Save,
         LeaveForNow,
         Message(usize),
@@ -1055,6 +1404,7 @@ mod random {
         Wait(i64),
         Busy {
             typing: bool,
+            reading: bool,
             sheet_open: bool,
         },
     }
@@ -1070,12 +1420,18 @@ mod random {
             2 => session.clone().prop_map(Op::Fail),
             1 => session.clone().prop_map(Op::Archive),
             1 => session.clone().prop_map(Op::Seen),
+            3 => session.clone().prop_map(Op::Interrupt),
+            2 => session.clone().prop_map(Op::Resolved),
             2 => Just(Op::Head),
             3 => proptest::option::of(session.clone()).prop_map(Op::Show),
             3 => any::<bool>().prop_map(Op::Step),
             8 => any::<bool>().prop_map(|from_box| Op::Decide { from_box }),
-            3 => (session.clone(), call).prop_map(|(session, call)| Op::DecideAny(session, call)),
+            3 => (session.clone(), call.clone())
+                .prop_map(|(session, call)| Op::DecideAny(session, call)),
             4 => Just(Op::DecideAgain),
+            4 => (session.clone(), call).prop_map(|(session, call)| Op::AnswerAtOnce(session, call)),
+            5 => (session.clone(), any::<bool>())
+                .prop_map(|(session, from_box)| Op::CarryOn(session, from_box)),
             2 => Just(Op::Save),
             2 => Just(Op::LeaveForNow),
             2 => session.prop_map(Op::Message),
@@ -1087,8 +1443,9 @@ mod random {
             6 => Just(Op::Tick),
             6 => Just(Op::Changed),
             6 => (0..12_000i64).prop_map(Op::Wait),
-            2 => (any::<bool>(), any::<bool>())
-                .prop_map(|(typing, sheet_open)| Op::Busy { typing, sheet_open }),
+            2 => (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(
+                |(typing, reading, sheet_open)| Op::Busy { typing, reading, sheet_open }
+            ),
         ]
     }
 
@@ -1118,6 +1475,8 @@ mod random {
         sent: Vec<CodeCommand>,
         /// Every request that stood when the input was taken.
         standing: BTreeSet<(String, String)>,
+        /// Every session that was interrupted when the input was taken.
+        interrupted: BTreeSet<String>,
         /// For a decision on the session in front that was held: what **Cancel**
         /// straight after it gives, as (the front, what it sent, the hold left).
         cancelled: Option<(Option<Item>, Vec<CodeCommand>, bool)>,
@@ -1175,12 +1534,22 @@ mod random {
                     },
                     *session,
                 ),
+                Op::Interrupt(session) => event(interrupted(IDS[*session]), *session),
+                Op::Resolved(session) => event(
+                    CodeEvent::Unfinished {
+                        session_id: IDS[*session].into(),
+                        interrupted: None,
+                    },
+                    *session,
+                ),
                 Op::Head
                 | Op::Show(_)
                 | Op::Step(_)
                 | Op::Decide { .. }
                 | Op::DecideAny(..)
                 | Op::DecideAgain
+                | Op::AnswerAtOnce(..)
+                | Op::CarryOn(..)
                 | Op::Save
                 | Op::LeaveForNow
                 | Op::Message(_)
@@ -1204,10 +1573,14 @@ mod random {
                     pit.later(*ms);
                     continue;
                 }
-                Op::Busy { typing, sheet_open } => {
+                Op::Busy {
+                    typing,
+                    reading,
+                    sheet_open,
+                } => {
                     pit.busy = Busy {
                         typing: *typing,
-                        reading: false,
+                        reading: *reading,
                         sheet_open: *sheet_open,
                     };
                     continue;
@@ -1220,8 +1593,8 @@ mod random {
                 Op::Step(forward) => (By::Person, Input::Step { forward: *forward }),
                 Op::Decide { from_box } => {
                     let shown = front.as_deref().and_then(|id| {
-                        let card = card(pit.desk.board.get(id)?, None, pit.cockpit.hold.as_ref());
-                        match card {
+                        pit.desk.board.get(id)?;
+                        match pit.card(id) {
                             Card::Approve { call_id, .. } => Some(decide(id, &call_id, *from_box)),
                             Card::Ask { .. }
                             | Card::Interrupted { .. }
@@ -1229,7 +1602,8 @@ mod random {
                             | Card::Ready { .. }
                             | Card::Working { .. }
                             | Card::Idle { .. }
-                            | Card::Sending { .. } => None,
+                            | Card::Sending { .. }
+                            | Card::Sent => None,
                         }
                     });
                     match shown {
@@ -1246,6 +1620,46 @@ mod random {
                     Some((id, call_id)) => (By::Person, decide(id, call_id, true)),
                     None => continue,
                 },
+                // From the box, as a typed answer is: the guard is not for it.
+                Op::AnswerAtOnce(session, call_id) => (
+                    By::Person,
+                    Input::Done {
+                        session_id: IDS[*session].into(),
+                        call_id: Some(CALLS[*call_id].into()),
+                        label: marker(number),
+                        commands: vec![answer(
+                            IDS[*session],
+                            CALLS[*call_id],
+                            CodeAnswer::Instead(marker(number)),
+                        )],
+                        origin: Origin::Box,
+                    },
+                ),
+                Op::CarryOn(session, from_box) => {
+                    let id = IDS[*session];
+                    let offered = pit
+                        .desk
+                        .board
+                        .get(id)
+                        .is_some_and(|card| card.unfinished.is_some());
+                    if !offered {
+                        continue;
+                    }
+                    (
+                        By::Person,
+                        Input::Decide {
+                            session_id: id.into(),
+                            call_id: None,
+                            commands: vec![CodeCommand::CarryOn {
+                                session_id: id.into(),
+                            }],
+                            label: marker(number),
+                            draft: from_box.then(|| "words".to_owned()),
+                            origin: if *from_box { Origin::Box } else { Origin::Card },
+                            stay: false,
+                        },
+                    )
+                }
                 Op::Save => match &front {
                     Some(id) => (
                         By::Person,
@@ -1285,7 +1699,9 @@ mod random {
                 | Op::Finish(_)
                 | Op::Fail(_)
                 | Op::Archive(_)
-                | Op::Seen(_) => continue,
+                | Op::Seen(_)
+                | Op::Interrupt(_)
+                | Op::Resolved(_) => continue,
             };
             let cards = pit.desk.board.by_number();
             let before = pit.cockpit.front.clone();
@@ -1299,6 +1715,11 @@ mod random {
                         .iter()
                         .map(|ask| (card.id.clone(), ask.call_id().to_owned()))
                 })
+                .collect();
+            let interrupted_now = cards
+                .iter()
+                .filter(|card| card.unfinished.is_some())
+                .map(|card| card.id.clone())
                 .collect();
             if let Input::Decide {
                 session_id,
@@ -1337,6 +1758,7 @@ mod random {
                 before_exists,
                 sent: sends(&effects),
                 standing,
+                interrupted: interrupted_now,
                 cancelled,
             }));
         }
@@ -1394,6 +1816,18 @@ mod random {
                         CodeCommand::GitCommit { message, .. } => {
                             prop_assert!(decisions.insert(message.clone()), "{message} was sent twice");
                         }
+                        // It carries no words of its own: one interruption
+                        // is carried on once.
+                        CodeCommand::CarryOn { session_id } => {
+                            let request = (session_id.clone(), "carry on".to_owned());
+                            if let Some(at) = answered.insert(request, fed.now) {
+                                prop_assert!(
+                                    fed.now - at >= SETTLE_MS,
+                                    "{session_id} was carried on twice, {} ms apart",
+                                    fed.now - at
+                                );
+                            }
+                        }
                         other => prop_assert!(
                             matches!(other, CodeCommand::Seen { .. }),
                             "nothing else is ever sent: {other:?}"
@@ -1419,7 +1853,7 @@ mod random {
                     fed.after
                 );
                 if fed.after.is_some() {
-                    prop_assert!(!fed.busy.typing && !fed.busy.sheet_open, "{fed:?}");
+                    prop_assert!(!fed.busy.any(), "{fed:?}");
                 }
             }
         }
@@ -1445,6 +1879,12 @@ mod random {
                         prop_assert!(
                             fed.standing.contains(&(session_id.clone(), call_id.clone())),
                             "{session_id} {call_id} was answered, and no such request stood"
+                        );
+                    }
+                    if let CodeCommand::CarryOn { session_id } = command {
+                        prop_assert!(
+                            fed.interrupted.contains(session_id),
+                            "{session_id} was carried on, and it was not interrupted"
                         );
                     }
                 }

@@ -15,6 +15,13 @@ pub const STEP_CHANGES_IT: &str = "This step changes it";
 /// Why a file the waiting command names is marked.
 pub const COMMAND_NAMES_IT: &str = "The command names it";
 
+/// Said until Sovra has looked whether the session's changes are saved.
+pub const CHECKING: &str = "Checking whether its changes are saved…";
+/// Said for a folder whose changes cannot be saved. The same words as the
+/// Sessions list uses, and no name of a tool.
+pub const NO_CHECKPOINTS: &str =
+    "This folder doesn't keep checkpoints, so there is nothing to save here.";
+
 /// One file in **Files edited**.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditedFile {
@@ -116,10 +123,10 @@ fn names(text: &str, word: &str, after_folder: bool) -> bool {
 #[must_use]
 pub fn changes_line(git: Option<&SessionGit>) -> String {
     let Some(git) = git.filter(|git| git.checked) else {
-        return "Not looked yet".to_owned();
+        return CHECKING.to_owned();
     };
     let Some(status) = &git.status else {
-        return "This folder is not under git".to_owned();
+        return NO_CHECKPOINTS.to_owned();
     };
     if status.dirty() {
         let files = status.files.len();

@@ -640,11 +640,13 @@ fn held(id: &str, call_id: Option<&str>, stay: bool) -> Hold {
         draft: None,
         origin: Origin::Card,
         stay,
+        was: AgentState::default(),
+        interrupted: false,
     }
 }
 
 fn shown(desk: &Desk, id: &str, hold: Option<&Hold>) -> Card {
-    card(desk.board.get(id).unwrap(), None, hold)
+    card(desk.board.get(id).unwrap(), None, hold, &[])
 }
 
 #[test]
@@ -741,6 +743,56 @@ fn card_is_not_sending_for_a_hold_that_stays() {
 }
 
 #[test]
+fn card_does_not_offer_again_what_was_sent_from_here() {
+    let mut desk = desk(2);
+    desk.see(&started("a"));
+    asks(&mut desk, "a", "1");
+    asks(&mut desk, "a", "2");
+    let sent = |desk: &Desk, id: &str, skips: &[Skip]| {
+        card(desk.board.get(id).unwrap(), None, None, skips)
+    };
+    // The first was answered and the board does not show it yet: the second
+    // is the one to decide, and stays so.
+    assert!(matches!(
+        sent(&desk, "a", &[skip("a", Some("1"))]),
+        Card::Approve { call_id, more_after: 0, .. } if call_id == "2"
+    ));
+    // With both answered there is nothing to offer until it carries on.
+    let both = [skip("a", Some("1")), skip("a", Some("2"))];
+    assert_eq!(sent(&desk, "a", &both), Card::Sent);
+    // One held and one sent: the hold is what can still be cancelled.
+    assert!(matches!(
+        card(
+            desk.board.get("a").unwrap(),
+            None,
+            Some(&held("a", Some("2"), false)),
+            &[skip("a", Some("1"))],
+        ),
+        Card::Sending { .. }
+    ));
+    // Another session's answers are nothing to this one.
+    assert!(matches!(
+        sent(&desk, "a", &[skip("b", Some("1")), skip("b", None)]),
+        Card::Approve { call_id, more_after: 1, .. } if call_id == "1"
+    ));
+
+    // A session dealt with whole (Leave it, a hint, Carry on) offers none of
+    // that again while it still stands as it did.
+    let whole = [skip("a", None)];
+    assert_eq!(sent(&desk, "a", &whole), Card::Sent);
+    desk.see(&interrupted("b"));
+    assert_eq!(sent(&desk, "b", &[skip("b", None)]), Card::Sent);
+    let mut desk = self::desk(2);
+    finishes(&mut desk, "a");
+    fails(&mut desk, "b");
+    assert_eq!(sent(&desk, "a", &whole), Card::Sent);
+    assert_eq!(sent(&desk, "b", &[skip("b", None)]), Card::Sent);
+    // One that works keeps its Stop: a message to it took nothing away.
+    desk.see(&started("a"));
+    assert!(matches!(sent(&desk, "a", &whole), Card::Working { .. }));
+}
+
+#[test]
 fn ask_is_simple_for_one_question_with_up_to_nine_options() {
     let mut desk = desk(1);
     desk.see(&started("a"));
@@ -762,7 +814,7 @@ fn ask_is_simple_for_one_question_with_up_to_nine_options() {
         "q".to_owned(),
         vec![prompt("Which colour, then?", 2, false)],
     );
-    let from_state = card(desk.board.get("a").unwrap(), Some(&waiting), None);
+    let from_state = card(desk.board.get("a").unwrap(), Some(&waiting), None, &[]);
     assert!(matches!(
         from_state,
         Card::Ask { questions, simple: true, .. } if questions == waiting.1
@@ -770,7 +822,7 @@ fn ask_is_simple_for_one_question_with_up_to_nine_options() {
     // One that belongs to another request is not.
     let other = ("old".to_owned(), vec![prompt("Earlier?", 2, false)]);
     assert!(matches!(
-        card(desk.board.get("a").unwrap(), Some(&other), None),
+        card(desk.board.get("a").unwrap(), Some(&other), None, &[]),
         Card::Ask { questions, .. } if questions[0].question == "Which colour?"
     ));
 }
@@ -1094,11 +1146,13 @@ fn changes_line_says_not_looked_not_saved_or_saved() {
         checked: true,
         ..SessionGit::default()
     };
-    assert_eq!(changes_line(None), "Not looked yet");
-    assert_eq!(changes_line(Some(&SessionGit::default())), "Not looked yet");
+    // Plain words, with no name of a tool, for someone who never heard of one.
+    let checking = "Checking whether its changes are saved…";
+    assert_eq!(changes_line(None), checking);
+    assert_eq!(changes_line(Some(&SessionGit::default())), checking);
     assert_eq!(
         changes_line(Some(&checked(None))),
-        "This folder is not under git"
+        "This folder doesn't keep checkpoints, so there is nothing to save here."
     );
     assert_eq!(
         changes_line(Some(&checked(Some(status(6, false))))),

@@ -5,4 +5,6 @@
   request never takes the screen while you type or while another session is in
   front; it shows as one line instead. A key pressed in the moment after the
   screen moved answers nothing, and nothing is sent for a request that was
-  already answered elsewhere.
+  already answered elsewhere. Words you typed for an answer that could not be
+  sent come back to the message box with a line that says why, and a request you
+  just answered is not offered a second time.

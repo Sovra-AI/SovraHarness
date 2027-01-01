@@ -15,6 +15,8 @@
 //! - After the screen moved, decisions are ignored for a moment
 //!   ([`Cockpit::armed`]), so a key meant for the item before answers nothing.
 //! - Nothing is sent for a request that is gone, and nothing twice.
+//! - Words typed for a decision are never lost: whenever it is not sent, they go
+//!   back to the box ([`Effect::RestoreDraft`]) with a line that says why.
 
 use std::collections::BTreeSet;
 
@@ -54,6 +56,11 @@ pub struct Hold {
     /// The decision answers no request, so the session stays where it is
     /// (**Save changes**).
     pub stay: bool,
+    /// How the session stood when this was decided. A decision that answers no
+    /// one request (**Carry on**) answers this, and is not sent once it changed.
+    pub was: AgentState,
+    /// The session was interrupted when this was decided.
+    pub interrupted: bool,
 }
 
 /// Something dealt with here that the board does not show yet.
@@ -133,7 +140,9 @@ pub enum Input {
         stay: bool,
     },
     /// Something done at once, with nothing to hold. `commands` is what is still
-    /// to send: empty when the page already sent it.
+    /// to send: empty when the page already sent it. The guard of
+    /// [`Cockpit::armed`] covers only what is sent from here, so a page that
+    /// sends by itself checks it before it does.
     Done {
         session_id: String,
         call_id: Option<String>,
@@ -203,13 +212,21 @@ impl Cockpit {
         self.answered
             .retain(|answered| now.millis().saturating_sub(answered.at.millis()) < SETTLE_MS);
         match input {
-            Input::Show(item) => self.show(item, cards, now),
-            Input::Step { forward } => self.walk(forward, cards, now),
+            Input::Show(item) => {
+                let moved = self.show(item, cards, now);
+                effects.extend(moved.map(Effect::Say));
+            }
+            Input::Step { forward } => {
+                let moved = self.walk(forward, cards, now);
+                effects.extend(moved.map(Effect::Say));
+            }
             Input::Head => {
                 let waits = self.queue(cards);
                 // They asked for what waits: all of it is known to them now.
                 self.known = waits.iter().map(|waiting| waiting.item.clone()).collect();
-                self.show(waits.into_iter().next().map(|first| first.item), cards, now);
+                let first = waits.into_iter().next().map(|first| first.item);
+                let moved = self.show(first, cards, now);
+                effects.extend(moved.map(Effect::Say));
             }
             Input::Decide {
                 session_id,
@@ -230,6 +247,9 @@ impl Cockpit {
                     draft,
                     origin,
                     stay,
+                    // Set from the session's card once it is found.
+                    was: AgentState::default(),
+                    interrupted: false,
                 };
                 self.decide(hold, cards, now, &mut effects);
             }
@@ -260,7 +280,11 @@ impl Cockpit {
             Input::Changed => self.notice(cards, busy, now, &mut effects),
             Input::ShowArrival => {
                 if let Some(arrival) = self.arrival.take() {
-                    self.show(Some(arrival.item), cards, now);
+                    let moved = self.show(Some(arrival.item), cards, now);
+                    // The line they pressed is gone: the keyboard goes to what
+                    // it brought.
+                    effects.push(Effect::FocusCard);
+                    effects.extend(moved.map(Effect::Say));
                 }
             }
             Input::DismissArrival => self.arrival = None,
@@ -285,8 +309,16 @@ impl Cockpit {
                 session_id: hold.session_id.clone(),
                 call_id: hold.call_id.clone(),
             });
-        let answered = self
-            .answered
+        let skip: Vec<Skip> = held.chain(self.dealt_with(cards)).collect();
+        super::queue(cards, &skip)
+    }
+
+    /// What was dealt with here and sent, while the board does not show it yet.
+    /// The decision card leaves these out as the queue does, so a request that
+    /// was just answered is not offered again.
+    #[must_use]
+    pub fn dealt_with(&self, cards: &[&AgentCard]) -> Vec<Skip> {
+        self.answered
             .iter()
             // Only while the board still shows what was dealt with: a session
             // that asks anew is never kept back.
@@ -294,9 +326,8 @@ impl Cockpit {
             .map(|answered| Skip {
                 session_id: answered.session_id.clone(),
                 call_id: answered.call_id.clone(),
-            });
-        let skip: Vec<Skip> = held.chain(answered).collect();
-        super::queue(cards, &skip)
+            })
+            .collect()
     }
 
     /// Whether decisions count: not in the moment after the screen moved.
@@ -321,22 +352,30 @@ impl Cockpit {
         self.hold.is_some() || !self.answered.is_empty()
     }
 
-    fn show(&mut self, item: Option<Item>, cards: &[&AgentCard], now: Timestamp) {
-        if let Some(Item::Session(id)) = &item
-            && find(cards, id).is_none()
-        {
-            return;
-        }
+    /// Puts `item` in front. Gives the words for the screen reader when that
+    /// changed what is in front.
+    fn show(&mut self, item: Option<Item>, cards: &[&AgentCard], now: Timestamp) -> Option<String> {
+        let name = match &item {
+            Some(Item::Session(id)) => Some(who(find(cards, id)?, None)),
+            None => None,
+        };
+        let moved = self.front != item;
         self.front = item;
         self.note = None;
         self.arm(now, ARM_SHOWN_MS);
         self.forget_arrival_in_front();
+        moved.then(|| {
+            name.map_or_else(
+                || "Showing all sessions.".to_owned(),
+                |name| format!("Now showing {name}."),
+            )
+        })
     }
 
-    fn walk(&mut self, forward: bool, cards: &[&AgentCard], now: Timestamp) {
+    fn walk(&mut self, forward: bool, cards: &[&AgentCard], now: Timestamp) -> Option<String> {
         let waits = self.queue(cards);
         if waits.is_empty() {
-            return;
+            return None;
         }
         let at = self
             .front
@@ -351,44 +390,80 @@ impl Cockpit {
             waits.get(next).map(|waiting| waiting.item.clone()),
             cards,
             now,
-        );
+        )
     }
 
     fn decide(
         &mut self,
-        hold: Hold,
+        mut hold: Hold,
         cards: &[&AgentCard],
         now: Timestamp,
         effects: &mut Vec<Effect>,
     ) {
         // A key pressed for the item before must not answer this one.
         if hold.origin == Origin::Card && !self.armed(now) {
+            self.unsent(hold, None, effects);
             return;
         }
         let Some(card) = find(cards, &hold.session_id) else {
+            let words = gone_words(&hold.label);
+            self.unsent(hold, Some(words), effects);
             return;
         };
-        let same = |session_id: &str, call_id: Option<&str>| {
-            session_id == hold.session_id && call_id == hold.call_id.as_deref()
-        };
-        // The same thing decided twice is decided once.
-        let twice = self
-            .hold
-            .as_ref()
-            .is_some_and(|held| same(&held.session_id, held.call_id.as_deref()))
-            || (hold.call_id.is_some()
-                && self
-                    .answered
-                    .iter()
-                    .any(|answered| same(&answered.session_id, answered.call_id.as_deref())));
-        let gone = hold
+        // They decided on something that was answered while they did: it is
+        // said, and what they typed goes back to them.
+        if hold
             .call_id
             .as_deref()
-            .is_some_and(|call_id| !asks(card, call_id));
-        if twice || gone {
+            .is_some_and(|call_id| !asks(card, call_id))
+        {
+            self.unsent(hold, Some(answered_words(card)), effects);
             return;
         }
+        // The same thing decided twice is decided once. What answers no one
+        // request is the same thing only when it would send the same.
+        let held_already = self.hold.as_ref().is_some_and(|held| {
+            held.session_id == hold.session_id
+                && held.call_id == hold.call_id
+                && (hold.call_id.is_some() || held.commands == hold.commands)
+        });
+        let sent_already = self.answered.iter().any(|answered| {
+            answered.session_id == hold.session_id
+                && answered.call_id == hold.call_id
+                // A session dealt with whole is not dealt with again while the
+                // board still shows it so. Saving answers nothing, so it may.
+                && (hold.call_id.is_some() || (!hold.stay && stands(answered, cards)))
+        });
+        if held_already || sent_already {
+            // A second press says nothing. Words typed for it are not lost.
+            let why = hold.draft.is_some().then(|| {
+                if held_already {
+                    format!(
+                        "{} already has an answer waiting to be sent.",
+                        who(card, None)
+                    )
+                } else {
+                    answered_words(card)
+                }
+            });
+            self.unsent(hold, why, effects);
+            return;
+        }
+        hold.was = card.state;
+        hold.interrupted = card.unfinished.is_some();
         self.note = None;
+        // The same step decided again before it went out (**Save changes** with
+        // another message) takes the place of the one before: sending both
+        // would do the first against their wish.
+        let replaces = self.hold.as_ref().is_some_and(|held| {
+            held.stay
+                && hold.stay
+                && held.session_id == hold.session_id
+                && same_kind(&held.commands, &hold.commands)
+        });
+        if replaces {
+            self.hold = None;
+        }
         // One decision is held at a time: the one before is as good as sent.
         self.release(cards, now, effects);
         let in_front = self.front.as_ref() == Some(&hold.back);
@@ -421,6 +496,32 @@ impl Cockpit {
         let Some(card) = find(cards, &answered.session_id) else {
             return;
         };
+        if let Some(call_id) = answered.call_id.as_deref() {
+            if !asks(card, call_id) {
+                // Nothing is sent for a request that is gone. Where the page
+                // already sent it, there is nothing to take back or to say.
+                if !commands.is_empty() {
+                    let words = answered_words(card);
+                    self.note = Some(words.clone());
+                    effects.push(Effect::Say(words));
+                }
+                return;
+            }
+            let same = |session_id: &str, other: Option<&str>| {
+                session_id == answered.session_id && other == Some(call_id)
+            };
+            let twice = self
+                .hold
+                .as_ref()
+                .is_some_and(|held| same(&held.session_id, held.call_id.as_deref()))
+                || self
+                    .answered
+                    .iter()
+                    .any(|other| same(&other.session_id, other.call_id.as_deref()));
+            if twice {
+                return;
+            }
+        }
         answered.was = card.state;
         let item = Item::Session(answered.session_id.clone());
         let waited = self.queue(cards).iter().any(|waiting| waiting.item == item);
@@ -489,37 +590,43 @@ impl Cockpit {
         self.sent = Some((hold.label, hold.back));
     }
 
-    /// Drops a hold whose session or request is gone, without sending it, and
-    /// says so. Sending it would answer something the person never saw.
+    /// Drops a hold whose session is gone, or that answers what no longer
+    /// waits, without sending it, and says so. Sending it would answer something
+    /// the person never saw.
     fn drop_stale_hold(&mut self, cards: &[&AgentCard], effects: &mut Vec<Effect>) -> bool {
-        let Some(hold) = &self.hold else {
+        let Some(words) = self.hold.as_ref().and_then(|hold| stale(hold, cards)) else {
             return false;
         };
-        let words = match find(cards, &hold.session_id) {
-            None => format!("{}: that session is gone. Nothing was sent.", hold.label),
-            Some(card) => match hold.call_id.as_deref() {
-                Some(call_id) if !asks(card, call_id) => {
-                    format!(
-                        "{} was already answered. Nothing was sent.",
-                        who(card, None)
-                    )
-                }
-                Some(_) | None => return false,
-            },
-        };
-        self.hold = None;
-        self.note = Some(words.clone());
-        effects.push(Effect::Say(words));
+        if let Some(hold) = self.hold.take() {
+            self.unsent(hold, Some(words), effects);
+        }
         true
+    }
+
+    /// A decision that is not sent and not held. Words typed for it go back to
+    /// the box, and `why` is said and kept as the banner's line.
+    fn unsent(&mut self, hold: Hold, why: Option<String>, effects: &mut Vec<Effect>) {
+        if let Some(text) = hold.draft {
+            effects.push(Effect::RestoreDraft {
+                session_id: hold.session_id,
+                text,
+            });
+            effects.push(focus(hold.origin));
+        }
+        if let Some(words) = why {
+            self.note = Some(words.clone());
+            effects.push(Effect::Say(words));
+        }
     }
 
     fn cancel(&mut self, cards: &[&AgentCard], now: Timestamp, effects: &mut Vec<Effect>) {
         if let Some(hold) = self.hold.take() {
             let Item::Session(id) = &hold.back;
+            let mut moved = None;
             if find(cards, id).is_some() {
                 // It waits again, and the person knows: it is no arrival.
                 self.known.insert(hold.back.clone());
-                self.show(Some(hold.back), cards, now);
+                moved = self.show(Some(hold.back), cards, now);
             }
             if let Some(text) = hold.draft {
                 effects.push(Effect::RestoreDraft {
@@ -528,9 +635,24 @@ impl Cockpit {
                 });
             }
             effects.push(focus(hold.origin));
-            effects.push(Effect::Say("Cancelled. Nothing was sent.".to_owned()));
-        } else if let Some((_, item)) = self.sent.take() {
-            self.show(Some(item), cards, now);
+            let cancelled = "Cancelled. Nothing was sent.";
+            effects.push(Effect::Say(moved.map_or_else(
+                || cancelled.to_owned(),
+                |moved| format!("{cancelled} {moved}"),
+            )));
+        } else if let Some((label, item)) = self.sent.take() {
+            let Item::Session(id) = &item;
+            if find(cards, id).is_none() {
+                // "Back to #n" for a session that was archived meanwhile.
+                let words = format!("{label}: that session is gone.");
+                self.note = Some(words.clone());
+                effects.push(Effect::Say(words));
+                return;
+            }
+            let moved = self.show(Some(item), cards, now);
+            // The line they pressed is gone: the keyboard goes to the card.
+            effects.push(Effect::FocusCard);
+            effects.extend(moved.map(Effect::Say));
         }
     }
 
@@ -548,6 +670,10 @@ impl Cockpit {
         let cleared = matches!(&self.front, Some(Item::Session(id)) if find(cards, id).is_none());
         if cleared {
             self.front = None;
+        }
+        // "Back to #n" has nowhere to go once its session is gone.
+        if matches!(&self.sent, Some((_, Item::Session(id))) if find(cards, id).is_none()) {
+            self.sent = None;
         }
         let waits = self.queue(cards);
         let new: Vec<&Waiting> = waits
@@ -663,6 +789,54 @@ fn stands(answered: &Answered, cards: &[&AgentCard]) -> bool {
         Some(call_id) => asks(card, call_id),
         None => card.state == answered.was,
     })
+}
+
+/// Why `hold` must not be sent any more, when it must not: its session is gone,
+/// or what it answers was dealt with somewhere else.
+fn stale(hold: &Hold, cards: &[&AgentCard]) -> Option<String> {
+    let Some(card) = find(cards, &hold.session_id) else {
+        return Some(gone_words(&hold.label));
+    };
+    match hold.call_id.as_deref() {
+        Some(call_id) => (!asks(card, call_id)).then(|| answered_words(card)),
+        // Saving answers nothing, so nothing can have answered it first.
+        None if hold.stay => None,
+        None => {
+            let waits = if hold.interrupted {
+                card.unfinished.is_some()
+            } else {
+                card.state == hold.was
+            };
+            (!waits).then(|| {
+                format!(
+                    "{} was already dealt with. Nothing was sent.",
+                    who(card, None)
+                )
+            })
+        }
+    }
+}
+
+/// "#1 Claude was already answered. Nothing was sent."
+fn answered_words(card: &AgentCard) -> String {
+    format!(
+        "{} was already answered. Nothing was sent.",
+        who(card, None)
+    )
+}
+
+fn gone_words(label: &str) -> String {
+    format!("{label}: that session is gone. Nothing was sent.")
+}
+
+/// Whether two decisions do the same kind of thing, step for step, whatever
+/// their words are.
+fn same_kind(one: &[CodeCommand], other: &[CodeCommand]) -> bool {
+    one.len() == other.len()
+        && one
+            .iter()
+            .zip(other)
+            .all(|(one, other)| std::mem::discriminant(one) == std::mem::discriminant(other))
 }
 
 fn focus(origin: Origin) -> Effect {

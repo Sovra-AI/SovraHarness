@@ -238,6 +238,8 @@ pub struct Hold {
     pub draft: Option<String>,           // words to put back in the box on Cancel
     pub origin: Origin,
     pub stay: bool,                      // true: the screen did not advance (Save changes)
+    pub was: AgentState,                 // how the session stood when it was decided
+    pub interrupted: bool,               // it was interrupted then (Carry on answers that)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +292,7 @@ pub enum Effect {
 impl Cockpit {
     pub fn step(&mut self, input: Input, cards: &[&AgentCard], busy: Busy, now: Timestamp) -> Vec<Effect>;
     pub fn queue(&self, cards: &[&AgentCard]) -> Vec<Waiting>;   // `queue` with hold and answered skipped
+    pub fn dealt_with(&self, cards: &[&AgentCard]) -> Vec<Skip>; // answered here, not yet shown by the board
     pub fn armed(&self, now: Timestamp) -> bool;                  // now >= armed_at
     pub fn seconds_left(&self, now: Timestamp) -> Option<u8>;
 }
@@ -306,7 +309,18 @@ nothing) and every `Answered`. `step` rules (each has a unit test in T5):
   ARM_MS` when the front moved. Effects: `FocusCard` for `Origin::Card`, `FocusBox` for
   `Origin::Box`, then `Say("Allow once for #1 Claude, sends in 5 seconds. Now showing #2
   Codex.")` (or "Nothing else needs you.").
-- `Done`: emits one `Effect::Send` per command (none when the view already sent), records
+  A `Decide` that is not taken never loses typed words: with a `draft` it emits
+  `RestoreDraft` and the origin's focus. It is said, with `note`, when the session is gone
+  ("…: that session is gone. Nothing was sent.") or its `call_id` is no longer an ask ("#1
+  Claude was already answered. Nothing was sent."). The same decision twice (the same
+  `call_id`; with `call_id: None` the same `commands`, or a session dealt with whole that
+  still stands so) is silent unless it carried a draft; so is a card decision while not
+  armed. Two `stay` decisions of the same kind on one session (Save changes with another
+  message): the new one replaces the held one, which is not sent.
+- `Done`: with a `call_id` that is no longer an ask, or that is already held or answered,
+  nothing is sent (the first is said when commands were still to send). The armed guard
+  covers only what `Done` itself sends: a view that sends by itself (Stop) checks
+  `armed` before it does. Otherwise it emits one `Effect::Send` per command (none when the view already sent), records
   an `Answered { was: the card's state }`, sets `sent = Some((label, Item::Session(id)))`,
   and advances exactly as `Decide` does when the session is in front and was in the queue;
   otherwise the front stays. Used for: a typed message that was sent, **Leave it for now**
@@ -321,8 +335,13 @@ nothing) and every `Answered`. `step` rules (each has a unit test in T5):
   cleared.
 - `Changed`, in this order:
   1. A hold whose session is no longer among `cards`, or whose `call_id` is no longer one of
-     that card's `asks`, is dropped without sending; `note = Some("#1 Claude was already
+     that card's `asks`, or (with `call_id: None` and `!stay`) whose session no longer
+     stands as it did when decided (`interrupted` and no longer so, else `state != was`),
+     is dropped without sending; `note = Some("#1 Claude was already
      answered. Nothing was sent.")` (or "… is gone. Nothing was sent."), with the same `Say`.
+     Its `draft` is given back with `RestoreDraft`. The same happens when it would be
+     released by `Tick`, `SendNow`, `Leave` or a newer `Decide`. `sent` is cleared when its
+     session is gone.
   2. An `Answered` is dropped when its card is gone, its `call_id` is no longer an ask of
      the card, or (with `call_id: None`) the card's state differs from `was`.
   3. `front` becomes `None` when its session is no longer among `cards`.
@@ -333,6 +352,11 @@ nothing) and every `Answered`. `step` rules (each has a unit test in T5):
      the first new item becomes `arrival`.
   6. With `front == Some(_)` and `new` non-empty: the first new item becomes `arrival`
      (with `Say` of its words). `front` is never replaced while it is `Some`.
+- Every move of the front is said: `Show`, `Step`, `Head`, `ShowArrival` and going back
+  emit `Say("Now showing #2 Codex.")` (or "Showing all sessions.") when the front changed.
+  `ShowArrival` and going back also emit `FocusCard`, because the line that was pressed
+  goes away; a seat keeps the keyboard it has. Going back to a session that is gone sets
+  `note` and says "…: that session is gone."
 - `Show(item)`: `front = item`, `armed_at = now + ARM_SHOWN_MS`, a matching `arrival` is
   cleared. `Show(None)` is the **All sessions** view; rule 5 still applies to it, so a new
   request takes that screen unless the owner is typing, as in the mockup (html:764-765).
@@ -397,20 +421,23 @@ pub enum Card {
     Working { doing: String },                          // Stop
     Idle { doing: String },
     Sending { label: String },                          // its answer is in the hold
+    Sent,                                               // sent from here, the board does not show it yet
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyState { ProjectFolder, ToBringIn, BroughtIn }
 
 pub fn card(card: &AgentCard, questions: Option<&(String, Vec<QuestionPrompt>)>,
-            hold: Option<&Hold>) -> Card;
+            hold: Option<&Hold>, dealt_with: &[Skip]) -> Card;   // Cockpit::dealt_with(cards)
 pub fn instead_commands(card: &AgentCard, call_id: &str, words: &str) -> Vec<CodeCommand>;
 pub fn save_message(goal: &GoalLine, number: Option<u32>) -> String;
 ```
 
-`card` order: a hold for this session with `!stay` and no other ask → `Sending`;
-`card.unfinished` → `Interrupted`; the first ask not in the hold → `Approve` for
+`card` order: a hold for this session with `!stay` and no other ask → `Sending`; a session
+that waits and was dealt with whole from here (`dealt_with` has it with `call_id: None`) →
+`Sent`; `card.unfinished` → `Interrupted`; the first ask not in the hold and not in
+`dealt_with` → `Approve` for
 `AgentAsk::Step`, `Ask` for `AgentAsk::Question` (its prompts from `CodeState.questions`,
-`code/mod.rs:1376`); then by state: `Stuck`, `Finished` → `Ready`, a running turn →
+`code/mod.rs:1376`); every ask in `dealt_with` → `Sent`; then by state: `Stuck`, `Finished` → `Ready`, a running turn →
 `Working`, else `Idle`. `Approve` carries only what core must decide; the view draws the
 exact request and its change from the `AgentAsk` itself. **Always allow is always offered**,
 as it is today under More choices (`transcript.rs:1369`); the board has no fact about
@@ -441,8 +468,9 @@ removed }`, `board.rs:118`) with their counts, `pending: true`, why "This step c
 then each path of `card.files` (`board.rs:258`) not already listed, `pending: true` and why
 "The command names it" when `touches(request text, path)` (the path, or its file name, as a
 whole word), otherwise no counts and no reason. `changes_line` reads `SessionGit`
-(`code/mod.rs:1341`): not `checked` → "Not looked yet"; checked with no status → "This
-folder is not under git"; `status.dirty()` → "Not saved yet: 6 files changed" (with "or
+(`code/mod.rs:1341`): not `checked` → "Checking whether its changes are saved…"; checked
+with no status → "This folder doesn't keep checkpoints, so there is nothing to save here."
+(the Sessions list's own words, `code_view/git.rs`; never the name of a tool); `status.dirty()` → "Not saved yet: 6 files changed" (with "or
 more" when `status.truncated`); otherwise "All changes saved" and `last_commit` when known.
 
 ```rust

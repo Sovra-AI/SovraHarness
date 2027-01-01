@@ -5,6 +5,7 @@
 //! exact request and its change are drawn by the page from the [`AgentAsk`]
 //! itself, so nothing is said twice in two wordings.
 
+use super::Skip;
 use super::bands::GoalLine;
 use super::state::Hold;
 use crate::code::board::{AgentAsk, AgentCard, AgentState};
@@ -53,6 +54,9 @@ pub enum Card {
     Idle { doing: String },
     /// The answer given here waits in the hold.
     Sending { label: String },
+    /// What it needed was dealt with here and sent; the session has not shown
+    /// yet that it carries on. Nothing is offered again meanwhile.
+    Sent,
 }
 
 /// Where a finished session's work is.
@@ -67,17 +71,27 @@ pub enum CopyState {
 }
 
 /// The card for `card`. `questions` is the question card the session waits on
-/// (`CodeState::questions`), `hold` the decision that waits to be sent.
+/// (`CodeState::questions`), `hold` the decision that waits to be sent, and
+/// `dealt_with` what was sent from here and the board does not show yet
+/// ([`super::Cockpit::dealt_with`]).
 #[must_use]
 pub fn card(
     card: &AgentCard,
     questions: Option<&(String, Vec<QuestionPrompt>)>,
     hold: Option<&Hold>,
+    dealt_with: &[Skip],
 ) -> Card {
     // A hold that stays (Save changes) answers nothing, so the card stays as it is.
     let held = hold.filter(|hold| hold.session_id == card.id && !hold.stay);
-    let waits =
-        |ask: &&AgentAsk| held.is_none_or(|hold| hold.call_id.as_deref() != Some(ask.call_id()));
+    let sent = |call_id: Option<&str>| {
+        dealt_with
+            .iter()
+            .any(|skip| skip.session_id == card.id && skip.call_id.as_deref() == call_id)
+    };
+    let waits = |ask: &&AgentAsk| {
+        held.is_none_or(|hold| hold.call_id.as_deref() != Some(ask.call_id()))
+            && !sent(Some(ask.call_id()))
+    };
     if let Some(hold) = held
         // An answer to the whole session (Carry on), or to its only request.
         && (hold.call_id.is_none() || !card.asks.iter().any(|ask| waits(&ask)))
@@ -85,6 +99,16 @@ pub fn card(
         return Card::Sending {
             label: hold.label.clone(),
         };
+    }
+    let needs = card.unfinished.is_some()
+        || match card.state {
+            AgentState::NeedsYou | AgentState::Stuck | AgentState::Finished => true,
+            AgentState::Working | AgentState::Quiet => false,
+        };
+    // The whole session was dealt with (Carry on, Leave it, a hint): it is out
+    // of what waits, so its card offers none of that again.
+    if needs && sent(None) {
+        return Card::Sent;
     }
     if card.unfinished.is_some() {
         return Card::Interrupted {
@@ -120,6 +144,10 @@ pub fn card(
             }
         };
     }
+    // Every request it has was answered here: the answers are on their way.
+    if card.asks.iter().any(|ask| sent(Some(ask.call_id()))) {
+        return Card::Sent;
+    }
     match card.state {
         AgentState::Stuck => Card::Stuck {
             line: card.doing.clone(),
@@ -129,8 +157,8 @@ pub fn card(
             files: card.files.len(),
             copy: copy_state(card),
         },
-        // Needing the person with no request left to show: every one of them is
-        // answered here and the session carries on.
+        // Needing the person with no request the board knows of: there is
+        // nothing to decide here.
         AgentState::Working | AgentState::NeedsYou => Card::Working {
             doing: card.doing.clone(),
         },
