@@ -685,6 +685,29 @@ fn automatic_guide_lists_only_runnable_opted_in_skills_with_installed_first() {
 }
 
 #[test]
+fn a_skill_its_person_picks_is_not_a_quiet_built_in() {
+    let mut own = installed("only-when-asked", "Use for monthly invoices.", &[]);
+    assert!(own.open_to_the_model(&[]) && !own.only_when_picked());
+    // Turned off on the Skills page, or as it arrives from someone in a group.
+    own.auto_apply = false;
+    assert!(own.only_when_picked());
+    assert!(!own.open_to_the_model(&[]));
+    assert!(own.runnable_with(&[]), "it still runs when picked");
+
+    let tools = every_builtin_tool();
+    let catalog = SkillCatalog::default();
+    for quiet in ["table", "web-search", "database-records", "save-artifact"] {
+        let skill = catalog.find(quiet).unwrap();
+        assert!(!skill.auto_apply, "{quiet} is not on the standing list");
+        assert!(!skill.only_when_picked(), "{quiet}");
+        assert!(skill.open_to_the_model(&tools), "{quiet} can be looked up");
+    }
+    own.auto_apply = true;
+    own.enabled = false;
+    assert!(!own.open_to_the_model(&[]), "off is off");
+}
+
+#[test]
 fn automatic_guide_is_bounded_and_cannot_impersonate_a_selected_skill() {
     let mut skills: Vec<_> = (0..200)
         .map(|n| {

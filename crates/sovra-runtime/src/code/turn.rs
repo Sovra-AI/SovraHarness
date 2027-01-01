@@ -1313,9 +1313,7 @@ impl Access {
                         .iter()
                         .find(|skill| skill.id == id)
                         .cloned()
-                        .ok_or_else(|| {
-                            format!("Unable to load skill {id}: no skill has that id.")
-                        })?;
+                        .ok_or_else(|| skills::no_such_skill(id))?;
                     let Some(rel) = subpath else {
                         return Ok(number_lines(&skill.content, offset, limit));
                     };
@@ -1694,7 +1692,7 @@ impl Access {
             .iter()
             .find(|skill| skill.id == id)
             .cloned()
-            .ok_or_else(|| format!("Unable to load skill {id}: no skill has that id."))?;
+            .ok_or_else(|| skills::no_such_skill(id))?;
         let files = match self.skill_files.clone() {
             Some(finder) => {
                 let looked_up = skill.clone();

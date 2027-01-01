@@ -65,7 +65,7 @@ pub(super) async fn discover(
             .map(|skill| skills::model_output(skill, &finder.sample_files(skill)))
             .collect();
         Found {
-            skills: found,
+            skills: skills::for_this_request(found, &prompt),
             mentioned,
         }
     };
@@ -109,7 +109,54 @@ pub(super) fn with_mentioned(prompt: &str, mentioned: &[String]) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::{project_dirs, with_mentioned};
+    use std::sync::Arc;
+
+    use sovra_core::code::skills::{CodeSkill, SkillFiles};
+
+    use super::{Places, discover, project_dirs, with_mentioned};
+
+    /// A Skills page library holding one skill with automatic use off.
+    #[derive(Debug)]
+    struct Library;
+
+    impl SkillFiles for Library {
+        fn discover(&self, roots: &[String]) -> Vec<CodeSkill> {
+            assert!(roots.contains(&"/data/skills".to_owned()));
+            vec![CodeSkill {
+                id: "invoices".into(),
+                name: "Invoices".into(),
+                description: Some("Use for invoices.".into()),
+                autoinvoke: Some(false),
+                path: "/data/skills/invoices/SKILL.md".into(),
+                content: "Ask for the client first.".into(),
+            }]
+        }
+        fn sample_files(&self, _: &CodeSkill) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_skill_kept_for_the_person_reaches_a_turn_only_when_they_name_it() {
+        let turn = |prompt: &str| {
+            discover(
+                Some(Arc::new(Library)),
+                Places {
+                    library: Some("/data/skills".into()),
+                    ..Places::default()
+                },
+                "/repo".into(),
+                "/repo".into(),
+                prompt.to_owned(),
+            )
+        };
+        let unnamed = turn("Write my invoices").await;
+        assert!(unnamed.skills.is_empty(), "{:?}", unnamed.skills);
+        assert_eq!(unnamed.mentioned, Vec::<String>::new());
+        let named = turn("@invoices for May").await;
+        assert_eq!(named.skills.len(), 1, "and its files can be read");
+        assert!(named.mentioned[0].contains("Ask for the client first."));
+    }
 
     #[test]
     fn project_dirs_run_from_the_git_root_down() {

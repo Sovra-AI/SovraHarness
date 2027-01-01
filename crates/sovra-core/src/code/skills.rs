@@ -25,8 +25,8 @@ pub struct CodeSkill {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-    /// `Some(false)` keeps it out of the model's list; it still loads when the
-    /// developer names it.
+    /// `Some(false)` keeps it from the model: it loads only in a request in which the
+    /// developer names it (see [`for_this_request`]).
     pub autoinvoke: Option<bool>,
     /// The skill file's absolute path.
     pub path: String,
@@ -64,20 +64,25 @@ pub fn flag(value: &Value) -> Option<bool> {
     }
 }
 
-/// `metadata["opencode/autoinvoke"]` wins; otherwise `disable-model-invocation:
-/// true` turns the listing off.
+/// What the person chose on Sovra's Skills page (`metadata["sovra-auto-apply"]`) wins,
+/// then `metadata["opencode/autoinvoke"]`; otherwise `disable-model-invocation: true`
+/// keeps the skill for the person alone.
 pub fn autoinvoke(
     metadata: Option<&Value>,
     disable_model_invocation: Option<&Value>,
 ) -> Option<bool> {
-    let explicit = metadata
-        .and_then(|metadata| metadata.get("opencode/autoinvoke"))
-        .and_then(flag);
-    explicit.or_else(|| {
-        disable_model_invocation
+    let said = |key: &str| {
+        metadata
+            .and_then(|metadata| metadata.get(key))
             .and_then(flag)
-            .and_then(|disabled| disabled.then_some(false))
-    })
+    };
+    said("sovra-auto-apply")
+        .or_else(|| said("opencode/autoinvoke"))
+        .or_else(|| {
+            disable_model_invocation
+                .and_then(flag)
+                .and_then(|disabled| disabled.then_some(false))
+        })
 }
 
 /// The folders searched for skills, in load order (a later skill replaces an
@@ -235,6 +240,30 @@ pub fn mentioned<'a>(prompt: &str, skills: &'a [CodeSkill]) -> Vec<&'a CodeSkill
         }
     }
     found
+}
+
+/// The skills the model may load during one request: all but those that are only used
+/// when named (opted out, or without a description), unless the request names them.
+pub fn for_this_request(found: Vec<CodeSkill>, prompt: &str) -> Vec<CodeSkill> {
+    let named: Vec<String> = mentioned(prompt, &found)
+        .into_iter()
+        .map(|skill| skill.id.clone())
+        .collect();
+    found
+        .into_iter()
+        .filter(|skill| {
+            (skill.autoinvoke != Some(false) && skill.description.is_some())
+                || named.contains(&skill.id)
+        })
+        .collect()
+}
+
+/// What the model is told when it asks for a skill it cannot have.
+pub fn no_such_skill(id: &str) -> String {
+    format!(
+        "Unable to load skill {id}: no skill has that id, or it is one that only the developer \
+         starts. They do that by writing @{id} in a request."
+    )
 }
 
 /// Parses `skill://<id>` or `skill://<id>/<relative-path>`, rejecting empty ids,

@@ -259,7 +259,9 @@ only when a task matches.
 
 To use a skill directly, write `@` and its folder name in your request
 (`@release ship 1.2`). A skill without a `description`, or with
-`disable-model-invocation: true`, is only used when you name it. When two folders
+`disable-model-invocation: true`, is only used in a request that names it: the helper
+can neither open it nor read its files otherwise. The same goes for a skill from the
+**Skills** page with **Use it on its own when a request fits** off. When two folders
 hold a skill with the same name, the project's `.opencode` copy wins. Files over
 256 KB are ignored, and a rule that denies `skill` for a name hides that skill.
 
