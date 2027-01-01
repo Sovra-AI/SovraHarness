@@ -16,7 +16,7 @@
   <tr>
     <td align="center" bgcolor="#1b1c22">
       <sub><strong>🟣 GITHUB MAIN · CURRENT VERSION</strong></sub><br>
-      <strong>0.83.1</strong> <!-- sovra-source-version --><br>
+      <strong>0.84.0</strong> <!-- sovra-source-version --><br>
       <sub>Build from source</sub>
     </td>
   </tr>
@@ -112,7 +112,7 @@ Add public/private GitHub plugins or a folder.
 | [Raspberry Pi](https://github.com/Sovra-AI/sovra-raspberry-pi) | Build for Raspberry Pi and Pico boards. |
 | [BeagleBone](https://github.com/Sovra-AI/sovra-beaglebone) | Build BeagleBone projects. |
 | [Small boards](https://github.com/Sovra-AI/sovra-microcontrollers) | Program a connected board. |
-| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux computer pool (not normal Windows or Mac). |
+| [Computer pool](https://github.com/Sovra-AI/sovra-compute-pool) | Linux computer pool (not a normal Windows or Mac). |
 | [Supabase](https://github.com/Sovra-AI/sovra-supabase) | Add sign-in and files. |
 | [Claude](https://github.com/Sovra-AI/sovra-claude) | Use Claude for coding in your projects. |
 | [Codex](https://github.com/Sovra-AI/sovra-codex) | Use Codex for coding in your projects. |
@@ -146,7 +146,7 @@ Train a small model or teach a downloaded chat model with your text.
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Try <code>/groups</code> or <a href="docs/agent-loop.md#deep-research-in-chat">/deep-research</a> for <a href="docs/skills-and-file-knowledge.md#find-and-use-a-skill">help in Chat</a>.</td>
     <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Switch projects and follow sessions with Antigravity</a> from your phone.</td>
-    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
+    <td width="33%" valign="top"><b><a href="docs/knowledge.md">Knowledge</a></b><br>One page: search, about you, folders, people, map.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>One page: boards, chats, files, meetings.</td>
@@ -323,9 +323,9 @@ Found a bug? [Report it](docs/bug-reports.md). Helping out? Read [Contributing](
 
 ## License
 
-Free to use with commercial limits under [LICENSE](LICENSE) (Sustainable Use License, fair-code, not OSI open-source).
+Sovra is free to use, with limits on commercial use. [LICENSE](LICENSE) is Sovra's Sustainable Use License, a fair-code license, not an OSI open-source license.
 
-It applies only to source on `main`. Files with `.ee.` in the name, or `.ee` in the folder, are under [LICENSE_EE.md](LICENSE_EE.md).
+It covers only source on `main`. Files with `.ee.` in the name, or `.ee` in the folder, are under [LICENSE_EE.md](LICENSE_EE.md).
 
 <br>
 

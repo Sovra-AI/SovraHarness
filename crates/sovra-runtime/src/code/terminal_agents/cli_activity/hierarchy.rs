@@ -1,11 +1,12 @@
 //! Only associate helpers when their provider records the relationship.
 use super::{
-    Agent, Connection, Path, PathBuf, Provider, Remembered, file, identifier, owned, parse_json,
-    read_json, session,
+    Agent, Connection, Folders, Path, Provider, Remembered, file, identifier, names, owned,
+    parse_json, session,
 };
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
     fs,
     io::{Read as _, Seek as _, SeekFrom},
     os::unix::fs::MetadataExt as _,
@@ -79,17 +80,11 @@ impl Child {
             .find_map(|line| serde_json::from_slice(line).ok())
     }
 
-    fn belongs_in_project(
-        &self,
-        id: &str,
-        parent: &str,
-        folder: &str,
-        projects: &[String],
-    ) -> bool {
+    fn belongs_in_project(&self, id: &str, parent: &str, folder: &str, projects: &Folders) -> bool {
         self.agent_id == id
             && self.session_id == parent
             && self.is_sidechain
-            && (self.cwd == folder || super::in_project(&self.cwd, projects))
+            && (self.cwd == folder || projects.hold(&self.cwd))
     }
 }
 
@@ -98,7 +93,7 @@ pub(super) fn verify_child_in_project(
     id: &str,
     parent: &str,
     folder: &str,
-    projects: &[String],
+    projects: &Folders,
 ) -> bool {
     Child::read(head).is_some_and(|child| child.belongs_in_project(id, parent, folder, projects))
 }
@@ -107,27 +102,19 @@ fn scan_claude_subagent_dir(
     children: &Path,
     row: &Agent,
     parent: &str,
-    projects: &[String],
+    projects: &Folders,
     active_subagents: &BTreeMap<String, Option<String>>,
     budget: &mut usize,
     out: &mut Vec<Agent>,
 ) {
     static HELPERS: LazyLock<Remembered<(Child, Option<u64>)>> = LazyLock::new(Remembered::default);
     static LABELS: LazyLock<Remembered<Label>> = LazyLock::new(Remembered::default);
-    if !owned(children, true) {
-        return;
-    }
-    for entry in fs::read_dir(children)
-        .into_iter()
-        .flatten()
-        .take(1024)
-        .flatten()
-    {
+    for name in names(children).iter().take(1024) {
         if *budget == 0 {
             return;
         }
         *budget -= 1;
-        let name = entry.file_name();
+        let path = children.join(name);
         let Some(id) = name
             .to_str()
             .and_then(|s| s.strip_prefix("agent-"))
@@ -136,7 +123,7 @@ fn scan_claude_subagent_dir(
         else {
             continue;
         };
-        let Some((found, updated_at)) = HELPERS.get(&entry.path(), |f| {
+        let Some((found, updated_at)) = HELPERS.get(&path, |f| {
             let modified = f
                 .metadata()
                 .ok()
@@ -156,7 +143,7 @@ fn scan_claude_subagent_dir(
         child.updated_at = updated_at;
         child.parent_session_id = Some(parent.to_owned());
         child.is_subagent = true;
-        let meta = LABELS.get(&entry.path().with_extension("meta.json"), |f| {
+        let meta = LABELS.get(&path.with_extension("meta.json"), |f| {
             parse_json::<Label>(f, 8192)
         });
         child.title = meta
@@ -182,7 +169,7 @@ fn scan_claude_subagent_dir(
 pub(super) fn claude_helpers(
     path: &Path,
     row: &Agent,
-    projects: &[String],
+    projects: &Folders,
     active_subagents: &BTreeMap<String, Option<String>>,
     budget: &mut usize,
     out: &mut Vec<Agent>,
@@ -237,7 +224,7 @@ struct Label {
     worktree_branch: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct GrokSubagentMeta {
     parent_session_id: String,
     child_session_id: String,
@@ -256,19 +243,12 @@ pub(super) fn grok_subagent_meta(
     parent_id: &str,
     out: &mut BTreeMap<String, GrokChildMeta>,
 ) -> bool {
+    static HELPERS: LazyLock<Remembered<GrokSubagentMeta>> = LazyLock::new(Remembered::default);
     let children = parent_dir.join("subagents");
-    if !owned(&children, true) {
-        return false;
-    }
     let mut any_running = false;
-    for entry in fs::read_dir(&children)
-        .into_iter()
-        .flatten()
-        .take(1024)
-        .flatten()
-    {
-        let meta_path = entry.path().join("meta.json");
-        let Some(meta): Option<GrokSubagentMeta> = read_json(&meta_path, 65536) else {
+    for name in names(&children).iter().take(1024) {
+        let meta_path = children.join(name).join("meta.json");
+        let Some(meta) = HELPERS.get(&meta_path, |f| parse_json(f, 65536)) else {
             continue;
         };
         if meta.parent_session_id != parent_id
@@ -314,7 +294,10 @@ struct Spawn {
 #[derive(Default)]
 struct Cursor {
     inode: u64,
+    /// Where the first record begins that was not complete yet.
     offset: u64,
+    /// How far the feed was read.
+    read: u64,
     children: Vec<String>,
 }
 
@@ -325,18 +308,23 @@ pub(super) struct Feeds {
 }
 
 impl Feeds {
-    pub(super) fn include(&mut self, path: PathBuf, parent: &str) {
-        static INDEX: LazyLock<Mutex<BTreeMap<PathBuf, Cursor>>> = LazyLock::new(Mutex::default);
-        let Some(mut f) = file(&path) else { return };
-        let Ok(info) = f.metadata() else { return };
+    pub(super) fn include(&mut self, path: &Path, parent: &str) {
+        static INDEX: LazyLock<Mutex<HashMap<OsString, Cursor>>> = LazyLock::new(Mutex::default);
+        // A feed only grows, so its length says whether there is more to read.
+        let Some(info) = fs::symlink_metadata(path)
+            .ok()
+            .filter(fs::Metadata::is_file)
+        else {
+            return;
+        };
         let Ok(mut index) = INDEX.try_lock() else {
             return;
         };
-        if index.len() >= 1024 && !index.contains_key(&path) {
+        if index.len() >= 1024 && !index.contains_key(path.as_os_str()) {
             return;
         }
-        let cursor = index.entry(path).or_default();
-        if cursor.inode != info.ino() || cursor.offset > info.len() {
+        let cursor = index.entry(path.as_os_str().to_owned()).or_default();
+        if cursor.inode != info.ino() || cursor.read > info.len() {
             *cursor = Cursor {
                 inode: info.ino(),
                 ..Cursor::default()
@@ -345,12 +333,13 @@ impl Feeds {
         for child in &cursor.children {
             self.links.insert(child.clone(), parent.into());
         }
-        if cursor.offset == info.len()
+        if cursor.read == info.len()
             || self.bytes >= 64 * 1024 * 1024
             || cursor.children.len() >= 1024
         {
             return;
         }
+        let Some(mut f) = file(path) else { return };
         let Ok(_) = f.seek(SeekFrom::Start(cursor.offset)) else {
             return;
         };
@@ -359,6 +348,7 @@ impl Feeds {
             return;
         }
         self.bytes += buf.len();
+        cursor.read = cursor.offset + u64::try_from(buf.len()).unwrap_or_default();
         // Revisit an incomplete final record next time. Skip oversized records.
         let end = buf
             .iter()

@@ -187,8 +187,12 @@ large text/source files with fixed-size buffers: UTF-8, BOM-marked
 UTF-16/32 in either byte order, conservatively inferred BOM-less UTF-16, and
 detected legacy encodings such as Windows-1252/874, Shift-JIS, ISO-2022-JP and GBK.
 This includes files beyond 20 MiB and text beyond 4 MiB. Its two-pass hash check and transaction prevent
-partial or changing sources from becoming current citations. Refresh reuses an
-unchanged version; cancellation retains the prior version. The decoder carries
+partial or changing sources from becoming current citations. A large text file that only grows
+while it is being read, as a log does, is read up to where it ended when the reading began.
+Half a letter at the end of a large Unicode text, which a program leaves that writes in
+blocks, is left out until the rest of it is there.
+Any other file that changes while it is being read keeps what was read from it before, and
+**What could not be read** says so. Reading again reuses an unchanged version; cancellation retains the prior version. The decoder carries
 incomplete characters, surrogate pairs and encoding escape state across read
 boundaries, rejects malformed input for the selected encoding without inventing
 replacement characters, and labels inferred encodings. Legacy inference examines
@@ -196,31 +200,33 @@ the whole source in fixed buffers after the Unicode attempt fails; a long ASCII
 header is not taken as proof of UTF-8. Inference can be ambiguous, so check the
 saved-text preview when characters look wrong. Rich-document formats still use the bounded document readers
 and report unsupported or oversized content explicitly. Folder inclusion controls,
-inventory filters and saved-text previews are in **Knowledge → Files**. See
+inventory filters and saved-text previews are in **Knowledge → Folders**. See
 [folder indexing](skills-and-file-knowledge.md).
 
-Open **Knowledge**, then **Files**. **Search your knowledge** stays on the page,
-with **Files** below it. Secondary tools sit behind **More in Knowledge** (closed
-until opened): **What has happened**, **Relationships & categories**, **About you**,
-**People**, and **Guide**. **Overview** folds them back up. Use **Add folders**, **Browse all
-files**, or a folder's **Browse files** and **Scan report**. **Search files** shows
-up to 20 saved passages. **Save this answer** keeps the file, the lines, the wording
-(at most 32,768 bytes), and the day (on your own clock) that version was read. The
-card stays under **Answers you saved**; saving that passage again keeps one card.
-A later edit of the file does not replace that saved wording. See
-[Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read).
-Browsing and the scan report replace the folder list until **Back to folders**.
-Folder settings show up to three of the saved notice examples and **Open full scan
-report**. A folder card says whether changes are noticed as they happen, with regular
-checks besides, or found only by the checks. A check comes every 15 minutes. A folder that
+Open **Knowledge**, then **Folders**. Each folder is one line that says how far reading
+is. Choose it to open its files and **Settings for this folder**, or choose **See every
+file**. **Search in files** shows up to 20 saved passages. **Save this answer** keeps the
+file, the lines, the wording (at most 32,768 bytes), and the day (on your own clock) that
+version was read. It stays under **Saved answers**, where it can be opened and removed;
+saving that passage again keeps one. A later edit of the file does not replace that saved
+wording. See [Save the wording you read](skills-and-file-knowledge.md#save-the-wording-you-read).
+
+An open folder, file or answer stands beside the list, or takes its place in a narrow
+window until **Back to folders**. An open file shows its saved words part by part and its
+**Earlier versions**. A folder says whether changes are noticed as they happen, or looked for
+now and then. A check comes every 15 minutes. A folder that
 takes long to look through is checked less often: after ten times as long as the last scan
 took, at most two hours. After a change it is looked through again at the earliest after 30 seconds, or four
-times as long as the last scan took, at most 15 minutes. **Pause updates** and **Resume
-updates** change that preference; **Cancel** during a scan also pauses it.
-Folder summaries also flag notices while settings are closed. A completed scan
-with saved notices, skips or failures says to review notices and points to Scan
-report. This uses the presence of notices rather than treating the capped example
-list as a total count; full counts remain in the report.
+times as long as the last scan took, at most 15 minutes. A large file that changes again soon
+after it was read, such as a log a program keeps writing to, waits longer: one minute for each
+MiB it holds, at most two hours. When it could not be read because what was already in it
+changed meanwhile, it is tried again after an eighth of that. Until then a search finds what the last reading saved,
+including text that has been taken out of the file since. **Read again**, in the folder's
+settings, reads it at once. **Keep up to date by itself** changes that preference; **Stop**
+during a scan also turns it off. The folder's line then ends with **Updates are paused**,
+and its page has **Resume updates**. Reading the folder again does not turn them back on.
+A folder where something was left out or not read in full says so on its line and, when
+open, offers **What could not be read**, which has every file and the reason.
 
 The native picker accepts one or more folders. A selection is a single runtime
 request, so selecting more than 16 folders does not overflow the mutation queue.
@@ -260,19 +266,19 @@ picture or recording payloads. A strictly two-tone PNG, BMP, TIFF, GIF, portable
 bitmap, or SVG — at most 4 MiB, 4,096 pixels a side, and 1,048,576 pixels — can be
 stored as a black-foreground mask (white and transparent count as background) for
 later measurement. Other colours are not reduced to a mask. Its document budgets are independent of chat
-attachments and are selectable per folder in **Folder settings → Document reading**:
+attachments and are selectable per folder under **How large a document may be**, in **Settings for this folder**:
 
 | Choice | Source file | Extracted text | Total unpacked content |
 | --- | --- | --- | --- |
-| Lower memory | 64 MiB | 16 MiB | 64 MiB |
-| Standard (default) | 256 MiB | 64 MiB | 256 MiB |
-| Large documents | 1 GiB | 256 MiB | 1 GiB |
+| Smaller documents | 64 MiB | 16 MiB | 64 MiB |
+| Most documents (default) | 256 MiB | 64 MiB | 256 MiB |
+| Very large documents | 1 GiB | 256 MiB | 1 GiB |
 
 These are working budgets, not a promise that every codec accepts every document
 under those sizes. Codec-specific part limits, nesting, decompression ratios and
 window limits still apply. XZ and LZMA decoder memory stays at 64 MiB. A Zstandard
 window uses that folder's unpacked-content budget, not a fixed 64 MiB. Peak memory can be several times source size. Existing
-folders without a saved choice get Standard. Changing the budget refreshes that
+folders without a saved choice get **Most documents**. Changing the budget refreshes that
 folder, and representation keys include the chosen budget so a more restrictive
 read cannot silently reuse a representation produced under a larger budget.
 Indexed archives have no fixed entry-count ceiling; expansion and output are
@@ -291,10 +297,10 @@ Decoder processing warnings and per-input errors are retained as reader notes,
 separate from source text. Indexed documents with usable text and a reported
 problem have **Partial text** status. Documents inside archives share this path;
 unread archive media, inspection-only members and first-stream-only BZip2 reads
-also disclose the limitation. The full scan report includes a partial-read category.
+also disclose the limitation. **What could not be read** has **Partly read** as a choice of its own.
 A note is at most 2 KB. When the warnings do not fit, each kind of problem is named
 once, with how many parts it affects and the first three names. The index saves the
-note with the file's version; the catalogue, history and scan report refer to it.
+note with the file's version; the catalogue, history and **What could not be read** refer to it.
 Longer notes from earlier versions of Sovra are shortened in the background, except
 those that belong to a saved summary, which would otherwise count as out of date.
 Warnings survive reopening and version reuse; a repaired source becomes a new

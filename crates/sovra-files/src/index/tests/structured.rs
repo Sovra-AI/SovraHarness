@@ -86,7 +86,7 @@ fn database_budget_keeps_partial_rows_and_reports_how_to_read_the_rest() {
                 .note
                 .as_deref()
                 .unwrap()
-                .contains("Folder settings")
+                .contains("Settings for this folder")
         );
         assert_eq!(search(store, "Lastdatabaserowneedle"), []);
         let report = store

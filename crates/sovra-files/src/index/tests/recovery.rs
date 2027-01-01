@@ -100,7 +100,7 @@ fn inaccessible_subfolders_keep_their_sources_and_do_not_stop_siblings_or_retire
         assert!(
             page.notices
                 .iter()
-                .any(|n| n.path == path && n.message.contains("permission")),
+                .any(|n| n.path == path && n.message.contains("not allowed to open")),
             "{page:?}"
         );
     }

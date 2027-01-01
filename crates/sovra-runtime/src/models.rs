@@ -74,6 +74,43 @@ enum HarnessRequest {
         String,
         tokio::sync::oneshot::Sender<Result<ModelKey, String>>,
     ),
+    /// Switches remembering on or off for somebody who is not at the window, and
+    /// says whether the choice was saved.
+    SetRemembering(bool, tokio::sync::oneshot::Sender<Result<(), String>>),
+}
+
+/// The switch "Remember things from my chats", without the other settings.
+#[derive(Clone)]
+pub(crate) struct RememberingSwitch {
+    requests: Sender<HarnessRequest>,
+    control: crate::remembering::MemoryControl,
+    enabled: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RememberingSwitch {
+    pub(crate) async fn set(&self, on: bool) -> Result<(), String> {
+        request_remembering(&self.control, &self.enabled, on);
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.requests
+            .send(HarnessRequest::SetRemembering(on, reply))
+            .await
+            .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?;
+        answer
+            .await
+            .map_err(|_| "Model settings are unavailable. Restart Sovra.".to_owned())?
+    }
+}
+
+/// Off holds from this moment on, before the choice is saved.
+fn request_remembering(
+    control: &crate::remembering::MemoryControl,
+    enabled: &std::sync::atomic::AtomicBool,
+    on: bool,
+) {
+    control.request(on);
+    if !on {
+        enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Hands out harnesses for the selected chat model or a chosen one.
@@ -243,13 +280,21 @@ impl ModelsRuntime {
         }
     }
 
+    pub(crate) fn remembering_switch(&self) -> RememberingSwitch {
+        RememberingSwitch {
+            requests: self.harness_requests.clone(),
+            control: self.memory_control.clone(),
+            enabled: self.memory_enabled.clone(),
+        }
+    }
+
     pub(crate) fn send(&self, command: ModelCommand) {
         if let ModelCommand::SetAgentSettings { settings } = &command {
-            self.memory_control.request(settings.memory_enabled);
-            if !settings.memory_enabled {
-                self.memory_enabled
-                    .store(false, std::sync::atomic::Ordering::SeqCst);
-            }
+            request_remembering(
+                &self.memory_control,
+                &self.memory_enabled,
+                settings.memory_enabled,
+            );
         }
         let _ = self.commands.try_send(command);
     }
@@ -508,6 +553,9 @@ impl ModelActor {
                         }
                         HarnessRequest::ResolveCodeModel(reference, reply) => {
                             let _ = reply.send(sovra_core::code::configured_model_key(&reference, &self.saved.connections));
+                        }
+                        HarnessRequest::SetRemembering(on, reply) => {
+                            let _ = reply.send(self.set_remembering(on).await.map_err(|error| error.0));
                         }
                     }
                 }
@@ -873,6 +921,21 @@ impl ModelActor {
         let repository = self.repository.clone();
         let connection = connection.clone();
         blocking(move || repository.credential(&connection)).await
+    }
+
+    /// The window's own change of settings, with only this switch moved. Saying
+    /// again what is saved already changes nothing.
+    async fn set_remembering(&mut self, on: bool) -> Result<(), ModelError> {
+        let mut settings = self.saved.preferences.agent_settings.clone();
+        if self.loaded && settings.memory_enabled == on {
+            self.memory_enabled
+                .store(on, std::sync::atomic::Ordering::Relaxed);
+            self.publish_memory().await;
+            return Ok(());
+        }
+        settings.memory_enabled = on;
+        self.command(ModelCommand::SetAgentSettings { settings })
+            .await
     }
 
     async fn persist(&self, saved: SavedModels) -> Result<(), ModelError> {

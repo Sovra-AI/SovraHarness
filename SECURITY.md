@@ -356,6 +356,23 @@ and startup does not allow phone control until Sovra is unlocked and signed in
 locally. Use the computer to sign out of Sovra, unlock or manage encryption,
 change Development mode or copy its connection command.
 
+A paired phone can read and change Knowledge while Sovra is unlocked and signed in,
+also while no window is open. It can read every saved detail, the corrected and removed
+ones too, the title of the chat it came from and which project that chat is in. Unless
+you removed the detail, it can read the words you said as well. It can read the full path
+and state of each connected folder, passages a search finds in your files, the words in a
+file behind something that waits for a yes, links found in files, the matching words of
+your projects and saved work, and the names, phone numbers, email addresses and Telegram
+chats of the people Sovra knows. It can
+save, correct and remove a detail, switch remembering on or off, answer what waits for a
+yes or no, have a connected folder read again and stop a reading. These changes need no
+second yes on the computer.
+The messages have no way to add or remove a folder, choose a search helper or an AI
+service, mark anything for training, join people or message somebody. An id from a phone
+is only looked up among what is there and is never used as a path. Questions from a
+folder you removed are not shown. Anyone holding your unlocked phone can do all of this:
+disconnect a lost phone on the computer.
+
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
 up to 20 group names from the paired computer. It carries no member names,
@@ -818,7 +835,7 @@ Sovra copies the text of files in a connected folder into its own index, which i
 encrypted. On Linux it never reads the kernel's view of running programs and devices
 (`/proc`, `/sys` and others like them): the environment of a program can hold passwords
 and keys. Such a folder cannot be connected, and inside a connected folder it is left
-out and named in the scan report. So are network drives, connected services, temporary
+out and named under **What could not be read**. So are network drives, connected services, temporary
 storage and read-only images, unless that folder was connected itself. macOS and Windows
 have no such rule. A file that holds more or less data than its size states is refused
 on every system.

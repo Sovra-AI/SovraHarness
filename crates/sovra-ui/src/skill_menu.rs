@@ -15,6 +15,7 @@ use sovra_core::NavTab;
 use sovra_core::skills::{Offered, Skill, SkillAction, SkillKind, slash_query};
 
 use crate::design::{self, SovraStyled as _, TextRole};
+use crate::knowledge_view::KnowledgePlace;
 use crate::shell::Shell;
 
 /// How long a set-up waits for its plugin to be added before giving up.
@@ -777,10 +778,17 @@ impl Shell {
             SkillAction::Training => self.select_tab(NavTab::Training, cx),
             SkillAction::Models => self.select_tab(NavTab::Models, cx),
             SkillAction::ExploreKnowledge => {
-                self.select_tab(NavTab::Knowledge, cx);
-                self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Explore, cx);
+                self.clear_composer(window, cx);
+                self.find_in_knowledge(arguments, window, cx);
             }
-            SkillAction::Knowledge => self.select_tab(NavTab::Knowledge, cx),
+            SkillAction::Knowledge => {
+                self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Home, cx);
+            }
+            SkillAction::AboutYou => {
+                self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::AboutYou, cx);
+            }
             SkillAction::Schedules => self.select_tab(NavTab::Schedules, cx),
             SkillAction::Workflows => {
                 // With words it is a request to Sovra's helper, who answers
@@ -1006,16 +1014,19 @@ impl Shell {
             SkillAction::ConfirmHelper => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Happened, cx);
                 self.confirm_offered_helper(arguments, cx);
             }
             SkillAction::TryHelperFirst => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Happened, cx);
                 self.ask_which_helper(cx);
             }
             SkillAction::LabelTeaching => {
                 self.clear_composer(window, cx);
                 self.select_tab(NavTab::Knowledge, cx);
+                self.open_knowledge(KnowledgePlace::Happened, cx);
                 self.ask_what_to_teach(cx);
             }
         }
@@ -1422,7 +1433,7 @@ mod tests {
             click_visible(window, "skill-search", cx);
             window.input("groujp", cx);
             window.render_frame(cx);
-            let index = card_with_title(window, "Sovra Groups for family or work");
+            let index = card_with_title(window, "Sovra Groups for family or work", cx);
             click_visible(window, ("skill-help", index), cx);
             window.render_frame(cx);
             assert!(window.find("chat-skill-help").visible());
@@ -1591,7 +1602,7 @@ mod tests {
             for action in ["skill-try-example", "skill-use"] {
                 shell.update(cx, |shell, cx| shell.select_tab(NavTab::Skills, cx));
                 window.render_frame(cx);
-                let index = card_with_title(window, "See your MCP servers and tools");
+                let index = card_with_title(window, "See your MCP servers and tools", cx);
                 click_visible(window, (action, index), cx);
                 window.render_frame(cx);
                 assert_eq!(shell.read(cx).state.active_tab, NavTab::Chat);
@@ -2816,7 +2827,7 @@ for two";
                         .expect("sign-in is discoverable")
                         .friendly_card_copy()
                         .friendly_title;
-                    let index = card_with_title(window, &title);
+                    let index = card_with_title(window, &title, cx);
                     // A no-argument action has one card button, with no
                     // redundant example action.
                     assert!(window.try_find(("skill-try-example", index)).is_none());
@@ -2875,7 +2886,7 @@ for two";
             let copy = web.friendly_card_copy();
             window.click("skill-filter-research", cx);
             window.render_frame(cx);
-            let index = card_with_title(window, &copy.friendly_title);
+            let index = card_with_title(window, &copy.friendly_title, cx);
             let label = window
                 .find(("skill-card-text", index))
                 .label()
@@ -2928,7 +2939,7 @@ for two";
             let service_copy = service.friendly_card_copy();
             let service_use = format!("/{} ", service.name);
             assert_ne!(service_copy.sample_draft, service_use);
-            let service_index = card_with_title(window, &service_copy.friendly_title);
+            let service_index = card_with_title(window, &service_copy.friendly_title, cx);
             shell.update(cx, |shell, cx| {
                 shell.fill_composer_draft("Keep my unfinished question", window, cx);
             });
@@ -2975,8 +2986,8 @@ for two";
                 .find("files")
                 .expect("files")
                 .friendly_card_copy();
-            assert!(card_with_title_opt(window, &files.friendly_title).is_none());
-            assert!(card_with_title_opt(window, &copy.friendly_title).is_some());
+            assert!(card_with_title_opt(window, &files.friendly_title, cx).is_none());
+            assert!(card_with_title_opt(window, &copy.friendly_title, cx).is_some());
             for _ in 0..web.name.chars().count() {
                 window.press("backspace", cx);
             }
@@ -3019,7 +3030,7 @@ for two";
             window.render_frame(cx);
             click_visible(window, "skill-filter-custom", cx);
             window.render_frame(cx);
-            let personal = card_with_title(window, "Sunday soup");
+            let personal = card_with_title(window, "Sunday soup", cx);
             assert!(window.find(("skill-edit", personal)).visible());
             click_visible(window, ("skill-edit", personal), cx);
             window.render_frame(cx);
@@ -3479,8 +3490,8 @@ for two";
                     assert!(window.find("sovra-skills-view").visible());
                     assert!(window.try_find("skills-how-it-works").is_none());
                     // The card shown first on the page, whichever skill that is.
-                    let first = (0usize..)
-                        .map_while(|index| {
+                    let first = (0..sovra_core::skills::MAX_SKILLS)
+                        .filter_map(|index| {
                             window
                                 .try_find(("skill-use", index))
                                 .map(|found| (index, found.bounds().top()))
@@ -3529,7 +3540,7 @@ for two";
             assert!(!copy.sample_draft.starts_with('/'));
             window.click("skill-filter-specialists", cx);
             window.render_frame(cx);
-            let index = card_with_title(window, &copy.friendly_title);
+            let index = card_with_title(window, &copy.friendly_title, cx);
             let label = window
                 .find(("skill-card-text", index))
                 .label()
@@ -3554,19 +3565,44 @@ for two";
         .unwrap();
     }
 
-    fn card_with_title(window: &Window, title: &str) -> usize {
-        match card_with_title_opt(window, title) {
+    fn card_with_title(window: &mut Window, title: &str, cx: &mut gpui_kit::App) -> usize {
+        match card_with_title_opt(window, title, cx) {
             Some(index) => index,
             None => panic!("missing card {title}"),
         }
     }
 
-    fn card_with_title_opt(window: &Window, title: &str) -> Option<usize> {
-        (0..sovra_core::skills::MAX_SKILLS).find(|&index| {
-            window
-                .try_find(("skill-card-text", index))
-                .is_some_and(|card| card.label().is_some_and(|label| label.contains(title)))
-        })
+    /// Goes through the library from its top until the card is there. Only the cards near
+    /// what is on screen are drawn.
+    fn card_with_title_opt(
+        window: &mut Window,
+        title: &str,
+        cx: &mut gpui_kit::App,
+    ) -> Option<usize> {
+        let page = "sovra-skills-view";
+        let wheel = |window: &mut Window, by: gpui_kit::Pixels, cx: &mut gpui_kit::App| {
+            let by = gpui_kit::point(px(0.), by);
+            window.scroll(page, gpui_kit::ScrollDelta::Pixels(by), cx);
+            window.render_frame(cx);
+            window.find("skills-column").bounds().top()
+        };
+        let mut top = wheel(window, px(1_000_000.), cx);
+        loop {
+            let found = (0..sovra_core::skills::MAX_SKILLS).find(|&index| {
+                window
+                    .try_find(("skill-card-text", index))
+                    .is_some_and(|card| card.label().is_some_and(|label| label.contains(title)))
+            });
+            if found.is_some() {
+                return found;
+            }
+            let step = window.find(page).bounds().size.height;
+            let next = wheel(window, -step, cx);
+            if next == top {
+                return None;
+            }
+            top = next;
+        }
     }
 
     /// Wheel toward a control until its bounds sit in the window. A negative

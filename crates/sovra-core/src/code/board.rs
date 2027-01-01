@@ -1046,23 +1046,34 @@ impl AgentBoard {
     /// that agent's title. Copies are separate, so nothing is lost; the two changes
     /// have to be put together at the end, and it is better to know early.
     pub fn overlaps(&self, id: &str) -> Vec<(String, String)> {
-        let Some(card) = self.cards.get(id) else {
-            return Vec::new();
-        };
-        self.others_in_project(id)
+        let card = self.cards.get(id);
+        card.into_iter()
+            .flat_map(|card| self.overlapping(card))
+            .map(|(path, other)| (path.clone(), other.title.clone()))
+            .collect()
+    }
+
+    /// How many [`Self::overlaps`] there are for one of the board's cards.
+    pub fn overlap_count(&self, card: &AgentCard) -> usize {
+        self.overlapping(card).count()
+    }
+
+    fn overlapping<'a>(
+        &'a self,
+        card: &'a AgentCard,
+    ) -> impl Iterator<Item = (&'a String, &'a AgentCard)> {
+        self.others_in_project(&card.id)
             // One that finished before Sovra restarted still holds its changes.
             .filter(|other| other.state != AgentState::Quiet || other.waits_to_be_brought_in())
             // Two agents in one copy (a fork of an agent shares its copy) hold the
             // same files there: nothing of theirs has to be put together.
-            .filter(|other| {
+            .filter(move |other| {
                 !(card.own_copy && other.own_copy && same_folder(&other.folder, &card.folder))
             })
-            .flat_map(|other| {
-                card.files
-                    .intersection(&other.files)
-                    .map(|path| (path.clone(), other.title.clone()))
+            .flat_map(move |other| {
+                let shared = card.files.intersection(&other.files);
+                shared.map(move |path| (path, other))
             })
-            .collect()
     }
 
     /// The other agents started under the same overall goal as `id`.

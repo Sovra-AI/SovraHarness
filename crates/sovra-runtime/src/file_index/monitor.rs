@@ -109,6 +109,9 @@ impl Monitors {
             if scanned == Some(root.id.as_str()) {
                 // Includes the first scan immediately after a folder is added.
                 scope.schedule.finished(now, root.progress.elapsed_ms);
+                if let Some(wait) = root.progress.look_again_ms {
+                    scope.schedule.look_again(now, wait);
+                }
             }
             let work_store = store.clone();
             let work_root = root.clone();

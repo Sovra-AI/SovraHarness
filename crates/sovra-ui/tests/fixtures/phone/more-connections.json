@@ -45,7 +45,7 @@
       }
     },
     {
-      "target": "d8da01ccfad38a87",
+      "target": "2c35e821dcffafa1",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -65,7 +65,7 @@
       }
     },
     {
-      "target": "a7a31be7634f0f21",
+      "target": "c4cc787f0d584ae4",
       "visible": true,
       "bounds": {
         "x": 256.0,
@@ -75,7 +75,7 @@
       }
     },
     {
-      "target": "1de20d705726d22b",
+      "target": "87bf8c7d555e5eae",
       "label": "Collapse sidebar",
       "role": "Button",
       "visible": true,
@@ -87,7 +87,7 @@
       }
     },
     {
-      "target": "b1d30f56c97b5b86",
+      "target": "87b223bb5f0114ea",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -97,7 +97,7 @@
       }
     },
     {
-      "target": "e459a54b8a904b32",
+      "target": "d66d1b361fc43cb2",
       "label": "Connections",
       "role": "ScrollView",
       "visible": true,
@@ -109,7 +109,7 @@
       }
     },
     {
-      "target": "558ca70024d334ad",
+      "target": "158892fa5873a61f",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
@@ -121,7 +121,7 @@
       }
     },
     {
-      "target": "02790a6977720701",
+      "target": "e6c07291c36a3e10",
       "label": "Check links",
       "role": "Button",
       "visible": true,
@@ -133,7 +133,7 @@
       }
     },
     {
-      "target": "0f22d02975f1f107",
+      "target": "efccf13ebc3fd723",
       "label": "Chat",
       "role": "Button",
       "visible": true,
@@ -146,7 +146,7 @@
       }
     },
     {
-      "target": "66d60a9a2dd05f34",
+      "target": "4e81a4e4721c2c6e",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -156,7 +156,7 @@
       }
     },
     {
-      "target": "032dfc906837fe10",
+      "target": "0741c543e99f7db4",
       "label": "Sidebar navigation",
       "role": "ScrollView",
       "visible": true,
@@ -168,7 +168,7 @@
       }
     },
     {
-      "target": "465a66741d900e57",
+      "target": "fda678626ec8980b",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -178,7 +178,7 @@
       }
     },
     {
-      "target": "4ae2f13ae64f8841",
+      "target": "eeec23d5c926a340",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -191,7 +191,7 @@
       }
     },
     {
-      "target": "42dfb18d1f35ce2d",
+      "target": "ac5ca32aea8ddab4",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -201,7 +201,7 @@
       }
     },
     {
-      "target": "0ab67fc38710900d",
+      "target": "35a0c327db42392c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -211,7 +211,7 @@
       }
     },
     {
-      "target": "74c933bc89c48efc",
+      "target": "f02f78797ff96453",
       "label": "Sovra on your phone",
       "visible": true,
       "bounds": {
@@ -222,7 +222,7 @@
       }
     },
     {
-      "target": "e3797d829ec25d61",
+      "target": "b00c1d5add2c36e0",
       "label": "Code",
       "role": "Button",
       "visible": true,
@@ -235,7 +235,7 @@
       }
     },
     {
-      "target": "0c1db65b1fec7538",
+      "target": "61a77c8a31ffabc0",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -245,7 +245,7 @@
       }
     },
     {
-      "target": "07dad04b577bfa1a",
+      "target": "f4de28c106c7cdc7",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -255,7 +255,7 @@
       }
     },
     {
-      "target": "4ea19582d31b56de",
+      "target": "acb2bc775fb52d90",
       "label": "Skills",
       "role": "Button",
       "visible": true,
@@ -268,7 +268,7 @@
       }
     },
     {
-      "target": "c02069de67e0a835",
+      "target": "6be229eba95b7a48",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -278,7 +278,7 @@
       }
     },
     {
-      "target": "c9dbc65df6a86030",
+      "target": "b2d2eab97ba057d2",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -288,7 +288,7 @@
       }
     },
     {
-      "target": "a2be3a00acaa935e",
+      "target": "018c7b56ac39a495",
       "label": "Install on Android. Untested on a phone",
       "role": "Button",
       "visible": true,
@@ -300,7 +300,7 @@
       }
     },
     {
-      "target": "0634ee99c609e080",
+      "target": "938f2e7c5b2b4ae2",
       "label": "Install on iPhone or iPad. Untested on a phone",
       "role": "Button",
       "visible": true,
@@ -312,7 +312,7 @@
       }
     },
     {
-      "target": "37ee443a003262e5",
+      "target": "ed3d2adfaf9a5572",
       "label": "Plugins",
       "role": "Button",
       "visible": true,
@@ -325,7 +325,7 @@
       }
     },
     {
-      "target": "6c91aa2167c813e3",
+      "target": "f96d22bba127557d",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -335,7 +335,7 @@
       }
     },
     {
-      "target": "37d382ce066fb0bc",
+      "target": "fb57248297144b21",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -345,7 +345,7 @@
       }
     },
     {
-      "target": "6e4db1d5d8395b16",
+      "target": "d5ca61f7d6d395bd",
       "label": "Team",
       "role": "Button",
       "visible": true,
@@ -358,7 +358,7 @@
       }
     },
     {
-      "target": "0e4aa9440adfa09d",
+      "target": "de5d4a82d1802dd2",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -368,7 +368,7 @@
       }
     },
     {
-      "target": "0f4c689b603d163f",
+      "target": "cb9bdd73908bdac6",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -378,7 +378,7 @@
       }
     },
     {
-      "target": "539111455f4c7676",
+      "target": "0e0cae98586ced87",
       "label": "Artifacts",
       "role": "Button",
       "visible": true,
@@ -391,7 +391,7 @@
       }
     },
     {
-      "target": "7103cee4ed573006",
+      "target": "7267b101c5152c0f",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -401,7 +401,7 @@
       }
     },
     {
-      "target": "e5c99d63391f8be6",
+      "target": "0df0f0cf3e391089",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -411,7 +411,7 @@
       }
     },
     {
-      "target": "fcab4eb28de2ccdd",
+      "target": "f3cdb29c5d11f346",
       "label": "0 linked",
       "visible": true,
       "bounds": {
@@ -422,7 +422,7 @@
       }
     },
     {
-      "target": "31b04879bbd9dd83",
+      "target": "2839a25747f04c2b",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -432,7 +432,7 @@
       }
     },
     {
-      "target": "967d49a448d43a85",
+      "target": "380245a745001bcc",
       "label": "3 working on it",
       "visible": true,
       "bounds": {
@@ -443,7 +443,7 @@
       }
     },
     {
-      "target": "d180cb77752709de",
+      "target": "8775b19beea12dea",
       "label": "7 ready to add",
       "visible": true,
       "bounds": {
@@ -454,7 +454,7 @@
       }
     },
     {
-      "target": "af6af0d9ce1f2af6",
+      "target": "61618084125e3ed9",
       "label": "Schedules",
       "role": "Button",
       "visible": true,
@@ -467,7 +467,7 @@
       }
     },
     {
-      "target": "30307be1160adc15",
+      "target": "84b399840446b0cc",
       "label": "2",
       "visible": true,
       "bounds": {
@@ -478,7 +478,7 @@
       }
     },
     {
-      "target": "ae8a12580f383e31",
+      "target": "7b1d3182992980c6",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -488,7 +488,7 @@
       }
     },
     {
-      "target": "2715d37c250bb4c7",
+      "target": "0029684e8626123a",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -498,7 +498,7 @@
       }
     },
     {
-      "target": "ab3f183bdf8c0a91",
+      "target": "fb34ac26513b8fcb",
       "label": "Workflows",
       "role": "Button",
       "visible": true,
@@ -511,7 +511,7 @@
       }
     },
     {
-      "target": "3f6a19b1ca52bc63",
+      "target": "dac5f295078b8630",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -521,7 +521,7 @@
       }
     },
     {
-      "target": "0d1effb110a0980f",
+      "target": "e5587d38b6d65b06",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -531,7 +531,7 @@
       }
     },
     {
-      "target": "379cd9999c51c310",
+      "target": "2139aca991589b40",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -541,7 +541,7 @@
       }
     },
     {
-      "target": "f6aa50eed4a8069a",
+      "target": "8b3f1f3c680b7ff5",
       "label": "Find a connection",
       "role": "TextInput",
       "visible": true,
@@ -553,7 +553,7 @@
       }
     },
     {
-      "target": "8d8e061d88cac6a3",
+      "target": "27ee2bec21707e5c",
       "label": "Groups",
       "role": "Button",
       "visible": true,
@@ -566,7 +566,7 @@
       }
     },
     {
-      "target": "1c22ad1e73f221af",
+      "target": "4eb03def68bc09ee",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -576,7 +576,7 @@
       }
     },
     {
-      "target": "b417d7654e61eec0",
+      "target": "4133ca484ab8858e",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -586,7 +586,7 @@
       }
     },
     {
-      "target": "5690a0dbbd1b2888",
+      "target": "83ca75da1b59922f",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -596,7 +596,7 @@
       }
     },
     {
-      "target": "29210749a6770f0b",
+      "target": "64c5146219f42165",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -606,7 +606,7 @@
       }
     },
     {
-      "target": "dbc90d79082aa35a",
+      "target": "ebd81e58b2060134",
       "label": "Models",
       "role": "Button",
       "visible": true,
@@ -619,7 +619,7 @@
       }
     },
     {
-      "target": "f200a18831e883a8",
+      "target": "9421df00a877df19",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -629,7 +629,7 @@
       }
     },
     {
-      "target": "34228398e44273c7",
+      "target": "0bac9d0d6c701e52",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -639,7 +639,7 @@
       }
     },
     {
-      "target": "8f729d0f777b60ef",
+      "target": "2a31295d7a421175",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -649,7 +649,7 @@
       }
     },
     {
-      "target": "79f2eee4c157caa2",
+      "target": "04cb744312da5d9d",
       "visible": true,
       "bounds": {
         "x": 608.0,
@@ -659,7 +659,7 @@
       }
     },
     {
-      "target": "8d59a90c1409927b",
+      "target": "28d7d2ba7b1e4cb5",
       "visible": true,
       "bounds": {
         "x": 944.0,
@@ -669,7 +669,7 @@
       }
     },
     {
-      "target": "f3750329d6fadff4",
+      "target": "f8e1903b067c8b68",
       "label": "Training",
       "role": "Button",
       "visible": true,
@@ -682,7 +682,7 @@
       }
     },
     {
-      "target": "66c05138395ddf1f",
+      "target": "8a8570988287a9e5",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -692,7 +692,7 @@
       }
     },
     {
-      "target": "34da195c52a1d271",
+      "target": "b6fcf4f06303a7ae",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -702,7 +702,7 @@
       }
     },
     {
-      "target": "03a64ffb45a5b0e6",
+      "target": "d23e3b4e19e73068",
       "label": "An online AI",
       "visible": true,
       "bounds": {
@@ -713,7 +713,7 @@
       }
     },
     {
-      "target": "ef420ee411679dc4",
+      "target": "308126378fa97ffe",
       "label": "An AI on this computer",
       "visible": true,
       "bounds": {
@@ -724,7 +724,7 @@
       }
     },
     {
-      "target": "915f12c6a1365a07",
+      "target": "a56f0769af25ff96",
       "label": "Another compatible service",
       "visible": true,
       "bounds": {
@@ -735,7 +735,7 @@
       }
     },
     {
-      "target": "60c4f32e4f25a33f",
+      "target": "83eb0165ff915097",
       "label": "Knowledge",
       "role": "Button",
       "visible": true,
@@ -748,7 +748,7 @@
       }
     },
     {
-      "target": "7c477d2505ef24e7",
+      "target": "bdd46f0a07684cc6",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -758,7 +758,7 @@
       }
     },
     {
-      "target": "de836a6941d030c8",
+      "target": "136fb55b2287d2fb",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -768,7 +768,7 @@
       }
     },
     {
-      "target": "0ed099bec3d2f982",
+      "target": "90dd6d14429a0230",
       "label": "Not linked",
       "visible": true,
       "bounds": {
@@ -779,7 +779,7 @@
       }
     },
     {
-      "target": "cb9755f1cd655bdc",
+      "target": "25ac5661fb819418",
       "label": "Not linked",
       "visible": true,
       "bounds": {
@@ -790,7 +790,7 @@
       }
     },
     {
-      "target": "b864edb277a51acc",
+      "target": "6489b76530e89ff8",
       "label": "Connections",
       "role": "Button",
       "visible": true,
@@ -803,7 +803,7 @@
       }
     },
     {
-      "target": "4d33afe6ae8526f3",
+      "target": "611c7ca023938595",
       "label": "Not linked",
       "visible": true,
       "bounds": {
@@ -814,7 +814,7 @@
       }
     },
     {
-      "target": "0b6fb81494f6d37a",
+      "target": "6b4a834d61894bc1",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -824,7 +824,7 @@
       }
     },
     {
-      "target": "6f6888f04bf7cc17",
+      "target": "7fd37291a33424fb",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -834,7 +834,7 @@
       }
     },
     {
-      "target": "20f13ae85cff72c5",
+      "target": "8a1a8323351f2e0b",
       "label": "Use an AI on the internet when you want Sovra to answer from there.",
       "visible": true,
       "bounds": {
@@ -845,7 +845,7 @@
       }
     },
     {
-      "target": "19b6a3569add1907",
+      "target": "c031a1de46de587a",
       "label": "Use a free AI that stays on this computer.",
       "visible": true,
       "bounds": {
@@ -856,7 +856,7 @@
       }
     },
     {
-      "target": "5805256e3e869db2",
+      "target": "0cd23d7f3d275d2f",
       "label": "Connect a different AI service you already run.",
       "visible": true,
       "bounds": {
@@ -867,7 +867,7 @@
       }
     },
     {
-      "target": "2d21bba0a8d62134",
+      "target": "0f82fdc483abe14e",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -877,7 +877,7 @@
       }
     },
     {
-      "target": "9a93005001745c2e",
+      "target": "4eb51475dd4d342a",
       "visible": true,
       "bounds": {
         "x": 33.0,
@@ -887,7 +887,7 @@
       }
     },
     {
-      "target": "7b1d8b006ff5c580",
+      "target": "7fd393542b5aaeb1",
       "label": "Search chats",
       "role": "TextInput",
       "visible": true,
@@ -899,7 +899,7 @@
       }
     },
     {
-      "target": "6d99cc1d4bf76760",
+      "target": "e347815b5ec3d3a9",
       "label": "Filter conversations",
       "role": "RadioGroup",
       "visible": true,
@@ -911,7 +911,7 @@
       }
     },
     {
-      "target": "509d07511a45da93",
+      "target": "42c27d86ff0c1c3b",
       "label": "Chats",
       "role": "Button",
       "visible": true,
@@ -923,7 +923,7 @@
       }
     },
     {
-      "target": "5fa96a1d82a3533e",
+      "target": "d2248b3edfcf9442",
       "label": "Scheduled",
       "role": "Button",
       "visible": true,
@@ -935,7 +935,7 @@
       }
     },
     {
-      "target": "d5c6ea1ea0f08ebf",
+      "target": "9ca7d07a7118fae7",
       "label": "Link an online AI",
       "role": "Button",
       "visible": true,
@@ -947,7 +947,7 @@
       }
     },
     {
-      "target": "59f5152bfb81ec73",
+      "target": "ff6f4403a30b5c55",
       "label": "Use an AI on this computer",
       "role": "Button",
       "visible": true,
@@ -959,7 +959,7 @@
       }
     },
     {
-      "target": "6a8f6772b7e83098",
+      "target": "467b6d6a7f4bcbde",
       "label": "Add a compatible service",
       "role": "Button",
       "visible": true,
@@ -971,7 +971,7 @@
       }
     },
     {
-      "target": "bd2350a89600c2a3",
+      "target": "ab8fcc490a29259a",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -981,7 +981,7 @@
       }
     },
     {
-      "target": "22a1d3e468b4e3c9",
+      "target": "fa0a9ff79a66a136",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -991,7 +991,7 @@
       }
     },
     {
-      "target": "639d9de5bf7b9747",
+      "target": "538f41d069814aa3",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -1001,7 +1001,7 @@
       }
     },
     {
-      "target": "cb2831c478e6fc8b",
+      "target": "cd5c836f9a894af1",
       "label": "Microsoft Foundry (Azure)",
       "visible": true,
       "bounds": {
@@ -1012,7 +1012,7 @@
       }
     },
     {
-      "target": "9ce21bf19fa64f81",
+      "target": "69572b1c335e43f1",
       "label": "Coming soon",
       "visible": true,
       "bounds": {
@@ -1023,7 +1023,7 @@
       }
     },
     {
-      "target": "75c004f6765ab362",
+      "target": "ec973e3c540ca721",
       "label": "Take a guided tour",
       "role": "Button",
       "visible": true,
@@ -1035,7 +1035,7 @@
       }
     },
     {
-      "target": "e2a8d83a5943110c",
+      "target": "53693daa02b2e3de",
       "label": "Use the AI models your organization runs on Microsoft Azure, including Claude and OpenAI models.",
       "visible": true,
       "bounds": {
@@ -1046,7 +1046,7 @@
       }
     },
     {
-      "target": "06db3f3c5e152c01",
+      "target": "d7f543863d35d352",
       "label": "Account & security",
       "role": "Button",
       "visible": true,
@@ -1090,7 +1090,7 @@
       }
     },
     {
-      "target": "d680fe9f4f26f256",
+      "target": "49862b451b07f967",
       "label": "Settings",
       "role": "Button",
       "visible": false,
@@ -1103,7 +1103,7 @@
       }
     },
     {
-      "target": "6de66814da178059",
+      "target": "bad1d197f9b50899",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -1113,7 +1113,7 @@
       }
     },
     {
-      "target": "4ce4c0590b325c1b",
+      "target": "fa08933e4127e1d0",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -1123,7 +1123,7 @@
       }
     },
     {
-      "target": "fecd9f16a2f74ac4",
+      "target": "7e414aca3200163e",
       "label": "Coming soon",
       "role": "Button",
       "visible": false,
@@ -1136,7 +1136,7 @@
       }
     },
     {
-      "target": "9014007e9fc2fb5a",
+      "target": "ad03b887005f96b6",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1146,7 +1146,7 @@
       }
     },
     {
-      "target": "c01910c7a9b1f19a",
+      "target": "b50249f0252c7e19",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1156,7 +1156,7 @@
       }
     },
     {
-      "target": "0aff629bef7bcbff",
+      "target": "96d7006a8b90ffb9",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1166,7 +1166,7 @@
       }
     },
     {
-      "target": "346d0ffbc2aef3d6",
+      "target": "acba9aeb9a324306",
       "label": "WhatsApp",
       "visible": false,
       "bounds": {
@@ -1177,7 +1177,7 @@
       }
     },
     {
-      "target": "6a344096d4f39455",
+      "target": "bfbb551354effc15",
       "label": "Telegram",
       "visible": false,
       "bounds": {
@@ -1188,7 +1188,7 @@
       }
     },
     {
-      "target": "70b694354c86c167",
+      "target": "82e685260ae19a4c",
       "label": "Not linked",
       "visible": false,
       "bounds": {
@@ -1199,7 +1199,7 @@
       }
     },
     {
-      "target": "2a31ae03b6894d50",
+      "target": "7366ebc8ba34d646",
       "label": "Not linked",
       "visible": false,
       "bounds": {
@@ -1210,7 +1210,7 @@
       }
     },
     {
-      "target": "7b80fd1893a2a7bd",
+      "target": "d7402d430b63c3bf",
       "label": "Message Sovra from your own WhatsApp after you link this computer.",
       "visible": false,
       "bounds": {
@@ -1221,7 +1221,7 @@
       }
     },
     {
-      "target": "8429b068e0ff0630",
+      "target": "d8488a4495b2509f",
       "label": "Talk to Sovra from Telegram after you link your bot.",
       "visible": false,
       "bounds": {
@@ -1232,7 +1232,7 @@
       }
     },
     {
-      "target": "d26f8eab93c5a55e",
+      "target": "343ce8a344d8cd86",
       "label": "Connect WhatsApp",
       "role": "Button",
       "visible": false,
@@ -1244,7 +1244,7 @@
       }
     },
     {
-      "target": "6e102f818a8bf637",
+      "target": "182497eec022385f",
       "label": "Connect Telegram",
       "role": "Button",
       "visible": false,
@@ -1256,7 +1256,7 @@
       }
     },
     {
-      "target": "24ba81a687fe7eb2",
+      "target": "08afaee49d82ce0e",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1266,7 +1266,7 @@
       }
     },
     {
-      "target": "2a41b316e9542f0c",
+      "target": "799201a0306c746c",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1276,7 +1276,7 @@
       }
     },
     {
-      "target": "f333c2cd1c25bac1",
+      "target": "cd94fd8359aeb06f",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1286,7 +1286,7 @@
       }
     },
     {
-      "target": "a3b2467871edba27",
+      "target": "29d2e7d2bab1527f",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1296,7 +1296,7 @@
       }
     },
     {
-      "target": "2354ea8bf41d0dd0",
+      "target": "f241aec213e087c7",
       "label": "Google",
       "visible": false,
       "bounds": {
@@ -1307,7 +1307,7 @@
       }
     },
     {
-      "target": "6d834ffa679bb93e",
+      "target": "926e6f0a09757e1b",
       "label": "GitHub",
       "visible": false,
       "bounds": {
@@ -1318,7 +1318,7 @@
       }
     },
     {
-      "target": "14cb4df47b10f32c",
+      "target": "77f482ebef40f606",
       "label": "Microsoft 365",
       "visible": false,
       "bounds": {
@@ -1329,7 +1329,7 @@
       }
     },
     {
-      "target": "5c891db9afe57fbc",
+      "target": "055410f2f17acfd6",
       "label": "Working on it",
       "visible": false,
       "bounds": {
@@ -1340,7 +1340,7 @@
       }
     },
     {
-      "target": "706d011239c424bd",
+      "target": "53938ff992527c9d",
       "label": "Working on it",
       "visible": false,
       "bounds": {
@@ -1351,7 +1351,7 @@
       }
     },
     {
-      "target": "088abfde29e4fe99",
+      "target": "de10f4ff98f4e63e",
       "label": "Working on it",
       "visible": false,
       "bounds": {
@@ -1362,7 +1362,7 @@
       }
     },
     {
-      "target": "a6f12e598069c028",
+      "target": "49febddc7284a02f",
       "label": "Sign in with Google in your browser and choose what Sovra may use.",
       "visible": false,
       "bounds": {
@@ -1373,7 +1373,7 @@
       }
     },
     {
-      "target": "5c36c2ba5a5a8b76",
+      "target": "a7b070dfaaf89ab5",
       "label": "Approve Sovra on GitHub's page and it can help with your code projects there.",
       "visible": false,
       "bounds": {
@@ -1384,7 +1384,7 @@
       }
     },
     {
-      "target": "6342792d21b9c00f",
+      "target": "aee98e422c848bd2",
       "label": "Connect your own Outlook, OneDrive and other Microsoft services with guided setup.",
       "visible": false,
       "bounds": {
@@ -1395,7 +1395,7 @@
       }
     },
     {
-      "target": "8448a04801cb71c7",
+      "target": "85dc374d3c1ecd0a",
       "label": "Connect Google",
       "role": "Button",
       "visible": false,
@@ -1407,7 +1407,7 @@
       }
     },
     {
-      "target": "1b82cf71a0925bad",
+      "target": "178a43cf9c346413",
       "label": "Connect GitHub",
       "role": "Button",
       "visible": false,
@@ -1419,7 +1419,7 @@
       }
     },
     {
-      "target": "4bac9571cdae090d",
+      "target": "53739d0ff63ab6b7",
       "label": "Connect Microsoft 365",
       "role": "Button",
       "visible": false,
@@ -1431,7 +1431,7 @@
       }
     },
     {
-      "target": "70e4f4b208cf36fd",
+      "target": "99b10dfddd38a9b0",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1441,7 +1441,7 @@
       }
     },
     {
-      "target": "234b2676ea6a8fab",
+      "target": "d75f2ad3869d94e3",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1451,7 +1451,7 @@
       }
     },
     {
-      "target": "02ab593c5c1a754f",
+      "target": "485cad5b818773de",
       "label": "Storage",
       "visible": false,
       "bounds": {
@@ -1462,7 +1462,7 @@
       }
     },
     {
-      "target": "605339a289f2153d",
+      "target": "5071811607d81486",
       "label": "Not linked",
       "visible": false,
       "bounds": {
@@ -1473,7 +1473,7 @@
       }
     },
     {
-      "target": "9b9608f68911e24f",
+      "target": "97723f56e1d85826",
       "label": "Set up SQLite or MySQL on this computer, or link an online bucket or file server like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud.",
       "visible": false,
       "bounds": {
@@ -1484,7 +1484,7 @@
       }
     },
     {
-      "target": "264cd7237327f223",
+      "target": "8c94a93d4330108f",
       "label": "Open storage",
       "role": "Button",
       "visible": false,
@@ -1496,7 +1496,7 @@
       }
     },
     {
-      "target": "c3c08f285c4446cb",
+      "target": "9f17ec07ea5814ea",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1506,7 +1506,7 @@
       }
     },
     {
-      "target": "5d1784adad10bc24",
+      "target": "49de07fcd144d448",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1516,7 +1516,7 @@
       }
     },
     {
-      "target": "8e018db7cf766e67",
+      "target": "7517764510c9fbe7",
       "label": "Apps and MCP servers",
       "visible": false,
       "bounds": {
@@ -1527,7 +1527,7 @@
       }
     },
     {
-      "target": "e3c8d0bddda1cea7",
+      "target": "19e8bb9621a19b7f",
       "label": "Not linked",
       "visible": false,
       "bounds": {
@@ -1538,7 +1538,7 @@
       }
     },
     {
-      "target": "fc52e40283d0f7c6",
+      "target": "9800d4dd40aca824",
       "label": "Connect apps you use, such as Notion, Linear or Todoist, or plug in extra tools, like searching a database.",
       "visible": false,
       "bounds": {
@@ -1549,7 +1549,7 @@
       }
     },
     {
-      "target": "7b0295e0b3c9f04b",
+      "target": "e4a7df2ba15be322",
       "label": "Connect an app",
       "role": "Button",
       "visible": false,
@@ -1648,6 +1648,6 @@
     }
   ],
   "code_session": null,
-  "revision": "64ee47e6ce825c05",
-  "view": "b8ca637d4ce278c5"
+  "revision": "fdd76334c7818009",
+  "view": "98615323f4325e25"
 }

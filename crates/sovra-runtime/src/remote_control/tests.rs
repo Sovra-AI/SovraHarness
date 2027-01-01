@@ -1252,6 +1252,7 @@ async fn a_paired_phone_reads_records_without_the_window() {
 }
 
 mod agents;
+mod knowledge;
 mod workspaces;
 
 /// Clocks the actor reads on each tick. Extra time is added on top of the real
@@ -1584,7 +1585,20 @@ async fn a_paired_phone_reconnects_on_the_local_address_it_saved_after_sleep() {
 }
 
 /// One saved chat, so a phone can read it while a terminal card is waiting.
-struct OneChat(sovra_core::chat_history::ChatThread);
+struct OneChat {
+    chat: Arc<sovra_core::ChatThread>,
+    /// How often every chat was read whole, or this one was.
+    read_whole: AtomicU64,
+}
+
+impl OneChat {
+    fn new(chat: sovra_core::ChatThread) -> Self {
+        Self {
+            chat: Arc::new(chat),
+            read_whole: AtomicU64::new(0),
+        }
+    }
+}
 
 fn unused_memory<T>() -> Result<T, sovra_core::MemoryError> {
     Err(sovra_core::MemoryError::Backend(
@@ -1709,7 +1723,66 @@ impl MemoryStore for OneChat {
         &self,
         limit: usize,
     ) -> Result<Vec<sovra_core::chat_history::ChatThread>, sovra_core::MemoryError> {
-        Ok(vec![self.0.clone()].into_iter().take(limit).collect())
+        self.read_whole.fetch_add(1, Ordering::SeqCst);
+        let chat = sovra_core::ChatThread::clone(&self.chat);
+        Ok(vec![chat].into_iter().take(limit).collect())
+    }
+
+    async fn chat_summaries(
+        &self,
+        limit: usize,
+    ) -> Result<Arc<[sovra_core::ChatSummary]>, sovra_core::MemoryError> {
+        let chats = std::iter::once(sovra_core::ChatSummary::of(&self.chat));
+        Ok(chats.take(limit).collect())
+    }
+
+    async fn shared_chat_thread(
+        &self,
+        session: &str,
+    ) -> Result<Option<Arc<sovra_core::ChatThread>>, sovra_core::MemoryError> {
+        Ok((self.chat.id == session).then(|| Arc::clone(&self.chat)))
+    }
+}
+
+/// A phone looks every few seconds, so its looks must take the way that reads nothing
+/// again, through the store that is there while Sovra is open and gone while it is locked.
+#[tokio::test]
+async fn a_look_of_a_phone_reads_no_chat_whole() {
+    let mut chat = sovra_core::ChatThread::new("chat-1", sovra_core::Timestamp(1));
+    chat.title = "Notes".into();
+    let line = sovra_core::ChatMessage::user("m1", "Hello", "10:00");
+    chat.messages.push(line);
+    let expected = [
+        data::chats(std::slice::from_ref(&chat), Some(10), None),
+        data::messages(&chat, None, None, &[]),
+    ];
+    let saved = Arc::new(OneChat::new(chat));
+    let store = crate::SwitchableMemoryStore::new(saved.clone());
+    let mut records = RemoteData::none();
+    records.memory = Some(Arc::new(store.clone()));
+    let looks = || {
+        let open = DataQuery::Messages {
+            chat: "chat-1".into(),
+            before: None,
+            limit: None,
+        };
+        [DataQuery::Chats { limit: Some(10) }, open]
+    };
+    for (query, value) in looks().into_iter().zip(expected) {
+        let answer = records.clone().answer(query).await;
+        assert_eq!(answer, RemoteResponse::Result { value });
+    }
+    assert_eq!(saved.read_whole.load(Ordering::SeqCst), 0);
+
+    store.unmount().await;
+    for query in looks() {
+        assert_eq!(
+            records.clone().answer(query).await,
+            failure(
+                ErrorCode::StorageUnavailable,
+                "memory store unavailable: Sovra is locked."
+            )
+        );
     }
 }
 
@@ -1771,7 +1844,7 @@ impl AllowDesk {
             sovra_core::chat_history::ChatThread::new("chat-1", sovra_core::Timestamp(1));
         thread.title = "Notes".into();
         let mut records = RemoteData::none();
-        records.memory = Some(Arc::new(OneChat(thread)));
+        records.memory = Some(Arc::new(OneChat::new(thread)));
         records.approvals = terminal.phone_bridge();
         let storage = Fixture::new();
         let (config, endpoints) = storage.config();

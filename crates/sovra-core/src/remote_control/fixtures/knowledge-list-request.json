@@ -1,0 +1,16 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "after": "1799000000000:fact:b",
+      "kind": "knowledge_list",
+      "part": "about_you",
+      "past": true,
+      "query": "birthday"
+    },
+    "sequence": 41,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

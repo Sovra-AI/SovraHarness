@@ -1,0 +1,66 @@
+{
+  "about_you": {
+    "items": [
+      {
+        "current": true,
+        "from": "From the chat “Birthday plans”",
+        "id": "fact:c",
+        "saved_ms": 1800000000000,
+        "text": "Mia's birthday is 4 May"
+      }
+    ],
+    "total": 1
+  },
+  "folders": {
+    "items": [
+      {
+        "id": "root-2",
+        "keeps_up": true,
+        "name": "Old",
+        "needs_you": true,
+        "place": "/home/mia/Old",
+        "state": "failed",
+        "words": "Could not be read"
+      },
+      {
+        "id": "root-1",
+        "keeps_up": true,
+        "name": "Recipes",
+        "needs_you": false,
+        "place": "/home/mia/Recipes",
+        "state": "read",
+        "words": "128 files read"
+      }
+    ],
+    "total": 2
+  },
+  "links": {
+    "total": 41
+  },
+  "people": {
+    "items": [
+      {
+        "id": "person-1",
+        "initials": "MI",
+        "name": "Mia Ito",
+        "ways": [
+          {
+            "kind": "whatsapp",
+            "label": "+44 7700 900123"
+          },
+          {
+            "kind": "email",
+            "label": "mia@example.com"
+          }
+        ]
+      }
+    ],
+    "total": 1
+  },
+  "remembering": {
+    "can_change": true,
+    "on": true,
+    "words": "Ready to remember useful details."
+  },
+  "waiting": 1
+}

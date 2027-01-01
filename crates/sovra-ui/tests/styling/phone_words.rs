@@ -665,6 +665,11 @@ fn no_shortcut_gives_back_words_that_were_taken(cx: &mut TestAppContext) {
                             "see-it-running",
                             "See your project running on the computer.",
                         )
+                        | (
+                            "index-folder",
+                            "Add folders on the computer itself. From your phone you can look \
+                             through the folders that are already here, and search in them.",
+                        )
                 ) =>
             {
                 assert_eq!(holds(&desk, cx), before, "{text} took words");

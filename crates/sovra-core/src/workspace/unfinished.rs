@@ -1,7 +1,7 @@
 //! What a chat says while the AI does not answer, and when a reply ends before its time.
 
-use super::WorkspaceState;
 use super::workflow_lines::is_a_reply;
+use super::{WorkspaceState, still_goes_on};
 use crate::chat_history::ChatThread;
 use crate::schedules::ScheduleEvent;
 use crate::workflow_builder::BUILD_IT;
@@ -112,12 +112,6 @@ fn is_empty(reply: &ChatMessage) -> bool {
 /// by itself: a step that was done could be done twice, and only the person can tell whether
 /// that matters.
 pub(super) fn close_what_was_left(thread: &mut ChatThread) {
-    let goes_on = |widget: &AgUiWidget| match widget {
-        AgUiWidget::WorkLog(work) => !work.finished,
-        AgUiWidget::TeamActivity(team) => !team.finished,
-        AgUiWidget::ResearchBoard(board) => !board.finished,
-        _ => false,
-    };
     let messages = &mut thread.messages;
     let asked = messages
         .iter()
@@ -128,9 +122,9 @@ pub(super) fn close_what_was_left(thread: &mut ChatThread) {
         .filter(|message| is_a_reply(message))
         .collect();
     let widgets = || reply.iter().flat_map(|message| &message.widgets);
-    let left = widgets().any(goes_on);
+    let left = widgets().any(still_goes_on);
     let steps = widgets().any(|widget| {
-        matches!(widget, AgUiWidget::WorkLog(work) if goes_on(widget) && work.total_steps() > 0)
+        matches!(widget, AgUiWidget::WorkLog(work) if still_goes_on(widget) && work.total_steps() > 0)
     });
     // Begun, and saved with nothing in it. Where not even that is there, the chat ends with
     // the message, and shows by itself that nobody answered.
@@ -155,7 +149,8 @@ pub(super) fn close_what_was_left(thread: &mut ChatThread) {
         .find(|message| is_a_reply(message))
         .filter(|reply| reply.speaker.is_none());
     if let Some(last) = last {
-        last.text.push_str(before_note(&last.text));
+        let before = before_note(&last.text);
+        last.text.push_str(before);
         last.text.push_str(said);
     } else if let Some(last) = messages.last() {
         let id = format!("closed-after-{}", last.id);

@@ -10,6 +10,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension as _, ToSql, params};
 use sovra_core::file_index::{DocumentBudget, ExtractionState, IndexError};
 
 use super::identity;
+use crate::index::readings::Readings;
 use crate::index::{BatchWrites as _, db_error};
 
 /// The rows of files this scan met and had no reason to write, one bit for each.
@@ -58,17 +59,37 @@ pub(super) struct Known<'a> {
     db: Connection,
     root_id: &'a str,
     budget: DocumentBudget,
+    readings: &'a Readings,
 }
 
 impl<'a> Known<'a> {
     /// Without a connection every file counts as changed. That costs time only.
-    pub(super) fn open(database: &Path, root_id: &'a str, budget: DocumentBudget) -> Option<Self> {
+    pub(super) fn open(
+        database: &Path,
+        root_id: &'a str,
+        budget: DocumentBudget,
+        readings: &'a Readings,
+    ) -> Option<Self> {
         let db = open_reader(database).ok()?;
         Some(Self {
             db,
             root_id,
             budget,
+            readings,
         })
+    }
+
+    /// Notes that a file that changed is being read now.
+    pub(super) fn reading(&self, path: &str, found: &Metadata) {
+        self.readings.begin(self.root_id, path, found.len());
+    }
+
+    /// The last reading of a large file that changed and was read not long ago, and how
+    /// long it is still to be left alone.
+    pub(super) fn resting(&self, path: &str, found: &Metadata) -> Option<(Unchanged, Duration)> {
+        let rest = self.readings.rest(self.root_id, path, found.len())?;
+        let file = kept(&self.db, self.root_id, path, self.budget)?;
+        Some((file, rest))
     }
 
     /// The saved reading of a file that provably did not change since, so it need not be
@@ -89,51 +110,7 @@ impl<'a> Known<'a> {
         let size = i64::try_from(found.len()).ok()?;
         let identity = identity(found);
         let place: Place<'_> = [&self.root_id, &path, &identity, &size, &modified];
-        self.read(path, place)
-            .or_else(|| self.undecoded(path, place))
-    }
-
-    fn read(&self, path: &str, place: Place<'_>) -> Option<Unchanged> {
-        let mut statement = self
-            .db
-            .prepare_cached(
-                "SELECT f.rowid,f.id,f.current_version,f.extraction,v.digest,v.mime,v.extractor_revision,
-                    CASE f.extraction WHEN 'text' THEN NULL ELSE coalesce(f.detail,v.note) END
-                 FROM index_files f JOIN index_versions v ON v.id=f.current_version
-                 WHERE f.root_id=?1 AND f.path=?2 AND f.identity=?3 AND f.available=1
-                   AND f.byte_size=?4 AND f.modified=?5 AND f.observed>?5
-                   AND f.extraction<>'failed'",
-            )
-            .ok()?;
-        statement
-            .query_row(place, |row| {
-                let (file_id, digest): (String, String) = (row.get(1)?, row.get(4)?);
-                // Attachment decoders depend on the folder budget. Streamed text has
-                // its own revision and indexes the whole source for every budget.
-                let current = match row.get_ref(6)?.as_str()? {
-                    crate::index::history::EXTRACTOR_REVISION => {
-                        super::version_id(self.budget, &file_id, &digest)
-                    }
-                    super::stream_text::REVISION => {
-                        super::stream_text::version_id(&file_id, &digest)
-                    }
-                    _ => return Ok(None),
-                };
-                if row.get_ref(2)?.as_str()? != current {
-                    return Ok(None);
-                }
-                Ok(Some(Unchanged {
-                    row: row.get(0)?,
-                    path: path.to_owned(),
-                    media_type: row.get(5)?,
-                    state: crate::index::catalogue::extraction_state(row.get_ref(3)?.as_str()?)?,
-                    note: row.get(7)?,
-                }))
-            })
-            .optional()
-            .ok()
-            .flatten()
-            .flatten()
+        saved(&self.db, path, self.budget, place).or_else(|| self.undecoded(path, place))
     }
 
     fn undecoded(&self, path: &str, place: Place<'_>) -> Option<Unchanged> {
@@ -163,6 +140,64 @@ impl<'a> Known<'a> {
             .ok()
             .flatten()
     }
+}
+
+/// The last reading of a file, whether or not the file changed since.
+pub(super) fn kept(
+    db: &Connection,
+    root_id: &str,
+    path: &str,
+    budget: DocumentBudget,
+) -> Option<Unchanged> {
+    let any = rusqlite::types::Null;
+    saved(db, path, budget, [&root_id, &path, &any, &any, &any])
+}
+
+/// What is saved of a readable file, if this extractor read it within this budget. A
+/// place without an identity stands for the file in any state.
+fn saved(
+    db: &Connection,
+    path: &str,
+    budget: DocumentBudget,
+    place: Place<'_>,
+) -> Option<Unchanged> {
+    let mut statement = db
+        .prepare_cached(
+            "SELECT f.rowid,f.id,f.current_version,f.extraction,v.digest,v.mime,v.extractor_revision,
+                CASE f.extraction WHEN 'text' THEN NULL ELSE coalesce(f.detail,v.note) END
+             FROM index_files f JOIN index_versions v ON v.id=f.current_version
+             WHERE f.root_id=?1 AND f.path=?2 AND f.available=1 AND f.extraction<>'failed'
+               AND (?3 IS NULL OR (f.identity=?3 AND f.byte_size=?4 AND f.modified=?5
+                                   AND f.observed>?5))",
+        )
+        .ok()?;
+    statement
+        .query_row(place, |row| {
+            let (file_id, digest): (String, String) = (row.get(1)?, row.get(4)?);
+            // Attachment decoders depend on the folder budget. Streamed text has
+            // its own revision and indexes the whole source for every budget.
+            let current = match row.get_ref(6)?.as_str()? {
+                crate::index::history::EXTRACTOR_REVISION => {
+                    super::version_id(budget, &file_id, &digest)
+                }
+                super::stream_text::REVISION => super::stream_text::version_id(&file_id, &digest),
+                _ => return Ok(None),
+            };
+            if row.get_ref(2)?.as_str()? != current {
+                return Ok(None);
+            }
+            Ok(Some(Unchanged {
+                row: row.get(0)?,
+                path: path.to_owned(),
+                media_type: row.get(5)?,
+                state: crate::index::catalogue::extraction_state(row.get_ref(3)?.as_str()?)?,
+                note: row.get(7)?,
+            }))
+        })
+        .optional()
+        .ok()
+        .flatten()
+        .flatten()
 }
 
 /// The way a document's contents are read: another one may succeed.

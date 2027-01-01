@@ -157,6 +157,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
         SkillAction::Agents => "Open your chat AI",
         SkillAction::Artifacts => "Open Artifacts",
         SkillAction::Knowledge | SkillAction::ExploreKnowledge => "Open Knowledge",
+        SkillAction::AboutYou => "Open About you",
         SkillAction::Training => "Open Training",
         SkillAction::Code => "Open Code",
         SkillAction::CodeAgents => "Open Sessions",

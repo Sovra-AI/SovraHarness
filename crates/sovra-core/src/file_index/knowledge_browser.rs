@@ -16,21 +16,39 @@ pub struct KnowledgeBrowserState {
     pub reading: bool,
     pub evidence_error: Option<String>,
     request_id: u64,
+    /// The question that has no answer yet. Only one is asked at a time: what
+    /// is asked while the runtime is busy is refused, and while a person types
+    /// that would be their newest words.
+    on_its_way: Option<u64>,
     evidence_request: u64,
 }
 
 impl KnowledgeBrowserState {
-    pub fn browse(&mut self, query: GraphQuery) -> IndexCommand {
+    /// Takes in what is asked now. Gives the command when it can be asked at
+    /// once; otherwise [`Self::next_question`] gives it after the answer that
+    /// is on its way.
+    #[must_use]
+    pub fn browse(&mut self, query: GraphQuery) -> Option<IndexCommand> {
         self.request_id = self.request_id.saturating_add(1);
-        self.query = query.clone();
+        self.query = query;
         self.page = None;
         self.loading = true;
         self.error = None;
         self.close_evidence();
-        IndexCommand::BrowseKnowledge {
-            request_id: self.request_id,
-            query,
+        self.next_question()
+    }
+
+    /// The newest question, when it waited and nothing is on its way any more.
+    #[must_use]
+    pub fn next_question(&mut self) -> Option<IndexCommand> {
+        if !self.loading || self.on_its_way.is_some() {
+            return None;
         }
+        self.on_its_way = Some(self.request_id);
+        Some(IndexCommand::BrowseKnowledge {
+            request_id: self.request_id,
+            query: self.query.clone(),
+        })
     }
 
     pub fn read_evidence(&mut self, id: u64) -> Option<IndexCommand> {
@@ -68,6 +86,9 @@ impl KnowledgeBrowserState {
     }
 
     pub(super) fn finish(&mut self, id: u64, result: &Result<GraphPage, IndexError>) {
+        if self.on_its_way == Some(id) {
+            self.on_its_way = None;
+        }
         if id != self.request_id || !self.loading {
             return;
         }
@@ -210,7 +231,8 @@ mod tests {
     #[test]
     fn late_results_and_access_changes_cannot_restore_a_previous_page() {
         let mut state = KnowledgeBrowserState::default();
-        let IndexCommand::BrowseKnowledge { request_id, .. } = state.browse(GraphQuery::default())
+        let Some(IndexCommand::BrowseKnowledge { request_id, .. }) =
+            state.browse(GraphQuery::default())
         else {
             panic!()
         };
@@ -225,9 +247,9 @@ mod tests {
         state.finish(request_id, &Ok(page.clone()));
         assert!(state.page.is_none());
         assert!(state.error.is_some());
-        let IndexCommand::BrowseKnowledge {
+        let Some(IndexCommand::BrowseKnowledge {
             request_id: next, ..
-        } = state.browse(GraphQuery::default())
+        }) = state.browse(GraphQuery::default())
         else {
             panic!()
         };
@@ -237,5 +259,55 @@ mod tests {
         assert_eq!(state.page, Some(page));
         assert!(!state.loading);
         assert!(state.read_evidence(999).is_none());
+    }
+
+    #[test]
+    fn one_question_at_a_time_and_the_newest_words_come_next() {
+        let words = |text: &str| GraphQuery {
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        let asked = |command: Option<IndexCommand>| match command {
+            Some(IndexCommand::BrowseKnowledge { request_id, query }) => {
+                (request_id, query.text.unwrap_or_default())
+            }
+            other => panic!("{other:?}"),
+        };
+        let page = GraphPage {
+            entities: vec![],
+            relations: vec![],
+            sources: vec![],
+            truncated: false,
+            next: None,
+        };
+        let mut state = KnowledgeBrowserState::default();
+        assert!(state.next_question().is_none(), "nothing was asked");
+        let (first, text) = asked(state.browse(words("g")));
+        assert_eq!(text, "g");
+        for newer in ["ga", "gar", "gard", "garden", "garden p"] {
+            assert!(state.browse(words(newer)).is_none(), "{newer} waits");
+            assert!(state.next_question().is_none());
+        }
+        state.finish(first, &Ok(page.clone()));
+        assert!(
+            state.page.is_none() && state.loading,
+            "not what is asked now"
+        );
+        let (newest, text) = asked(state.next_question());
+        assert_eq!(text, "garden p", "nothing in between is asked");
+        assert!(state.next_question().is_none(), "asked once");
+        state.finish(newest, &Err(IndexError("busy".into())));
+        assert_eq!(state.error.as_deref(), Some("busy"));
+        assert!(state.next_question().is_none(), "it has its answer");
+
+        // Folders that changed take the question back, not the one on its way.
+        let (late, _) = asked(state.browse(words("garden")));
+        state.invalidate();
+        assert!(state.next_question().is_none());
+        assert!(state.browse(words("garden")).is_none());
+        state.finish(late, &Ok(page.clone()));
+        let (again, _) = asked(state.next_question());
+        state.finish(again, &Ok(page.clone()));
+        assert_eq!(state.page, Some(page));
     }
 }

@@ -214,6 +214,40 @@ run the same command with `native_watch_registration_measurements` as the test
 name. Each invocation measures five registrations on 221 directories with
 20,000 files.
 
+Reading a changed file costs the whole file, however little of it changed. So a large one
+that nobody asked for rests after a reading (`reading_rest_ms` in `file_index/refresh.rs`,
+[what a person sees of it](files.md#folder-indexing-versus-attachments)). Processor time of
+the runtime with a copy of this repository as its only folder (2,082 files read) and in it a
+log of 8.2 MB that gained a line every 3 seconds, in a development build on one busy Linux
+machine, one run each:
+
+| | Length of the run | Looks at the folder | Log read | Processor time | Of one core |
+| --- | --- | --- | --- | --- | --- |
+| Read at every look | 300 s | 9 | 3 times | 122.7 s | 40.9% |
+| With rests | 1,000 s | 33 | 2 times | 43.7 s | 4.4% |
+
+Without the log, and with a build at work in `target`, `.git` and `node_modules`, two
+minutes took 0.06 s and there was no look at all: changes in folders that are left out do
+not count.
+
+The built-in search helper is compiled with all optimisations in a development build too
+(`profile.dev.package.sovra-embed` in the root `Cargo.toml`), because its work is
+arithmetic over every passage. Reading that repository for the first time took 159 s of
+processor time without it and 69 s with it, both measured side by side.
+
+A search by meaning compares the question with every vector of a folder. It then looks up
+file and version from the best passage down, until no other can get into the result
+(`nearest` in `crates/sovra-files/src/index/semantic.rs`). They were looked up for every
+passage before, which took most of the time. A search in a part of the folder goes through
+the files of that part only. Median of 16 questions close to real passages, in a folder with
+36,015 passages, optimised build, with the same results:
+
+| Searched | Before | Now |
+| --- | --- | --- |
+| The whole folder | 241 ms | 61 ms |
+| A part with 16,196 passages | 176 ms | 49 ms |
+| A part with 426 passages | 119 ms | 0.7 ms |
+
 `meaning_measurements` times one round of the worker that prepares meaning search,
 in a folder where every passage already has its vector. With 240,001 passages
 (`SOVRA_MEANING_FILES=60000`) a round took 2.6 seconds while each round counted and
@@ -361,7 +395,9 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   instead (`code_view/rows.rs`): an empty box of the row's height, which says what the
   drawn row said in the frames a phone or a testing tool reads. A row that changes by
   itself or can be answered from anywhere is always drawn. Whatever changes a row's
-  looks belongs in its `Looks`, or the old row stays.
+  looks belongs in its `Looks`, or the old row stays. An ordinary long list on a page
+  uses `near_rows.rs`: far rows are empty boxes there too, and all of them are drawn in
+  the frames that somebody reads ([Other pages](#other-pages)).
 - **What stands beside the chat keeps its looks.** The sidebar and the workflow pane are
   drawn through `drawn_when_told` in `shell.rs`: they are built again when they or the
   shell are told of a change, not for each letter typed or word that arrives beside them.
@@ -388,6 +424,11 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   workflow writes in that chat or the chat is deleted, and before Sovra closes or locks. A
   phone that reads a saved chat can be that far behind. The window never holds a copy back
   itself: when Sovra is told to stop, nothing asks the window first.
+- **A copy of a chat shares its messages.** `ChatMessage` holds what is in it behind an `Arc`,
+  so the chat on screen, the same chat in the list and the copy sent away at each step hold
+  every message once. A message takes its parts for itself when it is written to while a copy
+  of it is around. Look before you write where a whole chat is gone through: `iter_mut()` alone
+  copies nothing, `&mut message.widgets` does (`stop_unfinished_boards` in `workspace.rs`).
 
 | Benchmark (median, one laptop) | Before | After |
 | --- | --- | --- |
@@ -527,6 +568,80 @@ in GPUI. After **Training** has been opened once, the graphics library keeps one
 that wakes many thousands of times a second (6% on Training, 8% on Chat) until Sovra is
 closed; it has no public way to stop it.
 
+### Looking for other coding agents
+
+Sovra looks every 5 seconds for Claude, Codex, Grok, Antigravity, Gemini and OpenCode in
+the open projects, also while nobody looks: notifications and paired phones need it. One
+look in a made-up home folder where nothing changed, with 100 projects of three worktrees
+each, 256 Claude jobs and 300 saved sessions of each program, in a development build on one
+busy Linux machine with 940 processes:
+
+| One look | Before | Now |
+| --- | --- | --- |
+| Files and databases opened | 1,418 | 2 |
+| Git started, in the measured minute | 100 times | 0 |
+| Processor time, Git included | 200 to 240 ms | about 60 ms |
+
+What keeps it that way, in `crates/sovra-runtime/src/code/terminal_agents/`:
+
+- **A file is read again only when its size or times changed** (`cli_activity/remembered.rs`),
+  and a folder is listed again only when a name came or went. One that changed in the last
+  2 seconds is read every time.
+- **A database is asked again only when somebody wrote to it** (`databases.rs`), or when
+  that was less than 30 seconds ago. An answer that was refused or cut short is never kept.
+- **Git is asked about worktrees only when `HEAD`, the list of worktrees or a worktree's
+  folder changed** (`discovery/worktrees.rs`). That is looked at every 30 seconds, as often
+  as Git was started before. Git also goes by settings Sovra does not look at, so it is
+  asked every 10 minutes in any case, and at once when the person does something.
+- **Labels are checked for secrets once**, until they change (`labels.rs`).
+
+About 9 of the milliseconds are Linux saying which programs run. The tests in
+`tick_tests.rs` hold the number of files, those in `worktrees.rs` how often Git starts and
+that every kind of change is seen. To measure it again, which takes a minute:
+
+```sh
+cargo test -p sovra-runtime --lib tick_tests::what_a_look_costs -- --ignored --nocapture
+```
+
+## Memory on Linux
+
+Sovra uses [jemalloc](https://github.com/tikv/jemallocator) on Linux
+(`crates/sovra-app/src/allocator.rs`). The system's allocator keeps a pool for almost every
+thread and hands little of it back. A Sovra that had been open for four hours with 134
+threads held 2.2 GB in 126 such pools. Now all threads share four pools, and freed memory
+goes back to the computer after a second. The settings are in
+[.cargo/config.toml](../.cargo/config.toml). macOS and Windows keep the system's allocator;
+they were not measured.
+
+An optimised build of the engine without its window, on one Linux machine: read a folder of
+4,990 files, then sixteen times save 250 chats of 40 messages, load the chat list, search 24
+times, change a third of the files and read those again.
+
+| | System's allocator | Now |
+| --- | --- | --- |
+| Memory held afterwards | 431 MB | 194 MB |
+| Highest moment | 735 MB | 587 MB |
+| Processor time | 176 s | 186 s |
+| One search, on average | 75 ms | 81 ms |
+
+The whole app shortly after it opened, in a development build: about 151 instead of 205 MB
+of its own memory. The program grows by half a megabyte.
+
+It answers `malloc` and `free` for the whole program: Sovra's Rust code, SQLite and every
+library the program loads. With only Rust's memory on it, a window with one connected folder
+and a growing 8 MB log went from 183 to 494 MB in nine minutes, because each of the engine's
+threads that saves a file fills a pool of its own with SQLite's memory. With all of it, the
+window held 158 MB after reading that log five times. Chrome
+([its allocator](https://chromium.googlesource.com/chromium/src/base/+/refs/heads/main/allocator/README.md)),
+Opera and Firefox do the same on Linux, in the same process as the graphics driver.
+
+What still grows is the database's own write buffer, by as much as is saved, until Sovra is
+closed. **Do not make it smaller** through `surrealkv_max_memtable_size` with SurrealDB 3:
+each time the buffer is full, the save that filled it is lost if Sovra is killed before the
+next one is written ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)),
+and a smaller size on an existing folder lost 268 of 300 chats' newest version in a test.
+[The database](roadmap.md#the-database) on the roadmap says what a newer engine changes.
+
 ## Workflow screens
 
 The pane beside the chat and the **Workflows** page, in headless tests of a development
@@ -555,12 +670,127 @@ What was measured and left as it is:
   is worked out once for each change of the workflow (7 ms for 200 steps), never for a
   frame.
 - Opening a workflow takes about 20 ms with 5 steps and 50 ms with 200, in two frames.
-- **Past runs**, the **Workflows** page, **Skills** and the menu under `/` build every row,
-  also those out of sight, which a phone or a testing tool can read. One redraw of the runs
+- **Past runs**, the **Workflows** page and the menu under `/` build every row, also
+  those out of sight, which a phone or a testing tool can read. One redraw of the runs
   takes 13 ms with 20 runs, 18 ms with 50 and 45 ms with 200, the most that are kept. The
   page takes 9 ms with 10 workflows, 27 ms with 100 and 113 ms with 500. The menu takes 15
   to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
-  be too slow, `code_view/rows.rs` shows the way.
+  be too slow, `near_rows.rs` shows the way.
+
+## Other pages
+
+Every page with a lot in it: 300 projects with 200 tasks each, 600 chats, 2,000 saved
+documents, 256 skills (the most there may be), 100 schedules with 200 runs (the same), a
+group with 2,000 notes, 2,000 models, 1,000 people and a knowledge map of 5,000 points.
+Milliseconds of processor time for one of each, in headless tests on one Linux machine
+with this repository's crates built with `opt-level = 2`. A frame has 16 ms. Take them
+again with
+
+```sh
+CARGO_PROFILE_TEST_OPT_LEVEL=2 cargo nextest run -p sovra-ui --lib page_costs \
+  --run-ignored all --no-capture
+```
+
+| Page | Open | Redraw | Letter typed | Word of an answer |
+| --- | --- | --- | --- | --- |
+| Skills | 89 → 14 | 92 → 11 | 21 → 7 | 0 |
+| A board, beside its chat | 40 → 20 | 44 → 14 | 47 → 13 | 43 → 12 |
+| List of projects | 35 → 9 | 37 → 7 | 39 → 6 | 36 → 0 |
+| Schedules | 34 → 16 | 37 → 12 | | 0 |
+| One project, beside its chat | 7 | 6 | 4 | 3 |
+| Artifacts | 10 | 11 | 7 | 0 |
+| Knowledge | 3 | 3 | 2 | 0 |
+| Knowledge, 50 saved details | 34 | 17 | | 0 |
+| Knowledge, people | 7 | 7 | | 0 |
+| Knowledge map | 54 | 26 | | 0 |
+| Group, what is shared | 55 | 9 | 7 | 0 |
+| Models | 5 | 5 | | 0 |
+| Every model | 34 | 4 | 6 | 0 |
+
+The letter is typed in the page's search box or, beside a chat, in the message box. Two
+numbers with an arrow are before and after; the other pages were not changed. To open a
+group or every model takes one more click, which is in the number.
+
+- **The four slow pages built every row for every redraw**, and everything redraws them: a
+  letter, a word that arrives beside them and the blinking of the text cursor. They now
+  build the rows on screen and one page above and below (`near_rows.rs`). The rest are
+  empty boxes as tall as the rows are, or as rows usually are until they were on screen.
+- **Whoever reads the whole page still gets it.** Everything is built in the frames that a
+  phone or a testing tool reads, and always while a screen reader is connected. The Tab
+  key goes on from row to row, because the rows beside the one it came to are built, and
+  so are the first and the last two.
+- **The list of projects copied every project**, with every task and note in it, and went
+  through all chats for each. It now takes the name and the counts.
+- **While a new, empty chat was open, each word of an answer in another chat redrew the
+  whole window**, whatever page it showed. Now only a page with that empty chat on it.
+- **What was measured and left as it is:** the knowledge map with 5,000 points takes 26 ms
+  for a frame, and draws only while it is moved or touched. A page of 50 saved
+  details takes 17 ms. **Artifacts** goes through everything it has for each redraw but
+  builds only one page of cards. While nothing happens, none of these pages draws.
+
+How many rows are built, and that a screen reader is told all of them, is held by the tests in
+`page_costs.rs`.
+
+## Long chats
+
+What a chat costs the window by how many messages are in it. Half of them are questions, and
+the answers have code, tables, lists and pictures. A piece is one or two words of a reply, and
+a step is one line more in its record of steps. Both include drawing the window. Processor time
+on one Linux development machine, the mean of 400 pieces, 100 steps, 60 letters and 10 changes
+between this chat and a short one, with this repository's crates built with `opt-level = 2`.
+Each number is the median of four such runs. "Before" is version 0.83.1.
+
+| What happens | 20 messages, before | 2,000 messages, before | 20 messages, after | 2,000 messages, after |
+| --- | --- | --- | --- | --- |
+| A piece of a reply arrives | 2.6 ms | 6.8 ms | 2.7 ms | 2.7 ms |
+| A step of a reply arrives | 3.4 ms | 7.7 ms | 3.6 ms | 3.7 ms |
+| The chat is opened, or left for a short one | 17.8 ms | 29.0 ms | 17.9 ms | 17.7 ms |
+| The first message after Sovra was started | 6.5 ms | 17.4 ms | 7.0 ms | 8.4 ms |
+| A letter is typed | 1.0 ms | 1.1 ms | 1.0 ms | 1.0 ms |
+
+Three things went through the whole chat:
+
+- Each step made two copies of all messages, one for the list of chats and one to be saved.
+  They share the messages now. A copy of 2,000 messages takes 0.02 ms and not 0.5 ms.
+- Each piece asked whether a plan for a workflow was still to come, which reads every message
+  of the person back to the first one: 1.8 ms each time. That is asked now only about a message that
+  needs an app (`AppsInChat::now`).
+- The first message after a start tried each number for its name against all messages. The
+  names are now gone through once (`next_free` in `workspace.rs`).
+
+What a piece costs now is drawing the rows near what is on screen. Two things still take
+longer in a longer chat. Sending a message reads the chat back to see whether it is about a
+workflow. While a workflow is open beside the chat, each drawing of the window asks the same:
+0.8 ms each time in a chat of 2,000 messages without a word of a workflow (it was 1.8 ms).
+
+Measure it again with
+
+```sh
+CARGO_PROFILE_DEV_OPT_LEVEL=2 cargo test -p sovra-ui --lib -- --ignored --nocapture what_a_long_chat_costs
+```
+
+The tests that count the work are `what_is_saved_at_each_step_holds_the_earlier_messages_once`
+in `chat_view/long_chats.rs`, `a_reply_copies_no_message_but_itself` in `workspace.rs` and
+`the_whole_chat_is_gone_through_only_for_a_message_that_needs_an_app` in `apps_in_chat.rs`.
+
+## Chats with pictures
+
+A chat is saved whole, over and over while a reply is written, and every picture in it has a
+small preview that is saved with it. One chat of 100 messages in a database on disk, the
+middle one of 15, in a development build on one Linux machine:
+
+| | No pictures | 20 pictures before | 20 pictures now |
+| --- | --- | --- | --- |
+| Size of what is saved | 68 KB | 2,860 KB | 1,113 KB |
+| Saving it | 4 ms | 138 ms | 87 ms |
+| Reading it | 1 ms | 116 ms | 63 ms |
+
+The preview of 40 KB was saved as a list of numbers, one for each byte. Now it is text
+(`files/saved_picture.rs`), under another name, so that a Sovra from before the change still
+opens the chat and only leaves the previews out. The old form is still read. Measured with
+`what_whole_chats_cost` in `sovra-store-surreal`, which also reads the chats of a large
+project: 200 chats of 100 messages take 0.08 to 0.1 seconds. That happens once when a project
+is opened, so it stays as it is.
 
 ## Follow-up messages
 
@@ -581,6 +811,37 @@ After each message Sovra also asks once what to remember. It used to ask three t
 With two small folders connected, 0.66.0 refused every question to this AI: "This request
 cannot fit the selected model's input budget". It guessed the size of a request too high.
 Now it goes by the size the AI itself reports, and answers from the folders.
+
+## Looks of a phone at the chats
+
+A connected phone asks for the list of chats and for the open chat every 1 to 20 seconds. A
+chat is saved whole, in one row, so reading its row is reading everything said in it. How many
+chats are read and parsed, counted in the store with 200 saved chats:
+
+| Look | Before | Now |
+| --- | --- | --- |
+| The list for the first time after Sovra opens or is unlocked | 200 | 200 |
+| The list again, nothing written since | 200 | 0 |
+| The list after something was written in one chat | 200 | 1 |
+| The open chat again, nothing written since | 1 | 0 |
+| The open chat after something was written in it | 1 | 1 |
+
+- **What was read for the last look is kept in the store** (`shown_chats.rs`): the lines of the
+  list, and the one chat that was opened last. It belongs to the opened database and goes with
+  it when Sovra locks.
+- **Whatever writes a chat goes through `writing_chat`**, which makes the next look read that
+  chat again. A new statement that changes `chat_thread` has to go through it too. The time a
+  chat was changed is no proof that it is the same: two changes can share one.
+- **What was read while the chat was being written is not kept**, nor what a look read that
+  began before a save and ended after it.
+- When the chat that was written is now the newest and was listed before, only its row is read.
+  Otherwise the store asks once more which chats are listed. The database then goes through
+  all their rows, but the text in them is neither handed over nor parsed.
+- `whatever_happens_to_the_chats_a_phone_is_told_the_same_as_before` compares the answers, to
+  the byte, with those worked out from whole chats.
+
+A look at the coding agents no longer copies the whole board first, nor the names of shared
+files only to count them.
 
 ## Workflows between the window, the phone and the files
 

@@ -29,6 +29,28 @@ From [Training](training.md) and [Swarm internals](swarm.md).
 - **More real AI models, and using them elsewhere.** **Teach a real AI model** teaches a helper on one of three listed open models (owner decision 2026-11-11: the person picks the model, and Sovra does not choose a default). Still not built for that path: bringing any other model, teaching it on a graphics card, teaching it with the group, and using a taught real model as the chat AI, in Ollama, or in a bucket backup. Built-in small models already train on a graphics card and, except Large, with the group; those finished models can go to Ollama or a bucket. Which items may train a shared department model is still to be decided. The app does not train one.
 - **Review the unused privacy protocols before any use.** Noise-based privacy and secure aggregation exist as library code and are not applied to desktop training. Swarm internals say that review is required before deployment.
 
+## The database
+
+- **Move to SurrealDB 4.** Two reasons. SurrealDB 3.3.5 can lose one confirmed save: when its
+  write buffer is full (1 GB on a computer with 16 to 64 GB of memory, 256 MB on one with 4 to
+  16 GB) and Sovra is killed before that buffer reached the disk, the save that filled it is
+  gone ([surrealkv #428](https://github.com/surrealdb/surrealkv/issues/428)). With an 8 MB
+  buffer 40 kills lost 34 of 100,053 saves; 4.1.6 lost none in 240 kills. And 3.3.5 needs half
+  a second at every start to read which programs run on the computer; 4.1.6 opens in 0.1 to
+  0.2 seconds. The trial is on the branch `trial/surrealdb-4`: existing data came through
+  unchanged, also when the first opening was killed.
+  - **Not before** [surrealkv #547](https://github.com/surrealdb/surrealkv/issues/547) is
+    fixed: closing can hang after two writes collide.
+  - **There is no way back.** The files are converted at the first opening, and an older Sovra
+    refuses them. Sovra has to copy the folder first and only then allow it with
+    `Config::datastore_option("experimental_upgrade_from_3x", true)`.
+  - **Still to do:** set the sizes of the write buffer, the block cache and the vector cache
+    (562 MB held at the defaults, about 190 MB with limits); decide on the value log, which
+    made saves about a third slower; rebuild the indexes once, about 30 seconds for 52,000
+    records; show what is happening meanwhile; put a time limit on closing; remove the
+    engine's own `_surrealkv_v0_backup` folder; and look at
+    `runs_that_write_side_by_side_share_the_writing_of_the_file`, which fails there.
+
 ## Files, plugins, and connections
 
 - **Plugin workspace platform verification and Wayland embedding.** The native

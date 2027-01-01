@@ -29,7 +29,33 @@ pub(crate) struct Explorer {
     cpu: Arc<tokio::sync::Semaphore>,
     map_task: Option<tokio::task::JoinHandle<()>>,
 }
+/// Searches what the window's own search box searches, for somebody who is not
+/// at the window. It takes its turn with the window's searches.
+#[derive(Clone)]
+pub(crate) struct Searcher {
+    sources: Sources,
+    cpu: Arc<tokio::sync::Semaphore>,
+}
+
+impl Searcher {
+    pub(crate) async fn search(&self, query: &str) -> Result<Exploration, String> {
+        let request = ExploreRequest {
+            id: 0,
+            query: query.to_owned(),
+            options: sovra_core::knowledge_analysis::AnalysisOptions::default(),
+        };
+        self.sources.clone().read(request, self.cpu.clone()).await
+    }
+}
+
 impl Explorer {
+    pub(crate) fn searcher(&self) -> Searcher {
+        Searcher {
+            sources: self.sources.clone(),
+            cpu: self.cpu.clone(),
+        }
+    }
+
     pub(crate) fn new(sources: Sources, events: async_channel::Sender<Event>) -> Self {
         Self {
             sources,

@@ -269,8 +269,8 @@ fn main() -> gpui_kit::Result<()> {
                 },
             }))?;
             settle(&cx);
+            reveal(&mut cx, window, "knowledge-memories")?;
             cx.update_window(window, |_, window, cx| {
-                window.click("knowledge-more-toggle", cx);
                 window.click("knowledge-memories", cx);
             })?;
             events.send_blocking(Event::Memory(MemoryEvent::Status(MemoryStatus::Ready)))?;
@@ -278,6 +278,11 @@ fn main() -> gpui_kit::Result<()> {
             respond(&commands, &events)?;
             settle(&cx);
             respond(&commands, &events)?;
+            reveal(&mut cx, window, "memory-open-picture")?;
+            cx.update_window(window, |_, window, cx| {
+                window.click("memory-open-picture", cx);
+            })?;
+            settle(&cx);
             reveal(&mut cx, window, "memory-graph")?;
             capture(
                 &mut cx,

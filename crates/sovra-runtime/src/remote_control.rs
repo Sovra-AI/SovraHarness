@@ -1,6 +1,7 @@
 //! Phone control actor: persistence, owned connection tasks and bounded UI dispatch.
 pub(crate) mod connectors;
 mod folders;
+pub(crate) mod knowledge;
 mod storage;
 mod worker;
 pub(crate) mod workflows;
@@ -180,6 +181,8 @@ pub(crate) struct RemoteData {
     /// Workflows, their runs and their questions. While this is there a phone is told
     /// so when it says Hello.
     pub(crate) workflows: Option<workflows::PhoneWorkflows>,
+    /// What Sovra knows: saved details, folders, people, and how they connect.
+    pub(crate) knowledge: Option<knowledge::PhoneKnowledge>,
     /// Shared local-encryption cipher protecting `phones.json`.
     pub(crate) vault: sovra_core::SharedVaultCipher,
     /// Set to `true` whenever local encryption is locked or the user is signed out.
@@ -211,6 +214,7 @@ impl RemoteData {
             messaging: None,
             connectors: None,
             workflows: None,
+            knowledge: None,
             vault: sovra_core::SharedVaultCipher::plaintext(),
             workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             live_attachments: crate::chat_media::LiveChatAttachments::default(),
@@ -224,16 +228,12 @@ impl RemoteData {
         {
             return answered;
         }
+        if let Some(knowledge) = &self.knowledge
+            && let Some(answered) = knowledge.answer(&query).await
+        {
+            return answered;
+        }
         let memory = self.memory.as_ref();
-        let threads = |limit: usize| async move {
-            match memory {
-                Some(memory) => memory
-                    .list_chat_threads(limit)
-                    .await
-                    .map_err(|error| error.to_string()),
-                None => Ok(Vec::new()),
-            }
-        };
         let value = match query {
             DataQuery::ProjectChats { project } => {
                 let Some(service) = self.meetings else {
@@ -426,8 +426,12 @@ impl RemoteData {
                     },
                     None => None,
                 };
-                threads(MAX_PAGE).await.map(|threads| {
-                    let mut value = data::chats(&threads, limit, open.as_deref());
+                let chats = match memory {
+                    Some(store) => store.chat_summaries(MAX_PAGE).await,
+                    None => Ok(Arc::default()),
+                };
+                chats.map_err(|error| error.to_string()).map(|chats| {
+                    let mut value = data::chat_list(&chats, limit, open.as_deref());
                     if let (Some(book), Some(rows)) = (book, value["chats"].as_array_mut()) {
                         for row in rows {
                             if let Some(project) = row["id"]
@@ -450,7 +454,7 @@ impl RemoteData {
                 // An open project chat can predate the phone's recent list.
                 // Fetch only its current, non-deleted thread by exact ID.
                 let found = match memory {
-                    Some(store) => store.chat_thread(&chat).await,
+                    Some(store) => store.shared_chat_thread(&chat).await,
                     None => Ok(None),
                 };
                 match found {
@@ -525,7 +529,7 @@ impl RemoteData {
                 let Some(memory) = memory else {
                     return unavailable();
                 };
-                let thread = match memory.chat_thread(&chat).await {
+                let thread = match memory.shared_chat_thread(&chat).await {
                     Ok(Some(thread)) => thread,
                     Ok(None) => return unavailable(),
                     Err(error) => {
@@ -706,7 +710,7 @@ impl RemoteData {
             },
             DataQuery::Agents { limit } => match &self.agents {
                 Some((board, commands)) => {
-                    let board = board.borrow().clone();
+                    let board = board.borrow();
                     if !board.loaded {
                         // Saved agents are read when the Code page first opens; a phone
                         // asking for them is a reason to read them too.
@@ -741,6 +745,17 @@ impl RemoteData {
                     .unwrap_or_default();
                 let updates = self.updates.as_ref().map(|reader| reader.borrow().clone());
                 Ok(data::notifications(&inbox, updates.as_ref(), limit))
+            }
+            // Answered above wherever there is Knowledge to read.
+            DataQuery::Knowledge {}
+            | DataQuery::KnowledgeList { .. }
+            | DataQuery::KnowledgeItem { .. }
+            | DataQuery::KnowledgeSearch { .. }
+            | DataQuery::KnowledgeChange { .. } => {
+                return failure(
+                    ErrorCode::StorageUnavailable,
+                    "Knowledge is unavailable on this connection.",
+                );
             }
             // Answered above wherever there are workflows to read.
             DataQuery::Workflows { .. }
@@ -2132,13 +2147,16 @@ impl Actor {
             return;
         }
         let sources = self.data.clone();
+        // A change goes on by itself when its answer comes too late.
+        let too_late = if matches!(query, DataQuery::KnowledgeChange { .. }) {
+            knowledge::CHANGE_UNKNOWN
+        } else {
+            "Reading took too long. Ask again."
+        };
         self.queries.spawn(async move {
             let response = match tokio::time::timeout(DATA_TIMEOUT, sources.answer(query)).await {
                 Ok(response) => response,
-                Err(_) => failure(
-                    ErrorCode::OutcomeUnknown,
-                    "Reading took too long. Ask again.",
-                ),
+                Err(_) => failure(ErrorCode::OutcomeUnknown, too_late),
             };
             let _ = reply.send(response);
         });

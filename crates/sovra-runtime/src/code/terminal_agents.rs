@@ -5,10 +5,24 @@ mod bridge;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod cli_activity;
 mod conversation;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod databases;
 mod discovery;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod folders;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod google_open;
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+mod labels;
 mod names;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod stamp;
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod testing;
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod tick_tests;
 #[cfg(target_os = "linux")]
 pub use bridge::run_terminal_hook;
 pub(super) use names::SessionNames;

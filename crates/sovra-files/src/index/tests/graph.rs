@@ -238,7 +238,10 @@ fn review_is_required_idempotent_and_does_not_upgrade_an_inference() {
         ProposalState::Accepted
     );
     assert_eq!(store.pending().unwrap(), Vec::<KnowledgeProposal>::new());
-    assert!(store.decide(proposed.id, true).is_err());
+    assert_eq!(
+        store.decide(proposed.id, true).unwrap_err().0,
+        ANSWERED_ALREADY
+    );
     let page = fixture.store().query(&GraphQuery::default()).unwrap();
     assert_eq!(page.relations.len(), 1);
     assert_eq!(page.entities.len(), 1);
@@ -287,12 +290,10 @@ fn changed_sources_block_approval_and_require_explicit_historical_queries() {
         "Orchid project changed; the garden is now cancelled.",
     );
     store.scan(&root.id, &Observer::default()).unwrap();
-    assert!(
-        store
-            .decide(pending.id, true)
-            .unwrap_err()
-            .0
-            .contains("source changed")
+    // The window leaves only No for this one, and knows it by these words.
+    assert_eq!(
+        store.decide(pending.id, true).unwrap_err().0,
+        SOURCE_CHANGED
     );
     assert_eq!(
         store.query(&GraphQuery::default()).unwrap().relations,

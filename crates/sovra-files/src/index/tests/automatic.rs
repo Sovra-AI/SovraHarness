@@ -282,3 +282,29 @@ fn a_file_that_cannot_be_analysed_does_not_hold_up_the_files_behind_it() {
     assert_eq!(page.relations.len(), 1, "{page:?}");
     assert!(page.relations[0].statement.contains("Sanding"));
 }
+
+/// Regression: once a folder was removed, the page waited for a new account of
+/// the files. With a small or empty folder none came, and the page said that
+/// nothing had been sorted yet.
+#[test]
+fn removing_any_folder_gives_a_new_account_of_what_is_left() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.source().join("kept.txt"), "The kettle is red.").unwrap();
+    let store = fixture.store();
+    let kept = store.add_root(&fixture.source()).unwrap();
+    store.scan(&kept.id, &Observer::default()).unwrap();
+    let empty = fixture.source().with_file_name("empty");
+    std::fs::create_dir(&empty).unwrap();
+    let empty = store.add_root(&empty).unwrap();
+    store.scan(&empty.id, &Observer::default()).unwrap();
+    let before = finish(&store);
+    assert_eq!(before.roots.len(), 2);
+    store.remove(&empty.id).unwrap();
+    let after = store
+        .automatic()
+        .unwrap()
+        .overview(Some(before.revision))
+        .unwrap()
+        .expect("an account without the folder");
+    assert_eq!(after.roots, [kept.id]);
+}

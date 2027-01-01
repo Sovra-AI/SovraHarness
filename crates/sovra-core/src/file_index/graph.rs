@@ -220,6 +220,43 @@ pub enum ProposalState {
     Rejected,
 }
 
+/// The store cannot save a suggestion, because what it was read from is different now.
+pub const SOURCE_CHANGED: &str = "The file this came from has changed since, so it can no longer be saved. Press No, and ask your helper to look at the file again.";
+/// The store has an answer to a suggestion already.
+pub const ANSWERED_ALREADY: &str = "This was answered already.";
+
+/// Why an answer to a suggestion was not taken in. What a person can do next
+/// is different for each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewProblem {
+    /// It can never be saved any more. Only no is left.
+    SourceChanged,
+    /// There is nothing left to answer.
+    AnsweredAlready,
+    /// It may work the next time.
+    Other(String),
+}
+
+impl ReviewProblem {
+    pub fn words(&self) -> &str {
+        match self {
+            Self::SourceChanged => SOURCE_CHANGED,
+            Self::AnsweredAlready => ANSWERED_ALREADY,
+            Self::Other(words) => words,
+        }
+    }
+}
+
+impl From<String> for ReviewProblem {
+    fn from(words: String) -> Self {
+        match words.as_str() {
+            SOURCE_CHANGED => Self::SourceChanged,
+            ANSWERED_ALREADY => Self::AnsweredAlready,
+            _ => Self::Other(words),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnowledgeProposal {
     pub id: u64,
@@ -568,6 +605,77 @@ mod tests {
         assert_eq!(state.knowledge_pending, Vec::<KnowledgeProposal>::new());
         assert!(state.knowledge_review_notice.is_none());
         assert!(state.knowledge_reviewing.is_empty());
+    }
+
+    #[test]
+    fn an_answer_that_was_not_taken_in_is_about_its_own_suggestion() {
+        use crate::file_index::{IndexEvent, IndexProgress, IndexState, IndexStatus, IndexedRoot};
+        let mut state = IndexState::default();
+        state.apply(&IndexEvent::Roots(vec![IndexedRoot {
+            id: "root".into(),
+            path: "/chosen".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: Some(1),
+            auto_refresh: false,
+            scan_options: crate::file_index::ScanOptions::default(),
+            train_ok: false,
+        }]));
+        let waits = |id: u64| KnowledgeProposal {
+            id,
+            state: ProposalState::Pending,
+            created_at: 1,
+            reviewed_at: None,
+            origin: GraphOrigin {
+                session_id: "s".into(),
+                invocation_id: "i".into(),
+                agent: "helper".into(),
+            },
+            draft: draft(),
+            sources: vec![],
+            existing_entities: vec![],
+            replaced_relations: vec![],
+            required_roots: vec!["root".into()],
+        };
+        state.apply(&IndexEvent::KnowledgePending(vec![
+            waits(1),
+            waits(2),
+            waits(3),
+        ]));
+        let failed = |state: &mut IndexState, id: u64, words: &str| {
+            state.apply(&IndexEvent::KnowledgeNotReviewed {
+                proposal_id: id,
+                why: words.to_owned().into(),
+            });
+        };
+        assert!(state.begin_review(1) && state.begin_review(2) && state.begin_review(3));
+        failed(&mut state, 1, SOURCE_CHANGED);
+        assert!(state.knowledge_changed.contains(&1) && !state.knowledge_changed.contains(&2));
+        assert!(state.knowledge_reviewing.contains(&2), "still on its way");
+        assert!(state.begin_review(1), "no can still be said");
+
+        failed(&mut state, 2, "The disk is full.");
+        assert_eq!(
+            state.knowledge_review_notice.as_deref(),
+            Some("The disk is full.")
+        );
+        assert!(state.begin_review(2), "it can be given again");
+
+        failed(&mut state, 3, ANSWERED_ALREADY);
+        assert_eq!(
+            state.knowledge_review_notice.as_deref(),
+            Some(ANSWERED_ALREADY)
+        );
+        assert!(
+            state.knowledge_pending.iter().all(|one| one.id != 3),
+            "it does not wait any more"
+        );
+        state.apply(&IndexEvent::KnowledgeReviewed {
+            proposal_id: 1,
+            accepted: false,
+        });
+        assert!(state.knowledge_changed.is_empty());
     }
 
     #[test]

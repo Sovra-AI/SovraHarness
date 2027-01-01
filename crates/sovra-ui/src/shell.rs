@@ -264,6 +264,7 @@ pub struct Shell {
     pub(crate) schedule_error: Option<String>,
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
+    schedule_rows: crate::near_rows::NearRows,
     schedule_timeline_range: TimelineRange,
     advanced_signin: Entity<crate::advanced_signin::AdvancedSignIn>,
     advanced_signin_open: bool,
@@ -296,16 +297,13 @@ pub struct Shell {
     /// Enter and live change subscriptions for the login and setup fields.
     _login_input_events: Vec<Subscription>,
     pub(crate) knowledge_times_open: bool,
-    pub(crate) knowledge_more_open: bool,
-    pub(crate) knowledge_open: std::collections::BTreeSet<crate::knowledge_view::KnowledgeSection>,
+    pub(crate) knowledge: crate::knowledge_view::KnowledgePage,
     pub(crate) pattern_place: crate::knowledge_view::PatternPlace,
     pub(crate) pattern_offer: Option<String>,
     pub(crate) pattern_added: Option<String>,
     pub(crate) knowledge_vocabulary_open: bool,
     pub(crate) knowledge_scroll: gpui_kit::ScrollHandle,
-    pub(crate) people_message_input: Entity<InputState>,
-    pub(crate) people_email_input: Entity<InputState>,
-    pub(crate) people_telegram_input: Entity<InputState>,
+    /// The person or the group that is open on People, by its id.
     pub(crate) people_selected: Option<String>,
     /// "Find someone" on the People page; the list reads it as it renders.
     pub(crate) people_search_input: Entity<InputState>,
@@ -319,11 +317,9 @@ pub struct Shell {
     /// phone reads the chat its typing goes into; sent again only when it changes.
     announced_open_chat: Option<String>,
     phone_navigation: crate::remote_control_view::PhoneNavigation,
-    /// The People list's last search, reused while nothing it reads changed.
-    pub(crate) people_list: std::cell::RefCell<crate::knowledge_view::PeopleListCache>,
+    /// What the People page found last, and what was typed there for each person.
+    pub(crate) people_page: crate::knowledge_view::PeopleListCache,
     _people_search_events: Subscription,
-    /// Exact text of Message on `WhatsApp`, until that review appears in chat.
-    pub(crate) people_open_review: Option<String>,
     pub(crate) chat_model_picker: Option<crate::composer::ChatModelPicker>,
     pub(crate) models: Entity<crate::ModelsView>,
     ai_tiers: Entity<crate::ai_tiers_view::AiTiersView>,
@@ -642,8 +638,6 @@ impl Shell {
                 },
             ),
         ];
-        let people_message_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Write a message"));
         let people_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Find someone by name or number"));
         let people_search_events =
@@ -651,13 +645,10 @@ impl Shell {
                 if matches!(event, InputEvent::Change) {
                     shell.people_shown = sovra_core::PEOPLE_PAGE;
                     shell.people_groups_shown = sovra_core::PEOPLE_PAGE;
+                    shell.people_page.searched();
                     cx.notify();
                 }
             });
-        let people_email_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("name@example.com"));
-        let people_telegram_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Chat number you already know"));
 
         let events = cx.global::<RuntimeClient>().0.events();
         let models = cx.new(|cx| crate::ModelsView::new(window, cx));
@@ -927,8 +918,12 @@ impl Shell {
                         .unwrap_or(Redraw::Everything);
                     // The first words of a conversation take the welcome block
                     // away, which the shell draws. (The code panel reads code
-                    // cards, and those arrive as their own events.)
-                    if changed == Redraw::Conversation && shell.state.messages.is_empty() {
+                    // cards, and those arrive as their own events.) Another page has
+                    // no such block, and the words of another chat change nothing there.
+                    if changed == Redraw::Conversation
+                        && shell.state.showing_chat()
+                        && shell.state.messages.is_empty()
+                    {
                         changed = Redraw::Everything;
                     }
                     shell.state.observe_time(wall_time());
@@ -949,11 +944,14 @@ impl Shell {
                         {
                             cx.notify();
                         }
-                        shell.explorer.observe(&event);
+                        shell.observe_search(&event, cx);
                         let memory_visible = shell.state.active_tab == NavTab::Knowledge
                             && shell
-                                .knowledge_open
-                                .contains(&crate::knowledge_view::KnowledgeSection::Memories);
+                                .knowledge
+                                .shows(crate::knowledge_view::KnowledgePlace::AboutYou);
+                        if let sovra_core::Event::Memory(event) = &event {
+                            shell.observe_newest_details(event, cx);
+                        }
                         if let sovra_core::Event::Memory(sovra_core::MemoryEvent::Processed(job)) =
                             &event
                         {
@@ -993,8 +991,8 @@ impl Shell {
                                 reset_scroll
                             });
                             if reset_scroll && memory_visible {
-                                shell.scroll_to_knowledge(
-                                    crate::knowledge_view::KnowledgeSection::Memories,
+                                shell.back_to_top_of(
+                                    crate::knowledge_view::KnowledgePlace::AboutYou,
                                 );
                             }
                         }
@@ -1017,24 +1015,20 @@ impl Shell {
                             };
                             let update_graph = discoveries_changed
                                 && shell.state.active_tab == NavTab::Knowledge
-                                && shell.knowledge_open.contains(
-                                    &crate::knowledge_view::KnowledgeSection::Relationships,
-                                )
+                                && shell
+                                    .knowledge
+                                    .shows(crate::knowledge_view::KnowledgePlace::Map)
                                 && shell.file_index.can_refresh_relationships();
                             shell.file_index.apply(event);
-                            if update_graph
+                            let links_changed = update_graph
                                 || matches!(
                                     event,
                                     sovra_core::file_index::IndexEvent::KnowledgeReviewed {
                                         accepted: true,
                                         ..
                                     }
-                                )
-                            {
-                                let browser = &mut shell.file_index.state.knowledge_browser;
-                                let refresh = browser.browse(browser.query.clone());
-                                shell.index_command(refresh, cx);
-                            }
+                                );
+                            shell.links_after_event(links_changed, cx);
                         }
                         if let sovra_core::Event::Chrome(status) = &event {
                             shell.plugins.note_chrome(status);
@@ -1098,16 +1092,7 @@ impl Shell {
                             {
                                 shell.skill_library.notice.clone_from(message);
                                 shell.skill_menu.notice = Some(message.clone());
-                                shell.knowledge_more_open = true;
-                                shell.pattern_offer.clone_from(offer);
-                                shell.pattern_place =
-                                    if message == sovra_core::mining::NOTHING_FOUND {
-                                        crate::knowledge_view::PatternPlace::Empty
-                                    } else if message == sovra_core::mining::COULD_NOT_LOOK {
-                                        crate::knowledge_view::PatternPlace::Unavailable
-                                    } else {
-                                        crate::knowledge_view::PatternPlace::Found(message.clone())
-                                    };
+                                shell.pattern_answered(message, offer.as_deref());
                             } else if let sovra_core::skills::SkillEvent::Workflows(workflows) =
                                 event
                             {
@@ -1118,16 +1103,7 @@ impl Shell {
                                     Ok(issues) => issues.join("\n"),
                                     Err(error) => error.to_string(),
                                 };
-                                if let sovra_core::skills::SkillEvent::Saved(skill) = event
-                                    && shell.pattern_offer.as_deref() == Some(skill.name.as_str())
-                                {
-                                    let added = format!(
-                                        "You added {}. It is a helper now. Nothing was taught to a model, and nothing left this computer.",
-                                        skill.title
-                                    );
-                                    shell.pattern_offer = None;
-                                    shell.pattern_added = Some(added);
-                                }
+                                shell.pattern_helper_heard(event);
                                 if shell.voice.say_panel != crate::voice_view::SayPanel::Inactive
                                     && !shell.say_enabled()
                                 {
@@ -1228,12 +1204,6 @@ impl Shell {
                                 .update(cx, |models, cx| models.apply(event, cx));
                         }
                         if let sovra_core::Event::Connections(event) = &event {
-                            if matches!(
-                                event,
-                                sovra_core::connections::ConnectionEvent::PeopleChanged(_)
-                            ) {
-                                shell.people_revision += 1;
-                            }
                             shell.models.update(cx, |models, cx| {
                                 models.connections.apply(event);
                                 cx.notify();
@@ -1772,25 +1742,11 @@ impl Shell {
                         if matches!(&event, sovra_core::Event::Models(_)) {
                             shell.code_view.update(cx, crate::code_view::CodeView::models_changed);
                         }
-                        let open_review = matches!(
-                            (&shell.people_open_review, &event),
-                            (
-                                Some(text),
-                                sovra_core::Event::Connections(
-                                    sovra_core::connections::ConnectionEvent::OutboundChanged(
-                                        message,
-                                    ),
-                                ),
-                            ) if message.text == *text
-                                && message.session_id == shell.state.session_id
-                                && matches!(
-                                    message.delivery,
-                                    sovra_core::communications::MessageDelivery::Review
-                                        | sovra_core::communications::MessageDelivery::Sending
-                                )
-                        );
-                        if open_review {
-                            shell.people_open_review = None;
+                        // After the address book is the new one. A message that was
+                        // written on People waits in the chat to be read once more.
+                        if let sovra_core::Event::Connections(event) = &event
+                            && shell.people_heard(event, cx)
+                        {
                             shell.chat.follow_latest();
                             shell.select_tab(NavTab::Chat, cx);
                         }
@@ -2243,6 +2199,7 @@ impl Shell {
             schedule_error: None,
             schedule_reset_on_open: false,
             schedule_scroll: gpui_kit::ScrollHandle::new(),
+            schedule_rows: crate::near_rows::NearRows::default(),
             schedule_timeline_range: TimelineRange::Hours24,
             advanced_signin,
             advanced_signin_open: false,
@@ -2266,16 +2223,12 @@ impl Shell {
             pending_focus_login: false,
             _login_input_events: login_input_events,
             knowledge_times_open: false,
-            knowledge_more_open: false,
-            knowledge_open: std::collections::BTreeSet::new(),
-            pattern_place: crate::knowledge_view::PatternPlace::Empty,
+            knowledge: crate::knowledge_view::KnowledgePage::new(cx),
+            pattern_place: crate::knowledge_view::PatternPlace::default(),
             pattern_offer: None,
             pattern_added: None,
             knowledge_vocabulary_open: false,
             knowledge_scroll: gpui_kit::ScrollHandle::new(),
-            people_message_input,
-            people_email_input,
-            people_telegram_input,
             people_selected: None,
             people_search_input,
             people_shown: sovra_core::PEOPLE_PAGE,
@@ -2283,9 +2236,8 @@ impl Shell {
             people_revision: 0,
             announced_open_chat: None,
             phone_navigation: crate::remote_control_view::PhoneNavigation::default(),
-            people_list: std::cell::RefCell::default(),
+            people_page: crate::knowledge_view::PeopleListCache::new(cx),
             _people_search_events: people_search_events,
-            people_open_review: None,
             chat_model_picker: None,
             models,
             code_view: cx
@@ -2513,14 +2465,9 @@ impl Shell {
             .to_string()
     }
 
-    /// The draft used by Message on `WhatsApp` in Knowledge → People.
     /// The People page's "Find someone" box.
     pub fn people_search(&self) -> &Entity<InputState> {
         &self.people_search_input
-    }
-
-    pub fn people_message_draft(&self) -> &Entity<InputState> {
-        &self.people_message_input
     }
 
     /// Puts the keyboard on the window as a whole, so Tab starts from the first
@@ -2800,7 +2747,7 @@ impl Shell {
 
     pub fn open_memory_source(&mut self, action: sovra_core::MemoryAction, cx: &mut Context<Self>) {
         self.select_tab(NavTab::Knowledge, cx);
-        self.select_knowledge_section(crate::knowledge_view::KnowledgeSection::Memories, cx);
+        self.open_knowledge(crate::knowledge_view::KnowledgePlace::AboutYou, cx);
         self.memory_view
             .update(cx, |view, cx| view.open_source(action, cx));
     }
@@ -2834,8 +2781,12 @@ impl Shell {
         if tab == NavTab::Projects {
             self.press_projects(window, cx);
         }
+        let again = tab == NavTab::Knowledge && self.state.active_tab == tab;
         self.history_overlay_open = false;
         self.select_tab(tab, cx);
+        if again {
+            self.knowledge_pressed_again(cx);
+        }
     }
 
     /// Opens the unified [`crate::group_share_sheet::GroupShareSheet`] overlay for `item`.
@@ -2869,8 +2820,7 @@ impl Shell {
             ));
         }
         if tab == NavTab::Knowledge {
-            self.memory_view
-                .update(cx, crate::memory_view::MemoryView::load);
+            self.knowledge_arrives(cx);
         }
         if tab == NavTab::Workflows {
             self.list_workflows(cx);
@@ -5255,7 +5205,10 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
-        crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
+        {
+            crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
+            crate::page_costs::built("window");
+        }
         self.sync_studio(cx);
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
@@ -5975,7 +5928,12 @@ impl Shell {
                             } else {
                                 crate::schedules_view::ScheduleFormStatus::Empty
                             },
-                            scroll: &self.schedule_scroll,
+                            page: crate::near_rows::Page {
+                                scroll: &self.schedule_scroll,
+                                read_aloud: self.read_aloud,
+                                stays: None,
+                            },
+                            rows: &self.schedule_rows,
                             error: self.schedule_error.as_deref(),
                             compact: self.history_compact,
                             range: self.schedule_timeline_range,

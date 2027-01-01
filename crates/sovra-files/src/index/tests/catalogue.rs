@@ -223,7 +223,7 @@ fn inventory_filters_groups_and_pages_without_treating_unread_files_as_text() {
             .note
             .as_ref()
             .unwrap()
-            .contains("document reading budget")
+            .contains("this folder reads of a document")
     );
 
     query.filter.name_contains = Some("100%_BUDGET".into());
@@ -331,7 +331,7 @@ fn inventory_filters_groups_and_pages_without_treating_unread_files_as_text() {
             .catalogue(&query)
             .unwrap_err()
             .to_string()
-            .contains("changed between pages")
+            .contains("changed since it was made")
     );
     query.cursor = None;
     query.filter.roots = vec!["ungranted".into()];

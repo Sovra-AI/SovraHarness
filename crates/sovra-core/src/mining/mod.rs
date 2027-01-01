@@ -599,10 +599,7 @@ impl MiningLog {
         let offer = self.pending.as_ref().map(|proposal| proposal.name.clone());
         if query.trim().is_empty() {
             if let Some(proposal) = &self.pending {
-                lines.push(format!(
-                    "A helper is ready for you to add: {}. It is not added until you choose Add this helper.",
-                    proposal.title
-                ));
+                lines.push(offer_sentence(proposal));
             }
             if let Some(choice) = suggest::try_first(&self.observations, helpers) {
                 lines.push(try_first_sentence(&choice));
@@ -1196,65 +1193,80 @@ fn query_matches(insight: &MinedInsight, query: &str) -> bool {
     })
 }
 
+/// An activity in words a person knows. What Sovra records by itself has a name
+/// of its own in the log; a helper or a tool keeps the one it has.
+pub(crate) fn plain(activity: &str) -> String {
+    match activity {
+        "agent-turn" => "chatting with Sovra".to_owned(),
+        "saved-work" => "saving your work".to_owned(),
+        "query-mining" => "a plugin looking at what happened".to_owned(),
+        other => other.replace(['-', '_'], " "),
+    }
+}
+
+fn plain_steps(steps: &[String], between: &str) -> String {
+    steps
+        .iter()
+        .map(|step| plain(step))
+        .collect::<Vec<_>>()
+        .join(between)
+}
+
+/// How often something was so, as a person would say it.
+fn share(ratio: Ratio) -> String {
+    if ratio.numerator >= ratio.denominator {
+        return "every time".to_owned();
+    }
+    let tenths = (u128::from(ratio.numerator) * 10 + u128::from(ratio.denominator) / 2)
+        / u128::from(ratio.denominator.max(1));
+    // Less than every time, and more than never, whatever rounding says.
+    format!("about {} times out of 10", tenths.clamp(1, 9))
+}
+
+/// One pattern as a sentence. The exact figures are for plugins ([`measure`]);
+/// a person reads what was seen and how often.
 fn describe(insight: &MinedInsight) -> String {
-    match &insight.body {
+    let sentence = match &insight.body {
         PatternBody::Association {
             antecedent,
             consequent,
-            support,
             confidence,
-            lift,
+            ..
         } => format!(
-            "{} often shows up with {} (support {}, confidence {}, lift {}, {}).",
-            antecedent.join(" and "),
-            consequent,
-            support.label(),
-            confidence.label(),
-            lift.label(),
-            insight.status.label()
+            "{} often shows up with {}, {}.",
+            plain_steps(antecedent, " and "),
+            plain(consequent),
+            share(*confidence)
         ),
         PatternBody::Sequence { steps, support } => format!(
-            "These steps often follow each other: {} (support {}, {}).",
-            steps.join(", then "),
-            support.label(),
-            insight.status.label()
+            "These steps often follow each other: {}. That was so {}.",
+            plain_steps(steps, ", then "),
+            share(*support)
         ),
-        PatternBody::Group {
-            members,
-            similarity,
-        } => format!(
-            "These activities often happen together: {} (similarity {}, {}).",
-            members.join(" and "),
-            similarity.label(),
-            insight.status.label()
+        PatternBody::Group { members, .. } => format!(
+            "These activities often happen together: {}.",
+            plain_steps(members, " and ")
         ),
-        PatternBody::Unusual { activity, contrast } => format!(
-            "{activity} stands out from the rest because it fails more often (contrast {}, {}).",
-            contrast.label(),
-            insight.status.label()
+        PatternBody::Unusual { activity, .. } => format!(
+            "{} stands out from the rest because it fails more often.",
+            plain(activity)
         ),
-        PatternBody::Recurs { activity, measure } => format!(
-            "{activity} keeps happening ({} of the times looked at, {}).",
-            measure.label(),
-            insight.status.label()
+        PatternBody::Recurs { activity, measure } => {
+            format!("{} keeps happening, {}.", plain(activity), share(*measure))
+        }
+        PatternBody::Changed { activity, .. } => format!(
+            "{} has changed: it used to go one way and later another.",
+            plain(activity)
         ),
-        PatternBody::Changed { activity, measure } => format!(
-            "{activity} has changed: it used to go one way and later another ({}, {}).",
-            measure.label(),
-            insight.status.label()
-        ),
-        PatternBody::OutOfDate { activity, measure } => format!(
-            "{activity} looks out of date beside newer work ({}, {}).",
-            measure.label(),
-            insight.status.label()
-        ),
+        PatternBody::OutOfDate { activity, .. } => {
+            format!("{} looks out of date beside newer work.", plain(activity))
+        }
         PatternBody::Flow {
             steps,
             actors,
-            connections,
             middle,
-            middle_links,
             support,
+            ..
         } => {
             let people = if actors.iter().all(|actor| actor == "you") {
                 "You did each step.".to_owned()
@@ -1262,26 +1274,49 @@ fn describe(insight: &MinedInsight) -> String {
                 steps
                     .iter()
                     .zip(actors)
-                    .map(|(step, actor)| format!("{actor} did {step}."))
+                    .map(|(step, actor)| sentence_case(format!("{actor} did {}.", plain(step))))
                     .collect::<Vec<_>>()
                     .join(" ")
             };
-            let links = connections
-                .iter()
-                .map(|(left, right)| format!("{left} connects to {right}"))
-                .collect::<Vec<_>>()
-                .join(". ");
             let centre = middle.as_ref().map_or(String::new(), |name| {
-                format!(" {name} sits in the middle of more connections ({middle_links}).")
+                format!(
+                    " {} sits in the middle, beside more of the steps than any other.",
+                    sentence_case(plain(name))
+                )
             });
             format!(
-                "The usual flow is {}. {people} {links}.{centre} This showed up {} of the time ({}).",
-                steps.join(", then "),
-                support.label(),
-                insight.status.label()
+                "The usual flow is {}. {people}{centre} That was so {}.",
+                plain_steps(steps, ", then "),
+                share(*support)
             )
         }
+    };
+    sentence_case(sentence)
+}
+
+fn sentence_case(text: String) -> String {
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) if first.is_lowercase() => first.to_uppercase().chain(letters).collect(),
+        _ => text,
     }
+}
+
+/// How the line that offers a helper starts, so that a place which shows only
+/// the offer can find it in the whole answer.
+const OFFER_START: &str = "A helper is ready for you to add: ";
+
+fn offer_sentence(proposal: &HelperProposal) -> String {
+    format!(
+        "{OFFER_START}{}. {} It is not added until you choose Add this helper.",
+        proposal.title, proposal.description
+    )
+}
+
+/// The line of an answer that offers a helper, when there is one.
+#[must_use]
+pub fn offer_line(message: &str) -> Option<&str> {
+    message.lines().find(|line| line.starts_with(OFFER_START))
 }
 
 fn measure(insight: &MinedInsight) -> PatternMeasure {

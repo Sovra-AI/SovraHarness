@@ -374,6 +374,20 @@ impl MemoryStore for SwitchableMemoryStore {
         self.active().await?.chat_thread(session).await
     }
 
+    async fn chat_summaries(
+        &self,
+        limit: usize,
+    ) -> Result<Arc<[sovra_core::ChatSummary]>, MemoryError> {
+        self.active().await?.chat_summaries(limit).await
+    }
+
+    async fn shared_chat_thread(
+        &self,
+        session: &str,
+    ) -> Result<Option<Arc<sovra_core::ChatThread>>, MemoryError> {
+        self.active().await?.shared_chat_thread(session).await
+    }
+
     async fn delete_chat_thread(&self, session_id: &str, at: Timestamp) -> Result<(), MemoryError> {
         self.active()
             .await?

@@ -1,0 +1,17 @@
+{
+  "operation": {
+    "generation": "0101010101010101010101010101010101010101010101010101010101010101",
+    "op": "data",
+    "query": {
+      "change": {
+        "do": "correct",
+        "id": "fact:c",
+        "text": "Mia's birthday is 5 May"
+      },
+      "kind": "knowledge_change"
+    },
+    "sequence": 46,
+    "session": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  "version": 1
+}

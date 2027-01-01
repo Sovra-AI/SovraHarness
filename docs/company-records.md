@@ -13,7 +13,7 @@ no rules for a market, licence or industry.
 | **Plans** | A recovery plan, or a plan for stopping a product, tied to live decisions and outside parties | `/plans` |
 | **Record settings** | The language of record, this computer's name and the pack headings | `/record-language` |
 
-Each has a card on **Skills**. Dated answers are saved on Your folders with
+Each has a card on **Skills**. Dated answers are saved in **Knowledge → Folders** with
 **Save this answer**; see [Skills and file knowledge](skills-and-file-knowledge.md).
 
 Nothing on this page is sent, filed or shared. A record is kept when **Save
@@ -198,7 +198,7 @@ Settings need your own account; a guest cannot change them.
   another look** appears when a plan or pack is opened, which is when its ties
   are read again.
 - A form offers the first 100 decisions and the first 100 outside parties to tie
-  to, and the saved answers already loaded on Your folders. A tie already saved
+  to, and the saved answers already loaded in **Knowledge → Folders**. A tie already saved
   stays on the form even when it is past those first 100.
 - A record ties to at most 32 records and quotes at most 32 saved answers.
 - Acceptance records the signed-in local account. It is not a digital signature.

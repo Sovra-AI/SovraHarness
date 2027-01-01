@@ -104,9 +104,8 @@ fn report_paths_distinguish_non_unicode_filenames_without_lossy_replacement() {
         page.notices.iter().map(|n| n.path.as_str()).collect();
     assert_eq!(paths, ["n\\xfe", "n\\xff"].into_iter().collect());
     assert!(
-        page.notices
-            .iter()
-            .all(|n| n.kind == NoticeKind::Skipped && n.message.contains("not valid Unicode"))
+        page.notices.iter().all(|n| n.kind == NoticeKind::Skipped
+            && n.message.contains("letters that Sovra cannot show"))
     );
 }
 
@@ -157,7 +156,13 @@ fn complete_scan_report_survives_reopen_and_pages_past_fifty_examples() {
     assert!(store.report(&request).is_err());
     store.scan(&root.id, &Observer::default()).unwrap();
     request.contains = None;
-    assert!(store.report(&request).unwrap_err().0.contains("Reload"));
+    assert!(
+        store
+            .report(&request)
+            .unwrap_err()
+            .0
+            .contains("Start from its beginning")
+    );
     assert_eq!(
         store.report(&query(&root.id)).unwrap().total,
         94,

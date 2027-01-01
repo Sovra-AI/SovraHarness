@@ -10,6 +10,7 @@ mod history;
 mod map;
 mod matching;
 mod mounts;
+mod readings;
 mod report;
 mod scan;
 mod semantic;
@@ -95,6 +96,8 @@ pub struct LocalFileIndex {
     directory: PathBuf,
     /// Held by a scan from its beginning to its end, and by other long changes.
     writes: Mutex<()>,
+    /// When large files were last read.
+    readings: readings::Readings,
     /// How far the preparation of search by meaning has come.
     meaning: semantic::Progress,
     /// Warm SQLite connections kept ready across calls (page cache + prepared statements).
@@ -154,6 +157,7 @@ impl LocalFileIndex {
         Self {
             directory,
             writes: Mutex::new(()),
+            readings: readings::Readings::default(),
             meaning: semantic::Progress::default(),
             pool: std::sync::Arc::new(ConnectionPool::default()),
         }
@@ -253,7 +257,7 @@ impl LocalFileIndex {
             }
         }
         Err(IndexError(
-            "The local file index could not be opened after recovery.".into(),
+            "What Sovra read from your folders could not be opened.".into(),
         ))
     }
 }
@@ -316,7 +320,8 @@ fn open_and_configure(path: &Path) -> Result<Connection, OpenError> {
         .map_err(map_open_err)?;
     if version > SCHEMA_VERSION {
         return Err(OpenError::Index(IndexError(
-            "This file index was created by a newer Sovra version.".into(),
+            "What was read from your folders was saved by a newer Sovra. Update Sovra to use it."
+                .into(),
         )));
     }
     // `synchronous` belongs to the connection, not the file: set only by the
@@ -344,7 +349,7 @@ fn open_and_configure(path: &Path) -> Result<Connection, OpenError> {
             .map_err(map_open_err)?;
         if current > SCHEMA_VERSION {
             return Err(OpenError::Index(IndexError(
-                "This file index was upgraded by a newer Sovra version.".into(),
+                "What was read from your folders was saved by a newer Sovra. Update Sovra to use it.".into(),
             )));
         }
         migrate(&tx, current, SCHEMA_VERSION).map_err(OpenError::Index)?;
@@ -491,6 +496,9 @@ impl FileIndex for LocalFileIndex {
     ) -> Result<sovra_core::file_index::DatedAnswer, IndexError> {
         self.store_answer(reference)
     }
+    fn remove_answer(&self, reference: &PassageRef) -> Result<(), IndexError> {
+        self.forget_answer(reference)
+    }
     fn saved_answers(
         &self,
         before: Option<u64>,
@@ -565,7 +573,9 @@ impl FileIndex for LocalFileIndex {
         for mut root in self.list()? {
             if root.status == IndexStatus::Scanning {
                 root.status = IndexStatus::Interrupted;
-                root.issues.push("The previous scan stopped before completion. Refresh this folder to reconcile changes.".into());
+                root.issues.push(
+                    "Reading was cut short the last time. Read the folder again to finish.".into(),
+                );
                 save_root(&db, &root)?;
             }
         }
@@ -643,8 +653,12 @@ impl FileIndex for LocalFileIndex {
             activity,
             report: &mut report,
             expected,
+            readings: &self.readings,
         };
         let result = scan::run(&mut db, &mut root, &self.directory, observer, start);
+        if observer.cancellation().is_some() || result.is_err() {
+            self.readings.forget(root_id);
+        }
         // One slow final file may finish between progress samples.
         root.progress.elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         match (observer.cancellation(), result) {
@@ -838,13 +852,16 @@ impl FileIndex for LocalFileIndex {
                  INSERT INTO index_auto_counts(facet,label,n)
                      SELECT 'finding',category,count(*) FROM index_auto_findings GROUP BY category;
                  INSERT INTO index_auto_counts(facet,label,n)
-                     SELECT facet,label,count(*) FROM index_auto_terms GROUP BY facet,label;
-                 UPDATE index_auto_state SET revision=revision+1;",
+                     SELECT facet,label,count(*) FROM index_auto_terms GROUP BY facet,label;",
             )
             .map_err(|error| db_error(&error))?;
         }
         restore_row_triggers(&tx, &triggers)?;
         tx.execute("DELETE FROM index_roots WHERE id=?1", [root_id])
+            .map_err(|error| db_error(&error))?;
+        // What is on screen about the files is counted again, also when little
+        // or nothing went with the folder.
+        tx.execute("UPDATE index_auto_state SET revision=revision+1", [])
             .map_err(|error| db_error(&error))?;
         tx.commit().map_err(|error| db_error(&error))?;
         let _ = db.execute_batch("PRAGMA optimize;");
@@ -1013,7 +1030,9 @@ impl FileIndex for LocalFileIndex {
     /// opening the database once per passage.
     fn read_many(&self, references: &[PassageRef]) -> Vec<Result<IndexPassage, IndexError>> {
         let gone = || {
-            IndexError("This indexed passage is no longer current or its folder was removed. Search again.".into())
+            IndexError(
+                "The file has changed since, or its folder was removed. Search again.".into(),
+            )
         };
         let sql = format!(
             "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
@@ -1066,8 +1085,7 @@ impl FileIndex for LocalFileIndex {
             .map_err(|error| db_error(&error))?
             .ok_or_else(|| {
                 IndexError(
-                    "This indexed passage is no longer current or its folder was removed. Search again."
-                        .into(),
+                    "The file has changed since, or its folder was removed. Search again.".into(),
                 )
             })
     }
@@ -1103,7 +1121,7 @@ fn get_root(db: &Connection, id: &str) -> Result<IndexedRoot, IndexError> {
         })
         .optional()
         .map_err(|error| db_error(&error))?
-        .ok_or_else(|| IndexError("This folder is no longer indexed. Choose it again.".into()))?;
+        .ok_or_else(|| IndexError("Sovra no longer uses this folder. Add it again.".into()))?;
     decode(&value)
 }
 
@@ -1128,7 +1146,7 @@ fn set_train_mark(db: &Connection, id: &str, enabled: bool) -> Result<(), IndexE
         .map_err(|error| db_error(&error))?;
     if changed == 0 {
         return Err(IndexError(
-            "This folder is no longer indexed. Choose it again.".into(),
+            "Sovra no longer uses this folder. Add it again.".into(),
         ));
     }
     Ok(())
@@ -1194,12 +1212,12 @@ fn training_size(db: &Connection, root_id: &str) -> Result<u64, IndexError> {
 
 fn encode(root: &IndexedRoot) -> Result<String, IndexError> {
     serde_json::to_string(root)
-        .map_err(|_| IndexError("Could not save the folder's indexing status.".into()))
+        .map_err(|_| IndexError("How far the folder was read could not be saved.".into()))
 }
 
 fn decode(value: &str) -> Result<IndexedRoot, IndexError> {
     serde_json::from_str(value).map_err(|_| {
-        IndexError("The saved folder index is invalid. Remove and re-add this folder.".into())
+        IndexError("What was saved about this folder cannot be used. Stop using it here, then add it again.".into())
     })
 }
 
@@ -1298,11 +1316,11 @@ fn now() -> u64 {
 }
 fn io_error(error: &std::io::Error) -> IndexError {
     IndexError(format!(
-        "Folder indexing could not access a local file ({}). Check access and available disk space, then refresh.",
+        "A file could not be opened ({}). Check that Sovra may read it and that the disk has room, then read the folder again.",
         error.kind()
     ))
 }
-const DB_ERROR: &str = "The local file index could not be updated: ";
+const DB_ERROR: &str = "What Sovra read could not be saved: ";
 
 /// Starts a transaction that will write, waiting for its turn. One that reads
 /// first and writes later is refused at once, without waiting, when another
@@ -1314,7 +1332,7 @@ fn writing(db: &mut Connection) -> Result<rusqlite::Transaction<'_>, IndexError>
 
 fn db_error(error: &rusqlite::Error) -> IndexError {
     IndexError(format!(
-        "{DB_ERROR}{error}. Check available disk space and retry."
+        "{DB_ERROR}{error}. Check that the disk has room, then try again."
     ))
 }
 

@@ -154,31 +154,40 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                 MemoryReviewResult::Page(memory_page()),
             );
             settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                frames(window, cx);
+                let page = window.find("sovra-knowledge-view").bounds();
+                inside_window(page, px(width), "knowledge");
+                assert!(page.top() >= px(0.) && page.bottom() <= px(height));
+            })
+            .unwrap();
+            super::memory_exploration::about_you(window, &commands, &events, memory_page(), cx);
             let sample = cx
                 .update_window(window.into(), |_, window, cx| {
                     frames(window, cx);
                     let window_px = px(width);
                     let page = window.find("sovra-knowledge-view").bounds();
-                    inside_window(page, window_px, "knowledge");
-                    assert!(page.top() >= px(0.) && page.bottom() <= px(height));
-                    reveal(window, "sovra-knowledge-view", "knowledge-more-toggle", cx);
-                    window.click("knowledge-more-toggle", cx);
-                    reveal(window, "sovra-knowledge-view", "knowledge-memories", cx);
-                    window.click("knowledge-memories", cx);
-                    frames(window, cx);
                     let tokens = design::tokens(cx);
                     let rem = window.rem_size();
                     let page_cap = tokens.layout.page_width.to_pixels(rem);
                     let reading_cap = tokens.layout.reading_width.to_pixels(rem);
-                    let column = window.find(("knowledge-collection", 3usize)).bounds();
+                    let column = window.find("knowledge-column").bounds();
                     assert!(
                         column.size.width <= page_cap + px(2.),
                         "memories column wider than the page cap: {column:?} > {page_cap:?}"
                     );
                     assert_centred(column, page, "memories");
-                    reveal(window, "sovra-knowledge-view", "memory-search", cx);
+                    for id in [
+                        "memory-note-input",
+                        "memory-add-save",
+                        "memory-search-input",
+                        "memory-open-picture",
+                    ] {
+                        reveal(window, "sovra-knowledge-view", id, cx);
+                    }
+                    window.click("memory-open-picture", cx);
+                    frames(window, cx);
                     reveal(window, "sovra-knowledge-view", "memory-graph-canvas", cx);
-                    reveal(window, "sovra-knowledge-view", "memory-add", cx);
                     let canvas = window.find("memory-graph-canvas").bounds();
                     let browser = window.find("memory-browser").bounds();
                     let class = design::WidthClass::of(browser.size.width, window);
@@ -234,11 +243,10 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                         assert!((rem - px(32.)).abs() < px(0.5));
                     }
 
-                    reveal(window, "sovra-knowledge-view", "knowledge-people", cx);
-                    window.click("knowledge-people", cx);
+                    crate::knowledge_support::open(window, "knowledge-people", cx);
                     frames(window, cx);
-                    let people = window.find(("knowledge-collection", 4usize)).bounds();
-                    assert!(people.size.width <= reading_cap + px(2.));
+                    let people = window.find("knowledge-column").bounds();
+                    assert!(people.size.width <= page_cap + px(2.));
                     assert_centred(
                         people,
                         window.find("sovra-knowledge-view").bounds(),
@@ -253,18 +261,16 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                         "people empty note",
                     );
 
-                    reveal(window, "sovra-knowledge-view", "knowledge-files", cx);
-                    window.click("knowledge-files", cx);
+                    crate::knowledge_support::open(window, "knowledge-files", cx);
                     frames(window, cx);
-                    let files = window.find(("knowledge-collection", 1usize)).bounds();
-                    assert!(files.size.width <= reading_cap + px(2.));
+                    let files = window.find("knowledge-column").bounds();
+                    assert!(files.size.width <= page_cap + px(2.));
                     assert_centred(files, window.find("sovra-knowledge-view").bounds(), "files");
                     reveal(window, "sovra-knowledge-view", "index-folder", cx);
 
-                    reveal(window, "sovra-knowledge-view", "knowledge-help", cx);
-                    window.click("knowledge-help", cx);
+                    crate::knowledge_support::open(window, "knowledge-help", cx);
                     frames(window, cx);
-                    let guide = window.find(("knowledge-collection", 5usize)).bounds();
+                    let guide = window.find("knowledge-column").bounds();
                     assert!(guide.size.width <= reading_cap + px(2.));
                     assert_centred(guide, window.find("sovra-knowledge-view").bounds(), "guide");
                     reveal(window, "sovra-knowledge-view", "knowledge-times-toggle", cx);
@@ -281,7 +287,7 @@ fn knowledge_sections_follow_the_pane(cx: &mut TestAppContext) {
                     KnowledgeSample {
                         column: column.size.width,
                         canvas: canvas.size.width,
-                        control: window.find("knowledge-memories").bounds().size.height,
+                        control: window.find("knowledge-overview").bounds().size.height,
                     }
                 })
                 .unwrap();
@@ -484,11 +490,26 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                 // Skill cards sit in a grid inside the column: never wider than it,
                 // never squeezed below a readable width, side by side when it is wide.
                 let column = window.find("skills-column").bounds();
-                let cards: Vec<_> = (0usize..)
-                    .map_while(|index| window.try_find(("skill-card", index)))
-                    .map(|card| card.bounds())
-                    .collect();
+                let mut cards = std::collections::BTreeMap::new();
+                super::skills_example::look_through(window, cx, |window| {
+                    let top = window.find("skills-column").bounds().top();
+                    for index in 0..sovra_core::skills::MAX_SKILLS {
+                        if let Some(card) = window.try_find(("skill-card", index)) {
+                            // Where it is on the page, however far that is scrolled.
+                            let mut card = card.bounds();
+                            card.origin.y -= top;
+                            cards.entry(index).or_insert(card);
+                        }
+                    }
+                    None::<()>
+                });
                 assert!(cards.len() > 1, "the Skills page lists skills");
+                assert!(
+                    cards.keys().copied().eq(0..cards.len()),
+                    "every card is on the page: {:?}",
+                    cards.keys()
+                );
+                let cards: Vec<_> = cards.into_values().collect();
                 for &card in &cards {
                     assert!(
                         card.left() >= column.left() - px(1.)

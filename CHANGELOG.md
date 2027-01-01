@@ -13,6 +13,121 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.84.0] — 2027-01-01
+
+- **Security:** The part of the database that cleans web page text is updated (`ammonia` 4.2.9). The version before could stop on purpose-made styles in a page ([RUSTSEC-2026-0756](https://rustsec.org/advisories/RUSTSEC-2026-0756)).
+
+- **About you is easier to keep right.** Tell Sovra something in a box that is always there, and correct or remove a detail where you read it. Words you have not saved yet stay while you look elsewhere, removing asks once, and the way back leads to the same place in the list.
+- **Fix:** correcting or removing a detail no longer closes a note you were writing and calls it saved. A search without a match no longer says that nothing is saved, and the list follows changes made from a phone.
+- **Check for repeats says first what it will do**, and **No, keep both** leaves two details as they are.
+- **Fix: "Shared with…" is only said once the group has it.** When the group refuses, the page says why and keeps your words.
+- **Removing says what really happens.** Sovra stops using the detail, its earlier wordings and what they were learned from. The words stay on this computer, and **Include corrected and removed details** shows them.
+- **Fix:** **Read as a list** puts the list in the place of the picture of your details. It stood under the picture, out of sight in a small window.
+
+- **Folders has one line for each folder, and everything about it inside.** Its files, how reading goes and its settings open beside the list, or in its place in a narrow window. What was left out has one name everywhere: **What could not be read**.
+- **Open and remove the answers you saved**, and read **Earlier versions** of a file where you read the file.
+- **Fix:** the search helpers open right under the button that asks for them, and what goes wrong is also said in a narrow window with a folder open.
+- **Fix:** a folder that Sovra no longer keeps up to date says so on its line and its page, with one press to change that.
+- **Fix: why a file could not be read is said in plain words**, with what you can do about it, also for files that an earlier version read.
+- **Fix:** the counts above your folders add up again. A folder that could not be read in full was counted twice.
+- **Fix:** after you stopped using a small or empty folder, **What is in your files** said that nothing was sorted yet.
+- **Fix:** pressing **Add folders** twice opened two windows for choosing one, and the first did nothing.
+
+- **The Map shows how things connect as short sentences**, with the whole picture one press away. Its tools float over the picture, every collection can be switched on or off in plain words, and arrow keys, plus and minus move it.
+- **The whole map stays as you left it when something changes elsewhere**, and offers **Show what is new**. **Stop** holds, and a step that failed can be tried again.
+- **Suggestions from your files are one sentence with its wording**, answered with **Yes, save it** or **No** under **Waiting for you**.
+- **Fix: a suggestion whose file has changed says so and leaves only No.** Before, it asked you to press Yes again, which could never work. With several links, each names the file it was read from.
+- **Fix:** typing quickly in Links no longer ends in an error about file requests, and words looked for while the whole map is being drawn are found right after it.
+- **Fix:** a WhatsApp group whose name your phone has not told yet is called **Group without a name**, and no longer by a row of digits.
+
+- **A paired phone can see and change Knowledge, also while Sovra's window on the computer is closed.** It reads your saved details, folders, people and how things connect, and searches them in the same order as the computer. It can save, correct and remove a detail, switch remembering on or off, answer what waits for a yes, and have a folder read again or stop that. Needs a phone app that knows these messages; see [Knowledge in the phone guide](docs/remote-control.md#knowledge).
+- **Some things stay on the computer.** A phone cannot add or remove a folder, choose a search helper or an AI service, mark anything for training, join people, or message somebody from Knowledge. [What a paired phone can read and change](SECURITY.md) is written down in full.
+
+- **Knowledge is one calm page.** One search box on top, then a few lines each of About you, Folders, People and the Map, with **See all** for the rest. Each opens on a page of its own with one way back. What waits for your yes or no stands at the top, and **•••** has the whole map, what has happened and how remembering works.
+- **Search of Knowledge answers while you type and puts the best match first**, whichever part it comes from. It finds the people you can message too. What was found stays until you empty the box, also when something changes elsewhere or you come back from a result.
+- **Notes under what was found are written for you.** They say which folder could not be read in full, and no longer give a file path and instructions for a helper.
+
+- **People opens somebody with the message box ready.** What you wrote to one person stays with them, marked **Not sent yet**. Joining two cards asks first and can be undone, and **Different people** is remembered.
+- **Fix:** words written for one person were shown with the next one you opened. Somebody who cannot be messaged now has the reason in place of a box that led nowhere.
+- **What has happened speaks plainly.** It says how often in words instead of ratios, tells you what helps when nothing was found, and another question no longer takes an offered helper away.
+- **How remembering works is a short read**, with the made-up example clearly marked.
+- **Fix: asking WhatsApp for your people always ends with an answer.** When the connection drops meanwhile, the page says so and offers **Try again**.
+
+## [0.83.4] — 2027-01-01
+
+- **A large file that keeps changing no longer keeps the processor busy.** Sovra read a big
+  log in a connected folder again from its first line each time a program added to it, as
+  often as every 30 seconds, and worked out its meaning again. Now such a file rests after a
+  reading: one minute for each MiB it holds, at most two hours. **Refresh** still reads it at
+  once.
+- **A file that changes while Sovra reads it stays in search.** Its saved text was thrown
+  away and had to be made again. Now the last reading stays until a new one succeeds, and
+  the scan report says that the file was changing.
+- **A log that never stops growing can be searched.** A large text file was refused when a
+  program added a line while Sovra read it, so a busy log was read by luck or never. It is
+  now read up to where it ended when the reading began, and the rest at the next look.
+- **A log that ends in half a letter keeps its words.** Programs that write in blocks leave one
+  at the end, and Sovra took the whole log for text in an old encoding: “Größe” became
+  “GrÃ¶ÃŸe”. Now it leaves out the half letter until the rest is written.
+
+- **Sovra uses less of your processor while it looks for your other coding agents.** It
+  looks every 5 seconds for Claude, Codex, Grok and the others at work in your projects.
+  With many projects or a long history that used to keep the processor busy all day. Now
+  Sovra reads only what changed since it last looked, and starts Git only where a worktree
+  or a branch changed. New and changed sessions show up as soon as before.
+
+- **Sovra gives memory back on Linux.** After hours of use it held on to memory it no longer
+  needed. It now returns freed memory to the computer after a second, and that includes the
+  memory of the search index and other libraries. In a long test it held 194 instead of 431 MB,
+  for 6% more processor time. macOS and Windows are unchanged. See [Performance](docs/performance.md#memory-on-linux).
+
+- **Less work on your computer while your phone is connected.** The phone asks for the list of
+  chats and the open chat every few seconds, and each time Sovra read all of them from the
+  first message on. Now it reads a chat again only after something was written in it. What the
+  phone shows is the same.
+
+- **Searching your folders by meaning is faster.** Sovra looked up the file of every passage
+  before it knew which ones fit. Now it does that only for the best ones: 61 instead of 241
+  milliseconds in a folder with 36,000 passages, with the same results. Searching a small part
+  of it takes 1 instead of 119 milliseconds. Every answer that uses your files gains from it.
+
+- **The first look through a folder is easier on the processor when you start Sovra with
+  `cargo xtask dev`.** The helper that finds things by meaning was built without
+  optimisations there. Reading 2,000 files for the first time took 159 seconds of processor
+  time and now takes 69.
+
+- **Saved Claude Code and Gemini sessions from every worktree show up.** Code → Sessions left out
+  those that ran in a worktree in a folder of its own beside the project. They are now listed
+  with the project, as the sessions of the other helpers are.
+
+## [0.83.3] — 2027-01-01
+
+- **A project you join from a group stays.** **Join Live Project** showed the
+  project, but it could not be saved: it was gone after closing Sovra, and
+  changes to your other projects waited unsaved until then. Joining now saves
+  the project at once and holds nothing else up.
+- **The guided tour uses the same words as Projects.** Its Projects step says
+  boards and tasks, no longer "task board" and "board cards".
+
+## [0.83.2] — 2027-01-01
+
+- **Chats with many pictures are saved and opened faster.** The small previews are now saved in
+  a form that takes well under half the room. Chats you already have are read as before. If you
+  go back to an older Sovra, new chats still open there, without the previews.
+
+- **A fix for messages between programs on Linux.** The package Sovra uses for them (`zbus`) is
+  now 5.19.3, which closes RUSTSEC-2026-0752: a program that offers services over D-Bus could
+  stop answering until it was restarted.
+
+- **Long chats stay quick while Sovra answers.** In a chat with thousands of messages, each
+  new word of a reply, opening the chat and sending the first message took longer the more had
+  been said. A reply now appears as easily in a chat of 2,000 messages as in a new one
+  ([measurements](docs/performance.md#long-chats)).
+
+- **Long pages stay quick.** **Skills**, the list of projects, a project's board and
+  **Schedules** answer several times faster when there is a lot on them, also while Sovra
+  writes an answer beside them. They look and work as before.
+
 ## [0.83.1] — 2026-12-31
 
 - **Refreshed documentation and README screenshots.** Updated `README.md`, `docs/README.md`, `AGENTS.md`, and user and technical guides to match SovraHarness 0.83.0, replaced all five README screenshots with fresh captures of the current interface, and removed stale implementation plans, historical OpenCode audit files and benchmarks, the one-off Supabase verification log, and unused download badge SVGs.
@@ -7004,7 +7119,11 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.84.0...HEAD
+[0.84.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...v0.84.0
+[0.83.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...v0.83.4
+[0.83.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...v0.83.3
+[0.83.2]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.1...v0.83.2
 [0.83.1]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.0...v0.83.1
 [0.83.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.82.0...v0.83.0
 [0.82.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.81.1...v0.82.0

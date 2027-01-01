@@ -430,7 +430,8 @@ pub(crate) fn card(
         )
         // Pushes the buttons to the bottom so cards in a row line up.
         .child(div().flex_1())
-        .child(
+        // The list of cards learns from this which one the keyboard is at.
+        .child(design::group_in_sight(
             h_flex()
                 .flex_wrap()
                 .items_center()
@@ -457,6 +458,6 @@ pub(crate) fn card(
                             shell.open_workflow(to_open.clone(), cx);
                         })),
                 ),
-        )
+        ))
         .into_any_element()
 }

@@ -1232,7 +1232,7 @@ async fn serve(
         schedules::Surroundings {
             zone_clock: Arc::new(local_zone),
             groups: known_groups,
-            people: known_people,
+            people: known_people.clone(),
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
             skills: Arc::clone(&skills.catalog),
         },
@@ -1320,6 +1320,18 @@ async fn serve(
             messaging: Some(connections.clone()),
             connectors: Some(connector_hub.clone()),
             workflows: Some(phone_workflows.clone()),
+            knowledge: Some(remote_control::knowledge::PhoneKnowledge {
+                details: memory.clone(),
+                changes: memory_review.changes(),
+                control: memory_control.clone(),
+                switch: models
+                    .as_ref()
+                    .map(models::ModelsRuntime::remembering_switch),
+                folders: file_index.folders(),
+                people: known_people,
+                searcher: explorer.searcher(),
+                commands: commands_tx.clone(),
+            }),
             vault: vault_cipher,
             workspace_locked_or_signed_out: access_gate.flag(),
             live_attachments: live_attachments.clone(),
