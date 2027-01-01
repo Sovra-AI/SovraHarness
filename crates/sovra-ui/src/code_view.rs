@@ -5,6 +5,7 @@
 mod agents;
 mod attach;
 mod box_size;
+mod cockpit;
 mod columns;
 mod console;
 mod files;
@@ -75,16 +76,34 @@ pub(crate) fn waiting_for_you(board: &sovra_core::code::board::AgentBoard) -> us
 
 /// The picker's value for Sovra's own helper; every other value is an engine id.
 const BUILT_IN_HELPER: &str = "sovra";
-/// The least room, in points, for the eight buttons of a narrow top bar with a gap
-/// between them.
-const EIGHT_BUTTONS: u16 = 290;
+/// The least room, in points, for the nine buttons of a narrow top bar with a gap
+/// between them. With less they touch and each is [`TOUCHING_BUTTON`] wide.
+const NINE_BUTTONS: u16 = 326;
+/// How wide a button of the narrowest top bar is, in points: nine of them fit where
+/// eight of the usual width did, so the Cockpit did not cost that bar a second row.
+const TOUCHING_BUTTON: u16 = 28;
 /// The least room, in points, for every button of a session's top bar on one row, most
 /// of them without words, and for all of them with words. Both hold with a name of
 /// `NAME_ROOM` and a count of waiting sessions.
-const ONE_ROW: u16 = 980;
-const EVERY_WORD: u16 = 1_420;
+const ONE_ROW: u16 = 1_020;
+const EVERY_WORD: u16 = 1_524;
 /// The same with words on all but **New project** and **New session**.
-const MOST_WORDS: u16 = 1_260;
+const MOST_WORDS: u16 = 1_364;
+/// The least room, in points, for the first of a session's two rows with the word on
+/// the **Cockpit** tab. With less the tab is its icon.
+const TABS_WITH_WORDS: u16 = 700;
+/// What the word on the **Cockpit** tab takes. With less room than that past
+/// `ONE_ROW` the tab is its icon, so a session's buttons keep to one row.
+const COCKPIT_WORD: u16 = 84;
+/// What **Projects** and the four tabs take on a page without a session: a word on
+/// each but the Cockpit, the gaps between them and the bar's own edges.
+const TABS_ROOM: u16 = 534;
+/// What **New project** or **New session** adds to that row as an icon, and what
+/// its words add to that.
+const START_BUTTON: u16 = 40;
+const START_WORDS: u16 = 118;
+/// What a count of waiting sessions adds to a tab.
+const COUNT_ROOM: u16 = 28;
 /// What a project's name has at least on that row before it is cut.
 const NAME_ROOM: u16 = 150;
 /// What the project's buttons take beside its name on a row of their own.
@@ -402,6 +421,22 @@ enum Page {
     Terminal,
     /// Say what a new agent should do.
     New,
+    /// The one session that needs the person, in front. Last, so a page that is
+    /// compared by order stands as it did before the Cockpit.
+    Cockpit,
+}
+
+/// What became of words given to [`CodeView::submit_as`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Submitted {
+    /// A request, a queued message or a project command went to the helper.
+    Sent,
+    /// Sovra did what the words chose itself: a helper choice, `/goal`, a built-in
+    /// command, `!command`. Nothing was said to the helper.
+    Handled,
+    /// Nothing happened and the words stay in the box: it was empty, the helper
+    /// cannot take what is attached, its model has no key, or it is still working.
+    Refused,
 }
 
 /// How much of the list of projects shows: the first few, or all after
@@ -486,6 +521,8 @@ pub(crate) struct CodeView {
     width_class: design::WidthClass,
     panels: OpenPanels,
     page: Page,
+    /// The Cockpit page: which session is in front, and what it keeps on screen.
+    cockpit: cockpit::View,
     git_map: git_map::View,
     terminal_page: console::TerminalPage,
     /// The page of a project that runs, beside its conversation.
@@ -959,6 +996,7 @@ impl CodeView {
             width_class: design::WidthClass::Compact,
             panels: OpenPanels::default(),
             page: Page::Session,
+            cockpit: cockpit::View::new(cx),
             rail_open: None,
             removing: None,
             opening: None,
@@ -1111,6 +1149,19 @@ impl CodeView {
             .state
             .code
             .active_session()
+            .cloned()
+    }
+
+    /// The session with this id, while it is on the list.
+    fn session_summary(&self, session_id: &str, cx: &App) -> Option<CodeSessionSummary> {
+        self.shell
+            .upgrade()?
+            .read(cx)
+            .state
+            .code
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id && !session.archived)
             .cloned()
     }
 
@@ -1410,11 +1461,14 @@ impl CodeView {
 
     /// Whether a session opened on a phone may come in front of what is showing. What
     /// phones are not shown, and what waits for the person's own answer, stays.
-    fn gives_way_to_phone(&self) -> bool {
+    fn gives_way_to_phone(&self, cx: &App) -> bool {
         // The next session in front takes a request that waits for its project.
         self.carried.is_none()
             && match self.page {
                 Page::Session | Page::Start | Page::Git => true,
+                // A decision that is still held, or words being typed, are the
+                // person's own: a phone does not take the screen from them.
+                Page::Cockpit => self.cockpit.state.hold.is_none() && !self.cockpit_typing(cx),
                 Page::Agents => self.terminals.open.is_none(),
                 Page::New => !self.asking_about_start(),
                 Page::Terminal => false,
@@ -1523,12 +1577,20 @@ impl CodeView {
                 let by_phone = self.phone_opened.take_if(|id| *id == session.id).is_some();
                 let chosen = chosen
                     || self.opening.take_if(|id| *id == session.id).is_some()
-                    || (by_phone && self.gives_way_to_phone());
+                    || (by_phone && self.gives_way_to_phone(cx));
                 self.agent_started(session);
                 // The Start page gives way only to the project the person chose
                 // there. A project that opened without being chosen stays behind it,
                 // so a request from chat is never sent to an old project.
-                if chosen {
+                // A session started from the Cockpit's own box stays a seat there:
+                // the person asked for it without leaving the page.
+                let started_here = self.page == Page::Cockpit
+                    && self
+                        .cockpit
+                        .starting
+                        .take_if(|title| *title == session.title)
+                        .is_some();
+                if chosen && !started_here {
                     self.page = Page::Session;
                     self.notice.take_if(|message| message == OPEN_AGENT_FIRST);
                 }
@@ -1862,7 +1924,7 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.submit_as(session_id, prompt, false, window, cx);
+        let _ = self.submit_as(session_id, prompt, false, window, cx);
     }
 
     /// A keystroke can be newer than the saved session, and a session that has
@@ -1947,7 +2009,8 @@ impl CodeView {
     }
 
     /// `queue`: while the helper works, the message waits until it finishes
-    /// (⌘Enter) instead of going in at the next step.
+    /// (⌘Enter) instead of going in at the next step. Says what became of the
+    /// words, for a page that moves on only when they were really sent.
     fn submit_as(
         &mut self,
         session_id: &str,
@@ -1955,9 +2018,9 @@ impl CodeView {
         queue: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Submitted {
         if prompt.trim().is_empty() {
-            return;
+            return Submitted::Refused;
         }
         self.live_asked(true, cx);
         if let Some(arguments) = helper_slash_input(&prompt) {
@@ -1976,15 +2039,16 @@ impl CodeView {
                 .and_then(|shell| shell.read(cx).state.code.engines_found.clone());
             // The choice is shown under More for the open agent. From a pane the
             // Agents page stays in front, and the pane's own badge shows it.
-            let from_pane = self.page == Page::Agents;
+            let from = self.page;
+            let from_pane = matches!(from, Page::Agents | Page::Cockpit);
             let helpers = self.helper_rows(cx);
             if self.sign_in_by_words(arguments, helpers, window, cx) {
                 self.clear_draft(session_id, window, cx);
-                return;
+                return Submitted::Handled;
             }
             let chosen = self.choose_helper(session, found.as_deref(), arguments, cx);
             if from_pane {
-                self.page = Page::Agents;
+                self.page = from;
                 self.panels.strip = Strip::None;
                 if arguments.trim().is_empty() {
                     self.notice = Some(
@@ -2009,20 +2073,20 @@ impl CodeView {
                 }
             }
             self.clear_draft(session_id, window, cx);
-            return;
+            return Submitted::Handled;
         }
         if let Some(input) = sovra_core::code::goal::slash_input(&prompt) {
             if let Err(message) = sovra_core::code::goal::parse_input(input) {
                 self.notice = Some(message);
                 cx.notify();
-                return;
+                return Submitted::Refused;
             }
             if self
                 .submitted_goals
                 .get(session_id)
                 .is_some_and(|submitted| !submitted.accepted && submitted.prompt == prompt)
             {
-                return;
+                return Submitted::Handled;
             }
             let has = self
                 .shell
@@ -2041,10 +2105,10 @@ impl CodeView {
                     prompt,
                 });
                 cx.notify();
-                return;
+                return Submitted::Handled;
             }
             self.send_goal(session_id.to_owned(), input.to_owned(), false, prompt, cx);
-            return;
+            return Submitted::Handled;
         }
         // `!command` runs it yourself, as OpenCode's shell mode does.
         if let Some(command) = prompt.trim_start().strip_prefix('!')
@@ -2054,7 +2118,7 @@ impl CodeView {
                 self.notice =
                     Some("The helper is still working. Run the command when it finishes.".into());
                 cx.notify();
-                return;
+                return Submitted::Refused;
             }
             self.dispatch(
                 CodeCommand::Shell {
@@ -2065,7 +2129,7 @@ impl CodeView {
             );
             self.recalled.remove(session_id);
             self.clear_draft(session_id, window, cx);
-            return;
+            return Submitted::Handled;
         }
         let project_command = matches!(
             self.slash_target(session_id, &prompt, cx),
@@ -2073,32 +2137,33 @@ impl CodeView {
         );
         if !project_command && let Some(builtin) = sovra_core::code::builtin::parse(&prompt) {
             self.run_builtin(session_id, builtin, window, cx);
-            return;
+            return Submitted::Handled;
         }
         // A Sovra shortcut that does something (`/new-agent fix the login`) does it
         // here as from chat or Skills. It is never a message for the helper.
         if !project_command && self.run_typed_action(session_id, &prompt, window, cx) {
-            return;
+            return Submitted::Handled;
         }
         // Not sent, so not cleared: the words and what is attached stay in the box.
         if let Some(refusal) = self.attachment_refusal(session_id, cx) {
             self.notice = Some(refusal);
             cx.notify();
-            return;
+            return Submitted::Refused;
         }
         // A command file runs its shell blocks first, so it waits for the helper.
         if project_command && self.is_running(session_id, cx) {
             self.notice =
                 Some("The helper is still working. Run the command when it finishes.".into());
             cx.notify();
-            return;
+            return Submitted::Refused;
         }
+        // The session it was given, which on the Cockpit is not the open one.
         if !self.is_running(session_id, cx)
-            && let Some(session) = self.active(cx).filter(|session| session.id == session_id)
+            && let Some(session) = self.session_summary(session_id, cx)
             && let Some(connection) = self.missing_model_key(&session, cx)
         {
             self.open_provider_key(connection, window, cx);
-            return;
+            return Submitted::Refused;
         }
         let ask = |prompt: String| {
             if queue {
@@ -2132,6 +2197,7 @@ impl CodeView {
         self.panels.models = ModeList::Closed;
         self.recalled.remove(session_id);
         self.clear_draft(session_id, window, cx);
+        Submitted::Sent
     }
 
     /// Why this agent's helper cannot be sent what is attached in the box, if it
@@ -3150,7 +3216,7 @@ impl CodeView {
                 } = event
                 {
                     let prompt = input.read(cx).value().to_string();
-                    view.submit_as(&send_id, prompt, *secondary, window, cx);
+                    let _ = view.submit_as(&send_id, prompt, *secondary, window, cx);
                     return;
                 }
                 if matches!(event, InputEvent::Change) {
@@ -3248,6 +3314,7 @@ impl CodeView {
             Page::Terminal => return self.terminal_page(snapshot, window, cx),
             Page::Agents => return self.agents_page(snapshot, window, cx),
             Page::New => return self.new_agent_page(snapshot, window, cx),
+            Page::Cockpit => return self.cockpit_page(snapshot, window, cx),
             Page::Start | Page::Session => {}
         }
         let Some(session) = snapshot
@@ -5151,8 +5218,8 @@ impl CodeView {
         let across = self.columns.room.map(|(across, _)| across);
         let wordless = self.width_class < design::WidthClass::Large
             || (session.is_some() && across.is_some_and(|across| across < MOST_WORDS));
-        let badge = |cx: &App| {
-            (waiting > 0).then(|| {
+        let count_badge = |count: usize, cx: &App| {
+            (count > 0).then(|| {
                 div()
                     .flex_shrink_0()
                     .px(t.space.compact)
@@ -5160,15 +5227,20 @@ impl CodeView {
                     .bg(t.nav_active_background)
                     .sovra_text(TextRole::Caption, cx)
                     .text_color(cx.theme().link)
-                    .child(waiting.to_string())
+                    .child(count.to_string())
             })
         };
+        let badge = |cx: &App| count_badge(waiting, cx);
+        // What the Cockpit would show in turn: this project's sessions that wait.
+        let in_turn = self.cockpit_waiting(cx);
         // Keep the device and Git buttons on one row at large text sizes so
         // a short window still has room for the file being viewed.
         let tight = compact && session.is_some();
-        // The eight buttons of the smallest window at the largest text size fit on that
-        // row only side by side; a second row would leave a running page no height.
+        // The nine buttons of the smallest window at the largest text size fit on that
+        // row only side by side and narrowed; a second row would leave a running page
+        // no height.
         let touching = tight && self.tiny();
+        let narrow = design::from_points(TOUCHING_BUTTON);
         let mut bar = h_flex()
             .w_full()
             .min_w_0()
@@ -5194,6 +5266,7 @@ impl CodeView {
                     cx,
                 )
                 .ghost()
+                .when(touching, |button| button.w(narrow))
                 .icon(if rail {
                     IconName::PanelLeftClose
                 } else {
@@ -5208,7 +5281,25 @@ impl CodeView {
             );
         // On smaller windows Projects already contains New project. Keep
         // the remaining tabs and New session together on one line.
-        let every_word = session.is_none() || across.is_some_and(|across| across >= EVERY_WORD);
+        let new_project = self.width_class.fits_detail_pane() && self.page != Page::Start && !rail;
+        // The Sessions page and the Cockpit have their own New session.
+        let new_session = !compact && !matches!(self.page, Page::Agents | Page::Cockpit);
+        // Without a session the bar is the tabs and the two ways to start. Where
+        // they do not all fit with their words, New project and New session become
+        // their icons first, then the Cockpit tab: the row never breaks for a word.
+        let tabs = {
+            let starts = u16::from(new_project) + u16::from(new_session);
+            let counts = u16::from(waiting > 0) + u16::from(in_turn > 0);
+            TABS_ROOM + starts * START_BUTTON + counts * COUNT_ROOM
+        };
+        // Not measured yet on the first frame: as before, every word.
+        let tabs_room = across.unwrap_or(u16::MAX);
+        let every_word = if session.is_some() {
+            across.is_some_and(|across| across >= EVERY_WORD)
+        } else {
+            let starts = u16::from(new_project) + u16::from(new_session);
+            tabs_room >= tabs + COCKPIT_WORD + starts * START_WORDS
+        };
         // In a middling width the project's own buttons are a second row. Wrapping would
         // break the first one wherever it ran out, and leave Run on its own.
         let board = session.as_ref().is_some_and(|open| open.device.is_some());
@@ -5221,6 +5312,13 @@ impl CodeView {
             !compact && session.is_some() && across.is_some_and(|across| across < one_row);
         // A name is cut before it pushes a button to the next row.
         let across = across.unwrap_or(0);
+        // On a row of its own with the other tabs the word always fits.
+        let cockpit_word = !compact
+            && if session.is_some() {
+                across >= TABS_WITH_WORDS && (two_rows || across >= one_row + COCKPIT_WORD)
+            } else {
+                tabs_room >= tabs + COCKPIT_WORD
+            };
         let room = match (two_rows, board) {
             (true, false) => across.saturating_sub(BESIDE_NAME),
             (true, true) => across.saturating_sub(BESIDE_NAME + BOARD_ROOM - NAME_ROOM) / 2,
@@ -5232,7 +5330,7 @@ impl CodeView {
         } else {
             t.layout.detail_width
         };
-        if self.width_class.fits_detail_pane() && self.page != Page::Start && !rail {
+        if new_project {
             let label = if every_word { "New project" } else { "" };
             bar = bar.child(
                 design::button("code-new-project", label, cx)
@@ -5243,6 +5341,28 @@ impl CodeView {
                     .on_click(cx.listener(|view, _, _, cx| view.show_start(cx))),
             );
         }
+        bar = bar.child(
+            design::button(
+                "code-cockpit-open",
+                if cockpit_word { "Cockpit" } else { "" },
+                cx,
+            )
+            .ghost()
+            .when(touching, |button| button.w(narrow))
+            .icon(IconName::Gauge)
+            .accessibility_label(match in_turn {
+                0 => "Cockpit".to_owned(),
+                1 => "Cockpit: 1 session waits for you".to_owned(),
+                count => format!("Cockpit: {count} sessions wait for you"),
+            })
+            .tooltip("The session that needs you, one at a time")
+            .selected(self.page == Page::Cockpit)
+            .toggled(self.page == Page::Cockpit)
+            // In a narrow bar the count is in its name only: Projects has the one
+            // badge there is room for.
+            .children(count_badge(in_turn, cx).filter(|_| !tight))
+            .on_click(cx.listener(|view, _, _, cx| view.show_cockpit(cx))),
+        );
         // At every width: the sessions are nowhere else.
         bar = bar.child(
             design::button(
@@ -5251,6 +5371,7 @@ impl CodeView {
                 cx,
             )
             .ghost()
+            .when(touching, |button| button.w(narrow))
             .icon(IconName::LayoutGrid)
             .accessibility_label(agents::summary(snapshot).map_or_else(
                 || "Sessions".to_owned(),
@@ -5270,6 +5391,7 @@ impl CodeView {
         bar = bar.child(
             design::button("code-git-map", if compact { "" } else { "Git" }, cx)
                 .ghost()
+                .when(touching, |button| button.w(narrow))
                 .icon(IconName::GitBranch)
                 .accessibility_label("Git")
                 .tooltip("See this project’s branches and worktrees")
@@ -5292,6 +5414,7 @@ impl CodeView {
                 cx,
             )
             .ghost()
+            .when(touching, |button| button.w(narrow))
             .icon(IconName::SquareTerminal)
             .accessibility_label("Terminal")
             .tooltip(if session.is_some() {
@@ -5305,7 +5428,7 @@ impl CodeView {
                 view.toggle_terminal(window, cx);
             })),
         );
-        if !compact && self.page != Page::Agents {
+        if new_session {
             let label = if every_word || two_rows {
                 "New session"
             } else {
@@ -5339,6 +5462,7 @@ impl CodeView {
         bar = bar.child(
             design::button("code-toggle-files", if wordless { "" } else { "Files" }, cx)
                 .ghost()
+                .when(touching, |button| button.w(narrow))
                 .icon(IconName::Folder)
                 .accessibility_label("Files")
                 .tooltip("The project's files (⌘B). Click one to read it.")
@@ -5356,6 +5480,7 @@ impl CodeView {
         bar = bar.child(
             design::button("code-project-path", "", cx)
                 .ghost()
+                .when(touching, |button| button.w(narrow))
                 .icon(IconName::FolderOpen)
                 // Names the open project at every width; the name itself is left
                 // out of a narrow bar.
@@ -5428,6 +5553,7 @@ impl CodeView {
         bar = bar.child(
             design::button("code-more", if wordless { "" } else { "More" }, cx)
                 .ghost()
+                .when(touching, |button| button.w(narrow))
                 .icon(IconName::Settings)
                 .accessibility_label("More: name, model, thinking, language, instructions and git")
                 .tooltip("Name, model, thinking, language, instructions and git")
@@ -5478,7 +5604,7 @@ impl CodeView {
     fn tiny(&self) -> bool {
         self.columns
             .room
-            .is_some_and(|(across, _)| across < EIGHT_BUTTONS)
+            .is_some_and(|(across, _)| across < NINE_BUTTONS)
     }
 
     /// Whether the list of projects shows: the person's choice, or on its own where it
@@ -5507,7 +5633,9 @@ impl CodeView {
                     design::WidthClass::Compact | design::WidthClass::Medium => false,
                     // On the Agents page two panes side by side come before the
                     // list: every agent is on the page itself.
-                    design::WidthClass::Expanded => beside == 0 && self.page != Page::Agents,
+                    design::WidthClass::Expanded => {
+                        beside == 0 && !matches!(self.page, Page::Agents | Page::Cockpit)
+                    }
                     design::WidthClass::Large => beside <= 1,
                     design::WidthClass::ExtraLarge => beside <= 2,
                 }
@@ -5554,6 +5682,7 @@ impl Render for CodeView {
             self.page = Page::Agents;
         }
         self.sync_controls(&snapshot, window, cx);
+        self.sync_cockpit(window, cx);
         self.fit_boxes(cx);
         self.sync_new_agent(&snapshot, window, cx);
         self.note_seen(&snapshot, window, cx);
@@ -5816,7 +5945,14 @@ impl Render for CodeView {
                     })),
             );
         }
-        root = root.children(self.sign_in_strips(snapshot.active.as_ref(), window, cx));
+        // The Cockpit's session in front is not the open one: its own helper's
+        // sign-in is the one that stands in the way there.
+        let signing_in = if self.page == Page::Cockpit {
+            self.cockpit_front_session(cx)
+        } else {
+            snapshot.active.clone()
+        };
+        root = root.children(self.sign_in_strips(signing_in.as_ref(), window, cx));
         let side = self.files_dock();
         let session = snapshot
             .active

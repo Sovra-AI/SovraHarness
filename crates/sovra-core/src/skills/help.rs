@@ -304,6 +304,10 @@ impl Skill {
                 "Shows the sessions for your current coding project.",
                 "Open a session to check its progress, answer a question or review a request.",
             ],
+            "cockpit" => &[
+                "Shows every session of your coding project in one row.",
+                "Puts the session that has waited longest for you in front.",
+            ],
             "new-session" => &[
                 "Starts a coding task while other sessions keep working.",
                 "Choose a helper and decide whether it needs its own copy of the project.",

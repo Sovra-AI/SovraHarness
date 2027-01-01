@@ -422,6 +422,26 @@ The rules (which projects are listed, which one is in front, what a mark says) a
 `sovra-core/src/code/projects.rs`. The choice is saved in `code/projects.json` in
 Sovra's data folder.
 
+## The Cockpit
+
+**Code → Cockpit**, or `/cockpit` in chat or in a session's message box, opens the
+Cockpit for the project in front. It is also on **Skills** as **See which coding
+session needs you**. The tab shows how many of the project's sessions wait for you.
+
+- **The title row** names the project and its branch, then counts what waits: sessions
+  that need an answer, that are stuck, whose checks fail, and that are ready. Pressing a
+  count shows the first such session. With nothing waiting it says **All clear**.
+  **New session** starts one in this project.
+- **The presence bar** lists every session of the project in number order, each with its
+  number, where it works, which tool runs it and what it is doing. The session that has
+  waited longest for you is in front when the page opens; pressing another shows that
+  one. In a narrow window a session is its numbered ring alone.
+- A session run outside Sovra that needs you is named in a line under the title, with
+  **Manage sessions**, which opens the Sessions page.
+
+The Cockpit has no terminal. Code still opens on the conversation, and the Sessions
+page is unchanged.
+
 <a id="the-agents-page"></a>
 
 ## The Sessions page

@@ -205,6 +205,7 @@ impl CodeView {
         match self.page {
             Page::Agents => self.panes.focus.clone(),
             Page::Session => self.active(cx).map(|session| session.id),
+            Page::Cockpit => self.cockpit_front(),
             Page::Start | Page::New | Page::Git | Page::Terminal => None,
         }
     }
@@ -279,6 +280,10 @@ impl CodeView {
                 .map(|card| card.id.clone())
         });
         match target {
+            // On the Cockpit a session of this project comes in front there.
+            Some(id) if self.page == Page::Cockpit && self.cockpit_seats(&id, cx) => {
+                self.cockpit_show(Some(id), window, cx);
+            }
             Some(id) => self.visit_agent(&id, window, cx),
             None => self.say(format!("There is no session {number}."), cx),
         }
@@ -291,6 +296,11 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.page == Page::Cockpit {
+            // The Cockpit steps through what waits, not through every session.
+            self.cockpit_step(forward, window, cx);
+            return;
+        }
         let from = self.current_agent(cx);
         let next = self.on_board(cx, |board| {
             board
@@ -305,6 +315,11 @@ impl CodeView {
 
     /// The next agent that waits for the person, after the one attended to.
     pub(super) fn go_to_needing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page == Page::Cockpit {
+            // Sessions run outside Sovra are not seats: the title row names them.
+            self.cockpit_step(true, window, cx);
+            return;
+        }
         let from = if self.page == Page::Agents && self.terminals.open.is_some() {
             self.terminals.open.clone()
         } else {
@@ -446,6 +461,7 @@ impl CodeView {
                 }
             }
             Page::Git => self.git_back(window, cx),
+            Page::Cockpit => self.cockpit_step_back(window, cx),
             Page::Start | Page::New | Page::Terminal => {}
         }
     }
@@ -466,6 +482,8 @@ impl CodeView {
         let pane = match self.page {
             Page::Agents => self.attended_pane(),
             Page::Session => None,
+            // The card: what is asked next is there.
+            Page::Cockpit => Some(self.cockpit.card_focus.clone()),
             Page::Start | Page::New | Page::Git | Page::Terminal => return,
         };
         match pane {

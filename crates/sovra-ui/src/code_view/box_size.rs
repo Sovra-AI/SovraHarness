@@ -111,7 +111,7 @@ impl CodeView {
     /// The least and most lines a message box shows on the page in front.
     pub(super) fn draft_lines(&self, cx: &App) -> (usize, usize) {
         match self.page {
-            Page::Agents => PANE_LINES,
+            Page::Agents | Page::Cockpit => PANE_LINES,
             Page::Start | Page::New | Page::Git | Page::Terminal | Page::Session => {
                 self.session_lines(cx)
             }

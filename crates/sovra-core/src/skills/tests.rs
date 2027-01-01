@@ -264,6 +264,25 @@ fn session_shortcuts_keep_existing_commands_and_their_arguments() {
 }
 
 #[test]
+fn cockpit_shortcut_resolves_to_the_cockpit_action() {
+    let catalog = SkillCatalog::default();
+    let found = catalog.resolve("/cockpit").unwrap().unwrap();
+    assert_eq!(found.skill.name, "cockpit");
+    assert_eq!(
+        found.skill.kind,
+        SkillKind::Action(SkillAction::CodeCockpit)
+    );
+    assert_eq!(found.arguments, "");
+    // It takes no words: the Cockpit shows what waits, it is not told anything.
+    assert!(found.skill.placeholder().is_none());
+    assert_eq!(catalog.help_for("/cockpit"), Some(&found.skill));
+    let copy = found.skill.friendly_card_copy();
+    assert_eq!(copy.friendly_title, "See which coding session needs you");
+    assert_eq!(copy.sample_draft, "/cockpit");
+    assert!(copy.example_display.contains("waiting for me"));
+}
+
+#[test]
 fn keep_working_opens_what_closing_does_and_says_what_still_stops_agents() {
     let catalog = SkillCatalog::default();
     for shortcut in ["/keep-working", "/run-in-background", "/when-i-close"] {

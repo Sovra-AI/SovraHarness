@@ -8,3 +8,12 @@
   already answered elsewhere. Words you typed for an answer that could not be
   sent come back to the message box with a line that says why, and a request you
   just answered is not offered a second time.
+- **Code has a Cockpit tab.** **Code → Cockpit**, `/cockpit`, or **See which coding
+  session needs you** on Skills opens it for the project in front. The title row
+  names the project and its branch and counts the sessions that need an answer, are
+  stuck, have failing checks or are ready; pressing a count shows the first one.
+  Under it every session of the project is listed in number order, with the one
+  that has waited longest for you in front. The tab shows how many wait. The rest
+  of the page (the request, the changes, the message box) follows. Phone apps that
+  read the Code page see one more button, **Cockpit**; the fixtures in
+  `crates/sovra-ui/tests/fixtures/phone/` are rewritten.

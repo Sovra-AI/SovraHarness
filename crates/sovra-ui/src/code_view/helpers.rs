@@ -466,7 +466,7 @@ impl CodeView {
         let Some(shell) = self.shell.upgrade() else {
             return Vec::new();
         };
-        if self.page != Page::Session {
+        if !matches!(self.page, Page::Session | Page::Cockpit) {
             return Vec::new();
         }
         let waiting: Vec<(&'static CodeEngine, EngineSignIn)> = {

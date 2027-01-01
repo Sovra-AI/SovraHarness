@@ -70,6 +70,8 @@ pub enum SkillAction {
     CodeAgent,
     /// Opens Code's Agents page: every coding agent at a glance.
     CodeAgents,
+    /// Opens Code's Cockpit: the one session that needs the person, in front.
+    CodeCockpit,
     /// Explore the project’s branches, worktrees and coding agents.
     CodeGit,
     /// Opens Code's Terminal for the open agent: a shell in its project folder.

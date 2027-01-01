@@ -325,6 +325,18 @@ pub struct DiffTokens {
     pub picker_width: Rems,
 }
 
+/// Code's Cockpit: the row of sessions over the one that needs the person.
+#[derive(Debug, Clone, Copy)]
+pub struct CockpitTokens {
+    /// The widest a seat of the presence bar gets, and what it starts from before
+    /// the seats share a wide pane.
+    pub seat_width: Rems,
+    /// The least a seat with its words takes; past that the row scrolls sideways.
+    pub seat_min_width: Rems,
+    /// The round mark of a seat, with the session's number in it.
+    pub ring: Rems,
+}
+
 impl SovraTokens {
     /// The colour a terminal program asked for: `None` for the pane's own. The
     /// sixteen named colours are this theme's; the rest are the program's choice.
@@ -358,6 +370,7 @@ pub struct MediaTokens {
 
 #[derive(Debug, Clone)]
 pub struct SovraTokens {
+    pub cockpit: CockpitTokens,
     pub diff: DiffTokens,
     pub media: MediaTokens,
     pub accent: AccentTokens,
@@ -479,6 +492,11 @@ fn build_tokens(cx: &App) -> SovraTokens {
     let green = colour(0x22_c5_5e);
     let red = colour(0xef_44_44);
     SovraTokens {
+        cockpit: CockpitTokens {
+            seat_width: rem(256.),
+            seat_min_width: rem(192.),
+            ring: rem(32.),
+        },
         diff: DiffTokens {
             added_background: green.alpha(if dark { 0.16 } else { 0.12 }),
             removed_background: red.alpha(if dark { 0.16 } else { 0.10 }),

@@ -382,7 +382,14 @@ impl CodeView {
             if !view.focus.contains_focused(window, cx) {
                 // On the Agents page the keyboard goes to the pane being attended
                 // to, so Enter, next and previous act on it at once.
-                match view.attended_pane().filter(|_| view.page == Page::Agents) {
+                let held = match view.page {
+                    Page::Agents => view.attended_pane(),
+                    // The card, so its keys answer at once. The message box is
+                    // inside the page and keeps the keyboard when it has it.
+                    Page::Cockpit => Some(view.cockpit.card_focus.clone()),
+                    Page::Session | Page::Start | Page::Git | Page::Terminal | Page::New => None,
+                };
+                match held {
                     Some(pane) => pane.focus(window, cx),
                     None => view.focus.focus(window, cx),
                 }
