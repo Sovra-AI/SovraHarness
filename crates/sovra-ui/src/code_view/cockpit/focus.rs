@@ -98,8 +98,9 @@ impl CodeView {
             t.cockpit.ring_front
         };
         let turn = Self::cockpit_turn(front, shown, more_open, cx);
-        let head = if compact {
-            // Stacked: the name and state first, the way on under them.
+        // Two rows until the page is wide enough for one: the name and state
+        // first, the way on under them.
+        let head = if self.cockpit.width < design::WidthClass::Expanded {
             v_flex()
                 .w_full()
                 .min_w_0()

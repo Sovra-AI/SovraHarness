@@ -77,6 +77,9 @@ impl CodeView {
             .talks
             .retain(|id, _| shown.seats.iter().any(|seat| seat.id == *id));
         let docked = self.cockpit_docks();
+        // A low room is one scroll, with the box before the conversation.
+        let low = self.cockpit_low();
+        let hints = self.cockpit.width >= design::WidthClass::Large && !low;
         self.cockpit_reveal_hold(shown.hold.is_some(), window);
         let banners = Self::cockpit_banners(&shown, &self.cockpit.hold_place, cx);
         // What is read is capped and centred on a wide page.
@@ -102,6 +105,7 @@ impl CodeView {
             let card = self.cockpit_card(front, window, cx);
             let rail = self.cockpit_rail(front, docked, cx);
             let talk = self.cockpit_talk(front, window, cx);
+            let message = self.cockpit_message(front, &shown.seats, window, cx);
             let top = v_flex().child(band).child(card);
             // The lines about what was just decided stand straight under the
             // card, as in the design. Where the rail has no room beside the
@@ -113,33 +117,40 @@ impl CodeView {
             } else {
                 (top.children(banners).child(rail), v_flex().child(talk))
             };
-            left = left
-                .child(
-                    column(top)
-                        .flex_shrink_0()
-                        .py(t.space.small)
-                        .border_b_1()
-                        .border_color(cx.theme().border),
-                )
-                .child(column(lower).flex_1().pt(t.space.small));
+            let top = column(top)
+                .flex_shrink_0()
+                .py(t.space.small)
+                .border_b_1()
+                .border_color(cx.theme().border);
+            let lower = column(lower).flex_1().pt(t.space.small);
+            let message = message.map(|message| {
+                column(v_flex().child(message))
+                    .flex_shrink_0()
+                    .pt(t.space.small)
+            });
+            left = if low {
+                left.child(top).children(message).child(lower)
+            } else {
+                left.child(top).child(lower).children(message)
+            };
         } else if let Some(calm) = &shown.calm {
             let calm = Self::cockpit_calm(calm, cx);
+            // The list takes the letters; the line that starts a session stands
+            // beside it, never inside, so what is typed there stays typed.
+            let calm = self.cockpit_keyed(v_flex().w_full().min_w_0().child(calm), true, cx);
+            let start = self.cockpit_start_box(&shown.seats, window, cx);
             left = left.child(
-                column(v_flex().children(banners).child(calm))
+                column(v_flex().children(banners).child(calm).child(start))
                     .flex_shrink_0()
                     .pt(t.space.small),
             );
         }
-        let calm = shown.front.is_none();
         v_flex()
             .id("code-cockpit")
             .test_support()
             .role(Role::Group)
-            .aria_label("Cockpit")
+            .aria_label(readout::COCKPIT)
             .key_context("CodeCockpit")
-            // With no session in front there is no card: the page itself takes
-            // the keys it would.
-            .when(calm, |page| page.track_focus(&self.cockpit.card_focus))
             .relative()
             .flex_1()
             .size_full()
@@ -151,6 +162,9 @@ impl CodeView {
             .track_scroll(&self.cockpit.page)
             .child(design::width_probe(cx, |view: &mut Self| {
                 &mut view.cockpit.width
+            }))
+            .child(design::room_points_probe(cx, |view: &mut Self| {
+                &mut view.cockpit.room
             }))
             .child(self.cockpit_title(&shown, cx))
             .children(Self::cockpit_outside(shown.outside, cx))
@@ -164,6 +178,7 @@ impl CodeView {
                     .child(left)
                     .children(beside),
             )
+            .children(hints.then(|| Self::cockpit_key_hints(cx)))
             .child(
                 // What moved and what was sent, for a screen reader. The lines
                 // under the card show the same to the eye, so it takes no room.

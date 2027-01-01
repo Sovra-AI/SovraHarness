@@ -13,6 +13,16 @@ const PARTS: [&str; 6] = [
     "code-cockpit-conversation",
 ];
 
+/// Opens the files and changes where they are one line under the card: a page
+/// with room beside the card shows them there already.
+fn open_rail(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    if window.try_find("code-cockpit-rail-toggle").is_some() {
+        reveal(window, "code-cockpit", "code-cockpit-rail-toggle", cx);
+        window.click("code-cockpit-rail-toggle", cx);
+        window.render_frame(cx);
+    }
+}
+
 fn inside(window: &gpui_kit::Window, id: &'static str, what: &str) {
     let page = window.find("code-cockpit").bounds();
     let part = window.find(id).bounds();
@@ -30,6 +40,7 @@ fn the_rail_and_the_conversation_fit_at_every_size(cx: &mut TestAppContext) {
             cx.update(|cx| Theme::change(mode, None, cx));
             desk.draw(cx, open_cockpit);
             desk.draw(cx, |window, cx| {
+                open_rail(window, cx);
                 for part in PARTS {
                     reveal(window, "code-cockpit", part, cx);
                     inside(window, part, &format!("at {at:?}"));
@@ -94,7 +105,27 @@ fn cockpit_has_the_three_parts_of_the_mockup(cx: &mut TestAppContext) {
             rail.top() >= card.bottom() - px(1.),
             "under the card: {rail:?} and {card:?}"
         );
+        // One line there, which opens in place: the card and the box keep the room.
+        assert!(window.try_find("code-cockpit-files").is_none());
+        let line = label(window, "code-cockpit-rail-toggle");
+        assert!(
+            line.starts_with("No files edited · ") && line.ends_with(" Show the files"),
+            "{line}"
+        );
+        window.click("code-cockpit-rail-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-cockpit-files").is_some());
+        assert!(
+            label(window, "code-cockpit-rail-toggle").ends_with("Hide the files"),
+            "{}",
+            label(window, "code-cockpit-rail-toggle")
+        );
+        reveal(window, "code-cockpit", "code-cockpit-rail-toggle", cx);
+        window.click("code-cockpit-rail-toggle", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("code-cockpit-files").is_none());
     });
+    none_sent(&desk, "opening the files");
 }
 
 #[gpui_kit::test]
@@ -272,16 +303,18 @@ fn a_project_with_no_sessions_offers_to_start_one_at_every_size(cx: &mut TestApp
             );
             assert_eq!(
                 label(window, "code-cockpit-calm-line"),
-                "Press New session to start one.",
+                "Say what you want done below.",
                 "{at:?}"
             );
             assert!(window.try_find("code-cockpit-calm-rows").is_none());
             assert!(window.try_find("code-cockpit-card").is_none());
-            // The button the line names is there under its own name, also
-            // where the title row's is only a plus.
+            // The box the line names is there, and the form with every choice
+            // is one press away under its own name.
             for part in [
                 "code-cockpit-calm-heading",
                 "code-cockpit-calm-line",
+                "code-cockpit-start-line",
+                "code-cockpit-start-send",
                 "code-cockpit-calm-new",
             ] {
                 reveal(window, "code-cockpit", part, cx);
@@ -321,6 +354,12 @@ fn a_rail_under_the_card_says_how_many_more_files_there_are(cx: &mut TestAppCont
         edits(&desk, cx);
         desk.draw(cx, open_cockpit);
         desk.draw(cx, |window, cx| {
+            assert!(
+                label(window, "code-cockpit-rail-toggle").starts_with("Files edited 9 · "),
+                "the line says how many at {at:?}: {}",
+                label(window, "code-cockpit-rail-toggle")
+            );
+            open_rail(window, cx);
             assert_eq!(
                 label(window, "code-cockpit-files"),
                 "Files edited: 9",

@@ -74,6 +74,52 @@ impl CodeView {
         cx.notify();
     }
 
+    /// Starts a session from words typed outside this form (the Cockpit's own
+    /// box), with everything else as the form would choose it, and gives the
+    /// title it starts under. The page the person is on stays.
+    ///
+    /// `None` when the form has something to say first (nothing to work in, a
+    /// helper that is not ready, a folder someone else works in): then the form
+    /// is opened with the words in place and its own reason showing, so nothing
+    /// typed is lost and nothing starts unasked.
+    pub(super) fn start_from_words(
+        &mut self,
+        words: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.new_agent.brief = ProjectBrief::Manual;
+        self.new_agent.reset_project_defaults();
+        self.new_agent.problem = None;
+        self.new_agent.elsewhere = false;
+        self.new_agent.nudged = false;
+        self.new_agent.saved = None;
+        self.new_agent.project = None;
+        self.new_agent.prompt.update(cx, |input, cx| {
+            input.set_value(words.trim().to_owned(), window, cx);
+        });
+        let snapshot = self.snapshot(cx);
+        self.fill_new_agent(&snapshot, window, cx);
+        self.start_agent(true, window, cx);
+        // A start that went out took the words from the form's box.
+        let launched = self.new_agent.prompt.read(cx).value().trim().is_empty();
+        let title = self
+            .new_agent
+            .started
+            .as_ref()
+            .filter(|_| launched)
+            .map(|started| started.title.clone());
+        if title.is_none() {
+            self.page = Page::New;
+            self.panels.strip = Strip::None;
+            self.new_agent.refresh = true;
+            self.keyboard_to_prompt(window, cx);
+            self.look_for_helpers(cx);
+            cx.notify();
+        }
+        title
+    }
+
     /// Who does the new agent's work: Sovra's own helper, or an engine by its id.
     pub(super) fn choose_new_agent_helper(&mut self, helper: &str) {
         self.new_agent.engine = Some(helper.to_owned());
@@ -188,6 +234,12 @@ impl CodeView {
         if !self.new_agent.refresh || self.page != Page::New {
             return;
         }
+        self.fill_new_agent(snapshot, window, cx);
+    }
+
+    /// Chooses what the person has not: the project in front, who did the last
+    /// session's work there and how much that one asked.
+    fn fill_new_agent(&mut self, snapshot: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
         if !snapshot.loaded {
             // The projects are still being read; they come with the next event.
             return;

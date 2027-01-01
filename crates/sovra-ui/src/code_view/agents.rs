@@ -1393,7 +1393,7 @@ impl CodeView {
 
     /// The question sits below the transcript. Reveal it even when this agent
     /// was previously left midway through a long conversation.
-    fn ask_to_bring(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn ask_to_bring(&mut self, id: String, cx: &mut Context<Self>) {
         if self.reading.as_deref() == Some(&id) {
             self.pin = Pin::default();
         } else if let Some(place) = self.places.get_mut(&id) {

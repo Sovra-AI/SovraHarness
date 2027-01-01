@@ -15,6 +15,8 @@ mod calm;
 mod card;
 mod decide;
 mod focus;
+mod keys;
+mod message;
 mod page;
 mod presence;
 mod rail;
@@ -29,6 +31,7 @@ use std::time::Duration;
 use super::*;
 pub(super) use decide::Decision;
 use gpui_kit::{FocusHandle, ScrollHandle, SharedString, Task};
+pub(super) use keys::bind as bind_keys;
 use shown::{Front, Shown};
 use sovra_core::Timestamp;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
@@ -39,6 +42,9 @@ use sovra_core::code::cockpit::{
 /// How often a held decision is looked at again: often enough that its count of
 /// seconds never skips one.
 const TICK: Duration = Duration::from_millis(250);
+
+/// A page with less room than this down, in points, is read as one scroll.
+const LOW_ROOM: u16 = 420;
 
 /// What the Cockpit keeps between frames.
 pub(super) struct View {
@@ -104,10 +110,30 @@ pub(super) struct View {
     /// Where the page as a whole is scrolled to: in a short window it is one
     /// scroll.
     page: ScrollHandle,
+    /// The line that starts a session while none is in front. Made when it is
+    /// first drawn.
+    start_line: Option<message::StartLine>,
+    /// The files and changes are open in a page too narrow to keep them beside
+    /// the card, where they are one line until asked for.
+    rail: Fold,
+    /// The room the page has, across and down, in points: a low one is read as
+    /// one scroll, with the message box before the conversation.
+    room: Option<(u16, u16)>,
     /// Where the line of a held answer stands on the page.
     hold_place: ScrollHandle,
     /// That line has just appeared and is still to be brought onto the screen.
     hold_reveal: Reveal,
+}
+
+/// How the files and changes stand in a page that has no room for them beside
+/// the card.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Fold {
+    /// One line that says how many files and whether they are saved.
+    #[default]
+    Line,
+    /// Opened in place, under that line.
+    Open,
 }
 
 /// Whether the line of a held answer is still being brought onto the screen.
@@ -210,6 +236,9 @@ impl View {
             arming: None,
             talks: HashMap::new(),
             page: ScrollHandle::new(),
+            start_line: None,
+            rail: Fold::default(),
+            room: None,
             hold_place: ScrollHandle::new(),
             hold_reveal: Reveal::default(),
         }
@@ -274,14 +303,6 @@ impl CodeView {
         self.session_summary(&self.cockpit_front()?, cx)
     }
 
-    /// Whether the person has words in the box of the session in front. A phone
-    /// and a new request leave the screen alone while so.
-    pub(super) fn cockpit_typing(&self, cx: &App) -> bool {
-        self.cockpit_front()
-            .and_then(|id| self.drafts.get(&id))
-            .is_some_and(|draft| !draft.input.read(cx).value().trim().is_empty())
-    }
-
     /// Whether this session has a seat: it is one of the project in front.
     pub(super) fn cockpit_seats(&self, session_id: &str, cx: &App) -> bool {
         self.shell.upgrade().is_some_and(|shell| {
@@ -311,8 +332,15 @@ impl CodeView {
         self.cockpit_feed(Input::Show(session_id.map(Item::Session)), window, cx);
     }
 
+    /// Whether the page's room is so low that pinning anything would leave
+    /// nothing to read: then it is one scroll, and the message box comes
+    /// before the conversation so it is never a long way down.
+    fn cockpit_low(&self) -> bool {
+        self.cockpit.room.is_some_and(|(_, down)| down < LOW_ROOM)
+    }
+
     /// Whether the rail stands beside the card: from a page wide enough to
-    /// keep both readable. Narrower, it is a block under the card.
+    /// keep both readable. Narrower, it is one line under the card that opens.
     fn cockpit_docks(&self) -> bool {
         self.cockpit.width >= design::WidthClass::Expanded
     }
@@ -339,7 +367,14 @@ impl CodeView {
     pub(super) fn cockpit_step_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.cockpit.state.hold.is_some() {
             self.cockpit_feed(Input::Cancel, window, cx);
-        } else if !self.cockpit_keyboard().is_focused(window) {
+            return;
+        }
+        // Out of the box: it is for a message again, and what was typed stays.
+        if self.cockpit.mode != BoxMode::Message {
+            self.cockpit.mode = BoxMode::Message;
+            cx.notify();
+        }
+        if !self.cockpit_keyboard().is_focused(window) {
             self.cockpit_keyboard().focus(window, cx);
         }
     }
@@ -394,7 +429,7 @@ impl CodeView {
         };
         let on_screen = self.cockpit_on_screen(cx);
         let busy = Busy {
-            typing: self.cockpit_typing(cx),
+            typing: self.cockpit_typing(cx) || self.cockpit_in_box(window, cx),
             reading: self.cockpit_reading(window, cx),
             // The question before work goes into the project is not to be
             // covered by a request that arrives.
@@ -417,11 +452,7 @@ impl CodeView {
                 // The keyboard moves only on the page itself: a decision sent
                 // by the ticker must not take it from another page's box.
                 Effect::FocusCard if on_screen => self.cockpit_keyboard().focus(window, cx),
-                Effect::FocusBox if on_screen => {
-                    if let Some(draft) = self.cockpit_front().and_then(|id| self.drafts.get(&id)) {
-                        draft.input.read(cx).focus_handle(cx).focus(window, cx);
-                    }
-                }
+                Effect::FocusBox if on_screen => self.cockpit_focus_box(window, cx),
                 Effect::FocusCard | Effect::FocusBox => {}
                 Effect::RestoreDraft { session_id, text } => {
                     if let Some(session) = self.session_summary(&session_id, cx) {
@@ -520,6 +551,8 @@ impl CodeView {
         }
         self.cockpit.shown = on;
         if !on {
+            // A session started from here opens as from anywhere else now.
+            self.cockpit.starting = None;
             return;
         }
         let Some(shell) = self.shell.upgrade() else {
@@ -637,6 +670,12 @@ mod below_tests;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]
+mod keys_tests;
+#[cfg(test)]
+mod message_tests;
+#[cfg(test)]
 mod ready_tests;
+#[cfg(test)]
+mod start_tests;
 #[cfg(test)]
 mod tests;

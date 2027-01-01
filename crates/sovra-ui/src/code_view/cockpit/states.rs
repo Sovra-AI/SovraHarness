@@ -14,10 +14,8 @@ use sovra_core::code::plain;
 use sovra_core::code::question::{QuestionPrompt, QuestionReply};
 use sovra_core::code::unfinished;
 
-/// Said on the card of a session that works. The Cockpit has no message box of
-/// its own yet, so the words name the place that has one.
-const WORKING: &str =
-    "It does not need you. A message sent in its full conversation is read at its next step.";
+/// Said on the card of a session that works.
+const WORKING: &str = "It does not need you. A message you send is read at its next step.";
 /// Said under the last words of a finished session when the card holds only
 /// their start.
 const SAID_CUT: &str =
@@ -183,9 +181,7 @@ impl CodeView {
             design::button("code-cockpit-own-answer", "Type your own answer", cx)
                 .small()
                 .ghost()
-                .tooltip(
-                    "Opens its full conversation, where the question has a box for your own words",
-                )
+                .tooltip("Type an answer of your own in the box below, then press Enter")
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.cockpit_to_box(
                         BoxMode::OwnAnswer {
@@ -269,9 +265,8 @@ impl CodeView {
     pub(super) fn cockpit_stuck(front: &Front, line: &str, cx: &mut Context<Self>) -> Parts {
         let mut parts = Parts::new("Stuck", line);
         let hint = design::primary_button("code-cockpit-hint", plain::GIVE_A_HINT.label, cx)
-            // Where the hint is typed, until the Cockpit has its own box.
             .tooltip(format!(
-                "{} Opens its full conversation for your words.",
+                "{} The box below is ready for it.",
                 plain::GIVE_A_HINT.explains
             ))
             .accessibility_label(format!("Give {} a hint", front.name))
@@ -477,7 +472,7 @@ impl CodeView {
 
     /// **Save changes**: held like every decision, and the session stays in
     /// front, since saving answers nothing it asked.
-    fn cockpit_save(
+    pub(super) fn cockpit_save(
         &mut self,
         session_id: &str,
         origin: Origin,

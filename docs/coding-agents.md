@@ -451,7 +451,21 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   the moment after the screen moved the answers are dim and a press is not taken, and
   the page says so. When **Save changes** cannot be pressed, or a save failed, the card
   says why and what to do. **Tell it what to do instead**, **Type your own answer** and
-  **Give a hint** open the session's full conversation for your words.
+  **Give a hint** make the message box under the card ready for your words and put
+  the keyboard there.
+- **The message box** is under the conversation and says who it is for ("To #1
+  project folder"). Enter or **Send to #1 Claude** sends what you typed to the
+  session in front at once; a message is never held. A command such as `/goal`
+  works as it does in the conversation. A message never moves the screen unless it
+  dealt with what the session waited for: a hint to a stuck session shows the next
+  one that waits, with the keyboard still in the box, and a message to a session
+  that works or has a request open changes nothing on screen. After **Tell it what
+  to do instead** or **Type your own answer** the box says so, and what you send
+  from it is an answer, so it is held 5 seconds like every answer; **Cancel** puts
+  your words back in the box. **Write a message** beside that line, or Esc, makes
+  it an ordinary message again. Each session keeps its own draft: move to another
+  session and a chip, **Draft kept for #1**, brings you back to it. The paperclip
+  opens the full conversation, where files are attached.
 - **A held answer** is one line under the card: "Allow once for #1 Claude · sends in
   4 s. Now showing #2 Codex." **Cancel** (or Esc) takes it back and returns to that
   session; **Send now** sends it without waiting. Once sent, the line says so and
@@ -463,12 +477,14 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **A request that arrives** while a session is in front never takes the screen. It
   shows as one line ("#3 Grok finished. Nothing here moves. It is 2 of 3 in line.") with
   **Show it**.
-- **The rail** beside the card (under it in a narrow window) lists the files the
-  session edited, with the file the waiting request is about first and marked, says
-  that Sovra does not read test results yet, and says whether the session's changes are
-  saved. For a session that works in its own copy it also says that the project itself
-  has not changed yet, in the words the Sessions page uses. Under the card the list
-  stops at six files and says how many more there are. Nothing in it is pressed.
+- **The rail** beside the card lists the files the session edited, with the file the
+  waiting request is about first and marked, says that Sovra does not read test
+  results yet, and says whether the session's changes are saved. For a session that
+  works in its own copy it also says that the project itself has not changed yet, in
+  the words the Sessions page uses. In a window with no room beside the card it is
+  one line under the card ("Files edited 6 · Changes not saved yet") that opens in
+  place when pressed; opened there, the list stops at six files and says how many
+  more there are.
 - **The conversation** under the card is the session's own, as compact rows: what you
   told it, what it wrote, and each run of steps as one row ("Took 11 steps · last: Ran
   npm test") that opens to one line per step. What a command printed is never shown,
@@ -481,8 +497,35 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **With nothing in front** the page says **Nothing needs you**, how many sessions work
   and how many are idle, and lists what every session is working on; pressing one shows
   it. The moment a session asks, it comes in front. **All sessions** shows the same list
-  while something waits, with **Back to what needs you**. A project with no session
-  yet says **No sessions yet** with a **New session** button of its own.
+  while something waits, with **Back to what needs you**. Under it is a box: say what
+  you want done and press Enter or **Start**, and a session starts in this project
+  with the choices **New session** would make by itself, while the Cockpit stays:
+  Sovra's own helper does the work, and it works in its own copy when another
+  session is at work in the folder. When the form has something to ask first, or
+  the session could not start, the **New session** form opens with your words in it. A request that arrives while
+  you type there does not take the screen; it is one line with **Show it**. A project
+  with no session yet says **No sessions yet** over the same box, with **New
+  session** for the form with every choice.
+- **From the keyboard.** While the card itself has the keyboard (it does after each
+  answer, and Esc in the message box returns to it): **A** allows once, **Shift+A** always
+  allows, **D** denies, **I** is what to do instead, **1** to **9** pick an answer to
+  a question, **S** saves a finished session's changes, **B** brings its copy into the
+  project, **J** and **K** show the next and the previous session that waits, **R**
+  goes to the message box, **E** shows all sessions, **N** opens **New session**, and
+  **Z** or Esc cancels a held answer.
+  A letter typed in any box is only a letter, and Enter never answers a request
+  unless a button has the keyboard. A key pressed in the moment after the screen
+  moved is not taken. A wide window names the keys in a line under the page.
+- **In any window.** On a wide monitor the card, the conversation and the message box
+  are one column no wider than a page is read at, with the rail beside them. In a
+  narrow window the rail is one line, the answers stand under each other, and each
+  session in the row is its numbered ring. In a low window the page is one scroll,
+  with the message box straight under the card and the conversation after it.
+
+An answer that is still held when Sovra quits is not sent: the request waits, and is
+asked again when you come back. When a paired phone opens a session, the computer
+leaves the Cockpit for that conversation, unless an answer is held or you are typing
+there; then the Cockpit stays.
 
 The Cockpit has no terminal. Code still opens on the conversation, and the Sessions
 page is unchanged.

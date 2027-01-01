@@ -789,6 +789,33 @@ When the folder is missing, check the path and press **Create the folder** or
 and command output. Board setup remains available through
 **Plugins → Made by Sovra**.
 
+### The Cockpit
+
+With several sessions in one project, **Code → Cockpit** (or `/cockpit`) shows the
+one that needs you instead of a list to search. It has no terminal.
+
+1. Open **Cockpit** in Code's top bar. The tab says how many sessions wait.
+2. The row at the top lists every session of the project. The one that has waited
+   longest for you is in front, with its goal and the last thing you told it.
+3. Its card shows exactly what it asks. Press **Allow once**, **Always allow**,
+   **Deny**, an answer to its question, or **Tell it what to do instead**.
+4. Your answer waits 5 seconds in a line with **Cancel** and **Send now**, while the
+   next session that waits comes in front. **Cancel** takes it back and returns to
+   that session. An answer still held when Sovra quits is not sent; the request
+   waits for you.
+5. To say something to the session in front, type in the box under its conversation
+   and press Enter. A message is sent at once. Each session keeps its own draft.
+6. When nothing needs you the page says so and lists what every session is doing.
+   Type what you want done in the box there to start another session.
+
+The screen never changes under your hands: while you type, while an answer is held
+or while a session is in front, a new request is one line with **Show it**, and a
+key or click in the moment after the screen moved is not taken. With the card
+selected, **A** allows, **D** denies, **1** to **9** answer a question, **J** and
+**K** step through what waits, **R** goes to the message box and **Z** cancels a held
+answer; letters typed in a box are only letters. Every part and every key is
+described in [The Cockpit](coding-agents.md#the-cockpit).
+
 ### How much the helper asks
 
 Choose the coding model under **More**, and how much the helper asks with the first

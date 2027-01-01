@@ -402,16 +402,29 @@ fn tell_it_what_to_do_instead_sends_nothing_until_words_are_sent(cx: &mut TestAp
         arm(&shell, cx);
         window.click("code-cockpit-instead", cx);
         frames(window, cx);
-        // The Cockpit has no message box of its own yet: the words are typed
-        // in the session's full conversation, with its other choices open.
+        // The Cockpit's own box is made ready for the words and takes the
+        // keyboard. Nothing is answered, and no other page is opened.
+        assert_eq!(sent(&commands), Vec::new(), "nothing is answered yet");
+        let view = code(&shell, cx);
         assert_eq!(
-            sent(&commands),
-            vec![CodeCommand::Resume {
-                session_id: "one".into()
-            }],
-            "the conversation is opened, and nothing is answered"
+            view.read(cx).cockpit.mode,
+            BoxMode::Instead {
+                call_id: "c1".into()
+            }
         );
-        assert!(code(&shell, cx).read(cx).expanded.contains("more:one:c1"));
+        assert_eq!(
+            label(window, "code-cockpit-target"),
+            "Instead of this step, for #1"
+        );
+        assert!(
+            view.read(cx).drafts.get("one").is_some_and(|draft| draft
+                .input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)),
+            "the box has the keyboard"
+        );
+        assert!(window.try_find("code-cockpit").is_some());
         assert_eq!(held(&shell, cx), None);
         assert_eq!(front(&shell, cx).as_deref(), Some("one"));
     })
@@ -572,16 +585,20 @@ fn stuck_offers_a_hint_and_no_retry(cx: &mut TestAppContext) {
         arm(&shell, cx);
         window.click("code-cockpit-hint", cx);
         frames(window, cx);
-        // A hint is what the person types. The Cockpit has no message box of
-        // its own yet, so the session's full conversation is opened for it:
-        // the keyboard never goes to a box that is on no page.
-        assert_eq!(
-            sent(&commands),
-            vec![CodeCommand::Resume {
-                session_id: "one".into()
-            }],
-            "nothing is sent to it but what the person types there"
+        // A hint is what the person types: the box under the card is ready
+        // for it, and nothing is sent to the session before that.
+        assert_eq!(sent(&commands), Vec::new());
+        let view = code(&shell, cx);
+        assert_eq!(view.read(cx).cockpit.mode, BoxMode::Message);
+        assert!(
+            view.read(cx).drafts.get("one").is_some_and(|draft| draft
+                .input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)),
+            "the box has the keyboard"
         );
+        assert!(window.try_find("code-cockpit").is_some());
     })
     .expect("the window is open");
 }

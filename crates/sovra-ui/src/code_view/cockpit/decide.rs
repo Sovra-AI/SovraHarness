@@ -160,33 +160,31 @@ impl CodeView {
     }
 
     /// Words for the session in front: a message, or what the card asked to be
-    /// typed (`mode`). Nothing is sent until the person sends what they type.
-    ///
-    /// The Cockpit draws no message box of its own yet, and a keyboard moved to
-    /// a box that is in no drawn page would leave the person typing into
-    /// nothing. Until it has one, these words are written where every such box
-    /// already is: the session's full conversation, opened on the step or the
-    /// question they are for.
+    /// typed (`mode`). The box is made ready for them and gets the keyboard;
+    /// nothing is sent until the person sends what they type.
     pub(in crate::code_view) fn cockpit_to_box(
         &mut self,
         mode: BoxMode,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(session_id) = self.cockpit_front() else {
-            return;
-        };
-        if self.cockpit_too_soon(cx) {
+        if self.cockpit_front().is_none() || self.cockpit_too_soon(cx) {
             return;
         }
-        match mode {
-            // With its other choices open, and the box for the words ready.
-            BoxMode::Instead { call_id } => {
-                self.instead_from_card(&session_id, &call_id, window, cx);
+        self.cockpit.said = Some(
+            match &mode {
+                BoxMode::Message => "Type your message, then press Enter.",
+                BoxMode::Instead { .. } => {
+                    "Type what it should do instead, then press Enter. Nothing is sent before that."
+                }
+                BoxMode::OwnAnswer { .. } => {
+                    "Type your answer, then press Enter. Nothing is sent before that."
+                }
             }
-            // The conversation's question card has the box for an own answer.
-            BoxMode::OwnAnswer { .. } | BoxMode::Message => self.open_agent(&session_id, cx),
-        }
+            .to_owned(),
+        );
+        self.cockpit.mode = mode;
+        self.cockpit_focus_box(window, cx);
         cx.notify();
     }
 

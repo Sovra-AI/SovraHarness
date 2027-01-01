@@ -266,6 +266,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("shift-tab", CycleMode, Some("CodeWorkspace")),
         KeyBinding::new("escape", ClosePanel, Some("CodeWorkspace")),
     ]);
+    cockpit::bind_keys(cx);
 }
 
 struct Draft {
@@ -1573,6 +1574,17 @@ impl CodeView {
             CodeEvent::AgentNotStarted { title, message } => {
                 self.agent_not_started(title, message);
                 self.separate_goal_failed(message);
+                // One started from the Cockpit's own box: the form has the words
+                // back and says why, so it comes in front instead of silence.
+                if self.page == Page::Cockpit
+                    && self
+                        .cockpit
+                        .starting
+                        .take_if(|starting| starting == title)
+                        .is_some()
+                {
+                    self.page = Page::New;
+                }
             }
             CodeEvent::Opened(session) => {
                 self.confirm_bring.take_if(|id| *id != session.id);
@@ -3225,7 +3237,7 @@ impl CodeView {
                 } = event
                 {
                     let prompt = input.read(cx).value().to_string();
-                    let _ = view.submit_as(&send_id, prompt, *secondary, window, cx);
+                    view.enter_in_draft(&send_id, prompt, *secondary, window, cx);
                     return;
                 }
                 if matches!(event, InputEvent::Change) {

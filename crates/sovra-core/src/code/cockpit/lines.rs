@@ -105,9 +105,8 @@ pub fn calm(cards: &[&AgentCard], queue: &[Waiting]) -> Calm {
         return Calm {
             kind: CalmKind::NoSessions,
             heading: "No sessions yet",
-            // Until the Cockpit has a message box of its own (then: "Say what
-            // you want done below."), the way to start is the button.
-            line: "Press New session to start one.".to_owned(),
+            // The box under this line starts one from a sentence.
+            line: "Say what you want done below.".to_owned(),
         };
     }
     if !queue.is_empty() {

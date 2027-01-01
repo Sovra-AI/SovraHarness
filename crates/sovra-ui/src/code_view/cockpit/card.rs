@@ -13,10 +13,8 @@ use gpui_kit::component::button::ButtonVariants;
 use sovra_core::code::CodeAnswer;
 use sovra_core::code::plain;
 
-/// Said on the card of a session that does nothing. The Cockpit has no message
-/// box of its own yet, so the words name the place that has one.
-const IDLE: &str =
-    "To give it something to do, open its full conversation, under More, and send it a message.";
+/// Said on the card of a session that does nothing.
+const IDLE: &str = "Send it a message to give it something to do.";
 /// Added to what a group of answers is called while a press would not count.
 const NOT_YET: &str = "ready in a moment";
 /// Said once everything it asked was answered from here.
@@ -167,44 +165,47 @@ impl CodeView {
             .gap(t.space.small)
             .child(first)
             .children(parts.body);
+        // In a narrow page each answer has the page's width: four of them in a
+        // row would be cut or too small to press.
+        let stacked = self.cockpit.width == design::WidthClass::Compact;
         let actions = (!parts.actions.is_empty()).then(|| {
-            h_flex()
+            div()
                 .id("code-cockpit-actions")
                 .test_support()
                 .role(Role::Group)
-                .aria_label(not_yet("Answers", dim))
+                .aria_label(not_yet(readout::COCKPIT_ANSWERS, dim))
                 .w_full()
                 .min_w_0()
-                .flex_wrap()
-                .items_center()
+                .flex()
+                .map(|row| {
+                    if stacked {
+                        row.flex_col().items_stretch()
+                    } else {
+                        row.flex_row().flex_wrap().items_center()
+                    }
+                })
                 .gap(t.space.small)
                 // A press in the moment after the screen moved was meant for the
                 // session before and is not taken: the answers look it.
                 .when_some(dim, gpui_kit::Styled::opacity)
                 .children(parts.actions)
         });
-        // The group the keyboard rests on, and that takes the card's own keys.
-        let ring = cx.theme().ring;
-        let keyed = |group: gpui_kit::Div| {
-            group
-                .w_full()
-                .min_w_0()
-                .gap(t.space.small)
-                .rounded(t.radius.small)
-                .border_1()
-                .border_color(design::unseen())
-                .track_focus(&self.cockpit.card_focus)
-                .focus(move |style| style.border_color(ring))
+        // The group the keyboard rests on, and that takes the card's own keys. A
+        // question with several parts has a text box among its words, so that
+        // card takes no letters at all.
+        let letters = !matches!(&front.card, Card::Ask { simple: false, .. });
+        let keyed = |group: gpui_kit::Div, cx: &mut Context<Self>| {
+            self.cockpit_keyed(group.w_full().min_w_0().gap(t.space.small), letters, cx)
         };
         let inside = match parts.field {
-            None => keyed(v_flex()).child(words).children(actions),
+            None => keyed(v_flex(), cx).child(words).children(actions),
             Some(field) => v_flex()
                 .w_full()
                 .min_w_0()
                 .gap(t.space.small)
                 .child(words)
                 .child(field)
-                .child(keyed(v_flex()).children(actions)),
+                .child(keyed(v_flex(), cx).children(actions)),
         };
         h_flex()
             .id("code-cockpit-card")
@@ -303,9 +304,8 @@ impl CodeView {
             let call_id = call_id.to_owned();
             design::button("code-cockpit-instead", plain::INSTEAD.label, cx)
                 .ghost()
-                // Where the words are typed, until the Cockpit has its own box.
                 .tooltip(format!(
-                    "{} Opens its full conversation for your words.",
+                    "{} The box below is ready for your words.",
                     plain::INSTEAD.explains
                 ))
                 .on_click(cx.listener(move |view, _, window, cx| {

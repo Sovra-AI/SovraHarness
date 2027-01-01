@@ -177,6 +177,8 @@ fn calm_says_all_clear_all_sessions_or_no_sessions() {
         (none.kind, none.heading),
         (CalmKind::NoSessions, "No sessions yet")
     );
+    // The box under the line is how the first session starts.
+    assert_eq!(none.line, "Say what you want done below.");
 
     let (mut desk, cockpit) = pit(&[]);
     finishes(&mut desk, "c");

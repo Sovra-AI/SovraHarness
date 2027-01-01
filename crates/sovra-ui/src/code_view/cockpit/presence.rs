@@ -69,7 +69,7 @@ impl CodeView {
             .id("code-cockpit-presence")
             .test_support()
             .role(Role::List)
-            .aria_label("Sessions of this project")
+            .aria_label(readout::COCKPIT_SESSIONS)
             .w_full()
             .min_w_0()
             .flex_shrink_0()

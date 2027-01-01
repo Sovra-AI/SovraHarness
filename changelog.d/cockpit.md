@@ -41,11 +41,7 @@
   goal, and **Bring into project** for a session that worked in its own copy. An
   answer is held 5 seconds before it is sent, and one pressed in the moment after
   the screen moved to another session is not taken. **More** shows the whole goal
-  and opens the full conversation or the Sessions list. The Cockpit's own message
-  box, the line that cancels a held answer, the files beside the card and the
-  conversation under it follow; until then **Tell it what to do instead**, **Type
-  your own answer** and **Give a hint** open the session's full conversation for
-  your words, and Esc cancels a held answer.
+  and opens the full conversation or the Sessions list. Esc cancels a held answer.
 - **The Cockpit's card says why nothing happened, and never leaves a dead button.**
   Every answer on the card, the lettered choices, a question's own card, Skip and
   Stop included, grows solid together in the moment after the screen moved, and a
@@ -84,3 +80,23 @@
   opens the full conversation. A project with no session has its own **New session**
   button, and a session's own copy is described in the same words on the Cockpit and
   on Sessions.
+- **The Cockpit has its own message box, works from the keyboard and fits any
+  window.** Under the conversation is a box that says who it is for: Enter sends
+  your message to the session in front at once, each session keeps its own draft,
+  and a message never moves the screen unless it dealt with what the session waited
+  for. **Tell it what to do instead**, **Type your own answer** and **Give a hint**
+  now make that box ready for your words instead of opening the full conversation;
+  words that answer a request are held 5 seconds like every answer and come back to
+  the box on **Cancel**. With nothing in front, a box starts a session from one
+  sentence while the Cockpit stays; when something has to be chosen first, or the
+  session could not start, the **New session** form opens with your words. While the
+  card has the keyboard, **A** allows, **Shift+A** always allows, **D** denies, **I**
+  is what to do instead, **1** to **9** answer a question, **S** saves, **B** brings a
+  copy into the project, **J** and **K** step through what waits, **R** goes to the
+  box, **E** shows all sessions, **N** starts a session and **Z** cancels a held
+  answer; a letter typed in a box is only a letter and Enter never answers a
+  request by itself. In a narrow window the files are one line that opens in place
+  and the answers stand under each other; in a low window the message box is
+  straight under the card; on a wide monitor what is read is one capped column and
+  the keys are named under the page. A phone that opens a session does not take the
+  Cockpit away while an answer is held or while you type.

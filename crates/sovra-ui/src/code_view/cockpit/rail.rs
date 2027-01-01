@@ -11,12 +11,17 @@ use sovra_core::code::cockpit::{EditedFile, files, more_words};
 
 /// The files a rail beside the card lists before it says how many more there are.
 pub(super) const DOCKED_FILES: usize = 50;
-/// The same for a rail that stands under the card, where the conversation and
-/// the rest of the page follow it. The plan's narrow layout is one line that
-/// opens in place ("Files edited 6 · not saved yet"); that folding comes with
-/// the responsive rules (T18). Until then the block is always open, so it is
-/// kept short.
+/// The same for a rail opened under the card, where the conversation and the
+/// rest of the page follow it.
 pub(super) const INLINE_FILES: usize = 6;
+
+/// "Files edited 6 · Changes not saved yet": the rail as one line.
+fn line_words(front: &Front) -> String {
+    match front.files.len() + front.more_files {
+        0 => format!("No files edited · {}", front.changes),
+        count => format!("Files edited {count} · {}", front.changes),
+    }
+}
 
 /// "Files edited: 6", or "Files edited: none".
 fn files_says(front: &Front) -> String {
@@ -28,9 +33,15 @@ fn files_says(front: &Front) -> String {
 
 impl CodeView {
     /// The rail of the session in front. `docked` beside the card it has a
-    /// width of its own and scrolls in its room; otherwise it is a block of the
-    /// page, under the card.
-    pub(super) fn cockpit_rail(&self, front: &Front, docked: bool, cx: &App) -> AnyElement {
+    /// width of its own and scrolls in its room; otherwise it is one line under
+    /// the card that opens in place, so a narrow page keeps the answers and the
+    /// conversation in sight.
+    pub(super) fn cockpit_rail(
+        &self,
+        front: &Front,
+        docked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = design::tokens(cx);
         let count = front.files.len() + front.more_files;
         let mut listed = v_flex()
@@ -135,10 +146,64 @@ impl CodeView {
                 )
                 .into_any_element()
         } else {
+            let open = self.cockpit.rail == Fold::Open;
+            let words = line_words(front);
+            // "Checking…" ends itself: no full stop after it.
+            let stop = if words.ends_with(['.', '…']) {
+                ""
+            } else {
+                "."
+            };
+            let toggle = design::button("code-cockpit-rail-toggle", "", cx)
+                .ghost()
+                .small()
+                .w_full()
+                .accessibility_label(format!(
+                    "{words}{stop} {}",
+                    if open {
+                        "Hide the files"
+                    } else {
+                        "Show the files"
+                    }
+                ))
+                .selected(open)
+                .toggled(open)
+                .child(
+                    h_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_center()
+                        .gap(t.space.small)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .sovra_text(TextRole::Caption, cx)
+                                .child(words),
+                        )
+                        .child(
+                            Icon::new(if open {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .small()
+                            .flex_shrink_0(),
+                        ),
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.cockpit.rail = match view.cockpit.rail {
+                        Fold::Line => Fold::Open,
+                        Fold::Open => Fold::Line,
+                    };
+                    cx.notify();
+                }));
             rail.w_full()
                 .flex_shrink_0()
                 .rounded(t.radius.small)
-                .child(inside)
+                .child(toggle)
+                .children(open.then_some(inside))
                 .into_any_element()
         }
     }

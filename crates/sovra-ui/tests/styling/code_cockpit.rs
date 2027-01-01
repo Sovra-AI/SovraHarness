@@ -11,6 +11,11 @@ mod card;
 #[path = "code_cockpit_below.rs"]
 mod below;
 
+/// The whole page in the smallest window, on a wide monitor and at double text
+/// size.
+#[path = "code_cockpit_sizes.rs"]
+mod sizes;
+
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";
 
