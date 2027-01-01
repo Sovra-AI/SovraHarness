@@ -1512,14 +1512,14 @@ fn trim_e(word: &str) -> String {
 }
 
 /// Searchable keys for text: meaningful words, stemmed.
-fn keys(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(super) fn keys(text: &str) -> impl Iterator<Item = String> + '_ {
     terms(text)
         .filter(|word| word.chars().count() > 1 && !STOP_WORDS.contains(&word.as_str()))
         .map(|word| stem(&word))
 }
 
 /// BM25 (k1 1.2, b 0.75) of each document's words against the query terms.
-fn bm25(query: &BTreeSet<String>, docs: &[&[String]]) -> Vec<f32> {
+pub(super) fn bm25(query: &BTreeSet<String>, docs: &[&[String]]) -> Vec<f32> {
     const K1: f32 = 1.2;
     const B: f32 = 0.75;
     if docs.is_empty() {

@@ -25,7 +25,6 @@ impl ModelsView {
     pub(super) fn render_ai_settings_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let federated = self.groups.federated.clone();
-        let federated_answer = federated.clone();
         let federated_ask = federated.clone();
         let work = self.groups.work;
         let mut root = v_flex()
@@ -137,40 +136,8 @@ impl ModelsView {
             ask_card = ask_card.child(log);
         }
         ask_card = ask_card
-            .child(switch_row(
-                "Answer questions from my group",
-                "Share short attributed answers from this computer's memory when asked.",
-                federated.answer,
-                design::button(
-                    "groups-federated-answer",
-                    if federated.answer {
-                        "Turn off"
-                    } else {
-                        "Turn on"
-                    },
-                    cx,
-                )
-                .small()
-                .accessibility_label(format!(
-                    "Answer questions from my group: {}. {}",
-                    if federated.answer { "on" } else { "off" },
-                    if federated.answer {
-                        "Turn off"
-                    } else {
-                        "Turn on"
-                    }
-                ))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    send(
-                        GroupCommand::SetFederated(FederatedSettings {
-                            answer: !federated_answer.answer,
-                            ..federated_answer.clone()
-                        }),
-                        cx,
-                    );
-                })),
-                cx,
-            ))
+            // What may be answered, and the way to choose it: `answer_details.rs`.
+            .child(self.render_answer_row(cx))
             .child(switch_row(
                 "Use group memories in my chats",
                 "Let your helper query group members who allow answering.",

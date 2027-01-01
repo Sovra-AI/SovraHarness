@@ -1557,7 +1557,7 @@ mod tests {
         assert!(row["placeholder"].is_null());
         assert_eq!(row["examples"], json!(groups.examples()));
         assert_eq!(row["capabilities"], json!(groups.capabilities()));
-        assert_eq!(row["capabilities"].as_array().unwrap().len(), 8);
+        assert_eq!(row["capabilities"].as_array().unwrap().len(), 9);
         assert_eq!(row["aliases"], json!(groups.aliases));
         assert_eq!(row["desktop_action"], true);
         assert!(row.get("instructions").is_none());

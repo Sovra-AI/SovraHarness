@@ -2,7 +2,7 @@
 //! screens render. Copy here is plain words (Skills-page rule): "computer", not
 //! "device"; "group", not "mesh".
 
-use super::federated::{AskRecord, FederatedSettings, GroupAnswer};
+use super::federated::{AnswerChoices, AnswerReady, AskRecord, FederatedSettings, GroupAnswer};
 use super::files_and_projects::{LiveProjectState, SharedFile};
 use super::fold::GroupState;
 use super::keys::{ContentHash, DeviceId, GroupId, OpHash, PersonId};
@@ -135,8 +135,22 @@ pub enum GroupCommand {
         detail: OpHash,
     },
     /// Turn federated recall on or off for this computer: answering others' helpers
-    /// from this memory, and asking the group's computers when recalling.
+    /// from this memory, and asking the group's computers when recalling. Only the
+    /// switches are taken; ticks change through [`Self::SetAnswerDetail`] alone.
     SetFederated(FederatedSettings),
+    /// "What may Family ask about?": list saved details, those with every word of
+    /// `search` in them, going on from `after`.
+    ListAnswerChoices {
+        search: String,
+        after: Option<crate::MemoryCursor>,
+    },
+    /// Tick one saved detail, so this group may ask about it, or untick it.
+    SetAnswerDetail {
+        id: crate::FactId,
+        on: bool,
+    },
+    /// The person has read that answering now waits for them to tick something.
+    AnswerNoticeRead,
     /// Turn work handoff on or off for this computer.
     SetWork(super::work::WorkSettings),
     /// "Help the group train": let this computer help, on its own, with training
@@ -304,6 +318,13 @@ pub enum GroupEvent {
         settings: FederatedSettings,
         recent: Vec<AskRecord>,
     },
+    /// How many ticked details `group` could be answered with right now.
+    AnswerReady {
+        group: GroupId,
+        ready: AnswerReady,
+    },
+    /// Saved details to tick, for the list that asked.
+    AnswerChoices(Box<AnswerChoices>),
     /// When this computer last heard from each other computer in the group.
     Presence(std::collections::BTreeMap<DeviceId, Timestamp>),
     /// This computer's work-handoff choices and the jobs it ran for others lately.
@@ -698,6 +719,10 @@ pub struct GroupsView {
     pub federated: FederatedSettings,
     /// Questions other helpers asked this computer, newest first.
     pub recent_asks: Vec<AskRecord>,
+    /// What the group could be answered with; `None` until this computer has looked.
+    pub answer_ready: Option<AnswerReady>,
+    /// The list of saved details to tick, once it has been opened.
+    pub answer_choices: Option<AnswerChoices>,
     /// The last "Ask my group" question and what came back.
     pub answers: Option<(String, Vec<GroupAnswer>)>,
     /// When this computer last heard from each other computer.
@@ -746,6 +771,8 @@ impl Default for GroupsView {
             file_progress: std::collections::BTreeMap::new(),
             federated: FederatedSettings::default(),
             recent_asks: Vec::new(),
+            answer_ready: None,
+            answer_choices: None,
             answers: None,
             last_seen: std::collections::BTreeMap::new(),
             work: super::work::WorkSettings::default(),
@@ -848,6 +875,17 @@ impl GroupsView {
                 self.federated = settings;
                 self.recent_asks = recent;
             }
+            // Both name their group: what belongs to another one is never shown here.
+            GroupEvent::AnswerReady { group, ready } => {
+                if self.shows(&group) {
+                    self.answer_ready = Some(ready);
+                }
+            }
+            GroupEvent::AnswerChoices(found) => {
+                if self.shows(&found.group) {
+                    self.list_answer_choices(*found);
+                }
+            }
             GroupEvent::Answers { question, answers } => self.answers = Some((question, answers)),
             GroupEvent::Presence(last_seen) => self.last_seen = last_seen,
             GroupEvent::Work { settings, recent } => {
@@ -874,6 +912,8 @@ impl GroupsView {
                     self.pending_invites.clear();
                     self.join_waiting = None;
                     self.answers = None;
+                    self.answer_ready = None;
+                    self.answer_choices = None;
                     self.problem = None;
                     self.notice = None;
                     self.last_seen.clear();
@@ -920,6 +960,74 @@ impl GroupsView {
         }
     }
 
+    fn shows(&self, group: &GroupId) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(|shown| shown.group == *group)
+    }
+
+    fn list_answer_choices(&mut self, found: AnswerChoices) {
+        match &mut self.answer_choices {
+            Some(listed) if found.further && listed.search == found.search => {
+                for choice in found.choices {
+                    if !listed.choices.iter().any(|known| known.id == choice.id) {
+                        listed.choices.push(choice);
+                    }
+                }
+                listed.next = found.next;
+                listed.failed = found.failed;
+            }
+            // More of a list that has been replaced since: not wanted any more.
+            _ if found.further => {}
+            listed => *listed = Some(found),
+        }
+    }
+
+    /// What the group may be answered with, for the line under **Answer questions
+    /// from my group**.
+    pub fn answer_line(&self) -> String {
+        let name = self
+            .group
+            .as_ref()
+            .map_or("your group", |group| group.name.as_str());
+        let on = self.federated.answer;
+        match self.answer_ready {
+            None => format!("{name} can only ask about saved details you tick."),
+            Some(AnswerReady { paused: true, .. }) if on => {
+                "Nothing is answered while remembering is off.".to_owned()
+            }
+            Some(AnswerReady { details: 0, .. }) if on => {
+                format!("Sovra has nothing to answer with yet. Choose what {name} may ask about.")
+            }
+            Some(AnswerReady { details: 0, .. }) => {
+                format!("{name} can only ask about saved details you tick. None are ticked.")
+            }
+            Some(AnswerReady { details, .. }) => {
+                let count = if details == 1 {
+                    "1 detail".to_owned()
+                } else {
+                    format!("{details} details")
+                };
+                if on {
+                    format!("{name} can ask about {count} you ticked.")
+                } else {
+                    format!("{count} ticked for {name}. Nothing is answered while this is off.")
+                }
+            }
+        }
+    }
+
+    /// Said once to someone who had answering on when it still used everything.
+    pub fn answer_notice(&self) -> Option<String> {
+        let group = self.group.as_ref()?;
+        self.federated.waits_for_ticks().then(|| {
+            format!(
+                "Sovra has stopped answering questions from {} until you choose what it may say. It used to answer from everything it remembers about you. Now it only uses saved details you tick.",
+                group.name
+            )
+        })
+    }
+
     fn leave(&mut self) {
         if let Some(group) = self.group.take() {
             self.project_groups
@@ -932,6 +1040,12 @@ impl GroupsView {
         self.live_projects.clear();
         self.file_progress.clear();
         self.recent_asks.clear();
+        // The choices belonged to that group; the next one starts with its own.
+        self.federated = FederatedSettings::default();
+        self.work = super::work::WorkSettings::default();
+        self.training_help = false;
+        self.answer_ready = None;
+        self.answer_choices = None;
         self.answers = None;
         self.last_seen.clear();
         self.recent_work.clear();

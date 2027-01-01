@@ -19,6 +19,9 @@ use sovra_core::{Command, Event, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+#[path = "groups/answer_details.rs"]
+mod answer_details;
+
 /// Rosters are folded for real; only signature checking is waived in this UI test.
 struct AcceptAll;
 
@@ -738,13 +741,17 @@ fn group_members_can_ask_each_others_memories_with_consent_and_a_log(cx: &mut Te
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    assert!(sent.contains(&Command::Group(GroupCommand::SetFederated(
-        FederatedSettings {
-            answer: true,
-            ask: false,
-            ..FederatedSettings::default()
-        }
-    ))));
+    assert!(
+        sent.contains(&Command::Group(GroupCommand::In {
+            group: family().group,
+            command: Box::new(GroupCommand::SetFederated(FederatedSettings {
+                answer: true,
+                ask: false,
+                ..FederatedSettings::default()
+            })),
+        })),
+        "answering is turned on for the group on screen, by name"
+    );
     assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
         question: "who is our dentist".into()
     })));

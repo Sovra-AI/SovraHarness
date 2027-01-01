@@ -345,6 +345,10 @@ impl MemoryStore for SwitchableMemoryStore {
         self.active().await?.memory_fact(id).await
     }
 
+    async fn memory_facts(&self, ids: &[FactId]) -> Result<Vec<Fact>, MemoryError> {
+        self.active().await?.memory_facts(ids).await
+    }
+
     async fn correct_memory(&self, correction: MemoryCorrection) -> Result<FactId, MemoryError> {
         self.active().await?.correct_memory(correction).await
     }

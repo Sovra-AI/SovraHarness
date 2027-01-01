@@ -4,9 +4,9 @@
 //! The saved details come from a stand-in store that finds words the way the real
 //! one does; `sovra-app`'s `two_computers` test asks a real store the same way.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use sovra_core::group::{FederatedSettings, GroupAnswer, WorkSettings};
+use sovra_core::group::{AnswerChoices, FederatedSettings, GroupAnswer, WorkSettings};
 use sovra_core::{
     Episode, EpisodeId, EpisodeKind, Fact, FactId, MemoryCandidate, MemoryClaim, MemoryCorrection,
     MemoryError, MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryListQuery, MemoryPage,
@@ -19,6 +19,10 @@ use super::*;
 #[derive(Default)]
 struct Saved {
     facts: Mutex<Vec<Fact>>,
+    /// Saved projects, as the store keeps them.
+    projects: Mutex<Vec<String>>,
+    /// Remembering is switched off.
+    off: AtomicBool,
     revision: AtomicU64,
 }
 
@@ -89,7 +93,7 @@ impl sovra_core::MemoryStore for Saved {
     }
     async fn memory_policy(&self) -> Result<MemoryPolicy, MemoryError> {
         Ok(MemoryPolicy {
-            enabled: true,
+            enabled: !self.off.load(Ordering::SeqCst),
             generation: 0,
         })
     }
@@ -192,15 +196,20 @@ impl sovra_core::MemoryStore for Saved {
     async fn claim_memory(&self, _: Timestamp) -> Result<Option<MemoryClaim>, MemoryError> {
         Ok(None)
     }
-    /// No projects. Without this nothing saved is ever read: Sovra waits until it
+    /// The projects. Without this nothing saved is ever read: Sovra waits until it
     /// knows what belongs to a project.
     async fn list_records(
         &self,
-        _: &str,
-        _: usize,
+        kind: &str,
+        offset: usize,
         _: usize,
     ) -> Result<Vec<String>, MemoryError> {
-        Ok(Vec::new())
+        let projects = self.projects.lock().expect("not poisoned");
+        Ok(if kind == sovra_core::projects::PROJECT_RECORD {
+            projects.iter().skip(offset).cloned().collect()
+        } else {
+            Vec::new()
+        })
     }
     async fn recent_episodes(&self, _: &str, _: usize) -> Result<Vec<Episode>, MemoryError> {
         Ok(Vec::new())
@@ -426,4 +435,498 @@ async fn answering_left_on_by_an_older_sovra_answers_nothing_until_something_is_
             .await,
         Vec::<String>::new()
     );
+}
+
+/// What a computer sends back to `from` for `question`, exactly as the other
+/// computer receives it.
+async fn reply(net: &Arc<Network>, from: DeviceId, to: &Computer, question: &str) -> PeerResponse {
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&to.device)
+        .cloned()
+        .expect("listening");
+    handler
+        .handle(
+            from,
+            PeerRequest::Ask {
+                group: to.record().group.expect("in a group"),
+                question: question.into(),
+            },
+        )
+        .await
+}
+
+fn said(response: PeerResponse) -> Vec<String> {
+    match response {
+        PeerResponse::Answered { items } => items.into_iter().map(|item| item.statement).collect(),
+        other => panic!("expected an answer, got {other:?}"),
+    }
+}
+
+impl Computer {
+    async fn tick(&self, id: &FactId, on: bool) {
+        self.send(GroupCommand::SetAnswerDetail { id: id.clone(), on });
+        self.wait(|event| match event {
+            GroupEvent::Federated { settings, .. } => {
+                (settings.details.contains(id) == on).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    }
+
+    async fn answering(&self, wanted: FederatedSettings) {
+        self.send(GroupCommand::SetFederated(wanted.clone()));
+        self.wait(|event| match event {
+            GroupEvent::Federated { settings, .. }
+                if settings.answer == wanted.answer
+                    && settings.allowed_topics == wanted.allowed_topics =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    }
+
+    /// Waits until the screen says `details` ticked details would be used.
+    async fn ready(&self, details: usize) {
+        self.wait(|event| match event {
+            GroupEvent::AnswerReady { ready, .. } if ready.details == details => Some(()),
+            _ => None,
+        })
+        .await;
+    }
+
+    async fn listed(&self, search: &str) -> AnswerChoices {
+        self.send(GroupCommand::ListAnswerChoices {
+            search: search.into(),
+            after: None,
+        });
+        self.wait(|event| match event {
+            GroupEvent::AnswerChoices(found) => Some(*found),
+            _ => None,
+        })
+        .await
+    }
+}
+
+fn on() -> FederatedSettings {
+    FederatedSettings {
+        answer: true,
+        ..FederatedSettings::default()
+    }
+}
+
+/// Mum's family with answering on and `ticked` details ticked, asked by Dad.
+async fn answering_family(
+    net: &Arc<Network>,
+    n: u8,
+    saved: &Arc<Saved>,
+    ticked: &[&FactId],
+) -> (Computer, Computer) {
+    let (mum, dad) = family(net, n, saved).await;
+    for id in ticked {
+        mum.tick(id, true).await;
+    }
+    mum.answering(on()).await;
+    mum.ready(ticked.len()).await;
+    (mum, dad)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_ticked_detail_is_answered_with_even_when_another_matches_better() {
+    let net = Arc::new(Network::default());
+    let saved = Saved::with(&["PURPLE HERON boiler service boiler service marker"]);
+    let ticked = saved.add("The boiler man is Mr Green", None);
+    let (mum, dad) = answering_family(&net, 221, &saved, &[&ticked]).await;
+    let answers = dad.ask("purple heron boiler service marker").await;
+    assert_eq!(
+        answers
+            .iter()
+            .map(|a| a.statement.as_str())
+            .collect::<Vec<_>>(),
+        ["The boiler man is Mr Green"]
+    );
+    assert_eq!(answers[0].from, "Mum");
+
+    // A question only the unticked one could answer reads exactly like one that
+    // nothing could, so the asker learns nothing from the difference.
+    let hidden = reply(&net, dad.device, &mum, "purple heron").await;
+    assert_eq!(hidden, reply(&net, dad.device, &mum, "submarine").await);
+    assert_eq!(said(hidden), Vec::<String>::new());
+
+    // Mum sees all of it.
+    mum.send(GroupCommand::Load);
+    let recent = mum
+        .wait(|event| match event {
+            GroupEvent::Federated { recent, .. } if recent.len() == 3 => Some(recent),
+            _ => None,
+        })
+        .await;
+    assert_eq!(recent[0].question, "submarine");
+    assert_eq!(recent[2].question, "purple heron boiler service marker");
+    assert_eq!(
+        recent.iter().map(|ask| ask.answered).collect::<Vec<_>>(),
+        [0, 0, 1]
+    );
+    assert!(recent.iter().all(|ask| ask.asked_by == "Dad"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unticked_matches_never_crowd_out_a_ticked_one() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let ticked = saved.add("The boiler man is Mr Green", None);
+    for n in 0..250 {
+        saved.add(&format!("PURPLE HERON {n} boiler man boiler man"), None);
+    }
+    let (mum, dad) = answering_family(&net, 223, &saved, &[&ticked]).await;
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, "who is the boiler man").await),
+        ["The boiler man is Mr Green"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_detail_ticked_for_one_group_is_not_answered_to_another() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let ticked = saved.add("The marker phrase is PURPLE HERON, for the boiler", None);
+    let (mum, dad) = answering_family(&net, 225, &saved, &[&ticked]).await;
+    mum.send(GroupCommand::StartAnother);
+    mum.wait(|event| matches!(event, GroupEvent::Loaded { group: None, .. }).then_some(()))
+        .await;
+    mum.send(GroupCommand::Create {
+        name: "Work".into(),
+        your_name: "Mum".into(),
+        computer_name: "Laptop".into(),
+    });
+    let work = mum.roster(|state| state.name == "Work").await;
+    mum.send(invite("Boss"));
+    let link = mum.link().await;
+    let boss = joined(&net, 227, link, 2).await;
+    mum.answering(on()).await;
+
+    let handler = net
+        .handlers
+        .lock()
+        .expect("not poisoned")
+        .get(&mum.device)
+        .cloned()
+        .expect("listening");
+    let to_work = handler
+        .handle(
+            boss.device,
+            PeerRequest::Ask {
+                group: work.group,
+                question: "what is the marker phrase for the boiler".into(),
+            },
+        )
+        .await;
+    assert_eq!(said(to_work), Vec::<String>::new(), "Work was not ticked");
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, "what is the marker phrase").await).len(),
+        1,
+        "Family still is"
+    );
+
+    // A tick says which group it is for, whatever is on screen: Work is.
+    let other = saved.add("The plumber is ORANGE OTTER", None);
+    mum.send(GroupCommand::In {
+        group: mum.record().group.expect("Family"),
+        command: Box::new(GroupCommand::SetAnswerDetail {
+            id: other.clone(),
+            on: true,
+        }),
+    });
+    let mut family_has_it = false;
+    for _ in 0..50 {
+        family_has_it = mum.record().federated.details.contains(&other);
+        if family_has_it {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    assert!(family_has_it);
+    let to_work = handler
+        .handle(
+            boss.device,
+            PeerRequest::Ask {
+                group: work.group,
+                question: "who is the plumber".into(),
+            },
+        )
+        .await;
+    assert_eq!(said(to_work), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_corrected_stopped_or_removed_detail_is_not_answered_with() {
+    use sovra_core::MemoryStore as _;
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let corrected = saved.add("The dentist is Dr CRIMSON", None);
+    let stopped = saved.add("The gardener is Mr COBALT", None);
+    let removed = saved.add("The plumber is Ms AMBER", None);
+    let (mum, dad) = answering_family(&net, 229, &saved, &[&corrected, &stopped, &removed]).await;
+    let question = "who are the dentist, the gardener and the plumber";
+    assert_eq!(said(reply(&net, dad.device, &mum, question).await).len(), 3);
+
+    let new = saved
+        .correct_memory(MemoryCorrection {
+            target: corrected.clone(),
+            text: "The dentist is Dr SCARLET".into(),
+        })
+        .await
+        .expect("corrected");
+    saved
+        .stop_memory(&stopped, Timestamp(60))
+        .await
+        .expect("stopped");
+    saved
+        .remove_memory(&removed, Timestamp(60))
+        .await
+        .expect("removed");
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, question).await),
+        Vec::<String>::new(),
+        "neither the old words nor the new ones, which nobody has ticked"
+    );
+
+    // The list shows the new words, unticked, and says why.
+    let list = mum.listed("").await;
+    assert_eq!(list.choices.len(), 1);
+    assert_eq!(list.choices[0].id, new);
+    assert!(list.choices[0].reworded);
+    mum.tick(&new, true).await;
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, question).await),
+        ["The dentist is Dr SCARLET"]
+    );
+    assert!(
+        !mum.record().federated.details.contains(&corrected),
+        "the new words take the place of the old ones"
+    );
+
+    // What is no longer current can't be ticked, and a tick can be taken back.
+    mum.send(GroupCommand::SetAnswerDetail {
+        id: stopped.clone(),
+        on: true,
+    });
+    let problem = mum.problem().await;
+    assert!(problem.message().contains("has changed"), "{problem:?}");
+    mum.tick(&new, false).await;
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, question).await),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switch_never_changes_the_ticks_and_older_limits_and_the_password_filter_still_hold() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let dentist = saved.add("The dentist is Dr Patel", None);
+    let plumber = saved.add("The plumber is Ms Amber", None);
+    let password = saved.add(
+        "The dentist portal api key is ghp_1234567890abcdefghijklmnop",
+        None,
+    );
+    let (mum, dad) = family(&net, 231, &saved).await;
+    for id in [&dentist, &password] {
+        mum.tick(id, true).await;
+    }
+    // A screen that is behind sends other ticks along with the switch.
+    mum.answering(FederatedSettings {
+        details: [plumber.clone()].into(),
+        ..on()
+    })
+    .await;
+    mum.ready(1).await;
+    assert_eq!(
+        mum.record().federated.details,
+        [dentist.clone(), password.clone()].into()
+    );
+    let question = "who is the dentist, who is the plumber, what is the api key";
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, question).await),
+        ["The dentist is Dr Patel"]
+    );
+    let list = mum.listed("").await;
+    assert_eq!(
+        list.choices
+            .iter()
+            .map(|choice| &choice.id)
+            .collect::<Vec<_>>(),
+        [&password, &dentist, &plumber],
+        "ticked ones come first, newest on top"
+    );
+    assert!(!list.choices[0].said.contains("ghp_"), "{list:?}");
+    assert!(list.choices[0].held_back.is_some());
+
+    // An older record may name the only subjects that are answered.
+    mum.tick(&plumber, true).await;
+    mum.answering(FederatedSettings {
+        allowed_topics: vec!["plumber".into()],
+        ..on()
+    })
+    .await;
+    mum.ready(1).await;
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, question).await),
+        ["The plumber is Ms Amber"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_a_group_forgets_its_ticks_and_nobody_else_ever_has_them() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let ticked = saved.add("The marker phrase is PURPLE HERON, for the boiler", None);
+    let (mum, dad) = answering_family(&net, 233, &saved, &[&ticked]).await;
+    assert_eq!(mum.record().federated.details, [ticked.clone()].into());
+    assert_eq!(dad.ask("submarine").await, Vec::new());
+    let theirs = serde_json::to_string(&dad.record()).expect("a record");
+    assert!(!theirs.contains(&ticked.0) && !theirs.contains("PURPLE HERON"));
+
+    // The only admin can't leave others behind.
+    mum.send(GroupCommand::Load);
+    let state = mum.roster(|state| state.people.len() == 2).await;
+    let dads = state.people.values().find(|member| member.name == "Dad");
+    mum.send(GroupCommand::RemovePerson {
+        person: dads.expect("Dad").person,
+    });
+    mum.roster(|state| state.people.len() == 1).await;
+    mum.send(GroupCommand::Leave);
+    mum.wait(|event| matches!(event, GroupEvent::LeftGroup).then_some(()))
+        .await;
+    assert!(mum.record().federated.details.is_empty());
+    assert_eq!(mum.record().asks, Vec::new());
+    mum.send(GroupCommand::Create {
+        name: "Work".into(),
+        your_name: "Mum".into(),
+        computer_name: "Laptop".into(),
+    });
+    mum.roster(|state| state.name == "Work").await;
+    assert_everything_is_off(&mum.record());
+    assert!(mum.record().federated.details.is_empty());
+}
+
+/// Their switch stays on, they are told once, and it stays told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn someone_who_had_answering_on_is_told_once_that_it_waits_for_them() {
+    let net = Arc::new(Network::default());
+    let saved = Saved::with(&["The dentist is Dr Patel"]);
+    let (mum, _dad) = family(&net, 235, &saved).await;
+    let (store, more) = (mum.store.clone(), mum.more.clone());
+    mum.switch_off().await;
+    store.0.lock().expect("not poisoned").federated =
+        serde_json::from_str(r#"{"answer":true}"#).expect("an older record still loads");
+    let mum = remembering(&net, 235, &saved, store, more);
+    mum.send(GroupCommand::Load);
+    let waits = |expected: bool| {
+        move |event| match event {
+            GroupEvent::Federated { settings, .. } => {
+                (settings.answer && settings.waits_for_ticks() == expected).then_some(())
+            }
+            _ => None,
+        }
+    };
+    mum.wait(waits(true)).await;
+    mum.send(GroupCommand::AnswerNoticeRead);
+    mum.wait(waits(false)).await;
+    assert!(mum.record().federated.details_explained);
+    assert!(mum.record().federated.answer);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_list_finds_details_in_the_words_the_group_would_read() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let old = saved.add("User's dentist is Dr Patel", None);
+    for n in 0..70 {
+        saved.add(&format!("User likes song number {n}"), None);
+    }
+    let (mum, _dad) = family(&net, 237, &saved).await;
+    let first = mum.listed("").await;
+    assert_eq!(first.choices.len(), 30);
+    assert_eq!(first.choices[0].said, "Mum likes song number 69");
+    mum.send(GroupCommand::ListAnswerChoices {
+        search: String::new(),
+        after: first.next.clone(),
+    });
+    let second = mum
+        .wait(|event| match event {
+            GroupEvent::AnswerChoices(found) => Some(*found),
+            _ => None,
+        })
+        .await;
+    assert!(second.further);
+    assert_eq!(second.choices[0].said, "Mum likes song number 39");
+
+    // "Mum" is not in the saved words, and the two others are not side by side.
+    let found = mum.listed("patel mum's dentist").await;
+    assert_eq!(
+        found
+            .choices
+            .iter()
+            .map(|choice| &choice.id)
+            .collect::<Vec<_>>(),
+        [&old]
+    );
+    assert_eq!(found.choices[0].said, "Mum's dentist is Dr Patel");
+    assert_eq!(mum.listed("submarine").await.choices, Vec::new());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_said_in_a_project_stays_there_even_when_it_is_ticked() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let in_project = saved.add("The kitchen budget is PURPLE HERON", None);
+    let outside = saved.add("The kitchen fitter is Mr Green", None);
+    saved.projects.lock().expect("not poisoned").push(
+        r#"{"id":"p1","revision":1,"name":"Kitchen","chats":["chat-episode:1"],"created_at":1,"updated_at":1}"#
+            .into(),
+    );
+    let (mum, dad) = family(&net, 239, &saved).await;
+    mum.tick(&in_project, true).await;
+    mum.tick(&outside, true).await;
+    mum.answering(on()).await;
+    mum.ready(1).await;
+    assert_eq!(
+        said(
+            reply(
+                &net,
+                dad.device,
+                &mum,
+                "what is the kitchen budget and who is the fitter"
+            )
+            .await
+        ),
+        ["The kitchen fitter is Mr Green"]
+    );
+    let list = mum.listed("budget").await;
+    assert_eq!(
+        list.choices[0].held_back,
+        Some(sovra_core::group::HeldBack::Project)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nothing_is_answered_while_remembering_is_off() {
+    let net = Arc::new(Network::default());
+    let saved = Arc::new(Saved::default());
+    let ticked = saved.add("The boiler man is Mr Green", None);
+    let (mum, dad) = answering_family(&net, 241, &saved, &[&ticked]).await;
+    let question = "who is the boiler man";
+    assert_eq!(said(reply(&net, dad.device, &mum, question).await).len(), 1);
+    saved.off.store(true, Ordering::SeqCst);
+    assert_eq!(
+        said(reply(&net, dad.device, &mum, question).await),
+        Vec::<String>::new()
+    );
+    assert!(mum.record().federated.details.contains(&ticked));
 }
