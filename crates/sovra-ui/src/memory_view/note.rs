@@ -178,6 +178,9 @@ impl MemoryView {
             .test_support()
             .role(Role::Group)
             .aria_label("Tell me something, or put me right")
+            // The kit's box takes a name and no description, so the group
+            // around it says this when the keyboard comes in.
+            .aria_description(ENTER_SAVES)
             .w_full()
             .min_w_0()
             .gap(t.space.small)
@@ -209,6 +212,7 @@ impl MemoryView {
                         cx,
                     ))),
             )
+            .child(parts::caption("memory-note-keys", ENTER_SAVES, cx))
             .children(self.said_at(Spot::Note, cx))
             .into_any_element()
     }

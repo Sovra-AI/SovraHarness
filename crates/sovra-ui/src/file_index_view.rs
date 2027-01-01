@@ -21,7 +21,6 @@ use sovra_core::{
     Command, NavTab,
     file_index::{
         IndexCommand, IndexError, IndexEvent, IndexQuery, IndexState, IndexStatus, IndexedRoot,
-        MonitorMode,
     },
     skills::{SkillAction, SkillKind},
 };
@@ -333,16 +332,17 @@ impl Shell {
             path_prefix: None,
             limit: 20,
         };
-        if query.text.trim().is_empty() {
+        let wrong = if query.text.trim().is_empty() {
+            Some("Type a word from a file first, then press Search.".to_owned())
+        } else {
+            query.validate().err().map(|error| error.to_string())
+        };
+        if let Some(wrong) = wrong {
+            // Nothing was sent and nothing failed, so this is no error event: one
+            // would take a folder that is being forgotten, and choices that are
+            // still being saved, for things that went wrong.
             self.file_index.state.forget_search();
-            self.file_index.apply(&IndexEvent::Error(
-                "Type a word from a file first, then press Search.".into(),
-            ));
-            cx.notify();
-            return;
-        }
-        if let Err(error) = query.validate() {
-            self.file_index.apply(&IndexEvent::Error(error.to_string()));
+            self.file_index.state.notice = Some(wrong);
             cx.notify();
             return;
         }
@@ -1273,5 +1273,49 @@ mod tests {
             assert!(ask.contains("Your files are not touched"), "{ask}");
             assert!(ask.contains("Sovra forgets what it read"), "{ask}");
         });
+    }
+
+    /// Regression: an empty search passed for a failure of everything that was
+    /// still waiting, and a folder being forgotten looked normal again.
+    #[gpui_kit::test]
+    fn an_empty_search_leaves_what_is_still_waiting_alone(cx: &mut TestAppContext) {
+        let page = Page::open(vec![root()], (2560., 1440.), 100, cx);
+        page.press("browse-index-chosen", cx);
+        page.press("index-details-chosen", cx);
+        page.press("index-hidden-chosen", cx);
+        page.press("index-train-ok-chosen", cx);
+        page.press("remove-index-chosen", cx);
+        page.press("confirm-remove-index-chosen", cx);
+        let long = "word ".repeat(4000);
+        for words in ["", long.as_str()] {
+            page.change(cx, |shell, window, cx| {
+                shell.file_index.search.update(cx, |input, cx| {
+                    input.set_value(words.to_owned(), window, cx)
+                });
+            });
+            page.asked();
+            page.press("search-index", cx);
+            assert!(
+                !page
+                    .asked()
+                    .iter()
+                    .any(|command| matches!(command, IndexCommand::Search { .. }))
+            );
+            page.see(cx, |window| {
+                assert_eq!(told(window, "index-notice").0, gpui_kit::Role::Alert);
+                assert!(window.try_find("index-removing-chosen").is_some());
+                assert!(window.try_find("remove-index-chosen").is_none());
+                assert_eq!(
+                    told(window, "index-capture-status-chosen").1,
+                    "Being forgotten…"
+                );
+            });
+            page.change(cx, |shell, _, _| {
+                let view = &shell.file_index;
+                assert!(view.pending_removal.contains("chosen"));
+                assert!(view.options["chosen"].include_hidden);
+                assert!(view.train_marks["chosen"]);
+            });
+        }
     }
 }

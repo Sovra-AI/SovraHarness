@@ -625,6 +625,26 @@ fn the_keyboard_moves_the_map_and_closes_what_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn words_looked_for_while_the_map_is_drawn_follow_it(cx: &mut TestAppContext) {
+    let map = Opened::new(1280., 800., 100, ThemeMode::Light, cx);
+    map.on_screen(cx, |window, cx| {
+        map.shell.update(cx, |shell, cx| {
+            assert!(shell.knowledge_map.pending.is_some(), "it is being drawn");
+            let query = shell.knowledge_map.query.clone();
+            query.update(cx, |query, cx| query.set_value("Mia", window, cx));
+            shell.search_knowledge_map(cx);
+            shell.search_knowledge_map(cx);
+        });
+    });
+    assert_eq!(map.answer(Ok(example()), cx), Branch::Overview);
+    assert_eq!(
+        map.answer(Ok(MapPage::default()), cx),
+        Branch::Search("Mia".into())
+    );
+    assert!(map.maybe_request().is_none(), "it is looked for once");
+}
+
+#[gpui_kit::test]
 fn a_stop_holds_and_a_step_on_its_way_is_not_lost(cx: &mut TestAppContext) {
     let map = Opened::new(1280., 800., 100, ThemeMode::Light, cx);
     map.request();

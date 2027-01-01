@@ -217,13 +217,14 @@ fn main() -> gpui_kit::Result<()> {
                 scan_options: ScanOptions::default(),
                 train_ok: false,
             }])))?;
+            respond(&commands, &events)?;
             capture(
                 &mut cx,
                 window,
-                &output.join(format!("{name}-{theme}-files.png")),
+                &output.join(format!("{name}-{theme}-home.png")),
             )?;
+            reveal(&mut cx, window, "knowledge-memories")?;
             cx.update_window(window, |_, window, cx| {
-                window.click("knowledge-more-toggle", cx);
                 window.click("knowledge-memories", cx);
             })?;
             respond(&commands, &events)?;

@@ -1,3 +1,4 @@
 - **Folders has one line for each folder, and everything about it inside.** Its files, how reading goes and its settings open beside the list, or in its place in a narrow window. What was left out has one name everywhere: **What could not be read**.
 - **Open and remove the answers you saved**, and read **Earlier versions** of a file where you read the file.
 - **Fix:** the search helpers open right under the button that asks for them, and what goes wrong is also said in a narrow window with a folder open.
+- **Fix:** a folder that Sovra no longer keeps up to date says so on its line and its page, with one press to change that.

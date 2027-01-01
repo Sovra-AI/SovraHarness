@@ -489,7 +489,7 @@ async fn cycle(
         if let Ok(mut status) = status(service.clone(), setting.clone()).await {
             status.message = errors.get(&setting.id).cloned();
             if !service.allowed(&setting.root_id) {
-                status.message = Some("Semantic requests are paused in this session. Choose the model again or disable semantic search.".into());
+                status.message = Some("Search by meaning is paused until you close Sovra. Choose the helper for it again, or turn it off.".into());
             }
             statuses.push(status);
         }

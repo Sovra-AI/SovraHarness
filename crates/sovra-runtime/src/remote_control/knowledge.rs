@@ -532,13 +532,17 @@ impl PhoneKnowledge {
 
     async fn remember(&self, text: &str) -> Answer {
         self.store()?;
-        self.changes
+        let new = self
+            .changes
             .make(MemoryAction::Remember(MemoryNote {
                 text: text.to_owned(),
             }))
             .await
             .map_err(|error| not_changed(&error, "Sovra could not save this. Try again."))?;
-        Ok(pages::changed("Saved. Sovra will remember this.", None))
+        Ok(pages::changed(
+            "Saved. Sovra will remember this.",
+            Some(&new.0),
+        ))
     }
 
     /// The detail a change is about, as it stands now.
@@ -582,7 +586,8 @@ impl PhoneKnowledge {
     }
 
     async fn remove(&self, id: &str) -> Answer {
-        const DONE: &str = "Sovra forgot this. The chat it came from stays.";
+        const DONE: &str =
+            "Sovra no longer uses this. The words and the chat stay on your computer.";
         let fact = self.to_change(id).await?;
         if fact.stopped_at.is_some() {
             return Ok(pages::changed(DONE, None));
@@ -665,10 +670,12 @@ impl PhoneKnowledge {
                 return Ok(pages::changed(ANSWERED, None));
             }
             tracing::warn!(%error, "a phone could not answer what waits");
-            return Err(unavailable(
-                "Sovra could not save this. The file it came from may have changed. \
-                 Let Sovra read the folder again, or say no.",
-            ));
+            return Err(unavailable(if yes {
+                "Sovra could not save this. The file it came from may have changed since. \
+                     If so, say no and ask your helper to look at the file again."
+            } else {
+                "Sovra could not save your answer. Try again."
+            }));
         }
         Ok(pages::changed(
             if yes {

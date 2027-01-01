@@ -281,7 +281,7 @@ fn find(shell: &Shell, root: &IndexedRoot, cx: &mut Context<Shell>) -> impl Into
         })))
         .children((root.status != IndexStatus::Scanning).then(|| {
             h_flex().child(design::in_sight(
-                design::calm_button("refresh-report-folder", "Read the folder again", cx)
+                design::calm_button("refresh-report-folder", "Read again", cx)
                     .icon(IconName::RefreshCw)
                     .on_click(cx.listener(move |shell, _, _, cx| {
                         shell.index_command(
@@ -382,7 +382,12 @@ fn entries(
             bits::progress(
                 "scan-report-empty",
                 if page.counts.iter().all(|(_, count)| *count == 0) {
-                    "Nothing was left out, and every file could be read."
+                    // Only a whole reading can know that nothing is missing.
+                    if page.status == IndexStatus::Ready && !page.has_newer {
+                        "Nothing was left out, and every file could be read."
+                    } else {
+                        "Nothing is on the list so far."
+                    }
                 } else {
                     "Nothing in the list fits what you chose. Choose All, or clear the box."
                 },
@@ -768,5 +773,44 @@ mod tests {
                 .collect();
             assert_eq!(back, ["Back to the folder"]);
         });
+    }
+
+    /// Regression: an empty list said so also while nothing was known yet.
+    #[gpui_kit::test]
+    fn only_a_whole_reading_says_that_nothing_was_left_out(cx: &mut TestAppContext) {
+        let shown = Page::open(vec![root()], (1280., 1000.), 100, cx);
+        shown.press("browse-index-chosen", cx);
+        shown.press("scan-report-chosen", cx);
+        for (status, has_newer, whole) in [
+            (IndexStatus::Ready, false, true),
+            (IndexStatus::Ready, true, false),
+            (IndexStatus::Pending, false, false),
+            (IndexStatus::Scanning, false, false),
+            (IndexStatus::Cancelled, false, false),
+            (IndexStatus::Interrupted, false, false),
+            (IndexStatus::Failed, false, false),
+        ] {
+            shown.change(cx, |shell, _, _| {
+                shell.file_index.state.report.loading = false;
+                shell.file_index.state.report.page = Some(NoticePage {
+                    status,
+                    has_newer,
+                    total: 0,
+                    counts: vec![],
+                    notices: vec![],
+                    next_cursor: None,
+                    ..page()
+                });
+            });
+            shown.see(cx, |window| {
+                let words = told(window, "scan-report-empty").1;
+                assert_eq!(
+                    words.contains("every file could be read"),
+                    whole,
+                    "{status:?}: {words}"
+                );
+                assert_eq!(told(window, "refresh-report-folder").1, "Read again");
+            });
+        }
     }
 }

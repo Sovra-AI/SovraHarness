@@ -53,7 +53,7 @@ fn large_legacy_sources_keep_the_last_passage_and_label_the_inferred_encoding() 
             .query_row("SELECT note FROM index_versions", [], |row| row.get(0))
             .unwrap();
         assert!(note.contains(encoding.name()), "{note}");
-        assert!(note.contains("inferred"), "{note}");
+        assert!(note.contains("worked out by itself"), "{note}");
         let first_body: String = db
             .query_row(
                 "SELECT body FROM index_chunks WHERE instr(body,?1)>0 LIMIT 1",
@@ -103,7 +103,7 @@ fn legacy_expansion_enters_streaming_before_the_attachment_output_limit() {
         .unwrap()
         .query_row("SELECT note FROM index_versions", [], |row| row.get(0))
         .unwrap();
-    assert!(note.contains("indexed in blocks"), "{note}");
+    assert!(note.starts_with("Read in full."), "{note}");
     assert!(note.contains("windows-874"), "{note}");
     let matched: bool = store
         .connect()
@@ -200,7 +200,7 @@ fn a_word_lying_across_a_read_block_is_found_in_a_large_text_file() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert!(note.contains("indexed in blocks"), "{note}");
+    assert!(note.starts_with("Read in full."), "{note}");
     assert_eq!(joined.len(), text.len(), "no text lost or repeated");
 }
 

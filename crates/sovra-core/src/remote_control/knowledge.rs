@@ -731,7 +731,10 @@ pub fn hit(found: &Found, detail: Option<&str>) -> Value {
             json!({ "part": KnowledgePart::Folders, "id": reference.root_id })
         }
         FoundAt::Person(id) => json!({ "part": KnowledgePart::People, "id": id }),
-        FoundAt::Project(id) => json!({ "project": id }),
+        FoundAt::Project(id) => json!({
+            "project": id,
+            "project_name": or_something(found.project_name().unwrap_or_default()),
+        }),
         FoundAt::SavedWork { id, updated } => {
             json!({ "saved_work": id, "updated_at_ms": updated.millis() })
         }

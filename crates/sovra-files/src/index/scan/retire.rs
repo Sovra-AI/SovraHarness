@@ -15,7 +15,7 @@ use crate::index::{BatchWrites as _, db_error, now, writing};
 /// Rows changed in one transaction, at most.
 const ROWS: usize = 256;
 
-const NOT_CONNECTED: &str = "The disk that was here is not connected. What Sovra read from it before is kept and can still be found. Connect it and refresh to check it for changes.";
+const NOT_CONNECTED: &str = "The disk that was here is not connected. What Sovra read from it before is kept and can still be found. Connect it and read the folder again to look for changes.";
 
 /// Places whose files are kept although the walk did not meet them.
 #[derive(Debug, Default)]
@@ -178,7 +178,7 @@ impl Scan<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::Kept;
+    use super::{Kept, NOT_CONNECTED};
 
     #[test]
     fn a_kept_place_covers_itself_and_what_is_inside_only() {
@@ -192,5 +192,12 @@ mod tests {
         }
         assert!(kept(&[""]).covers("any/file.txt"));
         assert!(!kept(&[]).covers("any/file.txt"));
+    }
+
+    /// Regression: it told a person to press a button that is not there any more.
+    #[test]
+    fn a_missing_disk_says_what_to_do_in_words_a_person_uses() {
+        assert!(NOT_CONNECTED.contains("read the folder again"));
+        assert!(!NOT_CONNECTED.to_lowercase().contains("refresh"));
     }
 }

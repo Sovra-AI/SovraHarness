@@ -300,6 +300,11 @@ pub enum IndexEvent {
         proposal_id: u64,
         accepted: bool,
     },
+    /// The answer to a suggestion was not taken in.
+    KnowledgeNotReviewed {
+        proposal_id: u64,
+        why: graph::ReviewProblem,
+    },
     SearchHelper(Option<String>),
     Semantic(Vec<semantic::SemanticStatus>),
     SearchNotice {
@@ -377,6 +382,8 @@ pub struct IndexState {
     pub knowledge_pending: Vec<graph::KnowledgeProposal>,
     pub knowledge_review_notice: Option<String>,
     pub knowledge_reviewing: std::collections::BTreeSet<u64>,
+    /// Suggestions that can only be refused: their file is different now.
+    pub knowledge_changed: std::collections::BTreeSet<u64>,
     revoked_roots: std::collections::BTreeSet<String>,
     knowledge_reviewed: std::collections::BTreeSet<u64>,
 }
@@ -587,12 +594,28 @@ impl IndexState {
             } => {
                 self.knowledge_pending.retain(|p| p.id != *proposal_id);
                 self.knowledge_reviewing.remove(proposal_id);
+                self.knowledge_changed.remove(proposal_id);
                 self.knowledge_reviewed.insert(*proposal_id);
                 self.knowledge_review_notice = Some(if *accepted {
                     "Relationship proposal saved. Its evidence is available in saved relationships."
                 } else {
                     "Relationship proposal rejected."
                 }.into());
+            }
+            IndexEvent::KnowledgeNotReviewed { proposal_id, why } => {
+                self.knowledge_reviewing.remove(proposal_id);
+                match why {
+                    graph::ReviewProblem::SourceChanged => {
+                        self.knowledge_changed.insert(*proposal_id);
+                    }
+                    graph::ReviewProblem::AnsweredAlready => {
+                        self.knowledge_pending.retain(|p| p.id != *proposal_id);
+                        self.knowledge_changed.remove(proposal_id);
+                        self.knowledge_reviewed.insert(*proposal_id);
+                    }
+                    graph::ReviewProblem::Other(_) => {}
+                }
+                self.knowledge_review_notice = Some(why.words().to_owned());
             }
             IndexEvent::SearchHelper(model) => self.built_in_search_helper.clone_from(model),
             IndexEvent::Semantic(status) => self.semantic.clone_from(status),
@@ -660,6 +683,8 @@ impl IndexState {
                         .all(|id| roots.iter().any(|r| r.id == *id))
                 });
                 self.knowledge_reviewing
+                    .retain(|id| self.knowledge_pending.iter().any(|p| p.id == *id));
+                self.knowledge_changed
                     .retain(|id| self.knowledge_pending.iter().any(|p| p.id == *id));
             }
             IndexEvent::Progress(root) => {
@@ -780,12 +805,12 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
         Ok(None)
     }
     fn save_answer(&self, _: &PassageRef) -> Result<DatedAnswer, IndexError> {
-        Err(IndexError("This index cannot save quoted answers.".into()))
+        Err(IndexError("This answer cannot be saved right now.".into()))
     }
     /// Forgets one saved answer. Doing it twice does no harm.
     fn remove_answer(&self, _: &PassageRef) -> Result<(), IndexError> {
         Err(IndexError(
-            "Saved answers cannot be removed in this session.".into(),
+            "Saved answers cannot be removed right now.".into(),
         ))
     }
     fn saved_answers(&self, _: Option<u64>) -> Result<SavedAnswerPage, IndexError> {
@@ -793,7 +818,7 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
     }
     fn report(&self, _: &NoticeQuery) -> Result<NoticePage, IndexError> {
         Err(IndexError(
-            "Full scan reports are unavailable in this session.".into(),
+            "What could not be read cannot be shown right now.".into(),
         ))
     }
     fn summaries(&self) -> Option<&dyn summary::SummaryIndex> {
@@ -815,14 +840,14 @@ pub trait FileIndex: Send + Sync + std::fmt::Debug {
     fn set_auto_refresh(&self, root_id: &str, enabled: bool) -> Result<(), IndexError>;
     fn set_scan_options(&self, _: &str, _: ScanOptions) -> Result<(), IndexError> {
         Err(IndexError(
-            "Folder inclusion settings are unavailable in this session.".into(),
+            "What to read in this folder cannot be changed right now.".into(),
         ))
     }
     /// Changes only the folder's training mark. It must not wait for a scan of
     /// that folder, and a scan finishing afterwards must keep the new mark.
     fn set_train_ok(&self, _: &str, _: bool) -> Result<(), IndexError> {
         Err(IndexError(
-            "Marking folders OK to train on is unavailable in this session.".into(),
+            "Whether a helper may learn from this folder cannot be changed right now.".into(),
         ))
     }
     /// About how many bytes of current text the folder holds, counted cheaply
@@ -913,22 +938,22 @@ pub trait IndexedFiles: Send + Sync + std::fmt::Debug {
         _: graph::GraphOrigin,
     ) -> Result<graph::KnowledgeProposal, IndexError> {
         Err(IndexError(
-            "File knowledge is unavailable in this session.".into(),
+            "What Sovra knows from your files cannot be shown right now.".into(),
         ))
     }
     async fn knowledge(&self, _: graph::GraphQuery) -> Result<graph::GraphPage, IndexError> {
         Err(IndexError(
-            "File knowledge is unavailable in this session.".into(),
+            "What Sovra knows from your files cannot be shown right now.".into(),
         ))
     }
     async fn knowledge_evidence(&self, _: u64) -> Result<graph::GraphEvidence, IndexError> {
         Err(IndexError(
-            "File knowledge is unavailable in this session.".into(),
+            "What Sovra knows from your files cannot be shown right now.".into(),
         ))
     }
     async fn discoveries(&self) -> Result<automatic::DiscoveryOverview, IndexError> {
         Err(IndexError(
-            "Automatic file findings are unavailable in this session.".into(),
+            "What Sovra found in your files cannot be shown right now.".into(),
         ))
     }
     async fn findings(
@@ -936,7 +961,7 @@ pub trait IndexedFiles: Send + Sync + std::fmt::Debug {
         _: automatic::FindingQuery,
     ) -> Result<automatic::FindingPage, IndexError> {
         Err(IndexError(
-            "Automatic file findings are unavailable in this session.".into(),
+            "What Sovra found in your files cannot be shown right now.".into(),
         ))
     }
     async fn search_report(&self, query: IndexQuery) -> Result<semantic::SearchReport, IndexError> {

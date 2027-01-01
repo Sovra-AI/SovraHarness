@@ -944,7 +944,7 @@ impl SemanticIndex for LocalFileIndex {
         let in_time = |done: usize| {
             if done.is_multiple_of(256) && started.elapsed() > Duration::from_secs(5) {
                 return Err(IndexError(
-                    "Semantic ranking took too long. Search a smaller folder.".into(),
+                    "Searching by meaning took too long. Search in one folder only.".into(),
                 ));
             }
             Ok(())

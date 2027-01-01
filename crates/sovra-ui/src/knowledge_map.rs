@@ -491,7 +491,7 @@ impl Shell {
             s.select_index(i);
             s.centre_on(i);
             s.say = Say::Told(format!(
-                "Found “{}”. Press Find again for the next one.",
+                "Found “{}”. Press Find on the map again for the next one.",
                 s.scene.nodes[i].label
             ));
         } else {
@@ -509,17 +509,19 @@ impl Shell {
             cx.notify();
             return;
         }
-        // While a map is drawn anew its own steps come first.
-        if self.knowledge_map.pending.is_some() {
+        let step = Step {
+            owner: None,
+            branch: Branch::Search(query),
+        };
+        // What is on its way comes first, then this.
+        let map = &mut self.knowledge_map;
+        if map.pending.is_some() {
+            if !map.queue.contains(&step) {
+                map.queue.push_back(step);
+            }
             return;
         }
-        self.load_map(
-            Step {
-                owner: None,
-                branch: Branch::Search(query),
-            },
-            cx,
-        );
+        self.load_map(step, cx);
     }
     fn draw_more_collections(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.knowledge_map;

@@ -641,14 +641,16 @@ computer, they are refused like every other request.
 - At most eight things wait at once. Older ones follow when these are answered.
 - A search can find something you said that no saved detail stands for. It opens like a
   detail, with `can_change: false`.
+- A search can find a task or a note inside a project. `title` is its own, and `open`
+  names the project it opens: `{"project": "garden", "project_name": "Garden party"}`.
 
 `knowledge_change` takes one of these in `change`:
 
 | `do` | Fields | What it does |
 | --- | --- | --- |
-| `remember` | `text` (1–2048 bytes) | Saves your own words. |
+| `remember` | `text` (1–2048 bytes) | Saves your own words. `id` in the reply is the new detail. |
 | `correct` | `id`, `text` | Saves a new version and keeps the earlier one. `id` in the reply is the new version. |
-| `remove` | `id` | Forgets this detail and its corrected versions. The chat it came from stays. |
+| `remove` | `id` | Sovra stops using this detail, its corrected versions and what it was learned from. The words stay on the computer, and so does the chat it came from. |
 | `remembering` | `on` | The switch **Remember things from my chats**. |
 | `decide` | `id`, `yes` | Answers one thing that waits. |
 | `read_again` | `id` of a folder | Reads the folder again. |

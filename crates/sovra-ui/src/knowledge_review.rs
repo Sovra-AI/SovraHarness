@@ -4,7 +4,7 @@
 
 use crate::{
     design::{self, SovraStyled as _, Surface, TextRole},
-    file_index_view::knowledge::stated_date,
+    file_index_view::knowledge::{folder_of, stated_date},
     knowledge_view::parts::{file_name, joining},
     projects_view::parts,
     shell::Shell,
@@ -18,7 +18,10 @@ use gpui_kit::{
 };
 use sovra_core::file_index::{
     IndexCommand, IndexPassage, IndexState,
-    graph::{DraftEndpoint, GraphEndpoint, GraphRelation, KnowledgeProposal, RelationDraft},
+    graph::{
+        ANSWERED_ALREADY, DraftEndpoint, GraphEndpoint, GraphRelation, KnowledgeProposal,
+        RelationDraft, SOURCE_CHANGED,
+    },
 };
 use time::OffsetDateTime;
 
@@ -65,6 +68,10 @@ fn date(value: Option<u64>) -> String {
 enum Done {
     Saved,
     Left,
+    /// There was nothing left to answer, so nothing has to be done again.
+    Before,
+    /// It is said on the suggestion itself, where only **No** is left.
+    Changed,
     Failed(String),
 }
 
@@ -73,6 +80,10 @@ fn done(notice: &str) -> Done {
         Done::Saved
     } else if notice.starts_with("Relationship proposal rejected") {
         Done::Left
+    } else if notice == ANSWERED_ALREADY {
+        Done::Before
+    } else if notice == SOURCE_CHANGED {
+        Done::Changed
     } else {
         Done::Failed(notice.to_owned())
     }
@@ -83,19 +94,21 @@ pub(crate) fn render(state: &IndexState, cx: &mut Context<Shell>) -> impl IntoEl
     let told = state
         .knowledge_review_notice
         .as_deref()
-        .map(|notice| match done(notice) {
-            Done::Saved => quiet_line(
+        .and_then(|notice| match done(notice) {
+            Done::Saved => Some(quiet_line(
                 "knowledge-review-status",
                 "Saved. You find it under Map.",
                 cx,
-            ),
-            Done::Left => quiet_line("knowledge-review-status", "Not saved.", cx),
-            Done::Failed(error) => parts::problem(
+            )),
+            Done::Left => Some(quiet_line("knowledge-review-status", "Not saved.", cx)),
+            Done::Before => Some(quiet_line("knowledge-review-status", ANSWERED_ALREADY, cx)),
+            Done::Changed => None,
+            Done::Failed(error) => Some(parts::problem(
                 "knowledge-review-status",
                 format!("{error} Your answer was not taken in. Please give it again."),
                 None,
                 cx,
-            ),
+            )),
         });
     v_flex()
         .id("knowledge-review")
@@ -116,13 +129,12 @@ pub(crate) fn render(state: &IndexState, cx: &mut Context<Shell>) -> impl IntoEl
                 cx,
             ))
         })
-        .children(state.knowledge_pending.iter().map(|proposal| {
-            card(
-                proposal,
-                state.knowledge_reviewing.contains(&proposal.id),
-                cx,
-            )
-        }))
+        .children(
+            state
+                .knowledge_pending
+                .iter()
+                .map(|proposal| card(state, proposal, cx)),
+        )
 }
 
 /// A line that is read out when it comes.
@@ -208,6 +220,23 @@ fn place(source: &IndexPassage) -> String {
     }
 }
 
+/// [`place`], with the folder where the suggestion was read from more than one
+/// file of that name.
+fn place_apart(state: &IndexState, proposal: &KnowledgeProposal, source: &IndexPassage) -> String {
+    let name = file_name(&source.path);
+    let (root, file) = (&source.reference.root_id, &source.reference.file_id);
+    let alike = proposal.sources.iter().any(|other| {
+        (&other.reference.root_id, &other.reference.file_id) != (root, file)
+            && file_name(&other.path) == name
+    });
+    let folder = folder_of(state, &source.reference, &source.path);
+    if alike && !folder.is_empty() {
+        format!("{}, in {folder}", place(source))
+    } else {
+        place(source)
+    }
+}
+
 /// The wording as a card shows it, and whether that is all of it.
 fn shortened(words: &str) -> (String, bool) {
     let words = words.trim();
@@ -223,12 +252,15 @@ fn shortened(words: &str) -> (String, bool) {
 }
 
 fn card(
+    state: &IndexState,
     proposal: &KnowledgeProposal,
-    reviewing: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let id = proposal.id;
+    let reviewing = state.knowledge_reviewing.contains(&id);
+    // Yes can never work again for this one.
+    let changed = state.knowledge_changed.contains(&id);
     let links = &proposal.draft.relations;
     let one = links.len() == 1;
     let sentences = links
@@ -298,7 +330,10 @@ fn card(
         .iter()
         .take(PLACES)
         .enumerate()
-        .map(|(index, source)| wording(id, index, source, cx))
+        .map(|(index, source)| {
+            let place = place_apart(state, proposal, source);
+            wording(id, index, source, place, cx)
+        })
         .collect::<Vec<_>>();
     let answer = |save: bool, words: &'static str, cx: &mut Context<Shell>| -> Button {
         let key = if save { "save" } else { "reject" };
@@ -308,7 +343,7 @@ fn card(
             cx,
         )
         .accessibility_label(format!("{words}: {title}"))
-        .disabled(reviewing)
+        .disabled(reviewing || (save && changed))
         .on_click(cx.listener(move |shell, _, _, cx| {
             if shell.file_index.state.begin_review(id) {
                 shell.index_command(
@@ -344,6 +379,20 @@ fn card(
         .child(heading)
         .children(said)
         .children(read)
+        .children(changed.then(|| {
+            design::announced(
+                div()
+                    .id(SharedString::from(format!("knowledge-changed-{id}")))
+                    .test_support()
+                    .role(Role::Alert)
+                    .aria_label(SOURCE_CHANGED),
+            )
+            .w_full()
+            .min_w_0()
+            .whitespace_normal()
+            .sovra_text(TextRole::Detail, cx)
+            .child(design::paragraph(SOURCE_CHANGED))
+        }))
         .child(
             h_flex()
                 .w_full()
@@ -368,7 +417,7 @@ fn card(
         )
         .child(MoreAbout {
             id,
-            facts: facts(proposal),
+            facts: facts(state, proposal),
         })
 }
 
@@ -379,11 +428,17 @@ fn same_words(one: &str, other: &str) -> bool {
 }
 
 /// The words in the file, and where they stand.
-fn wording(id: u64, index: usize, source: &IndexPassage, cx: &App) -> impl IntoElement + use<> {
+fn wording(
+    id: u64,
+    index: usize,
+    source: &IndexPassage,
+    place: String,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     let (words, _) = shortened(&source.text);
     let words = SharedString::from(format!("“{words}”"));
-    let place = SharedString::from(place(source));
+    let place = SharedString::from(place);
     v_flex()
         .w_full()
         .min_w_0()
@@ -427,7 +482,7 @@ struct Fact {
     words: SharedString,
 }
 
-fn facts(proposal: &KnowledgeProposal) -> Vec<Fact> {
+fn facts(state: &IndexState, proposal: &KnowledgeProposal) -> Vec<Fact> {
     let id = proposal.id;
     let mut facts = Vec::new();
     let mut add = |key: String, label: String, words: String| {
@@ -478,6 +533,22 @@ fn facts(proposal: &KnowledgeProposal) -> Vec<Fact> {
                 |sure| format!("{:.0}%, which is an estimate.", sure.value() * 100.),
             ),
         );
+        // One thing was read from everything that is named further down.
+        if links.len() > 1 {
+            let places = link
+                .evidence
+                .iter()
+                .filter_map(|at| proposal.sources.get(usize::from(*at)))
+                .map(|source| place_apart(state, proposal, source))
+                .collect::<Vec<_>>();
+            if !places.is_empty() {
+                add(
+                    format!("knowledge-relation-sources-{id}-{index}"),
+                    about("Where the helper read it"),
+                    places.join("\n"),
+                );
+            }
+        }
         let time = link.valid_time.as_ref();
         let from = time.and_then(|time| time.from);
         let until = time.and_then(|time| time.until);
@@ -823,6 +894,176 @@ mod tests {
         assert!(matches!(done(&notice(true)), Done::Saved));
         assert!(matches!(done(&notice(false)), Done::Left));
         assert!(matches!(done("The disk is full."), Done::Failed(_)));
+        assert!(matches!(done(ANSWERED_ALREADY), Done::Before));
+        assert!(matches!(done(SOURCE_CHANGED), Done::Changed));
+    }
+
+    /// Regression: with several links, nothing said which file backs which.
+    #[test]
+    fn each_of_several_links_names_the_files_it_was_read_from() {
+        let mut two = proposal();
+        let mut other = two.sources[0].clone();
+        other.reference.file_id = "other".into();
+        other.path = "plans/garden.md".into();
+        (other.start_line, other.end_line) = (3, 7);
+        two.sources.push(other);
+        let mut second = two.draft.relations[0].clone();
+        second.object = DraftEndpoint::New("doc".into());
+        second.evidence = vec![1, 0];
+        two.draft.relations.push(second);
+        let read = |proposal: &KnowledgeProposal| {
+            facts(&IndexState::default(), proposal)
+                .into_iter()
+                .filter(|fact| fact.id.starts_with("knowledge-relation-sources"))
+                .map(|fact| (fact.label.to_string(), fact.words.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            read(&two),
+            [
+                (
+                    "Where the helper read it: Orchid brief comes from brief.md".to_owned(),
+                    "brief.md, line 1".to_owned()
+                ),
+                (
+                    "Where the helper read it: Orchid brief comes from Orchid brief".to_owned(),
+                    "garden.md, lines 3 to 7\nbrief.md, line 1".to_owned()
+                ),
+            ]
+        );
+        assert!(read(&proposal()).is_empty(), "one link has them all");
+
+        // Two files of one name are told apart by their folders.
+        two.sources[0].path = "notes/brief.md".into();
+        two.sources[1].path = "plans/2026/brief.md".into();
+        assert_eq!(
+            read(&two)[1].1,
+            "brief.md, lines 3 to 7, in plans › 2026\nbrief.md, line 1, in notes"
+        );
+        // Two places in one file need no folder.
+        two.sources[1].path = "notes/brief.md".into();
+        two.sources[1].reference.file_id = two.sources[0].reference.file_id.clone();
+        assert_eq!(read(&two)[0].1, "brief.md, line 1");
+    }
+
+    /// Regression: "Please give it again" stood under a Yes that could never
+    /// work again, because the file had changed.
+    #[gpui_kit::test]
+    fn a_suggestion_whose_file_changed_can_only_be_refused(cx: &mut TestAppContext) {
+        for (width, height, scale) in [(640., 420., 200), (2560., 1440., 100)] {
+            let (client, commands, events) = Client::loopback();
+            cx.update(|cx| {
+                crate::init(client, cx);
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+                let shell = cx.new(|cx| {
+                    let mut shell = Shell::new(0, window, cx);
+                    shell.select_tab(NavTab::Knowledge, cx);
+                    shell.open_knowledge(crate::knowledge_view::KnowledgePlace::Waiting, cx);
+                    shell
+                });
+                Root::new(shell, window, cx)
+            });
+            let hears = |event: IndexEvent, cx: &mut TestAppContext| {
+                events.send_blocking(Event::FileIndex(event)).unwrap();
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(16));
+                cx.run_until_parked();
+            };
+            let answers = |id: &'static str, cx: &mut TestAppContext| {
+                cx.update_window(window.into(), |_, window, cx| {
+                    reveal_review_button(window, id, height, cx);
+                    window.click(id, cx);
+                })
+                .unwrap();
+                std::iter::from_fn(|| commands.try_recv().ok())
+                    .filter_map(|command| match command {
+                        Command::FileIndex(IndexCommand::ReviewKnowledge {
+                            proposal_id,
+                            approve,
+                        }) => Some((proposal_id, approve)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let mut second = proposal();
+            second.id = 2;
+            hears(
+                IndexEvent::Roots(vec![IndexedRoot {
+                    id: "root".into(),
+                    path: "/chosen".into(),
+                    status: IndexStatus::Ready,
+                    progress: IndexProgress::default(),
+                    issues: vec![],
+                    completed_at: Some(100),
+                    auto_refresh: false,
+                    scan_options: sovra_core::file_index::ScanOptions::default(),
+                    train_ok: false,
+                }]),
+                cx,
+            );
+            hears(IndexEvent::KnowledgePending(vec![proposal(), second]), cx);
+
+            // Something else went wrong: the answer can be given again.
+            assert_eq!(answers("save-knowledge-1", cx), [(1, true)]);
+            hears(
+                IndexEvent::KnowledgeNotReviewed {
+                    proposal_id: 1,
+                    why: "The disk is full.".to_owned().into(),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let status = window.find("knowledge-review-status");
+                assert_eq!(status.role(), Some(Role::Alert));
+                assert_eq!(
+                    status.label(),
+                    Some("The disk is full. Your answer was not taken in. Please give it again.")
+                );
+            })
+            .unwrap();
+
+            assert_eq!(answers("save-knowledge-1", cx), [(1, true)]);
+            hears(
+                IndexEvent::KnowledgeNotReviewed {
+                    proposal_id: 1,
+                    why: SOURCE_CHANGED.to_owned().into(),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                assert!(window.try_find("knowledge-review-status").is_none());
+                let said = window.find("knowledge-changed-1");
+                assert_eq!(said.role(), Some(Role::Alert));
+                assert_eq!(said.label(), Some(SOURCE_CHANGED));
+                assert!(said.bounds().right() <= px(width));
+                assert!(window.try_find("knowledge-changed-2").is_none());
+            })
+            .unwrap();
+            assert!(answers("save-knowledge-1", cx).is_empty(), "it cannot work");
+            assert_eq!(answers("save-knowledge-2", cx), [(2, true)]);
+            hears(
+                IndexEvent::KnowledgeNotReviewed {
+                    proposal_id: 2,
+                    why: ANSWERED_ALREADY.to_owned().into(),
+                },
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let status = window.find("knowledge-review-status");
+                assert_eq!(status.role(), Some(Role::Status), "nothing went wrong");
+                assert_eq!(status.label(), Some(ANSWERED_ALREADY));
+                assert!(window.try_find("knowledge-proposal-2").is_none());
+            })
+            .unwrap();
+            assert_eq!(answers("reject-knowledge-1", cx), [(1, false)]);
+            cx.update_window(window.into(), |_, window, _| window.remove_window())
+                .unwrap();
+        }
     }
 
     #[test]
@@ -835,12 +1076,12 @@ mod tests {
                 || shown.ends_with("orchid…")
                 || shown.ends_with("garden…")
         );
-        let source = facts(&long)
+        let source = facts(&IndexState::default(), &long)
             .into_iter()
             .find(|fact| fact.id == "knowledge-proposal-source-note-1-0")
             .unwrap();
         assert!(source.words.contains(long.sources[0].text.trim()));
-        let short = facts(&proposal())
+        let short = facts(&IndexState::default(), &proposal())
             .into_iter()
             .find(|fact| fact.id == "knowledge-proposal-source-note-1-0")
             .unwrap();
@@ -853,7 +1094,7 @@ mod tests {
         let mut second = two.draft.relations[0].clone();
         second.object = DraftEndpoint::New("doc".into());
         two.draft.relations.push(second);
-        let labels = facts(&two)
+        let labels = facts(&IndexState::default(), &two)
             .into_iter()
             .filter(|fact| fact.id.starts_with("knowledge-relation-meta"))
             .map(|fact| fact.label.to_string())

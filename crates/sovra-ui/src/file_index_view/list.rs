@@ -229,12 +229,10 @@ fn result(
                 .sovra_text(TextRole::Body, cx)
                 .child(design::paragraph(wording)),
         )
-        .children(
-            passage
-                .note
-                .clone()
-                .map(|note| bits::note(("index-search-passage-note", index), note, Role::Note, cx)),
-        )
+        .children(passage.note.clone().map(|note| {
+            let note = words::noted(&note);
+            bits::note(("index-search-passage-note", index), note, Role::Note, cx)
+        }))
         .child(answers::save(
             shell,
             ("save-dated-answer", index).into(),

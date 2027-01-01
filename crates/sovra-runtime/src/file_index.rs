@@ -18,7 +18,13 @@ mod discovery;
 mod monitor;
 mod semantic;
 
-const QUEUE_FULL: &str = "Too many indexing operations are queued. Wait briefly and retry.";
+const QUEUE_FULL: &str =
+    "Sovra is still busy with what you asked before. Wait a moment, then try again.";
+const NO_FOLDERS: &str = "Your folders cannot be reached right now. Close Sovra and open it again.";
+const TOO_LONG: &str = "This took too long. Try again, or look for something more exact.";
+const CUT_OFF: &str = "Looking in your folders stopped unexpectedly. Try again.";
+/// A request that came to the wrong place. Nobody can press their way to it.
+const CANNOT: &str = "Sovra could not do that with your folders. Try again.";
 
 #[derive(Default)]
 struct Controls {
@@ -184,10 +190,9 @@ impl IndexRuntime {
 
     pub(crate) fn send(&mut self, command: IndexCommand) {
         let Some(store) = self.store.clone() else {
-            let _ = self.events.try_send(Event::FileIndex(read_failure(
-                &command,
-                "Folder indexing is unavailable in this session.".into(),
-            )));
+            let _ = self
+                .events
+                .try_send(Event::FileIndex(read_failure(&command, NO_FOLDERS.into())));
             return;
         };
         // These two change things at once and are then queued. With no room in
@@ -218,7 +223,7 @@ impl IndexRuntime {
                     .semantic
                     .as_ref()
                     .ok_or_else(|| {
-                        IndexError("Set up an embedding connection in Models first.".into())
+                        IndexError("Set up a helper for search by meaning in Models first.".into())
                     })
                     .and_then(|s| s.configure(root_id.clone(), target.clone()));
                 if let Err(error) = result {
@@ -312,10 +317,9 @@ impl IndexRuntime {
             | IndexCommand::ReviewKnowledge { .. } => {
                 self.readers.retain(|task| !task.is_finished());
                 if self.readers.len() >= 4 {
-                    let _ = self.events.try_send(Event::FileIndex(read_failure(
-                        &command,
-                        "Wait for the current file requests to finish, then try again.".into(),
-                    )));
+                    let _ = self
+                        .events
+                        .try_send(Event::FileIndex(read_failure(&command, QUEUE_FULL.into())));
                     return;
                 }
                 let events = self.events.clone();
@@ -405,7 +409,10 @@ impl IndexRuntime {
                             result: store
                                 .automatic()
                                 .ok_or_else(|| {
-                                    IndexError("Automatic findings are unavailable.".into())
+                                    IndexError(
+                                        "What Sovra found in your files cannot be shown right now."
+                                            .into(),
+                                    )
                                 })
                                 .and_then(|index| index.findings(kind, before)),
                         }),
@@ -438,9 +445,7 @@ impl IndexRuntime {
                         | IndexCommand::Remove { .. }
                         | IndexCommand::SetAutoRefresh { .. }
                         | IndexCommand::SetTrainOk { .. }
-                        | IndexCommand::ConfigureSemantic { .. } => {
-                            Err(IndexError("Invalid index read operation.".into()))
-                        }
+                        | IndexCommand::ConfigureSemantic { .. } => Err(IndexError(CANNOT.into())),
                     })
                     .await;
                     match result {
@@ -600,7 +605,7 @@ async fn run_actor(
                             continue;
                         }
                         let message = if enabled { error.to_string() } else {
-                            format!("Automatic updates are paused for this session, but the preference could not be saved for reopening: {error}")
+                            format!("Updates are paused until you close Sovra. This could not be saved for the next time: {error}")
                         };
                         let _ = work_events.try_send(Event::FileIndex(IndexEvent::Error(message)));
                     }
@@ -758,7 +763,7 @@ fn mutate(
         | IndexCommand::KnowledgeEvidence { .. }
         | IndexCommand::ListKnowledge
         | IndexCommand::ReviewKnowledge { .. } => {
-            return Err(IndexError("Invalid background index operation.".into()));
+            return Err(IndexError(CANNOT.into()));
         }
     };
     if let Some(id) = &root_id {
@@ -827,12 +832,15 @@ fn read_failure(command: &IndexCommand, message: String) -> IndexEvent {
             request_id: *request_id,
             result: Err(IndexError(message)),
         },
+        IndexCommand::ReviewKnowledge { proposal_id, .. } => IndexEvent::KnowledgeNotReviewed {
+            proposal_id: *proposal_id,
+            why: message.into(),
+        },
         IndexCommand::List
         | IndexCommand::ListAnswers { .. }
         | IndexCommand::SaveAnswer(_)
         | IndexCommand::RemoveAnswer(_)
         | IndexCommand::ListKnowledge
-        | IndexCommand::ReviewKnowledge { .. }
         | IndexCommand::AddRoot { .. }
         | IndexCommand::AddRoots { .. }
         | IndexCommand::Refresh { .. }
@@ -889,16 +897,16 @@ struct Reader(
 fn knowledge(
     store: &dyn FileIndex,
 ) -> Result<&dyn sovra_core::file_index::graph::FileKnowledge, IndexError> {
-    store
-        .knowledge()
-        .ok_or_else(|| IndexError("File knowledge is unavailable in this session.".into()))
+    store.knowledge().ok_or_else(|| {
+        IndexError("What Sovra knows from your files cannot be shown right now.".into())
+    })
 }
 
 fn automatic(
     store: &dyn FileIndex,
 ) -> Result<&dyn sovra_core::file_index::automatic::AutomaticIndex, IndexError> {
     store.automatic().ok_or_else(|| {
-        IndexError("Automatic file findings are unavailable in this session.".into())
+        IndexError("What Sovra found in your files cannot be shown right now.".into())
     })
 }
 
@@ -1016,12 +1024,8 @@ async fn retrieve<T: Send + 'static>(
         tokio::task::spawn_blocking(work),
     )
     .await
-    .map_err(|_| {
-        IndexError("Reading the file index took too long. Try a more specific query.".into())
-    })?
-    .map_err(|_| {
-        IndexError("The index reader stopped unexpectedly. Refresh Knowledge and retry.".into())
-    })?
+    .map_err(|_| IndexError(TOO_LONG.into()))?
+    .map_err(|_| IndexError(CUT_OFF.into()))?
 }
 
 impl Drop for IndexRuntime {
@@ -1137,5 +1141,34 @@ fn worker_event(
         Err(_) => IndexEvent::Error(
             "Reading this folder stopped unexpectedly. Read it again to retry.".into(),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: these stand on the pages of Knowledge. They named buttons that
+    /// are not there any more, and words only the makers use.
+    #[test]
+    fn what_goes_wrong_is_said_in_words_a_person_uses() {
+        for words in [QUEUE_FULL, NO_FOLDERS, TOO_LONG, CUT_OFF, CANNOT] {
+            let low = words.to_lowercase();
+            for old in [
+                "index",
+                "refresh",
+                "query",
+                "retry",
+                "queue",
+                "operation",
+                "session",
+            ] {
+                assert!(!low.contains(old), "{old}: {words}");
+            }
+            assert!(
+                low.contains("try again") || low.contains("open it again"),
+                "it says what to do: {words}"
+            );
+        }
     }
 }

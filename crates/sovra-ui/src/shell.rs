@@ -1020,19 +1020,15 @@ impl Shell {
                                     .shows(crate::knowledge_view::KnowledgePlace::Map)
                                 && shell.file_index.can_refresh_relationships();
                             shell.file_index.apply(event);
-                            if update_graph
+                            let links_changed = update_graph
                                 || matches!(
                                     event,
                                     sovra_core::file_index::IndexEvent::KnowledgeReviewed {
                                         accepted: true,
                                         ..
                                     }
-                                )
-                            {
-                                let browser = &mut shell.file_index.state.knowledge_browser;
-                                let refresh = browser.browse(browser.query.clone());
-                                shell.index_command(refresh, cx);
-                            }
+                                );
+                            shell.links_after_event(links_changed, cx);
                         }
                         if let sovra_core::Event::Chrome(status) = &event {
                             shell.plugins.note_chrome(status);

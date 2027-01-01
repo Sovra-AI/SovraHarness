@@ -23,7 +23,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
 };
 use sovra_core::file_index::{
-    EvidenceTier, IndexEvent,
+    EvidenceTier, IndexEvent, IndexState, PassageRef,
     graph::{GraphEndpoint, GraphPage, GraphQuery, GraphRelation, RelationKind},
     ontology::group_digits,
 };
@@ -171,8 +171,25 @@ impl Shell {
         }
         view.selected = None;
         view.wait = None;
-        let command = browser.browse(query);
-        self.index_command(command, cx);
+        if let Some(command) = browser.browse(query) {
+            self.index_command(command, cx);
+        }
+        cx.notify();
+    }
+
+    /// Called after the shell took in an event: the list is read again when the
+    /// event changed what it shows, and the newest question is asked when the
+    /// one before it got its answer.
+    pub(crate) fn links_after_event(&mut self, changed: bool, cx: &mut Context<Self>) {
+        let browser = &mut self.file_index.state.knowledge_browser;
+        let command = if changed {
+            browser.browse(browser.query.clone())
+        } else {
+            browser.next_question()
+        };
+        if let Some(command) = command {
+            self.index_command(command, cx);
+        }
     }
 
     /// Shows only the links of one kind, and starts again with no words.
@@ -945,6 +962,28 @@ fn date(value: u64, zone: &sovra_core::LocalZone) -> String {
         .map_or("an unknown day".into(), |v| {
             zone.day_words(sovra_core::Timestamp(v * 1_000))
         })
+}
+
+/// The folder a file lies in, from the one a person added on: "Work › Garden".
+/// Two files of one name are told apart by it.
+pub(crate) fn folder_of(state: &IndexState, file: &PassageRef, path: &str) -> String {
+    let added = state
+        .roots
+        .iter()
+        .find(|root| root.id == file.root_id)
+        .map(|root| super::words::folder_name(&root.path));
+    let mut inside = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    // The file itself.
+    inside.pop();
+    added
+        .into_iter()
+        .chain(inside)
+        .collect::<Vec<_>>()
+        .join(" › ")
 }
 
 /// A date a file states ("true from 1 March 2024"). It is stored as that

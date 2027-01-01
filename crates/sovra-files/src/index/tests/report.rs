@@ -104,9 +104,8 @@ fn report_paths_distinguish_non_unicode_filenames_without_lossy_replacement() {
         page.notices.iter().map(|n| n.path.as_str()).collect();
     assert_eq!(paths, ["n\\xfe", "n\\xff"].into_iter().collect());
     assert!(
-        page.notices
-            .iter()
-            .all(|n| n.kind == NoticeKind::Skipped && n.message.contains("not valid Unicode"))
+        page.notices.iter().all(|n| n.kind == NoticeKind::Skipped
+            && n.message.contains("letters that Sovra cannot show"))
     );
 }
 

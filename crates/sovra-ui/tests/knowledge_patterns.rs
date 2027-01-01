@@ -290,6 +290,17 @@ impl Place {
         place
     }
 
+    /// After a look that offered a helper.
+    fn offered(cx: &mut TestAppContext) -> (Self, String) {
+        let report = happened();
+        let offer = report.offer.clone().expect("a helper is offered");
+        let place = Self::open(cx);
+        place.press("knowledge-look-patterns", cx);
+        place.answers(&report.message, Some(&offer), cx);
+        place.asked();
+        (place, offer)
+    }
+
     fn draw<T>(
         &self,
         cx: &mut TestAppContext,
@@ -419,6 +430,52 @@ fn another_question_leaves_the_offered_helper_and_says_what_it_does(cx: &mut Tes
     assert_eq!(place.label("knowledge-add-helper", cx), None);
     place.press("knowledge-open-skills", cx);
     assert_eq!(place.label("knowledge-what-happened", cx), None);
+}
+
+/// Regression: with a look on its way, its whole report was shown as the reason
+/// why the helper was not added.
+#[gpui_kit::test]
+fn a_look_and_a_helper_that_is_added_do_not_cross(cx: &mut TestAppContext) {
+    let (place, offer) = Place::offered(cx);
+    place.press("knowledge-look-patterns", cx);
+    place.asked();
+    place.press("knowledge-add-helper", cx);
+    assert!(
+        place.asked().is_empty(),
+        "the look may bring another helper, so the press waits"
+    );
+    let report = happened();
+    place.answers(&report.message, Some(&offer), cx);
+    assert_eq!(place.label("knowledge-patterns-not-added", cx), None);
+    assert_eq!(
+        place.label("knowledge-patterns-found", cx).as_deref(),
+        Some(report.message.as_str())
+    );
+
+    // The other way round: the first answer is about the helper.
+    place.press("knowledge-add-helper", cx);
+    assert_eq!(place.asked().len(), 1);
+    place.press("knowledge-look-patterns", cx);
+    place.answers("It could not be added.", None, cx);
+    assert_eq!(
+        place.label("knowledge-patterns-not-added", cx).as_deref(),
+        Some("It could not be added.")
+    );
+    assert_eq!(
+        place.label("knowledge-patterns-looking", cx).as_deref(),
+        Some(LOOKING),
+        "the look is still on its way"
+    );
+    place.answers(&report.message, Some(&offer), cx);
+    assert_eq!(place.label("knowledge-patterns-looking", cx), None);
+    assert!(
+        place.label("knowledge-patterns-not-added", cx).is_some(),
+        "the look does not hide it"
+    );
+    assert_eq!(
+        place.label("knowledge-patterns-found", cx).as_deref(),
+        Some(report.message.as_str())
+    );
 }
 
 /// Nothing found and not being able to look were both one bare sentence.

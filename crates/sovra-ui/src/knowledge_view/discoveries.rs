@@ -3,8 +3,9 @@
 //! Sovra noticed in them, and what it can recognise.
 use super::parts::{file_name, finding_words, fold, inside, names};
 use super::*;
-use crate::file_index_view::knowledge::told;
+use crate::file_index_view::knowledge::{folder_of, told};
 use crate::projects_view::parts::{self, Line, State};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{AnyElement, Role, SharedString};
 use sovra_core::{
     file_index::{
@@ -458,8 +459,17 @@ fn one_finding(
     let reference = item.reference.clone();
     let open = shell.file_index.discovery_source.as_ref() == Some(&reference)
         && shell.file_index.state.browser.preview_reference.as_ref() == Some(&reference);
-    let location = format!("{}, line {}", item.path, item.line);
     let shown = format!("{}, line {}", file_name(&item.path), item.line);
+    let folder = SharedString::from(folder_of(
+        &shell.file_index.state,
+        &item.reference,
+        &item.path,
+    ));
+    let location = if folder.is_empty() {
+        shown.clone()
+    } else {
+        format!("{shown}, in {folder}")
+    };
     let read = design::text_button(
         ("knowledge-auto-source", index),
         if open { "Hide" } else { "Read" },
@@ -470,7 +480,7 @@ fn one_finding(
     .accessibility_label(if open {
         "Hide the wording".to_owned()
     } else {
-        format!("Read the wording in {shown}")
+        format!("Read the wording in {location}")
     })
     .on_click(cx.listener(move |shell, _, _, cx| {
         if open {
@@ -513,46 +523,80 @@ fn one_finding(
                                 .child(design::paragraph(item.detail.clone())),
                         )
                         .child(
-                            div()
+                            h_flex()
                                 .id(("knowledge-auto-location", index))
                                 .test_support()
                                 .role(Role::Note)
-                                // The whole path is read out; a person sees the name.
-                                .aria_label(location)
+                                .aria_label(location.clone())
                                 .w_full()
                                 .min_w_0()
-                                .truncate()
+                                .flex_wrap()
+                                .gap_x(t.space.small)
                                 .sovra_text(TextRole::Detail, cx)
                                 .text_color(t.text_secondary)
-                                .child(shown),
+                                .child(div().max_w_full().min_w_0().truncate().child(shown))
+                                .when(!folder.is_empty(), |row| {
+                                    row.child(folder_line(index, folder, cx))
+                                }),
                         ),
                 )
                 .child(design::in_sight(read)),
         )
-        .children(open.then(|| wording(shell, index, &item.reference, cx)))
+        .children(open.then(|| wording(shell, index, &item.reference, &location, cx)))
 }
 
-/// The words in the file that a finding was read from.
+/// The folder of a finding, beside the name of the file or, where there is no
+/// room, under it. The part next to the file tells two files of one name apart,
+/// so a long one is cut at its beginning. All of it is in the tooltip, and
+/// under **Read** for whoever has no mouse.
+fn folder_line(index: usize, folder: SharedString, cx: &App) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let whole = folder.clone();
+    div()
+        .id(("knowledge-auto-folder", index))
+        .test_support()
+        .flex_1()
+        .min_w(t.layout.filter_width)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_start()
+        .child(folder)
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
+}
+
+/// The words in the file that a finding was read from, and where they stand.
 fn wording(
     shell: &Shell,
     index: usize,
     reference: &sovra_core::file_index::PassageRef,
+    location: &str,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let source = &shell.file_index.state.browser;
     if let Some(passage) = &source.preview {
         let words =
             SharedString::from(sovra_core::file_index::passage_wording(&passage.text).to_owned());
-        return div()
-            .id(("knowledge-auto-wording", index))
-            .test_support()
-            .role(Role::Note)
-            .aria_label(words.clone())
+        return v_flex()
             .w_full()
             .min_w_0()
-            .whitespace_normal()
-            .sovra_text(TextRole::Reading, cx)
-            .child(words)
+            .gap(design::tokens(cx).space.compact)
+            .child(
+                div()
+                    .id(("knowledge-auto-wording", index))
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(words.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Reading, cx)
+                    .child(words),
+            )
+            .child(parts::caption(
+                "knowledge-auto-wording-place",
+                location.to_owned(),
+                cx,
+            ))
             .into_any_element();
     }
     let Some(error) = &source.preview_error else {

@@ -89,6 +89,57 @@ fn knowledge_opens_where_it_was_left_and_a_second_press_goes_home(cx: &mut TestA
 /// What is saved, read and suggested shows on the page itself, each with the
 /// press that leads to it.
 #[gpui_kit::test]
+fn with_nothing_saved_the_page_says_whether_sovra_takes_notes(cx: &mut TestAppContext) {
+    use sovra_core::{
+        Command, Event, MemoryEvent, MemoryPage, MemoryReviewEvent, MemoryReviewResult,
+        MemoryStatus,
+    };
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(820.)), |window, cx| {
+        let shell = cx.new(|cx| {
+            let mut shell = Shell::new(0, window, cx);
+            shell.select_tab(NavTab::Knowledge, cx);
+            shell
+        });
+        Root::new(shell, window, cx)
+    });
+    let request_id = std::iter::from_fn(|| commands.try_recv().ok())
+        .find_map(|command| match command {
+            Command::Memory(command) => Some(command.request_id),
+            _ => None,
+        })
+        .expect("the home page asks for the newest details");
+    events
+        .send_blocking(Event::Memory(MemoryEvent::Review(MemoryReviewEvent {
+            request_id,
+            result: Ok(MemoryReviewResult::Page(MemoryPage::default())),
+        })))
+        .unwrap();
+    for (status, words) in [
+        (MemoryStatus::Ready, "as you chat, or"),
+        (MemoryStatus::Paused, "while remembering is off"),
+        (MemoryStatus::WaitingForModel, "once you have chosen an AI"),
+    ] {
+        events
+            .send_blocking(Event::Memory(MemoryEvent::Status(status)))
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let none = window.find("knowledge-home-about-none");
+            assert!(
+                none.label().is_some_and(|label| label.contains(words)),
+                "{none:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn knowledge_lists_the_newest_details_folders_and_what_waits(cx: &mut TestAppContext) {
     use sovra_core::file_index::{
         IndexEvent, IndexProgress, IndexStatus, IndexedRoot, ScanOptions,

@@ -422,13 +422,15 @@ impl FileKnowledge for Disk {
     }
     fn decide(&self, id: u64, approve: bool) -> Result<KnowledgeProposal, IndexError> {
         if approve && self.outdated.contains(&id) {
-            return Err(IndexError("A source changed after this preview.".into()));
+            return Err(IndexError(
+                "The file this came from has changed since.".into(),
+            ));
         }
         let mut asked = self.asked.lock().unwrap();
         let index = asked
             .iter()
             .position(|asked| asked.id == id)
-            .ok_or_else(|| IndexError("This proposal was already reviewed.".into()))?;
+            .ok_or_else(|| IndexError("This was answered already.".into()))?;
         Ok(asked.remove(index))
     }
     fn query(&self, _: &GraphQuery) -> Result<GraphPage, IndexError> {
@@ -832,6 +834,7 @@ async fn what_a_phone_changes_about_you_shows_on_the_computer() {
         .await
         .unwrap();
     assert_eq!(saved["ok"], true);
+    assert_eq!(saved["id"], "fact:2", "the phone can open what it saved");
     assert_eq!(desk.hears_saved().await, FactId("fact:2".into()));
 
     let corrected = desk

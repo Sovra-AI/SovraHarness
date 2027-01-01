@@ -72,9 +72,12 @@ fn about(shell: &Shell, entry: &CatalogEntry, cx: &mut Context<Shell>) -> AnyEle
                 .then(|| bits::note("index-file-dates", dates.join(" "), Role::Note, cx)),
         )
         .children(entry.note.clone().map(|note| {
-            div()
-                .pt(t.space.compact)
-                .child(bits::note("index-file-note", note, Role::Note, cx))
+            div().pt(t.space.compact).child(bits::note(
+                "index-file-note",
+                words::noted(&note),
+                Role::Note,
+                cx,
+            ))
         }))
         .into_any_element()
 }

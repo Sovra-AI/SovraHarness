@@ -3,6 +3,9 @@
 //! The words are the same report Skills and `/find-patterns` show. This view
 //! does not mine, teach, or send anything.
 
+use std::collections::VecDeque;
+
+use gpui_kit::component::Disableable as _;
 use gpui_kit::{AnyElement, Role};
 use sovra_core::NavTab;
 use sovra_core::mining::{COULD_NOT_LOOK, LOOKING, NOTHING_FOUND, offer_line};
@@ -20,11 +23,17 @@ const NO_OFFER: &str =
 const AN_OFFER: &str =
     "A helper is ready for you to add. It is not added until you choose Add this helper.";
 
-/// What the place was asked last, and what it shows of that.
+/// What the place was asked, and what it shows of that.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PatternPlace {
+    /// What has no answer yet. The skills do one thing after the other, so an
+    /// answer is always about the one that was asked first.
+    waiting: VecDeque<Question>,
     now: Now,
+    /// What `now` is about.
     asked: Question,
+    /// Why the helper was not added. It stays until something else is asked.
+    not_added: Option<String>,
     /// The last answer. It stays until there is another one.
     answer: Option<(Question, String)>,
     /// What the offered helper will do, in the words of the report.
@@ -33,14 +42,34 @@ pub(crate) struct PatternPlace {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum Now {
-    /// Nothing is being asked: what shows is the last answer, if there is one.
+    /// What shows is the last answer, if there is one.
     #[default]
     Resting,
-    Looking,
     NothingFound,
     Unavailable,
-    /// The helper was not added, and why.
-    NotAdded(String),
+}
+
+impl PatternPlace {
+    fn asks(&mut self, question: Question) {
+        self.now = Now::Resting;
+        self.not_added = None;
+        self.waiting.push_back(question);
+    }
+
+    fn could_not_ask(&mut self, question: Question) {
+        self.now = Now::Unavailable;
+        self.not_added = None;
+        self.asked = question;
+    }
+
+    /// Whether the offered helper may still change or go: a look can bring
+    /// another one, and it can be on its way in already.
+    fn offer_waits(&self) -> bool {
+        self.waiting.iter().any(|question| match question {
+            Question::Happened(_) | Question::AddHelper(_) => true,
+            Question::WhichHelper | Question::WhatToTeach => false,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +143,7 @@ impl Shell {
             typed.to_owned()
         };
         if chosen.is_empty() {
-            self.pattern_place.now = Now::NotAdded(NO_OFFER.to_owned());
+            self.pattern_place.not_added = Some(NO_OFFER.to_owned());
             NO_OFFER.clone_into(&mut self.skill_library.notice);
             self.skill_menu.notice = Some(NO_OFFER.to_owned());
             cx.notify();
@@ -125,10 +154,10 @@ impl Shell {
             .global::<RuntimeClient>()
             .0
             .send(Command::Skills(question.command()));
-        self.pattern_place.asked = question;
-        self.pattern_place.now = Now::Looking;
-        if sent.is_err() {
-            self.pattern_place.now = Now::Unavailable;
+        if sent.is_ok() {
+            self.pattern_place.asks(question);
+        } else {
+            self.pattern_place.could_not_ask(question);
             COULD_NOT_LOOK.clone_into(&mut self.skill_library.notice);
             self.skill_menu.notice = Some(COULD_NOT_LOOK.to_owned());
         }
@@ -148,13 +177,12 @@ impl Shell {
             .global::<RuntimeClient>()
             .0
             .send(Command::Skills(question.command()));
-        self.pattern_place.asked = question;
         if sent.is_ok() {
-            self.pattern_place.now = Now::Looking;
+            self.pattern_place.asks(question);
             LOOKING.clone_into(&mut self.skill_library.notice);
             self.say_taken(LOOKING, cx);
         } else {
-            self.pattern_place.now = Now::Unavailable;
+            self.pattern_place.could_not_ask(question);
             COULD_NOT_LOOK.clone_into(&mut self.skill_library.notice);
             self.skill_menu.notice = Some(COULD_NOT_LOOK.to_owned());
         }
@@ -169,14 +197,16 @@ impl Shell {
         }
     }
 
-    /// The runtime's answer to what was asked last.
+    /// The runtime's answer to what was asked first.
     pub(crate) fn pattern_answered(&mut self, message: &str, offer: Option<&str>) {
         let place = &mut self.pattern_place;
-        if matches!(place.asked, Question::AddHelper(_)) {
+        let question = place.waiting.pop_front().unwrap_or_default();
+        if matches!(question, Question::AddHelper(_)) {
             // A helper that is added is told as saved. Words say why it was not.
-            place.now = Now::NotAdded(message.to_owned());
+            place.not_added = Some(message.to_owned());
             return;
         }
+        place.asked = question;
         if message == COULD_NOT_LOOK {
             place.now = Now::Unavailable;
             return;
@@ -198,24 +228,34 @@ impl Shell {
 
     /// Whether the offered helper was added, as the skills say it.
     pub(crate) fn pattern_helper_heard(&mut self, event: &SkillEvent) {
-        let adding = matches!(
-            (&self.pattern_place.asked, &self.pattern_place.now),
-            (Question::AddHelper(_), Now::Looking)
-        );
-        if let SkillEvent::Saved(skill) = event
-            && self.pattern_offer.as_deref() == Some(skill.name.as_str())
-        {
-            self.pattern_offer = None;
-            self.pattern_place.offer = None;
-            self.pattern_place.now = Now::Resting;
+        let waiting = &mut self.pattern_place.waiting;
+        if let SkillEvent::Saved(skill) = event {
+            // The offer may be gone already: the same helper can be added again
+            // by its name.
+            let asked_for = waiting.iter().position(
+                |question| matches!(question, Question::AddHelper(name) if *name == skill.name),
+            );
+            let offered = self.pattern_offer.as_deref() == Some(skill.name.as_str());
+            if asked_for.is_none() && !offered {
+                return;
+            }
+            if let Some(at) = asked_for {
+                waiting.remove(at);
+            }
+            if offered {
+                self.pattern_offer = None;
+                self.pattern_place.offer = None;
+            }
+            self.pattern_place.not_added = None;
             self.pattern_added = Some(format!(
                 "You added {}. It is a helper now. Nothing was taught to a model, and nothing left this computer.",
                 skill.title
             ));
         } else if let SkillEvent::Error(why) = event
-            && adding
+            && matches!(waiting.front(), Some(Question::AddHelper(_)))
         {
-            self.pattern_place.now = Now::NotAdded(why.clone());
+            waiting.pop_front();
+            self.pattern_place.not_added = Some(why.clone());
         }
     }
 }
@@ -244,7 +284,9 @@ pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement
                 .child(design::paragraph(NOTE)),
         )
         .child(questions(cx))
+        .children(working(shell, cx))
         .children(progress(shell, cx))
+        .children(not_added(shell, cx))
         .children(
             shell
                 .pattern_offer
@@ -278,42 +320,58 @@ fn questions(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         ))
 }
 
+/// What is being done now, until all that was asked has its answer.
+fn working(shell: &Shell, cx: &App) -> Option<AnyElement> {
+    let t = design::tokens(cx);
+    let words = match shell.pattern_place.waiting.front()? {
+        Question::AddHelper(_) => ADDING,
+        Question::Happened(_) | Question::WhichHelper | Question::WhatToTeach => LOOKING,
+    };
+    Some(
+        h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(t.space.small)
+            .child(design::spinner(
+                Icon::new(IconName::LoaderCircle)
+                    .small()
+                    .text_color(t.text_secondary),
+            ))
+            .child(
+                design::announced(
+                    div()
+                        .id("knowledge-patterns-looking")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(words),
+                )
+                .min_w_0()
+                .whitespace_normal()
+                .sovra_text(TextRole::Body, cx)
+                .child(words),
+            )
+            .into_any_element(),
+    )
+}
+
+/// Why the helper was not added.
+fn not_added(shell: &Shell, cx: &App) -> Option<AnyElement> {
+    let why = shell.pattern_place.not_added.clone()?;
+    Some(parts::problem(
+        "knowledge-patterns-not-added",
+        why,
+        None,
+        cx,
+    ))
+}
+
 /// How the last question stands, when there is more to say than its answer.
 fn progress(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let t = design::tokens(cx);
     let place = &shell.pattern_place;
     Some(match &place.now {
         Now::Resting => return None,
-        Now::Looking => {
-            let words = match place.asked {
-                Question::AddHelper(_) => ADDING,
-                Question::Happened(_) | Question::WhichHelper | Question::WhatToTeach => LOOKING,
-            };
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .items_center()
-                .gap(t.space.small)
-                .child(design::spinner(
-                    Icon::new(IconName::LoaderCircle)
-                        .small()
-                        .text_color(t.text_secondary),
-                ))
-                .child(
-                    design::announced(
-                        div()
-                            .id("knowledge-patterns-looking")
-                            .test_support()
-                            .role(Role::Status)
-                            .aria_label(words),
-                    )
-                    .min_w_0()
-                    .whitespace_normal()
-                    .sovra_text(TextRole::Body, cx)
-                    .child(words),
-                )
-                .into_any_element()
-        }
         Now::NothingFound => v_flex()
             .w_full()
             .min_w_0()
@@ -347,7 +405,6 @@ fn progress(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             ),
             cx,
         ),
-        Now::NotAdded(why) => parts::problem("knowledge-patterns-not-added", why.clone(), None, cx),
     })
 }
 
@@ -451,11 +508,14 @@ fn offered(
                 .child(design::paragraph(words)),
         )
         .children(shell.pattern_offer.clone().map(|name| {
-            design::in_sight(design::calm_button(press, "Add this helper", cx).on_click(
-                cx.listener(move |shell, _, _, cx| {
-                    shell.confirm_offered_helper(&name, cx);
-                }),
-            ))
+            // A look on its way may take this offer back or bring another one.
+            design::in_sight(
+                design::calm_button(press, "Add this helper", cx)
+                    .disabled(shell.pattern_place.offer_waits())
+                    .on_click(cx.listener(move |shell, _, _, cx| {
+                        shell.confirm_offered_helper(&name, cx);
+                    })),
+            )
         }))
         .into_any_element()
 }
@@ -468,12 +528,16 @@ pub(super) fn offer(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement 
         .test_support()
         .w_full()
         .min_w_0()
+        .gap(design::tokens(cx).space.small)
         .child(offered(
             shell,
             "knowledge-waiting-helper-text",
             "knowledge-waiting-add-helper",
             cx,
         ))
+        // What the press does is said here too, not only on the other page.
+        .children(working(shell, cx))
+        .children(not_added(shell, cx))
 }
 
 #[cfg(test)]
@@ -531,10 +595,13 @@ mod tests {
             shell.update(cx, |shell, cx| {
                 shell.pattern_offer = None;
                 shell.run_skill_action(SkillAction::ConfirmHelper, "", window, cx);
-                assert!(matches!(
-                    &shell.pattern_place.now,
-                    super::Now::NotAdded(why) if why.contains("Nothing was added")
-                ));
+                assert!(
+                    shell
+                        .pattern_place
+                        .not_added
+                        .as_deref()
+                        .is_some_and(|why| why.contains("Nothing was added"))
+                );
             });
         })
         .unwrap();
@@ -545,5 +612,80 @@ mod tests {
             )
         });
         assert!(!extra, "nothing is added when no helper is offered");
+    }
+
+    /// Regression: the same helper added once more by its name was waited for
+    /// for good, because there was no offer left to compare it with.
+    #[gpui_kit::test]
+    fn a_helper_that_is_added_again_by_its_name_ends_the_wait(cx: &mut TestAppContext) {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut held = None;
+        let window = cx.open_window(size(px(640.), px(420.)), |window, cx| {
+            let shell = cx.new(|cx| crate::Shell::new(0, window, cx));
+            held = Some(shell.clone());
+            Root::new(shell, window, cx)
+        });
+        let shell = held.expect("shell");
+        let hears = |event: SkillEvent, cx: &mut TestAppContext| {
+            events.send_blocking(Event::Skills(event)).unwrap();
+            settle(cx);
+        };
+        let saved = |name: &str| {
+            let mut skill = sovra_core::skills::builtin_skills().remove(0);
+            skill.name = name.into();
+            skill.title = format!("Title of {name}");
+            SkillEvent::Saved(Box::new(skill))
+        };
+        let adds = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.pattern_added = None;
+                    shell.run_skill_action(SkillAction::ConfirmHelper, "my-helper", window, cx);
+                });
+            })
+            .unwrap();
+            let sent = std::iter::from_fn(|| commands.try_recv().ok()).any(|command| {
+                matches!(
+                    command,
+                    Command::Skills(sovra_core::skills::SkillCommand::ConfirmHelper { name })
+                        if name == "my-helper"
+                )
+            });
+            assert!(sent);
+        };
+        hears(
+            SkillEvent::Found {
+                message: "A helper is ready for you to add.".into(),
+                offer: Some("my-helper".into()),
+            },
+            cx,
+        );
+        for offered in [true, false] {
+            adds(cx);
+            cx.update(|cx| {
+                let shell = shell.read(cx);
+                assert_eq!(shell.pattern_offer.is_some(), offered);
+                assert!(!shell.pattern_place.waiting.is_empty());
+            });
+            hears(saved("another-helper"), cx);
+            cx.update(|cx| {
+                let shell = shell.read(cx);
+                assert!(shell.pattern_added.is_none(), "nobody asked for that one");
+                assert!(!shell.pattern_place.waiting.is_empty());
+            });
+            hears(saved("my-helper"), cx);
+            cx.update(|cx| {
+                let shell = shell.read(cx);
+                assert!(shell.pattern_place.waiting.is_empty(), "the wait is over");
+                assert!(shell.pattern_offer.is_none());
+                assert!(
+                    shell
+                        .pattern_added
+                        .as_deref()
+                        .is_some_and(|words| words.contains("Title of my-helper"))
+                );
+            });
+        }
     }
 }

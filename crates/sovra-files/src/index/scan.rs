@@ -139,7 +139,7 @@ fn run_observed(
         });
         if !same_folder {
             return Err(IndexError(
-                "This folder was replaced or moved. Remove its old index and choose the folder again."
+                "This folder was replaced or moved. Stop using it here, then add the folder again."
                     .into(),
             ));
         }
@@ -427,7 +427,7 @@ impl Scan<'_> {
             // Dropping the receiver unblocks any stage waiting to send.
             drop(out_rx);
             let walked = walker.join().map_err(|_| {
-                IndexError("The folder walk stopped unexpectedly. Refresh to retry.".into())
+                IndexError("Looking through the folder stopped unexpectedly. Read it again.".into())
             });
             // Joined explicitly so a reader crash is an ordinary, recoverable scan error.
             let readers_ok = workers.into_iter().all(|worker| worker.join().is_ok());
@@ -441,7 +441,7 @@ impl Scan<'_> {
             }
             if !readers_ok {
                 return Err(IndexError(
-                    "Reading stopped unexpectedly. Files already saved were kept; refresh to retry."
+                    "Reading stopped unexpectedly. What was read so far is kept. Read the folder again to finish."
                         .into(),
                 ));
             }
@@ -452,7 +452,7 @@ impl Scan<'_> {
             if !shared.walk_done.load(Relaxed) {
                 issue(
                     self.root,
-                    "Scan stopped before checking every folder. Files already read were saved and older entries were kept. Refresh to finish.",
+                    "Reading stopped before every folder was looked at. What was read so far is kept. Read the folder again to finish.",
                 );
                 return Ok(None);
             }
@@ -463,7 +463,7 @@ impl Scan<'_> {
                 issue(
                     self.root,
                     &format!(
-                        "Scan incomplete: {unread} folders or entries could not be read. What was read from them before is kept, because this scan cannot tell which of their files are missing. Everything else is up to date. Check the scan report, fix access, then refresh to retry."
+                        "{unread} folders or files could not be opened. What was read from them before is kept, because Sovra cannot tell which of their files are gone. Everything else is up to date. Look at What could not be read, allow Sovra to open them, then read the folder again."
                     ),
                 );
             }

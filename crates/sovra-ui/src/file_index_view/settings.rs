@@ -72,7 +72,7 @@ fn group(title_id: &'static str, title: &'static str, cx: &Context<Shell>) -> Di
 fn keeping_up(shell: &Shell, root: &IndexedRoot, cx: &mut Context<Shell>) -> Div {
     let monitor = shell.file_index.state.monitors.get(&root.id);
     let mode = monitor.map(|status| status.mode);
-    let on = root.auto_refresh && mode != Some(MonitorMode::Paused);
+    let on = words::kept_up(&shell.file_index.state, root);
     let root_id = root.id.clone();
     group("index-settings-updates", "Keeping it up to date", cx)
         .child(

@@ -1157,8 +1157,10 @@ A paired phone can read and change Knowledge while Sovra is unlocked and signed 
 also while no window is open. It can read every saved detail, the corrected and removed
 ones too, the title of the chat it came from and which project that chat is in. Unless
 you removed the detail, it can read the words you said as well. It can read the full path
-and state of each connected folder, passages a search finds in your files, links found in
-files, and the names, phone numbers and email addresses of the people Sovra knows. It can
+and state of each connected folder, passages a search finds in your files, the words in a
+file behind something that waits for a yes, links found in files, the matching words of
+your projects and saved work, and the names, phone numbers, email addresses and Telegram
+chats of the people Sovra knows. It can
 save, correct and remove a detail, switch remembering on or off, answer what waits for a
 yes or no, have a connected folder read again and stop a reading. These changes need no
 second yes on the computer.

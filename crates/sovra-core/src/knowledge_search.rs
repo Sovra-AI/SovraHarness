@@ -74,6 +74,18 @@ pub struct Found {
     pub reading: Option<usize>,
 }
 
+impl Found {
+    /// The name of the project this opens. A task or a note of a project has a
+    /// title of its own, and its project stands in where it is.
+    pub fn project_name(&self) -> Option<&str> {
+        matches!(self.at, FoundAt::Project(_)).then(|| {
+            self.place
+                .rsplit_once(" · ")
+                .map_or(self.title.as_str(), |(project, _)| project)
+        })
+    }
+}
+
 /// Everything a search found. What holds more of the words that were asked for
 /// comes first, a name or title before running text. Things that hold equally
 /// many keep the order the search gave them, one group after the other in turn,
@@ -506,11 +518,12 @@ mod tests {
             at("Garden party", "Garden party · Project"),
             at("Cake", "Garden party · Note"),
         ]);
-        let places: Vec<_> = found("mia", &report, &PeopleBook::default())
-            .into_iter()
-            .map(|one| one.place)
-            .collect();
+        let found = found("mia", &report, &PeopleBook::default());
+        let places: Vec<_> = found.iter().map(|one| one.place.as_str()).collect();
         assert_eq!(places, ["Projects", "Garden party · Note"]);
+        // Both open the same project, and it has its own name.
+        let names: Vec<_> = found.iter().map(Found::project_name).collect();
+        assert_eq!(names, [Some("Garden party"); 2]);
     }
 
     #[test]

@@ -1,6 +1,9 @@
 use super::*;
 use crate::index::BatchWrites as _;
-use sovra_core::file_index::{EvidenceBasis, EvidenceTier};
+use sovra_core::file_index::{
+    EvidenceBasis, EvidenceTier,
+    graph::{ANSWERED_ALREADY, SOURCE_CHANGED},
+};
 use std::collections::BTreeMap;
 
 /// Saves a suggestion for a person to review.
@@ -244,7 +247,7 @@ pub(super) fn decide(
 ) -> Result<KnowledgeProposal, IndexError> {
     let mut proposed = proposal(db, id)?;
     if proposed.state != ProposalState::Pending {
-        return Err(IndexError("This proposal was already reviewed.".into()));
+        return Err(IndexError(ANSWERED_ALREADY.into()));
     }
     let next = if approve {
         ProposalState::Accepted
@@ -257,10 +260,7 @@ pub(super) fn decide(
         let evidence_ids = evidence_ids(db, id)?;
         for id in &evidence_ids {
             if !evidence(db, *id, &[])?.source.current {
-                return Err(IndexError(
-                    "A source changed after this preview. Ask for a new proposal before saving."
-                        .into(),
-                ));
+                return Err(IndexError(SOURCE_CHANGED.into()));
             }
         }
         accept(db, &proposed, &evidence_ids, EvidenceTier::ModelInference)?;

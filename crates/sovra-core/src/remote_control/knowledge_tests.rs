@@ -938,7 +938,10 @@ fn a_change_answers_like_its_examples() {
     );
     is_the_example(
         "knowledge-change-done-response.json",
-        &changed("Sovra forgot this. The chat it came from stays.", None),
+        &changed(
+            "Sovra no longer uses this. The words and the chat stay on your computer.",
+            None,
+        ),
     );
 }
 

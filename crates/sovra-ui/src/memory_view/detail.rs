@@ -365,7 +365,7 @@ impl MemoryView {
             }
             Err(_) if correction.text.trim().is_empty() => self.say_wrong(
                 Spot::Detail,
-                "Write what it should say. To forget this detail, press Cancel and then Remove.",
+                "Write what it should say. If Sovra should stop using this detail, press Cancel and then Remove.",
                 cx,
             ),
             Err(_) => self.say_wrong(
@@ -413,6 +413,7 @@ impl MemoryView {
             .test_support()
             .role(Role::Group)
             .aria_label("Correct this detail")
+            .aria_description(ENTER_SAVES)
             .w_full()
             .min_w_0()
             .gap(t.space.small)
@@ -430,6 +431,7 @@ impl MemoryView {
                     ),
                 cx,
             ))
+            .child(parts::caption("memory-correction-keys", ENTER_SAVES, cx))
             .when(begun_before, |form| {
                 form.child(parts::caption(
                     "memory-draft",
@@ -518,7 +520,9 @@ impl MemoryView {
             .gap(t.space.small)
             .child(Self::status_line(
                 "memory-remove-what",
-                "Remove this detail? Sovra forgets it and its earlier wordings, and no answer uses them again. The chat it came from stays.",
+                format!(
+                    "Remove this detail? Sovra stops using it, its earlier wordings and what they were learned from. The words stay on this computer: “{WITH_HISTORY}” shows them. Your chats stay as they are."
+                ),
                 cx,
             ))
             .child(
@@ -951,8 +955,14 @@ impl MemoryView {
             ),
         };
         let goes_to = chosen_name.map_or_else(|| group.clone(), |name| format!("just {name}"));
+        let waits = self.share_waits();
+        let sharing = waits
+            && self
+                .share_sent
+                .as_ref()
+                .is_some_and(|sent| sent.id == detail.fact.id);
         let choice = |button: Button, on: bool| {
-            design::in_sight(button.selected(on).toggled(on)).into_any_element()
+            design::in_sight(button.selected(on).toggled(on).disabled(sharing)).into_any_element()
         };
         let mut audience = h_flex()
             .id("memory-share-to")
@@ -1000,6 +1010,7 @@ impl MemoryView {
                     .min_w_0()
                     .child(
                         Textarea::new(&self.share_draft)
+                            .disabled(sharing)
                             .aria_label("Words to share with your group"),
                     ),
                 cx,
@@ -1011,20 +1022,35 @@ impl MemoryView {
                     .flex_wrap()
                     .gap(t.space.small)
                     .child(design::in_sight(
-                        design::action_button("memory-share-confirm", "Share", cx)
-                            .accessibility_label(format!("Share with {goes_to}"))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                view.share(&topics, chosen, &goes_to, cx);
-                            })),
+                        design::resting(
+                            design::action_button(
+                                "memory-share-confirm",
+                                if sharing { "Sharing…" } else { "Share" },
+                                cx,
+                            )
+                            .accessibility_label(if sharing {
+                                format!("Sharing with {goes_to}…")
+                            } else {
+                                format!("Share with {goes_to}")
+                            }),
+                            waits,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.share(&topics, chosen, &goes_to, cx);
+                        })),
                     ))
                     .child(design::in_sight(
-                        design::calm_button("memory-share-cancel", "Cancel", cx).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.put_down(cx);
-                                view.unsay(Spot::Detail, cx);
-                                cx.notify();
-                            }),
-                        ),
+                        design::resting(
+                            design::calm_button("memory-share-cancel", "Cancel", cx),
+                            sharing,
+                            cx,
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.put_down(cx);
+                            view.unsay(Spot::Detail, cx);
+                            cx.notify();
+                        })),
                     )),
             )
             .into_any_element()
@@ -1037,6 +1063,9 @@ impl MemoryView {
         goes_to: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.share_waits() {
+            return;
+        }
         let text = self.share_draft.read(cx).value().trim().to_owned();
         if let Err(error) = sovra_core::group::check_share(&text, topics) {
             self.say_wrong(
@@ -1049,6 +1078,9 @@ impl MemoryView {
             );
             return;
         }
+        let Some(on_its_way) = self.on_its_way(&text, goes_to, cx) else {
+            return;
+        };
         let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
             sovra_core::group::GroupCommand::Share {
                 text,
@@ -1058,13 +1090,8 @@ impl MemoryView {
         ));
         match sent {
             Ok(()) => {
-                if let Some(id) = self.sharing.take() {
-                    self.share_words.remove(&id);
-                }
-                self.say(
-                    Spot::Detail,
-                    format!("Shared with {goes_to}. Their helpers can use it now."),
-                );
+                self.unsay(Spot::Detail, cx);
+                self.share_sent = Some(on_its_way);
                 cx.notify();
             }
             // Nothing left this computer: the words stay, to try again.
@@ -1073,6 +1100,141 @@ impl MemoryView {
                 format!("That was not shared. {error}. Your words are still here."),
                 cx,
             ),
+        }
+    }
+
+    /// Whether what was shared last is not answered yet.
+    fn share_waits(&self) -> bool {
+        self.share_sent
+            .as_ref()
+            .is_some_and(|sent| sent.wait.is_some())
+    }
+
+    /// What is known before the words leave, to tell the answer from it.
+    fn on_its_way(&self, text: &str, goes_to: &str, cx: &mut Context<Self>) -> Option<ShareSent> {
+        let id = self.sharing.clone()?;
+        // The same refusal can come twice. It is only seen to be a new one when
+        // the one that the last try ended with is out of the way.
+        let said = self.share_sent.as_ref().and_then(|sent| sent.known.clone());
+        self.models.update(cx, |models, _| {
+            models
+                .groups
+                .problem
+                .take_if(|now| said.as_ref() == Some(&*now));
+        });
+        let groups = &self.models.read(cx).groups;
+        let group = groups.group.as_ref()?.group;
+        let me = groups.this_computer;
+        Some(ShareSent {
+            id,
+            text: text.to_owned(),
+            goes_to: goes_to.to_owned(),
+            group,
+            before: groups
+                .knowledge
+                .iter()
+                .filter(|shared| Some(shared.author) == me)
+                .map(|shared| shared.id)
+                .collect(),
+            known: groups.problem.clone(),
+            wait: Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(SHARE_WAIT).await;
+                let _ = view.update(cx, |view, cx| view.share_unanswered(cx));
+            })),
+        })
+    }
+
+    /// Something changed in Groups: it can be the answer to what was shared.
+    pub(super) fn follow_share(&mut self, cx: &mut Context<Self>) {
+        let Some(sent) = &self.share_sent else { return };
+        let groups = &self.models.read(cx).groups;
+        let me = groups.this_computer;
+        let there = groups
+            .group
+            .as_ref()
+            .is_some_and(|group| group.group == sent.group)
+            && groups.knowledge.iter().any(|shared| {
+                Some(shared.author) == me
+                    && !sent.before.contains(&shared.id)
+                    && shared.text.trim() == sent.text
+            });
+        if there {
+            self.share_arrived(cx);
+            return;
+        }
+        let refusal = groups
+            .problem
+            .clone()
+            .filter(|problem| sent.wait.is_some() && sent.known.as_ref() != Some(problem));
+        if let Some(problem) = refusal {
+            let reason = plain_reason(problem.message());
+            self.share_stopped(
+                Some(problem),
+                format!("That was not shared. {reason} Your words are kept."),
+                cx,
+            );
+        }
+    }
+
+    fn share_arrived(&mut self, cx: &mut Context<Self>) {
+        let Some(sent) = self.share_sent.take() else {
+            return;
+        };
+        let in_form = self.sharing.as_ref() == Some(&sent.id);
+        let typed = if in_form {
+            Some(self.share_draft.read(cx).value().to_string())
+        } else {
+            self.share_words.get(&sent.id).cloned()
+        };
+        // Words that were changed since then are still to be shared.
+        if typed.is_some_and(|typed| typed.trim() == sent.text) {
+            self.share_words.remove(&sent.id);
+            if in_form {
+                self.sharing = None;
+            }
+        }
+        self.say(
+            self.share_spot(&sent.id),
+            format!(
+                "Shared with {}. Their computers get it as soon as they are connected.",
+                sent.goes_to
+            ),
+        );
+        cx.notify();
+    }
+
+    fn share_unanswered(&mut self, cx: &mut Context<Self>) {
+        let Some(sent) = &self.share_sent else { return };
+        let words = format!(
+            "It is not known yet whether this was shared with {}. Look in Groups before you share it again. Your words are kept.",
+            sent.goes_to
+        );
+        let known = sent.known.clone();
+        self.share_stopped(known, words, cx);
+    }
+
+    /// It can be tried again.
+    fn share_stopped(
+        &mut self,
+        known: Option<sovra_core::group::GroupProblem>,
+        words: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sent) = &mut self.share_sent else {
+            return;
+        };
+        sent.wait = None;
+        sent.known = known;
+        let id = sent.id.clone();
+        self.say_wrong(self.share_spot(&id), words, cx);
+    }
+
+    /// Said at the detail as long as it is open, and at the list after that.
+    fn share_spot(&self, id: &FactId) -> Spot {
+        if self.open.as_ref() == Some(id) {
+            Spot::Detail
+        } else {
+            Spot::List
         }
     }
 

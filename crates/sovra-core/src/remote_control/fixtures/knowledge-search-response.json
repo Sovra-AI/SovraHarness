@@ -33,7 +33,8 @@
     {
       "group": "projects",
       "open": {
-        "project": "garden"
+        "project": "garden",
+        "project_name": "Garden party"
       },
       "title": "Garden party",
       "where": "Projects",

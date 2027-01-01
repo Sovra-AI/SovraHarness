@@ -7,7 +7,9 @@ use super::*;
 use crate::projects_view::parts::{self, Line, State};
 use gpui_kit::{AnyElement, Role, SharedString};
 use sovra_core::file_index::{IndexStatus, IndexedRoot, live::ScanPicture};
-use sovra_core::{MemoryAction, MemoryListQuery, MemoryReviewEvent, format_relative_time};
+use sovra_core::{
+    MemoryAction, MemoryListQuery, MemoryReviewEvent, MemoryStatus, format_relative_time,
+};
 
 /// How many details and folders the page shows of its own.
 const SHOWN: usize = 3;
@@ -221,7 +223,21 @@ fn about_you(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         let words = if newest.loading {
             "Looking at what is saved…"
         } else {
-            "Nothing yet. Sovra notes useful details as you chat, or you can tell it something now."
+            match shell.workspace().memory_status {
+                MemoryStatus::Paused => {
+                    "Nothing yet, and Sovra notes nothing while remembering is off. You can still tell it something yourself."
+                }
+                MemoryStatus::WaitingForModel => {
+                    "Nothing yet. Sovra notes useful details as you chat once you have chosen an AI. You can also tell it something now."
+                }
+                MemoryStatus::Loading
+                | MemoryStatus::Unavailable
+                | MemoryStatus::Ready
+                | MemoryStatus::Working
+                | MemoryStatus::Failed(_) => {
+                    "Nothing yet. Sovra notes useful details as you chat, or you can tell it something now."
+                }
+            }
         };
         let tell = (!newest.loading).then(|| {
             design::text_button("knowledge-tell-something", "Tell Sovra something", cx)

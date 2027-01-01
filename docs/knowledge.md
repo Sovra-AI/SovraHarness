@@ -77,7 +77,8 @@ How a step becomes one of those sentences is in [Data mining](data-mining.md).
 
 The top says how much is saved and whether Sovra is noting new details. Under it
 is a box, **Tell me something, or put me right**: write something and choose
-**Save**, and it is kept on this computer exactly as you write it. The switch
+**Save**, and it is kept on this computer exactly as you write it. Enter saves too,
+and Shift+Enter starts a new line. The switch
 **Remember things from my chats** controls automatic learning and recall. Turn it
 off to pause both; what is saved stays. Messages used for learning may be sent to
 your selected AI service, even though the resulting details are stored on this
@@ -283,17 +284,16 @@ link has been found.
 Open a detail and choose **Correct**, change the words, then **Save**. The earlier
 wording is kept under **What it said before**. What you typed is kept while you look
 elsewhere, until you save it, drop it or close Sovra. **Remove**, then **Yes, remove
-it**, takes that detail and its earlier wordings out of later
-recall. Supporting records for that chain stop appearing in memory searches.
-A detail with its own support can remain, and the original chats stay.
+it**, makes Sovra stop using that detail, its earlier wordings and what they were
+learned from. The words stay on this computer, and **Include corrected and removed
+details** shows them again. A detail with its own support can remain, and your chats
+stay as they are.
 To stop an entire original record and its linked details, open it and choose
 **Stop using this record**, then **Yes, stop using it**. Pending checks for that
 source are cancelled.
 
 These actions retain records for review; they are not permanent deletion or
-secure erasure. Removed details can still be read with **Include corrected and removed
-details**.
-They cannot retract content already sent to a provider or copied
+secure erasure. They cannot retract content already sent to a provider or copied
 elsewhere. For the exact scope of fact, correction-family and source withdrawal,
 see [the memory contract](memory-capture-and-recall.md#how-withdrawal-blocks-recall).
 

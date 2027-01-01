@@ -257,7 +257,7 @@ impl LocalFileIndex {
             }
         }
         Err(IndexError(
-            "The local file index could not be opened after recovery.".into(),
+            "What Sovra read from your folders could not be opened.".into(),
         ))
     }
 }
@@ -320,7 +320,8 @@ fn open_and_configure(path: &Path) -> Result<Connection, OpenError> {
         .map_err(map_open_err)?;
     if version > SCHEMA_VERSION {
         return Err(OpenError::Index(IndexError(
-            "This file index was created by a newer Sovra version.".into(),
+            "What was read from your folders was saved by a newer Sovra. Update Sovra to use it."
+                .into(),
         )));
     }
     // `synchronous` belongs to the connection, not the file: set only by the
@@ -348,7 +349,7 @@ fn open_and_configure(path: &Path) -> Result<Connection, OpenError> {
             .map_err(map_open_err)?;
         if current > SCHEMA_VERSION {
             return Err(OpenError::Index(IndexError(
-                "This file index was upgraded by a newer Sovra version.".into(),
+                "What was read from your folders was saved by a newer Sovra. Update Sovra to use it.".into(),
             )));
         }
         migrate(&tx, current, SCHEMA_VERSION).map_err(OpenError::Index)?;
@@ -572,7 +573,9 @@ impl FileIndex for LocalFileIndex {
         for mut root in self.list()? {
             if root.status == IndexStatus::Scanning {
                 root.status = IndexStatus::Interrupted;
-                root.issues.push("The previous scan stopped before completion. Refresh this folder to reconcile changes.".into());
+                root.issues.push(
+                    "Reading was cut short the last time. Read the folder again to finish.".into(),
+                );
                 save_root(&db, &root)?;
             }
         }
@@ -1024,7 +1027,9 @@ impl FileIndex for LocalFileIndex {
     /// opening the database once per passage.
     fn read_many(&self, references: &[PassageRef]) -> Vec<Result<IndexPassage, IndexError>> {
         let gone = || {
-            IndexError("This indexed passage is no longer current or its folder was removed. Search again.".into())
+            IndexError(
+                "The file has changed since, or its folder was removed. Search again.".into(),
+            )
         };
         let sql = format!(
             "{PASSAGES} WHERE f.root_id=?1 AND f.id=?2 AND v.id=?3 AND vc.ordinal=?4 AND f.available=1 AND f.current_version=v.id"
@@ -1077,8 +1082,7 @@ impl FileIndex for LocalFileIndex {
             .map_err(|error| db_error(&error))?
             .ok_or_else(|| {
                 IndexError(
-                    "This indexed passage is no longer current or its folder was removed. Search again."
-                        .into(),
+                    "The file has changed since, or its folder was removed. Search again.".into(),
                 )
             })
     }
@@ -1114,7 +1118,7 @@ fn get_root(db: &Connection, id: &str) -> Result<IndexedRoot, IndexError> {
         })
         .optional()
         .map_err(|error| db_error(&error))?
-        .ok_or_else(|| IndexError("This folder is no longer indexed. Choose it again.".into()))?;
+        .ok_or_else(|| IndexError("Sovra no longer uses this folder. Add it again.".into()))?;
     decode(&value)
 }
 
@@ -1139,7 +1143,7 @@ fn set_train_mark(db: &Connection, id: &str, enabled: bool) -> Result<(), IndexE
         .map_err(|error| db_error(&error))?;
     if changed == 0 {
         return Err(IndexError(
-            "This folder is no longer indexed. Choose it again.".into(),
+            "Sovra no longer uses this folder. Add it again.".into(),
         ));
     }
     Ok(())
@@ -1205,12 +1209,12 @@ fn training_size(db: &Connection, root_id: &str) -> Result<u64, IndexError> {
 
 fn encode(root: &IndexedRoot) -> Result<String, IndexError> {
     serde_json::to_string(root)
-        .map_err(|_| IndexError("Could not save the folder's indexing status.".into()))
+        .map_err(|_| IndexError("How far the folder was read could not be saved.".into()))
 }
 
 fn decode(value: &str) -> Result<IndexedRoot, IndexError> {
     serde_json::from_str(value).map_err(|_| {
-        IndexError("The saved folder index is invalid. Remove and re-add this folder.".into())
+        IndexError("What was saved about this folder cannot be used. Stop using it here, then add it again.".into())
     })
 }
 
@@ -1309,11 +1313,11 @@ fn now() -> u64 {
 }
 fn io_error(error: &std::io::Error) -> IndexError {
     IndexError(format!(
-        "Folder indexing could not access a local file ({}). Check access and available disk space, then refresh.",
+        "A file could not be opened ({}). Check that Sovra may read it and that the disk has room, then read the folder again.",
         error.kind()
     ))
 }
-const DB_ERROR: &str = "The local file index could not be updated: ";
+const DB_ERROR: &str = "What Sovra read could not be saved: ";
 
 /// Starts a transaction that will write, waiting for its turn. One that reads
 /// first and writes later is refused at once, without waiting, when another
@@ -1325,7 +1329,7 @@ fn writing(db: &mut Connection) -> Result<rusqlite::Transaction<'_>, IndexError>
 
 fn db_error(error: &rusqlite::Error) -> IndexError {
     IndexError(format!(
-        "{DB_ERROR}{error}. Check available disk space and retry."
+        "{DB_ERROR}{error}. Check that the disk has room, then try again."
     ))
 }
 

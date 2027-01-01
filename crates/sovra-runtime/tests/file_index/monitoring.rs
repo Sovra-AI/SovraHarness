@@ -211,7 +211,7 @@ fn resume_reconciles_and_native_failure_falls_back_then_pause_and_remove_revoke_
         if let Event::FileIndex(IndexEvent::Error(message)) =
             client.events().recv_blocking().unwrap()
         {
-            assert!(message.contains("paused for this session"));
+            assert!(message.contains("paused until you close Sovra"));
             assert!(message.contains("Synthetic preference write failure"));
             break;
         }

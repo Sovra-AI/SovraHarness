@@ -192,7 +192,7 @@ while it is being read, as a log does, is read up to where it ended when the rea
 Half a letter at the end of a large Unicode text, which a program leaves that writes in
 blocks, is left out until the rest of it is there.
 Any other file that changes while it is being read keeps what was read from it before, and
-the scan report says so. Refresh reuses an unchanged version; cancellation retains the prior version. The decoder carries
+**What could not be read** says so. Reading again reuses an unchanged version; cancellation retains the prior version. The decoder carries
 incomplete characters, surrogate pairs and encoding escape state across read
 boundaries, rejects malformed input for the selected encoding without inventing
 replacement characters, and labels inferred encodings. Legacy inference examines
@@ -223,7 +223,8 @@ MiB it holds, at most two hours. When it could not be read because what was alre
 changed meanwhile, it is tried again after an eighth of that. Until then a search finds what the last reading saved,
 including text that has been taken out of the file since. **Read again**, in the folder's
 settings, reads it at once. **Keep up to date by itself** changes that preference; **Stop**
-during a scan also turns it off.
+during a scan also turns it off. The folder's line then ends with **Updates are paused**,
+and its page has **Resume updates**. Reading the folder again does not turn them back on.
 A folder where something was left out or not read in full says so on its line and, when
 open, offers **What could not be read**, which has every file and the reason.
 
@@ -299,7 +300,7 @@ unread archive media, inspection-only members and first-stream-only BZip2 reads
 also disclose the limitation. **What could not be read** has **Partly read** as a choice of its own.
 A note is at most 2 KB. When the warnings do not fit, each kind of problem is named
 once, with how many parts it affects and the first three names. The index saves the
-note with the file's version; the catalogue, history and scan report refer to it.
+note with the file's version; the catalogue, history and **What could not be read** refer to it.
 Longer notes from earlier versions of Sovra are shortened in the background, except
 those that belong to a saved summary, which would otherwise count as out of date.
 Warnings survive reopening and version reuse; a repaired source becomes a new

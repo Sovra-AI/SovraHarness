@@ -278,6 +278,11 @@ fn main() -> gpui_kit::Result<()> {
             respond(&commands, &events)?;
             settle(&cx);
             respond(&commands, &events)?;
+            reveal(&mut cx, window, "memory-open-picture")?;
+            cx.update_window(window, |_, window, cx| {
+                window.click("memory-open-picture", cx);
+            })?;
+            settle(&cx);
             reveal(&mut cx, window, "memory-graph")?;
             capture(
                 &mut cx,

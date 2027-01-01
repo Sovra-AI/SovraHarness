@@ -59,6 +59,14 @@ const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 const LONGEST_SEARCH: usize = 512;
 /// How many details the way back goes through.
 const LONGEST_TRAIL: usize = 32;
+/// How long the group has to take what was shared before the page says that
+/// it has heard nothing.
+const SHARE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The mark that puts corrected and removed details in the list. What is said
+/// about removing names it, so that the words are found again.
+const WITH_HISTORY: &str = "Include corrected and removed details";
+/// Said by each box where Enter does not start a new line.
+const ENTER_SAVES: &str = "Enter saves. Shift+Enter starts a new line.";
 
 /// What the page shows. Each but the list takes the place of the whole page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -243,6 +251,23 @@ struct Elsewhere {
     newer: Option<FactId>,
 }
 
+/// Words on their way to the group. They are shared once the group's own list
+/// has them, and not before.
+struct ShareSent {
+    id: FactId,
+    text: String,
+    goes_to: String,
+    group: sovra_core::group::GroupId,
+    /// What was shared from here before. It can read the same, and is not the
+    /// answer.
+    before: HashSet<sovra_core::group::OpHash>,
+    /// What was wrong in Groups before, or was said here already.
+    known: Option<sovra_core::group::GroupProblem>,
+    /// Runs until there is an answer, or for as long as one is waited for. A
+    /// late answer still counts.
+    wait: Option<Task<()>>,
+}
+
 /// A detail being put right.
 struct Editing {
     id: FactId,
@@ -346,6 +371,8 @@ pub(crate) struct MemoryView {
     share_words: HashMap<FactId, String>,
     /// Share with the whole group (`None`) or just this person.
     share_to: Option<sovra_core::group::PersonId>,
+    share_sent: Option<ShareSent>,
+    _groups: gpui_kit::Subscription,
 
     capture: CaptureView,
     /// Detail or chat chosen in the picture. Dropped when that detail leaves the page.
@@ -454,6 +481,7 @@ impl MemoryView {
                 InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
             }),
         ];
+        let groups = cx.observe(&models, |view, _, cx| view.follow_share(cx));
         Self {
             list: MemoryReviewState::counting_from(LIST_REQUESTS),
             state: MemoryReviewState::default(),
@@ -506,6 +534,8 @@ impl MemoryView {
             share_draft: cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 5)),
             share_words: HashMap::new(),
             share_to: None,
+            share_sent: None,
+            _groups: groups,
             capture: CaptureView::default(),
             graph_selection: None,
             graph: graph::GraphState::default(),
@@ -1228,7 +1258,9 @@ impl MemoryView {
         }
         self.say(
             Spot::List,
-            "Removed. Sovra no longer uses this detail or its earlier wordings. The chat it came from is still there.",
+            format!(
+                "Removed. Sovra no longer uses it, or what it was learned from. The words stay on this computer: “{WITH_HISTORY}” shows them. Your chats stay as they are."
+            ),
         );
         self.refresh(cx);
     }

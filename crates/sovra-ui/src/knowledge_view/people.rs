@@ -563,8 +563,8 @@ impl Shell {
         let done = page.open.waiting.take_if(|_| is_so);
         for (from, to) in typed {
             // Words for the card that went are words for the person. Where both
-            // have some, neither is lost: the others come back when the cards
-            // are separated.
+            // have some, neither is lost: [`other_words`] shows them, and they
+            // come back when the cards are separated.
             if page.unsent(&from, cx)
                 && !page.unsent(&to, cx)
                 && let Some(typed) = page.typed.remove(&from)
@@ -734,6 +734,32 @@ impl Shell {
             .find(|number| Some(number.key.as_str()) == chosen)
             .or_else(|| several.first())
             .copied()
+    }
+
+    /// Puts what was written on a card that is part of this one now under what
+    /// is in the message box.
+    fn take_other_words(&mut self, card: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let words = match self.people_page.typed.get(card) {
+            Some(typed) => typed.words(cx),
+            None => return,
+        };
+        let Some(message) = self.people_message_draft().cloned() else {
+            return;
+        };
+        message.update(cx, |message, cx| {
+            let before = message.value().trim_end().to_owned();
+            let both = if before.is_empty() {
+                words
+            } else {
+                format!("{before}\n\n{words}")
+            };
+            message.set_value(both, window, cx);
+            message.focus(window, cx);
+        });
+        if let Some(typed) = self.people_page.typed.get_mut(card) {
+            typed.message = None;
+        }
+        cx.notify();
     }
 
     fn ask_whatsapp_for_people(&mut self, cx: &mut Context<Self>) {
@@ -1411,6 +1437,7 @@ fn person_body(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> Vec<A
             cx,
         );
         body.push(writing(shell, &person.title(), press, cx));
+        body.extend(other_words(shell, person, cx));
     }
     if let Some(said) = about.and_then(|open| open.said.as_ref()) {
         body.push(what_was_done(said, cx));
@@ -1538,6 +1565,60 @@ fn writing(shell: &Shell, name: &str, press: Button, cx: &mut Context<Shell>) ->
         }))
         .child(parts::caption("people-safety", PEOPLE_SAFETY, cx))
         .into_any_element()
+}
+
+/// What was written on another card before it became part of this one, when the
+/// message box had words of its own. Nothing typed may be out of sight.
+fn other_words(shell: &Shell, person: &Person, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let t = design::tokens(cx);
+    let book = &shell.workspace().connections.people;
+    let kept = book
+        .ids_of(&person.id)
+        .into_iter()
+        .flat_map(|id| book.joined_onto(id))
+        .filter_map(|card| {
+            let words = shell.people_page.typed.get(&card.id)?.words(cx);
+            (!words.is_empty()).then(|| (card.id.clone(), card.title(), words))
+        })
+        .collect::<Vec<_>>();
+    kept.into_iter()
+        .enumerate()
+        .map(|(index, (card, name, words))| {
+            let said = SharedString::from(format!(
+                "You also wrote this on the card of {name}, which is part of this one now: “{words}”"
+            ));
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.compact)
+                .child(
+                    design::announced(
+                        div()
+                            .id(("people-other-words", index))
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(said.clone()),
+                    )
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Body, cx)
+                    .child(design::paragraph(said)),
+                )
+                .child(design::in_sight(
+                    design::calm_button(
+                        ("people-take-words", index),
+                        "Add it to the message",
+                        cx,
+                    )
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.take_other_words(&card, window, cx);
+                    })),
+                ))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// Somebody with several numbers: the one the message goes to is in sight.

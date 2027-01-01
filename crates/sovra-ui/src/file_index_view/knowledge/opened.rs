@@ -1,7 +1,7 @@
 //! One link, opened: what it says, the wording it comes from, when it was true,
 //! what it took the place of, and where to go on from it.
 
-use super::{date, name_of, sentence, stated_date, status, told};
+use super::{date, folder_of, name_of, sentence, stated_date, status, told};
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::knowledge_view::parts::{file_name, joining};
 use crate::projects_view::parts;
@@ -321,6 +321,12 @@ fn one_source(
         format!("Line {}", source.start_line)
     } else {
         format!("Lines {} to {}", source.start_line, source.end_line)
+    };
+    let folder = folder_of(&shell.file_index.state, &source.reference, &source.path);
+    let lines = if folder.is_empty() {
+        lines
+    } else {
+        format!("In {folder}. {lines}")
     };
     let about = SharedString::from(if source.current {
         lines

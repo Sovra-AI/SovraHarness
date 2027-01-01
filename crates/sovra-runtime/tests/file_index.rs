@@ -16,7 +16,7 @@ impl FileKnowledge for Store {
         let index = proposals
             .iter()
             .position(|p| p.id == id)
-            .ok_or_else(|| IndexError("Already reviewed".into()))?;
+            .ok_or_else(|| IndexError(ANSWERED_ALREADY.into()))?;
         let mut proposal = proposals.remove(index);
         proposal.state = if approve {
             ProposalState::Accepted
@@ -131,8 +131,14 @@ fn knowledge_review_flows_through_client_and_duplicate_review_reports_an_error()
         }))
         .unwrap();
     loop {
-        if let Event::FileIndex(IndexEvent::Error(message)) = events.recv_blocking().unwrap() {
-            assert!(message.contains("Already reviewed"));
+        if let Event::FileIndex(IndexEvent::KnowledgeNotReviewed { proposal_id, why }) =
+            events.recv_blocking().unwrap()
+        {
+            assert_eq!(
+                (proposal_id, why),
+                (1, ReviewProblem::AnsweredAlready),
+                "the window hears which suggestion it is about, and why"
+            );
             break;
         }
     }

@@ -226,7 +226,10 @@ fn what_is_written_for_one_person_is_never_shown_with_another(cx: &mut TestAppCo
         page.draw(cx, |shell, _, cx| {
             shell.update(cx, Shell::open_knowledge_people);
         });
-        // The box is made anew by the first frame that draws it.
+        // People opens with its list, which has nobody waiting any more.
+        page.draw(cx, |_, _, _| {});
+        assert_eq!(page.label(("person-unsent", 0usize), cx), None, "{size:?}");
+        page.press((CARD, 0usize), cx);
         page.draw(cx, |_, _, _| {});
         assert_eq!(
             page.draft(cx).as_deref(),
@@ -328,6 +331,56 @@ fn two_cards_are_joined_after_a_question_and_separated_again(cx: &mut TestAppCon
         page.asked().as_slice(),
         [ConnectionCommand::SeparatePeople { card }] if card == "person-3"
     ));
+}
+
+/// Regression: with words on both cards, those of the one that went were kept
+/// out of sight and nothing said so.
+#[gpui_kit::test]
+fn words_on_both_of_two_joined_cards_stay_in_sight(cx: &mut TestAppContext) {
+    for room in [(1280., 820.), (640., 420.)] {
+        let apart = book(&[MIA, DAD, MIA_AGAIN]);
+        let mut joined = apart.clone();
+        joined.link_people("person-3", "person-1").expect("joined");
+        let page = Page::open(cx, room, apart.clone());
+        // Without the room for both, a person takes the place of the list.
+        let shows = |card: usize, page: &Page, cx: &mut TestAppContext| {
+            if page.label("people-back", cx).is_some() {
+                page.press("people-back", cx);
+            }
+            page.press((CARD, card), cx);
+        };
+        shows(2, &page, cx);
+        page.write("Bring the keys", cx);
+        shows(0, &page, cx);
+        page.write("See you at 3", cx);
+        assert_eq!(page.label(("people-other-words", 0usize), cx), None);
+
+        page.hears(ConnectionEvent::PeopleChanged(joined.clone()), cx);
+        assert_eq!(page.draft(cx).as_deref(), Some("See you at 3"));
+        let said = page
+            .label(("people-other-words", 0usize), cx)
+            .expect("the other words are in sight");
+        assert!(
+            said.contains("Mia Ito new") && said.contains("“Bring the keys”"),
+            "{said}"
+        );
+
+        // Separated again, each card has its own words.
+        page.hears(ConnectionEvent::PeopleChanged(apart), cx);
+        assert_eq!(page.label(("people-other-words", 0usize), cx), None);
+        assert_eq!(page.draft(cx).as_deref(), Some("See you at 3"));
+        shows(2, &page, cx);
+        assert_eq!(page.draft(cx).as_deref(), Some("Bring the keys"));
+
+        // Or both go into the one message, and are said once.
+        page.hears(ConnectionEvent::PeopleChanged(joined), cx);
+        page.press(("people-take-words", 0usize), cx);
+        assert_eq!(
+            page.draft(cx).as_deref(),
+            Some("See you at 3\n\nBring the keys")
+        );
+        assert_eq!(page.label(("people-other-words", 0usize), cx), None);
+    }
 }
 
 #[gpui_kit::test]

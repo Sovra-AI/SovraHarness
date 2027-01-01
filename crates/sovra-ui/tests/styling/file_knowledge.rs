@@ -600,6 +600,176 @@ fn the_list_follows_what_is_typed_and_one_kind_is_chosen_from_one_menu(cx: &mut 
     assert_eq!(asked.text.as_deref(), Some("orchid"), "the words stay");
 }
 
+/// Regression: each pause while typing began one more search. The runtime reads
+/// a few things at a time and refuses the rest, which were the newest words.
+#[gpui_kit::test]
+fn one_search_runs_at_a_time_and_the_newest_words_come_next(cx: &mut TestAppContext) {
+    let place = Place::new(1280., 800., 100, ThemeMode::Dark, cx);
+    let first = request(&place.commands);
+    let asked = |place: &Place| {
+        std::iter::from_fn(|| place.commands.try_recv().ok())
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::FileIndex(IndexCommand::BrowseKnowledge { .. })
+                )
+            })
+            .count()
+    };
+    place.on_screen(cx, |window, cx| {
+        reveal(window, "knowledge-saved-search", cx);
+        window.click("knowledge-saved-search", cx);
+    });
+    for letters in ["g", "ar", "den", " pl", "an"] {
+        place.on_screen(cx, |window, cx| window.input(letters, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(400));
+        settle(cx);
+        assert_eq!(
+            asked(&place),
+            0,
+            "{letters}: the one before is not answered"
+        );
+    }
+    place
+        .events
+        .send_blocking(response(&first, page()))
+        .unwrap();
+    settle(cx);
+    let newest = request(&place.commands);
+    assert!(
+        matches!(&newest, IndexCommand::BrowseKnowledge { query, .. }
+            if query.text.as_deref() == Some("garden plan")),
+        "{newest:?}"
+    );
+    assert_eq!(asked(&place), 0, "the words in between are not looked for");
+    place.on_screen(cx, |window, cx| {
+        reveal(window, "knowledge-saved-loading", cx);
+    });
+    place
+        .events
+        .send_blocking(response(&newest, page()))
+        .unwrap();
+    settle(cx);
+    assert_eq!(asked(&place), 0);
+    place.on_screen(cx, |window, cx| {
+        assert!(window.try_find("knowledge-saved-loading").is_none());
+        reveal(window, ("knowledge-saved-open", 0usize), cx);
+    });
+}
+
+/// Regression: of several files with one name, only the name was in sight.
+#[gpui_kit::test]
+fn the_folder_of_a_finding_is_in_sight_and_whole_under_read(cx: &mut TestAppContext) {
+    let deep = "a folder with a long name/".repeat(8);
+    for (width, height, scale, mode) in [
+        (640., 420., 200, ThemeMode::Light),
+        (640., 420., 100, ThemeMode::Dark),
+        (2560., 1440., 100, ThemeMode::Dark),
+    ] {
+        let place = Place::new(width, height, scale, mode, cx);
+        place.links(no_links(), cx);
+        place.hears(
+            IndexEvent::Roots(vec![IndexedRoot {
+                id: "root".into(),
+                path: "/home/mia/Work".into(),
+                status: IndexStatus::Ready,
+                progress: IndexProgress::default(),
+                issues: vec![],
+                completed_at: Some(1),
+                auto_refresh: false,
+                scan_options: ScanOptions::default(),
+                train_ok: false,
+            }]),
+            cx,
+        );
+        place.hears(findings(), cx);
+        place.press("knowledge-auto-noticed", cx);
+        place.press(("knowledge-auto-kind", 1usize), cx);
+        let request_id = std::iter::from_fn(|| place.commands.try_recv().ok())
+            .find_map(|command| match command {
+                Command::FileIndex(IndexCommand::BrowseFindings { request_id, .. }) => {
+                    Some(request_id)
+                }
+                _ => None,
+            })
+            .expect("the findings are asked for");
+        let at = |id: i64, path: String| {
+            let mut finding = finding(id);
+            finding.path = path;
+            finding.reference.file_id = format!("file-{id}");
+            finding
+        };
+        place.hears(
+            IndexEvent::Findings {
+                request_id,
+                result: Ok(automatic::FindingPage {
+                    items: vec![
+                        at(3, "notes.md".into()),
+                        at(2, "Garden/notes.md".into()),
+                        at(1, format!("{deep}Kitchen/notes.md")),
+                    ],
+                    next: None,
+                }),
+            },
+            cx,
+        );
+        place.on_screen(cx, |window, cx| {
+            for (index, place) in ["Work", "Work › Garden", "Kitchen"].into_iter().enumerate() {
+                reveal(window, ("knowledge-auto-location", index), cx);
+                let said = window.find(("knowledge-auto-location", index));
+                assert!(
+                    said.label().is_some_and(|label| {
+                        label.starts_with("notes.md, line 4, in Work") && label.ends_with(place)
+                    }),
+                    "{:?}",
+                    said.label()
+                );
+                let folder = window.find(("knowledge-auto-folder", index)).bounds();
+                assert!(folder.size.width > px(40.), "{folder:?}");
+                assert!(folder.right() <= px(width), "{folder:?}");
+            }
+        });
+        place.press(("knowledge-auto-source", 2usize), cx);
+        let (request_id, reference) = std::iter::from_fn(|| place.commands.try_recv().ok())
+            .find_map(|command| match command {
+                Command::FileIndex(IndexCommand::Preview {
+                    request_id,
+                    reference,
+                }) => Some((request_id, reference)),
+                _ => None,
+            })
+            .expect("the wording is asked for");
+        place.hears(
+            IndexEvent::Previewed {
+                request_id,
+                result: Ok(IndexPassage {
+                    reference,
+                    path: format!("{deep}Kitchen/notes.md"),
+                    text: "Plant the herbs.".into(),
+                    start_line: 4,
+                    end_line: 4,
+                    mime_type: "text/plain".into(),
+                    note: None,
+                    observed_at: 1,
+                    modified_at: None,
+                }),
+            },
+            cx,
+        );
+        place.on_screen(cx, |window, cx| {
+            reveal(window, "knowledge-auto-wording-place", cx);
+            let whole = window.find("knowledge-auto-wording-place");
+            assert!(whole.label().is_some_and(|label| {
+                label.matches("a folder with a long name").count() == 8
+                    && label.ends_with("Kitchen")
+            }));
+            assert!(whole.bounds().right() <= px(width));
+            window.remove_window();
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn a_link_opens_beside_the_list_where_there_is_room(cx: &mut TestAppContext) {
     for (width, height, beside) in [(1600., 900., true), (640., 420., false)] {

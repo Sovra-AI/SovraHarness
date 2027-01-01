@@ -48,12 +48,34 @@ pub(super) fn folder_place(path: &Path) -> String {
     parts.join(" › ")
 }
 
-/// How reading a folder goes, and whether that needs the person's eye.
+/// Whether Sovra looks for changes in the folder by itself. Stopping a reading
+/// ends that as well, and reading the folder again does not bring it back.
+pub(super) fn kept_up(state: &IndexState, root: &IndexedRoot) -> bool {
+    root.auto_refresh
+        && state
+            .monitors
+            .get(&root.id)
+            .is_none_or(|status| status.mode != MonitorMode::Paused)
+}
+
+/// How reading a folder goes, and whether that needs the person's eye. A folder
+/// that is not kept up to date says so here, where nothing has to be opened.
 pub(super) fn reading(state: &IndexState, root: &IndexedRoot) -> (String, State) {
+    let (words, needs) = how_far(state, root);
+    let said =
+        matches!(root.status, IndexStatus::Scanning | IndexStatus::Pending) || kept_up(state, root);
+    if said {
+        (words, needs)
+    } else {
+        (format!("{words}. Updates are paused"), needs)
+    }
+}
+
+fn how_far(state: &IndexState, root: &IndexedRoot) -> (String, State) {
     let progress = &root.progress;
     match root.status {
         IndexStatus::Scanning => (ScanPicture::of(progress).count_line, State::Fine),
-        IndexStatus::Pending if !root.auto_refresh => (
+        IndexStatus::Pending if !kept_up(state, root) => (
             if root.completed_at.is_none() {
                 "Not read yet, because updates are paused"
             } else {
@@ -84,7 +106,8 @@ pub(super) fn reading(state: &IndexState, root: &IndexedRoot) -> (String, State)
             }
             (words, State::Fine)
         }
-        IndexStatus::Cancelled => ("Reading was stopped".into(), State::Failed),
+        // The person asked for it, so nothing is wrong.
+        IndexStatus::Cancelled => ("Reading was stopped".into(), State::Fine),
         IndexStatus::Interrupted => ("Reading was cut short".into(), State::Failed),
         IndexStatus::Failed => ("Could not be read to the end".into(), State::Failed),
     }
@@ -175,6 +198,23 @@ pub(super) fn file_icon(entry: &CatalogEntry) -> IconName {
     super::live::kind_icon(classify(entry.mime_type.as_deref(), &entry.path))
 }
 
+/// What there is to know about how a file was read. The note is kept with each
+/// file, so the ones an older Sovra read still have the words it used.
+pub(super) fn noted(note: &str) -> String {
+    let old = note.starts_with("Complete ") && note.contains(" source text indexed in blocks.");
+    if !old {
+        return note.to_owned();
+    }
+    let mut words = String::from("Read in full.");
+    if note.contains("Encoding inferred") {
+        words.push_str(" Sovra worked out by itself how its letters are stored, so look at the words if some letters seem wrong.");
+    }
+    words.push_str(
+        " Web pages and files with code are shown as they are written, and nothing in them is run.",
+    );
+    words
+}
+
 /// The start of some wording, on one line.
 pub(super) fn beginning(wording: &str) -> String {
     const LONGEST: usize = 90;
@@ -251,16 +291,42 @@ mod tests {
         assert_eq!(said(&state, &folder), "Waiting, Recipes is read first");
         folder.auto_refresh = false;
         assert!(said(&state, &folder).contains("updates are paused"));
-        for (status, word) in [
-            (IndexStatus::Cancelled, "stopped"),
-            (IndexStatus::Interrupted, "cut short"),
-            (IndexStatus::Failed, "Could not"),
+        for (status, word, eye) in [
+            (IndexStatus::Cancelled, "stopped", State::Fine),
+            (IndexStatus::Interrupted, "cut short", State::Failed),
+            (IndexStatus::Failed, "Could not", State::Failed),
         ] {
             folder.status = status;
             let (words, needs) = reading(&state, &folder);
             assert!(words.contains(word), "{words}");
-            assert_eq!(needs, State::Failed);
+            assert!(words.ends_with(". Updates are paused"), "{words}");
+            assert_eq!(needs, eye, "{words}");
         }
+    }
+
+    /// Regression: files read by an older Sovra keep the note it wrote then.
+    #[test]
+    fn a_note_of_an_older_sovra_is_said_in_plain_words() {
+        let old = "Complete windows-1252 source text indexed in blocks. Encoding inferred from byte patterns; check the saved text if characters look wrong. Markup and structured files are searchable as source, without rendering or executing them.";
+        let words = noted(old);
+        for word in [
+            "indexed",
+            "blocks",
+            "source",
+            "rendering",
+            "executing",
+            "byte",
+        ] {
+            assert!(!words.contains(word), "{words}");
+        }
+        assert!(words.starts_with("Read in full."), "{words}");
+        assert!(words.contains("letters"), "{words}");
+        let sure = noted(
+            "Complete UTF-8 source text indexed in blocks. Markup and structured files are searchable as source, without rendering or executing them.",
+        );
+        assert!(!sure.contains("letters"), "{sure}");
+        let other = "The second slide could not be decoded.";
+        assert_eq!(noted(other), other);
     }
 
     #[test]

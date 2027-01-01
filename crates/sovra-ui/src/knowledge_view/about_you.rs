@@ -6,7 +6,10 @@ use super::*;
 /// The saved record a chat pointed to, with the way back to that chat.
 pub(super) fn source_from_chat(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
-    v_flex()
+    shell.memory_view.update(cx, |view, _| {
+        view.stands_in(&shell.knowledge_scroll, &shell.workspace().memory_status);
+    });
+    let page = v_flex()
         .id("sovra-memory-source-view")
         .role(gpui_kit::Role::ScrollView)
         .aria_label("Memory source")
@@ -29,13 +32,13 @@ pub(super) fn source_from_chat(shell: &Shell, cx: &mut Context<Shell>) -> impl I
                 .mx_auto()
                 .gap(t.space.small)
                 .child(
-                    h_flex().child(
+                    h_flex().child(design::in_sight(
                         design::text_button("memory-back-chat", "Back to the chat", cx)
                             .icon(IconName::ChevronLeft)
                             .on_click(cx.listener(move |shell, _, _, cx| {
                                 shell.select_tab(sovra_core::NavTab::Chat, cx);
                             })),
-                    ),
+                    )),
                 )
                 .child(crate::projects_view::parts::caption(
                     "memory-source-note",
@@ -43,7 +46,8 @@ pub(super) fn source_from_chat(shell: &Shell, cx: &mut Context<Shell>) -> impl I
                     cx,
                 ))
                 .child(shell.memory_view.clone()),
-        )
+        );
+    design::follows_keyboard(&shell.knowledge_scroll, page)
 }
 
 pub(super) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {

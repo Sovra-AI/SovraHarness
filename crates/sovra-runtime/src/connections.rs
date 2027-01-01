@@ -15,12 +15,12 @@ use sovra_core::connection_catalogue::{
     CatalogueKind, LinkPhase, LinkProbe, PROBE_BOUND, ProbeReport,
 };
 use sovra_core::connections::{
-    ANSWER_FAILED_REPLY, BridgedMessage, ChannelError, ChannelEvent, ChannelKind, ChannelSession,
-    ChannelSink, ChannelStartOptions, ConnectionCommand, ConnectionEvent, ConnectionsState,
-    IncomingMessage, LinkedDevice, MessagingChannel, NO_MODEL_REPLY, PollOutcome,
-    TELEGRAM_ASK_FOR_CODE_REPLY, TELEGRAM_LINKED_REPLY, TelegramStatus, WhatsAppQrTicket,
-    WhatsAppStatus, channel_of_session, normalize_bot_token, normalize_phone_number, should_answer,
-    should_record,
+    ANSWER_FAILED_REPLY, AddressBookSnapshot, BridgedMessage, ChannelError, ChannelEvent,
+    ChannelKind, ChannelSession, ChannelSink, ChannelStartOptions, ConnectionCommand,
+    ConnectionEvent, ConnectionsState, IncomingMessage, LinkedDevice, MessagingChannel,
+    NO_MODEL_REPLY, PollOutcome, TELEGRAM_ASK_FOR_CODE_REPLY, TELEGRAM_LINKED_REPLY,
+    TelegramStatus, WhatsAppQrTicket, WhatsAppStatus, channel_of_session, normalize_bot_token,
+    normalize_phone_number, should_answer, should_record,
 };
 use sovra_core::people::PeopleTopic;
 use sovra_core::{Command, Event, MemoryError, MemoryStore};
@@ -77,7 +77,7 @@ enum Input {
     /// A background contact pull finished. A stale generation is ignored.
     ContactsPulled {
         generation: u64,
-        pulled: Result<sovra_core::connections::AddressBookSnapshot, ChannelError>,
+        pulled: Result<AddressBookSnapshot, ChannelError>,
     },
 }
 
@@ -165,6 +165,7 @@ impl ConnectionsRuntime {
             refresh_tasks: Vec::new(),
             contact_generation: 0,
             contact_task: None,
+            people_asked: false,
             known_groups,
             known_people,
         };
@@ -571,6 +572,8 @@ struct Actor {
     /// Bumped when a contact pull is replaced or cancelled, so a late result is dropped.
     contact_generation: u64,
     contact_task: Option<tokio::task::AbortHandle>,
+    /// A person pressed for the people and waits to hear what came of it.
+    people_asked: bool,
     /// Groups a saved search-then-send job may name. Written before the UI hears
     /// about them, and left in place when the link drops.
     known_groups: Arc<tokio::sync::RwLock<Vec<sovra_core::connections::SyncedGroup>>>,
@@ -703,31 +706,7 @@ impl Actor {
                 }
                 Input::ContactsPulled { generation, pulled } => {
                     if generation == self.contact_generation {
-                        match pulled {
-                            Ok(snapshot) if snapshot.is_empty() => {
-                                let worked = self.state.people.note_pull_worked();
-                                if worked || self.state.people.people.is_empty() {
-                                    self.state.people.note_empty_sync();
-                                    self.publish_people().await;
-                                }
-                            }
-                            Ok(snapshot) => {
-                                // Whoever asked is told, also when it brought groups alone.
-                                let worked = self.state.people.note_pull_worked();
-                                if worked
-                                    || (snapshot.contacts.is_empty()
-                                        && self.state.people.people.is_empty())
-                                {
-                                    self.publish_people().await;
-                                }
-                                self.fold_contacts(&snapshot.contacts);
-                                self.fold_groups(snapshot.groups).await;
-                            }
-                            Err(_) => {
-                                self.state.people.note_pull_failed();
-                                self.publish_people().await;
-                            }
-                        }
+                        self.contacts_pulled(pulled).await;
                     }
                 }
                 Input::ProbeDone { generation, report } => {
@@ -1078,7 +1057,7 @@ impl Actor {
         self.clear_retry(kind);
         self.set_waiting_for_reconnect(kind, false).await;
         if kind == ChannelKind::WhatsApp {
-            self.stop_contact_pull();
+            self.end_contact_pull().await;
         }
         self.link(kind).stop().await;
         self.resume(kind).await;
@@ -1208,15 +1187,15 @@ impl Actor {
                 }
             }
             ConnectionCommand::AskForPeople => {
+                self.people_asked = true;
                 if self.state.whatsapp.is_connected() {
-                    self.begin_contact_pull();
+                    self.begin_contact_pull().await;
                 } else {
-                    self.state.people.note_pull_failed();
-                    self.publish_people().await;
+                    self.end_contact_pull().await;
                 }
             }
             ConnectionCommand::DisconnectWhatsApp => {
-                self.stop_contact_pull();
+                self.end_contact_pull().await;
                 self.clear_retry(ChannelKind::WhatsApp);
                 self.whatsapp.logout().await;
                 self.whatsapp.forget();
@@ -1388,10 +1367,10 @@ impl Actor {
                     .await;
                 }
                 self.save().await;
-                self.begin_contact_pull();
+                self.begin_contact_pull().await;
             }
             ChannelEvent::Offline { reason } => {
-                self.stop_contact_pull();
+                self.end_contact_pull().await;
                 tracing::info!(%reason, "whatsapp link offline");
                 if let WhatsAppStatus::Connected { device, .. } = &self.state.whatsapp {
                     let device = device.clone();
@@ -1404,7 +1383,7 @@ impl Actor {
             }
             ChannelEvent::LoggedOut { reason } => {
                 tracing::info!(%reason, "whatsapp link removed");
-                self.stop_contact_pull();
+                self.end_contact_pull().await;
                 self.clear_retry(ChannelKind::WhatsApp);
                 self.whatsapp.stop().await;
                 self.whatsapp.forget();
@@ -1421,7 +1400,7 @@ impl Actor {
                 retry_after,
             } => {
                 tracing::warn!(%message, ?retry_after, "whatsapp link failed");
-                self.stop_contact_pull();
+                self.end_contact_pull().await;
                 self.whatsapp.stop().await;
                 if let WhatsAppStatus::Connected { device, .. } = &self.state.whatsapp {
                     // The session is gone, so the link is not online whatever
@@ -1993,9 +1972,11 @@ impl Actor {
     }
 
     /// Replace any in-flight contact pull. The actor keeps serving other links.
-    fn begin_contact_pull(&mut self) {
+    /// Whoever asked for the one before hears what comes of this one.
+    async fn begin_contact_pull(&mut self) {
         self.stop_contact_pull();
         let Some(channel) = self.whatsapp.channel.clone() else {
+            self.end_contact_pull().await;
             return;
         };
         let generation = self.contact_generation;
@@ -2014,6 +1995,38 @@ impl Actor {
             task.abort();
         }
         self.contact_generation = self.contact_generation.wrapping_add(1);
+    }
+
+    /// The contact pull cannot go on, and no other one takes its place. Nobody
+    /// else would tell a person who waits for it, and the page would say that
+    /// it is asking for good.
+    async fn end_contact_pull(&mut self) {
+        self.stop_contact_pull();
+        if self.people_asked {
+            self.state.people.note_pull_failed();
+            self.publish_people().await;
+        }
+    }
+
+    /// `WhatsApp` answered. Whoever asked is told, whatever it brought; else
+    /// only what is new is told. Either way it is told once.
+    async fn contacts_pulled(&mut self, pulled: Result<AddressBookSnapshot, ChannelError>) {
+        let Ok(snapshot) = pulled else {
+            self.state.people.note_pull_failed();
+            self.publish_people().await;
+            return;
+        };
+        let worked = self.state.people.note_pull_worked();
+        self.fold_contacts(&snapshot.contacts);
+        // Contacts without a number Sovra can use bring nobody either.
+        let nobody = self.state.people.people.is_empty();
+        if nobody {
+            self.state.people.note_empty_sync();
+        }
+        if worked || self.people_asked || (nobody && snapshot.contacts.is_empty()) {
+            self.publish_people().await;
+        }
+        self.fold_groups(snapshot.groups).await;
     }
 
     fn fold_contacts(&mut self, contacts: &[sovra_core::people::SyncedContact]) {
@@ -2072,6 +2085,7 @@ impl Actor {
         self.remember_people().await;
         // Everything up to now is in this update.
         self.people_burst = None;
+        self.people_asked = false;
         self.emit(ConnectionEvent::PeopleChanged(self.state.people.clone()))
             .await;
         self.save().await;

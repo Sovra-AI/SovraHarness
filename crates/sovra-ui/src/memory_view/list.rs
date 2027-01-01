@@ -684,7 +684,7 @@ impl MemoryView {
             .child(
                 Checkbox::new("memory-history")
                     .cursor_pointer()
-                    .label("Include corrected and removed details")
+                    .label(WITH_HISTORY)
                     .checked(self.query.include_history)
                     .on_click(cx.listener(|view, on: &bool, _, cx| {
                         view.query.include_history = *on;

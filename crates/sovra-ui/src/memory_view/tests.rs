@@ -401,11 +401,6 @@ fn correcting_or_removing_never_touches_the_note_being_written(cx: &mut TestAppC
         assert!(!stand.there("memory-editor", cx));
 
         stand.press("memory-stop", cx);
-        assert!(
-            stand
-                .label("memory-remove-what", cx)
-                .contains("The chat it came from stays")
-        );
         assert!(stand.sent().is_empty(), "it asks first");
         stand.press("memory-confirm-stop", cx);
         let remove = stand.request();
@@ -426,6 +421,126 @@ fn correcting_or_removing_never_touches_the_note_being_written(cx: &mut TestAppC
                 .label("memory-action-notice", cx)
                 .starts_with("Removed.")
         );
+    }
+}
+
+/// Regression: it said that Sovra forgets the detail. The store only stops
+/// using it: the words stay, and can be read again.
+#[gpui_kit::test]
+fn removing_says_that_the_words_stay_and_where_to_see_them(cx: &mut TestAppContext) {
+    for at in [SMALL, WIDE] {
+        let stand = Stand::with(at, vec![tea()], cx);
+        let mark = stand.label("memory-history", cx);
+        assert!(!mark.is_empty());
+        stand.open(0, tea(), cx);
+        stand.press("memory-stop", cx);
+        let asked = stand.label("memory-remove-what", cx);
+        stand.press("memory-confirm-stop", cx);
+        let remove = stand.request();
+        stand.answer(
+            &remove,
+            MemoryReviewResult::Changed(FactId("fact:tea".into())),
+            cx,
+        );
+        let reload = stand.list_request();
+        stand.answer(&reload, listed(vec![]), cx);
+        let done = stand.label("memory-action-notice", cx);
+        for words in [&asked, &done] {
+            let low = words.to_lowercase();
+            for untrue in ["forget", "erase", "delete", "gone"] {
+                assert!(!low.contains(untrue), "{words}");
+            }
+            assert!(words.contains("learned from"), "{words}");
+            assert!(words.contains("stay on this computer"), "{words}");
+            assert!(words.contains(&format!("“{mark}”")), "{words}");
+            assert!(words.contains("chats stay"), "{words}");
+        }
+        // That is where they are.
+        stand.press("memory-history", cx);
+        let all = stand.list_request();
+        assert!(matches!(&all.action, MemoryAction::List(query) if query.include_history));
+        let mut removed = tea();
+        removed.invalid_at = Some(Timestamp(2));
+        removed.expired_at = Some(Timestamp(2));
+        removed.stopped_at = Some(Timestamp(2));
+        stand.answer(&all, listed(vec![removed.clone()]), cx);
+        stand.open(0, removed, cx);
+        assert_eq!(stand.label("memory-detail-text", cx), "I prefer tea");
+
+        // An empty correction leads to Remove, in the same words.
+        let stand = Stand::with(at, vec![tea()], cx);
+        stand.open(0, tea(), cx);
+        stand.correct("", cx);
+        let view = stand.view(cx);
+        stand.draw(cx, |window, cx| {
+            view.update(cx, |view, cx| {
+                view.correction
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            });
+        });
+        stand.press("memory-save", cx);
+        let empty = stand.label("memory-action-problem", cx);
+        assert!(empty.contains("Remove"), "{empty}");
+        assert!(!empty.contains("forget"), "{empty}");
+    }
+}
+
+/// Regression: nothing said that Enter saves, and half a note was saved by
+/// who wanted a new line.
+#[gpui_kit::test]
+fn both_boxes_say_what_enter_does(cx: &mut TestAppContext) {
+    const KEYS: &str = "Enter saves. Shift+Enter starts a new line.";
+    for (at, scale) in [(SMALL, 100), (SMALL, 200), (WIDE, 100)] {
+        let stand = Stand::with_page(at, scale, page(vec![tea()]), cx);
+        let stands_by =
+            |line: &'static str, input: &'static str, form: &'static str, cx: &mut _| {
+                stand.draw(cx, |window, cx| {
+                    reveal(window, line, cx);
+                    let hint = window.find(line);
+                    assert_eq!(hint.label(), Some(KEYS));
+                    let under = hint.bounds().top() - window.find(input).bounds().bottom();
+                    // Right under the box, or under it and the button beside it.
+                    assert!(
+                        under >= Pixels::ZERO && under < window.rem_size() * 4.,
+                        "{line} is {under:?} under its box at {at:?}"
+                    );
+                    // Said when the keyboard comes into the box, too.
+                    assert_eq!(window.find(form).description(), Some(KEYS));
+                });
+            };
+        stands_by(
+            "memory-note-keys",
+            "memory-note-input",
+            "memory-note-form",
+            cx,
+        );
+        stand.type_in("memory-note-input", "I like tea", cx);
+        stand.key("shift-enter", cx);
+        assert!(stand.sent().is_empty(), "a new line saves nothing");
+        stand.draw(cx, |window, cx| window.input("and mint", cx));
+        stand.key("enter", cx);
+        assert_eq!(
+            stand.request().action,
+            MemoryAction::Remember(sovra_core::MemoryNote {
+                text: "I like tea\nand mint".into()
+            })
+        );
+
+        let stand = Stand::with_page(at, scale, page(vec![tea()]), cx);
+        stand.open(0, tea(), cx);
+        stand.correct(" with mint", cx);
+        let stands_by = |cx: &mut _| {
+            stand.draw(cx, |window, cx| {
+                reveal(window, "memory-correction-keys", cx);
+                assert_eq!(window.find("memory-correction-keys").label(), Some(KEYS));
+                assert_eq!(window.find("memory-editor").description(), Some(KEYS));
+            });
+        };
+        stands_by(cx);
+        stand.type_in("memory-correction-input", "", cx);
+        stand.key("enter", cx);
+        assert!(matches!(stand.request().action, MemoryAction::Correct(_)));
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }
 
@@ -808,6 +923,72 @@ fn a_correction_survives_every_way_of_leaving_it(cx: &mut TestAppContext) {
                 "{way}"
             );
         }
+    }
+}
+
+/// Regression: what was opened from a chat did not follow the keyboard, and
+/// Tab went to buttons that were out of sight.
+#[gpui_kit::test]
+fn a_record_opened_from_a_chat_follows_the_keyboard(cx: &mut TestAppContext) {
+    for scale in [100, 200] {
+        let stand = Stand::shell(SMALL, scale, cx);
+        stand.draw(cx, |_, _| ());
+        stand.shell.update(cx, |shell, cx| {
+            shell.open_memory_source(
+                MemoryAction::InspectSource(EpisodeId("episode:tea".into())),
+                cx,
+            );
+        });
+        settle(cx);
+        let ask = stand
+            .sent()
+            .into_iter()
+            .find(|command| matches!(command.action, MemoryAction::InspectSource(_)))
+            .expect("the record is asked for");
+        let record = sovra_core::MemorySourceRecord {
+            episode: Episode {
+                id: EpisodeId("episode:tea".into()),
+                session_id: "old-chat".into(),
+                kind: EpisodeKind::UserMessage,
+                content: "I prefer tea, if there is any. ".repeat(60),
+                occurred_at: Timestamp(1),
+            },
+            metadata: sovra_core::MemorySourceMetadata {
+                detail_count: Some(1),
+                ..Default::default()
+            },
+        };
+        stand.answer(&ask, MemoryReviewResult::Source(record), cx);
+        stand.draw(cx, |window, cx| {
+            let pane = window.find("sovra-memory-source-view").bounds();
+            assert!(
+                window.find("memory-stop-source").bounds().top() > pane.bottom(),
+                "there is something out of sight"
+            );
+            for (key, id) in [
+                ("tab", "memory-source-details"),
+                ("tab", "memory-stop-source"),
+                ("shift-tab", "memory-close-source"),
+                ("shift-tab", "memory-back-chat"),
+            ] {
+                for _ in 0..100 {
+                    window.press(key, cx);
+                    window.render_frame(cx);
+                    if window.find(id).focused() == Some(true) {
+                        break;
+                    }
+                }
+                window.render_frame(cx);
+                let button = window.find(id);
+                assert_eq!(button.focused(), Some(true), "{key} comes to {id}");
+                let at = button.bounds();
+                assert!(
+                    button.visible() && at.top() >= pane.top() && at.bottom() <= pane.bottom(),
+                    "{id} is out of sight at {scale}%: {at:?} in {pane:?}"
+                );
+            }
+        });
+        cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
     }
 }
 
@@ -1465,26 +1646,90 @@ fn mums_group() -> sovra_core::group::GroupState {
     sovra_core::group::fold(group, [&genesis], &AcceptAll)
 }
 
+const FOR_THE_GROUP: &str = "Mum's dentist is Dr Patel";
+
+/// A detail is open in Mum's group, and its words for the group are in the box.
+fn about_to_share(
+    at: (f32, f32),
+    there_already: Vec<sovra_core::group::SharedDetail>,
+    cx: &mut TestAppContext,
+) -> Stand {
+    let stand = Stand::shell(at, 100, cx);
+    group_says(
+        &stand,
+        sovra_core::group::GroupEvent::Loaded {
+            this_computer: sovra_core::group::DeviceId([1; 32]),
+            group: Some(mums_group()),
+        },
+        cx,
+    );
+    group_says(
+        &stand,
+        sovra_core::group::GroupEvent::Knowledge(there_already),
+        cx,
+    );
+    let mut dentist = saved("fact:tea", "User's dentist is Dr Patel");
+    dentist.entities = vec!["user".into(), "Dr Patel".into()];
+    stand.arrive(page(vec![dentist.clone()]), cx);
+    stand.open(0, dentist, cx);
+    stand.press("memory-share", cx);
+    stand
+}
+
+fn group_says(stand: &Stand, event: sovra_core::group::GroupEvent, cx: &mut TestAppContext) {
+    stand.tell(Event::Group(Box::new(event)), cx);
+}
+
+/// Mum shared this, and her computer saved it.
+fn in_the_group(
+    number: u8,
+    status: sovra_core::group::DetailStatus,
+) -> sovra_core::group::SharedDetail {
+    use sovra_core::group::{DeviceId, OpHash, PersonId, SharedDetail, Space};
+    SharedDetail {
+        id: OpHash([number; 32]),
+        text: FOR_THE_GROUP.into(),
+        about: vec![],
+        author: DeviceId([1; 32]),
+        person: Some(PersonId([10; 32])),
+        shared_by: "Mum".into(),
+        computer: "Mum's laptop".into(),
+        shared_at: Timestamp(2),
+        valid_at: None,
+        replaces: vec![],
+        status,
+        agreed_by: std::collections::BTreeSet::default(),
+        from_former_member: false,
+        space: Space::Group,
+    }
+}
+
+/// What went to the group since the last look.
+fn shares(stand: &Stand) -> Vec<(String, Vec<String>)> {
+    std::iter::from_fn(|| stand.commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Group(sovra_core::group::GroupCommand::Share { text, about, .. }) => {
+                Some((text, about))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn words_to_share(stand: &Stand, cx: &mut TestAppContext) -> String {
+    let view = stand.view(cx);
+    cx.update(|cx| view.read(cx).share_draft.read(cx).value().to_string())
+}
+
+/// Regression: it said "Shared" as soon as the request had left the page.
 #[gpui_kit::test]
 fn a_saved_detail_can_be_reworded_and_shared_with_the_group(cx: &mut TestAppContext) {
+    use sovra_core::group::{DetailStatus, GroupEvent};
     for at in [SMALL, (1280., 900.)] {
-        let stand = Stand::shell(at, 100, cx);
-        stand.tell(
-            Event::Group(Box::new(sovra_core::group::GroupEvent::Loaded {
-                this_computer: sovra_core::group::DeviceId([1; 32]),
-                group: Some(mums_group()),
-            })),
-            cx,
-        );
-        let mut dentist = saved("fact:tea", "User's dentist is Dr Patel");
-        dentist.entities = vec!["user".into(), "Dr Patel".into()];
-        stand.arrive(page(vec![dentist.clone()]), cx);
-        stand.open(0, dentist, cx);
-        stand.press("memory-share", cx);
-        let view = stand.view(cx);
+        let stand = about_to_share(at, vec![], cx);
         assert_eq!(
-            cx.update(|cx| view.read(cx).share_draft.read(cx).value().to_string()),
-            "Mum's dentist is Dr Patel",
+            words_to_share(&stand, cx),
+            FOR_THE_GROUP,
             "reworded for the group"
         );
         assert!(
@@ -1493,29 +1738,35 @@ fn a_saved_detail_can_be_reworded_and_shared_with_the_group(cx: &mut TestAppCont
                 .starts_with("Everyone in Family will see this")
         );
         stand.press("memory-share-confirm", cx);
-        let shared =
-            std::iter::from_fn(|| stand.commands.try_recv().ok()).find_map(
-                |command| match command {
-                    Command::Group(sovra_core::group::GroupCommand::Share {
-                        text, about, ..
-                    }) => Some((text, about)),
-                    _ => None,
-                },
-            );
         assert_eq!(
-            shared,
-            Some((
-                "Mum's dentist is Dr Patel".to_owned(),
+            shares(&stand),
+            [(
+                FOR_THE_GROUP.to_owned(),
                 vec!["Mum".to_owned(), "Dr Patel".to_owned()]
-            )),
+            )],
             "{at:?}"
         );
+        // Not shared before the group has it, and not sent twice.
+        assert!(!stand.there("memory-action-notice", cx));
+        assert_eq!(
+            stand.label("memory-share-confirm", cx),
+            "Sharing with Family…"
+        );
+        stand.press("memory-share-confirm", cx);
+        assert!(shares(&stand).is_empty());
+
+        group_says(
+            &stand,
+            GroupEvent::Knowledge(vec![in_the_group(1, DetailStatus::Current)]),
+            cx,
+        );
+        assert!(!stand.there("memory-share-group", cx));
         // It is said where it was pressed: in sight, without scrolling.
         stand.draw(cx, |window, _| {
             let said = window.find("memory-action-notice");
             assert_eq!(
                 said.label(),
-                Some("Shared with Family. Their helpers can use it now.")
+                Some("Shared with Family. Their computers get it as soon as they are connected.")
             );
             let pane = window.find("sovra-knowledge-view").bounds();
             assert!(said.visible());
@@ -1524,4 +1775,81 @@ fn a_saved_detail_can_be_reworded_and_shared_with_the_group(cx: &mut TestAppCont
             assert!(said.bounds().top() >= detail.top());
         });
     }
+}
+
+#[gpui_kit::test]
+fn a_share_that_is_refused_says_why_and_keeps_its_words(cx: &mut TestAppContext) {
+    use sovra_core::group::{DetailStatus, GroupEvent, GroupProblem};
+    let refusal = || {
+        GroupEvent::Problem(GroupProblem::Other(
+            "Nothing was shared because this computer couldn't save it: the disk is full.".into(),
+        ))
+    };
+    for at in [SMALL, WIDE] {
+        let stand = about_to_share(at, vec![], cx);
+        stand.press("memory-share-confirm", cx);
+        assert_eq!(shares(&stand).len(), 1);
+        group_says(&stand, refusal(), cx);
+        let problem = stand.label("memory-action-problem", cx);
+        assert!(problem.starts_with("That was not shared."), "{problem}");
+        assert!(problem.contains("the disk is full"), "{problem}");
+        assert!(!stand.there("memory-action-notice", cx));
+        assert_eq!(words_to_share(&stand, cx), FOR_THE_GROUP);
+
+        // The same refusal again is an answer of its own.
+        stand.press("memory-share-confirm", cx);
+        assert_eq!(shares(&stand).len(), 1);
+        assert!(!stand.there("memory-action-problem", cx));
+        group_says(&stand, refusal(), cx);
+        assert!(
+            stand
+                .label("memory-action-problem", cx)
+                .contains("the disk is full")
+        );
+
+        // Another try, and the page is left before the answer.
+        stand.press("memory-share-confirm", cx);
+        assert_eq!(shares(&stand).len(), 1);
+        stand.press("memory-close", cx);
+        group_says(
+            &stand,
+            GroupEvent::Knowledge(vec![in_the_group(1, DetailStatus::Current)]),
+            cx,
+        );
+        assert!(
+            stand
+                .label("memory-action-notice", cx)
+                .starts_with("Shared with Family.")
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_share_without_an_answer_is_never_called_shared(cx: &mut TestAppContext) {
+    use sovra_core::group::{DetailStatus, GroupEvent};
+    // The same words were shared once and taken back: that is not the answer.
+    let earlier = || in_the_group(1, DetailStatus::Withdrawn);
+    let stand = about_to_share(SMALL, vec![earlier()], cx);
+    stand.press("memory-share-confirm", cx);
+    assert_eq!(shares(&stand).len(), 1);
+    group_says(&stand, GroupEvent::Knowledge(vec![earlier()]), cx);
+    assert!(!stand.there("memory-action-notice", cx));
+    rest(20_000, cx);
+    assert!(!stand.there("memory-action-notice", cx));
+    let unknown = stand.label("memory-action-problem", cx);
+    assert!(unknown.contains("not known yet"), "{unknown}");
+    assert!(unknown.contains("Groups"), "{unknown}");
+    assert_eq!(words_to_share(&stand, cx), FOR_THE_GROUP);
+    // It can still come later.
+    group_says(
+        &stand,
+        GroupEvent::Knowledge(vec![in_the_group(2, DetailStatus::Current), earlier()]),
+        cx,
+    );
+    assert!(
+        stand
+            .label("memory-action-notice", cx)
+            .starts_with("Shared with Family.")
+    );
+    assert!(!stand.there("memory-share-group", cx));
 }

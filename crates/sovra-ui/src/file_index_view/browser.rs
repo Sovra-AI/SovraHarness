@@ -421,32 +421,100 @@ fn find(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
         }))
 }
 
+/// Why files can be missing although nothing hides them.
+fn unfinished(page: &CatalogPage) -> Option<&'static str> {
+    let any = |wanted: &[IndexStatus]| {
+        page.coverage
+            .iter()
+            .any(|scope| wanted.contains(&scope.status))
+    };
+    if any(&[IndexStatus::Pending, IndexStatus::Scanning]) {
+        Some("Reading is not finished, so files can be missing here. Press Reload to look again.")
+    } else if any(&[
+        IndexStatus::Cancelled,
+        IndexStatus::Interrupted,
+        IndexStatus::Failed,
+    ]) {
+        // Looking again shows no more of them.
+        Some(
+            "Reading did not get to the end, so files can be missing here. Read the folder again to find them.",
+        )
+    } else {
+        None
+    }
+}
+
+/// An empty list: what was looked for, each choice that can hide a file, and
+/// the press that takes that choice back.
+fn nothing_shows(
+    shell: &Shell,
+    unfinished: Option<&'static str>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let t = design::tokens(cx);
+    let filter = &shell.file_index.state.browser.query.filter;
+    let kind = KINDS
+        .iter()
+        .find(|(_, _, extraction)| extraction.is_some() && *extraction == filter.extraction)
+        .map(|(_, label, _)| *label);
+    let capitals = filter.match_case && filter.name_contains.is_some();
+    let mut said = vec![match (&filter.name_contains, kind) {
+        (Some(name), Some(kind)) => {
+            format!("No file under “{kind}” has “{name}” in its name.")
+        }
+        (Some(name), None) => format!("No file here has “{name}” in its name."),
+        (None, Some(kind)) => format!("There are no files under “{kind}”."),
+        (None, None) if unfinished.is_some() => "There are no files to show yet.".into(),
+        (None, None) => "There are no files here that Sovra can show. Add some to the folder on your computer, and they appear here.".into(),
+    }];
+    if capitals {
+        said.push("Capital letters have to match.".into());
+    }
+    said.extend(unfinished.map(str::to_owned));
+    if filter.name_contains.is_some() && kind.is_none() && !capitals && unfinished.is_none() {
+        said.push("Try a shorter part of it.".into());
+    }
+    let every_kind = kind.map(|_| {
+        design::in_sight(
+            design::calm_button("inventory-show-every-kind", "Look at all files", cx).on_click(
+                cx.listener(|shell, _, _, cx| {
+                    shell.file_index.browser.extraction = None;
+                    shell.reload_index_inventory(cx);
+                }),
+            ),
+        )
+    });
+    let any_capitals = capitals.then(|| {
+        design::in_sight(
+            design::calm_button("inventory-ignore-case", "Ignore capital letters", cx).on_click(
+                cx.listener(|shell, _, _, cx| {
+                    shell.file_index.browser.match_case = false;
+                    shell.reload_index_inventory(cx);
+                }),
+            ),
+        )
+    });
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .gap(t.space.small)
+        .child(bits::progress("index-inventory-empty", said.join(" "), cx))
+        .children((every_kind.is_some() || any_capitals.is_some()).then(|| {
+            bits::presses(cx)
+                .children(every_kind)
+                .children(any_capitals)
+        }))
+        .into_any_element()
+}
+
 fn files(shell: &Shell, page: &CatalogPage, cx: &mut Context<Shell>) -> AnyElement {
     let t = design::tokens(cx);
     let view = &shell.file_index.browser;
     let loading = shell.file_index.state.browser.loading;
-    let reading = page
-        .coverage
-        .iter()
-        .any(|scope| scope.status != IndexStatus::Ready);
+    let unfinished = unfinished(page);
     let list = v_flex().w_full().min_w_0().gap(t.space.hair);
     if page.files.is_empty() {
-        let filter = &shell.file_index.state.browser.query.filter;
-        let words = match (&filter.name_contains, filter.extraction) {
-            (Some(name), _) => {
-                format!("No file here has “{name}” in its name. Try a shorter part of it.")
-            }
-            (None, Some(_)) => "There are no files like that. Choose All to see every file.".into(),
-            (None, None) if reading => {
-                "Sovra has not read this far yet. Press Reload in a moment.".into()
-            }
-            (None, None) => {
-                "There are no files here that Sovra can show. Add some to the folder on your computer, and they appear here.".to_owned()
-            }
-        };
-        return list
-            .child(bits::progress("index-inventory-empty", words, cx))
-            .into_any_element();
+        return nothing_shows(shell, unfinished, cx);
     }
     let pages = view.cursors.len() > 1 || page.next_cursor.is_some();
     let mut count = words::files(page.total_files);
@@ -455,14 +523,7 @@ fn files(shell: &Shell, page: &CatalogPage, cx: &mut Context<Shell>) -> AnyEleme
     }
     let every = view.root.is_none();
     list.child(bits::progress("index-inventory-count", count, cx))
-        .children(reading.then(|| {
-            bits::note(
-                "index-inventory-reading",
-                "Reading is not finished, so files can be missing here. Press Reload to look again.",
-                Role::Note,
-                cx,
-            )
-        }))
+        .children(unfinished.map(|why| bits::note("index-inventory-reading", why, Role::Note, cx)))
         .children(
             page.files
                 .iter()
@@ -1284,5 +1345,93 @@ mod tests {
             assert_eq!(asked.name_contains, None, "{id}");
             assert_eq!(asked.roots, roots, "{id}");
         }
+    }
+
+    /// Regression: the name alone was blamed when another choice hid the file.
+    #[gpui_kit::test]
+    fn an_empty_list_names_what_hides_the_files_and_takes_it_back(cx: &mut TestAppContext) {
+        let shown = Page::open(vec![root()], (640., 420.), 100, cx);
+        shown.press("browse-index-r", cx);
+        // Opening the folder asks for its files too; only later answers count here.
+        shown.asked();
+        let empty = |status: IndexStatus| {
+            let mut folder = root();
+            folder.status = status;
+            CatalogPage {
+                total_files: 0,
+                files: vec![],
+                next_cursor: None,
+                has_more: false,
+                coverage: vec![(&folder).into()],
+                ..page()
+            }
+        };
+        let look = |name: &str,
+                    extraction: Option<ExtractionState>,
+                    match_case: bool,
+                    status: IndexStatus,
+                    cx: &mut TestAppContext| {
+            let name = name.to_owned();
+            shown.change(cx, |shell, window, cx| {
+                let view = &mut shell.file_index.browser;
+                view.extraction = extraction;
+                view.match_case = match_case;
+                view.name
+                    .update(cx, |input, cx| input.set_value(name, window, cx));
+                shell.reload_index_inventory(cx);
+            });
+            let request_id = asked_for_files(&shown);
+            shown.tell(
+                IndexEvent::Browsed {
+                    request_id,
+                    result: Ok(empty(status)),
+                },
+                cx,
+            );
+            shown.see(cx, |window| {
+                (
+                    told(window, "index-inventory-empty").1,
+                    window.try_find("inventory-show-every-kind").is_some(),
+                    window.try_find("inventory-ignore-case").is_some(),
+                )
+            })
+        };
+        let failed = Some(ExtractionState::Failed);
+        assert_eq!(
+            look("plan", None, false, IndexStatus::Ready, cx),
+            (
+                "No file here has “plan” in its name. Try a shorter part of it.".into(),
+                false,
+                false
+            )
+        );
+        assert_eq!(
+            look("plan", failed, true, IndexStatus::Ready, cx),
+            (
+                "No file under “Could not be read” has “plan” in its name. Capital letters have to match.".into(),
+                true,
+                true
+            )
+        );
+        shown.press("inventory-ignore-case", cx);
+        let asked = first_filter(&shown);
+        assert!(!asked.match_case);
+        assert_eq!(asked.name_contains.as_deref(), Some("plan"));
+        look("plan", failed, false, IndexStatus::Ready, cx);
+        shown.press("inventory-show-every-kind", cx);
+        let asked = first_filter(&shown);
+        assert_eq!(asked.extraction, None);
+        assert_eq!(asked.name_contains.as_deref(), Some("plan"));
+        let (words, ..) = look("plan", None, false, IndexStatus::Scanning, cx);
+        assert!(words.contains("Reading is not finished"), "{words}");
+        assert!(words.contains("Press Reload"), "{words}");
+        let (words, ..) = look("plan", None, false, IndexStatus::Cancelled, cx);
+        assert!(words.contains("did not get to the end"), "{words}");
+        assert!(!words.contains("Press Reload"), "{words}");
+        let (words, ..) = look("", None, false, IndexStatus::Pending, cx);
+        assert!(
+            words.starts_with("There are no files to show yet."),
+            "{words}"
+        );
     }
 }
