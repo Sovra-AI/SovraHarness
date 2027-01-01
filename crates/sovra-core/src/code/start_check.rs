@@ -3,7 +3,8 @@
 //! because the words and the order of the checks live here.
 
 use super::engine::{HelperAction, HelperRow, HelperState};
-use super::starting_point::{self, BUSY_QUESTION};
+use super::secret_files;
+use super::starting_point::{self, Agreed, BUSY_QUESTION};
 
 /// What a person has filled in where an agent is started.
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +85,16 @@ impl NotReady {
     }
 }
 
+/// A file that holds something that looks like a password or key, in the question
+/// before a starting point is saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecretFile {
+    /// From the top of the project.
+    pub path: String,
+    /// The person ticked it: save it all the same.
+    pub include: bool,
+}
+
 /// A question asked before an agent starts. Nothing starts until it is answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartQuestion {
@@ -92,11 +103,15 @@ pub enum StartQuestion {
     },
     /// Its own copy needs a starting point saved first, holding `files` files.
     /// `busy`: another agent is working in the folder. `private`: how many files
-    /// that look private would be left out.
+    /// that look private would be left out. `secret`: the files left out for what is
+    /// in them, each of which the person can include; `files` does not count them.
+    /// `again`: the folder changed after the first yes.
     SaveStartingPoint {
         files: usize,
         busy: bool,
         private: usize,
+        secret: Vec<SecretFile>,
+        again: bool,
     },
     /// Another agent is working in the folder and this one would join it there.
     /// `reason` says why it cannot have its own copy, when that was tried.
@@ -138,7 +153,10 @@ impl StartQuestion {
     pub fn words(&self) -> String {
         match self {
             Self::CreateFolder { .. } => "Create this folder and start the session?".into(),
-            Self::SaveStartingPoint { files, .. } => starting_point::question(*files),
+            Self::SaveStartingPoint { files, secret, .. } => {
+                let included = secret.iter().filter(|file| file.include).count();
+                starting_point::question(files + included)
+            }
             Self::Busy { .. } => BUSY_QUESTION.to_owned(),
             Self::NoCopy { .. } => "Start it without its own copy?".to_owned(),
         }
@@ -148,6 +166,9 @@ impl StartQuestion {
     pub fn note(&self) -> Option<String> {
         match self {
             Self::CreateFolder { folder } => Some(folder.clone()),
+            Self::SaveStartingPoint { again: true, .. } => {
+                Some(secret_files::ASKED_AGAIN.to_owned())
+            }
             Self::SaveStartingPoint { busy: true, .. } => Some(
                 "Another session is working in this folder. Without its own copy, the two could change the same files at the same time."
                     .to_owned(),
@@ -174,6 +195,70 @@ impl StartQuestion {
             Self::SaveStartingPoint { private, .. } => starting_point::private_note(*private),
             Self::CreateFolder { .. } | Self::Busy { .. } | Self::NoCopy { .. } => None,
         }
+    }
+
+    /// The question about the starting point of a folder, from what Sovra found in it.
+    /// `before` is the person's answer when they were asked already: a file they
+    /// chose to include stays chosen.
+    #[must_use]
+    pub fn about_starting_point(
+        files: usize,
+        busy: bool,
+        private: usize,
+        secret: &[String],
+        before: Option<&Agreed>,
+    ) -> Self {
+        Self::SaveStartingPoint {
+            files,
+            busy,
+            private,
+            secret: secret
+                .iter()
+                .map(|path| SecretFile {
+                    path: path.clone(),
+                    include: before.is_some_and(|agreed| agreed.included.contains(path)),
+                })
+                .collect(),
+            again: before.is_some(),
+        }
+    }
+
+    /// The files a starting point would leave out for what is in them.
+    pub fn secret(&self) -> &[SecretFile] {
+        match self {
+            Self::SaveStartingPoint { secret, .. } => secret,
+            Self::CreateFolder { .. } | Self::Busy { .. } | Self::NoCopy { .. } => &[],
+        }
+    }
+
+    /// Ticks or unticks the file at `index` of [`Self::secret`].
+    pub fn include(&mut self, index: usize, include: bool) {
+        if let Self::SaveStartingPoint { secret, .. } = self
+            && let Some(file) = secret.get_mut(index)
+        {
+            file.include = include;
+        }
+    }
+
+    /// What a yes to this question agrees to, file by file.
+    #[must_use]
+    pub fn agreed(&self) -> Agreed {
+        let chosen = |include: bool| {
+            self.secret()
+                .iter()
+                .filter(|file| file.include == include)
+                .map(|file| file.path.clone())
+                .collect()
+        };
+        Agreed {
+            left_out: chosen(false),
+            included: chosen(true),
+        }
+    }
+
+    /// Said above the files in [`Self::secret`], if there are any.
+    pub fn secret_note(&self) -> Option<String> {
+        secret_files::left_out_note(self.secret().len())
     }
 
     /// The answers, in the order they are offered, each with its button's words.
@@ -277,16 +362,8 @@ mod tests {
     #[test]
     fn every_question_ends_with_an_answer_that_starts_nothing() {
         let questions = [
-            StartQuestion::SaveStartingPoint {
-                files: 12,
-                busy: false,
-                private: 0,
-            },
-            StartQuestion::SaveStartingPoint {
-                files: 12,
-                busy: true,
-                private: 2,
-            },
+            StartQuestion::about_starting_point(12, false, 0, &[], None),
+            StartQuestion::about_starting_point(12, true, 2, &["config.js".into()], None),
             StartQuestion::Busy { reason: None },
             StartQuestion::Busy {
                 reason: Some("This folder holds more than 1 GB.".into()),
@@ -303,10 +380,11 @@ mod tests {
             );
             assert!(question.words().ends_with('?'), "{question:?}");
             let said = format!(
-                "{} {} {} {}",
+                "{} {} {} {} {}",
                 question.words(),
                 question.note().unwrap_or_default(),
                 question.left_out().unwrap_or_default(),
+                question.secret_note().unwrap_or_default(),
                 answers
                     .iter()
                     .map(|(_, label)| *label)
@@ -341,6 +419,40 @@ mod tests {
                 .iter()
                 .all(|(a, _)| *a != StartAnswer::Save)
         }));
+    }
+
+    #[test]
+    fn a_file_with_a_password_is_left_out_until_the_person_ticks_it() {
+        let found = ["config.js".to_owned(), "notes/keys.txt".to_owned()];
+        let mut question = StartQuestion::about_starting_point(12, false, 0, &found, None);
+        assert!(question.words().contains("(12 files)"));
+        assert!(question.secret_note().is_some());
+        assert_eq!(question.agreed().left_out, found);
+        assert_eq!(question.agreed().included, Vec::<String>::new());
+
+        question.include(0, true);
+        question.include(9, true);
+        assert!(
+            question.words().contains("(13 files)"),
+            "counted once ticked"
+        );
+        let agreed = question.agreed();
+        assert_eq!(agreed.included, ["config.js"]);
+        assert_eq!(agreed.left_out, ["notes/keys.txt"]);
+        assert!(agreed.covers(&found));
+        assert!(!agreed.covers(&["new.js".to_owned()]));
+        assert_eq!(agreed.not_included(found.to_vec()), ["notes/keys.txt"]);
+
+        // Asked once more, with one file more: the tick is kept and it says why.
+        let more = [found[0].clone(), found[1].clone(), "new.js".to_owned()];
+        let again = StartQuestion::about_starting_point(12, false, 0, &more, Some(&agreed));
+        assert_eq!(again.agreed().included, ["config.js"]);
+        assert_eq!(again.agreed().left_out, ["notes/keys.txt", "new.js"]);
+        assert_eq!(again.note().as_deref(), Some(secret_files::ASKED_AGAIN));
+        assert_eq!(
+            StartQuestion::Busy { reason: None }.agreed(),
+            Agreed::default()
+        );
     }
 
     #[test]

@@ -296,6 +296,9 @@ pub struct AdkHarness {
     chat_media_widgets: chat_media::CollectedMedia,
     /// Skills the model may apply unasked; appended only while `load_skill` is offered.
     skill_guide: Option<String>,
+    /// What `load_skill` reads, kept so that [`AdkHarness::with_skill`] can tell it
+    /// which skill the person picked.
+    skill_loader: Option<skills::LoadSkill>,
     /// Connected tool name → its own title, so the work log shows the title.
     tool_titles: Arc<HashMap<String, String>>,
     /// The model's context window from the catalogue, when known; Code sessions
@@ -465,9 +468,15 @@ impl AdkHarness {
                 )));
             }
         }
+        let mut tools = self.base_tools.clone();
+        if let Some(loader) = &self.skill_loader {
+            for tool in tools.iter_mut().filter(|tool| tool.name() == "load_skill") {
+                *tool = Arc::new(loader.for_picked(skill));
+            }
+        }
         self.rebuild(
             format!("{}\n\n{}", self.base_instruction, skill.instruction_block()),
-            self.base_tools.clone(),
+            tools,
         )
     }
 
@@ -488,11 +497,13 @@ impl AdkHarness {
         tools.retain(|tool| tool.name() != "load_skill");
         let mut scoped = self.clone();
         scoped.skill_guide = None;
+        scoped.skill_loader = None;
         if self.tools_enabled {
             let available = self.skill_capabilities();
             scoped.skill_guide = catalog.auto_apply_guide(&available);
             let mut loader = skills::LoadSkill::new(catalog, available);
             loader.resources = resources;
+            scoped.skill_loader = Some(loader.clone());
             tools.push(Arc::new(loader));
         }
         scoped.rebuild(self.base_instruction.clone(), tools)
@@ -1108,6 +1119,7 @@ impl AdkHarness {
             .chat_media_widgets
             .clone_from(&self.chat_media_widgets);
         built.skill_guide.clone_from(&self.skill_guide);
+        built.skill_loader.clone_from(&self.skill_loader);
         built.file_reader.clone_from(&self.file_reader);
         built.page_viewer.clone_from(&self.page_viewer);
         built.memory_output = self.memory_output;
@@ -1256,6 +1268,7 @@ impl AdkHarness {
             chat_media_provider: None,
             chat_media_widgets: chat_media::CollectedMedia::default(),
             skill_guide: None,
+            skill_loader: None,
             context_window: parent.and_then(|parent| parent.context_window),
             research_model: parent.and_then(|parent| parent.research_model.clone()),
             room: parent.map_or_else(admission::Room::default, |parent| parent.room.clone()),

@@ -2,6 +2,7 @@
 //! and whether it gets its own copy are chosen already and can be changed here.
 
 use super::*;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::prelude::FluentBuilder as _;
 use sovra_core::code::AgentStart;
 use sovra_core::code::board;
@@ -12,6 +13,8 @@ use sovra_core::code::start_check::{
 use sovra_core::code::{starting_point::StartingPoint, terminal_agents::Name};
 
 const PROMPT_LABEL: &str = "What the new session should do";
+/// Files with a password in them shown to choose from; the others are left out.
+const MAX_SECRET_SHOWN: usize = 200;
 
 impl CodeView {
     pub(crate) fn has_agent_draft(&self, cx: &App) -> bool {
@@ -463,15 +466,19 @@ impl CodeView {
                 start,
                 files,
                 private,
+                secret,
             } => {
                 let busy = state.board.folder_in_use(&start.folder);
+                // With a yes still in it, the folder changed after that yes.
+                let before = match &start.starting_point {
+                    StartingPoint::Save(agreed) => Some(agreed),
+                    StartingPoint::Ask | StartingPoint::Never => None,
+                };
                 self.ask_about_start(
                     Asked {
-                        question: StartQuestion::SaveStartingPoint {
-                            files: *files,
-                            busy,
-                            private: *private,
-                        },
+                        question: StartQuestion::about_starting_point(
+                            *files, busy, *private, secret, before,
+                        ),
                         start: Some(start.clone()),
                         another: false,
                         unfocused: true,
@@ -522,6 +529,7 @@ impl CodeView {
         let Some(asked) = self.new_agent.question.take() else {
             return;
         };
+        let agreed = asked.question.agreed();
         match (answer, asked.start) {
             // Nothing was sent yet: the words are still in the box.
             (StartAnswer::Wait | StartAnswer::Save | StartAnswer::Create, None) => {}
@@ -557,7 +565,7 @@ impl CodeView {
             (StartAnswer::Save, Some(start)) => {
                 self.dispatch(
                     CodeCommand::StartAgent(AgentStart {
-                        starting_point: StartingPoint::Save,
+                        starting_point: StartingPoint::Save(agreed),
                         ..start
                     }),
                     cx,
@@ -1154,8 +1162,71 @@ impl CodeView {
                     .role(Role::Note)
                     .aria_label(left_out)
             }))
+            .children(Self::secret_files(&asked.question, cx))
             .child(answers)
             .into_any_element()
+    }
+
+    /// The files a starting point leaves out for what is in them, each with a tick
+    /// that includes it all the same.
+    fn secret_files(question: &StartQuestion, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = design::tokens(cx);
+        let note = question.secret_note()?;
+        let files = question.secret();
+        let ticks = files
+            .iter()
+            .take(MAX_SECRET_SHOWN)
+            .enumerate()
+            .map(|(index, file)| {
+                let path = sovra_core::code::visible::visible(&file.path).into_owned();
+                Checkbox::new(("code-new-agent-secret", index))
+                    .cursor_pointer()
+                    .accessibility_label(format!("Include {path} anyway"))
+                    .label(path)
+                    .checked(file.include)
+                    .on_click(cx.listener(move |view, checked: &bool, _, cx| {
+                        if let Some(asked) = &mut view.new_agent.question {
+                            asked.question.include(index, *checked);
+                        }
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
+        let more = files.len().saturating_sub(MAX_SECRET_SHOWN);
+        Some(
+            v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .child(
+                    agents::caption(note.clone(), cx)
+                        .id("code-new-agent-secret-note")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(note)
+                        .text_color(cx.theme().warning),
+                )
+                .child(
+                    v_flex()
+                        .id("code-new-agent-secret-files")
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label("Files left out for what is in them. Tick one to include it")
+                        .w_full()
+                        .min_w_0()
+                        .max_h(t.chat.thinking_max_height)
+                        .overflow_y_scroll()
+                        .gap(t.space.compact)
+                        .children(ticks)
+                        .children((more > 0).then(|| {
+                            agents::caption(
+                                format!("{more} more are left out. They are not listed here."),
+                                cx,
+                            )
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 }
 

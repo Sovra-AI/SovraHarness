@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::{
-    CodeSkill, MAX_CODE_SKILLS, autoinvoke, flag, guidance, listed, mentioned, merge, model_output,
-    skill_id, skill_roots,
+    CodeSkill, MAX_CODE_SKILLS, autoinvoke, flag, for_this_request, guidance, listed, mentioned,
+    merge, model_output, no_such_skill, skill_id, skill_roots,
 };
 
 fn skill(id: &str, description: Option<&str>) -> CodeSkill {
@@ -59,6 +59,14 @@ fn flags_read_like_opencode() {
     assert_eq!(autoinvoke(None, Some(&json!(true))), Some(false));
     assert_eq!(autoinvoke(None, Some(&json!(false))), None);
     assert_eq!(autoinvoke(None, None), None);
+    // The switch on Sovra's Skills page is the person's own choice, so it wins.
+    let switched_off = json!({ "sovra-auto-apply": "false", "opencode/autoinvoke": "true" });
+    assert_eq!(autoinvoke(Some(&switched_off), None), Some(false));
+    let switched_on = json!({ "sovra-auto-apply": "true" });
+    assert_eq!(
+        autoinvoke(Some(&switched_on), Some(&json!(true))),
+        Some(true)
+    );
 }
 
 #[test]
@@ -129,6 +137,29 @@ fn later_skills_replace_earlier_ones_and_the_total_is_bounded() {
 
     let many = (0..MAX_CODE_SKILLS + 5).map(|n| skill(&format!("s{n:04}"), None));
     assert_eq!(merge(many).len(), MAX_CODE_SKILLS);
+}
+
+#[test]
+fn a_skill_kept_for_the_developer_loads_only_in_a_request_that_names_it() {
+    let found = || {
+        let mut kept = skill("release", Some("Ship a version"));
+        kept.autoinvoke = Some(false);
+        vec![
+            skill("audit", Some("Check dependencies")),
+            skill("bare", None),
+            kept,
+        ]
+    };
+    let ids = |prompt: &str| -> Vec<String> {
+        for_this_request(found(), prompt)
+            .into_iter()
+            .map(|skill| skill.id)
+            .collect()
+    };
+    assert_eq!(ids("Do the release, please"), ["audit"]);
+    assert_eq!(ids("@release ship 1.2"), ["audit", "release"]);
+    assert_eq!(ids("Use @bare."), ["audit", "bare"]);
+    assert!(no_such_skill("release").contains("@release"));
 }
 
 #[test]

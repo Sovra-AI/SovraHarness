@@ -240,7 +240,8 @@ pub struct Skill {
     pub requires_input: bool,
     pub enabled: bool,
     /// The model may load this procedure on its own when a request matches its description.
-    /// Off for procedures whose guidance routing and tool descriptions already provide.
+    /// Off for procedures whose guidance routing and tool descriptions already provide, and
+    /// for a skill its person wants to pick themselves: see [`Skill::only_when_picked`].
     #[serde(default = "default_auto_apply")]
     pub auto_apply: bool,
     pub builtin: bool,
@@ -563,6 +564,20 @@ pub struct SkillInvocation<'a> {
 }
 
 impl Skill {
+    /// Whether only the person starts this skill, from the / menu, by `/name` or with
+    /// **Try in chat**: it is their own or came from someone else, and automatic use is off.
+    ///
+    /// A built-in with automatic use off is a different thing. It is only left off the
+    /// standing list to keep that short, and the model may still look it up and load it.
+    pub const fn only_when_picked(&self) -> bool {
+        !self.builtin && !self.auto_apply
+    }
+
+    /// Whether the model may find this procedure and load it without being told to.
+    pub fn open_to_the_model(&self, available: &[String]) -> bool {
+        self.runnable_with(available) && !self.only_when_picked()
+    }
+
     /// A procedure is offered only when every tool it names is present in this turn.
     pub fn runnable_with(&self, available: &[String]) -> bool {
         self.enabled

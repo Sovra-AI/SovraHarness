@@ -18,7 +18,7 @@ additional destinations; it is not a network allowlist.
 | Your storage bucket (the address you give on the Training page) | **Back up now**, or a finished run with **Back up finished models** on | One signed upload per file: a finished model trained here, its GGUF form and a short description. Nothing else is sent and nothing is read back. The address must be `https://` unless it is on this computer. Off until you save a bucket. See [Training](training.md#back-up-to-your-own-storage-bucket). |
 | OpenAI-compatible and Anthropic endpoints | When configured and used, also by a step of a [workflow](workflows.md#ask-the-ai) that asks the AI, at a set time too | Model inputs go to the configured URL. Check the destination before saving a connection. |
 | Gemini (`generativelanguage.googleapis.com`) | Chat only when no model is selected in Models and a Gemini key is set | Model inputs. `GEMINI_API_KEY` is used first; a blank value does not hide `GOOGLE_API_KEY`. A model selected in Models is used instead and does not call Gemini. Unset both variables to stop this path. |
-| Mwmbl (`api.mwmbl.org`), English Wikipedia (`en.wikipedia.org`), optional SearXNG | Helper web search and Code search; scheduled research | Search queries. **Web search** under Settings → Memory & tools starts on and covers chat and Code. `SOVRA_SEARXNG_URL` adds one more source and does not turn the others off. Scheduled research does not follow that switch: remove those tasks separately. |
+| Mwmbl (`api.mwmbl.org`), English Wikipedia (`en.wikipedia.org`), optional SearXNG | Helper web search and Code search; scheduled research | Search queries. **Web search** under Settings → Memory & tools starts on and covers chat, Code and scheduled research. `SOVRA_SEARXNG_URL` adds one more source and does not turn the others off. |
 | Public web pages | Reading a chosen search result | Requests to the selected URLs. Before the request, on every redirect, and after DNS, the reader refuses this computer, loopback, link-local, private, and other non-public addresses. |
 | Google OAuth and APIs | Sign-in and connected Google tools | Consent, mail drafts, calendar events, contacts, tasks, and requested files. Disconnect or disable individual services. |
 | Microsoft sign-in and Graph | Sign-in and enabled Microsoft tools | Account consent and requested mail, calendar, files and other enabled service data. Disconnect in Connections; see [Microsoft 365](microsoft-365.md). |
@@ -61,7 +61,7 @@ executable, on this computer's processor; only its files are downloaded, once.
    start other programs separately. See [local model setup](local-models.md).
 2. Choose its local connection in Models and remove unused remote connections,
    including the default OpenRouter connection if you do not want catalog requests.
-3. Turn off **Web search** under Settings → Memory & tools, and remove scheduled research tasks. That switch also covers Code.
+3. Turn off **Web search** under Settings → Memory & tools. That switch also covers Code and scheduled research: those tasks wait and send nothing while it is off.
 4. Leave Laya downloaded or use the quick rules; neither sends your messages anywhere.
 5. Leave unused cloud credentials and `SOVRA_SEARXNG_URL` unset.
 6. Disconnect messaging, Google, Microsoft, GitHub, online storage and remote MCP services. Review local

@@ -980,7 +980,11 @@ person was shown by name, and only after they agreed: one local step in the proj
 own history, without the person's hooks or signing. A paired phone can do it only after
 its person confirmed the same question, naming the same files, and only when every file
 name shows exactly as it would be saved; the computer refuses any other list, so a phone
-never saves more than the window would. It is
+never saves more than the window would. **Save these changes** and **Bring into project** also
+look for passwords and keys that the project's history does not hold yet, in exactly what is
+about to be saved, including the steps an agent saved in its own copy. Such files are named and
+go in only after a separate yes at the computer; a paired phone cannot give it. What a person
+saves with **Save a checkpoint…** or in a terminal is not checked. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask this session to fit its work to the project** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
@@ -1004,10 +1008,14 @@ Files whose names usually hold a password or key (`.env`, `.env.*` except the
 `.example`, `.sample` and `.template` forms, `*.pem`, `*.p12`, `*.pfx`, `id_rsa*`,
 `id_ed25519*`, `.npmrc`, `.netrc`, `.pypirc`, `.aws/`, `.ssh/`) are left out too,
 counted in the question, and written to the project's `.git/info/exclude` so later
-saves of an agent's work skip them. This is a list of names, not a scan of
-contents: a secret in a file with any other name is saved into that local history
-like any other file, and it leaves with the project if the person or an agent later
-publishes it. Nothing is sent anywhere by the save itself. The save does not run the
+saves of an agent's work skip them. Sovra also looks inside the other
+files, on this computer, for something that looks like a password or key. Such files are named
+in the question, left out and written to the same list unless the person ticks them. What Git
+has taken in is checked again, and exactly that state is saved; if another such file turns up,
+nothing is saved and the person is asked again. The check is a help, not a guarantee: it reads
+the first 1 MB of plain text files only and knows common forms of keys and passwords. A secret
+it misses is saved into that local history and leaves with the project if the person or an agent
+later publishes it. Nothing is sent anywhere by the save itself. The save does not run the
 person's Git hooks or commit signing. A save that fails part way is undone: a `.git`
 folder Sovra created in that call is deleted (only when none existed before it), and
 an existing empty history gets its index put back. When Git has no name or email
@@ -1043,7 +1051,8 @@ When Chat prepares a new coding project, a named folder lookup scans local
 directory names under the home folder, up to five levels deep. It skips hidden
 directories and symbolic links while scanning. An explicit path or picked
 folder is checked directly. The lookup reads no project file contents. Requested
-web research uses the web search setting and skill. The query is built from
+web research uses the web search setting and skill. Scheduled research follows the same
+setting: while it is off, a task neither searches nor sends. The query is built from
 recognized public topics, without sending the folder path or conversation to
 search engines. Sovra can also read public setup guides for that topic.
 The proposed path and results appear in chat history. Check the editable

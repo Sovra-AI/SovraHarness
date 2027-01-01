@@ -86,6 +86,9 @@ pub struct GroupServices {
     /// Where detached encrypted ciphertexts and file chunks are kept.
     /// `None` keeps them in memory for this session (tests).
     pub blobs_dir: Option<std::path::PathBuf>,
+    /// The person's Downloads folder, where shared files are saved.
+    /// `None` saves only to a place the person picks.
+    pub downloads: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for GroupServices {
@@ -1295,6 +1298,7 @@ impl GroupRuntime {
                     spawn: spawn.clone(),
                     changed,
                     blobs,
+                    downloads: services.downloads.map(Arc::from),
                     active_pairing,
                     uploads,
                 },
@@ -2060,6 +2064,7 @@ struct Groups {
     events: Sender<Event>,
     knowledge: GroupKnowledge,
     spawn: Spawn,
+    downloads: Option<Arc<std::path::Path>>,
     active_pairing: Arc<std::sync::Mutex<Option<u64>>>,
     inner: Mutex<Inner>,
     /// This group's place among the groups this computer is in.
@@ -2095,6 +2100,7 @@ struct Shared {
     spawn: Spawn,
     changed: Sender<()>,
     blobs: BlobStore,
+    downloads: Option<Arc<std::path::Path>>,
     active_pairing: Arc<std::sync::Mutex<Option<u64>>>,
     uploads: Arc<Mutex<std::collections::BTreeMap<(GroupId, String), PendingUpload>>>,
 }
@@ -2109,6 +2115,7 @@ impl Groups {
             spawn,
             changed,
             blobs,
+            downloads,
             active_pairing,
             uploads: _,
         } = shared;
@@ -2134,6 +2141,7 @@ impl Groups {
             events,
             knowledge,
             spawn,
+            downloads,
             active_pairing,
             slot,
             shown: std::sync::atomic::AtomicBool::new(false),
@@ -4433,7 +4441,8 @@ impl Groups {
             GroupCommand::SaveFileLocally { id, target_path } => {
                 let groups = self.clone();
                 (self.spawn)(Box::pin(async move {
-                    groups.save_file_locally(id, target_path).await;
+                    // Both outcomes are said on screen where they happen.
+                    let _ = groups.save_file_locally(id, target_path).await;
                 }));
             }
             // The runtime answers this before it gets here. A group has no projects to

@@ -138,7 +138,9 @@ closes it too. Then, in this order:
   its next step"); only while it works does a line say so, with **Stop and switch**.
 - **Saving your work**: one line says **All saved** or how many files changed since the
   last save (click it to see which). **Save a checkpoint…** saves every change (a git
-  commit of the whole project) with a few words about it. **Try an idea on a new branch…**
+  commit of the whole project) with a few words about it. Unlike
+  [the saves Sovra makes for sessions' own copies](coding-agents.md#what-the-password-check-does-not-see),
+  it does not look for passwords in the files. **Try an idea on a new branch…**
   switches this folder to a new Git branch. Everyone working directly in the
   folder sees that branch. For a separate folder, give the session its own copy.
 - **Advanced**, closed until you press it: **Helper style** (OpenCode's agents such as
@@ -259,7 +261,9 @@ only when a task matches.
 
 To use a skill directly, write `@` and its folder name in your request
 (`@release ship 1.2`). A skill without a `description`, or with
-`disable-model-invocation: true`, is only used when you name it. When two folders
+`disable-model-invocation: true`, is only used in a request that names it: the helper
+can neither open it nor read its files otherwise. The same goes for a skill from the
+**Skills** page with **Use it on its own when a request fits** off. When two folders
 hold a skill with the same name, the project's `.opencode` copy wins. Files over
 256 KB are ignored, and a rule that denies `skill` for a name hides that skill.
 

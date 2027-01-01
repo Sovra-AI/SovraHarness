@@ -149,26 +149,31 @@ impl Actor {
     /// A new agent could not have its own copy, or the person has to be asked first.
     /// Nothing was started.
     pub(super) async fn agent_copy_refused(&mut self, start: AgentStart, answer: NoCopyYet) {
-        let event = match (answer, start.starting_point) {
-            (NoCopyYet::Ask { files, private }, StartingPoint::Ask) => {
-                CodeEvent::StartingPointNeeded {
-                    start,
+        let event = match (answer, &start.starting_point) {
+            // After a yes too, when the folder now holds a password nobody was asked about.
+            (
+                NoCopyYet::Ask {
                     files,
                     private,
-                }
-            }
+                    secret,
+                },
+                StartingPoint::Ask | StartingPoint::Save(_),
+            ) => CodeEvent::StartingPointNeeded {
+                start,
+                files,
+                private,
+                secret,
+            },
             // Nobody can be asked from a phone: it is told like any start that failed.
-            (NoCopyYet::Ask { .. }, StartingPoint::Never | StartingPoint::Save) => {
-                CodeEvent::AgentNotStarted {
-                    title: start.title(),
-                    message: NoCopy::NothingSaved.words(),
-                }
-            }
+            (NoCopyYet::Ask { .. }, StartingPoint::Never) => CodeEvent::AgentNotStarted {
+                title: start.title(),
+                message: NoCopy::NothingSaved.words(),
+            },
             (NoCopyYet::No(reason), StartingPoint::Never) => CodeEvent::AgentNotStarted {
                 title: start.title(),
                 message: reason,
             },
-            (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save) => {
+            (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save(_)) => {
                 CodeEvent::CopyNotPossible { start, reason }
             }
         };
@@ -595,7 +600,7 @@ impl Actor {
             bring_in::may_ask(card, busy).map(|()| {
                 card.and_then(|card| match &card.blocked {
                     Some(Blocked::Clash { files, .. }) => Some(files.clone()),
-                    Some(Blocked::Unsaved { .. }) | None => None,
+                    Some(Blocked::Unsaved { .. } | Blocked::Secret { .. }) | None => None,
                 })
             })
         })?;
@@ -618,11 +623,13 @@ impl Actor {
 
     /// Saves exactly the project files the person was shown and agreed to, so this
     /// agent's work can be brought in after them. Never while an agent works in the
-    /// project folder itself.
+    /// project folder itself, and never with something that looks like a password or
+    /// key in a file that is not in `secret`, those the person was told about.
     pub(super) async fn save_project_changes(
         &mut self,
         session_id: String,
         files: Vec<String>,
+        secret: Vec<String>,
     ) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let project = board::project_of(&session);
@@ -663,12 +670,14 @@ impl Actor {
                     SAVE_FAILED.to_owned()
                 })?;
                 let files = bring_in::files_to_save(&files, &unsaved)?;
-                git::save_project_changes(&project, &files)
+                git::save_project_changes(&project, &files, &secret)
                     .await
                     .map_err(|said| {
                         tracing::warn!(git = %said, "the project's changes could not be saved");
                         SAVE_FAILED.to_owned()
-                    })
+                    })?
+                    // A password nobody was asked about: the next try names it.
+                    .ok_or_else(|| bring_in::CHANGED.to_owned())
             };
             let event = match saved.await {
                 Ok(files) => {
@@ -696,8 +705,14 @@ impl Actor {
         Ok(())
     }
 
-    /// Puts the work of a session's own copy into the project it came from.
-    pub(super) async fn bring_in(&mut self, session_id: String) -> Result<(), String> {
+    /// Puts the work of a session's own copy into the project it came from. `include`
+    /// are files the person chose to bring in although something in them looks like a
+    /// password or key.
+    pub(super) async fn bring_in(
+        &mut self,
+        session_id: String,
+        include: Vec<String>,
+    ) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let project = board::project_of(&session);
         if project == session.folder {
@@ -760,7 +775,7 @@ impl Actor {
         let task = self.spawner.spawn(async move {
             let folder = PathBuf::from(&session.folder);
             let project = PathBuf::from(&project);
-            let outcome = git::bring_in(&folder, &project, &name).await;
+            let outcome = git::bring_in(&folder, &project, &name, &include).await;
             // The fresh status first, as every git action reports (see `start_git`).
             if let Ok(status) = git::checkout_status(&folder).await {
                 let _ = events
@@ -783,9 +798,13 @@ impl Actor {
                     session_id: id,
                     message,
                 },
-                Err(git::NotBroughtIn::Unsaved { files }) => CodeEvent::NotBroughtIn {
+                Err(git::NotBroughtIn::Unsaved { files, secret }) => CodeEvent::NotBroughtIn {
                     session_id: id,
-                    blocked: Blocked::Unsaved { files },
+                    blocked: Blocked::Unsaved { files, secret },
+                },
+                Err(git::NotBroughtIn::Secret { files }) => CodeEvent::NotBroughtIn {
+                    session_id: id,
+                    blocked: Blocked::Secret { files },
                 },
                 Err(git::NotBroughtIn::Clash { files, branches }) => {
                     let agents = events.with_board(|board| {
@@ -865,6 +884,8 @@ pub(super) enum NoCopyYet {
         files: usize,
         /// Files that look private and would be left out.
         private: usize,
+        /// Files that hold something that looks like a password or key.
+        secret: Vec<String>,
     },
     /// The reason, in words for the person.
     No(String),
@@ -881,20 +902,43 @@ async fn copy_for(
     let no = |error: git::CopyError| NoCopyYet::No(error.words());
     match git::copy_state(source, home).await.map_err(no)? {
         git::CopyState::Ready => Ok(()),
-        git::CopyState::NeedsStartingPoint { files, private, .. } => {
-            if start.starting_point != StartingPoint::Save {
-                return Err(NoCopyYet::Ask { files, private });
+        git::CopyState::NeedsStartingPoint {
+            files,
+            private,
+            secret,
+            ..
+        } => {
+            let StartingPoint::Save(agreed) = &start.starting_point else {
+                return Err(NoCopyYet::Ask {
+                    files,
+                    private,
+                    secret,
+                });
+            };
+            let saved = git::save_starting_point(source, home, agreed)
+                .await
+                .map_err(no)?;
+            match saved {
+                git::StartSaved::Now(files) => {
+                    let _ = events
+                        .send(Event::Code(CodeEvent::StartingPointSaved {
+                            folder: start.folder.clone(),
+                            files,
+                        }))
+                        .await;
+                    Ok(())
+                }
+                git::StartSaved::Before => Ok(()),
+                git::StartSaved::AskAgain {
+                    files,
+                    private,
+                    secret,
+                } => Err(NoCopyYet::Ask {
+                    files,
+                    private,
+                    secret,
+                }),
             }
-            let saved = git::save_starting_point(source, home).await.map_err(no)?;
-            if let Some(files) = saved {
-                let _ = events
-                    .send(Event::Code(CodeEvent::StartingPointSaved {
-                        folder: start.folder.clone(),
-                        files,
-                    }))
-                    .await;
-            }
-            Ok(())
         }
     }
 }

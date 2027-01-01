@@ -141,6 +141,7 @@ fn a_phone_leaves_an_open_question_in_front(cx: &mut TestAppContext) {
             },
             files: 12,
             private: 0,
+            secret: Vec::new(),
         },
         cx,
     );

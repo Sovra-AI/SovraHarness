@@ -204,16 +204,18 @@ pub use routing_tree::{
     default_sovra_srx_tree,
 };
 pub use schedules::{
-    AttemptOutcome, AttemptVerdict, DueFire, FailureKind, MAX_SCHEDULE_NAME_CHARS,
-    MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES, PendingDelivery, ResearchRequest, ResearchSend,
-    RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand, ScheduleError, ScheduleEvent,
-    ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, ScheduleStore, ScheduledSend,
-    TickEffect, TimelineMark, TimelineMarkKind, TimelineRange, Weekday, bind_timed_recipient,
-    check_helper_may_resume, check_scheduled_skill, complete_run, compute_stats, compute_stats_for,
+    AttemptOutcome, AttemptVerdict, DueFire, FailureKind, MADE_WHILE_WEB_SEARCH_IS_OFF,
+    MAX_SCHEDULE_NAME_CHARS, MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES, PendingDelivery,
+    ResearchRequest, ResearchSend, RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand,
+    ScheduleError, ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus,
+    ScheduleStore, ScheduledSend, TickEffect, TimelineMark, TimelineMarkKind, TimelineRange,
+    WAITING_FOR_WEB_SEARCH, WebLookups, Weekday, bind_timed_recipient, check_helper_may_resume,
+    check_may_look_up, check_scheduled_skill, complete_run, compute_stats, compute_stats_for,
     create_in_book, create_research_in_book, create_send_in_book, default_schedules,
-    delete_in_book, due_retries, finish_attempt, fire_prompt, next_retry_at, next_run_after,
-    one_fresh_feature, parse_cadence, pause_in_book, pin_run_text, recover_runs, research_digest,
-    resume_in_book, run_now_in_book, snapshot_event, take_fresh_feature, tick, timeline_marks,
+    delete_in_book, due_retries, finish_attempt, fire_prompt, hold_for_web_search, next_look_at,
+    next_retry_at, next_run_after, one_fresh_feature, parse_cadence, pause_in_book, pin_run_text,
+    recover_runs, research_digest, resume_in_book, run_now_in_book, snapshot_event,
+    take_fresh_feature, tick, timeline_marks,
 };
 pub use schedules::{LaneMark, lane_marks, latest_runs};
 pub use specialists::{SpecialistAgentSpec, default_sovra_srx_agents, specialist_id_for_route_key};

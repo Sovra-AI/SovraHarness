@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     DueFire, HOUR_MS, MINUTE_MS, ResearchSend, RunOutcome, ScheduleBook, ScheduleItem, ScheduleRun,
-    ScheduleStatus, ScheduledSend, Timestamp, fire_prompt,
+    ScheduleStatus, ScheduledSend, Timestamp, WebLookups, fire_prompt, web::WEB_SEARCH_WAS_OFF,
 };
 
 /// First wait after a failed attempt. Each further wait doubles.
@@ -189,9 +189,32 @@ pub fn pin_run_text(book: &mut ScheduleBook, session_id: &str, send: ScheduledSe
     }
 }
 
+/// Puts a run back to wait when web search was switched off before anything of
+/// it was sent. It goes on from there once the switch is back, or is left out
+/// when its time runs out first. Returns whether the run was open.
+pub fn hold_for_web_search(book: &mut ScheduleBook, session_id: &str, now: Timestamp) -> bool {
+    let Some(run) = book.runs.iter_mut().rev().find(|run| {
+        run.session_id == session_id
+            && run.finished_at.is_none()
+            && run.retry_at.is_none()
+            && run.pending.is_some()
+    }) else {
+        return false;
+    };
+    run.retry_at = Some(now);
+    run.error = Some(WEB_SEARCH_WAS_OFF.to_owned());
+    true
+}
+
+/// A run of a look-up task goes nowhere while `web` does not allow it, also
+/// when its words were found earlier and only the sending is left.
+fn held_back(item: Option<&ScheduleItem>, web: WebLookups) -> bool {
+    !web.allowed() && item.is_some_and(|item| item.research.is_some())
+}
+
 /// Waiting sends whose time has come, ready to dispatch again. Also closes
 /// waiting runs that were stopped, lost their task, or ran out of time.
-pub fn due_retries(book: &mut ScheduleBook, now: Timestamp) -> Vec<DueFire> {
+pub fn due_retries(book: &mut ScheduleBook, now: Timestamp, web: WebLookups) -> Vec<DueFire> {
     let ScheduleBook {
         schedules, runs, ..
     } = book;
@@ -207,11 +230,25 @@ pub fn due_retries(book: &mut ScheduleBook, now: Timestamp) -> Vec<DueFire> {
         };
         if now.0 > pending.give_up_at.0 {
             let reason = run.error.take();
-            close(run, RunOutcome::Failed, reason, now);
+            let outcome = if reason.as_deref() == Some(WEB_SEARCH_WAS_OFF) {
+                RunOutcome::Skipped
+            } else {
+                RunOutcome::Failed
+            };
+            close(run, outcome, reason, now);
             continue;
         }
         if at.0 > now.0 {
             continue;
+        }
+        if held_back(Some(item), web) {
+            if web == WebLookups::Off {
+                run.error = Some(WEB_SEARCH_WAS_OFF.to_owned());
+            }
+            continue;
+        }
+        if run.error.as_deref() == Some(WEB_SEARCH_WAS_OFF) {
+            run.error = None;
         }
         run.retry_at = None;
         run.attempt = run.attempt.max(1).saturating_add(1);
@@ -230,13 +267,24 @@ pub fn due_retries(book: &mut ScheduleBook, now: Timestamp) -> Vec<DueFire> {
 }
 
 /// The earliest moment [`due_retries`] has work, for the runtime's wake-up.
-pub fn next_retry_at(book: &ScheduleBook) -> Option<Timestamp> {
+/// A run that waits for web search needs it only when its time runs out.
+pub fn next_retry_at(book: &ScheduleBook, web: WebLookups) -> Option<Timestamp> {
     book.runs
         .iter()
         .filter(|run| run.finished_at.is_none())
         .filter_map(|run| match (&run.pending, run.retry_at) {
             // A stopped run is closed on the next pass, whatever its time.
             (None, Some(_)) => Some(Timestamp(0)),
+            (Some(pending), Some(_))
+                if held_back(
+                    book.schedules
+                        .iter()
+                        .find(|item| item.id == run.schedule_id),
+                    web,
+                ) =>
+            {
+                Some(Timestamp(pending.give_up_at.0.saturating_add(1)))
+            }
             (Some(_), at) => at,
             (None, None) => None,
         })
@@ -281,10 +329,9 @@ pub(super) fn close(
 ) {
     run.finished_at = Some(now);
     run.outcome = Some(outcome);
-    run.error = if outcome == RunOutcome::Failed {
-        error
-    } else {
-        None
+    run.error = match outcome {
+        RunOutcome::Failed | RunOutcome::Skipped => error,
+        RunOutcome::Succeeded => None,
     };
     run.retry_at = None;
     run.pending = None;

@@ -3266,6 +3266,139 @@ fn a_dated_one_off_save_is_acknowledged_though_the_runtime_placed_it(cx: &mut Te
     .unwrap();
 }
 
+/// A scheduled look-up waits while Web search is off. Its row says so in plain
+/// words and has the switch beside it, in any window and with large text.
+#[gpui_kit::test]
+fn a_look_up_task_says_that_web_search_is_off_and_turns_it_on(cx: &mut TestAppContext) {
+    use sovra_core::models::{ModelCommand, ModelEvent, ModelPreferences};
+    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            sovra_ui::design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(scale),
+                cx,
+            );
+        });
+        let mut shell = None;
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let mut book = sovra_core::ScheduleBook::default();
+        let now = sovra_core::Timestamp(1_800_000_123_456);
+        let utc = sovra_core::LocalZone::utc();
+        sovra_core::create_research_in_book(
+            &mut book,
+            "Bridge news",
+            "every day at 9",
+            "Look up the bridge",
+            sovra_core::ResearchRequest {
+                channel: sovra_core::connections::ChannelKind::WhatsApp,
+                recipient: "120363419000000001@g.us".into(),
+                query: "bridge".into(),
+            },
+            &sovra_core::people::PeopleBook::default(),
+            &[],
+            now,
+            &utc,
+        )
+        .unwrap();
+        sovra_core::create_in_book(
+            &mut book,
+            "Morning hello",
+            "every day at 9",
+            "Say good morning",
+            None,
+            now,
+            &utc,
+        )
+        .unwrap();
+        let mut preferences = ModelPreferences::default();
+        preferences.agent_settings.web_search_enabled = false;
+        for event in [
+            Event::Schedule(sovra_core::snapshot_event(&book, &utc)),
+            Event::Models(ModelEvent::Loaded {
+                connections: Vec::new(),
+                preferences,
+            }),
+        ] {
+            events.send_blocking(event).unwrap();
+        }
+        cx.update_window(window.into(), |_, _, cx| {
+            shell.update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
+        })
+        .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            reveal_schedule_control(window, ("schedule-waiting", 0usize), cx);
+            assert_eq!(
+                window.find(("schedule-waiting", 0usize)).label(),
+                Some("Waiting: web search is off")
+            );
+            assert!(
+                !window
+                    .find(("schedule-when", 0usize))
+                    .label()
+                    .unwrap_or_default()
+                    .contains("Next:"),
+                "no time is promised"
+            );
+            assert!(
+                window.try_find(("schedule-waiting", 1usize)).is_none(),
+                "a task that looks nothing up does not wait"
+            );
+            reveal_schedule_control(window, ("schedule-web-on", 0usize), cx);
+            window.click(("schedule-web-on", 0usize), cx);
+            window.render_frame(cx);
+            assert!(window.try_find(("schedule-waiting", 0usize)).is_none());
+        })
+        .unwrap();
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
+                command,
+                Command::Models(ModelCommand::SetAgentSettings { settings })
+                    if settings.web_search_enabled && settings.memory_enabled
+            )),
+            "the same switch as in Settings, and nothing else with it"
+        );
+        cx.update_window(window.into(), |_, window, _| window.remove_window())
+            .unwrap();
+    }
+}
+
+fn reveal_schedule_control(
+    window: &mut gpui_kit::Window,
+    id: (&'static str, usize),
+    cx: &mut gpui_kit::App,
+) {
+    for _ in 0..80 {
+        window.render_frame(cx);
+        let pane = window.find("sovra-schedules-view").bounds();
+        if let Some(found) = window.try_find(id) {
+            let bounds = found.bounds();
+            assert!(
+                bounds.left() >= pane.left() && bounds.right() <= pane.right(),
+                "{id:?} is wider than the page"
+            );
+            if bounds.top() >= pane.top() && bounds.bottom() <= pane.bottom() {
+                return;
+            }
+        }
+        window.scroll(
+            "sovra-schedules-view",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+            cx,
+        );
+    }
+    panic!("{id:?} never comes into view");
+}
+
 /// Regression: the form checked a one-off against the newest saved task's
 /// time zone, or UTC with none, so "today at 9" at 03:00 in UTC+4 was refused
 /// as already passed and never sent. Only the runtime knows the computer's

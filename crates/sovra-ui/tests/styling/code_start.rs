@@ -7,7 +7,8 @@ use super::*;
 use sovra_core::code::{
     console::{ConsoleScreen, FIRST},
     engine::{ENGINES, EngineSignIn, SIGN_IN_ENDED_EARLY, sign_in_terminal},
-    starting_point::{BUSY_QUESTION, StartingPoint, question},
+    secret_files,
+    starting_point::{Agreed, BUSY_QUESTION, StartingPoint, question},
 };
 
 /// New agent, with the keyboard in its box.
@@ -321,6 +322,7 @@ fn a_starting_point_is_asked_for_once_and_answered_with_the_keyboard(cx: &mut Te
                 start: start(true, StartingPoint::Ask),
                 files: 12,
                 private: 2,
+                secret: Vec::new(),
             },
             cx,
         );
@@ -368,7 +370,7 @@ fn a_starting_point_is_asked_for_once_and_answered_with_the_keyboard(cx: &mut Te
         });
         assert_eq!(
             take(&desk.commands),
-            CodeCommand::StartAgent(start(true, StartingPoint::Save)),
+            CodeCommand::StartAgent(start(true, StartingPoint::Save(Agreed::default()))),
             "yes saves it and starts the session at {at:?}"
         );
         desk.deliver(
@@ -398,6 +400,108 @@ fn a_starting_point_is_asked_for_once_and_answered_with_the_keyboard(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_file_with_a_password_in_it_is_left_out_until_it_is_ticked(cx: &mut TestAppContext) {
+    for (at, mode) in SIZES.into_iter().zip([
+        ThemeMode::Light,
+        ThemeMode::Dark,
+        ThemeMode::Light,
+        ThemeMode::Dark,
+    ]) {
+        let desk = desk(cx, at);
+        cx.update(|cx| Theme::change(mode, None, cx));
+        start_beside_a_working_agent(&desk, cx);
+        desk.drain();
+        let found = vec!["config.js".to_owned(), "notes/keys.txt".to_owned()];
+        desk.deliver(
+            CodeEvent::StartingPointNeeded {
+                start: start(true, StartingPoint::Ask),
+                files: 12,
+                private: 0,
+                secret: found.clone(),
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-words", cx);
+            assert_eq!(label(window, "code-new-agent-question-words"), question(12));
+            shown(window, "code-new-agent-secret-note", cx);
+            assert_eq!(
+                Some(label(window, "code-new-agent-secret-note")),
+                secret_files::left_out_note(2),
+                "at {at:?}"
+            );
+            // Each file is named. The keyboard reaches the first one before any answer.
+            for (index, path) in found.iter().enumerate() {
+                assert_eq!(
+                    window.find(("code-new-agent-secret", index)).label(),
+                    Some(format!("Include {path} anyway").as_str()),
+                    "at {at:?}"
+                );
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("code-new-agent-secret", 0usize)).focused(),
+                Some(true),
+                "at {at:?}"
+            );
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                label(window, "code-new-agent-question-words"),
+                question(13),
+                "a ticked file is one of the files saved at {at:?}"
+            );
+            shown(window, "code-new-agent-answer-save", cx);
+            window.click("code-new-agent-answer-save", cx);
+        });
+        let agreed = Agreed {
+            left_out: vec!["notes/keys.txt".into()],
+            included: vec!["config.js".into()],
+        };
+        let saved = start(true, StartingPoint::Save(agreed));
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(saved.clone()),
+            "what was left out and what was ticked go with the yes at {at:?}"
+        );
+        // The folder changed meanwhile: asked once more, with the tick still there.
+        desk.deliver(
+            CodeEvent::StartingPointNeeded {
+                start: saved,
+                files: 12,
+                private: 0,
+                secret: vec![found[0].clone(), "late.js".into(), found[1].clone()],
+            },
+            cx,
+        );
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            shown(window, "code-new-agent-question-note", cx);
+            assert_eq!(
+                label(window, "code-new-agent-question-note"),
+                secret_files::ASKED_AGAIN
+            );
+            assert_eq!(label(window, "code-new-agent-question-words"), question(13));
+            shown(window, "code-new-agent-answer-save", cx);
+            window.click("code-new-agent-answer-save", cx);
+        });
+        assert_eq!(
+            take(&desk.commands),
+            CodeCommand::StartAgent(start(
+                true,
+                StartingPoint::Save(Agreed {
+                    left_out: vec!["late.js".into(), "notes/keys.txt".into()],
+                    included: vec!["config.js".into()],
+                })
+            )),
+            "at {at:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
 fn escape_on_the_question_starts_nothing_and_keeps_the_words(cx: &mut TestAppContext) {
     for at in SIZES {
         let desk = desk(cx, at);
@@ -408,6 +512,7 @@ fn escape_on_the_question_starts_nothing_and_keeps_the_words(cx: &mut TestAppCon
                 start: start(true, StartingPoint::Ask),
                 files: 1,
                 private: 0,
+                secret: Vec::new(),
             },
             cx,
         );
@@ -724,6 +829,7 @@ fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) 
                 start: start(true, StartingPoint::Ask),
                 files: 12,
                 private: 0,
+                secret: Vec::new(),
             },
             cx,
         );
@@ -732,6 +838,7 @@ fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) 
                 start: second(),
                 files: 12,
                 private: 0,
+                secret: Vec::new(),
             },
             cx,
         );
@@ -770,7 +877,7 @@ fn a_question_about_a_start_is_never_missed_or_dropped(cx: &mut TestAppContext) 
         assert_eq!(
             take(&desk.commands),
             CodeCommand::StartAgent(AgentStart {
-                starting_point: StartingPoint::Save,
+                starting_point: StartingPoint::Save(Agreed::default()),
                 ..second()
             }),
             "the second start's words were not lost at {at:?}"

@@ -285,8 +285,11 @@ On **Groups → Shared**, press **Attach File** in the composer (or choose
 **More options…** to send via `GroupShareSheet` to another group or circle).
 Files are encrypted in 256 KiB chunks verified by BLAKE3 `ContentHash` and
 transferred on demand over `sovra/group/3` streams with progress reporting.
-Press **Save to Computer…** on a file card to decrypt and save it locally (100%
-is emitted only after the file is written to disk). Erasing a shared file or
+Press **Save to Computer…** on a file card to decrypt it and save it in your
+Downloads folder (100% is emitted only after the file is written to disk). The
+card then says where the file is and what it is called. Saving never replaces a
+file you already have: when Downloads holds a `Quote.pdf`, the one from the group
+becomes `Quote (2).pdf`, and both stay as they are. Erasing a shared file or
 detached record tombstones the DAG header and purges its ciphertext blob from
 disk (`AuditEvent::Purged`).
 

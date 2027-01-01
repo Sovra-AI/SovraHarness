@@ -50,6 +50,7 @@ pub mod question;
 pub mod readout;
 pub mod retry;
 pub mod run;
+pub mod secret_files;
 pub mod skills;
 pub mod start_check;
 pub mod starting_point;
@@ -451,6 +452,10 @@ pub enum CodeCommand {
     /// [`CodeEvent::BroughtIn`] or [`CodeEvent::GitFailed`].
     BringIn {
         session_id: String,
+        /// Files the person was told hold something that looks like a password or
+        /// key ([`bring_in::Blocked::Secret`]) and chose to bring in all the same.
+        /// Any other such file stops the work with that question.
+        include: Vec<String>,
     },
     /// Asks an agent in its own copy to update that copy from the project: to take
     /// in the work brought into the project since the copy was made and, when
@@ -467,10 +472,13 @@ pub enum CodeCommand {
     /// person confirmed [`bring_in::save_question`], so this agent's work can be
     /// brought in after them. Refused while an agent works in the project folder
     /// itself ([`bring_in::may_save`]) or when the unsaved files are different now.
+    /// `secret` are those of `files` the person was told hold something that looks
+    /// like a password or key; another one that does stops the save.
     /// Answers with [`CodeEvent::ProjectChangesSaved`] or [`CodeEvent::GitFailed`].
     SaveProjectChanges {
         session_id: String,
         files: Vec<String>,
+        secret: Vec<String>,
     },
     Resume {
         session_id: String,
@@ -944,7 +952,8 @@ pub enum CodeEvent {
     /// A [`CodeCommand::StartAgent`] wants its own copy of a folder that has no
     /// starting point yet. Nothing was saved and nothing started. Ask
     /// [`starting_point::question`] with `files`; on yes send `start` again with
-    /// [`starting_point::StartingPoint::Save`].
+    /// [`starting_point::StartingPoint::Save`]. `start` comes back with that answer
+    /// in it when the folder changed meanwhile and the person is asked once more.
     StartingPointNeeded {
         start: AgentStart,
         /// How many files the starting point would hold.
@@ -952,6 +961,10 @@ pub enum CodeEvent {
         /// How many files that look private ([`starting_point::PRIVATE`]) would
         /// be left out of it.
         private: usize,
+        /// Files that hold something that looks like a password or key
+        /// ([`secret_files`]). They would be left out too, unless the person chooses
+        /// one. Not counted in `files`.
+        secret: Vec<String>,
     },
     /// A [`CodeCommand::StartAgent`] wanted its own copy and cannot have one.
     /// Nothing started. `reason` says why in plain words and what to do; `start`

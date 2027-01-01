@@ -170,6 +170,9 @@ pub(crate) struct ModelsRuntime {
     pub(crate) file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     pub(crate) memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     pub(crate) web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
+    /// The same switch for the scheduler, which must know when it changes and
+    /// must not take "not read yet" for "off".
+    pub(crate) web_lookups: tokio::sync::watch::Receiver<sovra_core::WebLookups>,
     /// The About you details are marked OK to train on.
     pub(crate) personal_train_ok: Arc<std::sync::atomic::AtomicBool>,
     tiers: Arc<RwLock<TierState>>,
@@ -193,6 +196,8 @@ impl ModelsRuntime {
         let memory_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         // Wait for saved settings before sending any search, including project research.
         let web_search_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (web_lookups_out, web_lookups) =
+            tokio::sync::watch::channel(sovra_core::WebLookups::NotKnownYet);
         let personal_train_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let tiers = Arc::new(RwLock::new(TierState::default()));
         let laya = Arc::new(Laya::new(config.laya));
@@ -233,6 +238,7 @@ impl ModelsRuntime {
             file_models: file_models.clone(),
             memory_enabled: memory_enabled.clone(),
             web_search_enabled: web_search_enabled.clone(),
+            web_lookups: web_lookups_out,
             personal_train_ok: personal_train_ok.clone(),
             events,
         };
@@ -244,6 +250,7 @@ impl ModelsRuntime {
             file_models,
             memory_enabled,
             web_search_enabled,
+            web_lookups,
             personal_train_ok,
             tiers,
             laya,
@@ -415,6 +422,7 @@ struct ModelActor {
     file_models: Arc<RwLock<BTreeMap<ModelPurpose, FileModel>>>,
     memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
+    web_lookups: tokio::sync::watch::Sender<sovra_core::WebLookups>,
     personal_train_ok: Arc<std::sync::atomic::AtomicBool>,
     tiers: Arc<RwLock<TierState>>,
     laya: Arc<Laya>,
@@ -579,6 +587,15 @@ impl ModelActor {
         self.jobs.abort_all();
     }
 
+    /// Tells chat, Code and the scheduler what the saved Web search switch says.
+    fn follow_web_search_switch(&self) {
+        let on = self.saved.preferences.agent_settings.web_search_enabled;
+        self.web_search_enabled
+            .store(on, std::sync::atomic::Ordering::Relaxed);
+        self.web_lookups
+            .send_replace(sovra_core::WebLookups::from_switch(on));
+    }
+
     async fn load(&mut self) -> Result<(), ModelError> {
         let repository = self.repository.clone();
         self.saved = blocking(move || repository.load()).await?;
@@ -586,10 +603,7 @@ impl ModelActor {
             self.saved.preferences.agent_settings.memory_enabled,
             std::sync::atomic::Ordering::Relaxed,
         );
-        self.web_search_enabled.store(
-            self.saved.preferences.agent_settings.web_search_enabled,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        self.follow_web_search_switch();
         self.personal_train_ok.store(
             self.saved.preferences.agent_settings.personal_train_ok,
             std::sync::atomic::Ordering::Relaxed,
@@ -1184,10 +1198,7 @@ impl ModelActor {
                     self.saved.preferences.agent_settings.memory_enabled,
                     std::sync::atomic::Ordering::Relaxed,
                 );
-                self.web_search_enabled.store(
-                    self.saved.preferences.agent_settings.web_search_enabled,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                self.follow_web_search_switch();
                 self.personal_train_ok.store(
                     self.saved.preferences.agent_settings.personal_train_ok,
                     std::sync::atomic::Ordering::Relaxed,

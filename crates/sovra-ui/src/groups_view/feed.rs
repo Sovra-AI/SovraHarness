@@ -903,6 +903,19 @@ impl ModelsView {
             {
                 card = card.child(caption(format!("Downloading… {pct}%"), cx));
             }
+            if let Some(saved) = self.groups.saved_files.get(&id) {
+                let sentence = saved.sentence();
+                card = card.child(
+                    div()
+                        .id(("groups-file-saved", index))
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(sentence.clone())
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .child(caption(sentence, cx).w_full().min_w_0().whitespace_normal()),
+                );
+            }
             let mine = file.person.is_some() && file.person == self.groups.my_person();
             let mut actions = h_flex().flex_wrap().gap(t.space.compact).child(
                 design::primary_button(("groups-file-save", index), "Save to Computer…", cx)

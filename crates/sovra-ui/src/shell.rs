@@ -759,6 +759,9 @@ impl Shell {
             } else if !settings_open && shell.state.active_tab == NavTab::Settings {
                 shell.state.select_tab(NavTab::Models);
                 cx.notify();
+            } else if shell.state.active_tab == NavTab::Schedules {
+                // Its rows say whether a task waits for the Web search switch.
+                cx.notify();
             }
         });
         let task = cx.spawn(async move |this, cx| {
@@ -5095,6 +5098,28 @@ impl Shell {
         self.refresh(cx);
     }
 
+    /// The person's Web search switch, as far as their settings have been read.
+    fn web_lookups(&self, cx: &App) -> sovra_core::WebLookups {
+        let models = &self.models.read(cx).state;
+        if models.loaded {
+            sovra_core::WebLookups::from_switch(
+                models.preferences.agent_settings.web_search_enabled,
+            )
+        } else {
+            sovra_core::WebLookups::NotKnownYet
+        }
+    }
+
+    /// The same switch as **Web search** in Settings, from a task that waits for it.
+    pub(crate) fn turn_on_web_search(&mut self, cx: &mut Context<Self>) {
+        self.models.update(cx, |models, cx| {
+            let mut settings = models.state.preferences.agent_settings.clone();
+            settings.web_search_enabled = true;
+            models.save_agent_settings(settings, cx);
+        });
+        self.refresh(cx);
+    }
+
     pub fn toggle_schedule(&mut self, schedule_id: &str, cx: &mut Context<Self>) {
         self.state.toggle_schedule(schedule_id);
         let paused = self
@@ -5941,6 +5966,7 @@ impl Shell {
                                 .groups(cx)
                                 .my_role()
                                 .is_some_and(sovra_core::group::Role::writes),
+                            web: self.web_lookups(cx),
                         },
                         cx,
                     )

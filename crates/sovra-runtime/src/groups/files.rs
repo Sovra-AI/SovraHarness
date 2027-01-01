@@ -1,23 +1,23 @@
 //! Chunked AEAD-sealed shared files and detached blob helpers for groups.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::StreamExt as _;
 use sovra_core::group::{
     Bytes, ContentHash, ContentHasher, FILE_CHUNK_BYTES, GroupCipher, GroupEvent, GroupId,
     GroupProblem, KnowledgeBody, KnowledgeOp, LaneId, MAX_SHARED_FILE_BYTES, OpHash, PeerAddress,
-    PeerRequest, PeerResponse, ShareRequestId, SharedFile, SharedFileManifest, Space,
-    check_file_manifest,
+    PeerRequest, PeerResponse, SavedFile, ShareRequestId, SharedFile, SharedFileManifest, Space,
+    check_file_manifest, numbered_file_name,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::{Groups, Inner, REQUEST_TIMEOUT};
 
-/// Numbers temporary local save files so concurrent saves never collide.
-static NEXT_SAVE_TMP: AtomicU64 = AtomicU64::new(0);
+/// How many files of one name are kept side by side in Downloads.
+const MAX_COPIES_OF_A_NAME: u32 = 10_000;
 /// Maximum concurrent chunk downloads per file fetch.
 const CHUNK_FETCH_CONCURRENCY: usize = 4;
 
@@ -108,6 +108,144 @@ fn decrypt_chunk(
         .into_iter()
         .flatten()
         .find_map(|spare| cipher.decrypt(spare, aad, ciphertext))
+}
+
+/// Where a shared file goes on this computer.
+enum Place {
+    /// The exact file the person picked in the system's save dialog. The dialog asks
+    /// before it returns the name of a file that exists, so that file is replaced.
+    Picked(PathBuf),
+    /// The Downloads folder, under the name the file was shared with or, when a
+    /// file there has that name, the next free one.
+    Downloads { folder: PathBuf, name: String },
+}
+
+impl Place {
+    fn folder(&self) -> PathBuf {
+        match self {
+            Self::Picked(path) => path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
+            Self::Downloads { folder, .. } => folder.clone(),
+        }
+    }
+
+    /// Gives the finished file its name. Blocking.
+    fn give(self, mut file: tempfile::TempPath) -> Result<SavedFile, String> {
+        let folder = shown_name(&self.folder());
+        let (folder_path, name) = match self {
+            Self::Picked(path) => {
+                file.persist(&path)
+                    .map_err(|failed| couldnt_save(failed.error))?;
+                return Ok(SavedFile {
+                    file_name: shown_name(&path),
+                    folder,
+                    taken: None,
+                });
+            }
+            Self::Downloads { folder, name } => (folder, name),
+        };
+        for copy in 1..=MAX_COPIES_OF_A_NAME {
+            let file_name = numbered_file_name(&name, copy);
+            match give_free_name(file, &folder_path.join(&file_name)) {
+                Ok(()) => {
+                    return Ok(SavedFile {
+                        taken: (copy > 1).then(|| numbered_file_name(&name, 1)),
+                        file_name,
+                        folder,
+                    });
+                }
+                Err(failed) if failed.error.kind() == io::ErrorKind::AlreadyExists => {
+                    file = failed.path;
+                }
+                Err(failed) => return Err(couldnt_save(failed.error)),
+            }
+        }
+        Err(format!(
+            "{folder} already has too many files called “{name}”. Move some of them and try again."
+        ))
+    }
+}
+
+/// The last part of a path, as the person sees it in their file window.
+fn shown_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// A new file in `folder` that has no name of its own yet. It is deleted when the
+/// path is dropped, so a save that fails or is stopped leaves nothing behind.
+fn unnamed_file(folder: &Path) -> Result<(std::fs::File, tempfile::TempPath), String> {
+    std::fs::create_dir_all(folder).map_err(|error| format!("Couldn't create folder: {error}."))?;
+    tempfile::Builder::new()
+        .prefix(".sovra-")
+        .suffix(".tmp")
+        // Opened here so that it gets the permissions of any other new file:
+        // temporary files are otherwise readable by their owner alone.
+        .make_in(folder, |path| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+        })
+        .map(tempfile::NamedTempFile::into_parts)
+        .map_err(couldnt_save)
+}
+
+/// Gives `file` the name `target` in one step that fails when the name is taken, so
+/// nothing can take the name between a look and the move.
+fn give_free_name(
+    file: tempfile::TempPath,
+    target: &Path,
+) -> Result<(), tempfile::PathPersistError> {
+    match file.persist_noclobber(target) {
+        Ok(()) => Ok(()),
+        Err(failed) if failed.error.kind() == io::ErrorKind::AlreadyExists => Err(failed),
+        // Some disks (a USB stick, a shared folder) can do neither a rename that
+        // refuses to replace nor a second name for one file.
+        Err(failed) => {
+            copy_to_free_name(&failed.path, target).map_err(|error| tempfile::PathPersistError {
+                error,
+                path: failed.path,
+            })
+        }
+    }
+}
+
+/// Claims `target` by creating it, which fails when the name is taken, and fills it.
+fn copy_to_free_name(file: &Path, target: &Path) -> io::Result<()> {
+    let mut claimed = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(target)?;
+    let filled = std::fs::File::open(file)
+        .and_then(|mut file| io::copy(&mut file, &mut claimed))
+        .and_then(|_| claimed.sync_all());
+    drop(claimed);
+    filled.inspect_err(|_| {
+        // Created here a moment ago, so it is nobody else's.
+        let _ = std::fs::remove_file(target);
+    })
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "passed to map_err, which hands the error over"
+)]
+fn couldnt_save(error: io::Error) -> String {
+    format!("Couldn't save file: {error}.")
+}
+
+/// Runs disk work away from the async threads.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| "Couldn't save file.".to_owned())?
 }
 
 impl Groups {
@@ -615,33 +753,47 @@ impl Groups {
         Ok((safe_name, out, end < total))
     }
 
-    /// Fetches, decrypts, verifies, and streams a shared file chunk-by-chunk
-    /// into a temporary file before atomically renaming it into place.
+    /// Saves a shared file on this computer and says on screen where it went, or why
+    /// it could not be saved.
     pub(super) async fn save_file_locally(
         self: &Arc<Self>,
         id: OpHash,
         target_path: Option<String>,
-    ) {
-        if let Err(error) = self.fetch_file_inner(id, 99).await {
-            self.emit(GroupEvent::Problem(GroupProblem::Other(error)))
+    ) -> Result<SavedFile, String> {
+        match self.write_file_locally(id, target_path).await {
+            Ok(saved) => {
+                // Said even when another group is on screen by now.
+                self.tell(GroupEvent::FileSaved {
+                    id,
+                    saved: saved.clone(),
+                })
                 .await;
-            return;
+                self.set_file_progress(id, 100).await;
+                Ok(saved)
+            }
+            Err(error) => {
+                self.emit(GroupEvent::Problem(GroupProblem::Other(error.clone())))
+                    .await;
+                Err(error)
+            }
         }
+    }
+
+    /// Fetches, decrypts, verifies, and streams a shared file chunk-by-chunk
+    /// into a temporary file before giving it its name in one step.
+    async fn write_file_locally(
+        self: &Arc<Self>,
+        id: OpHash,
+        target_path: Option<String>,
+    ) -> Result<SavedFile, String> {
+        self.fetch_file_inner(id, 99).await?;
         let (group, lane, file, key_id, lane_keys, spare_keys) = {
             let inner = self.inner.lock().await;
             let Some(group) = inner.record.group else {
-                self.emit(GroupEvent::Problem(GroupProblem::Other(
-                    "Not in a group.".into(),
-                )))
-                .await;
-                return;
+                return Err("Not in a group.".into());
             };
             let Some((file, space, key_id)) = Self::find_file(&inner, &id) else {
-                self.emit(GroupEvent::Problem(GroupProblem::Other(
-                    "That shared file isn't available.".into(),
-                )))
-                .await;
-                return;
+                return Err("That shared file isn't available.".into());
             };
             (
                 group,
@@ -652,48 +804,24 @@ impl Groups {
                 inner.spare_keys.clone(),
             )
         };
-        let file_name = sanitize_file_name(&file.manifest.file_name);
-        let dest = match target_path {
-            Some(path) if !path.trim().is_empty() => PathBuf::from(path),
-            _ => {
-                let base = std::env::var_os("HOME")
-                    .map_or_else(|| PathBuf::from("."), PathBuf::from)
-                    .join("Downloads");
-                base.join(&file_name)
-            }
+        let place = match target_path {
+            Some(path) if !path.trim().is_empty() => Place::Picked(PathBuf::from(path)),
+            _ => Place::Downloads {
+                folder: self
+                    .downloads
+                    .as_deref()
+                    .ok_or("Sovra couldn't find your Downloads folder.")?
+                    .to_path_buf(),
+                name: sanitize_file_name(&file.manifest.file_name),
+            },
         };
-        let parent = dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        if let Err(error) = tokio::fs::create_dir_all(parent).await {
-            self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
-                "Couldn't create folder: {error}."
-            ))))
-            .await;
-            return;
-        }
-        let seq = NEXT_SAVE_TMP.fetch_add(1, Ordering::Relaxed);
-        let tmp = parent.join(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-        let mut out = match tokio::fs::File::create(&tmp).await {
-            Ok(file) => file,
-            Err(error) => {
-                self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
-                    "Couldn't save file: {error}."
-                ))))
-                .await;
-                return;
-            }
-        };
+        let folder = place.folder();
+        let (out, unnamed) = blocking(move || unnamed_file(&folder)).await?;
+        let mut out = tokio::fs::File::from_std(out);
         let mut hasher = ContentHasher::new();
         for (idx, chunk_hash) in file.manifest.chunks.iter().enumerate() {
             let Some(ciphertext) = self.blobs.get(chunk_hash).await else {
-                let _ = tokio::fs::remove_file(&tmp).await;
-                self.emit(GroupEvent::Problem(GroupProblem::Other(
-                    "A file chunk is missing.".into(),
-                )))
-                .await;
-                return;
+                return Err("A file chunk is missing.".into());
             };
             let chunk_index = u32::try_from(idx).unwrap_or(u32::MAX);
             let aad = chunk_aad(&group, &lane, &key_id, chunk_index);
@@ -705,49 +833,17 @@ impl Groups {
                 &aad,
                 ciphertext.as_slice(),
             ) else {
-                let _ = tokio::fs::remove_file(&tmp).await;
-                self.emit(GroupEvent::Problem(GroupProblem::Other(
-                    "This computer doesn't hold the key for that file.".into(),
-                )))
-                .await;
-                return;
+                return Err("This computer doesn't hold the key for that file.".into());
             };
             hasher.update(&piece);
-            if let Err(error) = out.write_all(&piece).await {
-                let _ = tokio::fs::remove_file(&tmp).await;
-                self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
-                    "Couldn't save file: {error}."
-                ))))
-                .await;
-                return;
-            }
+            out.write_all(&piece).await.map_err(couldnt_save)?;
         }
         if hasher.finalize() != file.manifest.root_hash {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            self.emit(GroupEvent::Problem(GroupProblem::Other(
-                "That file failed its integrity check.".into(),
-            )))
-            .await;
-            return;
+            return Err("That file failed its integrity check.".into());
         }
-        if let Err(error) = out.sync_all().await {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
-                "Couldn't save file: {error}."
-            ))))
-            .await;
-            return;
-        }
+        out.sync_all().await.map_err(couldnt_save)?;
         drop(out);
-        if let Err(error) = tokio::fs::rename(&tmp, &dest).await {
-            let _ = tokio::fs::remove_file(&tmp).await;
-            self.emit(GroupEvent::Problem(GroupProblem::Other(format!(
-                "Couldn't save file: {error}."
-            ))))
-            .await;
-            return;
-        }
-        self.set_file_progress(id, 100).await;
+        blocking(move || place.give(unnamed)).await
     }
 
     /// Loads encrypted ciphertext for any `Detached` ops in `knowledge` whose plaintext

@@ -1235,6 +1235,10 @@ async fn serve(
             groups: known_groups,
             people: known_people.clone(),
             search: schedule_search_override.unwrap_or_else(|| search.clone()),
+            web: models.as_ref().map_or_else(
+                || tokio::sync::watch::channel(sovra_core::WebLookups::On).1,
+                |models| models.web_lookups.clone(),
+            ),
             skills: Arc::clone(&skills.catalog),
         },
     );

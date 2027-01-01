@@ -6,9 +6,13 @@ use adk_core::{Tool, ToolContext};
 use serde_json::{Value, json};
 use sovra_core::skills::{Skill, SkillCatalog};
 
+#[derive(Clone)]
 pub(super) struct LoadSkill {
     catalog: Arc<SkillCatalog>,
     available: Vec<String>,
+    /// The skill the person picked for this turn. Its own files stay readable, also
+    /// when it is one that only runs when picked.
+    picked: Option<String>,
     pub(super) resources: Option<Arc<dyn sovra_core::skills::SkillResources>>,
 }
 
@@ -17,12 +21,36 @@ impl LoadSkill {
         Self {
             catalog,
             available,
+            picked: None,
             resources: None,
         }
     }
 
+    /// The same loader for a turn in which the person picked `skill`.
+    pub(super) fn for_picked(&self, skill: &Skill) -> Self {
+        Self {
+            picked: Some(skill.name.clone()),
+            ..self.clone()
+        }
+    }
+
     fn supports(&self, skill: &Skill) -> bool {
-        skill.runnable_with(&self.available)
+        skill.open_to_the_model(&self.available)
+            || (self.picked.as_ref() == Some(&skill.name) && skill.runnable_with(&self.available))
+    }
+
+    /// Why the model cannot have `name`. A skill the person picks themselves is said to be
+    /// one, so that the reply can tell them how to start it.
+    fn refusal(&self, name: &str) -> Value {
+        match self.catalog.find(name) {
+            Some(skill) if skill.enabled && skill.only_when_picked() => json!({"error": format!(
+                "The person starts this skill themselves and you cannot open it. If they asked for it, tell them to send /{} followed by their request.",
+                skill.name
+            )}),
+            Some(_) | None => {
+                json!({"error":"This skill is unavailable with the current tools. Omit name to list available skills."})
+            }
+        }
     }
 
     fn response(&self, args: &Value) -> Value {
@@ -56,9 +84,7 @@ impl LoadSkill {
             Some(Value::String(name)) => {
                 match self.catalog.find(name).filter(|skill| self.supports(skill)) {
                     Some(skill) => json!({"name":skill.name,"procedure":skill.applied_block()}),
-                    None => {
-                        json!({"error":"This skill is unavailable with the current tools. Omit name to list available skills."})
-                    }
+                    None => self.refusal(name),
                 }
             }
             Some(_) => json!({"error":"name must be a string, or omitted to list skills."}),
@@ -101,9 +127,7 @@ impl Tool for LoadSkill {
                 .find(name)
                 .filter(|skill| self.supports(skill) && !skill.builtin)
             else {
-                return Ok(
-                    json!({"error":"This installed skill is unavailable with the current tools."}),
-                );
+                return Ok(self.refusal(name));
             };
             let Some(reader) = &self.resources else {
                 return Ok(json!({"error":"Skill resources are unavailable in this session."}));
@@ -307,6 +331,154 @@ mod tests {
                 assert_eq!(completed, 1, "the wrap-up belongs to the same reply");
                 assert_eq!(*model.calls.lock().unwrap(), 3, "asked once, not in a loop");
             });
+    }
+
+    /// Calls `load_skill` with each of `asks` in turn, and keeps every answer.
+    struct AskingModel {
+        asks: Vec<Value>,
+        answers: Mutex<Vec<Value>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Llm for AskingModel {
+        fn name(&self) -> &'static str {
+            "skill-asking-test"
+        }
+        async fn generate_content(
+            &self,
+            request: LlmRequest,
+            _: bool,
+        ) -> adk_core::Result<LlmResponseStream> {
+            let answers: Vec<Value> = request
+                .contents
+                .iter()
+                .flat_map(|content| &content.parts)
+                .filter_map(|part| match part {
+                    Part::FunctionResponse {
+                        function_response, ..
+                    } => Some(function_response.response.clone()),
+                    _ => None,
+                })
+                .collect();
+            let part = match self.asks.get(answers.len()) {
+                Some(ask) => Part::FunctionCall {
+                    name: "load_skill".into(),
+                    args: ask.clone(),
+                    id: Some(format!("ask-{}", answers.len())),
+                    thought_signature: None,
+                },
+                None => Part::Text {
+                    text: "Done.".into(),
+                },
+            };
+            *self.answers.lock().unwrap() = answers;
+            let response = LlmResponse {
+                content: Some(Content {
+                    role: "model".into(),
+                    parts: vec![part],
+                }),
+                finish_reason: Some(FinishReason::Stop),
+                partial: false,
+                turn_complete: true,
+                ..LlmResponse::default()
+            };
+            Ok(Box::pin(futures::stream::once(async move { Ok(response) })))
+        }
+    }
+
+    /// Every installed skill has one file.
+    #[derive(Debug)]
+    struct OneFile;
+
+    impl sovra_core::skills::SkillResources for OneFile {
+        fn read(&self, name: String, path: String) -> sovra_core::skills::SkillResourceFuture {
+            Box::pin(async move { Ok(format!("{path} of {name}")) })
+        }
+    }
+
+    /// What the model gets for `asks` in one turn of a harness with `catalog`, in which
+    /// the person picked `picked`.
+    fn answers(catalog: &Arc<SkillCatalog>, picked: Option<&str>, asks: Vec<Value>) -> Vec<Value> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let model = Arc::new(AskingModel {
+                    asks,
+                    answers: Mutex::default(),
+                });
+                let mut harness = crate::AdkHarness::with_llm_and_tools(
+                    &crate::AgentConfig::default(),
+                    model.clone(),
+                    crate::native_ui::tools(),
+                )
+                .unwrap()
+                .with_skill_library(catalog.clone(), Some(Arc::new(OneFile)))
+                .unwrap();
+                if let Some(name) = picked {
+                    harness = harness.with_skill(catalog.find(name).unwrap()).unwrap();
+                }
+                let (events, _received) = async_channel::unbounded();
+                harness.run_prompt("asking", "Plan dinners", &events).await;
+                model.answers.lock().unwrap().clone()
+            })
+    }
+
+    #[test]
+    fn a_skill_the_person_picks_themselves_is_not_found_loaded_or_read_by_the_model() {
+        let mut skills = catalog_with_meal_plan().skills().to_vec();
+        let own = skills.last_mut().unwrap();
+        own.auto_apply = false;
+        own.aliases = vec!["dinners".into()];
+        let catalog = Arc::new(SkillCatalog::new(skills).unwrap());
+        let asks = vec![
+            json!({}),
+            json!({"query":"meal"}),
+            json!({"name":"meal-plan"}),
+            json!({"name":"Dinners"}),
+            json!({"name":"meal-plan","resource":"menu.md"}),
+            json!({"query":"table"}),
+            json!({"name":"table"}),
+        ];
+        let got = answers(&catalog, None, asks.clone());
+        assert_eq!(got.len(), asks.len(), "{got:?}");
+        for (ask, answer) in asks.iter().zip(&got).take(2) {
+            assert!(!answer.to_string().contains("meal-plan"), "{ask}: {answer}");
+        }
+        for (ask, answer) in asks.iter().zip(&got).skip(2).take(3) {
+            let error = answer["error"].as_str().expect("refused");
+            // The reply can still tell the person how to start it.
+            assert!(error.contains("/meal-plan"), "{ask}: {error}");
+            assert!(!answer.to_string().contains("allergies"), "{ask}: {answer}");
+            assert!(
+                !answer.to_string().contains("menu.md of"),
+                "{ask}: {answer}"
+            );
+        }
+        // A built-in that is only left off the standing list is still looked up.
+        assert_eq!(got[5]["skills"][0]["name"], "table");
+        assert!(
+            got[6]["procedure"]
+                .as_str()
+                .unwrap()
+                .contains("render_table")
+        );
+
+        // Once picked, the skill works as before, with its own files.
+        let got = answers(
+            &catalog,
+            Some("meal-plan"),
+            vec![json!({"name":"meal-plan","resource":"menu.md"})],
+        );
+        assert_eq!(got[0]["text"], "menu.md of meal-plan");
+        // Picking one skill opens no other.
+        let got = answers(
+            &catalog,
+            Some("table"),
+            vec![json!({"name":"meal-plan","resource":"menu.md"})],
+        );
+        assert!(got[0].get("error").is_some());
     }
 
     fn catalog_with_meal_plan() -> Arc<SkillCatalog> {

@@ -338,6 +338,7 @@ impl ScheduleItem {
         };
         if run.finished_at.is_none() {
             return match (run.retry_at, run.error.as_deref()) {
+                (Some(_), Some(web::WEB_SEARCH_WAS_OFF)) => "Waiting for web search".to_owned(),
                 (Some(_), Some(reason)) => format!("Trying again soon · {reason}"),
                 (Some(_), None) => "Trying again soon".to_owned(),
                 (None, _) => "Running now".to_owned(),
@@ -360,7 +361,10 @@ impl ScheduleItem {
                 Some(reason) => format!("Didn't finish · {stamp} · {reason}"),
                 None => format!("Didn't finish · {stamp}"),
             },
-            Some(RunOutcome::Skipped) => format!("Skipped · {stamp}"),
+            Some(RunOutcome::Skipped) => match run.error.as_deref() {
+                Some(reason) => format!("Skipped · {stamp} · {reason}"),
+                None => format!("Skipped · {stamp}"),
+            },
             None => "Running now".to_owned(),
         }
     }
@@ -384,7 +388,8 @@ pub struct ScheduleRun {
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
     pub outcome: Option<RunOutcome>,
-    /// Why a failed run didn't finish, or why a waiting one is trying again.
+    /// Why a failed run didn't finish, why a skipped one was left out, or why a
+    /// waiting one is trying again.
     /// Absent on older saved books.
     #[serde(default)]
     pub error: Option<String>,
@@ -622,6 +627,8 @@ pub struct TickEffect {
     pub timed_out: Vec<String>,
     /// Ids of message tasks whose time passed too long ago to send now.
     pub too_late: Vec<String>,
+    /// Ids of look-up tasks that let a time pass because web search is off.
+    pub web_off: Vec<String>,
 }
 
 impl TickEffect {
@@ -631,7 +638,8 @@ impl TickEffect {
             && self.skipped.is_empty()
             && self.postponed.is_empty()
             && self.timed_out.is_empty()
-            && self.too_late.is_empty())
+            && self.too_late.is_empty()
+            && self.web_off.is_empty())
     }
 }
 
@@ -909,7 +917,13 @@ fn plan_next(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp, ran_on: 
 }
 
 /// Fires due **Active** jobs, skips overlapping in-flight work, ignores **Paused**.
-pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
+/// A task that looks something up fires only while `web` allows it.
+pub fn tick(
+    book: &mut ScheduleBook,
+    now: Timestamp,
+    zone: &LocalZone,
+    web: WebLookups,
+) -> TickEffect {
     let mut effect = TickEffect {
         timed_out: close_overdue_runs(book, now),
         ..TickEffect::default()
@@ -921,6 +935,16 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
         .map(|item| item.id.clone())
         .collect();
     for id in due {
+        let looks_up = book
+            .schedules
+            .iter()
+            .any(|item| item.id == id && item.research.is_some());
+        if looks_up && !web.allowed() {
+            if web == WebLookups::Off {
+                wait_for_switch(book, &id, now, zone, &mut effect);
+            }
+            continue;
+        }
         if let Some(item) = book.schedules.iter().find(|item| item.id == id)
             && !bounded_repeat_open(item, now)
         {
@@ -1849,6 +1873,7 @@ pub fn compute_stats_for(
     let month_ago = Timestamp(now.0.saturating_sub(30 * DAY_MS));
     let runs_today = u32::try_from(
         runs.iter()
+            .filter(|run| run.outcome != Some(RunOutcome::Skipped))
             .filter(|run| zone.local(run.started_at).days == today)
             .count(),
     )
@@ -2607,21 +2632,34 @@ fn next_local(
 mod retry;
 pub use retry::{
     AttemptOutcome, AttemptVerdict, FailureKind, PendingDelivery, due_retries, finish_attempt,
-    next_retry_at, pin_run_text, recover_runs,
+    hold_for_web_search, next_retry_at, pin_run_text, recover_runs,
 };
+mod web;
 #[cfg(test)]
 use retry::{RETRY_CAP_MS, RETRY_WINDOW_MS};
+use web::wait_for_switch;
+pub use web::{
+    MADE_WHILE_WEB_SEARCH_IS_OFF, WAITING_FOR_WEB_SEARCH, WebLookups, check_may_look_up,
+    next_look_at,
+};
 
 #[cfg(test)]
 mod retry_tests;
 #[cfg(test)]
 mod rotation_tests;
+#[cfg(test)]
+mod web_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const NINE: i64 = 9 * HOUR_MS;
+
+    /// These tests are about time; the web search switch has its own.
+    fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
+        super::tick(book, now, zone, WebLookups::On)
+    }
 
     fn feature_hit(text: &str) -> RankedSearch {
         RankedSearch {

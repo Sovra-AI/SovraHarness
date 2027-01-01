@@ -449,7 +449,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Archive { session_id }
         | CodeCommand::Resume { session_id }
         | CodeCommand::NewWorktree { session_id, .. }
-        | CodeCommand::BringIn { session_id }
+        | CodeCommand::BringIn { session_id, .. }
         | CodeCommand::FitToProject { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
@@ -1129,7 +1129,8 @@ impl Actor {
             _ => None,
         };
         let listing = matches!(command, CodeCommand::ListProjects);
-        if let Err(message) = self.handle(command).await {
+        // On the heap: what the commands wait for together is too large for the stack.
+        if let Err(message) = Box::pin(self.handle(command)).await {
             if listing {
                 let result = sovra_core::projects::ProjectEvent::CodingProjects(Err(message));
                 let _ = self.events.send(Event::Projects(result)).await;
@@ -2127,10 +2128,17 @@ impl Actor {
                 message,
             } => self.tell_agents(&session_ids, message).await?,
             CodeCommand::Seen { session_id } => self.emit(CodeEvent::Seen { session_id }).await,
-            CodeCommand::BringIn { session_id } => self.bring_in(session_id).await?,
+            CodeCommand::BringIn {
+                session_id,
+                include,
+            } => self.bring_in(session_id, include).await?,
             CodeCommand::FitToProject { session_id } => self.fit_to_project(session_id).await?,
-            CodeCommand::SaveProjectChanges { session_id, files } => {
-                self.save_project_changes(session_id, files).await?;
+            CodeCommand::SaveProjectChanges {
+                session_id,
+                files,
+                secret,
+            } => {
+                self.save_project_changes(session_id, files, secret).await?;
             }
             CodeCommand::SuggestFolder { name } => self.suggest_folder(name).await,
             CodeCommand::NewBoardProject {

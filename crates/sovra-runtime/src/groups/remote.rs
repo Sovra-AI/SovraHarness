@@ -633,11 +633,14 @@ impl GroupRuntime {
             PhoneGroupAction::SaveItemLocally { group, op } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&op).map_err(|_| "Invalid item id.".to_owned())?;
-                target.save_file_locally(hash, None).await;
+                let saved = target.save_file_locally(hash, None).await?;
                 Ok(group_mutate_result(
                     true,
                     target.group().await.as_ref(),
-                    "Saved on the computer.",
+                    &format!(
+                        "{} It is on the computer, not on this phone.",
+                        saved.sentence()
+                    ),
                     Some(&op),
                 ))
             }

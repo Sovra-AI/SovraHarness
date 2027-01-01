@@ -1,5 +1,18 @@
 use super::*;
 
+/// The web search switch has tests of its own; here it is on.
+fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
+    super::tick(book, now, zone, WebLookups::On)
+}
+
+fn due_retries(book: &mut ScheduleBook, now: Timestamp) -> Vec<DueFire> {
+    super::due_retries(book, now, WebLookups::On)
+}
+
+fn next_retry_at(book: &ScheduleBook) -> Option<Timestamp> {
+    super::next_retry_at(book, WebLookups::On)
+}
+
 fn text_to_dad(text: &str) -> ScheduledSend {
     ScheduledSend {
         channel: ChannelKind::WhatsApp,
