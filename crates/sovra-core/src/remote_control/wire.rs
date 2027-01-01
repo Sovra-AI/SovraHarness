@@ -76,6 +76,96 @@ pub enum RemoteOperation {
         press: super::Press,
         request: Box<super::WorkflowOperation>,
     },
+    /// Controls for a deep-research run while its Plan Review card is open.
+    /// Never replayed, like a control.
+    Research {
+        generation: DeviceId,
+        session: DeviceId,
+        sequence: u32,
+        request: Box<ResearchOperation>,
+    },
+}
+
+/// Feature flag advertised in `Ready::features` when the computer supports
+/// interactive deep-research plan review controls from a paired phone.
+pub const RESEARCH_FEATURE: &str = "research";
+
+/// Phone-initiated action on a deep-research run in Plan Review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ResearchOperation {
+    Pause {
+        session_id: String,
+        run_id: String,
+    },
+    Start {
+        session_id: String,
+        run_id: String,
+        config: crate::ResearchLaunchConfig,
+    },
+    Regenerate {
+        session_id: String,
+        run_id: String,
+        config: crate::ResearchLaunchConfig,
+    },
+    Cancel {
+        session_id: String,
+        run_id: String,
+    },
+}
+
+impl ResearchOperation {
+    /// Rejects empty or oversized ids so malformed requests never reach the runtime.
+    pub fn validate(&self) -> Result<(), WireError> {
+        let (session_id, run_id) = match self {
+            Self::Pause { session_id, run_id }
+            | Self::Start {
+                session_id, run_id, ..
+            }
+            | Self::Regenerate {
+                session_id, run_id, ..
+            }
+            | Self::Cancel { session_id, run_id } => (session_id, run_id),
+        };
+        let valid_id = |id: &str| {
+            !id.trim().is_empty() && id.len() <= 160 && !id.chars().any(char::is_control)
+        };
+        if !valid_id(session_id) || !valid_id(run_id) {
+            return Err(WireError);
+        }
+        Ok(())
+    }
+
+    /// Converts a validated phone operation into the canonical desktop command.
+    #[must_use]
+    pub fn into_command(self) -> crate::ResearchCommand {
+        match self {
+            Self::Pause { session_id, run_id } => {
+                crate::ResearchCommand::PauseCountdown { session_id, run_id }
+            }
+            Self::Start {
+                session_id,
+                run_id,
+                config,
+            } => crate::ResearchCommand::StartNow {
+                session_id,
+                run_id,
+                config,
+            },
+            Self::Regenerate {
+                session_id,
+                run_id,
+                config,
+            } => crate::ResearchCommand::RegeneratePlan {
+                session_id,
+                run_id,
+                config,
+            },
+            Self::Cancel { session_id, run_id } => {
+                crate::ResearchCommand::Cancel { session_id, run_id }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

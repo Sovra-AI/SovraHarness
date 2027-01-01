@@ -1,0 +1,84 @@
+{
+  "revision": "chat-review-observed",
+  "chat_session": "research-chat",
+  "elements": [],
+  "live_team": {
+    "message_id": "research-review-1-research",
+    "activity_cards": [
+      {
+        "kind": "research",
+        "phase": "reviewing",
+        "finished": false,
+        "run_id": "research-review-1",
+        "title": "Compare solar vs grid batteries",
+        "status": "Plan ready · starting in 8s…",
+        "depth": "detailed",
+        "team_size": "2",
+        "helper_mode": "auto",
+        "available_helpers": [
+          {
+            "id": "angle:fact_checker",
+            "name": "Fact-checker",
+            "icon": "🔎",
+            "role": "Primary sources & numbers",
+            "origin": "research_angle"
+          },
+          {
+            "id": "priya",
+            "name": "Priya",
+            "icon": "🔬",
+            "role": "Researcher",
+            "origin": "team_helper"
+          }
+        ],
+        "countdown": {
+          "remaining_secs": 8,
+          "total_secs": 10,
+          "paused": false
+        },
+        "active_sites": [
+          "energy.gov"
+        ],
+        "domains": [
+          {
+            "domain": "energy.gov",
+            "read": true
+          }
+        ],
+        "telemetry": {
+          "sites_found": 1,
+          "pages_read": 1,
+          "domains_count": 1,
+          "searches_run": 2,
+          "facts_count": 4
+        },
+        "rows": [
+          {
+            "id": "goal-0",
+            "kind": "research",
+            "title": "Check payback times",
+            "state": "Working",
+            "detail": "",
+            "helper": {
+              "id": "angle:fact_checker",
+              "name": "Fact-checker",
+              "icon": "🔎",
+              "role": "Primary sources & numbers",
+              "origin": "research_angle"
+            },
+            "active_site": "energy.gov",
+            "searches_run": 2,
+            "facts_noted": 4,
+            "sources": [
+              {
+                "title": "DOE Solar",
+                "url": "https://www.energy.gov/solar",
+                "read": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

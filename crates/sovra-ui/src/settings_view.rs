@@ -83,6 +83,126 @@ pub(crate) fn settings_section(
 impl ModelsView {
     /// Which version this is, whether a newer one is out, and the two buttons a
     /// person needs: look now, and restart into a downloaded version.
+    fn render_research_defaults_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use sovra_core::{ResearchDepth, ResearchPreferences, ResearchTeamSize};
+        let t = design::tokens(cx);
+        let prefs = self.state.preferences.research.clone();
+        let save = |view: &mut Self, next: ResearchPreferences, cx: &mut Context<Self>| {
+            let normalized = next.normalized();
+            view.state.preferences.research = normalized.clone();
+            let _ = cx
+                .global::<crate::RuntimeClient>()
+                .0
+                .send(sovra_core::Command::Models(
+                    ModelCommand::SetResearchPreferences {
+                        preferences: normalized,
+                    },
+                ));
+            cx.notify();
+        };
+        let depths =
+            h_flex()
+                .flex_wrap()
+                .gap(t.space.compact)
+                .children(ResearchDepth::ALL.into_iter().map(|depth| {
+                    let mut next = prefs.clone();
+                    next.default_depth = depth;
+                    design::button(
+                        gpui_kit::SharedString::from(format!(
+                            "settings-research-depth-{}",
+                            depth.label()
+                        )),
+                        depth.label(),
+                        cx,
+                    )
+                    .small()
+                    .selected(prefs.default_depth == depth)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        save(view, next.clone(), cx);
+                    }))
+                }));
+        let sizes = h_flex().flex_wrap().gap(t.space.compact).children(
+            ResearchTeamSize::PRESETS.into_iter().map(|preset| {
+                let mut next = prefs.clone();
+                next.team_size = preset;
+                design::button(
+                    gpui_kit::SharedString::from(format!(
+                        "settings-research-size-{}",
+                        preset.short_label()
+                    )),
+                    preset.short_label(),
+                    cx,
+                )
+                .small()
+                .selected(prefs.team_size == preset)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    save(view, next.clone(), cx);
+                }))
+            }),
+        );
+        let timers: [Option<u8>; 5] = [None, Some(5), Some(10), Some(20), Some(0)];
+        let timer_row = h_flex()
+            .flex_wrap()
+            .gap(t.space.compact)
+            .children(timers.into_iter().map(|timer| {
+                let mut next = prefs.clone();
+                next.countdown_secs = timer;
+                let label = ResearchPreferences::countdown_label(timer);
+                design::button(
+                    gpui_kit::SharedString::from(format!("settings-research-timer-{label}")),
+                    label,
+                    cx,
+                )
+                .small()
+                .selected(prefs.countdown_secs == timer)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    save(view, next.clone(), cx);
+                }))
+            }));
+        let is_default = prefs == ResearchPreferences::default();
+        settings_section(
+            "settings-research-defaults",
+            "Deep research defaults",
+            "Choose the starting report length, team size, and review countdown for deep research. You can still change any of these on the plan review card.",
+            cx,
+        )
+        .child(
+            v_flex()
+                .gap(t.space.hair)
+                .child(div().sovra_text(TextRole::Caption, cx).child("Report length"))
+                .child(depths)
+                .child(caption(prefs.default_depth.summary(), cx)),
+        )
+        .child(
+            v_flex()
+                .gap(t.space.hair)
+                .child(div().sovra_text(TextRole::Caption, cx).child("Team size"))
+                .child(sizes)
+                .child(caption(prefs.team_size.summary_hint(), cx)),
+        )
+        .child(
+            v_flex()
+                .gap(t.space.hair)
+                .child(
+                    div()
+                        .sovra_text(TextRole::Caption, cx)
+                        .child("Auto-start countdown"),
+                )
+                .child(timer_row),
+        )
+        .child(
+            h_flex().child(
+                design::button("settings-research-reset", "Reset defaults", cx)
+                    .small()
+                    .ghost()
+                    .disabled(is_default)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        save(view, ResearchPreferences::default(), cx);
+                    })),
+            ),
+        )
+    }
+
     fn render_updates_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         use sovra_core::updates::{UpdateCommand, UpdateStatus};
         let state = &self.updates;
@@ -542,6 +662,13 @@ impl ModelsView {
             &[],
         ) {
             results.push(self.render_agent_behavior_section(cx).into_any_element());
+        }
+        if matches_setting(
+            query,
+            "chat deep research team size helpers angles countdown timer defaults auto start report length",
+            &[],
+        ) {
+            results.push(self.render_research_defaults_section(cx).into_any_element());
         }
         if query.is_empty() {
             results.push(group_heading("settings-advanced-title", "Advanced", cx));

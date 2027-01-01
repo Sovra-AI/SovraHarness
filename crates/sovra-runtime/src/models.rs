@@ -172,6 +172,7 @@ pub(crate) struct ModelsRuntime {
     pub(crate) web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
     /// The About you details are marked OK to train on.
     pub(crate) personal_train_ok: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) research_preferences: Arc<RwLock<sovra_core::ResearchPreferences>>,
     tiers: Arc<RwLock<TierState>>,
     laya: Arc<Laya>,
     task: tokio::task::JoinHandle<()>,
@@ -194,6 +195,8 @@ impl ModelsRuntime {
         // Wait for saved settings before sending any search, including project research.
         let web_search_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let personal_train_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let research_preferences =
+            Arc::new(RwLock::new(sovra_core::ResearchPreferences::default()));
         let tiers = Arc::new(RwLock::new(TierState::default()));
         let laya = Arc::new(Laya::new(config.laya));
         let actor = ModelActor {
@@ -234,6 +237,7 @@ impl ModelsRuntime {
             memory_enabled: memory_enabled.clone(),
             web_search_enabled: web_search_enabled.clone(),
             personal_train_ok: personal_train_ok.clone(),
+            research_preferences: research_preferences.clone(),
             events,
         };
         Self {
@@ -245,6 +249,7 @@ impl ModelsRuntime {
             memory_enabled,
             web_search_enabled,
             personal_train_ok,
+            research_preferences,
             tiers,
             laya,
             // sovra-runtime owns the executor; this actor is the sanctioned spawn point
@@ -288,6 +293,20 @@ impl ModelsRuntime {
         }
     }
 
+    pub(crate) fn save_research_hook(&self) -> sovra_adk::SaveResearchPreferencesHook {
+        let commands = self.commands.clone();
+        let prefs = self.research_preferences.clone();
+        Arc::new(move |next: sovra_core::ResearchPreferences| {
+            let normalized = next.normalized();
+            if let Ok(mut guard) = prefs.try_write() {
+                *guard = normalized.clone();
+            }
+            let _ = commands.try_send(ModelCommand::SetResearchPreferences {
+                preferences: normalized,
+            });
+        })
+    }
+
     pub(crate) fn send(&self, command: ModelCommand) {
         if let ModelCommand::SetAgentSettings { settings } = &command {
             request_remembering(
@@ -295,6 +314,11 @@ impl ModelsRuntime {
                 &self.memory_enabled,
                 settings.memory_enabled,
             );
+        }
+        if let ModelCommand::SetResearchPreferences { preferences } = &command
+            && let Ok(mut guard) = self.research_preferences.try_write()
+        {
+            *guard = preferences.clone().normalized();
         }
         let _ = self.commands.try_send(command);
     }
@@ -416,6 +440,7 @@ struct ModelActor {
     memory_enabled: Arc<std::sync::atomic::AtomicBool>,
     web_search_enabled: Arc<std::sync::atomic::AtomicBool>,
     personal_train_ok: Arc<std::sync::atomic::AtomicBool>,
+    research_preferences: Arc<RwLock<sovra_core::ResearchPreferences>>,
     tiers: Arc<RwLock<TierState>>,
     laya: Arc<Laya>,
     laya_install: Option<AbortHandle>,
@@ -594,6 +619,7 @@ impl ModelActor {
             self.saved.preferences.agent_settings.personal_train_ok,
             std::sync::atomic::Ordering::Relaxed,
         );
+        *self.research_preferences.write().await = self.saved.preferences.research.clone();
         // One saved connection that no longer passes the checks must not block
         // every other setting (and chatting) for good. It stays in the list,
         // marked with what is wrong, so the person can fix or remove it; it is
@@ -1217,6 +1243,22 @@ impl ModelActor {
             }
             ModelCommand::Activate { key } => self.activate(&key, true).await?,
             ModelCommand::SetTierRouting { routing } => self.set_tier_routing(routing).await?,
+            ModelCommand::SetResearchPreferences { preferences } => {
+                let normalized = preferences.normalized();
+                let mut saved = self.saved.clone();
+                saved.preferences.research = normalized.clone();
+                self.persist(saved.clone()).await?;
+                self.saved = saved;
+                *self.research_preferences.write().await = normalized;
+                self.emit(ModelEvent::PreferencesChanged(
+                    self.saved.preferences.clone(),
+                ))
+                .await;
+                self.emit(ModelEvent::Notice(
+                    "Saved your deep research defaults.".into(),
+                ))
+                .await;
+            }
             ModelCommand::InstallLaya => {
                 let Some(dir) = self.laya.dir().map(std::path::Path::to_path_buf) else {
                     return Err(ModelError("Laya is not available in this build.".into()));

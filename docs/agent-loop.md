@@ -44,11 +44,9 @@ Links in a bibliography alone do not qualify.
 means some requested depth or evidence is missing. Look for the gaps listed
 in the report and ask a follow-up about those questions.
 
-Up to four steps work at once. Others wait their turn. The report can still be
-writing or saving after the searches finish. After 30 seconds of silence the
-step shows that it is waiting. A step can take hours as long as it continues
-to make progress. Press **Stop** to cancel. The steps and sources already
-shown stay in chat. Send the question again to start a fresh run.
+Up to four steps work at once by default (or up to six when you pick a larger team size). Others wait their turn. Interactive desktop runs draft a highlighted plan immediately using your saved defaults (or any depth cue in your question) and pause on a **Plan review** card with a 10-second auto-start countdown before running any web search. Leave it alone to start automatically, or click **Pause** or **Customize** to freeze the timer and choose report length, team size, research helpers (built-in angles or your active Team helpers), an optional focus note, and whether to remember those settings as your defaults. Scheduled tasks and linked phone chats skip the review pause.
+
+While researching, the card and the compact bar above the message box track live sites found, pages read, distinct domains, searches run, facts noted, and the sites being viewed right now. Switch between the highlighted **Plan** view and the three-lane **Board** view anytime. The report can still be writing or saving after the searches finish. After 30 seconds of silence the step shows that it is waiting. A step can take hours as long as it continues to make progress. Press **Stop** to cancel. The steps and sources already shown stay in chat. Send the question again to start a fresh run.
 
 The report appears in chat and Sovra saves a copy in **Artifacts**. If saving
 fails, read it in chat. If a helper returns no usable web links, fails, or goes

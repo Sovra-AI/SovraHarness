@@ -190,11 +190,15 @@ pub use providers::{
 };
 pub use research::{
     DEEP_RESEARCH_AGENT_ID, DEEP_RESEARCH_SKILL, DepthDecision, ParsedResearchGoal, ResearchBoard,
-    ResearchDepth, ResearchDepthAsk, ResearchDepthChoice, ResearchFinding, ResearchGoal,
-    ResearchGoalKind, ResearchGoalState, ResearchLanes, ResearchPhase, ResearchReportInput,
-    ResearchSource, assemble_research_document, decide_research_depth, finding_note,
-    is_deep_research_skill, parse_research_plan, research_board_title, research_closing,
-    skill_requests_deep_research,
+    ResearchCommand, ResearchCountdown, ResearchDepth, ResearchDepthAsk, ResearchDepthChoice,
+    ResearchFinding, ResearchGoal, ResearchGoalKind, ResearchGoalState, ResearchHelperBadge,
+    ResearchHelperMode, ResearchHelperOrigin, ResearchHelperProfile, ResearchLanes,
+    ResearchLaunchConfig, ResearchPhase, ResearchPreferences, ResearchReportInput, ResearchSource,
+    ResearchTeamSize, active_research_helper_pool, assemble_research_document,
+    available_research_helpers, builtin_research_angles, count_finding_facts,
+    decide_research_depth, finding_note, helper_profile_from_team_member, is_deep_research_skill,
+    parse_research_plan, pick_helpers_for_goals, research_board_title, research_closing,
+    resolve_research_depth, skill_requests_deep_research, source_domain,
 };
 pub use routing::{needs_current_facts, required_delegate};
 pub use routing_eval::{evaluate_routing, heuristic_answers, resolve_tier_model};

@@ -734,6 +734,9 @@ pub struct ModelPreferences {
     /// AI and thinking level by question difficulty (`crate::ai_tiers`).
     #[serde(default)]
     pub tier_routing: crate::ai_tiers::TierRouting,
+    /// Defaults for deep research (length, team size, helpers, auto-start timer).
+    #[serde(default)]
+    pub research: crate::research::ResearchPreferences,
 }
 
 impl ModelPreferences {
@@ -1606,6 +1609,10 @@ pub enum ModelCommand {
     /// Save the AI and thinking level used for each question difficulty.
     SetTierRouting {
         routing: crate::ai_tiers::TierRouting,
+    },
+    /// Save defaults for deep research (report length, team size, helpers, timer).
+    SetResearchPreferences {
+        preferences: crate::research::ResearchPreferences,
     },
     /// Download and verify Laya's weights into Sovra's data folder.
     InstallLaya,

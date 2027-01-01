@@ -48,6 +48,8 @@ pub enum Command {
     Skills(crate::skills::SkillCommand),
     Plugins(crate::plugins::PluginCommand),
     Teams(crate::teams::TeamCommand),
+    /// Controls for a deep-research run while its plan review card is shown.
+    Research(crate::research::ResearchCommand),
     Artifacts(crate::artifacts::ArtifactCommand),
     /// Local desktop inline audio playback (never triggered by remote phones).
     MediaPlayback(crate::media_playback::MediaPlaybackCommand),
