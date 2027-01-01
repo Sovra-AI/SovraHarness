@@ -75,6 +75,7 @@ pub(super) struct Start<'a> {
     pub(super) report: &'a mut super::report::Report,
     /// How many files the folder had when it was last walked to its end.
     pub(super) expected: Option<u64>,
+    pub(super) readings: &'a super::readings::Readings,
 }
 
 pub(super) fn run(
@@ -102,6 +103,7 @@ fn run_observed(
         activity,
         report,
         expected: total,
+        readings,
     } = start;
     // Keep the hot B-trees of the catalogue and both text indexes in the
     // single writer's cache. The limit is per connection and allocated on demand.
@@ -166,6 +168,7 @@ fn run_observed(
         activity,
         report,
         expected: total,
+        readings,
         seen: known::Seen::default(),
         db,
         root,
@@ -200,6 +203,17 @@ pub(super) enum Tally {
     Failed,
 }
 
+/// What stood in the way of a file's contents.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Refusal {
+    /// They were read and could not be decoded.
+    Undecoded,
+    /// Another program was changing them.
+    Changing,
+    /// Anything else, such as a missing permission.
+    Other,
+}
+
 /// Everything the writer is told. Only the writer touches the database for writing.
 pub(super) enum Outcome {
     /// A walk-level notice about an entry that is not a discovered file.
@@ -217,8 +231,7 @@ pub(super) enum Outcome {
         note: String,
         notice: NoticeKind,
         tally: Tally,
-        /// The contents were read and could not be decoded.
-        undecoded: bool,
+        why: Refusal,
     },
     /// Discovered files that are as they were when they were last read.
     Unchanged(Vec<known::Unchanged>),
@@ -295,6 +308,7 @@ struct Scan<'a> {
     activity: i64,
     report: &'a mut super::report::Report,
     expected: Option<u64>,
+    readings: &'a super::readings::Readings,
     seen: known::Seen,
     db: &'a mut Connection,
     root: &'a mut IndexedRoot,
@@ -381,11 +395,17 @@ impl Scan<'_> {
             }
             let walker = {
                 let (scope, context, shared, out) = (&scope, &context, &shared, out_tx.clone());
+                let readings = self.readings;
                 threads.spawn(move || {
                     let known = context
                         .has_previous_files
                         .then(|| {
-                            known::Known::open(&context.database, &context.root_id, context.budget)
+                            known::Known::open(
+                                &context.database,
+                                &context.root_id,
+                                context.budget,
+                                readings,
+                            )
                         })
                         .flatten();
                     walk::walk(walk_dir, scope, known.as_ref(), shared, &job_tx, &out)
@@ -413,6 +433,9 @@ impl Scan<'_> {
             let readers_ok = workers.into_iter().all(|worker| worker.join().is_ok());
             written?;
             let walked = walked?;
+            self.root.progress.look_again_ms = walked
+                .look_again
+                .map(|wait| u64::try_from(wait.as_millis()).unwrap_or(u64::MAX));
             for folder in &walked.kernel {
                 unwanted::queue(self.db, &self.root.id, folder)?;
             }
@@ -561,6 +584,7 @@ impl Scan<'_> {
             root_dir: Arc::clone(&self.root_dir),
             generation: *generation,
             activity: *activity,
+            readings: self.readings,
         };
         // Counters, issues and notices describe saved rows: if the batch rolls back, so do they.
         let (progress, issues, pending) = (root.progress.clone(), root.issues.len(), notices.len());
@@ -634,6 +658,19 @@ impl Scan<'_> {
         if let Err(error) = result {
             // Cancellation is not a failed replacement: retain the previous version.
             if self.observer.cancelled() {
+                return Ok(());
+            }
+            if is_changing(&error)
+                && let Some(kept) = known::kept(
+                    self.db,
+                    &self.root.id,
+                    &path,
+                    self.root.scan_options.documents,
+                )
+            {
+                self.readings
+                    .interrupted(&self.root.id, &path, metadata.len());
+                keep(self.root, &mut self.notices, &mut self.seen, &kept);
                 return Ok(());
             }
             self.root.progress.failed += 1;
@@ -746,6 +783,7 @@ struct Writer<'a> {
     root_dir: Arc<Dir>,
     generation: i64,
     activity: i64,
+    readings: &'a super::readings::Readings,
 }
 
 impl<'a> Writer<'a> {
@@ -756,6 +794,7 @@ impl<'a> Writer<'a> {
             root_dir: Arc::clone(&scan.root_dir),
             generation: scan.generation,
             activity: scan.activity,
+            readings: scan.readings,
         }
     }
 
@@ -784,12 +823,21 @@ impl<'a> Writer<'a> {
                 note: detail,
                 notice,
                 tally,
-                undecoded,
+                why,
             } => {
+                if why == Refusal::Changing
+                    && let Some(kept) =
+                        known::kept(tx, &self.root_id, &path, root.scan_options.documents)
+                {
+                    self.readings
+                        .interrupted(&self.root_id, &path, metadata.len());
+                    keep(root, notices, seen, &kept);
+                    return Ok(());
+                }
                 count(root, tally);
                 note_of_file(root, notices, notice, &path, &detail);
                 let id = self.metadata_only(tx, &path, &metadata, state, &detail, seen)?;
-                if undecoded {
+                if why == Refusal::Undecoded {
                     known::remember_undecoded(tx, &id, root.scan_options.documents)?;
                 }
                 settle(root, &path, None);
@@ -912,7 +960,8 @@ impl<'a> Writer<'a> {
                 Some(bytes) => Some(prepare(&path, &name, &bytes, budget, None)?),
                 None => {
                     return Err(IndexError(
-                        "This file changed while being read. Refresh the folder to retry.".into(),
+                        "This file changed while being read. Read the folder again to retry."
+                            .into(),
                     ));
                 }
             },
@@ -1042,14 +1091,44 @@ impl<'a> Writer<'a> {
     }
 }
 
+const CHANGING: &str = "The file changed while being read. Read the folder again to retry.";
+
+fn changing() -> IndexError {
+    IndexError(CHANGING.into())
+}
+
+/// Whether a file could not be read because another program was changing it.
+fn is_changing(error: &IndexError) -> bool {
+    error.0 == CHANGING
+}
+
+/// Leaves the last reading of a file in place that was changing while it was read, as a
+/// scan that was stopped does. Without it the file's text, findings and vectors would go,
+/// and all of them would be made again at the next look.
+fn keep(
+    root: &mut IndexedRoot,
+    notices: &mut Vec<super::report::PendingNotice>,
+    seen: &mut known::Seen,
+    kept: &known::Unchanged,
+) {
+    seen.insert(kept.row);
+    root.progress.reused += 1;
+    note(
+        root,
+        notices,
+        NoticeKind::Partial,
+        &kept.path,
+        "This file was changing while Sovra read it. What was read from it before is kept until it can be read whole.",
+    );
+    settle(root, &kept.path, kept.media_type.as_deref());
+}
+
 /// Checks that what was read is the whole saved file. The kernel and some connected
 /// services make files up when they are opened and state a size that is not true; the
 /// memory set aside for a file relies on that size.
 fn whole(read: usize, before: &Metadata, after: &Metadata) -> Result<(), IndexError> {
     if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
-        return Err(IndexError(
-            "The file changed while being read. Refresh the folder to retry.".into(),
-        ));
+        return Err(changing());
     }
     if read as u64 != before.len() {
         return Err(IndexError(

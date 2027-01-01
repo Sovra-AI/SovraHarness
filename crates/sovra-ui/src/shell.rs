@@ -264,6 +264,7 @@ pub struct Shell {
     pub(crate) schedule_error: Option<String>,
     schedule_reset_on_open: bool,
     schedule_scroll: gpui_kit::ScrollHandle,
+    schedule_rows: crate::near_rows::NearRows,
     schedule_timeline_range: TimelineRange,
     advanced_signin: Entity<crate::advanced_signin::AdvancedSignIn>,
     advanced_signin_open: bool,
@@ -917,8 +918,12 @@ impl Shell {
                         .unwrap_or(Redraw::Everything);
                     // The first words of a conversation take the welcome block
                     // away, which the shell draws. (The code panel reads code
-                    // cards, and those arrive as their own events.)
-                    if changed == Redraw::Conversation && shell.state.messages.is_empty() {
+                    // cards, and those arrive as their own events.) Another page has
+                    // no such block, and the words of another chat change nothing there.
+                    if changed == Redraw::Conversation
+                        && shell.state.showing_chat()
+                        && shell.state.messages.is_empty()
+                    {
                         changed = Redraw::Everything;
                     }
                     shell.state.observe_time(wall_time());
@@ -2198,6 +2203,7 @@ impl Shell {
             schedule_error: None,
             schedule_reset_on_open: false,
             schedule_scroll: gpui_kit::ScrollHandle::new(),
+            schedule_rows: crate::near_rows::NearRows::default(),
             schedule_timeline_range: TimelineRange::Hours24,
             advanced_signin,
             advanced_signin_open: false,
@@ -5203,7 +5209,10 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(test)]
-        crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
+        {
+            crate::workflow_panel::redraws::note(crate::workflow_panel::redraws::Built::Window);
+            crate::page_costs::built("window");
+        }
         self.sync_studio(cx);
         self.continue_helper_setup(window, cx);
         self.announce_open_chat(cx);
@@ -5923,7 +5932,12 @@ impl Shell {
                             } else {
                                 crate::schedules_view::ScheduleFormStatus::Empty
                             },
-                            scroll: &self.schedule_scroll,
+                            page: crate::near_rows::Page {
+                                scroll: &self.schedule_scroll,
+                                read_aloud: self.read_aloud,
+                                stays: None,
+                            },
+                            rows: &self.schedule_rows,
                             error: self.schedule_error.as_deref(),
                             compact: self.history_compact,
                             range: self.schedule_timeline_range,

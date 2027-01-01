@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::SyncSender;
+use std::time::Duration;
 
 use cap_fs_ext::{DirExt as _, FollowSymlinks, OpenOptionsFollowExt as _, OpenOptionsSyncExt as _};
 use cap_std::fs::{Dir, Metadata, OpenOptions, ReadDir};
@@ -17,7 +18,7 @@ use sovra_core::file_index::{ExtractionState, NoticeKind, REMOVED_FOLDER, ScanOp
 
 use super::super::mounts::{Device, LeftOut, Mounts};
 use super::known::{self, Known, Unchanged};
-use super::{Job, Outcome, Shared, Tally};
+use super::{Job, Outcome, Refusal, Shared, Tally};
 
 /// Unchanged files told to the writer at once.
 const UNCHANGED: usize = 64;
@@ -42,6 +43,8 @@ pub(super) struct Walked {
     pub kernel: Vec<String>,
     /// Folders where the walk went on to another disk.
     pub disks: Vec<String>,
+    /// Large files that changed were left alone. The first may be read after this time.
+    pub look_again: Option<Duration>,
 }
 
 /// A place inside the listed folder, written as saved paths are.
@@ -96,6 +99,7 @@ pub(super) fn walk(
     // capability; only the current branch has open handles.
     let mut stack = vec![(entries, dir, PathBuf::new(), scope.mounts.listed())];
     let mut walked = Walked::default();
+    let unattended = shared.observer.unattended();
     let mut unchanged = Vec::with_capacity(UNCHANGED);
     while let Some((entries, dir, relative, device)) = stack.last_mut() {
         if shared.stopped() {
@@ -198,8 +202,9 @@ pub(super) fn walk(
             };
             let relative = relative.replace(std::path::MAIN_SEPARATOR, "/");
             shared.discovered.fetch_add(1, Relaxed);
-            match find(dir, name, relative, &metadata, known) {
-                Found::Unchanged(file) => {
+            match find(dir, name, relative, &metadata, known, unattended) {
+                Found::Unchanged(file, rest) => {
+                    walked.look_again = walked.look_again.into_iter().chain(rest).min();
                     unchanged.push(file);
                     unchanged.len() < UNCHANGED
                         || out
@@ -228,7 +233,8 @@ pub(super) fn walk(
 }
 
 enum Found {
-    Unchanged(Unchanged),
+    /// As it was when it was last read, or a large file that changed and rests this long.
+    Unchanged(Unchanged, Option<Duration>),
     Read(Job),
     Refused(Outcome),
 }
@@ -240,10 +246,11 @@ fn find(
     path: String,
     listed: &Metadata,
     known: Option<&Known<'_>>,
+    unattended: bool,
 ) -> Found {
     let compared = known::surely_readable(listed);
     if compared && let Some(file) = known.and_then(|known| known.unchanged(&path, listed)) {
-        return Found::Unchanged(file);
+        return Found::Unchanged(file, None);
     }
     let mut open = OpenOptions::new();
     open.read(true).follow(FollowSymlinks::No).nonblock(true);
@@ -255,7 +262,7 @@ fn find(
             note,
             notice: NoticeKind::Failed,
             tally: Tally::Failed,
-            undecoded: false,
+            why: Refusal::Other,
         })
     };
     match dir
@@ -267,7 +274,13 @@ fn find(
             if !(compared && known::same(listed, &before))
                 && let Some(file) = known.and_then(|known| known.unchanged(&path, &before))
             {
-                return Found::Unchanged(file);
+                return Found::Unchanged(file, None);
+            }
+            if let Some(known) = known {
+                if unattended && let Some((file, rest)) = known.resting(&path, &before) {
+                    return Found::Unchanged(file, Some(rest));
+                }
+                known.reading(&path, &before);
             }
             Found::Read(Job {
                 file,

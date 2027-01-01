@@ -490,11 +490,26 @@ fn workspace_pages_follow_the_pane(cx: &mut TestAppContext) {
                 // Skill cards sit in a grid inside the column: never wider than it,
                 // never squeezed below a readable width, side by side when it is wide.
                 let column = window.find("skills-column").bounds();
-                let cards: Vec<_> = (0usize..)
-                    .map_while(|index| window.try_find(("skill-card", index)))
-                    .map(|card| card.bounds())
-                    .collect();
+                let mut cards = std::collections::BTreeMap::new();
+                super::skills_example::look_through(window, cx, |window| {
+                    let top = window.find("skills-column").bounds().top();
+                    for index in 0..sovra_core::skills::MAX_SKILLS {
+                        if let Some(card) = window.try_find(("skill-card", index)) {
+                            // Where it is on the page, however far that is scrolled.
+                            let mut card = card.bounds();
+                            card.origin.y -= top;
+                            cards.entry(index).or_insert(card);
+                        }
+                    }
+                    None::<()>
+                });
                 assert!(cards.len() > 1, "the Skills page lists skills");
+                assert!(
+                    cards.keys().copied().eq(0..cards.len()),
+                    "every card is on the page: {:?}",
+                    cards.keys()
+                );
+                let cards: Vec<_> = cards.into_values().collect();
                 for &card in &cards {
                     assert!(
                         card.left() >= column.left() - px(1.)

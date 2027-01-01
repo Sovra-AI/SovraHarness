@@ -187,8 +187,12 @@ large text/source files with fixed-size buffers: UTF-8, BOM-marked
 UTF-16/32 in either byte order, conservatively inferred BOM-less UTF-16, and
 detected legacy encodings such as Windows-1252/874, Shift-JIS, ISO-2022-JP and GBK.
 This includes files beyond 20 MiB and text beyond 4 MiB. Its two-pass hash check and transaction prevent
-partial or changing sources from becoming current citations. Refresh reuses an
-unchanged version; cancellation retains the prior version. The decoder carries
+partial or changing sources from becoming current citations. A large text file that only grows
+while it is being read, as a log does, is read up to where it ended when the reading began.
+Half a letter at the end of a large Unicode text, which a program leaves that writes in
+blocks, is left out until the rest of it is there.
+Any other file that changes while it is being read keeps what was read from it before, and
+the scan report says so. Refresh reuses an unchanged version; cancellation retains the prior version. The decoder carries
 incomplete characters, surrogate pairs and encoding escape state across read
 boundaries, rejects malformed input for the selected encoding without inventing
 replacement characters, and labels inferred encodings. Legacy inference examines
@@ -213,8 +217,13 @@ window until **Back to folders**. An open file shows its saved words part by par
 now and then. A check comes every 15 minutes. A folder that
 takes long to look through is checked less often: after ten times as long as the last scan
 took, at most two hours. After a change it is looked through again at the earliest after 30 seconds, or four
-times as long as the last scan took, at most 15 minutes. **Keep up to date by itself**, in
-the folder's settings, changes that preference; **Stop** during a scan also turns it off.
+times as long as the last scan took, at most 15 minutes. A large file that changes again soon
+after it was read, such as a log a program keeps writing to, waits longer: one minute for each
+MiB it holds, at most two hours. When it could not be read because what was already in it
+changed meanwhile, it is tried again after an eighth of that. Until then a search finds what the last reading saved,
+including text that has been taken out of the file since. **Read again**, in the folder's
+settings, reads it at once. **Keep up to date by itself** changes that preference; **Stop**
+during a scan also turns it off.
 A folder where something was left out or not read in full says so on its line and, when
 open, offers **What could not be read**, which has every file and the reason.
 

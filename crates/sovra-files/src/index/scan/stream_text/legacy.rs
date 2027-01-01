@@ -3,20 +3,21 @@
 use super::*;
 use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 
+/// `ended`: nothing was added to the file since, so half a letter at its end speaks
+/// against an encoding.
 pub(super) fn detect(
-    file: &mut (impl std::io::Read + std::io::Seek),
+    file: &mut impl std::io::Read,
     length: u64,
+    ended: bool,
     root: &mut IndexedRoot,
     observer: &dyn ScanObserver,
 ) -> Result<Option<&'static encoding_rs::Encoding>, IndexError> {
     if observer.cancelled() {
         return Ok(None);
     }
-    file.seek(SeekFrom::Start(0)).map_err(|e| io_error(&e))?;
     let mut buffer = vec![0; BUFFER_BYTES];
     let prefix = usize::try_from(length.min(PREFIX_BYTES as u64)).expect("bounded prefix");
-    file.read_exact(&mut buffer[..prefix])
-        .map_err(|e| io_error(&e))?;
+    read_start(file, &mut buffer[..prefix])?;
     root.progress.bytes_read = root.progress.bytes_read.saturating_add(prefix as u64);
     let (unicode, bom) = Decoder::start(&buffer[..prefix]);
     // Explicit Unicode and conservative wide-text evidence must never fall back
@@ -37,14 +38,14 @@ pub(super) fn detect(
         {
             return Ok(None);
         }
-        detector.feed(&buffer[..used], remaining == 0);
+        detector.feed(&buffer[..used], ended && remaining == 0);
         if remaining == 0 {
             break;
         }
         let count = usize::try_from(remaining.min(BUFFER_BYTES as u64)).expect("bounded read");
         used = file.read(&mut buffer[..count]).map_err(|e| io_error(&e))?;
         if used == 0 {
-            return Err(changed());
+            return Err(changing());
         }
         root.progress.bytes_read = root.progress.bytes_read.saturating_add(used as u64);
         remaining -= used as u64;
@@ -54,7 +55,7 @@ pub(super) fn detect(
         }
     }
     if file.read(&mut buffer[..1]).map_err(|e| io_error(&e))? != 0 {
-        return Err(changed());
+        return Err(changing());
     }
     let encoding = detector.guess(None, Utf8Detection::Allow);
     Ok((encoding != encoding_rs::UTF_8).then_some(encoding))

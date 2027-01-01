@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::models::{ModelInfo, ProviderKind};
 
+mod saved_picture;
+
 pub const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024;
 pub const MAX_ATTACHMENTS: usize = 8;
 pub const MAX_DOCUMENT_BYTES: usize = 4 * 1024 * 1024;
@@ -73,7 +75,15 @@ pub struct Attachment {
     pub sections: usize,
     pub note: Option<String>,
     /// A small, normalized PNG thumbnail, never an arbitrary source image.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        // Another name than before 0.84: an older Sovra leaves out what it does not know,
+        // but could not open a chat with this text in the place of its numbers.
+        rename = "preview",
+        alias = "thumbnail",
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "saved_picture"
+    )]
     pub thumbnail: Vec<u8>,
 }
 
@@ -779,6 +789,64 @@ mod tests {
             note: None,
             thumbnail: Vec::new(),
         }
+    }
+
+    /// What an attachment was until 0.83.1, which some computer may still run.
+    #[derive(Debug, serde::Serialize, serde::Deserialize)]
+    struct Older {
+        id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        thumbnail: Vec<u8>,
+    }
+
+    fn with_a_preview() -> Attachment {
+        Attachment {
+            thumbnail: (0..=u8::MAX).cycle().take(40_000).collect(),
+            ..attachment()
+        }
+    }
+
+    #[test]
+    fn a_preview_is_saved_as_short_text_and_read_again() {
+        let file = with_a_preview();
+        let saved = serde_json::to_string(&file).unwrap();
+        // As a list of numbers it was three and a half times as long as the picture.
+        assert!(saved.len() < 40_000 * 14 / 10, "{}", saved.len());
+        assert_eq!(serde_json::from_str::<Attachment>(&saved).unwrap(), file);
+        let without = serde_json::to_string(&attachment()).unwrap();
+        assert!(!without.contains("preview"), "{without}");
+        assert_eq!(
+            serde_json::from_str::<Attachment>(&without).unwrap(),
+            attachment()
+        );
+    }
+
+    #[test]
+    fn a_preview_an_older_sovra_saved_is_still_read() {
+        let file = with_a_preview();
+        let mut saved = serde_json::to_value(attachment()).unwrap();
+        saved["thumbnail"] = serde_json::json!(file.thumbnail);
+        assert_eq!(
+            serde_json::from_str::<Attachment>(&saved.to_string()).unwrap(),
+            file
+        );
+        assert_eq!(serde_json::from_value::<Attachment>(saved).unwrap(), file);
+    }
+
+    /// A chat that cannot be read keeps every other one from being listed.
+    #[test]
+    fn an_older_sovra_still_opens_what_this_one_saved() {
+        let saved = serde_json::to_string(&with_a_preview()).unwrap();
+        let read: Older = serde_json::from_str(&saved).unwrap();
+        assert_eq!((read.id.as_str(), read.thumbnail.len()), ("one", 0));
+    }
+
+    #[test]
+    fn a_preview_that_cannot_be_read_costs_only_the_preview() {
+        let mut saved = serde_json::to_value(attachment()).unwrap();
+        saved["preview"] = "not the text of a picture".into();
+        let read = serde_json::from_str::<Attachment>(&saved.to_string());
+        assert_eq!(read.unwrap(), attachment());
     }
 
     #[test]

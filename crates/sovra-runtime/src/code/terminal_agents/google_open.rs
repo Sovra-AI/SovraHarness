@@ -3,7 +3,12 @@
 mod dialog;
 pub(super) use dialog::conversation;
 
-use rusqlite::{Connection, OpenFlags, config::DbConfig, limits::Limit};
+use super::{
+    cli_activity::Remembered,
+    databases::{Answers, database},
+    folders::{Folders, Names},
+};
+use rusqlite::Connection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use sovra_core::code::{
@@ -14,25 +19,35 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{BufRead as _, BufReader, Read as _},
-    path::{Component, Path, PathBuf},
-    time::{Duration, Instant, UNIX_EPOCH},
+    path::{Path, PathBuf},
+    sync::LazyLock,
+    time::UNIX_EPOCH,
 };
 
+/// The conversations a running Antigravity holds open: its process, folder and branch.
+type Held = BTreeMap<String, (u32, String, Option<String>)>;
+
+/// `servers` are the processes of Antigravity that run without a terminal.
 pub(super) fn collect(
     home: &Path,
     variables: &ConfigVariables,
-    projects: &[String],
+    projects: &Folders,
+    servers: &[u32],
     live: &mut [Agent],
 ) -> Vec<Agent> {
-    if projects.is_empty() {
+    static CONVERSATIONS: LazyLock<Answers<(Names, Held), Vec<Agent>>> =
+        LazyLock::new(Answers::default);
+    static SESSIONS: LazyLock<Answers<Names, Vec<Agent>>> = LazyLock::new(Answers::default);
+    if projects.names().is_empty() {
         return Vec::new();
     }
     let mut saved = Vec::new();
-    let mut agy_open: BTreeMap<String, (u32, String, Option<String>)> = BTreeMap::new();
+    let mut agy_open = Held::new();
     let google = home.join(".gemini");
     for folder in GOOGLE_DIRS {
         let dir = google.join(folder);
-        if let Some(db) = database(&dir.join("conversation_summaries.db")) {
+        let path = dir.join("conversation_summaries.db");
+        if fs::symlink_metadata(&path).is_ok_and(|info| info.is_file()) {
             if folder == "antigravity-cli" {
                 let conversations_dir = dir.join("conversations");
                 let presence_dir = dir.join("presence");
@@ -56,7 +71,7 @@ pub(super) fn collect(
                         });
                     }
                 }
-                for daemon_pid in super::discovery::antigravity_daemons() {
+                for &daemon_pid in servers {
                     let mut held = open_conversations(daemon_pid, &conversations_dir);
                     held.extend(presence_all(daemon_pid, &presence_dir));
                     for id in held {
@@ -66,11 +81,24 @@ pub(super) fn collect(
                     }
                 }
             }
-            antigravity_in_dir(&db, Some(&dir), projects, &agy_open, &mut saved);
+            let question = (projects.names().clone(), agy_open.clone());
+            let rows =
+                CONVERSATIONS.get(&path, &question, |db| antigravity(db, projects, &agy_open));
+            // Most conversations belong to other folders, so only these are looked up.
+            saved.extend(
+                rows.into_iter()
+                    .flatten()
+                    .filter(|row| !is_archived(&dir, row)),
+            );
         }
     }
-    if let Some(db) = opencode_index(home, variables) {
-        opencode(&db, projects, &mut saved);
+    if let Some(path) = opencode_index(home, variables) {
+        let rows = SESSIONS.get(&path, projects.names(), |db| {
+            let mut rows = Vec::new();
+            opencode(db, projects, &mut rows);
+            rows
+        });
+        saved.extend(rows.into_iter().flatten());
     }
     gemini_sessions(&gemini_root(home, variables), projects, &mut saved);
     merge_live(saved, live, &agy_open, projects)
@@ -78,13 +106,12 @@ pub(super) fn collect(
 
 const GOOGLE_DIRS: [&str; 3] = ["antigravity-cli", "antigravity", "antigravity-ide"];
 
-fn opencode_index(home: &Path, variables: &ConfigVariables) -> Option<Connection> {
+fn opencode_index(home: &Path, variables: &ConfigVariables) -> Option<PathBuf> {
     let data = absolute(variables, "XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
-    let path = match variables.get("OPENCODE_DB") {
-        None => data.join("opencode/opencode.db"),
-        Some(_) => absolute(variables, "OPENCODE_DB")?,
-    };
-    database(&path)
+    match variables.get("OPENCODE_DB") {
+        None => Some(data.join("opencode/opencode.db")),
+        Some(_) => absolute(variables, "OPENCODE_DB"),
+    }
 }
 
 fn gemini_root(home: &Path, variables: &ConfigVariables) -> PathBuf {
@@ -97,48 +124,6 @@ fn absolute(vars: &ConfigVariables, key: &str) -> Option<PathBuf> {
     vars.get(key)
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
-}
-
-// Private databases can be large and in use. No migrations, no credentials,
-// no provider event payloads and no time spent waiting for a writer.
-pub(super) fn database(path: &Path) -> Option<Connection> {
-    let info = fs::symlink_metadata(path).ok()?;
-    if !info.is_file() {
-        return None;
-    }
-    #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::uid(&info) != nix::unistd::Uid::effective().as_raw() {
-        return None;
-    }
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .ok()?;
-    db.busy_timeout(Duration::ZERO).ok()?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
-        .ok()?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
-        .ok()?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)
-        .ok()?;
-    db.set_limit(Limit::SQLITE_LIMIT_ATTACHED, 0).ok()?;
-    db.set_limit(Limit::SQLITE_LIMIT_LENGTH, 4 * 1024 * 1024)
-        .ok()?;
-    let stop = Instant::now() + Duration::from_millis(100);
-    db.progress_handler(1000, Some(move || Instant::now() >= stop))
-        .ok()?;
-    Some(db)
-}
-
-pub(super) fn matches_project(folder: &str, projects: &[String]) -> bool {
-    let path = Path::new(folder);
-    path.is_absolute()
-        && !folder.chars().any(char::is_control)
-        && !path.components().any(|c| c == Component::ParentDir)
-        && projects
-            .iter()
-            .any(|root| Path::new(root).is_absolute() && path.starts_with(root))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -267,32 +252,26 @@ fn presence_all(_pid: u32, _dir: &Path) -> BTreeSet<String> {
     BTreeSet::new()
 }
 
-fn is_archived(dir: Option<&Path>, id: &str) -> bool {
-    let Some(dir) = dir else { return false };
-    let path = dir.join("annotations").join(format!("{id}.pbtxt"));
-    let Some(file) = dialog::open_local(&path) else {
+fn is_archived(dir: &Path, conversation: &Agent) -> bool {
+    static ARCHIVED: LazyLock<Remembered<bool>> = LazyLock::new(Remembered::default);
+    let Some(id) = conversation.session_id.as_deref() else {
         return false;
     };
-    let mut text = String::new();
-    if file.take(16384).read_to_string(&mut text).is_err() {
-        return false;
-    }
-    text.lines()
-        .any(|line| line.trim().replace(' ', "") == "archived:true")
+    let path = dir.join("annotations").join(format!("{id}.pbtxt"));
+    ARCHIVED
+        .get_opened(&path, dialog::open_local, |file| {
+            let mut text = String::new();
+            file.take(16384).read_to_string(&mut text).ok()?;
+            Some(
+                text.lines()
+                    .any(|line| line.trim().replace(' ', "") == "archived:true"),
+            )
+        })
+        .unwrap_or(false)
 }
 
-#[cfg(test)]
-fn antigravity(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
-    antigravity_in_dir(db, None, projects, &BTreeMap::new(), saved);
-}
-
-fn antigravity_in_dir(
-    db: &Connection,
-    dir: Option<&Path>,
-    projects: &[String],
-    agy_open: &BTreeMap<String, (u32, String, Option<String>)>,
-    saved: &mut Vec<Agent>,
-) {
+fn antigravity(db: &Connection, projects: &Folders, agy_open: &Held) -> Vec<Agent> {
+    let mut saved = Vec::new();
     // Child conversations often have only a name. Show the task they
     // belong to only when the recorded workspace list also matches.
     let mut child = db
@@ -347,16 +326,16 @@ fn antigravity_in_dir(
             )
         })
     else {
-        return;
+        return saved;
     };
     let Ok(mut rows) = query.query([]) else {
-        return;
+        return saved;
     };
     while let Ok(Some(row)) = rows.next() {
         let Ok(id) = row.get::<_, String>(0) else {
             continue;
         };
-        if !valid_id(&id) || is_archived(dir, &id) {
+        if !valid_id(&id) {
             continue;
         }
         let uris = row.get::<_, String>(1).unwrap_or_default();
@@ -366,7 +345,7 @@ fn antigravity_in_dir(
                 paths
                     .iter()
                     .filter_map(|uri| workspace(uri))
-                    .find(|path| matches_project(path, projects))
+                    .find(|path| projects.hold(path))
             });
         // If a live agy process owns an empty-workspace row, use its verified cwd.
         let folder = parsed_folder.or_else(|| {
@@ -374,8 +353,7 @@ fn antigravity_in_dir(
                 return None;
             }
             let (_, live_folder, _) = agy_open.get(&id)?;
-            (!live_folder.is_empty() && matches_project(live_folder, projects))
-                .then(|| live_folder.clone())
+            (!live_folder.is_empty() && projects.hold(live_folder)).then(|| live_folder.clone())
         });
         let Some(folder) = folder else {
             continue;
@@ -446,7 +424,7 @@ fn antigravity_in_dir(
                     paths
                         .iter()
                         .filter_map(|uri| workspace(uri))
-                        .any(|path| matches_project(&path, projects))
+                        .any(|path| projects.hold(&path))
                 })
             {
                 agent.parent_session_id = Some(spawner.to_owned());
@@ -476,9 +454,10 @@ fn antigravity_in_dir(
             saved.push(agent);
         }
     }
+    saved
 }
 
-fn opencode(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
+fn opencode(db: &Connection, projects: &Folders, saved: &mut Vec<Agent>) {
     let Ok(mut query) = db.prepare(
         "SELECT id, directory, substr(title, 1, 180), time_updated / 1000, summary_files,
                 summary_additions, summary_deletions, parent_id
@@ -494,7 +473,7 @@ fn opencode(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
         let Ok(folder) = row.get::<_, String>(1) else {
             continue;
         };
-        if !matches_project(&folder, projects) {
+        if !projects.hold(&folder) {
             continue;
         }
         let (Ok(id), Ok(title), Some(time)) = (
@@ -526,7 +505,7 @@ fn opencode(db: &Connection, projects: &[String], saved: &mut Vec<Agent>) {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Header {
     session_id: String,
@@ -536,7 +515,7 @@ struct Header {
     subagent_metadata: Option<Subagent>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Subagent {
     parent_session_id: Option<String>,
@@ -545,13 +524,17 @@ struct Subagent {
 // Gemini CLI has both hashed and named project directories. Identify the
 // folder by matching the recorded hash to a project path we already know.
 // Only the first JSONL record is metadata. Later records are conversation text.
-fn gemini_sessions(root: &Path, projects: &[String], saved: &mut Vec<Agent>) {
+fn gemini_sessions(root: &Path, projects: &Folders, saved: &mut Vec<Agent>) {
+    static HEADERS: LazyLock<Remembered<(Header, u64)>> = LazyLock::new(Remembered::default);
     let hashes: BTreeMap<_, _> = projects
+        .names()
         .iter()
         .map(|path| (crate::download::hex(&Sha256::digest(path.as_bytes())), path))
         .collect();
-    gemini_records(root, |meta, _, time| {
-        if let Some(&path) = hashes.get(&meta.project_hash)
+    gemini_files(root, |file| {
+        if let Some((meta, time)) =
+            HEADERS.get_opened(file, dialog::open_local, |file| gemini_header(&file))
+            && let Some(&path) = hashes.get(&meta.project_hash)
             && let Some(mut agent) = record(
                 Provider::Gemini,
                 meta.session_id,
@@ -572,7 +555,23 @@ fn gemini_sessions(root: &Path, projects: &[String], saved: &mut Vec<Agent>) {
     });
 }
 
-fn gemini_records(root: &Path, mut visit: impl FnMut(Header, fs::File, u64) -> bool) {
+/// The first record of a chat and when the chat was last written.
+fn gemini_header(file: &fs::File) -> Option<(Header, u64)> {
+    let time = file
+        .metadata()
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    let mut header = Vec::new();
+    BufReader::new(file.take(16_384))
+        .read_until(b'\n', &mut header)
+        .ok()?;
+    Some((serde_json::from_slice(&header).ok()?, time))
+}
+
+/// Shows `visit` one chat after another until it has seen enough.
+fn gemini_files(root: &Path, mut visit: impl FnMut(&Path) -> bool) {
     let Ok(dirs) = fs::read_dir(root) else { return };
     let mut remaining = 256;
     for dir in dirs.take(128).flatten() {
@@ -597,26 +596,7 @@ fn gemini_records(root: &Path, mut visit: impl FnMut(Header, fs::File, u64) -> b
                 return;
             }
             remaining -= 1;
-            let Some(file) = dialog::open_local(&path) else {
-                continue;
-            };
-            let time = file
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_secs());
-            let mut header = Vec::new();
-            if BufReader::new((&file).take(16_384))
-                .read_until(b'\n', &mut header)
-                .is_err()
-            {
-                continue;
-            }
-            let Ok(meta) = serde_json::from_slice::<Header>(&header) else {
-                continue;
-            };
-            if visit(meta, file, time) {
+            if visit(&path) {
                 return;
             }
         }
@@ -626,8 +606,8 @@ fn gemini_records(root: &Path, mut visit: impl FnMut(Header, fs::File, u64) -> b
 fn merge_live(
     mut saved: Vec<Agent>,
     live: &mut [Agent],
-    agy_open: &BTreeMap<String, (u32, String, Option<String>)>,
-    projects: &[String],
+    agy_open: &Held,
+    projects: &Folders,
 ) -> Vec<Agent> {
     saved.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
     let mut seen = BTreeSet::new();
@@ -657,7 +637,7 @@ fn merge_live(
             && history.provider == Provider::Antigravity
             && let Some(id) = history.session_id.as_deref()
             && let Some((pid, _, branch)) = agy_open.get(id)
-            && matches_project(&history.folder, projects)
+            && projects.hold(&history.folder)
         {
             history.saved = false;
             history.pid = *pid;
@@ -715,8 +695,8 @@ mod tests {
         }
         drop(db);
         let vars = ConfigVariables::new(BTreeMap::new());
-        let projects = [project.clone()];
-        let saved = collect(&home, &vars, &projects, &mut []);
+        let projects = Folders::new(vec![project.clone()]);
+        let saved = collect(&home, &vars, &projects, &[], &mut []);
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].folder, project);
         assert_eq!(saved[0].activity.as_deref(), Some("Saved"));
@@ -731,7 +711,7 @@ mod tests {
             ..Agent::default()
         }];
         assert_eq!(
-            collect(&home, &vars, &projects, &mut live),
+            collect(&home, &vars, &projects, &[], &mut live),
             Vec::<Agent>::new()
         );
         assert_eq!(live[0].title.as_deref(), Some("Add filters"));
@@ -760,8 +740,8 @@ mod tests {
             [format!(r#"["{uri}"]"#)],
         )
         .unwrap();
-        let mut agents = Vec::new();
-        antigravity(&db, &[folder.to_string_lossy().into_owned()], &mut agents);
+        let projects = Folders::new(vec![folder.to_string_lossy().into_owned()]);
+        let agents = antigravity(&db, &projects, &Held::new());
         assert_eq!(agents.len(), 3);
         assert_eq!(agents[0].title, None);
         assert_eq!(agents[0].parent_session_id, None);
@@ -795,8 +775,8 @@ mod tests {
             [format!(r#"["{uri}"]"#)],
         )
         .unwrap();
-        let mut agents = Vec::new();
-        antigravity(&db, &[folder.to_string_lossy().into_owned()], &mut agents);
+        let projects = Folders::new(vec![folder.to_string_lossy().into_owned()]);
+        let agents = antigravity(&db, &projects, &Held::new());
         assert_eq!(agents.len(), 3);
         let top = agents
             .iter()
@@ -861,7 +841,7 @@ mod tests {
             vec![first, second, closed],
             &mut live,
             &agy_open,
-            &[project],
+            &Folders::new(vec![project]),
         );
         assert_eq!(live[0].title.as_deref(), Some("One"));
         assert_eq!(live[0].activity.as_deref(), Some("Idle"));
@@ -932,11 +912,11 @@ mod tests {
             folder: project.clone(),
             ..Agent::default()
         }];
-        let projects = [project];
-        assert_eq!(collect(&home, &vars, &projects, &mut live).len(), 2);
+        let projects = Folders::new(vec![project]);
+        assert_eq!(collect(&home, &vars, &projects, &[], &mut live).len(), 2);
         assert_eq!(live[0].title, None);
         live[0].session_id = Some("ses_1".into());
-        let saved = collect(&home, &vars, &projects, &mut live);
+        let saved = collect(&home, &vars, &projects, &[], &mut live);
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].summary.as_deref(), Some("Subagent"));
         assert_eq!(saved[0].parent_session_id.as_deref(), Some("ses_1"));
@@ -962,11 +942,17 @@ mod tests {
         .unwrap();
         fs::write(dir.join("session-2.jsonl"), format!("invalid\n{meta}")).unwrap();
         let vars = ConfigVariables::new(BTreeMap::new());
-        let saved = collect(&home, &vars, &[project], &mut []);
+        let saved = collect(&home, &vars, &Folders::new(vec![project]), &[], &mut []);
         assert_eq!(saved.len(), 1);
         assert_eq!(saved[0].title.as_deref(), Some("Plan"));
         assert_eq!(
-            collect(&home, &vars, &["other".into()], &mut []),
+            collect(
+                &home,
+                &vars,
+                &Folders::new(vec!["other".into()]),
+                &[],
+                &mut []
+            ),
             Vec::<Agent>::new()
         );
     }
@@ -1082,14 +1068,9 @@ mod tests {
             .unwrap();
         }
         fs::write(dir.join("annotations/archived.pbtxt"), "archived: true\n").unwrap();
-        let mut agents = Vec::new();
-        antigravity_in_dir(
-            &db,
-            Some(&dir),
-            &[folder.to_string_lossy().into_owned()],
-            &BTreeMap::new(),
-            &mut agents,
-        );
+        let projects = Folders::new(vec![folder.to_string_lossy().into_owned()]);
+        let mut agents = antigravity(&db, &projects, &Held::new());
+        agents.retain(|row| !is_archived(&dir, row));
         let by_id = |id: &str| agents.iter().find(|a| a.session_id.as_deref() == Some(id));
         assert!(by_id("archived").is_none());
         assert_eq!(

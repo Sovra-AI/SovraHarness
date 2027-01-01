@@ -17,12 +17,13 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command,
-    skills::{Skill, SkillCommand, SkillEvent, SkillKind, valid_name},
+    skills::{Skill, SkillCommand, SkillEvent, SkillKind, WorkflowSkill, valid_name},
 };
 
 use crate::{
     RuntimeClient,
     design::{self, SovraStyled as _, Surface, TextRole},
+    near_rows::{self, NearRows, row_key},
     shell::Shell,
 };
 
@@ -150,6 +151,7 @@ pub(crate) struct SkillLibrary {
     creating: bool,
     exit: EditorExit,
     scroll: gpui_kit::ScrollHandle,
+    rows: NearRows,
     pending_save: Option<Skill>,
     advanced_open: bool,
     /// Draft value of [`Skill::auto_apply`]; saved with the form.
@@ -230,6 +232,7 @@ impl SkillLibrary {
             creating: false,
             exit: EditorExit::Editing,
             scroll: gpui_kit::ScrollHandle::new(),
+            rows: NearRows::default(),
             pending_save: None,
             advanced_open: false,
             auto_apply: true,
@@ -834,25 +837,32 @@ pub(crate) fn grid(cells: Vec<AnyElement>, columns: usize, cx: &App) -> impl Int
     let mut rows = Vec::new();
     let mut cells = cells.into_iter().peekable();
     while cells.peek().is_some() {
-        let mut row = h_flex()
-            .w_full()
-            .min_w_0()
-            .items_stretch()
-            .gap(t.space.medium);
-        for _ in 0..columns {
-            let cell = div().flex().flex_1().flex_basis(relative(0.)).min_w_0();
-            row = row.child(match cells.next() {
-                Some(card) => cell.child(card),
-                None => cell,
-            });
-        }
-        rows.push(row);
+        rows.push(grid_row(cells.by_ref(), columns, cx));
     }
     v_flex()
         .w_full()
         .min_w_0()
         .gap(t.space.medium)
         .children(rows)
+}
+
+/// The next row of a [`grid`]: as many of `cells` as fit in it.
+fn grid_row(cells: impl Iterator<Item = AnyElement>, columns: usize, cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    let mut cells = cells.take(columns);
+    h_flex()
+        .w_full()
+        .min_w_0()
+        .items_stretch()
+        .gap(t.space.medium)
+        .children((0..columns).map(|_| {
+            div()
+                .flex()
+                .flex_1()
+                .flex_basis(relative(0.))
+                .min_w_0()
+                .children(cells.next())
+        }))
 }
 
 fn render_skills_catalog(
@@ -913,41 +923,114 @@ fn render_skills_catalog(
         .any(|(_, skill)| group_key(skill) == "Your skills");
     let offer_own =
         view.category == SkillCategoryFilter::All && query.trim().is_empty() && !has_own;
-    let mut sections = v_flex().w_full().gap(t.space.section);
+    let mut rows = Vec::new();
     for group in &GROUPS {
-        let tone = (group.tone)(&t.tiles);
-        let cards: Vec<AnyElement> = if group.key == WORKFLOWS {
+        let cards: Vec<Cell<'_>> = if group.key == WORKFLOWS {
             workflows
                 .iter()
+                .copied()
                 .enumerate()
-                .map(|(index, workflow)| crate::workflow_shortcuts::card(workflow, index, tone, cx))
+                .map(Cell::Workflow)
                 .collect()
         } else {
-            matches
-                .iter()
+            (matches.iter().copied())
                 .filter(|(_, skill)| group_key(skill) == group.key)
-                .map(|(index, skill)| {
-                    card(skill, *index, tone, view, can_share, cx).into_any_element()
-                })
+                .map(Cell::Skill)
                 .collect()
         };
         if cards.is_empty() {
             continue;
         }
-        let count = cards.len();
-        sections = sections.child(
-            v_flex()
-                .w_full()
-                .min_w_0()
-                .gap(t.space.medium)
-                .child(section_heading(group, tone, count, cx))
-                .child(grid(cards, columns, cx)),
+        rows.push(CatalogRow::Heading(group, cards.len()));
+        rows.extend(
+            cards
+                .chunks(columns)
+                .map(|cells| CatalogRow::Cards(group, cells.to_vec())),
         );
     }
     if offer_own {
-        sections = sections.child(render_make_your_own(cx));
+        rows.push(CatalogRow::MakeYourOwn);
     }
-    sections.into_any_element()
+    let keys: Vec<_> = rows.iter().map(|row| row.key(view)).collect();
+    let page = near_rows::Page {
+        scroll: &view.scroll,
+        read_aloud: shell.read_aloud,
+        stays: None,
+    };
+    view.rows
+        .list(&keys, page, cx, |index| {
+            let above = match &rows[index] {
+                _ if index == 0 => gpui_kit::Rems::default(),
+                CatalogRow::Cards(..) => t.space.medium,
+                CatalogRow::Heading(..) | CatalogRow::MakeYourOwn => t.space.section,
+            };
+            let row = match &rows[index] {
+                CatalogRow::Heading(group, count) => {
+                    section_heading(group, (group.tone)(&t.tiles), *count, cx).into_any_element()
+                }
+                CatalogRow::Cards(group, cells) => {
+                    let tone = (group.tone)(&t.tiles);
+                    let cards = cells.iter().map(|cell| match cell {
+                        Cell::Skill((index, skill)) => {
+                            card(skill, *index, tone, view, can_share, cx).into_any_element()
+                        }
+                        Cell::Workflow((index, workflow)) => {
+                            crate::workflow_shortcuts::card(workflow, *index, tone, cx)
+                        }
+                    });
+                    grid_row(cards, columns, cx).into_any_element()
+                }
+                CatalogRow::MakeYourOwn => render_make_your_own(cx).into_any_element(),
+            };
+            div()
+                .w_full()
+                .min_w_0()
+                .pt(above)
+                .child(row)
+                .into_any_element()
+        })
+        .into_any_element()
+}
+
+/// One card of the catalogue, with its place among those that were found.
+#[derive(Clone, Copy)]
+enum Cell<'a> {
+    Skill((usize, &'a Skill)),
+    Workflow((usize, &'a WorkflowSkill)),
+}
+
+/// What is below each other in the catalogue.
+enum CatalogRow<'a> {
+    Heading(&'static Group, usize),
+    Cards(&'static Group, Vec<Cell<'a>>),
+    MakeYourOwn,
+}
+
+impl CatalogRow<'_> {
+    /// Names the row by what is in it, so that a search finds rows it measured before.
+    fn key(&self, view: &SkillLibrary) -> u64 {
+        match self {
+            Self::Heading(group, _) => row_key(("heading", group.key)),
+            Self::Cards(group, cells) => {
+                let cells: Vec<_> = cells
+                    .iter()
+                    .map(|cell| match cell {
+                        Cell::Skill((_, skill)) => (
+                            skill.name.as_str(),
+                            skill.description.as_str(),
+                            skill.enabled,
+                            view.deleting.as_ref() == Some(&skill.name),
+                        ),
+                        Cell::Workflow((_, workflow)) => {
+                            (workflow.name.as_str(), workflow.title.as_str(), true, false)
+                        }
+                    })
+                    .collect();
+                row_key((group.key, cells))
+            }
+            Self::MakeYourOwn => row_key("own"),
+        }
+    }
 }
 
 fn section_heading(
@@ -998,7 +1081,7 @@ fn section_heading(
 }
 
 /// Shown until someone saves their first skill, so the editor is easy to find.
-fn render_make_your_own(cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn render_make_your_own(cx: &Context<Shell>) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     h_flex()
         .id("skills-make-your-own")
@@ -1257,8 +1340,10 @@ fn card(
     tone: design::TileTone,
     view: &SkillLibrary,
     can_share: bool,
-    cx: &mut Context<Shell>,
+    cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
+    #[cfg(test)]
+    crate::page_costs::built("skill");
     let t = design::tokens(cx);
     let name = skill.name.clone();
     let help_name = name.clone();
@@ -1684,7 +1769,8 @@ fn card(
             );
     }
 
-    card = card.child(actions);
+    // The list of cards learns from this which one the keyboard is at.
+    card = card.child(design::group_in_sight(actions));
 
     if view.deleting.as_ref() == Some(&name) {
         let prompt = "Remove this skill from Sovra?";

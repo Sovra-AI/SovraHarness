@@ -33,6 +33,7 @@ use sovra_core::{Command, Timestamp, format_relative_time};
 
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, TextRole};
+use crate::near_rows::{self, NearRows, row_key};
 use crate::shell::{PendingDelete, Shell, wall_time};
 use crate::widgets::record_fields::{input, textarea};
 
@@ -151,6 +152,7 @@ pub(crate) struct ProjectsView {
     row_pressed: Option<std::time::Instant>,
     /// Where the list was left, for coming back to it.
     home_scroll: gpui_kit::ScrollHandle,
+    pub(crate) list_rows: NearRows,
     /// Where what is open in its place is.
     scroll: gpui_kit::ScrollHandle,
     _events: [Subscription; 3],
@@ -164,6 +166,15 @@ struct ChatRow {
     in_project: bool,
     pinned: bool,
     current: bool,
+}
+
+/// A project in the list, without what is in it.
+struct ListedProject {
+    id: String,
+    name: String,
+    /// How much is in it, in words.
+    contents: String,
+    updated_at: Timestamp,
 }
 
 struct SavedRow {
@@ -182,8 +193,9 @@ struct SavedRow {
 struct Shown {
     loaded: bool,
     opened: Option<Project>,
-    active: Vec<Project>,
-    deleted: Vec<Project>,
+    active: Vec<ListedProject>,
+    /// The id and the name of each.
+    deleted: Vec<(String, String)>,
     /// Chats with something in them, newest first.
     chats: Vec<ChatRow>,
     /// Every chat of the open project is among them, so they can be counted.
@@ -244,12 +256,36 @@ impl Shown {
             loaded: state.projects.loaded,
             opened: opened.cloned(),
             active: if showing_list {
-                book.active().into_iter().cloned().collect()
+                let here: std::collections::HashSet<_> =
+                    chats.iter().map(|chat| chat.id.as_str()).collect();
+                book.active()
+                    .into_iter()
+                    .map(|project| {
+                        let loaded = project
+                            .chats
+                            .iter()
+                            .filter(|chat| here.contains(chat.as_str()))
+                            .count();
+                        ListedProject {
+                            id: project.id.clone(),
+                            name: project.name.clone(),
+                            contents: project.whats_in(match loaded {
+                                // Older chats are loaded when the project opens.
+                                0 => project.chats.len(),
+                                loaded => loaded,
+                            }),
+                            updated_at: project.updated_at,
+                        }
+                    })
+                    .collect()
             } else {
                 Vec::new()
             },
             deleted: if showing_list {
-                book.deleted().into_iter().cloned().collect()
+                book.deleted()
+                    .into_iter()
+                    .map(|project| (project.id.clone(), project.name.clone()))
+                    .collect()
             } else {
                 Vec::new()
             },
@@ -698,6 +734,7 @@ impl ProjectsView {
             moved: Vec::new(),
             row_pressed: None,
             home_scroll: gpui_kit::ScrollHandle::new(),
+            list_rows: NearRows::default(),
             scroll: gpui_kit::ScrollHandle::new(),
             _events: events,
         }
@@ -1223,6 +1260,24 @@ impl ProjectsView {
         self.go(Panel::Closed, cx);
     }
 
+    /// What scrolls the page now. The list keeps its place while something else is open.
+    fn page_scroll(&self) -> &gpui_kit::ScrollHandle {
+        if self.panel == Panel::Closed {
+            &self.home_scroll
+        } else {
+            &self.scroll
+        }
+    }
+
+    /// The page for a long list on it, of which the row `stays` has something open.
+    fn page(&self, stays: Option<u64>, cx: &App) -> near_rows::Page<'_> {
+        near_rows::Page {
+            scroll: self.page_scroll(),
+            read_aloud: (self.shell.upgrade()).is_some_and(|shell| shell.read(cx).read_aloud),
+            stays,
+        }
+    }
+
     fn list(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let (projects, deleted) = (&shown.active, &shown.deleted);
@@ -1301,70 +1356,17 @@ impl ProjectsView {
                 cx,
             ));
         }
-        page = page.child(
-            v_flex()
-                .id("projects-list")
-                .test_support()
-                .w_full()
-                .gap(t.space.hair)
-                .children(projects.iter().enumerate().map(|(index, project)| {
-                    let id = project.id.clone();
-                    let details = format!(
-                        "{} · {}",
-                        project.whats_in(match shown.chats_of(project).len() {
-                            // Older chats are loaded when the project opens.
-                            0 => project.chats.len(),
-                            loaded => loaded,
-                        }),
-                        format_relative_time(project.updated_at, now)
-                    );
-                    let open = parts::line(
-                        ("project-card", index),
-                        if filing.is_some() {
-                            format!("Move the chat to {}", project.name)
-                        } else if self.meetings.picking {
-                            format!("Open meetings for {}", project.name)
-                        } else {
-                            format!("Open the project {}", project.name)
-                        },
-                        Line {
-                            icon: IconName::Folder,
-                            state: State::Fine,
-                            name: project.name.clone().into(),
-                            detail: details.clone().into(),
-                            told: Some(Told {
-                                id: ("project-card-details", index).into(),
-                                role: Role::Note,
-                                words: details.into(),
-                            }),
-                        },
-                        false,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        let moving = view.filing.take();
-                        if let Some(shell) = view.shell.upgrade() {
-                            if let Some(session_id) = moving {
-                                view.following = Some((id.clone(), session_id.clone()));
-                                send(
-                                    ProjectCommand::AddChat {
-                                        id: id.clone(),
-                                        session_id,
-                                    },
-                                    cx,
-                                );
-                            }
-                            shell.update(cx, |shell, cx| shell.show_project(&id, cx));
-                            let picking = view.meetings.picking;
-                            view.settle(cx);
-                            if picking {
-                                view.meetings_now(&id, cx);
-                            }
-                        }
-                    }));
-                    parts::row(cx).child(design::in_sight(open))
-                })),
-        );
+        let keys: Vec<_> = projects
+            .iter()
+            .map(|project| row_key(&project.id))
+            .collect();
+        let moving = filing.is_some();
+        let rows = self
+            .list_rows
+            .list(&keys, self.page(None, cx), cx, |index| {
+                self.project_row(index, &projects[index], moving, now, cx)
+            });
+        page = page.child(rows.gap(t.space.hair).id("projects-list").test_support());
         let offered: Vec<_> = shown
             .offers
             .iter()
@@ -1430,8 +1432,8 @@ impl ProjectsView {
             );
             if self.show_deleted {
                 page = page.child(v_flex().w_full().gap(t.space.compact).children(
-                    deleted.iter().enumerate().map(|(index, project)| {
-                        let id = project.id.clone();
+                    deleted.iter().enumerate().map(|(index, (id, name))| {
+                        let id = id.clone();
                         h_flex()
                             .w_full()
                             .min_w_0()
@@ -1445,12 +1447,12 @@ impl ProjectsView {
                                     .truncate()
                                     .sovra_text(TextRole::Body, cx)
                                     .text_color(t.text_secondary)
-                                    .child(project.name.clone()),
+                                    .child(name.clone()),
                             )
                             .child(design::in_sight(
                                 design::text_button(("project-restore", index), "Restore", cx)
                                     .flex_shrink_0()
-                                    .accessibility_label(format!("Restore {}", project.name))
+                                    .accessibility_label(format!("Restore {name}"))
                                     .on_click(cx.listener(move |view, _, _, cx| {
                                         if view.row_press() {
                                             send(ProjectCommand::Restore { id: id.clone() }, cx);
@@ -1462,6 +1464,72 @@ impl ProjectsView {
             }
         }
         page.into_any_element()
+    }
+
+    /// One project in the list. `moving`: a chat is on its way into the one that is chosen.
+    fn project_row(
+        &self,
+        index: usize,
+        project: &ListedProject,
+        moving: bool,
+        now: Timestamp,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        #[cfg(test)]
+        crate::page_costs::built("project");
+        let id = project.id.clone();
+        let details = format!(
+            "{} · {}",
+            project.contents,
+            format_relative_time(project.updated_at, now)
+        );
+        let open = parts::line(
+            ("project-card", index),
+            if moving {
+                format!("Move the chat to {}", project.name)
+            } else if self.meetings.picking {
+                format!("Open meetings for {}", project.name)
+            } else {
+                format!("Open the project {}", project.name)
+            },
+            Line {
+                icon: IconName::Folder,
+                state: State::Fine,
+                name: project.name.clone().into(),
+                detail: details.clone().into(),
+                told: Some(Told {
+                    id: ("project-card-details", index).into(),
+                    role: Role::Note,
+                    words: details.into(),
+                }),
+            },
+            false,
+            cx,
+        )
+        .on_click(cx.listener(move |view, _, _, cx| {
+            let moving = view.filing.take();
+            if let Some(shell) = view.shell.upgrade() {
+                if let Some(session_id) = moving {
+                    view.following = Some((id.clone(), session_id.clone()));
+                    send(
+                        ProjectCommand::AddChat {
+                            id: id.clone(),
+                            session_id,
+                        },
+                        cx,
+                    );
+                }
+                shell.update(cx, |shell, cx| shell.show_project(&id, cx));
+                let picking = view.meetings.picking;
+                view.settle(cx);
+                if picking {
+                    view.meetings_now(&id, cx);
+                }
+            }
+        }));
+        parts::row(cx)
+            .child(design::in_sight(open))
+            .into_any_element()
     }
 
     /// The way back to the list, at the top of everything that opens in its place.
@@ -2299,12 +2367,7 @@ impl Render for ProjectsView {
             |project| format!("The project {}", project.name),
         );
         let highlight = cx.theme().accent;
-        // The list keeps its place while something else is open.
-        let scroll = if self.panel == Panel::Closed {
-            &self.home_scroll
-        } else {
-            &self.scroll
-        };
+        let scroll = self.page_scroll();
         v_flex()
             .id("projects-page")
             .test_support()

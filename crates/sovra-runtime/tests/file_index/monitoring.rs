@@ -21,6 +21,7 @@ struct MonitorStore {
     root: Mutex<Option<IndexedRoot>>,
     changes: Mutex<Option<Arc<dyn IndexChanges>>>,
     scans: AtomicUsize,
+    unattended: Mutex<Vec<bool>>,
     pause_fails: AtomicBool,
 }
 impl std::fmt::Debug for MonitorStore {
@@ -80,6 +81,10 @@ impl FileIndex for MonitorStore {
         root.status = IndexStatus::Scanning;
         observer.progress(root);
         self.scans.fetch_add(1, Ordering::SeqCst);
+        self.unattended
+            .lock()
+            .expect("unattended lock")
+            .push(observer.unattended());
         root.status = IndexStatus::Ready;
         observer.progress(root);
         Ok(root.clone())
@@ -283,5 +288,53 @@ fn removing_a_folder_reports_no_error() {
             _ => {}
         }
     }
+    client.send(Command::Shutdown).unwrap();
+}
+
+/// Large files that keep changing may wait only while nobody asks for the folder.
+#[test]
+fn a_check_nobody_asked_for_is_told_apart_from_a_refresh() {
+    let store = Arc::new(MonitorStore {
+        root: Mutex::new(Some(IndexedRoot {
+            id: "root".into(),
+            path: "/selected".into(),
+            status: IndexStatus::Ready,
+            progress: IndexProgress::default(),
+            issues: vec![],
+            completed_at: None,
+            auto_refresh: true,
+            scan_options: sovra_core::file_index::ScanOptions::default(),
+            train_ok: false,
+        })),
+        ..MonitorStore::default()
+    });
+    let client = sovra_runtime::start_with_file_index(
+        "test",
+        AgentConfig::default(),
+        None,
+        None,
+        None,
+        None,
+        Some(store.clone()),
+    )
+    .unwrap();
+    let scanned = || {
+        loop {
+            if matches!(client.events().recv_blocking().unwrap(), Event::FileIndex(IndexEvent::Progress(root)) if root.status == IndexStatus::Ready)
+            {
+                break;
+            }
+        }
+        monitoring(&client, MonitorMode::Native);
+    };
+    // The check when Sovra opens.
+    scanned();
+    client
+        .send(Command::FileIndex(IndexCommand::Refresh {
+            root_id: "root".into(),
+        }))
+        .unwrap();
+    scanned();
+    assert_eq!(*store.unattended.lock().unwrap(), [true, false]);
     client.send(Command::Shutdown).unwrap();
 }

@@ -718,6 +718,17 @@ impl ProjectBook {
         })
     }
 
+    /// Counts everything that was done to a project since revision `before` as
+    /// one change. The store only takes the next revision, so several steps that
+    /// are told once must be one. Zero means the project is new.
+    pub fn as_one_change(&mut self, id: &str, before: u64) -> Result<Project, ProjectError> {
+        let Some(project) = self.projects.iter_mut().find(|project| project.id == id) else {
+            return refuse("This project is no longer here.");
+        };
+        project.revision = project.revision.min(before + 1);
+        Ok(project.clone())
+    }
+
     /// Moves a chat into a project, out of any other. Returns every project
     /// that changed.
     pub fn add_chat(

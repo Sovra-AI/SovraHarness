@@ -137,7 +137,9 @@ pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePa
     };
     let status: IndexStatus =
         serde_json::from_value(serde_json::Value::String(status)).map_err(|_| {
-            IndexError("The saved scan status could not be read. Refresh the folder.".into())
+            IndexError(
+                "How the last reading went could not be looked up. Read the folder again.".into(),
+            )
         })?;
     let key = digest(
         &serde_json::to_vec(&(

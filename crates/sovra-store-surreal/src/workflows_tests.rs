@@ -2305,6 +2305,7 @@ async fn a_folder_written_before_workflows_existed_gains_the_tables_and_loses_no
             db,
             config: config.clone(),
             last_fact_ms: Arc::new(AtomicI64::new(0)),
+            shown: crate::shown_chats::ShownChats::default(),
             encrypted: None,
         }
     };

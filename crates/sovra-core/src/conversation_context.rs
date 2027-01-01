@@ -313,9 +313,9 @@ mod tests {
         assert_eq!(
             context.current(),
             Some(&ConversationInput {
-                id: current.id,
-                text: current.text,
-                source: current.source,
+                id: current.id.clone(),
+                text: current.text.clone(),
+                source: current.source.clone(),
                 occurred_at: current.occurred_at
             })
         );

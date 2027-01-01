@@ -315,6 +315,36 @@ pub fn infer_topic_icon(title: &str, kind: ConversationKind) -> ConversationTopi
     }
 }
 
+/// What a list of chats shows of one: everything but what was said in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatSummary {
+    pub id: String,
+    pub title: String,
+    pub kind: ConversationKind,
+    pub pinned: bool,
+    pub updated_at: Timestamp,
+    pub last_message_preview: String,
+    /// How many messages it holds.
+    pub messages: usize,
+    /// [`ChatThread::is_untouched_draft`]: a list leaves it out.
+    pub untouched_draft: bool,
+}
+
+impl ChatSummary {
+    pub fn of(thread: &ChatThread) -> Self {
+        Self {
+            id: thread.id.clone(),
+            title: thread.title.clone(),
+            kind: thread.kind,
+            pinned: thread.pinned,
+            updated_at: thread.updated_at,
+            last_message_preview: thread.last_message_preview.clone(),
+            messages: thread.messages.len(),
+            untouched_draft: thread.is_untouched_draft(),
+        }
+    }
+}
+
 /// A full conversation thread with its metadata and message transcript.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChatThread {

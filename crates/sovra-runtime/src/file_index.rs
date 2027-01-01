@@ -617,6 +617,7 @@ async fn run_actor(
             }
         }
         let due = monitors.due();
+        let mut unattended = false;
         let command = tokio::select! {
             biased;
             // Preference edits are stored beside the queue. A stored permit
@@ -638,6 +639,7 @@ async fn run_actor(
                     continue;
                 }
                 control.cancellations.insert(root_id.clone(), Arc::new(AtomicBool::new(false)));
+                unattended = true;
                 IndexCommand::Refresh { root_id }
             },
             _ = interval.tick() => continue,
@@ -667,6 +669,7 @@ async fn run_actor(
                 work_stopped,
                 work_events,
                 work_handle,
+                unattended,
             )
         })
         .await;
@@ -712,6 +715,7 @@ fn mutate(
     stopped: Arc<AtomicBool>,
     events: Sender<Event>,
     handle: tokio::runtime::Handle,
+    unattended: bool,
 ) -> Result<(Vec<IndexedRoot>, Option<String>), IndexError> {
     let root_id = match command {
         IndexCommand::SetScanOptions { root_id, options } => {
@@ -776,6 +780,7 @@ fn mutate(
             stopped,
             events,
             handle,
+            unattended,
         };
         let result = store.scan(id, &observer);
         controls
@@ -1043,8 +1048,12 @@ struct Observer {
     stopped: Arc<AtomicBool>,
     events: Sender<Event>,
     handle: tokio::runtime::Handle,
+    unattended: bool,
 }
 impl ScanObserver for Observer {
+    fn unattended(&self) -> bool {
+        self.unattended
+    }
     fn watch_cancellation(
         &self,
         signal: Arc<dyn Fn() + Send + Sync>,
@@ -1126,7 +1135,7 @@ fn worker_event(
         Ok(Ok(event)) => event,
         Ok(Err(error)) => IndexEvent::Error(error.to_string()),
         Err(_) => IndexEvent::Error(
-            "The indexing worker stopped unexpectedly. Refresh the folder to retry.".into(),
+            "Reading this folder stopped unexpectedly. Read it again to retry.".into(),
         ),
     }
 }

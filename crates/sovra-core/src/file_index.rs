@@ -26,7 +26,7 @@ pub use history::{
     HistoricalPassage, HistoryPassageRef, ObservedPresence, ScanActivity, SourceRepresentation,
     WorldValidity,
 };
-pub use refresh::RefreshSchedule;
+pub use refresh::{RefreshSchedule, reading_rest_ms};
 mod versions;
 pub use versions::{FileVersion, VersionPage, VersionsState};
 mod browser;
@@ -92,6 +92,10 @@ pub struct IndexProgress {
     /// What it seems to be about, by [`ontology::LifeArea`] (from folder/file names).
     #[serde(default)]
     pub areas: std::collections::BTreeMap<ontology::LifeArea, u64>,
+    /// A large file that changed was left alone ([`reading_rest_ms`]). In this many
+    /// milliseconds the first such file may be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_again_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -732,6 +736,12 @@ pub trait ScanObserver: Send + Sync {
         self.cancellation().is_some()
     }
     fn progress(&self, root: &IndexedRoot);
+
+    /// Nobody asked for this scan: a change was noticed or a regular check was due. Large
+    /// files that keep changing may then wait ([`reading_rest_ms`]).
+    fn unattended(&self) -> bool {
+        false
+    }
 
     /// Register a decoder's cooperative cancellation signal. The owner invokes
     /// it when this scan is cancelled/interrupted; dropping the returned guard
