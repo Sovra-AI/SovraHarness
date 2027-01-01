@@ -499,6 +499,19 @@ impl Computer {
         training: Option<TrainingConfig>,
         more: Arc<MemoryStores>,
     ) -> Self {
+        Self::open_remembering(net, n, helper, store, training, more, None)
+    }
+
+    /// As `open_with`, for a computer that also has saved details of its own.
+    fn open_remembering(
+        net: &Arc<Network>,
+        n: u8,
+        helper: Option<Arc<dyn sovra_core::group::WorkModel>>,
+        store: Arc<MemoryStore>,
+        training: Option<TrainingConfig>,
+        more: Arc<MemoryStores>,
+        memory: Option<sovra_runtime::MemoryFactory>,
+    ) -> Self {
         let device = DeviceId([n; 32]);
         let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
             me: device,
@@ -526,6 +539,7 @@ impl Computer {
                     blobs_dir: None,
                 }),
                 training,
+                memory,
                 ..RuntimeServices::default()
             },
         )
@@ -3280,6 +3294,9 @@ async fn a_dropped_training_helper_does_not_change_the_saved_run() {
 
 #[path = "groups/training_together.rs"]
 mod training_together;
+
+#[path = "groups/answers.rs"]
+mod answers;
 
 // ---- groups across the internet --------------------------------------------
 
