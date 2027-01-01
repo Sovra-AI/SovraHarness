@@ -57,6 +57,32 @@ pub const INSTEAD: Choice = Choice {
     explains: "Say no and type what it should do; it carries on from there.",
 };
 
+/// On the Cockpit's card: this one step, and the next one asks again.
+pub const ALLOW_ONCE: Choice = Choice {
+    label: "Allow once",
+    explains: "Let it do this one step. The next one asks again.",
+};
+/// On the Cockpit's card: no to this step.
+pub const DENY: Choice = Choice {
+    label: "Deny",
+    explains: "Say no to this step. It is told, and carries on without it.",
+};
+/// On the Cockpit's card, for a session that is stuck or finished: not now.
+pub const LEAVE_FOR_NOW: Choice = Choice {
+    label: "Leave it for now",
+    explains: "Take it off what needs you. Nothing is sent to it and its work stays as it is.",
+};
+/// On the Cockpit's card, for a session that is stuck.
+pub const GIVE_A_HINT: Choice = Choice {
+    label: "Give a hint",
+    explains: "Type what it should try. It carries on from your message.",
+};
+/// On the Cockpit's card, for a session that finished with changes not saved.
+pub const SAVE_CHANGES: Choice = Choice {
+    label: "Save changes",
+    explains: "Save this session's changes in its folder under the message shown. Nothing leaves this computer.",
+};
+
 /// Why Sovra asks about a step, in the person's own terms.
 pub fn ask_why(reason: AskReason, mode: PermissionMode) -> String {
     match reason {

@@ -2,8 +2,10 @@
 //!
 //! A person with several coding sessions is needed by one of them at a time. This
 //! module decides which: the waiting order of one project's sessions ([`queue`]),
-//! and what each band of the screen says about them ([`bands`]). The Code page
-//! draws what it is given here and decides nothing itself.
+//! what each band of the screen says about them ([`bands`], [`card`], [`files`],
+//! [`talk`]), and which of them is in front as the person decides, steps and new
+//! requests arrive ([`state`]). The Code page draws what it is given here and
+//! decides nothing itself.
 //!
 //! Everything takes the cards of the project in front, in number order
 //! ([`super::board::AgentBoard::by_number`]), and the time. Pure: no clock, no IO.
@@ -12,8 +14,16 @@ use super::board::{AgentAsk, AgentCard, AgentState};
 use crate::Timestamp;
 
 pub mod bands;
+pub mod card;
+pub mod files;
+pub mod state;
+pub mod talk;
 
 pub use bands::{Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, seats, waited};
+pub use card::{Card, CopyState, card, instead_commands, save_message};
+pub use files::{EditedFile, changes_line, edited, touches};
+pub use state::{Answered, Arrival, Busy, Cockpit, Effect, Hold, Input, Origin};
+pub use talk::{TalkRow, fold};
 
 /// How long a decision waits before it is sent, so it can still be cancelled.
 pub const HOLD_MS: i64 = 5_000;

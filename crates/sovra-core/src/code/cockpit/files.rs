@@ -1,0 +1,140 @@
+//! The rail beside the card: the files a session edited and whether its changes
+//! are saved.
+//!
+//! Everything here is a fact Sovra already has: the files the board saw change,
+//! the counts of the step that waits, and git's last report. No reason is written
+//! by a model.
+
+use std::collections::BTreeSet;
+
+use crate::code::SessionGit;
+use crate::code::board::{AgentAsk, AgentCard, claim_path};
+
+/// Why a file the waiting step would change is marked.
+pub const STEP_CHANGES_IT: &str = "This step changes it";
+/// Why a file the waiting command names is marked.
+pub const COMMAND_NAMES_IT: &str = "The command names it";
+
+/// One file in **Files edited**.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditedFile {
+    /// Relative to the session's folder where it lies inside it.
+    pub path: String,
+    /// Lines added and removed, only where Sovra counted them.
+    pub added: Option<usize>,
+    pub removed: Option<usize>,
+    /// The request that waits is about this file.
+    pub pending: bool,
+    /// Why it is marked, as a fact.
+    pub why: Option<&'static str>,
+}
+
+/// The files `card`'s session edited, at most `limit` of them, and how many more
+/// there are. What the waiting request `ask` is about comes first: the files the
+/// step would change, with their counts, then the files its command names. The
+/// rest follow in path order, so a capped list never hides the file being decided.
+#[must_use]
+pub fn edited(card: &AgentCard, ask: Option<&AgentAsk>, limit: usize) -> (Vec<EditedFile>, usize) {
+    let mut listed = BTreeSet::new();
+    let mut files = Vec::new();
+    let (changes, request) = match ask {
+        Some(AgentAsk::Step { changes, .. }) => (changes.as_slice(), ask.map(AgentAsk::whole)),
+        Some(AgentAsk::Question { .. }) | None => (&[][..], None),
+    };
+    for change in changes {
+        // The board keeps a session's files as it compares them between sessions.
+        let path = claim_path(&card.folder, &change.path);
+        if listed.insert(path.clone()) {
+            files.push(EditedFile {
+                path,
+                added: Some(change.added),
+                removed: Some(change.removed),
+                pending: true,
+                why: Some(STEP_CHANGES_IT),
+            });
+        }
+    }
+    let (named, other): (Vec<_>, Vec<_>) = card
+        .files
+        .iter()
+        .filter(|path| !listed.contains(*path))
+        .partition(|path| request.as_deref().is_some_and(|text| touches(text, path)));
+    files.extend(named.into_iter().map(|path| EditedFile {
+        path: path.clone(),
+        added: None,
+        removed: None,
+        pending: true,
+        why: Some(COMMAND_NAMES_IT),
+    }));
+    files.extend(other.into_iter().map(|path| EditedFile {
+        path: path.clone(),
+        added: None,
+        removed: None,
+        pending: false,
+        why: None,
+    }));
+    let more = files.len().saturating_sub(limit);
+    files.truncate(limit);
+    (files, more)
+}
+
+/// Whether `request` names the file at `path`: the path itself, or its file name,
+/// as a whole word. `npm test -- cart.test.ts` names `src/cart.test.ts` and not
+/// `src/old-cart.test.ts`.
+#[must_use]
+pub fn touches(request: &str, path: &str) -> bool {
+    let path = path.trim();
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    names(request, path, false) || (name != path && names(request, name, true))
+}
+
+/// Whether `word` stands in `text` with nothing of a longer name around it.
+/// `after_folder` lets a file name follow a folder's separator.
+fn names(text: &str, word: &str, after_folder: bool) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let in_name = |character: char| character.is_alphanumeric() || matches!(character, '_' | '-');
+    text.match_indices(word).any(|(start, found)| {
+        let before = text[..start].chars().next_back();
+        let mut after = text[start + found.len()..].chars();
+        let starts = before.is_none_or(|character| {
+            let separator = matches!(character, '/' | '\\');
+            !(in_name(character) || character == '.' || (separator && !after_folder))
+        });
+        let ends = match after.next() {
+            None => true,
+            // A full stop ends a sentence, or goes on into a longer name.
+            Some('.') => !after.next().is_some_and(in_name),
+            Some(character) => !(in_name(character) || matches!(character, '/' | '\\')),
+        };
+        starts && ends
+    })
+}
+
+/// Whether the session's changes are saved, in one line, from git's last report.
+#[must_use]
+pub fn changes_line(git: Option<&SessionGit>) -> String {
+    let Some(git) = git.filter(|git| git.checked) else {
+        return "Not looked yet".to_owned();
+    };
+    let Some(status) = &git.status else {
+        return "This folder is not under git".to_owned();
+    };
+    if status.dirty() {
+        let files = status.files.len();
+        return format!(
+            "Not saved yet: {files}{} file{} changed",
+            if status.truncated { " or more" } else { "" },
+            if files == 1 && !status.truncated {
+                ""
+            } else {
+                "s"
+            },
+        );
+    }
+    match git.last_commit.as_deref().map(str::trim) {
+        Some(commit) if !commit.is_empty() => format!("All changes saved · last save {commit}"),
+        Some(_) | None => "All changes saved".to_owned(),
+    }
+}

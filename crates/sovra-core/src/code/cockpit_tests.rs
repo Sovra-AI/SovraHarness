@@ -2,12 +2,17 @@ use super::*;
 use crate::code::board::tests::{Desk, call, ended, session, started};
 use crate::code::feature::Feature;
 use crate::code::goal::GoalState;
+use crate::code::question::QuestionOption;
 use crate::code::question::QuestionPrompt;
 use crate::code::tail::LiveTail;
-use crate::code::{CallState, CodeEvent, CodeSessionSummary};
+use crate::code::tail::{StepState, TailKind};
+use crate::code::{
+    CallKind, CallState, CodeAnswer, CodeCall, CodeCommand, CodeEvent, CodeSessionSummary,
+    FileState, GitFile, GitStatus, SessionGit,
+};
 
 /// A saved session of project `/p` with its own number.
-fn numbered(id: &str, number: u32) -> CodeSessionSummary {
+pub(super) fn numbered(id: &str, number: u32) -> CodeSessionSummary {
     CodeSessionSummary {
         number: Some(number),
         ..session(id, "/p")
@@ -15,7 +20,7 @@ fn numbered(id: &str, number: u32) -> CodeSessionSummary {
 }
 
 /// Sessions `a`, `b`, `c`… numbered from 1.
-fn desk(count: u32) -> Desk {
+pub(super) fn desk(count: u32) -> Desk {
     let sessions: Vec<_> = (1..=count)
         .zip('a'..='z')
         .map(|(number, id)| numbered(&id.to_string(), number))
@@ -23,21 +28,21 @@ fn desk(count: u32) -> Desk {
     Desk::with(&sessions)
 }
 
-fn asks(desk: &mut Desk, id: &str, call_id: &str) {
+pub(super) fn asks(desk: &mut Desk, id: &str, call_id: &str) {
     desk.see(&call(id, call_id, CallState::Asking, None));
 }
 
-fn finishes(desk: &mut Desk, id: &str) {
+pub(super) fn finishes(desk: &mut Desk, id: &str) {
     desk.see(&started(id));
     desk.see(&ended(id, None));
 }
 
-fn fails(desk: &mut Desk, id: &str) {
+pub(super) fn fails(desk: &mut Desk, id: &str) {
     desk.see(&started(id));
     desk.see(&ended(id, Some("The model could not be reached.")));
 }
 
-fn interrupted(id: &str) -> CodeEvent {
+pub(super) fn interrupted(id: &str) -> CodeEvent {
     use crate::code::unfinished::{History, Interrupted, RunId, Unfinished};
     CodeEvent::Unfinished {
         session_id: id.into(),
@@ -76,7 +81,7 @@ fn skip(id: &str, call_id: Option<&str>) -> Skip {
     }
 }
 
-fn item(id: &str) -> Item {
+pub(super) fn item(id: &str) -> Item {
     Item::Session(id.into())
 }
 
@@ -579,4 +584,709 @@ fn seat_who_has_no_model_when_none_is_known() {
     let focus = focus(cards[1], None, None, Some("GPT-5.5"), &[], Timestamp(0));
     assert_eq!(focus.who, "#2 Codex · GPT-5.5");
     assert_eq!(focus.place.name, PROJECT_FOLDER);
+}
+
+// Card.
+
+/// A step of `id` that waits, said as `summary`, with why it asks.
+fn step(id: &str, call_id: &str, summary: &str, why: Option<&str>) -> CodeEvent {
+    CodeEvent::Call {
+        session_id: id.into(),
+        call: CodeCall {
+            request: None,
+            call_id: call_id.into(),
+            kind: CallKind::Command,
+            summary: summary.into(),
+            state: CallState::Asking,
+            note: why.map(str::to_owned),
+            output: String::new(),
+            change: None,
+            more_changes: Vec::new(),
+        },
+    }
+}
+
+fn prompt(question: &str, options: usize, multiple: bool) -> QuestionPrompt {
+    QuestionPrompt {
+        question: question.into(),
+        header: "Pick".into(),
+        options: (1..=options)
+            .map(|option| QuestionOption {
+                label: format!("Option {option}"),
+                description: String::new(),
+            })
+            .collect(),
+        multiple,
+    }
+}
+
+fn question(id: &str, call_id: &str, questions: Vec<QuestionPrompt>) -> CodeEvent {
+    CodeEvent::Question {
+        session_id: id.into(),
+        call_id: call_id.into(),
+        questions: Some(questions),
+    }
+}
+
+/// A decision on `id` that waits to be sent.
+fn held(id: &str, call_id: Option<&str>, stay: bool) -> Hold {
+    Hold {
+        session_id: id.into(),
+        commands: Vec::new(),
+        call_id: call_id.map(str::to_owned),
+        label: "Allow once for #1 Sovra".into(),
+        due: Timestamp(5_000),
+        back: item(id),
+        draft: None,
+        origin: Origin::Card,
+        stay,
+    }
+}
+
+fn shown(desk: &Desk, id: &str, hold: Option<&Hold>) -> Card {
+    card(desk.board.get(id).unwrap(), None, hold)
+}
+
+#[test]
+fn card_is_approve_with_headline_and_reason() {
+    let mut desk = desk(1);
+    desk.see(&started("a"));
+    desk.see(&step(
+        "a",
+        "1",
+        "npm run migrate",
+        Some("  You chose Ask first, so it checks with you.  "),
+    ));
+    let headline = desk.board.get("a").unwrap().asks[0].headline();
+    assert_ne!(headline, "");
+    assert_eq!(
+        shown(&desk, "a", None),
+        Card::Approve {
+            call_id: "1".into(),
+            headline,
+            why: Some("You chose Ask first, so it checks with you.".into()),
+            more_after: 0,
+        }
+    );
+    // A step with no note has no reason to show.
+    desk.see(&step("a", "1", "npm run migrate", None));
+    assert!(matches!(
+        shown(&desk, "a", None),
+        Card::Approve { why: None, .. }
+    ));
+}
+
+#[test]
+fn card_counts_the_asks_after_this_one() {
+    let mut desk = desk(1);
+    desk.see(&started("a"));
+    for call_id in ["1", "2", "3"] {
+        asks(&mut desk, "a", call_id);
+    }
+    assert!(matches!(
+        shown(&desk, "a", None),
+        Card::Approve { call_id, more_after: 2, .. } if call_id == "1"
+    ));
+}
+
+#[test]
+fn card_skips_the_ask_that_is_held() {
+    let mut desk = desk(2);
+    desk.see(&started("a"));
+    for call_id in ["1", "2", "3"] {
+        asks(&mut desk, "a", call_id);
+    }
+    assert!(matches!(
+        shown(&desk, "a", Some(&held("a", Some("1"), false))),
+        Card::Approve { call_id, more_after: 1, .. } if call_id == "2"
+    ));
+    // One held in the middle is not counted among those after either.
+    assert!(matches!(
+        shown(&desk, "a", Some(&held("a", Some("2"), false))),
+        Card::Approve { call_id, more_after: 1, .. } if call_id == "1"
+    ));
+    // Another session's hold is nothing to this one.
+    assert!(matches!(
+        shown(&desk, "a", Some(&held("b", Some("1"), false))),
+        Card::Approve { call_id, more_after: 2, .. } if call_id == "1"
+    ));
+}
+
+#[test]
+fn card_is_sending_when_the_only_ask_is_held() {
+    let mut desk = desk(1);
+    desk.see(&started("a"));
+    asks(&mut desk, "a", "1");
+    let sending = Card::Sending {
+        label: "Allow once for #1 Sovra".into(),
+    };
+    assert_eq!(
+        shown(&desk, "a", Some(&held("a", Some("1"), false))),
+        sending
+    );
+
+    // An answer to the whole session (Carry on) is on its way whatever else it says.
+    desk.see(&interrupted("a"));
+    assert_eq!(shown(&desk, "a", Some(&held("a", None, false))), sending);
+}
+
+#[test]
+fn card_is_not_sending_for_a_hold_that_stays() {
+    let mut desk = desk(1);
+    finishes(&mut desk, "a");
+    let ready = shown(&desk, "a", None);
+    assert!(matches!(ready, Card::Ready { .. }));
+    // Save changes is held, and the card still offers everything else.
+    assert_eq!(shown(&desk, "a", Some(&held("a", None, true))), ready);
+}
+
+#[test]
+fn ask_is_simple_for_one_question_with_up_to_nine_options() {
+    let mut desk = desk(1);
+    desk.see(&started("a"));
+    desk.see(&question("a", "q", vec![prompt("Which colour?", 9, false)]));
+    let Card::Ask {
+        call_id,
+        questions,
+        simple,
+        more_after,
+    } = shown(&desk, "a", None)
+    else {
+        panic!("not a question");
+    };
+    assert_eq!((call_id.as_str(), simple, more_after), ("q", true, 0));
+    assert_eq!(questions, [prompt("Which colour?", 9, false)]);
+
+    // The question card the runtime waits on is the one shown.
+    let waiting = (
+        "q".to_owned(),
+        vec![prompt("Which colour, then?", 2, false)],
+    );
+    let from_state = card(desk.board.get("a").unwrap(), Some(&waiting), None);
+    assert!(matches!(
+        from_state,
+        Card::Ask { questions, simple: true, .. } if questions == waiting.1
+    ));
+    // One that belongs to another request is not.
+    let other = ("old".to_owned(), vec![prompt("Earlier?", 2, false)]);
+    assert!(matches!(
+        card(desk.board.get("a").unwrap(), Some(&other), None),
+        Card::Ask { questions, .. } if questions[0].question == "Which colour?"
+    ));
+}
+
+#[test]
+fn ask_is_not_simple_for_two_questions_or_multiple_choice() {
+    let simple_of = |questions: Vec<QuestionPrompt>| {
+        let mut desk = desk(1);
+        desk.see(&started("a"));
+        desk.see(&question("a", "q", questions));
+        match shown(&desk, "a", None) {
+            Card::Ask { simple, .. } => simple,
+            other => panic!("not a question: {other:?}"),
+        }
+    };
+    assert!(simple_of(vec![prompt("Which?", 2, false)]));
+    assert!(
+        simple_of(vec![prompt("Which?", 0, false)]),
+        "a typed answer"
+    );
+    assert!(!simple_of(vec![
+        prompt("Which?", 2, false),
+        prompt("And?", 2, false)
+    ]));
+    assert!(!simple_of(vec![prompt("Which ones?", 3, true)]));
+    assert!(
+        !simple_of(vec![prompt("Which?", 10, false)]),
+        "no key for the tenth"
+    );
+}
+
+#[test]
+fn card_is_interrupted_before_anything_else() {
+    let mut desk = desk(1);
+    desk.see(&started("a"));
+    asks(&mut desk, "a", "1");
+    desk.see(&interrupted("a"));
+    let line = desk.board.get("a").unwrap().doing.clone();
+    assert_eq!(shown(&desk, "a", None), Card::Interrupted { line });
+    // A held answer to one request does not hide the interruption.
+    assert!(matches!(
+        shown(&desk, "a", Some(&held("a", Some("nothing"), false))),
+        Card::Interrupted { .. }
+    ));
+}
+
+#[test]
+fn card_is_ready_with_copy_state() {
+    let mut copy = numbered("b", 2);
+    copy.worktree_root = Some("/p".into());
+    copy.folder = "/copies/b".into();
+    let mut desk = Desk::with(&[numbered("a", 1), copy, numbered("c", 3), numbered("d", 4)]);
+    for id in ["a", "b"] {
+        desk.see(&started(id));
+        desk.see(&call(id, "1", CallState::Done, Some("src/app.rs")));
+        desk.see(&CodeEvent::Delta {
+            session_id: id.into(),
+            thinking: false,
+            text: "**Done.** The form checks the postcode now.\n".into(),
+        });
+        desk.see(&ended(id, None));
+    }
+    let ready = |copy| Card::Ready {
+        said: "Done. The form checks the postcode now.".into(),
+        files: 1,
+        copy,
+    };
+    assert_eq!(shown(&desk, "a", None), ready(CopyState::ProjectFolder));
+    assert_eq!(shown(&desk, "b", None), ready(CopyState::ToBringIn));
+    desk.see(&CodeEvent::BroughtIn {
+        session_id: "b".into(),
+        into: "main".into(),
+    });
+    assert!(matches!(
+        shown(&desk, "b", None),
+        Card::Ready {
+            copy: CopyState::BroughtIn,
+            ..
+        }
+    ));
+
+    // The states that need nothing, and the one that is stuck.
+    desk.see(&started("c"));
+    let doing = |id: &str| desk.board.get(id).unwrap().doing.clone();
+    assert_eq!(shown(&desk, "c", None), Card::Working { doing: doing("c") });
+    assert_eq!(shown(&desk, "d", None), Card::Idle { doing: doing("d") });
+    fails(&mut desk, "c");
+    let line = desk.board.get("c").unwrap().doing.clone();
+    assert_eq!(shown(&desk, "c", None), Card::Stuck { line });
+}
+
+#[test]
+fn instead_is_one_answer_for_sovra() {
+    let desk = desk(1);
+    assert_eq!(
+        instead_commands(desk.board.get("a").unwrap(), "1", "Use the test database"),
+        [CodeCommand::Answer {
+            session_id: "a".into(),
+            call_id: "1".into(),
+            answer: CodeAnswer::Instead("Use the test database".into()),
+        }]
+    );
+}
+
+#[test]
+fn instead_is_decline_then_send_for_another_program() {
+    let mut other = numbered("a", 1);
+    other.engine = Some("codex".into());
+    let desk = Desk::with(&[other]);
+    assert_eq!(
+        instead_commands(desk.board.get("a").unwrap(), "1", "Use the test database"),
+        [
+            CodeCommand::Answer {
+                session_id: "a".into(),
+                call_id: "1".into(),
+                answer: CodeAnswer::Decline,
+            },
+            CodeCommand::Send {
+                session_id: "a".into(),
+                prompt: "Use the test database".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn save_message_is_the_goal_cut_to_72_characters() {
+    let short = GoalLine::Goal("Fix the   login\nform".into());
+    assert_eq!(save_message(&short, Some(1)), "Fix the login form");
+
+    let long =
+        "Add postcode validation to the checkout address form and show each error beside its field";
+    let message = save_message(&GoalLine::FirstRequest(long.into()), Some(1));
+    assert_eq!(
+        message,
+        "Add postcode validation to the checkout address form and show each error"
+    );
+    assert_eq!(message.chars().count(), 72);
+    // Cut at a word, also when the next word would only just not fit.
+    let message = save_message(
+        &GoalLine::Goal(format!("{} tail", "word ".repeat(14))),
+        None,
+    );
+    assert_eq!(message, "word ".repeat(14).trim_end());
+    // One word with no place to cut is cut where the line ends; the mark of a
+    // goal that was kept short is not part of the message.
+    assert_eq!(
+        save_message(&GoalLine::Goal("é".repeat(80)), None),
+        "é".repeat(72)
+    );
+    assert_eq!(
+        save_message(&GoalLine::Goal("Tidy the stylesheet…".into()), None),
+        "Tidy the stylesheet"
+    );
+}
+
+#[test]
+fn save_message_without_a_goal_names_the_session() {
+    assert_eq!(
+        save_message(&GoalLine::None, Some(4)),
+        "Changes from session #4"
+    );
+    assert_eq!(
+        save_message(&GoalLine::None, None),
+        "Changes from this session"
+    );
+    assert_eq!(
+        save_message(&GoalLine::Goal("  ".into()), Some(2)),
+        "Changes from session #2"
+    );
+}
+
+// Files.
+
+/// Session `a` after it changed `paths`, in a turn that still runs.
+fn edited_desk(paths: &[&str]) -> Desk {
+    let mut desk = desk(1);
+    desk.see(&started("a"));
+    for (index, path) in paths.iter().enumerate() {
+        desk.see(&call(
+            "a",
+            &format!("done-{index}"),
+            CallState::Done,
+            Some(path),
+        ));
+    }
+    desk
+}
+
+#[test]
+fn edited_lists_the_pending_step_first_with_its_counts() {
+    let mut desk = edited_desk(&["src/a.rs", "src/b.rs"]);
+    desk.see(&call("a", "ask", CallState::Asking, Some("src/b.rs")));
+    let card = desk.board.get("a").unwrap();
+    let (files, more) = edited(card, card.asks.first(), 50);
+    assert_eq!(more, 0);
+    assert_eq!(
+        files,
+        [
+            EditedFile {
+                path: "src/b.rs".into(),
+                added: Some(1),
+                removed: Some(0),
+                pending: true,
+                why: Some("This step changes it"),
+            },
+            EditedFile {
+                path: "src/a.rs".into(),
+                added: None,
+                removed: None,
+                pending: false,
+                why: None,
+            },
+        ],
+        "the file being decided is listed once, first"
+    );
+    // With nothing waiting every file is only a file it edited.
+    let (files, _) = edited(card, None, 50);
+    assert!(files.iter().all(|file| !file.pending && file.why.is_none()));
+    assert_eq!(files.len(), 2);
+}
+
+#[test]
+fn edited_marks_a_file_the_command_names() {
+    let mut desk = edited_desk(&["src/a.rs", "src/cart.test.ts", "src/old-cart.test.ts"]);
+    desk.see(&step("a", "ask", "npm test -- cart.test.ts", None));
+    let card = desk.board.get("a").unwrap();
+    let (files, _) = edited(card, card.asks.first(), 50);
+    assert_eq!(
+        files
+            .iter()
+            .map(|file| (file.path.as_str(), file.pending, file.why))
+            .collect::<Vec<_>>(),
+        [
+            ("src/cart.test.ts", true, Some("The command names it")),
+            ("src/a.rs", false, None),
+            ("src/old-cart.test.ts", false, None),
+        ]
+    );
+    assert!(files.iter().all(|file| file.added.is_none()));
+
+    // A question names no file.
+    let mut desk = edited_desk(&["src/a.rs"]);
+    desk.see(&question(
+        "a",
+        "q",
+        vec![prompt("Change src/a.rs?", 2, false)],
+    ));
+    let card = desk.board.get("a").unwrap();
+    let (files, _) = edited(card, card.asks.first(), 50);
+    assert!(!files[0].pending);
+}
+
+#[test]
+fn edited_caps_the_list_and_counts_the_rest() {
+    let paths: Vec<String> = (0..12)
+        .map(|index| format!("src/file{index:02}.rs"))
+        .collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut desk = edited_desk(&paths);
+    desk.see(&step("a", "ask", "cargo fmt -- src/file11.rs", None));
+    let card = desk.board.get("a").unwrap();
+    let (files, more) = edited(card, card.asks.first(), 5);
+    assert_eq!((files.len(), more), (5, 7));
+    assert_eq!(
+        files[0].path, "src/file11.rs",
+        "what is being decided is never among the rest"
+    );
+    assert_eq!(files[1].path, "src/file00.rs");
+    assert_eq!(edited(card, None, 12).1, 0);
+    assert_eq!(edited(card, None, 0), (Vec::new(), 12));
+}
+
+#[test]
+fn touches_matches_a_path_or_file_name_as_a_whole_word() {
+    let path = "src/cart.test.ts";
+    for request in [
+        "npm test -- src/cart.test.ts",
+        "npm test -- cart.test.ts",
+        "cat ./src/cart.test.ts | wc -l",
+        "vitest 'cart.test.ts'",
+        "Run web/cart.test.ts",
+        "It will delete src/cart.test.ts.",
+        "cart.test.ts",
+    ] {
+        assert!(touches(request, path), "{request}");
+    }
+    for request in [
+        "npm test",
+        "npm test -- old-cart.test.ts",
+        "npm test -- src/cart.test.tsx",
+        "npm test -- cart.test.ts.snap",
+        "npm test -- mycart.test.ts",
+        "ls cart.test.ts/",
+        "npm test -- src/cart.test",
+        "",
+    ] {
+        assert!(!touches(request, path), "{request}");
+    }
+    // A file at the top of the folder is its own name.
+    assert!(touches("make -f Makefile", "Makefile"));
+    assert!(!touches("make", "Makefile"));
+    assert!(!touches("anything", ""));
+}
+
+#[test]
+fn changes_line_says_not_looked_not_saved_or_saved() {
+    let file = |path: &str| GitFile {
+        path: path.into(),
+        original: None,
+        staged: FileState::Unchanged,
+        unstaged: FileState::Modified,
+    };
+    let status = |files: usize, truncated| GitStatus {
+        files: (0..files).map(|index| file(&format!("f{index}"))).collect(),
+        truncated,
+        ..GitStatus::default()
+    };
+    let checked = |status: Option<GitStatus>| SessionGit {
+        status,
+        checked: true,
+        ..SessionGit::default()
+    };
+    assert_eq!(changes_line(None), "Not looked yet");
+    assert_eq!(changes_line(Some(&SessionGit::default())), "Not looked yet");
+    assert_eq!(
+        changes_line(Some(&checked(None))),
+        "This folder is not under git"
+    );
+    assert_eq!(
+        changes_line(Some(&checked(Some(status(6, false))))),
+        "Not saved yet: 6 files changed"
+    );
+    assert_eq!(
+        changes_line(Some(&checked(Some(status(1, false))))),
+        "Not saved yet: 1 file changed"
+    );
+    assert_eq!(
+        changes_line(Some(&checked(Some(status(200, true))))),
+        "Not saved yet: 200 or more files changed"
+    );
+    let mut saved = checked(Some(status(0, false)));
+    assert_eq!(changes_line(Some(&saved)), "All changes saved");
+    saved.last_commit = Some("3f9c2ab Fix the login form".into());
+    assert_eq!(
+        changes_line(Some(&saved)),
+        "All changes saved · last save 3f9c2ab Fix the login form"
+    );
+}
+
+// Conversation rows.
+
+/// What each row is, in a few words.
+fn rows(tail: &LiveTail) -> Vec<String> {
+    fold(tail)
+        .into_iter()
+        .map(|row| match row {
+            TalkRow::Entry(entry) => format!("entry: {}", entry.words()),
+            TalkRow::Steps {
+                first,
+                count,
+                last,
+                failed,
+            } => format!("steps from {first}: {count}, {failed} failed, last {last}"),
+            TalkRow::WaitingAbove(entry) => format!("above: {}", entry.words()),
+        })
+        .collect()
+}
+
+#[test]
+fn consecutive_finished_steps_fold_into_one_row() {
+    let tail = tail_of(&[
+        told("a", "Fix the login form"),
+        call("a", "1", CallState::Done, None),
+        call("a", "2", CallState::Done, None),
+        call("a", "3", CallState::Declined, None),
+    ]);
+    let last = tail.entries().last().unwrap().words();
+    assert!(last.starts_with("Not run"), "{last}");
+    assert_eq!(
+        rows(&tail),
+        [
+            "entry: Fix the login form".to_owned(),
+            format!("steps from 1: 3, 0 failed, last {last}"),
+        ]
+    );
+
+    // A step that still runs is not over: it ends the run and stands alone.
+    let tail = tail_of(&[
+        call("a", "1", CallState::Done, None),
+        call("a", "2", CallState::Done, None),
+        call("a", "3", CallState::Running, None),
+        call("a", "4", CallState::Done, None),
+        call("a", "5", CallState::Done, None),
+    ]);
+    let rows = fold(&tail);
+    assert!(matches!(
+        rows.as_slice(),
+        [
+            TalkRow::Steps { first: 0, count: 2, .. },
+            TalkRow::Entry(running),
+            TalkRow::Steps { first: 3, count: 2, .. },
+        ] if running.kind == TailKind::Step(StepState::Running)
+    ));
+}
+
+#[test]
+fn a_single_step_is_not_folded() {
+    let tail = tail_of(&[
+        told("a", "Fix the login form"),
+        call("a", "1", CallState::Done, None),
+        told("a", "And the footer"),
+        call("a", "2", CallState::Failed, None),
+    ]);
+    let rows = fold(&tail);
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|row| matches!(row, TalkRow::Entry(_))));
+    assert_eq!(fold(&LiveTail::default()), []);
+}
+
+#[test]
+fn a_failed_step_is_counted_in_the_fold() {
+    let tail = tail_of(&[
+        call("a", "1", CallState::Failed, None),
+        call("a", "2", CallState::Done, None),
+        call("a", "3", CallState::Failed, None),
+        call("a", "4", CallState::Refused, None),
+    ]);
+    assert!(matches!(
+        fold(&tail).as_slice(),
+        [TalkRow::Steps {
+            first: 0,
+            count: 4,
+            failed: 2,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn the_waiting_step_is_marked_as_shown_above() {
+    let mut tail = tail_of(&[
+        call("a", "1", CallState::Done, None),
+        call("a", "2", CallState::Done, None),
+        call("a", "3", CallState::Asking, None),
+    ]);
+    assert!(matches!(
+        fold(&tail).as_slice(),
+        [TalkRow::Steps { count: 2, .. }, TalkRow::WaitingAbove(step)]
+            if step.call_id() == Some("3")
+    ));
+    // A question that waits is answered in the card too; once answered it is a row.
+    tail.question("q", Some(&[prompt("Which colour?", 2, false)]));
+    assert!(matches!(
+        fold(&tail).last(),
+        Some(TalkRow::WaitingAbove(question)) if question.call_id() == Some("q")
+    ));
+    tail.ended(None);
+    assert!(
+        fold(&tail)
+            .iter()
+            .all(|row| !matches!(row, TalkRow::WaitingAbove(_)))
+    );
+}
+
+#[test]
+fn messages_and_replies_keep_their_order() {
+    let mut tail = tail_of(&[told("a", "Fix the login form")]);
+    tail.said("On it.");
+    for call_id in ["1", "2"] {
+        tail.call(&match call("a", call_id, CallState::Done, None) {
+            CodeEvent::Call { call, .. } => call,
+            other => panic!("not a step: {other:?}"),
+        });
+    }
+    tail.said("Done, and the tests pass.");
+    tail.message("Thanks. Now the footer");
+    tail.note("Sovra tried again.", false);
+    let last = tail.entries().nth(3).unwrap().words();
+    assert_eq!(
+        rows(&tail),
+        [
+            "entry: Fix the login form".to_owned(),
+            "entry: On it.".to_owned(),
+            format!("steps from 2: 2, 0 failed, last {last}"),
+            "entry: Done, and the tests pass.".to_owned(),
+            "entry: Thanks. Now the footer".to_owned(),
+            "entry: Sovra tried again.".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn a_fold_keeps_its_number_when_older_entries_leave_the_tail() {
+    use crate::code::tail::MAX_TAIL_ENTRIES;
+    let mut tail = tail_of(&[
+        call("a", "1", CallState::Done, None),
+        call("a", "2", CallState::Done, None),
+    ]);
+    for index in 0..MAX_TAIL_ENTRIES - 1 {
+        tail.message(&format!("Message {index}"));
+    }
+    assert_eq!(tail.dropped(), 1, "the first step is gone");
+    tail.message("One more");
+    for call_id in ["3", "4"] {
+        asks_done(&mut tail, call_id);
+    }
+    let rows = fold(&tail);
+    assert!(matches!(
+        rows.last(),
+        Some(TalkRow::Steps { first, count: 2, .. }) if *first == tail.dropped() + tail.len() - 2
+    ));
+}
+
+fn asks_done(tail: &mut LiveTail, call_id: &str) {
+    if let CodeEvent::Call { call, .. } = call("a", call_id, CallState::Done, None) {
+        tail.call(&call);
+    }
 }

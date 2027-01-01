@@ -106,7 +106,7 @@ fn need_of(queue: &[Waiting], item: &Item) -> Option<Need> {
 
 /// `#3 Grok · Grok 4`: its number, the program, and the model only when one is
 /// known. A session whose program has not run in this run of Sovra is `#3 Grok`.
-fn who(card: &AgentCard, model: Option<&str>) -> String {
+pub(super) fn who(card: &AgentCard, model: Option<&str>) -> String {
     let mut who = card
         .number
         .map_or_else(String::new, |number| format!("#{number} "));
