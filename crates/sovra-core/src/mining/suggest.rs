@@ -61,16 +61,17 @@ pub(crate) fn proposal_from_steps(
     let mut name = format!("helper-{slug}");
     if name.len() > 64 {
         name.truncate(64);
-        name = name.trim_end_matches('-').to_owned();
+        name.truncate(name.trim_end_matches('-').len());
     }
     if !crate::skills::valid_name(&name) {
         return None;
     }
-    let title = format!("Help with {}", steps.join(", then "));
+    let plain: Vec<String> = steps.iter().map(|step| super::plain(step)).collect();
+    let title = format!("Help with {}", plain.join(", then "));
     let description = format!(
         "When {} happens, continue with {}. You choose when to use it.",
-        steps[0],
-        steps[1..].join(", then ")
+        plain[0],
+        plain[1..].join(", then ")
     );
     let example = format!("/{name} Continue from my {}", steps[0]);
     Some(HelperProposal {
@@ -128,9 +129,18 @@ pub(crate) fn try_first(observations: &[Observation], helpers: &[String]) -> Opt
 
 #[must_use]
 pub fn try_first_sentence(choice: &TryFirst) -> String {
+    let times = |count: u64| match count {
+        1 => "once".to_owned(),
+        count => format!("{count} times"),
+    };
+    let failed = match choice.failed {
+        0 => "never failed".to_owned(),
+        count => format!("failed {}", times(count)),
+    };
     format!(
-        "Try {} first. It succeeded {} times and failed {} times.",
-        choice.helper, choice.succeeded, choice.failed
+        "Try {} first. It succeeded {} and {failed}.",
+        choice.helper,
+        times(choice.succeeded)
     )
 }
 
@@ -199,22 +209,19 @@ pub(crate) fn teaching_labels(observations: &[Observation]) -> Vec<TeachingLabel
 
 #[must_use]
 pub fn teaching_sentence(label: &TeachingLabel) -> String {
+    let source = &label.source_id;
     match label.mark {
-        TeachingMark::Ready => format!(
-            "{} is ready to teach ({}). Nothing starts until you teach it yourself.",
-            label.source_id,
-            label.measure.label()
-        ),
-        TeachingMark::Weak => format!(
-            "{} needs more care before teaching ({}).",
-            label.source_id,
-            label.measure.label()
-        ),
-        TeachingMark::OutOfDate => format!(
-            "{} is out of date for teaching ({}).",
-            label.source_id,
-            label.measure.label()
-        ),
+        TeachingMark::Ready => {
+            format!("{source} is ready to teach. Nothing starts until you teach it yourself.")
+        }
+        TeachingMark::Weak => {
+            format!(
+                "{source} needs more care before teaching: it failed more often than it worked."
+            )
+        }
+        TeachingMark::OutOfDate => {
+            format!("{source} is out of date for teaching: you have done newer work since.")
+        }
     }
 }
 

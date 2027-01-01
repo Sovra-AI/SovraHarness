@@ -348,7 +348,7 @@ impl Actor {
             return Ok((Arc::clone(session), own));
         }
         Err(unavailable(&format!(
-            "{} is not connected and online. Open Settings to connect it.",
+            "{} is not connected and online. Open Connections to connect it.",
             channel.label()
         )))
     }
@@ -1170,6 +1170,7 @@ mod tests {
             refresh_tasks: Vec::new(),
             contact_generation: 0,
             contact_task: None,
+            people_asked: false,
             known_groups: Arc::new(tokio::sync::RwLock::new(Vec::new())),
             known_people: Arc::new(tokio::sync::RwLock::new(
                 sovra_core::people::PeopleBook::default(),
@@ -1455,6 +1456,317 @@ mod tests {
             "one update for the whole burst, none for a replay"
         );
         assert_eq!(actor.state.people.people.len(), 500);
+    }
+
+    /// What the People page heard: the newest list, and what went wrong.
+    fn people_heard(
+        told: &async_channel::Receiver<sovra_core::Event>,
+    ) -> (
+        Option<sovra_core::people::PeopleBook>,
+        Vec<(sovra_core::people::PeopleTopic, String)>,
+    ) {
+        let (mut book, mut problems) = (None, Vec::new());
+        while let Ok(event) = told.try_recv() {
+            match event {
+                sovra_core::Event::Connections(ConnectionEvent::PeopleChanged(now)) => {
+                    book = Some(now);
+                }
+                sovra_core::Event::Connections(ConnectionEvent::PeopleProblem {
+                    about,
+                    message,
+                }) => problems.push((about, message)),
+                _ => {}
+            }
+        }
+        (book, problems)
+    }
+
+    #[tokio::test]
+    async fn people_are_joined_separated_and_told_apart_and_the_page_hears_it() {
+        use sovra_core::connections::ConnectionCommand;
+        use sovra_core::people::{PeopleTopic, Reach};
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        for (number, name) in [
+            ("+447700900111", "Mia Ito"),
+            ("+447700900222", "Mia Ito new"),
+        ] {
+            actor
+                .state
+                .people
+                .observe_handle(Reach::WhatsApp, number, name);
+        }
+        let join = ConnectionCommand::LinkPeople {
+            keep: "person-1".into(),
+            merge: "person-2".into(),
+        };
+        actor.command(join.clone()).await;
+        let (book, problems) = people_heard(&told);
+        assert_eq!(book.expect("the page hears of it").people.len(), 1);
+        assert_eq!(problems, [] as [(PeopleTopic, String); 0]);
+        assert_eq!(
+            actor.known_people.read().await.people.len(),
+            1,
+            "a timed message sees the same people"
+        );
+        // A second press changes nothing, and says so where it was pressed.
+        actor.command(join).await;
+        let (book, problems) = people_heard(&told);
+        assert!(book.is_none());
+        assert_eq!(
+            problems[0].0,
+            PeopleTopic::Card {
+                person_id: "person-1".into()
+            }
+        );
+
+        let separate = ConnectionCommand::SeparatePeople {
+            card: "person-2".into(),
+        };
+        actor.command(separate.clone()).await;
+        assert_eq!(people_heard(&told).0.expect("separated").people.len(), 2);
+        actor.command(separate).await;
+        assert_eq!(people_heard(&told).1.len(), 1);
+
+        let apart = |different| ConnectionCommand::TellPeopleApart {
+            a: "person-2".into(),
+            b: "person-1".into(),
+            different,
+        };
+        actor.command(apart(true)).await;
+        let book = people_heard(&told).0.expect("kept");
+        assert_eq!(book.possible_duplicates("person-1", 5).len(), 0);
+        actor.command(apart(true)).await;
+        let (book, problems) = people_heard(&told);
+        assert!(
+            book.is_none() && problems.is_empty(),
+            "said twice is no problem"
+        );
+        actor.command(apart(false)).await;
+        let book = people_heard(&told).0.expect("kept");
+        assert_eq!(book.possible_duplicates("person-1", 5).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn what_did_not_work_is_told_to_the_page_it_was_asked_on() {
+        use sovra_core::connections::ConnectionCommand;
+        use sovra_core::people::{PeopleTopic, Reach};
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        actor
+            .state
+            .people
+            .observe_handle(Reach::WhatsApp, "+447700900111", "Mia Ito");
+        actor
+            .command(ConnectionCommand::AttachHandle {
+                person_id: "person-1".into(),
+                reach: Reach::Email,
+                value: "mia at home".into(),
+            })
+            .await;
+        let (book, problems) = people_heard(&told);
+        assert!(book.is_none());
+        assert_eq!(
+            problems,
+            [(
+                PeopleTopic::Reach {
+                    person_id: "person-1".into(),
+                    reach: Reach::Email
+                },
+                "Enter an email address like sam@example.com.".to_owned()
+            )]
+        );
+        assert!(
+            actor.state.notice.is_none(),
+            "Connections says nothing of it"
+        );
+        actor
+            .command(ConnectionCommand::PrepareMessage {
+                session_id: "desktop".into(),
+                channel: ChannelKind::WhatsApp,
+                recipient: "person:person-1".into(),
+                text: "  ".into(),
+            })
+            .await;
+        let (_, problems) = people_heard(&told);
+        assert_eq!(
+            problems[0].0,
+            PeopleTopic::Message {
+                recipient: "person:person-1".into()
+            }
+        );
+        assert!(problems[0].1.contains("Write a message"));
+
+        // Asked again for its people while it is not connected: that did not
+        // work, and who is already here stays.
+        actor.state.whatsapp = WhatsAppStatus::Disconnected;
+        actor.command(ConnectionCommand::AskForPeople).await;
+        let book = people_heard(&told).0.expect("the page hears of it");
+        assert!(book.pull_failed());
+        assert_eq!(book.people.len(), 1);
+    }
+
+    /// An account that is asked for its people and never answers.
+    struct NoAnswer;
+    #[async_trait::async_trait]
+    impl sovra_core::connections::MessagingChannel for NoAnswer {
+        async fn start(
+            &self,
+            _: sovra_core::connections::ChannelStartOptions,
+            _: sovra_core::connections::ChannelSink,
+        ) -> Result<Arc<dyn ChannelSession>, ChannelError> {
+            Err(unavailable("not in this test"))
+        }
+        fn has_saved_link(&self) -> bool {
+            true
+        }
+        fn forget(&self) -> Result<(), ChannelError> {
+            Ok(())
+        }
+        async fn pull_contacts(
+            &self,
+        ) -> Result<sovra_core::connections::AddressBookSnapshot, ChannelError> {
+            std::future::pending().await
+        }
+    }
+
+    /// How often the page was given the list, and the newest one.
+    fn lists_heard(
+        told: &async_channel::Receiver<sovra_core::Event>,
+    ) -> Vec<sovra_core::people::PeopleBook> {
+        std::iter::from_fn(|| told.try_recv().ok())
+            .filter_map(|event| match event {
+                sovra_core::Event::Connections(ConnectionEvent::PeopleChanged(book)) => Some(book),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Regression: the page said "Asking `WhatsApp` for your people…" for good,
+    /// without a button, when the request was cut off on its way.
+    #[tokio::test]
+    async fn a_request_for_people_that_is_cut_off_is_told_to_whoever_asked() {
+        use sovra_core::connections::{ChannelEvent, ConnectionCommand};
+
+        enum CutOff {
+            Told(ChannelEvent),
+            Pressed(ConnectionCommand),
+        }
+        let ways = || {
+            [
+                CutOff::Told(ChannelEvent::Offline {
+                    reason: "no network".into(),
+                }),
+                CutOff::Told(ChannelEvent::LoggedOut {
+                    reason: "unlinked on the phone".into(),
+                }),
+                CutOff::Told(ChannelEvent::Failed {
+                    message: "stopped".into(),
+                    retry_after: None,
+                }),
+                CutOff::Pressed(ConnectionCommand::DisconnectWhatsApp),
+                CutOff::Pressed(ConnectionCommand::Reconnect {
+                    channel: ChannelKind::WhatsApp,
+                }),
+            ]
+        };
+        for asked in [true, false] {
+            for (at, way) in ways().into_iter().enumerate() {
+                let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+                actor.whatsapp.channel = Some(Arc::new(NoAnswer));
+                if asked {
+                    actor.command(ConnectionCommand::AskForPeople).await;
+                } else {
+                    // What Sovra does by itself when the account connects.
+                    actor.begin_contact_pull().await;
+                }
+                assert!(lists_heard(&told).is_empty(), "it is on its way");
+                match way {
+                    CutOff::Told(event) => actor.whatsapp_event(event).await,
+                    CutOff::Pressed(command) => actor.command(command).await,
+                }
+                let lists = lists_heard(&told);
+                assert_eq!(lists.len(), usize::from(asked), "way {at}, asked: {asked}");
+                assert!(
+                    lists
+                        .iter()
+                        .all(sovra_core::people::PeopleBook::pull_failed),
+                    "way {at}: the page offers to try again"
+                );
+            }
+        }
+
+        // Pressed while there is nothing that could be asked.
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        actor.command(ConnectionCommand::AskForPeople).await;
+        let lists = lists_heard(&told);
+        assert!(lists.len() == 1 && lists[0].pull_failed());
+
+        // The account coming back asks again, and that answer is the one told.
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        actor.whatsapp.channel = Some(Arc::new(NoAnswer));
+        actor.command(ConnectionCommand::AskForPeople).await;
+        actor.begin_contact_pull().await;
+        assert_eq!(lists_heard(&told), []);
+        actor
+            .contacts_pulled(Ok(sovra_core::connections::AddressBookSnapshot::default()))
+            .await;
+        assert_eq!(lists_heard(&told).len(), 1);
+    }
+
+    /// Regression: an answer without one usable number was told to nobody.
+    #[tokio::test]
+    async fn an_answer_that_brings_nobody_is_told_once_and_only_when_asked_for() {
+        use sovra_core::connections::{AddressBookSnapshot, ConnectionCommand};
+
+        let contact = |phone: &str| sovra_core::people::SyncedContact {
+            name: "Sam Rivera".into(),
+            phone: phone.into(),
+            removed: false,
+        };
+        let useless = || AddressBookSnapshot {
+            contacts: vec![contact("nobody"), contact("")],
+            groups: vec![],
+        };
+        let (mut actor, told) = actor_with_events(Arc::new(Session::default()));
+        actor.whatsapp.channel = Some(Arc::new(NoAnswer));
+        actor.contacts_pulled(Ok(useless())).await;
+        actor.end_people_burst().await;
+        assert!(lists_heard(&told).is_empty(), "nobody asked");
+
+        actor.command(ConnectionCommand::AskForPeople).await;
+        actor.contacts_pulled(Ok(useless())).await;
+        actor.end_people_burst().await;
+        let lists = lists_heard(&told);
+        assert_eq!(lists.len(), 1);
+        assert!(lists[0].people.is_empty() && !lists[0].pull_failed());
+        assert_eq!(
+            lists[0].note.as_deref(),
+            Some(sovra_core::EMPTY_PEOPLE_NOTE),
+            "it brought nobody, and the page says so"
+        );
+
+        // Everybody it brings is in the one list that is told.
+        actor.command(ConnectionCommand::AskForPeople).await;
+        actor
+            .contacts_pulled(Ok(AddressBookSnapshot {
+                contacts: vec![contact("+447700900111"), contact("+447700900112")],
+                groups: vec![],
+            }))
+            .await;
+        actor.end_people_burst().await;
+        let lists = lists_heard(&told);
+        assert_eq!(lists.len(), 1);
+        assert_eq!(lists[0].people.len(), 2);
+
+        // The same people again are nothing new, but whoever asked is told.
+        actor.command(ConnectionCommand::AskForPeople).await;
+        actor
+            .contacts_pulled(Ok(AddressBookSnapshot {
+                contacts: vec![contact("+447700900111")],
+                groups: vec![],
+            }))
+            .await;
+        actor.end_people_burst().await;
+        assert_eq!(lists_heard(&told).len(), 1);
     }
 
     #[tokio::test]

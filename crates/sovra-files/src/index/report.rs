@@ -137,7 +137,9 @@ pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePa
     };
     let status: IndexStatus =
         serde_json::from_value(serde_json::Value::String(status)).map_err(|_| {
-            IndexError("The saved scan status could not be read. Refresh the folder.".into())
+            IndexError(
+                "How the last reading went could not be looked up. Read the folder again.".into(),
+            )
         })?;
     let key = digest(
         &serde_json::to_vec(&(
@@ -154,7 +156,8 @@ pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePa
         .is_some_and(|c| c.scan_id != scan_id || c.filter_key != key)
     {
         return Err(IndexError(
-            "A new scan started or the filters changed. Reload the scan report.".into(),
+            "This list changed since it was made. Start from its beginning to see the latest."
+                .into(),
         ));
     }
     let newest = tx
@@ -167,7 +170,7 @@ pub(super) fn query(db: &mut Connection, query: &NoticeQuery) -> Result<NoticePa
     let through = query.cursor.as_ref().map_or(newest, |c| c.through);
     if through > newest {
         return Err(IndexError(
-            "Reload the scan report to reset its pages.".into(),
+            "Start from the beginning of this list again.".into(),
         ));
     }
     let after = query.cursor.as_ref().map_or(0, |c| c.after);

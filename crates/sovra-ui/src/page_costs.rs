@@ -56,7 +56,7 @@ mod tests {
     };
     use sovra_runtime::Client;
 
-    use crate::knowledge_view::KnowledgeSection;
+    use crate::knowledge_view::KnowledgePlace;
     use crate::shell::{Shell, wall_time};
 
     const PROJECTS: usize = 300;
@@ -501,11 +501,10 @@ mod tests {
             }
         }
 
-        fn knowledge(&self, cx: &mut TestAppContext, section: KnowledgeSection) {
+        fn knowledge(&self, cx: &mut TestAppContext, place: KnowledgePlace) {
             self.with(cx, |shell, _, cx| {
                 shell.select_tab(NavTab::Knowledge, cx);
-                shell.knowledge_open.clear();
-                shell.select_knowledge_section(section, cx);
+                shell.open_knowledge(place, cx);
             });
         }
     }
@@ -977,20 +976,16 @@ mod tests {
             "Knowledge",
             Some("explore-query"),
             |stage, cx| {
-                stage.with(cx, |shell, _, cx| {
-                    shell.select_tab(NavTab::Knowledge, cx);
-                    shell.knowledge_open.clear();
-                    shell.knowledge_more_open = false;
-                });
+                stage.knowledge(cx, KnowledgePlace::Home);
             },
         );
         measure(cx, &stage, "Knowledge: About you", None, |stage, cx| {
             stage.asked();
-            stage.knowledge(cx, KnowledgeSection::Memories);
+            stage.knowledge(cx, KnowledgePlace::AboutYou);
             stage.answer_memory(cx);
         });
         measure(cx, &stage, "Knowledge: People", None, |stage, cx| {
-            stage.knowledge(cx, KnowledgeSection::People);
+            stage.knowledge(cx, KnowledgePlace::People);
         });
         measure(cx, &stage, "Knowledge map", None, |stage, cx| {
             stage.asked();

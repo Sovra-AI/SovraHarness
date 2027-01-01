@@ -1,0 +1,66 @@
+{
+  "items": [
+    {
+      "group": "about_you",
+      "open": {
+        "id": "fact:c",
+        "part": "about_you"
+      },
+      "title": "You said",
+      "where": "About you",
+      "words": "Mia turns 30 on 4 May."
+    },
+    {
+      "group": "files",
+      "open": {
+        "id": "root-1",
+        "part": "folders"
+      },
+      "title": "cakes.md",
+      "where": "Recipes",
+      "words": "Lemon cake for Mia's birthday."
+    },
+    {
+      "group": "people",
+      "open": {
+        "id": "person-1",
+        "part": "people"
+      },
+      "title": "Mia Ito",
+      "where": "People",
+      "words": "mia@example.com"
+    },
+    {
+      "group": "projects",
+      "open": {
+        "project": "garden",
+        "project_name": "Garden party"
+      },
+      "title": "Garden party",
+      "where": "Projects",
+      "words": "Mia brings the cake for the birthday."
+    },
+    {
+      "group": "saved_work",
+      "open": {
+        "saved_work": "artifact-1",
+        "updated_at_ms": 1800000000000
+      },
+      "title": "Birthday card",
+      "where": "Saved work",
+      "words": "Dear Mia, happy birthday!"
+    },
+    {
+      "group": "about_you",
+      "open": {
+        "id": "said:episode:9",
+        "part": "about_you"
+      },
+      "title": "You said",
+      "where": "About you",
+      "words": "Mia turns 30 on 4 May."
+    }
+  ],
+  "note": "Some folders are not fully read, so something may be missing.",
+  "query": "Mia birthday"
+}

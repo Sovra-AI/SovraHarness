@@ -11,6 +11,24 @@ use unicode::{Decoder, Encoding};
 
 pub(super) const REVISION: &str = "stream-text-v5";
 
+/// The note kept with a text file, for the person who opens it. How its letters
+/// are stored is only worth saying where they can come out wrong.
+fn read_in_full(encoding: Encoding, inferred: bool) -> String {
+    let letters = if inferred {
+        format!(
+            " Sovra worked out by itself how its letters are stored ({}), so look at the words if some letters seem wrong.",
+            encoding.label()
+        )
+    } else if matches!(encoding, Encoding::Utf8) {
+        String::new()
+    } else {
+        format!(" Its letters are stored as {}.", encoding.label())
+    };
+    format!(
+        "Read in full.{letters} Web pages and files with code are shown as they are written, and nothing in them is run."
+    )
+}
+
 pub(super) fn version_id(file_id: &str, content_hash: &str) -> String {
     digest(format!("{REVISION}\0{file_id}\0{content_hash}").as_bytes())
 }
@@ -213,15 +231,7 @@ impl Scan<'_> {
             .map_err(|e| db_error(&e))?;
         let _saving = self.observer.working(0, ScanPhase::Saving, Some(path));
         let tx = writing(self.db)?;
-        let note = format!(
-            "Complete {} source text indexed in blocks. {}Markup and structured files are searchable as source, without rendering or executing them.",
-            source.encoding.label(),
-            if source.inferred {
-                "Encoding inferred from byte patterns; check the saved text if characters look wrong. "
-            } else {
-                ""
-            }
-        );
+        let note = read_in_full(source.encoding, source.inferred);
         CatalogFile {
             id: &file_id,
             path,
@@ -779,6 +789,23 @@ mod tests {
                 )
                 .is_err()
             );
+        }
+    }
+
+    /// Regression: this stands on the page of the file and under what a search found.
+    #[test]
+    fn the_note_of_a_text_file_is_in_words_a_person_uses() {
+        let plain = read_in_full(Encoding::Utf8, false);
+        assert!(!plain.contains("letters"), "{plain}");
+        let guessed = read_in_full(Encoding::Legacy(encoding_rs::WINDOWS_1252), true);
+        assert!(guessed.contains("windows-1252"), "{guessed}");
+        assert!(guessed.contains("if some letters seem wrong"), "{guessed}");
+        for words in [plain, guessed] {
+            for old in [
+                "index", "blocks", "source", "render", "execut", "byte", "encoding",
+            ] {
+                assert!(!words.to_lowercase().contains(old), "{old}: {words}");
+            }
         }
     }
 }

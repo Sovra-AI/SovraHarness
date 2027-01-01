@@ -1,5 +1,7 @@
 //! Explicit embedding destinations, validated vectors and deterministic rank fusion.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 use super::{FileIndex, IndexError, IndexPassage, IndexQuery, PassageRef};
@@ -287,6 +289,47 @@ pub fn empty_result_notice() -> &'static str {
     "No indexed passage matched this question. That is not proof the fact is absent."
 }
 
+const FOLDER_UNFINISHED: &str = ": folder reading is incomplete or has items to review. Open Knowledge → Folders to check progress and retry unread files.";
+
+pub fn folder_unfinished_notice(folder: &std::path::Path) -> String {
+    format!("{}{FOLDER_UNFINISHED}", folder.display())
+}
+
+const FOLDERS_NOT_CHECKED: &str = "Folder coverage could not be checked (";
+
+pub fn folders_not_checked_notice(reason: &str) -> String {
+    format!(
+        "{FOLDERS_NOT_CHECKED}{reason}). Available matches are included; no match is not proof a file is absent."
+    )
+}
+
+/// What a person who searches is told of one of these notices, which are worded
+/// for a helper. `None` where the page says it already: how far reading and
+/// getting ready are, and that nothing was found. Any other note is not one of
+/// these and comes back as it is.
+pub fn for_person(notice: &str) -> Option<Cow<'_, str>> {
+    let told = if notice == vector_off_notice() {
+        "Search by meaning is off for your folders. Your files were searched for the words alone."
+    } else if notice.starts_with("Search by meaning could not finish (") {
+        "Search by meaning did not work this time. Your files were searched for the words alone."
+    } else if let Some(folder) = notice.strip_suffix(FOLDER_UNFINISHED) {
+        let name = std::path::Path::new(folder)
+            .file_name()
+            .map_or(Cow::Borrowed(folder), std::ffi::OsStr::to_string_lossy);
+        return Some(Cow::Owned(format!(
+            "Not everything in {name} could be read, so something may be missing. Folders says what."
+        )));
+    } else if notice.starts_with(FOLDERS_NOT_CHECKED) {
+        "Sovra could not check whether your folders are read to the end, so something may be missing."
+    } else if notice == empty_result_notice() || notice.starts_with("Preparing search by meaning: ")
+    {
+        return None;
+    } else {
+        notice
+    };
+    Some(Cow::Borrowed(told))
+}
+
 /// Fuse lexical and vector rankings with balanced equal weights.
 /// Passages both methods rank are preferred. Notices stay in plain language and
 /// never claim a partial index is fully vectorised.
@@ -497,6 +540,31 @@ pub fn fuse_passages_weighted(
 mod tests {
     use super::*;
     use crate::models::{ModelConnection, ModelInfo, ProviderKind};
+
+    /// Regression: these stood word for word under what a person had searched for.
+    #[test]
+    fn a_person_who_searches_reads_none_of_the_words_for_a_helper() {
+        let off = for_person(vector_off_notice()).unwrap();
+        let failed = vector_unavailable_notice("the provider returned 503");
+        let failed = for_person(&failed).unwrap();
+        let part = folder_unfinished_notice(std::path::Path::new("/home/me/Papers/Letters"));
+        let part = for_person(&part).unwrap();
+        assert!(part.contains("in Letters could be read"), "{part}");
+        let unsure = folders_not_checked_notice("database is locked");
+        let unsure = for_person(&unsure).unwrap();
+        for words in [off, failed, part, unsure] {
+            for old in [
+                "proof", "coverage", "indexed", "passage", "503", "ranking", "/home", "retry",
+                "database",
+            ] {
+                assert!(!words.contains(old), "{old}: {words}");
+            }
+        }
+        assert_eq!(for_person(empty_result_notice()), None);
+        assert_eq!(for_person(&vector_partial_notice(1, 2)), None);
+        let other = "Folders · They could not be read.";
+        assert_eq!(for_person(other).as_deref(), Some(other));
+    }
 
     #[test]
     fn folder_helper_preserves_service_json_and_has_a_local_match_gate() {

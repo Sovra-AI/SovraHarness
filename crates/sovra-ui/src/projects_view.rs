@@ -45,7 +45,7 @@ mod home;
 mod library;
 mod meetings;
 mod menus;
-mod parts;
+pub(crate) mod parts;
 mod reader;
 mod recording;
 pub(crate) use recording::recording_banner;

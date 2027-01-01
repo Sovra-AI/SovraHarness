@@ -1,27 +1,22 @@
-//! One local map shared by every Knowledge collection.
+//! The whole picture: everything Sovra knows as points, and lines between what
+//! belongs together. It fills the window; what a person works it with floats
+//! over it.
+//!
+//! What a person looks at stays as it is when something changes elsewhere. They
+//! are told that there is something new, and see it when they ask for it.
 mod drawing;
+mod floats;
 mod scene;
 #[cfg(test)]
 mod tests;
+mod words;
 use crate::{
-    RuntimeClient,
-    design::{self, SovraStyled as _, Surface, TextRole},
+    RuntimeClient, design,
     memory_view::{Frame, Viewport},
     shell::Shell,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _,
-    button::ButtonVariants as _,
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex,
-};
-use gpui_kit::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window, div,
-    relative,
-};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::{AppContext as _, Bounds, Context, Entity, Pixels, Point, Window};
 use scene::Scene;
 use sovra_core::{
     Command, Event,
@@ -31,6 +26,12 @@ use std::{
     collections::{BTreeSet, VecDeque},
     rc::Rc,
 };
+
+pub(crate) use floats::render;
+
+/// How many of the steps a person took on the map are taken again when they ask
+/// for what is new.
+const STEPS: usize = 60;
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
 enum OptionKey {
@@ -67,13 +68,78 @@ impl Hover {
     }
 }
 
+/// What the **Map** place shows of itself. It outlives the whole picture, so a
+/// person who comes back from there finds the page as they left it.
+pub(crate) struct MapPlace {
+    pub(crate) width: design::WidthClass,
+    /// **What is in your files** is open.
+    pub(crate) files_open: bool,
+    /// **Other things Sovra noticed** is open.
+    pub(crate) noticed_open: bool,
+    /// Where the page of findings that shows begins, and the pages before it.
+    pub(crate) begins: Option<i64>,
+    pub(crate) earlier: Vec<Option<i64>>,
+}
+
+impl MapPlace {
+    /// Whether one link fits beside the list.
+    pub(crate) fn has_room_beside(&self) -> bool {
+        self.width.fits_detail_pane()
+    }
+}
+
+/// A part of the knowledge that was asked for, and the point it hangs on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Step {
+    owner: Option<String>,
+    branch: Branch,
+}
+
+impl Step {
+    /// Where every map begins.
+    fn overview() -> Self {
+        Self {
+            owner: None,
+            branch: Branch::Overview,
+        }
+    }
+}
+
+/// What **Try again** does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Again {
+    /// Everything, from the start.
+    Everything,
+    /// More of every collection.
+    More,
+    One(Step),
+}
+
+/// The one line that says what goes on.
+#[derive(Debug, Default, PartialEq, Eq)]
+enum Say {
+    #[default]
+    Nothing,
+    Working,
+    Told(String),
+    Stopped(Again),
+    Failed(String, Again),
+}
+
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about what is on the page"
+)]
 pub(crate) struct MapView {
+    pub(crate) place: MapPlace,
     width: design::WidthClass,
     filters_open: bool,
     options: BTreeSet<OptionKey>,
     visible_nodes: usize,
     visible_edges: usize,
-    queue: VecDeque<(String, Branch)>,
+    /// There is nothing yet but the collections themselves.
+    bare: bool,
+    queue: VecDeque<Step>,
     pub(crate) open: bool,
     data: MapPage,
     scene: Rc<Scene>,
@@ -81,30 +147,46 @@ pub(crate) struct MapView {
     query: Entity<InputState>,
     _enter: gpui_kit::Subscription,
     sequence: u64,
-    pending: Option<(u64, Option<String>)>,
-    status: String,
+    pending: Option<(u64, Step)>,
+    /// The steps that led to what is drawn, to take them again.
+    taken: Vec<Step>,
+    /// What was put together so far of a map that is drawn anew. The one on
+    /// screen stays until this is whole.
+    fresh: Option<MapPage>,
+    /// Something changed since the map was drawn.
+    newer: bool,
+    /// What could not be read while more was added.
+    missed: Option<(String, Step)>,
+    say: Say,
     selected: Option<String>,
     hover: Option<Rc<Hover>>,
     hidden: BTreeSet<Layer>,
     page: usize,
     neighbours: usize,
+    /// Where the map lies: the whole pane but for what the bars cover.
     frame: Option<Frame>,
+    /// The whole pane. What is drawn goes on under the bars.
+    area: Option<Bounds<Pixels>>,
     camera: Viewport,
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     roots: BTreeSet<String>,
 }
 impl MapView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
-        let query = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Find wording in files, personal records and saved work…")
-        });
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Find a name or a word"));
         let enter = cx.subscribe_in(&query, window, |shell, _, e: &InputEvent, _, cx| {
             if matches!(e, InputEvent::PressEnter { .. }) {
                 shell.search_knowledge_map(cx);
             }
         });
         Self {
+            place: MapPlace {
+                width: design::WidthClass::Compact,
+                files_open: false,
+                noticed_open: false,
+                begins: None,
+                earlier: Vec::new(),
+            },
             width: design::WidthClass::Compact,
             filters_open: false,
             options: BTreeSet::from([
@@ -114,6 +196,7 @@ impl MapView {
             ]),
             visible_nodes: 0,
             visible_edges: 0,
+            bare: true,
             queue: VecDeque::new(),
             open: false,
             data: MapPage::default(),
@@ -123,13 +206,18 @@ impl MapView {
             _enter: enter,
             sequence: 0,
             pending: None,
-            status: String::new(),
+            taken: Vec::new(),
+            fresh: None,
+            newer: false,
+            missed: None,
+            say: Say::Nothing,
             selected: None,
             hover: None,
             hidden: BTreeSet::new(),
             page: 0,
             neighbours: 0,
             frame: None,
+            area: None,
             camera: Viewport::default(),
             drag: None,
             roots: BTreeSet::new(),
@@ -143,13 +231,49 @@ impl MapView {
     fn select_index(&mut self, index: usize) {
         if let Some(n) = self.scene.nodes.get(index) {
             self.selected = Some(n.id.clone());
-            self.status.clear();
+            self.no_longer_told();
             self.neighbours = 0;
             self.filter();
         }
     }
+    fn deselect(&mut self) {
+        self.selected = None;
+        self.options.remove(&OptionKey::Focus);
+        self.no_longer_told();
+        self.filter();
+    }
+    /// What was told goes with the next press. What is wrong stays until it is
+    /// put right.
+    fn no_longer_told(&mut self) {
+        if matches!(self.say, Say::Told(_)) {
+            self.say = Say::Nothing;
+        }
+    }
     fn on(&self, option: OptionKey) -> bool {
         self.options.contains(&option)
+    }
+    /// Moves the map so that the point `i` is in the middle of it.
+    fn centre_on(&mut self, i: usize) {
+        if let (Some(frame), Some(dot)) = (self.frame, self.scene.nodes.get(i)) {
+            let spot = frame.to_screen(self.camera, dot.x, dot.y);
+            self.camera.pan += frame.bounds.center() - spot;
+        }
+    }
+    /// Opens the point at the other end of a line, and moves the map only when
+    /// that point is out of sight.
+    fn follow_to(&mut self, i: usize) {
+        self.select_index(i);
+        let out_of_sight = self
+            .frame
+            .zip(self.scene.nodes.get(i))
+            .is_some_and(|(frame, dot)| {
+                !frame
+                    .bounds
+                    .contains(&frame.to_screen(self.camera, dot.x, dot.y))
+            });
+        if out_of_sight {
+            self.centre_on(i);
+        }
     }
     fn set_hover(&mut self, node: Option<usize>) -> bool {
         if self.hover.as_ref().map(|h| h.node) == node {
@@ -197,6 +321,31 @@ impl MapView {
     }
     fn rebuild(&mut self) {
         self.scene = Rc::new(Scene::build(&self.data, self.on(OptionKey::LinkedLayout)));
+        // These are always there, also while nothing was ever saved.
+        self.bare = !self.data.nodes.values().any(|node| {
+            node.id != node.layer.hub()
+                && !matches!(
+                    node.id.as_str(),
+                    "quotes" | "summaries" | "facts" | "sources"
+                )
+        });
+        self.filter();
+    }
+    /// Nothing of this collection, or all of it again.
+    fn toggle_collection(&mut self, layer: Layer) {
+        if !self.hidden.remove(&layer) {
+            self.hidden.insert(layer);
+        }
+        if self
+            .selected_index()
+            .is_some_and(|i| self.hidden.contains(&self.scene.nodes[i].layer))
+        {
+            self.selected = None;
+            self.options.remove(&OptionKey::Focus);
+        }
+        self.no_longer_told();
+        self.page = 0;
+        self.neighbours = 0;
         self.filter();
     }
     pub(crate) fn close(&mut self) {
@@ -208,12 +357,74 @@ impl MapView {
     fn clear(&mut self) {
         self.pending = None;
         self.queue.clear();
+        self.taken.clear();
+        self.fresh = None;
+        self.newer = false;
+        self.missed = None;
+        self.say = Say::Nothing;
         self.data = MapPage::default();
         self.selected = None;
         self.options.remove(&OptionKey::Focus);
         self.page = 0;
         self.camera = Viewport::default();
         self.neighbours = 0;
+        self.rebuild();
+    }
+    /// Adds what was read to the map, or to the one that is drawn anew.
+    fn take_in(&mut self, step: &Step, mut incoming: MapPage) {
+        let target = self.fresh.as_mut().unwrap_or(&mut self.data);
+        if let Some(key) = &step.owner {
+            // A leaf read is exhausted unless the adapter supplied a continuation.
+            incoming.branches.entry(key.clone()).or_insert(None);
+            target.branches.remove(key);
+        }
+        // Rediscovering an entity from a different branch must preserve its cursor.
+        incoming
+            .branches
+            .retain(|id, _| !target.branches.contains_key(id));
+        target.merge(incoming);
+        if step.branch != Branch::Overview && !self.taken.contains(step) {
+            if self.taken.len() == STEPS {
+                self.taken.remove(0);
+            }
+            self.taken.push(step.clone());
+        }
+    }
+    /// The next step that still has a point to hang on.
+    fn next_step(&mut self) -> Option<Step> {
+        while let Some(step) = self.queue.pop_front() {
+            let target = self.fresh.as_ref().unwrap_or(&self.data);
+            if step
+                .owner
+                .as_ref()
+                .is_none_or(|owner| target.nodes.contains_key(owner))
+            {
+                return Some(step);
+            }
+            self.taken.retain(|one| *one != step);
+        }
+        None
+    }
+    /// Gives up on the new map. What it would have shown is still to be seen.
+    fn drop_fresh(&mut self) -> bool {
+        let dropped = self.fresh.take().is_some();
+        self.newer |= dropped;
+        dropped
+    }
+    /// Puts the new map in the place of the one on screen. The camera stays, and
+    /// so does what is open, if it is still there.
+    fn show_fresh(&mut self) {
+        let Some(fresh) = self.fresh.take() else {
+            return;
+        };
+        self.data = fresh;
+        if let Some(id) = &self.selected
+            && !self.data.nodes.contains_key(id)
+        {
+            self.selected = None;
+            self.options.remove(&OptionKey::Focus);
+            self.say = Say::Told("What you had open is not there any more.".into());
+        }
         self.rebuild();
     }
 }
@@ -229,13 +440,45 @@ impl Shell {
             .iter()
             .map(|r| r.id.clone())
             .collect();
-        self.load_map(Branch::Overview, None, cx);
+        self.load_map(Step::overview(), cx);
+    }
+    /// Draws the map anew behind the one on screen, with every step a person
+    /// took on it, and shows it once it is whole.
+    fn show_what_is_new(&mut self, cx: &mut Context<Self>) {
+        let map = &mut self.knowledge_map;
+        if map.data.nodes.is_empty() {
+            self.open_knowledge_map(cx);
+            return;
+        }
+        let history = map.on(OptionKey::History);
+        // What was still on its way is asked for again after the rest.
+        let mut steps = map.taken.clone();
+        for step in map
+            .pending
+            .take()
+            .map(|(_, step)| step)
+            .into_iter()
+            .chain(map.queue.drain(..))
+        {
+            if step.branch != Branch::Overview && !steps.contains(&step) {
+                steps.push(step);
+            }
+        }
+        steps.retain(|step| {
+            history || !matches!(step.branch, Branch::Observations(_) | Branch::Historical(_))
+        });
+        map.queue = steps.into();
+        map.fresh = Some(MapPage::default());
+        map.missed = None;
+        // What changes from here on is new again.
+        map.newer = false;
+        self.load_map(Step::overview(), cx);
     }
     fn find_on_map(&mut self, cx: &mut Context<Self>) {
         let s = &mut self.knowledge_map;
         let query = s.query.read(cx).value().trim().to_lowercase();
         if query.is_empty() {
-            s.status = "Enter a name or words to find.".into();
+            s.say = Say::Told("Type a name or a word to find.".into());
             cx.notify();
             return;
         }
@@ -250,31 +493,43 @@ impl Shell {
                 })
         }) {
             s.select_index(i);
-            if let Some(frame) = s.frame {
-                let dot = &s.scene.nodes[i];
-                let spot = frame.to_screen(s.camera, dot.x, dot.y);
-                s.camera.pan += frame.bounds.center() - spot;
-            }
-            s.status = format!(
-                "Selected {}. Use Find on map again for the next match.",
+            s.centre_on(i);
+            s.say = Say::Told(format!(
+                "Found “{}”. Press Find on the map again for the next one.",
                 s.scene.nodes[i].label
-            );
+            ));
         } else {
-            s.status="No drawn record in the enabled collections matches. Add search results to look in connected sources.".into();
+            s.say = Say::Told(
+                "Nothing on the map matches. Look everywhere adds what Sovra finds in your files and in what it remembers."
+                    .into(),
+            );
         }
         cx.notify();
     }
     fn search_knowledge_map(&mut self, cx: &mut Context<Self>) {
         let query = self.knowledge_map.query.read(cx).value().trim().to_owned();
         if query.is_empty() {
-            self.knowledge_map.status = "Enter a name or words to find.".into();
+            self.knowledge_map.say = Say::Told("Type a name or a word to find.".into());
             cx.notify();
             return;
         }
-        self.load_map(Branch::Search(query), None, cx);
+        let step = Step {
+            owner: None,
+            branch: Branch::Search(query),
+        };
+        // What is on its way comes first, then this.
+        let map = &mut self.knowledge_map;
+        if map.pending.is_some() {
+            if !map.queue.contains(&step) {
+                map.queue.push_back(step);
+            }
+            return;
+        }
+        self.load_map(step, cx);
     }
     fn draw_more_collections(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.knowledge_map;
+        state.missed = None;
         state.queue = state
             .data
             .branches
@@ -297,31 +552,142 @@ impl Shell {
                     return None;
                 }
                 let index = *state.scene.by_id.get(key)?;
-                state.shown[index].then(|| (key.clone(), branch.clone()))
+                state.shown[index].then(|| Step {
+                    owner: Some(key.clone()),
+                    branch: branch.clone(),
+                })
             })
             .collect();
-        if let Some((owner, branch)) = state.queue.pop_front() {
-            self.load_map(branch, Some(owner), cx);
+        if let Some(step) = state.next_step() {
+            self.load_map(step, cx);
         } else {
-            state.status="All top-level pages for the visible collections are drawn. Select a point to follow its evidence.".into();
+            state.say = Say::Told(
+                "Everything in the collections that are switched on is drawn. Choose a point to see what it comes from."
+                    .into(),
+            );
             cx.notify();
         }
     }
-    fn load_map(&mut self, branch: Branch, owner: Option<String>, cx: &mut Context<Self>) {
+    /// Stops what is on its way. What is drawn stays.
+    fn stop_map(&mut self, cx: &mut Context<Self>) {
+        let state = &mut self.knowledge_map;
+        let more = !state.queue.is_empty();
+        let Some((_, step)) = state.pending.take() else {
+            return;
+        };
+        state.queue.clear();
+        let again = if state.drop_fresh() || step.branch == Branch::Overview {
+            Again::Everything
+        } else if more {
+            Again::More
+        } else {
+            Again::One(step)
+        };
+        state.say = Say::Stopped(again);
+        cx.notify();
+    }
+    fn try_map_again(&mut self, cx: &mut Context<Self>) {
+        match std::mem::take(&mut self.knowledge_map.say) {
+            Say::Stopped(again) | Say::Failed(_, again) => match again {
+                Again::Everything => self.show_what_is_new(cx),
+                Again::More => self.draw_more_collections(cx),
+                Again::One(step) => self.load_map(step, cx),
+            },
+            other => self.knowledge_map.say = other,
+        }
+    }
+    fn load_map(&mut self, step: Step, cx: &mut Context<Self>) {
         let state = &mut self.knowledge_map;
         state.sequence = state.sequence.wrapping_add(1);
         let id = state.sequence;
         let cmd = Command::KnowledgeMap(MapRequest {
             id,
-            branch,
+            branch: step.branch.clone(),
             history: state.on(OptionKey::History),
         });
         if cx.global::<RuntimeClient>().0.send(cmd).is_ok() {
-            state.pending = Some((id, owner));
-            state.status = "Reading local knowledge…".into();
+            state.pending = Some((id, step));
+            state.say = Say::Working;
         } else {
             state.pending = None;
-            state.status = "The knowledge service is unavailable.".into();
+            state.queue.clear();
+            let again = if state.drop_fresh() || step.branch == Branch::Overview {
+                Again::Everything
+            } else {
+                Again::One(step)
+            };
+            state.say = Say::Failed("Sovra could not look this up just now.".into(), again);
+        }
+        cx.notify();
+    }
+    /// Takes in an answer for the map, and goes on with what is left to do.
+    fn map_answered(
+        &mut self,
+        step: &Step,
+        result: &Result<std::sync::Arc<MapPage>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let s = &mut self.knowledge_map;
+        let mut told = String::new();
+        match result {
+            Ok(page) => {
+                let mut incoming = (**page).clone();
+                words::say_plainly(&mut incoming);
+                told = std::mem::take(&mut incoming.notices).join("  ");
+                if s.fresh.as_ref().unwrap_or(&s.data).nodes.is_empty() {
+                    incoming.people(
+                        &self.state.connections.people,
+                        &self.state.connections.groups,
+                    );
+                }
+                if incoming
+                    .nodes
+                    .values()
+                    .any(|node| node.layer == Layer::Projects && node.id.starts_with("chat:"))
+                {
+                    for thread in self
+                        .state
+                        .threads
+                        .iter()
+                        .filter(|thread| thread.is_active())
+                    {
+                        if let Some(node) = incoming.nodes.get_mut(&format!("chat:{}", thread.id))
+                            && node.layer == Layer::Projects
+                        {
+                            node.label.clone_from(&thread.title);
+                        }
+                    }
+                }
+                s.take_in(step, incoming);
+                if s.fresh.is_none() {
+                    s.rebuild();
+                }
+            }
+            Err(error) if step.branch == Branch::Overview => {
+                // Without its beginning there is no new map. The old one stays.
+                s.drop_fresh();
+                s.queue.clear();
+                s.say = Say::Failed(error.clone(), Again::Everything);
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                s.taken.retain(|one| one != step);
+                s.missed = Some((error.clone(), step.clone()));
+            }
+        }
+        if let Some(next) = s.next_step() {
+            self.load_map(next, cx);
+            return;
+        }
+        s.say = if told.is_empty() {
+            Say::Nothing
+        } else {
+            Say::Told(told)
+        };
+        s.show_fresh();
+        if let Some((error, step)) = s.missed.take() {
+            s.say = Say::Failed(error, Again::One(step));
         }
         cx.notify();
     }
@@ -330,65 +696,22 @@ impl Shell {
             MemoryEvent, MemoryReviewResult, artifacts::ArtifactEvent,
             connections::ConnectionEvent, file_index::IndexEvent, group::GroupEvent,
         };
+        if let Event::FileIndex(event) = event {
+            self.file_index.keep_links_through(event);
+        }
         let s = &mut self.knowledge_map;
         if !s.open {
             return;
         }
         if let Event::KnowledgeMapped { request_id, result } = event {
-            if s.pending.as_ref().map(|v| v.0) != Some(*request_id) {
-                return;
-            }
-            let owner = s.pending.take().and_then(|v| v.1);
-            match result {
-                Ok(page) => {
-                    let mut incoming = (**page).clone();
-                    if let Some(key) = owner {
-                        // A leaf read is exhausted unless the adapter supplied a continuation.
-                        incoming.branches.entry(key.clone()).or_insert(None);
-                        s.data.branches.remove(&key);
-                    }
-                    // Rediscovering an entity from a different branch must preserve its cursor.
-                    incoming
-                        .branches
-                        .retain(|id, _| !s.data.branches.contains_key(id));
-                    s.status = incoming.notices.join("  ");
-                    incoming.notices.clear();
-                    if s.data.nodes.is_empty() {
-                        incoming.people(
-                            &self.state.connections.people,
-                            &self.state.connections.groups,
-                        );
-                    }
-                    if incoming
-                        .nodes
-                        .values()
-                        .any(|node| node.layer == Layer::Projects && node.id.starts_with("chat:"))
-                    {
-                        for thread in self
-                            .state
-                            .threads
-                            .iter()
-                            .filter(|thread| thread.is_active())
-                        {
-                            if let Some(node) =
-                                incoming.nodes.get_mut(&format!("chat:{}", thread.id))
-                                && node.layer == Layer::Projects
-                            {
-                                node.label.clone_from(&thread.title);
-                            }
-                        }
-                    }
-                    s.data.merge(incoming);
-                    s.rebuild();
-                }
-                Err(e) => s.status.clone_from(e),
-            }
-            if let Some((owner, branch)) = s.queue.pop_front() {
-                self.load_map(branch, Some(owner), cx);
+            if s.pending.as_ref().map(|v| v.0) == Some(*request_id)
+                && let Some((_, step)) = s.pending.take()
+            {
+                self.map_answered(&step, result, cx);
             }
             return;
         }
-        let invalidate = match event {
+        let changed = match event {
             Event::FileIndex(IndexEvent::Roots(roots)) => {
                 let ids = roots.iter().map(|r| r.id.clone()).collect();
                 let changed = s.roots != ids;
@@ -420,556 +743,15 @@ impl Shell {
             ),
             _ => false,
         };
-        if invalidate {
-            s.clear();
-            self.load_map(Branch::Overview, None, cx);
+        if !changed {
+            return;
         }
-    }
-}
-
-pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let s = &shell.knowledge_map;
-    let t = design::tokens(cx);
-    let compact = s.width == design::WidthClass::Compact;
-    let counts = format!(
-        "{} points drawn · {} connections drawn",
-        s.visible_nodes, s.visible_edges
-    );
-    let count = div()
-        .id("atlas-count")
-        .test_support()
-        .aria_label(counts.clone())
-        .sovra_text(TextRole::Caption, cx)
-        .text_color(t.text_secondary)
-        .child(counts);
-    let mut heading = h_flex().min_w_0().flex_1().gap(t.space.small).child(
-        div()
-            .truncate()
-            .sovra_text(TextRole::SectionTitle, cx)
-            .child("Knowledge map"),
-    );
-    let mut filters = v_flex()
-        .w_full()
-        .min_w_0()
-        .flex_shrink_0()
-        .gap(t.space.small);
-    if compact {
-        filters = filters.child(count);
-    } else {
-        heading = heading.child(count);
-    }
-    let header = h_flex()
-        .w_full()
-        .flex_shrink_0()
-        .gap(t.space.compact)
-        .child(heading)
-        .child(
-            design::button(
-                "atlas-filters",
-                if compact {
-                    "Filters"
-                } else {
-                    "Search and filters"
-                },
-                cx,
-            )
-            .accessibility_label("Search and filters")
-            .small()
-            .selected(s.filters_open)
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.knowledge_map.filters_open = !shell.knowledge_map.filters_open;
-                cx.notify();
-            })),
-        )
-        .child(
-            design::button(
-                "atlas-close",
-                if compact { "Back" } else { "Back to Knowledge" },
-                cx,
-            )
-            .accessibility_label("Back to Knowledge")
-            .small()
-            .ghost()
-            .on_click(cx.listener(|shell, _, _, cx| {
-                shell.knowledge_map.close();
-                cx.notify();
-            })),
-        );
-    let mut page = v_flex()
-        .id("all-knowledge-map")
-        .test_support()
-        .relative()
-        .size_full()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .overflow_hidden()
-        .p(if compact {
-            t.space.compact
-        } else {
-            t.space.small
-        })
-        .gap(t.space.compact)
-        .child(design::width_probe(cx, |s| &mut s.knowledge_map.width))
-        .child(header);
-    if s.filters_open {
-        let mut layers = h_flex().flex_wrap().gap(t.space.compact);
-        let ink = t.graph;
-        let colours = layer_colours(&t);
-        for layer in Layer::ALL {
-            let enabled = !s.hidden.contains(&layer);
-            layers = layers.child(
-                design::button(("atlas-layer", layer as usize), layer.label(), cx)
-                    .small()
-                    .selected(enabled)
-                    .child(
-                        div()
-                            .size(ink.legend_swatch)
-                            .rounded(t.radius.pill)
-                            .bg(colours[layer as usize]),
-                    )
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        let s = &mut shell.knowledge_map;
-                        if !s.hidden.remove(&layer) {
-                            s.hidden.insert(layer);
-                        }
-                        if s.selected_index()
-                            .is_some_and(|i| s.hidden.contains(&s.scene.nodes[i].layer))
-                        {
-                            s.selected = None;
-                            s.status.clear();
-                            s.options.remove(&OptionKey::Focus);
-                        }
-                        s.page = 0;
-                        s.neighbours = 0;
-                        s.filter();
-                        cx.notify();
-                    })),
-            );
-        }
-        let mut controls = h_flex().flex_wrap().gap(t.space.compact);
-        for (id, label, option) in [
-            ("atlas-labels", "Labels", OptionKey::Labels),
-            (
-                "atlas-membership",
-                "Collection links",
-                OptionKey::Membership,
-            ),
-            (
-                "atlas-relations",
-                "Evidence links",
-                OptionKey::Relationships,
-            ),
-            (
-                "atlas-layout",
-                "Group by connections",
-                OptionKey::LinkedLayout,
-            ),
-            ("atlas-focus", "Neighbours only", OptionKey::Focus),
-            ("atlas-history", "Include history", OptionKey::History),
-            ("atlas-list", "Read as a list", OptionKey::List),
-        ] {
-            controls = controls.child(
-                design::button(id, label, cx)
-                    .small()
-                    .ghost()
-                    .selected(s.on(option))
-                    .disabled(option == OptionKey::Focus && s.selected.is_none())
-                    .on_click(cx.listener(move |shell, _, _, cx| {
-                        let state = &mut shell.knowledge_map;
-                        if !state.options.remove(&option) {
-                            state.options.insert(option);
-                        }
-                        state.page = 0;
-                        state.neighbours = 0;
-                        match option {
-                            OptionKey::History => shell.open_knowledge_map(cx),
-                            OptionKey::LinkedLayout => {
-                                state.rebuild();
-                                cx.notify();
-                            }
-                            _ => {
-                                state.filter();
-                                cx.notify();
-                            }
-                        }
-                    })),
-            );
-        }
-        if s.queue.is_empty() {
-            controls = controls.child(
-                design::button("atlas-draw-more", "Draw more across collections", cx)
-                    .small()
-                    .disabled(s.pending.is_some())
-                    .on_click(cx.listener(|shell, _, _, cx| shell.draw_more_collections(cx))),
-            );
-        } else {
-            controls = controls.child(
-                design::button("atlas-stop", "Stop adding pages", cx)
-                    .small()
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.knowledge_map.queue.clear();
-                        cx.notify();
-                    })),
-            );
-        }
-        filters = filters
-            .child(
-                h_flex()
-                    .flex_wrap()
-                    .gap(t.space.small)
-                    .child(
-                        div().min_w_0().flex_1().child(
-                            Input::new(&s.query)
-                                .id("atlas-search")
-                                .aria_label("Find sources to add to this map"),
-                        ),
-                    )
-                    .child(
-                        design::button("atlas-find", "Find on map", cx)
-                            .on_click(cx.listener(|shell, _, _, cx| shell.find_on_map(cx))),
-                    )
-                    .child(
-                        design::button("atlas-add-search", "Add search results", cx)
-                            .disabled(s.pending.is_some())
-                            .on_click(
-                                cx.listener(|shell, _, _, cx| shell.search_knowledge_map(cx)),
-                            ),
-                    ),
-            )
-            .child(layers)
-            .child(
-                controls.child(
-                    design::button("atlas-refresh", "Refresh", cx)
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .on_click(cx.listener(|shell, _, _, cx| shell.open_knowledge_map(cx))),
-                ),
-            );
-        page = page.child(
-            div()
-                .id("atlas-filter-scroll")
-                .role(gpui_kit::Role::ScrollView)
-                .aria_label("Map filters")
-                .test_support()
-                .w_full()
-                .min_h_0()
-                .max_h(relative(0.40))
-                .flex_shrink_0()
-                .overflow_y_scroll()
-                .child(filters),
-        );
-    }
-    if !s.status.is_empty() {
-        page = page.child(
-            div()
-                .id("atlas-status")
-                .test_support()
-                .aria_label(s.status.clone())
-                .sovra_text(TextRole::Caption, cx)
-                .child(s.status.clone()),
-        );
-    }
-    if s.visible_nodes == 0 && s.pending.is_none() {
-        page = page.child(
-            div()
-                .sovra_text(TextRole::Body, cx)
-                .child(if s.hidden.len() == 7 {
-                    "Turn on a collection to draw its records."
-                } else {
-                    "Refresh to draw the available knowledge."
-                }),
-        );
-    }
-    let mut view = v_flex().flex_1().min_w_0().min_h_0().overflow_hidden();
-    if s.on(OptionKey::List) {
-        view = view.child(
-            div()
-                .id("atlas-list-scroll")
-                .role(gpui_kit::Role::ScrollView)
-                .aria_label("Map items")
-                .test_support()
-                .size_full()
-                .overflow_y_scroll()
-                .child(record_list(s, cx)),
-        );
-    } else {
-        view = view.child(drawing::canvas_view(shell, cx));
-    }
-    let mut content = div()
-        .flex()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .w_full()
-        .gap(t.space.small);
-    let wide = s.width.fits_detail_pane();
-    content = if wide {
-        content.flex_row()
-    } else {
-        content.flex_col()
-    };
-    content = content.child(view);
-    if let Some(i) = s.selected_index() {
-        let inspector_pane = div()
-            .id("atlas-inspector-scroll")
-            .role(gpui_kit::Role::ScrollView)
-            .aria_label("Node details")
-            .test_support()
-            .min_h_0()
-            .min_w_0()
-            .flex_shrink_0()
-            .overflow_y_scroll();
-        let inspector_pane = if wide {
-            inspector_pane.w(t.layout.inspector_width).h_full()
-        } else {
-            inspector_pane.w_full().max_h(relative(0.45))
-        };
-        content = content.child(inspector_pane.child(inspector(s, i, cx)));
-    }
-    page = page.child(content);
-    if !s.on(OptionKey::List) {
-        let level = format!("{:.0}%", s.camera.zoom * 100.);
-        let mut toolbar = h_flex()
-            .w_full()
-            .flex_shrink_0()
-            .gap(t.space.compact)
-            .justify_end();
-        if !compact {
-            toolbar = toolbar.child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .sovra_text(TextRole::Caption, cx)
-                    .text_color(t.text_secondary)
-                    .child("Hover to highlight connections · Scroll to zoom · Drag to pan"),
-            );
-        }
-        page =
-            page.child(
-                toolbar
-                    .child(
-                        design::button("atlas-out", "−", cx)
-                            .accessibility_label("Zoom out")
-                            .tooltip("Zoom out")
-                            .small()
-                            .on_click(
-                                cx.listener(|shell, _, _, cx| drawing::zoom(shell, 0.8, None, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("atlas-zoom-level")
-                            .test_support()
-                            .aria_label(level.clone())
-                            .sovra_text(TextRole::Body, cx)
-                            .child(level),
-                    )
-                    .child(
-                        design::button("atlas-in", "+", cx)
-                            .accessibility_label("Zoom in")
-                            .tooltip("Zoom in")
-                            .small()
-                            .on_click(
-                                cx.listener(|shell, _, _, cx| drawing::zoom(shell, 1.25, None, cx)),
-                            ),
-                    )
-                    .child(design::button("atlas-fit", "Fit map", cx).small().on_click(
-                        cx.listener(|shell, _, _, cx| {
-                            shell.knowledge_map.camera = Viewport::default();
-                            cx.notify();
-                        }),
-                    )),
-            );
-    }
-    page
-}
-fn node_button(
-    s: &MapView,
-    i: usize,
-    label: String,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + use<> {
-    design::button(("atlas-record", i), label, cx)
-        .small()
-        .selected(s.selected_index() == Some(i))
-        .max_w_full()
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            shell.knowledge_map.select_index(i);
+        if s.bare && !matches!(s.say, Say::Stopped(_)) {
+            // Nobody is looking at a point yet, so there is nothing to keep.
+            self.show_what_is_new(cx);
+        } else if !s.newer {
+            s.newer = true;
             cx.notify();
-        }))
-}
-fn record_list(s: &MapView, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let mut list = v_flex()
-        .w_full()
-        .min_w_0()
-        .items_start()
-        .gap(t.space.compact);
-    let filtered = s
-        .scene
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| s.shown[*i]);
-    let total = filtered.clone().count();
-    for (i, n) in filtered.skip(s.page * 24).take(24) {
-        list = list.child(node_button(
-            s,
-            i,
-            format!("{} · {}", n.layer.label(), n.label),
-            cx,
-        ));
-    }
-    let mut nav = h_flex().gap(t.space.small).flex_wrap();
-    for (id, label, next, enabled) in [
-        (
-            "atlas-prev",
-            "Previous points",
-            s.page.saturating_sub(1),
-            s.page > 0,
-        ),
-        (
-            "atlas-next",
-            "More points",
-            s.page + 1,
-            (s.page + 1) * 24 < total,
-        ),
-    ] {
-        nav = nav.child(
-            design::button(id, label, cx)
-                .small()
-                .disabled(!enabled)
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.knowledge_map.page = next;
-                    cx.notify();
-                })),
-        );
-    }
-    list.child(nav)
-}
-fn inspector(s: &MapView, index: usize, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
-    let t = design::tokens(cx);
-    let dot = &s.scene.nodes[index];
-    let node = &s.data.nodes[&dot.id];
-    let mut panel = v_flex()
-        .w_full()
-        .min_w_0()
-        .sovra_surface(Surface::Matte, cx)
-        .p(t.space.medium)
-        .gap(t.space.small)
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .justify_between()
-                .gap(t.space.compact)
-                .child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
-                        .child(node.layer.label()),
-                )
-                .child(
-                    design::button("atlas-clear", "Close details", cx)
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|shell, _, _, cx| {
-                            let state = &mut shell.knowledge_map;
-                            state.selected = None;
-                            state.status.clear();
-                            state.options.remove(&OptionKey::Focus);
-                            state.filter();
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .id("atlas-selection")
-                .test_support()
-                .aria_label(node.label.clone())
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child(node.label.clone()),
-        )
-        .child(
-            div()
-                .id("atlas-selection-detail")
-                .test_support()
-                .aria_label(node.detail.clone())
-                .sovra_text(TextRole::Body, cx)
-                .min_w_0()
-                .whitespace_normal()
-                .child(design::paragraph(node.detail.clone())),
-        );
-    if let Some(project) = s.data.project_ids.get(&dot.id) {
-        let id = project.clone();
-        panel = panel.child(
-            design::button("atlas-open-project", "Open project", cx)
-                .self_start()
-                .on_click(cx.listener(move |shell, _, _, cx| shell.open_project(&id, cx))),
-        );
-    }
-    if let Some(Some(branch)) = s.data.branches.get(&dot.id) {
-        let branch = branch.clone();
-        let owner = dot.id.clone();
-        panel = panel.child(
-            design::primary_button("atlas-expand", "Draw connected records", cx)
-                .self_start()
-                .disabled(s.pending.is_some())
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.load_map(branch.clone(), Some(owner.clone()), cx);
-                })),
-        );
-    }
-    let mut links = h_flex().flex_wrap().gap(t.space.compact);
-    let mut count = 0usize;
-    for j in &s.scene.adjacent[index] {
-        let e = &s.scene.edges[*j];
-        let outgoing = e.from == index;
-        let other = if outgoing { e.to } else { e.from };
-        if !s.shown[other]
-            || (e.membership && !s.on(OptionKey::Membership))
-            || (!e.membership && !s.on(OptionKey::Relationships))
-        {
-            continue;
         }
-        let label = if outgoing {
-            format!("{} · {}", e.label, s.scene.nodes[other].label)
-        } else {
-            format!("{} · {}", s.scene.nodes[other].label, e.label)
-        };
-        count += 1;
-        if count > (s.neighbours + 1) * 16 || count <= s.neighbours * 16 {
-            continue;
-        }
-        links = links.child(
-            design::button(("atlas-link", *j), label, cx)
-                .small()
-                .max_w_full()
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    shell.knowledge_map.select_index(other);
-                    cx.notify();
-                })),
-        );
     }
-    panel = panel.child(links);
-    if count > 16 {
-        let pages = count.div_ceil(16);
-        panel = panel.child(
-            design::button(
-                "atlas-more-links",
-                format!("More connections · {} / {pages}", s.neighbours + 1),
-                cx,
-            )
-            .small()
-            .self_start()
-            .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.knowledge_map.neighbours = (shell.knowledge_map.neighbours + 1) % pages;
-                cx.notify();
-            })),
-        );
-    }
-    panel
 }

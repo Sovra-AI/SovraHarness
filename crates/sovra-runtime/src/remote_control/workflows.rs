@@ -360,7 +360,12 @@ impl PhoneWorkflows {
             | DataQuery::GroupMutate { .. }
             | DataQuery::GroupFileChunk { .. }
             | DataQuery::Media { .. }
-            | DataQuery::Notifications { .. } => return None,
+            | DataQuery::Notifications { .. }
+            | DataQuery::Knowledge {}
+            | DataQuery::KnowledgeList { .. }
+            | DataQuery::KnowledgeItem { .. }
+            | DataQuery::KnowledgeSearch { .. }
+            | DataQuery::KnowledgeChange { .. } => return None,
         };
         Some(match page {
             Ok(page) => RemoteResponse::Result {

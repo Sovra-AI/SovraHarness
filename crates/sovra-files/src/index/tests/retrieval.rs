@@ -453,6 +453,82 @@ fn saved_answer_pages_resume_after_newer_saves_without_duplicates() {
     assert!(next.next_before.is_none());
 }
 
+/// Regression: a saved answer could never be taken off the list again.
+#[test]
+fn removing_a_saved_answer_forgets_only_that_one_and_never_touches_the_file() {
+    let fixture = Fixture::new();
+    for i in 0..23 {
+        fixture.write(&format!("quote{i}.txt"), &format!("Reference citation{i}"));
+    }
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    for i in 0..23 {
+        store
+            .save_answer(&search(&store, &format!("citation{i}"))[0].reference)
+            .unwrap();
+    }
+    let first = store.saved_answers(None).unwrap();
+    let last_shown = first.answers.last().unwrap().reference().clone();
+    store.remove_answer(&last_shown).unwrap();
+    store
+        .remove_answer(&last_shown)
+        .expect("doing it twice does no harm");
+    // The next page goes on from where the first one ended, although the answer it
+    // ended with is gone.
+    let next = fixture.store().saved_answers(first.next_before).unwrap();
+    let files = |page: &sovra_core::file_index::SavedAnswerPage| {
+        page.answers
+            .iter()
+            .map(|answer| answer.file().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(files(&next), ["quote2.txt", "quote1.txt", "quote0.txt"]);
+    let reopened = files(&fixture.store().saved_answers(None).unwrap());
+    assert!(!reopened.contains(&"quote3.txt".to_owned()), "{reopened:?}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.source().join("quote3.txt")).unwrap(),
+        "Reference citation3"
+    );
+    // The file can still be found, and the same answer can be saved again.
+    let found = search(&store, "citation3");
+    store.save_answer(&found[0].reference).unwrap();
+    assert_eq!(files(&store.saved_answers(None).unwrap())[0], "quote3.txt");
+}
+
+/// What a person sees under a file as its earlier versions.
+#[test]
+fn earlier_versions_keep_the_wording_of_each_reading() {
+    use sovra_core::file_index::{FileHistoryQuery, VersionPage};
+    let fixture = Fixture::new();
+    fixture.write("plan.txt", "Meet on Monday");
+    let store = fixture.store();
+    let root = store.add_root(&fixture.source()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    fixture.write("plan.txt", "Meet on Thursday instead");
+    store.scan(&root.id, &Observer::default()).unwrap();
+    store.scan(&root.id, &Observer::default()).unwrap();
+    let now = search(&store, "Thursday");
+    let page: VersionPage = store
+        .history(&FileHistoryQuery {
+            root_id: root.id,
+            file_id: Some(now[0].reference.file_id.clone()),
+            ..FileHistoryQuery::default()
+        })
+        .unwrap()
+        .into();
+    assert_eq!(page.versions.len(), 2, "{page:?}");
+    let wording = |place: usize| {
+        store
+            .read_history(page.versions[place].first.as_ref().unwrap())
+            .unwrap()
+            .passage
+            .text
+    };
+    assert!(wording(0).contains("Thursday"));
+    assert!(wording(1).contains("Monday"));
+}
+
 #[test]
 fn every_connection_commits_without_syncing_the_log_each_time() {
     let fixture = Fixture::new();

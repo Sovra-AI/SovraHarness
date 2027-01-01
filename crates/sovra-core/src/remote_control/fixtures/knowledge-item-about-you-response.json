@@ -1,0 +1,27 @@
+{
+  "can_change": true,
+  "chat": {
+    "id": "chat-1",
+    "project": null,
+    "title": "Birthday plans"
+  },
+  "current": true,
+  "earlier": [
+    {
+      "current": false,
+      "from": null,
+      "id": "fact:b",
+      "saved_ms": 1799000000000,
+      "text": "Mia's birthday is 3 May"
+    }
+  ],
+  "from": "From the chat “Birthday plans”",
+  "id": "fact:c",
+  "now": null,
+  "saved_ms": 1800000000000,
+  "source": {
+    "saved_ms": 1799999000000,
+    "words": "By the way, Mia turns 30 on 4 May."
+  },
+  "text": "Mia's birthday is 4 May"
+}

@@ -97,7 +97,7 @@ fn read(
     let source_limit = context.budget.source_bytes();
     if job.metadata.len() > source_limit {
         let note = format!(
-            "This file exceeds the folder's {} MiB document reading budget. Its filename and size are searchable; its contents have not been read. Open Folder settings → Document reading to choose a larger budget, or split the document. Streaming source text has no file-size cutoff.",
+            "This file is larger than the {} MB this folder reads of a document. Its name and size can be searched, but what is in it was not read. Choose a larger size under How large a document may be, in Settings for this folder, or split the document. Plain text is read at any size.",
             source_limit / (1024 * 1024)
         );
         return Some(Outcome::Metadata {

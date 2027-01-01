@@ -3,6 +3,11 @@
 use super::{IndexCommand, IndexError, IndexStatus};
 use serde::{Deserialize, Serialize};
 
+/// What is saved with a file that Sovra found no words in.
+pub const NO_WORDS: &str = "No words could be read in this file. It may be damaged, or of a kind Sovra cannot read. You can still find it by its name. Add it to a chat to look at what is inside, or save a copy of it as a PDF or a text file and read the folder again.";
+/// The same for a picture, a recording or a video.
+pub const NO_WORDS_IN_MEDIA: &str = "There are no words to read in this file. You can still find it by its name. Add it to a chat to ask about what it shows or plays.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NoticeKind {
     Skipped,
@@ -53,7 +58,7 @@ impl NoticeQuery {
                 || c.filter_key.len() > 120
         }) {
             return Err(IndexError(
-                "Reload the scan report to reset its pages.".into(),
+                "Start from the beginning of this list again.".into(),
             ));
         }
         Ok(())
@@ -108,8 +113,7 @@ impl ReportState {
         self.request_id = self.request_id.saturating_add(1);
         self.page = None;
         self.loading = false;
-        self.error =
-            Some("Folder access or inclusion settings changed. Reload the scan report.".into());
+        self.error = Some("This folder or its settings changed. Press Try again.".into());
     }
 
     pub(super) fn finish(&mut self, id: u64, result: &Result<NoticePage, IndexError>) {

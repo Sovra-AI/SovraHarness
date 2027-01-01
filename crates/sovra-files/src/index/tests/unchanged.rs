@@ -66,6 +66,13 @@ fn a_second_look_at_an_unchanged_folder_writes_nothing_about_its_files() {
         std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
     }
     let first = store.scan(&root.id, &Observer::default()).unwrap();
+    // Regression: the report gave the system's own "(os error 13)".
+    #[cfg(unix)]
+    if first.progress.failed > 0 {
+        let said = first.issues.join("\n");
+        assert!(said.contains("Sovra is not allowed to open this"), "{said}");
+        assert!(!said.contains("os error"), "{said}");
+    }
     // As if all of it had been read long ago.
     store
         .connect()

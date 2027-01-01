@@ -9,6 +9,7 @@ use crate::group::DeviceId;
 pub mod activity;
 pub mod data;
 pub mod groups;
+pub mod knowledge;
 mod observation;
 pub mod project_boards;
 mod session;
@@ -19,6 +20,7 @@ pub use groups::{
     MAX_UPLOAD_CHUNK_BASE64_BYTES, PhoneGroupAction, group_detail, group_mutate_result,
     groups_overview,
 };
+pub use knowledge::{KnowledgePart, PhoneKnowledgeChange};
 pub use observation::observation_revision;
 pub use project_boards::{PhoneBoardAction, board_summaries, project_boards};
 pub use state::{RemoteCommand, RemoteEvent, RemoteFailure, RemoteState};

@@ -1,0 +1,3 @@
+- **Knowledge is one calm page.** One search box on top, then a few lines each of About you, Folders, People and the Map, with **See all** for the rest. Each opens on a page of its own with one way back. What waits for your yes or no stands at the top, and **•••** has the whole map, what has happened and how remembering works.
+- **Search of Knowledge answers while you type and puts the best match first**, whichever part it comes from. It finds the people you can message too. What was found stays until you empty the box, also when something changes elsewhere or you come back from a result.
+- **Notes under what was found are written for you.** They say which folder could not be read in full, and no longer give a file path and instructions for a helper.

@@ -1,0 +1,14 @@
+{
+  "files_read": null,
+  "id": "root-2",
+  "keeps_up": true,
+  "last_read_ms": 1800000000000,
+  "name": "Old",
+  "needs_you": true,
+  "place": "/home/mia/Old",
+  "problems": [
+    "letters.pdf: this file is locked with a password"
+  ],
+  "state": "stopped",
+  "words": "Reading stopped"
+}

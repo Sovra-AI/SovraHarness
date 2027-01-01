@@ -1,0 +1,6 @@
+- **About you is easier to keep right.** Tell Sovra something in a box that is always there, and correct or remove a detail where you read it. Words you have not saved yet stay while you look elsewhere, removing asks once, and the way back leads to the same place in the list.
+- **Fix:** correcting or removing a detail no longer closes a note you were writing and calls it saved. A search without a match no longer says that nothing is saved, and the list follows changes made from a phone.
+- **Check for repeats says first what it will do**, and **No, keep both** leaves two details as they are.
+- **Fix: "Shared with…" is only said once the group has it.** When the group refuses, the page says why and keeps your words.
+- **Removing says what really happens.** Sovra stops using the detail, its earlier wordings and what they were learned from. The words stay on this computer, and **Include corrected and removed details** shows them.
+- **Fix:** **Read as a list** puts the list in the place of the picture of your details. It stood under the picture, out of sight in a small window.

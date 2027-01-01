@@ -59,7 +59,7 @@ training until you turn it on.
 
 | Where | The switch |
 | --- | --- |
-| **Knowledge → Files** | On each folder's card. The folder's current files are used, not older versions or removed files. |
+| **Knowledge → Folders** | In **Settings for this folder**, when a folder is open. The folder's current files are used, not older versions or removed files. |
 | **Saved work** | On an open piece of written work: documents, checklists, tables, code and notes. Pictures, web pages, diagrams, data and website projects do not have it. A marked piece shows **OK to train on** on its card. |
 | **Knowledge → About you** | One switch for all your current saved details. Stopped or replaced details are never used. |
 

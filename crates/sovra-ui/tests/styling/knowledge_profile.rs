@@ -70,13 +70,30 @@ fn page(failed: usize) -> MemoryPage {
     }
 }
 
+fn on_the_bar(id: &ElementId) -> bool {
+    ["explore-query", "explore-settings"]
+        .into_iter()
+        .any(|there| *id == ElementId::from(there))
+}
+
 pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App) {
     let id = id.into();
     for _ in 0..100 {
         window.render_frame(cx);
         let item = window.find(id.clone());
         let bounds = item.bounds();
-        let viewport = window.find("sovra-knowledge-view").bounds();
+        let mut viewport = window.find("sovra-knowledge-view").bounds();
+        // What lies under the floating search box is not in sight.
+        if let Some(bar) = window.try_find("knowledge-search-bar") {
+            let bar = bar.bounds();
+            // With large text in a low window it scrolls away with the page.
+            if bar.top() >= viewport.top() - px(1.) && on_the_bar(&id) {
+                return;
+            }
+            let hidden = (bar.bottom() - viewport.top()).max(px(0.));
+            viewport.origin.y += hidden;
+            viewport.size.height -= hidden;
+        }
         assert!(
             bounds.left() >= viewport.left() && bounds.right() <= viewport.right(),
             "{id:?} overflows: {bounds:?}"
@@ -136,42 +153,53 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
                     preferences: ModelPreferences::default(),
                 }))
                 .unwrap();
+            // The settings bring a text size of their own, so it is set after them.
+            settle(cx);
+            cx.update(|cx| {
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+            });
+            // The home page asks for its own few newest details first.
+            let newest = request(&commands);
+            respond(
+                &events,
+                newest.request_id,
+                MemoryReviewResult::Page(MemoryPage::default()),
+            );
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                crate::knowledge_support::open(window, "knowledge-memories", cx);
+                assert_eq!(window.find("knowledge-title").label(), Some("About you"));
+            })
+            .unwrap();
             let load = request(&commands);
+            assert_ne!(load.request_id, newest.request_id);
             respond(&events, load.request_id, MemoryReviewResult::Page(page(1)));
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
-                reveal(window, "knowledge-more-toggle", cx);
-                window.click("knowledge-more-toggle", cx);
-                reveal(window, "knowledge-memories", cx);
-                window.click("knowledge-memories", cx);
                 window.render_frame(cx);
-                window.render_frame(cx);
-                assert!(
-                    window
-                        .find("knowledge-memories")
-                        .label()
-                        .is_some_and(|label| label.starts_with("About you."))
-                );
                 assert!(window.try_find("file-index-panel").is_none());
+                reveal(window, "memory-activity-toggle", cx);
+                window.click("memory-activity-toggle", cx);
+                window.render_frame(cx);
                 for (id, label) in [
-                    ("memory-total-current", "3 Saved details"),
-                    ("memory-total-pending", "3 Being learned"),
-                    ("memory-total-failed", "1 Need attention"),
+                    ("memory-total-current", "3 details saved"),
+                    (
+                        "memory-total-pending",
+                        "3 messages waiting to be read, or being read",
+                    ),
+                    ("memory-total-failed", "1 message could not be read"),
                 ] {
                     reveal(window, id, cx);
                     assert_eq!(window.find(id).label(), Some(label));
                 }
-                reveal(window, "memory-activity-toggle", cx);
-                window.click("memory-activity-toggle", cx);
-                window.render_frame(cx);
                 for index in 0..8usize {
-                    reveal(window, ("memory-activity-item", index), cx);
+                    reveal(window, ("memory-activity-source", index), cx);
                     assert!(
                         window
-                            .find(("memory-activity-label", index))
+                            .find(("memory-activity-source", index))
                             .label()
                             .unwrap()
-                            .contains("no new personal details")
+                            .contains("nothing new in it")
                     );
                 }
                 reveal(window, "memory-retry-failed", cx);
@@ -192,8 +220,8 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
                 assert!(window.try_find("memory-retry-failed").is_none());
-                reveal(window, "memory-add", cx);
-                window.click("memory-add", cx);
+                reveal(window, "memory-part-close", cx);
+                window.click("memory-part-close", cx);
                 window.render_frame(cx);
                 reveal(window, "memory-note-input", cx);
                 window.click("memory-note-input", cx);
@@ -212,11 +240,15 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
                 })))
                 .unwrap();
             settle(cx);
-            assert!(
-                !std::iter::from_fn(|| commands.try_recv().ok())
-                    .any(|command| matches!(command, Command::Memory(_))),
-                "capture must not discard the note draft"
+            // The list follows what was read meanwhile; the words stay.
+            let follows = request(&commands);
+            assert!(matches!(follows.action, MemoryAction::List(_)));
+            respond(
+                &events,
+                follows.request_id,
+                MemoryReviewResult::Page(page(0)),
             );
+            settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
                 reveal(window, "memory-add-save", cx);
                 window.click("memory-add-save", cx);
@@ -243,7 +275,6 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
                 window.render_frame(cx);
-                assert!(window.try_find("memory-note-form").is_none());
                 assert!(
                     window
                         .find("memory-action-notice")
@@ -251,16 +282,47 @@ fn personal_knowledge_saves_retries_and_preserves_drafts_at_every_size(cx: &mut 
                         .unwrap()
                         .starts_with("Saved exactly")
                 );
+                // The box stays, and is empty for the next one.
+                reveal(window, "memory-add-save", cx);
+                window.click("memory-add-save", cx);
+                window.render_frame(cx);
+                assert!(
+                    window
+                        .find("memory-action-problem")
+                        .label()
+                        .unwrap()
+                        .starts_with("Write something first")
+                );
             })
             .unwrap();
         }
     }
 }
 
+/// The last search the page sent: an answer to any other one is dropped.
+fn explore(
+    commands: &async_channel::Receiver<Command>,
+) -> sovra_core::knowledge_analysis::ExploreRequest {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::Explore(request) => Some(request),
+            _ => None,
+        })
+        .last()
+        .expect("a search")
+}
+
 #[gpui_kit::test]
 fn knowledge_starts_with_search_and_readable_results_at_every_size(cx: &mut TestAppContext) {
     use sovra_core::knowledge_analysis::{Excerpt, Exploration};
-    for (width, height, scale) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+    let saved =
+        |name: &str, text: &str| Excerpt::artifact(name.into(), Timestamp(1), name.into(), text, 0);
+    for (width, height, scale) in [
+        (640., 420., 100),
+        (1280., 800., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+    ] {
         for mode in [ThemeMode::Dark, ThemeMode::Light] {
             let (client, commands, events) = Client::loopback();
             cx.update(|cx| {
@@ -277,44 +339,40 @@ fn knowledge_starts_with_search_and_readable_results_at_every_size(cx: &mut Test
                 Root::new(shell, window, cx)
             });
             settle(cx);
+            let wide = width > 1000.;
             cx.update_window(window.into(), |_, window, cx| {
-                for id in ["explore-query", "explore-submit", "knowledge-add-folders"] {
-                    reveal(window, id, cx);
+                for id in ["explore-query", "explore-settings", "knowledge-add"] {
+                    window.render_frame(cx);
+                    assert!(window.find(id).visible(), "{id} is there at once");
                 }
                 assert!(window.try_find("open-knowledge-map").is_none());
                 assert!(window.try_find("knowledge-auto-overview").is_none());
-                assert_eq!(
-                    window.find("knowledge-folder-status").label(),
-                    Some("No folders connected.")
+                assert!(
+                    window.try_find("knowledge-folder-status").is_none(),
+                    "no line that says nothing"
                 );
-                reveal(window, "explore-query", cx);
                 window.click("explore-query", cx);
                 window.input("my CV", cx);
-                reveal(window, "explore-submit", cx);
-                window.click("explore-submit", cx);
             })
             .unwrap();
-            let request = std::iter::from_fn(|| commands.try_recv().ok())
-                .find_map(|command| {
-                    if let Command::Explore(request) = command {
-                        Some(request)
-                    } else {
-                        None
-                    }
-                })
-                .expect("Search sends the ordinary question");
+            // Nobody has to press anything.
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(320));
+            settle(cx);
+            let request = explore(&commands);
             assert_eq!(request.query, "my CV");
             let result = Exploration::from_excerpts(
-                vec![Excerpt::artifact(
-                    "profile".into(),
-                    Timestamp(1),
-                    "Profile".into(),
-                    "Professional resume and employment history.",
-                    0,
-                )],
+                vec![
+                    saved(
+                        "Profile",
+                        "Professional resume and employment history, my CV.",
+                    ),
+                    saved("Parcel", "My parcel weighs 0.5 kg."),
+                    saved("Letter with my CV", "My letter weighs 500 g."),
+                ],
                 &request.options,
                 &sovra_core::LocalZone::utc(),
-                vec![],
+                vec!["Folders \u{b7} One folder could not be read.".into()],
             )
             .unwrap();
             events
@@ -325,22 +383,107 @@ fn knowledge_starts_with_search_and_readable_results_at_every_size(cx: &mut Test
                 .unwrap();
             settle(cx);
             cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                window.render_frame(cx);
+                assert!(window.find("explore-query").visible());
+                reveal(window, "explore-status", cx);
+                assert_eq!(
+                    window.find("explore-status").label(),
+                    Some("3 things found for \u{201c}my CV\u{201d}")
+                );
+                for choice in 0..6usize {
+                    reveal(window, ("explore-filter", choice), cx);
+                }
+                for place in 0..3usize {
+                    reveal(window, ("explore-source", place), cx);
+                }
                 reveal(window, ("explore-source", 0usize), cx);
                 assert!(
                     window
-                        .find(("explore-source-title", 0usize))
+                        .find(("explore-source", 0usize))
                         .label()
                         .unwrap()
-                        .starts_with("Profile")
+                        .contains("CV")
+                );
+                window.click(("explore-source", 0usize), cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                assert_eq!(window.try_find("explore-beside").is_some(), wide);
+                for id in [
+                    ElementId::from("explore-close"),
+                    ("explore-source-provenance", 0usize).into(),
+                    ("explore-source-wording", 0usize).into(),
+                    ("explore-artifact", 0usize).into(),
+                ] {
+                    reveal(window, id, cx);
+                }
+                reveal(window, ("explore-summary", 0usize), cx);
+                assert_eq!(
+                    window.find(("explore-summary", 0usize)).label(),
+                    Some("Your folders: One folder could not be read.")
                 );
                 assert!(window.try_find("explore-map-count").is_none());
-                reveal(window, ("explore-wording", 0usize), cx);
-                window.click(("explore-wording", 0usize), cx);
-                window.render_frame(cx);
                 reveal(window, "explore-analysis", cx);
                 window.click("explore-analysis", cx);
                 window.render_frame(cx);
-                assert!(window.try_find("explore-map-count").is_some());
+                for id in ["explore-map-count", "explore-map", "explore-map-all"] {
+                    reveal(window, id, cx);
+                }
+                reveal(window, ("explore-connection", 0usize), cx);
+                reveal(window, ("explore-map-source", 1usize), cx);
+                window.click(("explore-map-source", 1usize), cx);
+                window.render_frame(cx);
+                reveal(window, "explore-line-wording", cx);
+                reveal(window, "explore-line-check", cx);
+                // The options, from any place on the page.
+                reveal(window, "explore-settings", cx);
+                window.click("explore-settings", cx);
+                window.render_frame(cx);
+                window.render_frame(cx);
+                for language in 0..8usize {
+                    reveal(window, ("explorer-language", language), cx);
+                }
+                reveal(window, ("explorer-window", 2usize), cx);
+                reveal(window, "explore-expert", cx);
+                window.click("explore-expert", cx);
+                window.render_frame(cx);
+                reveal(window, "explore-rules-told", cx);
+                reveal(window, "explore-settings-json", cx);
+                reveal(window, "explore-settings", cx);
+                window.click("explore-settings", cx);
+                // And a search that finds nothing.
+                window.render_frame(cx);
+                reveal(window, "explore-query", cx);
+                window.click("explore-query", cx);
+                window.press("end", cx);
+                window.input(" nowhere", cx);
+                window.press("enter", cx);
+            })
+            .unwrap();
+            settle(cx);
+            let request = explore(&commands);
+            assert_eq!(request.query, "my CV nowhere");
+            events
+                .send_blocking(Event::Explored {
+                    request_id: request.id,
+                    result: Ok(Exploration {
+                        readings: vec![],
+                        shared: vec![],
+                        notices: vec![],
+                    }),
+                })
+                .unwrap();
+            settle(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                for id in [
+                    "explore-status",
+                    "explore-nothing-where",
+                    "explore-nothing-help",
+                    "explore-add-folder",
+                ] {
+                    reveal(window, id, cx);
+                }
             })
             .unwrap();
         }

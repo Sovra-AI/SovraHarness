@@ -37,6 +37,7 @@ pub mod group;
 mod knowledge;
 pub mod knowledge_analysis;
 pub mod knowledge_map;
+pub mod knowledge_search;
 pub mod map;
 pub mod mcp;
 pub mod media_playback;
@@ -141,8 +142,8 @@ pub use conversation_context::{
     MAX_CONTEXT_TEXT_BYTES, SaidBy,
 };
 pub use knowledge::{
-    BeliefPicture, BeliefStanding, MemoryExplanation, SearchPicture, StoryBeat, StoryStep,
-    TimeNote, memory_explanation,
+    BeliefPicture, BeliefStanding, GuideKind, GuideTopic, MemoryExplanation, SearchPicture,
+    StoryBeat, StoryStep, TimeNote, memory_explanation,
 };
 pub use memory::{
     BUILT_IN_SIMILARITY_FLOOR, BUILT_IN_SIMILARITY_GAP, BuiltInSearchHelper,

@@ -146,7 +146,7 @@ Train a small model or teach a downloaded chat model with your text.
   <tr>
     <td width="33%" valign="top"><b>Skills</b><br>Try <code>/groups</code> or <a href="docs/agent-loop.md#deep-research-in-chat">/deep-research</a> for <a href="docs/skills-and-file-knowledge.md#find-and-use-a-skill">help in Chat</a>.</td>
     <td width="33%" valign="top"><b>Code</b><br><a href="docs/coding-agents.md">Switch projects and follow sessions with Antigravity</a> from your phone.</td>
-    <td width="33%" valign="top"><b>Knowledge</b><br>Add folders. Search first. Maps when needed. See patterns.</td>
+    <td width="33%" valign="top"><b><a href="docs/knowledge.md">Knowledge</a></b><br>One page: search, about you, folders, people, map.</td>
   </tr>
   <tr>
     <td width="33%" valign="top"><b><a href="docs/projects.md">Projects</a></b><br>One page: boards, chats, files, meetings.</td>

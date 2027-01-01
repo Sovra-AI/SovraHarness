@@ -1,6 +1,7 @@
 //! Phone control actor: persistence, owned connection tasks and bounded UI dispatch.
 pub(crate) mod connectors;
 mod folders;
+pub(crate) mod knowledge;
 mod storage;
 mod worker;
 pub(crate) mod workflows;
@@ -180,6 +181,8 @@ pub(crate) struct RemoteData {
     /// Workflows, their runs and their questions. While this is there a phone is told
     /// so when it says Hello.
     pub(crate) workflows: Option<workflows::PhoneWorkflows>,
+    /// What Sovra knows: saved details, folders, people, and how they connect.
+    pub(crate) knowledge: Option<knowledge::PhoneKnowledge>,
     /// Shared local-encryption cipher protecting `phones.json`.
     pub(crate) vault: sovra_core::SharedVaultCipher,
     /// Set to `true` whenever local encryption is locked or the user is signed out.
@@ -211,6 +214,7 @@ impl RemoteData {
             messaging: None,
             connectors: None,
             workflows: None,
+            knowledge: None,
             vault: sovra_core::SharedVaultCipher::plaintext(),
             workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             live_attachments: crate::chat_media::LiveChatAttachments::default(),
@@ -221,6 +225,11 @@ impl RemoteData {
     async fn answer(self, query: DataQuery) -> RemoteResponse {
         if let Some(workflows) = &self.workflows
             && let Some(answered) = workflows.read(&query).await
+        {
+            return answered;
+        }
+        if let Some(knowledge) = &self.knowledge
+            && let Some(answered) = knowledge.answer(&query).await
         {
             return answered;
         }
@@ -736,6 +745,17 @@ impl RemoteData {
                     .unwrap_or_default();
                 let updates = self.updates.as_ref().map(|reader| reader.borrow().clone());
                 Ok(data::notifications(&inbox, updates.as_ref(), limit))
+            }
+            // Answered above wherever there is Knowledge to read.
+            DataQuery::Knowledge {}
+            | DataQuery::KnowledgeList { .. }
+            | DataQuery::KnowledgeItem { .. }
+            | DataQuery::KnowledgeSearch { .. }
+            | DataQuery::KnowledgeChange { .. } => {
+                return failure(
+                    ErrorCode::StorageUnavailable,
+                    "Knowledge is unavailable on this connection.",
+                );
             }
             // Answered above wherever there are workflows to read.
             DataQuery::Workflows { .. }
@@ -2127,13 +2147,16 @@ impl Actor {
             return;
         }
         let sources = self.data.clone();
+        // A change goes on by itself when its answer comes too late.
+        let too_late = if matches!(query, DataQuery::KnowledgeChange { .. }) {
+            knowledge::CHANGE_UNKNOWN
+        } else {
+            "Reading took too long. Ask again."
+        };
         self.queries.spawn(async move {
             let response = match tokio::time::timeout(DATA_TIMEOUT, sources.answer(query)).await {
                 Ok(response) => response,
-                Err(_) => failure(
-                    ErrorCode::OutcomeUnknown,
-                    "Reading took too long. Ask again.",
-                ),
+                Err(_) => failure(ErrorCode::OutcomeUnknown, too_late),
             };
             let _ = reply.send(response);
         });

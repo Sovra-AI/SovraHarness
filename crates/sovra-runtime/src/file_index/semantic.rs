@@ -7,7 +7,8 @@ use sovra_core::{
         FileIndex, IndexError, IndexEvent, IndexPassage, IndexQuery,
         semantic::{
             FolderSearchHelper, PendingCursor, SearchReport, SemanticIndex, SemanticLeg,
-            SemanticSetting, SemanticStatus, TextEmbedder, retrieval_report_for_query,
+            SemanticSetting, SemanticStatus, TextEmbedder, folder_unfinished_notice,
+            folders_not_checked_notice, retrieval_report_for_query,
         },
     },
 };
@@ -273,7 +274,9 @@ impl Service {
         let roots = match super::retrieve(move || store.list()).await {
             Ok(roots) => roots,
             Err(error) => {
-                report.notices.push(format!("Folder coverage could not be checked ({error}). Available matches are included; no match is not proof a file is absent."));
+                report
+                    .notices
+                    .push(folders_not_checked_notice(&error.to_string()));
                 vec![]
             }
         };
@@ -286,7 +289,7 @@ impl Service {
                 || root.progress.failed > 0
                 || !root.issues.is_empty()
             {
-                report.notices.push(format!("{}: folder reading is incomplete or has items to review. Open Knowledge → Files to check progress and retry unread files.", root.path.display()));
+                report.notices.push(folder_unfinished_notice(&root.path));
             }
         }
         // Network work may outlive a scan or removal. Resolve every final citation
@@ -489,7 +492,7 @@ async fn cycle(
         if let Ok(mut status) = status(service.clone(), setting.clone()).await {
             status.message = errors.get(&setting.id).cloned();
             if !service.allowed(&setting.root_id) {
-                status.message = Some("Semantic requests are paused in this session. Choose the model again or disable semantic search.".into());
+                status.message = Some("Search by meaning is paused until you close Sovra. Choose the helper for it again, or turn it off.".into());
             }
             statuses.push(status);
         }

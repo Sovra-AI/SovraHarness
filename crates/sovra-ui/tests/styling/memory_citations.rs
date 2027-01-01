@@ -445,7 +445,11 @@ fn recall_listing_uses_cards_and_hides_hash_tokens(cx: &mut TestAppContext) {
     events
         .send_blocking(Event::Memory(MemoryEvent::Review(MemoryReviewEvent {
             request_id: request.request_id,
-            result: Ok(MemoryReviewResult::Detail(Box::new(detail()))),
+            result: Ok(MemoryReviewResult::Detail(Box::new({
+                let mut detail = detail();
+                detail.fact.id = FactId(format!("fact:{live_id}"));
+                detail
+            }))),
         })))
         .unwrap();
     cx.executor()

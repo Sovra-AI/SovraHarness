@@ -42,7 +42,7 @@ const SEPARATOR: &str = "\n\n";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KnowledgeOrigin {
-    /// A folder under Knowledge → Files.
+    /// A folder under Knowledge → Folders.
     Folder,
     /// A piece of saved work under Artifacts.
     SavedWork,

@@ -8,8 +8,61 @@ use sovra_core::{
     MemoryReviewResult, MemoryStore,
 };
 
+/// The number on an answer to a change no window asked for. Windows count their
+/// own requests up from nought, so none takes it for its own, and every one
+/// reads again what it shows.
+const ASKED_ELSEWHERE: u64 = u64::MAX;
+
+type Outcome = Result<MemoryReviewResult, MemoryError>;
+
+struct Request {
+    command: MemoryCommand,
+    token: u64,
+    /// Whoever waits for the answer besides the window.
+    reply: Option<tokio::sync::oneshot::Sender<Outcome>>,
+}
+
+/// Saves, corrects and removes details for somebody who is not at the window.
+/// Changes take their turn with the window's own, and the window is told.
+#[derive(Clone)]
+pub(crate) struct MemoryChanges(Sender<Request>);
+
+/// Why a change was not made, or not seen to be made.
+#[derive(Debug)]
+pub(crate) enum NotChanged {
+    /// Too many changes wait already. Nothing was done.
+    Busy,
+    /// Sovra is closing. Nobody knows whether it was done.
+    Unknown,
+    Refused(MemoryError),
+}
+
+impl MemoryChanges {
+    pub(crate) async fn make(
+        &self,
+        action: MemoryAction,
+    ) -> Result<sovra_core::FactId, NotChanged> {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        self.0
+            .try_send(Request {
+                command: MemoryCommand {
+                    request_id: ASKED_ELSEWHERE,
+                    action,
+                },
+                token: 0,
+                reply: Some(reply),
+            })
+            .map_err(|_| NotChanged::Busy)?;
+        match answer.await.map_err(|_| NotChanged::Unknown)? {
+            Ok(MemoryReviewResult::Changed(id)) => Ok(id),
+            Ok(_) => Err(NotChanged::Unknown),
+            Err(error) => Err(NotChanged::Refused(error)),
+        }
+    }
+}
+
 pub(crate) struct MemoryReviewRuntime {
-    commands: Sender<(MemoryCommand, u64)>,
+    commands: Sender<Request>,
     events: Sender<Event>,
     task: tokio::task::JoinHandle<()>,
     semantics: Option<Arc<crate::memory_semantic::SemanticMemory>>,
@@ -23,11 +76,16 @@ impl MemoryReviewRuntime {
         events: Sender<Event>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
-        let (commands, receiver) = async_channel::bounded::<(MemoryCommand, u64)>(16);
+        let (commands, receiver) = async_channel::bounded::<Request>(16);
         let output = events.clone();
         let semantic_service = semantics.clone();
         let task = handle.spawn(async move {
-            while let Ok((command, token)) = receiver.recv().await {
+            while let Ok(Request {
+                command,
+                token,
+                reply,
+            }) = receiver.recv().await
+            {
                 let result = match &store {
                     Some(store) => {
                         execute(
@@ -52,9 +110,15 @@ impl MemoryReviewRuntime {
                 let _ = output
                     .send(Event::Memory(MemoryEvent::Review(MemoryReviewEvent {
                         request_id: command.request_id,
-                        result: result.map_err(|error| error.to_string()),
+                        result: match &result {
+                            Ok(result) => Ok(result.clone()),
+                            Err(error) => Err(error.to_string()),
+                        },
                     })))
                     .await;
+                if let Some(reply) = reply {
+                    let _ = reply.send(result);
+                }
             }
         });
         Self {
@@ -63,6 +127,10 @@ impl MemoryReviewRuntime {
             task,
             semantics,
         }
+    }
+
+    pub(crate) fn changes(&self) -> MemoryChanges {
+        MemoryChanges(self.commands.clone())
     }
 
     pub(crate) fn send(&self, command: MemoryCommand) {
@@ -74,7 +142,12 @@ impl MemoryReviewRuntime {
             0
         };
         let request_id = command.request_id;
-        if self.commands.try_send((command, token)).is_err() {
+        let request = Request {
+            command,
+            token,
+            reply: None,
+        };
+        if self.commands.try_send(request).is_err() {
             let _ = self
                 .events
                 .try_send(Event::Memory(MemoryEvent::Review(MemoryReviewEvent {

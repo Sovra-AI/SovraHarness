@@ -53,6 +53,21 @@ fn place(path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "/")
 }
 
+/// Why something could not be opened, and what a person can do about it.
+fn trouble(kind: std::io::ErrorKind) -> String {
+    match kind {
+        std::io::ErrorKind::PermissionDenied => "Sovra is not allowed to open this. On your computer, allow it to be read, then read the folder again.".into(),
+        std::io::ErrorKind::NotFound => "This was gone when Sovra came to read it. Read the folder again to look for it once more.".into(),
+        kind => format!("This could not be read ({kind}). Check that it is there and can be opened, then read the folder again."),
+    }
+}
+
+const STRANGE_NAME: &str = "The name has letters that Sovra cannot show, so it stands here in code. Give it another name, then read the folder again.";
+const SHORTCUT: &str =
+    "This only points to another place. Add that place as a folder of its own to have it read.";
+const NOT_ORDINARY: &str = "This is not an ordinary file or folder, so it is left out.";
+const OWN_FILES: &str = "Sovra keeps its own files here, so it is left out.";
+
 const CLEARED: &str = " An earlier version did store files from here. They are deleted for good. If an online helper searched this folder, change the passwords and keys your programs use.";
 
 /// Walk `dir`, sending changed files to `jobs`, and the rest and walk-level notices to `out`.
@@ -74,11 +89,7 @@ pub(super) fn walk(
         .is_ok()
     };
     let traversal = |path: &Path, error: &std::io::Error| {
-        let reason = match error.kind() {
-            std::io::ErrorKind::PermissionDenied => "Access denied. Check folder permissions and allow Sovra to read it, then refresh to retry.".into(),
-            std::io::ErrorKind::NotFound => "This entry disappeared while scanning. Refresh to check the folder again.".into(),
-            kind => format!("This folder or entry could not be read ({kind}). Check access and availability, then refresh to retry."),
-        };
+        let reason = trouble(error.kind());
         let label = if path.as_os_str().is_empty() {
             ".".into()
         } else {
@@ -126,12 +137,7 @@ pub(super) fn walk(
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
             let escaped = super::escaped_path(&relative.join(&name));
-            if !notice(
-                NoticeKind::Skipped,
-                &escaped,
-                "Filename is not valid Unicode; its path is shown with escapes. Rename it to include it in the index.",
-                Tally::Skipped,
-            ) {
+            if !notice(NoticeKind::Skipped, &escaped, STRANGE_NAME, Tally::Skipped) {
                 return walked;
             }
             continue;
@@ -166,7 +172,7 @@ pub(super) fn walk(
             notice(
                 NoticeKind::Skipped,
                 &path.to_string_lossy(),
-                "Symbolic link; add its destination folder directly to include it.",
+                SHORTCUT,
                 Tally::Skipped,
             )
         } else if metadata.is_dir() {
@@ -218,7 +224,7 @@ pub(super) fn walk(
             notice(
                 NoticeKind::Skipped,
                 &path.to_string_lossy(),
-                "Not a regular file or folder.",
+                NOT_ORDINARY,
                 Tally::Skipped,
             )
         };
@@ -289,15 +295,15 @@ fn find(
                 metadata: before,
             })
         }
-        Ok(_) => refused(path, "Only regular files can be indexed.".into()),
-        Err(error) => refused(path, error.to_string()),
+        Ok(_) => refused(path, NOT_ORDINARY.into()),
+        Err(error) => refused(path, trouble(error.kind())),
     }
 }
 
 /// Why an entry is left out because of its name or place.
 fn exclusion(path: &Path, name: &str, scope: &Scope) -> Option<&'static str> {
     if scope.excluded.as_deref().is_some_and(|p| path == p) {
-        Some("Sovra's own index data")
+        Some(OWN_FILES)
     } else {
         scope.options.exclusion_reason(name)
     }
@@ -355,4 +361,40 @@ pub(super) fn count(dir: Dir, scope: &Scope, shared: &Shared<'_>) {
         }
     }
     shared.count_done.store(true, Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: these stand in the report a person reads. They named a button
+    /// that is not there any more, and words only the makers use.
+    #[test]
+    fn what_was_left_out_is_said_in_words_a_person_uses() {
+        use std::io::ErrorKind;
+        for words in [
+            trouble(ErrorKind::PermissionDenied),
+            trouble(ErrorKind::NotFound),
+            trouble(ErrorKind::TimedOut),
+            STRANGE_NAME.into(),
+            SHORTCUT.into(),
+            NOT_ORDINARY.into(),
+            OWN_FILES.into(),
+        ] {
+            let low = words.to_lowercase();
+            for old in [
+                "refresh", "index", "scan", "entry", "unicode", "symbolic", "regular",
+            ] {
+                assert!(!low.contains(old), "{old}: {words}");
+            }
+        }
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::NotFound,
+            ErrorKind::TimedOut,
+        ] {
+            let words = trouble(kind).to_lowercase();
+            assert!(words.contains("read the folder again"), "{words}");
+        }
+    }
 }
