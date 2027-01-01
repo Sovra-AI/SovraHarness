@@ -93,10 +93,13 @@ impl CodeView {
             .child(first_row)
             .child(words);
         let ring_size = if compact {
-            t.cockpit.ring
+            design::AvatarSize::Seat
         } else {
-            t.cockpit.ring_front
+            design::AvatarSize::Front
         };
+        // The arc of a working session goes round here, where it is the one mark.
+        let ring =
+            || presence::ring("focus", &front.seat, ring_size, Surface::Canvas).turning(true);
         let turn = Self::cockpit_turn(front, shown, more_open, cx);
         // Two rows until the page is wide enough for one: the name and state
         // first, the way on under them.
@@ -111,7 +114,7 @@ impl CodeView {
                         .min_w_0()
                         .items_start()
                         .gap(t.space.small)
-                        .child(presence::ring(&front.seat, ring_size, cx))
+                        .child(ring())
                         .child(main),
                 )
                 .child(turn)
@@ -121,7 +124,7 @@ impl CodeView {
                 .min_w_0()
                 .items_start()
                 .gap(t.space.medium)
-                .child(presence::ring(&front.seat, ring_size, cx))
+                .child(ring())
                 .child(main)
                 .child(turn)
         };
@@ -145,23 +148,15 @@ impl CodeView {
 
     /// How it stands, and for how long it has waited.
     fn cockpit_pill(front: &Front, cx: &App) -> AnyElement {
-        let t = design::tokens(cx);
-        let words = pill_words(&front.focus);
-        h_flex()
-            .id("code-cockpit-pill")
-            .test_support()
-            .role(Role::Status)
-            .aria_label(words.clone())
-            .flex_shrink_0()
-            .items_center()
-            .gap(t.space.hair)
-            .px(t.space.small)
-            .rounded(t.radius.pill)
-            .bg(t.subtle)
-            // The mark's shape says the state; its colour is not the only sign.
-            .child(mark(front.seat.need, front.seat.state, cx))
-            .child(div().sovra_text(TextRole::Caption, cx).child(words))
-            .into_any_element()
+        // The shape before the words says the state; its colour is not the only sign.
+        design::tone_pill(
+            "code-cockpit-pill",
+            design::Standing::of(front.seat.need, front.seat.state),
+            pill_words(&front.focus),
+            None,
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Where it works: the folder by name, and its branch.

@@ -124,3 +124,10 @@
   changes** the card and the files rail show the save's short name (seven
   characters) instead of all forty, and a finished session with unsaved work says
   "Not saved yet: 1 file changed" without "1 file changed" in front of it.
+- **The Cockpit tells sessions apart by their program.** A session's round mark now
+  shows the letters of its program on that program's colour (Cl, Cx, Gk, Oc, Ag, and S
+  for Sovra) instead of its number. The ring round it says how the session stands:
+  whole when it needs you or is ready, dashed when it is stuck, one arc while it works
+  and dots when it is idle, with a small solid badge (a dot, an exclamation mark or a
+  tick) on the three that wait for you. The state beside the name in front is a filled
+  pill with a shape before its words, and the files rail is wider.

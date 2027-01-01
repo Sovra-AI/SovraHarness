@@ -435,7 +435,13 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **The presence bar** lists every session of the project in number order, each with its
   number, where it works, which tool runs it and what it is doing. The session that has
   waited longest for you is in front when the page opens; pressing another shows that
-  one. In a narrow window a session is its numbered ring alone.
+  one. Each session has a round mark with the letters of its program: **Cl** for Claude,
+  **Cx** for Codex, **Gk** for Grok, **Oc** for OpenCode, **Ag** for Antigravity and **S**
+  for Sovra's own helper. The ring round the letters says how the session stands: whole
+  and amber when it needs you, dashed and red when it is stuck, whole and green when it
+  is ready, one violet arc while it works and grey dots when it is idle. A session that
+  needs you, is stuck or is ready also has a small solid badge: a dot, an exclamation
+  mark or a tick. In a narrow window a session is that mark alone.
 - A session run outside Sovra that needs you is named in a line under the title, with
   **Manage sessions**, which opens the Sessions page.
 - **The session in front** stands under the presence bar: who it is, how long it has
@@ -534,7 +540,7 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **In any window.** On a wide monitor the card, the conversation and the message box
   are one column no wider than a page is read at, with the rail beside them. In a
   narrow window the rail is one line, the answers stand under each other, and each
-  session in the row is its numbered ring. In a low window the page is one scroll,
+  session in the row is its round mark. In a low window the page is one scroll,
   with the message box straight under the card and the conversation after it.
 
 An answer that is still held when Sovra quits is not sent: the request waits, and is

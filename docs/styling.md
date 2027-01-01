@@ -314,6 +314,118 @@ unrelated controls reparse streamed Markdown. Validate native pixels as well as
 headless layout, focus and protocol tests.
 
 
+## Cockpit pieces
+
+Code's Cockpit is drawn from the chosen drawing, "Option C · Conductor chat"
+(`c-conductor-chat.html`; the line numbers below are that file's). Its shared parts are
+built once in `crates/sovra-ui/src/design/cockpit.rs` and its sizes are
+`design::tokens(cx).cockpit`. A Cockpit view draws these and adds nothing of its own
+beside them: no second avatar, pill or key cap.
+
+A session's state is `design::Standing` (`Needs`, `Stuck`, `Ready`, `Working`, `Idle`),
+made with `Standing::of(need, state)`. A failing check stands as `Stuck`. Each state has
+three colours, `Standing::tone(cx)` → `StateTone { line, ground, ink }` (lines 79-83), and
+a shape of its own, so colour is never the only sign.
+
+| State | `line` (ring, badge, edge) | `ground` | `ink` | Shape |
+| --- | --- | --- | --- | --- |
+| Needs | theme `warning` | warning ground `#36260f` / `#fdeed2` | amber tile ink | dot |
+| Stuck | theme `danger` | danger fill `#322027` / `#f5e6ea` | theme `danger` | triangle |
+| Ready | theme `success` | `status_pill_background` | green tile ink | tick |
+| Working | `accent.violet_light` | `chat.thinking_pill` | violet tile ink | open ring, turning |
+| Idle | control border (theme `input`) | theme `button` | theme `muted_foreground` | dash |
+
+The two grounds written out above are new with the Cockpit and live only in
+`tokens.rs`. Every ink is at 4.5:1 or better on its ground, and every line at 3:1 or
+better on the page, in both themes (`design/cockpit_tests.rs`).
+
+| Piece | Call | Drawing |
+| --- | --- | --- |
+| Program mark | `design::avatar(id, engine, AvatarSize)`, then `.standing(..)`, `.on(Surface)`, `.turning(bool)` | 84-101, 155-158, 541-548, 777-783 |
+| State shape | `design::state_mark(standing)` | 106-110 |
+| Tone pill | `design::tone_pill(id, standing, label, count, cx)`; to press: `tone_pill_button` | 105, 143-145, 785, 790-793 |
+| Key cap | `design::key_cap(key, KeyOn::{Button, Primary, Bar}, cx)` | 120-122, 370 |
+| Round plain button | `design::round_fill_button(id, icon, size, name, cx)` | 191-192 |
+| Message pill | `design::message_pill(id, focused, cx)` with `message_chip` and `send_button` | 287-298, 920-924 |
+| Status line | `design::status_line(id, LineKind, lead, rest, cx)` | 232-237, 903-907 |
+
+- **Program mark.** The letters come from the session's engine id through
+  `sovra_core::code::cockpit::monogram` (`Seat::engine`; `None` is Sovra): Cl, Cx, Gk, Oc,
+  Ag, S, and the first two letters of an engine Sovra has no letters for. Never read them
+  from a name on screen. `design::program_tone` gives the tile: amber, neutral, sky, teal,
+  pink, violet (`tiles.categories[3]`, `tiles.neutral`, `[1]`, `[5]`, `[4]`, `[0]`).
+  Without `.standing` it is the letters alone (the drawing's `miniAv`). With it, the ring
+  is whole for Needs and Ready, dashed for Stuck, one arc over a faint track for Working
+  and dotted for Idle, and Needs, Stuck and Ready get the solid 16 badge (dot,
+  exclamation mark in a rounded square, tick) with a halo in the colour of `.on(..)`.
+  Sizes: `AvatarSize::Line` 20, `Reply` 28 (`chat.avatar`), `Seat` 34, `Calm` 40, `Front`
+  52. The arc goes round only with `.turning(true)`, and stands still under reduced
+  motion.
+- **Tone pill.** 24 high, 10 to each side, the state's shape first, 12px medium words,
+  a count in bold.
+- **Key cap.** 17 high and at least 17 wide, radius 5, 10.5px semibold. It is not part
+  of a button's accessible name.
+- **Message pill.** Glass, at least 52 high, radius 26 (`chat.composer_radius`), the
+  violet edge and glow with `focused`. The chip is 32 high and at most 300 wide:
+  `ChipKind::To` on the plain button ground, `New` with a plus on the chosen ground,
+  `Answer` in the Needs tone, `Problem` in the Stuck tone. The send button is the round
+  36 arrow (`chat.send_size`), solid when `ready` and not pressable before.
+- **Status line.** `lead` in the text colour at medium weight, `rest` in the secondary
+  colour, 13px, on the subtle ground with a radius of 10. `LineKind::Held` has a clock
+  on the violet tint and a dashed edge; `Done` a tick on the green tint; `Problem` an
+  exclamation mark on the red tint; `About(standing)` that state's shape and a 3-wide
+  start edge in its colour. Buttons are added as children and stand at the end.
+
+Type, with the drawn size each role stands for:
+
+| Drawn | Role | Used for |
+| --- | --- | --- |
+| 10.5 | inside `key_cap` | key caps |
+| 11.5 | `TextRole::Fine` | a seat's second and third line, captions, times, the key bar |
+| 12 | `TextRole::Caption` | pills, headings of the rail, labels of the band |
+| 12.5 | `TextRole::Small` | a seat's name, card labels, chips, one-line rows, steps |
+| 13 | `TextRole::Note` | why Sovra asks, status lines, file paths, checks |
+| 13.5 | `TextRole::Detail` | the goal, buttons, a choice |
+| 14 / 14.5 | `TextRole::Body` | the card's line, the person's own message, the message box |
+| 15 | `TextRole::Reply` | what a session said |
+| 18 | `TextRole::Title` | the name of the session in front |
+| 28 | `TextRole::PageTitle` | the calm screen's heading |
+
+Grounds, which are three levels of one page (lines 17, 39): the title row, the presence
+bar and the key bar stand on `Surface::Chrome` (the drawing's `--side`), the page on
+`Surface::Canvas`, the rail and the status lines on `tokens.subtle`, and the card on
+`tokens.matte` (`--surface`). `Surface::ground(cx)` gives a surface's colour to something
+that has to take it, such as the halo of a badge.
+
+Sizes in `tokens.cockpit`, in the drawing's pixels:
+
+| Token | Value | Drawing |
+| --- | --- | --- |
+| `column_width`, `gutter` | 860, 28 | 176-177, 232, 241-242, 279, 287-288, 351-352 |
+| `band_pad` | 14 | 176, 178, 368 |
+| `title_height`, `presence_height` | 40, 82 | 139, 153 |
+| `seat_min_width` | 192 | 155 |
+| `ring`, `ring_calm`, `ring_front`, `avatar_small` | 34, 40, 52, 20 | 788, 1013, 958, 890 |
+| `rail_width`, `rail_pad` | 392, 18 | 306, 308, 353 |
+| `calm_name_width` | 210 | 359 |
+| `bubble_width` | 560 | 257 |
+| `pill_height`, `mark` | 24, 8 | 105-106 |
+| `chip_height`, `chip_max_width`, `box_min_height` | 32, 300, 52 | 288, 290 |
+| `line_mark`, `dismiss`, `turn_button` | 18, 26, 30 | 234, 191, 905 |
+| `key_cap`, `key_radius` | 17, 5 | 120 |
+| `edge` | 3 | 194, 237 |
+| `gap`, `gap_small` | 10, 5 | 180, 195, 232, 241, 369 |
+| `inset`, `inset_row`, `inset_seat` | 12, 7, 9 | 194, 201, 251, 311, 155 |
+| `chip_radius`, `line_radius`, `row_radius` | 7, 10, 12 | 129, 183, 155, 232, 201, 359 |
+| `idle_opacity` | 0.72 | 163 |
+
+Values the drawing shares with the rest of Sovra keep their existing names: radius 14
+is `radius.input`, 20 is `radius.card` and the bubble's `chat.user_bubble_radius`, 26
+is `chat.composer_radius`, 8 is `radius.small`; heights 28 and 36 are
+`layout.compact_control_height` and `layout.control_height`; the badge's 16 is
+`layout.badge_size`. Do not add a second name for a value in this table.
+
+
 ## Workflow picture
 
 `workflow_panel::BoardView` (`workflow_panel/board.rs`) draws a workflow as cards one under the

@@ -315,3 +315,60 @@ fn the_keys_row_stays_inside_the_page_where_it_first_shows(cx: &mut TestAppConte
     }
     assert!(shown >= 2, "the row shows from a wide page on: {shown}");
 }
+
+/// Each seat shows its program's letters in the ring of its state, at the drawn
+/// size whatever the window and the text size, and the session in front has
+/// its filled state pill.
+#[gpui_kit::test]
+fn each_seat_shows_its_program_and_how_it_stands_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = cockpit(cx, at);
+        desk.draw(cx, |window, cx| {
+            let side = design::tokens(cx).cockpit.ring.to_pixels(window.rem_size());
+            for (id, says) in [
+                ("one", "Claude, needs you"),
+                ("two", "Codex, stuck"),
+                ("three", "Grok, needs you"),
+                ("four", "Claude, ready"),
+                ("five", "Sovra, working"),
+                ("six", "Sovra, working"),
+            ] {
+                see_seat(window, id, cx);
+                let mark = window.find(format!("code-cockpit-seat-mark-{id}"));
+                assert_eq!(mark.label(), Some(says), "{id} at {at:?}");
+                let (bounds, seat) = (mark.bounds(), window.find(seat(id)).bounds());
+                assert!(
+                    (bounds.size.width - side).abs() < px(1.)
+                        && (bounds.size.height - side).abs() < px(1.),
+                    "the mark of {id} is the drawn size at {at:?}: {bounds:?}"
+                );
+                assert!(
+                    bounds.left() >= seat.left() - px(1.)
+                        && bounds.top() >= seat.top() - px(1.)
+                        && bounds.right() <= seat.right() + px(1.),
+                    "the mark of {id} is inside its seat at {at:?}: {bounds:?} in {seat:?}"
+                );
+            }
+            // The one in front has the same mark in its band, and its state as
+            // a filled pill that is read as a status.
+            reveal(window, "code-cockpit", "code-cockpit-focus", cx);
+            let front = window.find("code-cockpit-focus-mark-one");
+            assert_eq!(front.label(), Some("Claude, needs you"), "{at:?}");
+            let page = window.find("code-cockpit").bounds();
+            let pill = window.find("code-cockpit-pill");
+            assert!(label(window, "code-cockpit-pill").starts_with("Needs you"));
+            assert_eq!(pill.role(), Some(gpui_kit::Role::Status));
+            let height = design::tokens(cx)
+                .cockpit
+                .pill_height
+                .to_pixels(window.rem_size());
+            assert!(
+                (pill.bounds().size.height - height).abs() < px(1.)
+                    && pill.bounds().right() <= page.right() + px(1.),
+                "the pill is its drawn height, inside the page at {at:?}: {:?}",
+                pill.bounds()
+            );
+        });
+        none_sent(&desk, &format!("looking at the seats at {at:?}"));
+    }
+}

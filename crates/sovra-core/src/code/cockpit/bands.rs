@@ -53,6 +53,9 @@ pub struct Seat {
     pub place: String,
     /// `#3 Grok · Grok 4`, `#7 Sovra`, `#2 Codex`.
     pub who: String,
+    /// The program that does the work, by its id ([`AgentCard::engine`]). `None`
+    /// is Sovra's own helper. Its letters are [`monogram`].
+    pub engine: Option<String>,
     /// What it waits for, else what it is doing.
     pub doing: String,
     /// Why it waits. While this is set, it says how the seat looks and reads:
@@ -83,6 +86,7 @@ pub fn seats(
                 number: card.number,
                 place: card.seat_place().name,
                 who: who(card, model(card).as_deref()),
+                engine: card.engine.clone(),
                 doing: card
                     .asks
                     .first()
@@ -95,6 +99,30 @@ pub fn seats(
             }
         })
         .collect()
+}
+
+/// The letters a program is known by on its round mark: `Cl` for Claude, `Cx` for
+/// Codex, `Gk` for Grok, `Oc` for `OpenCode`, `Ag` for Antigravity and `S` for
+/// Sovra's own helper (`None`). A program Sovra has no letters for shows the
+/// first two letters of its id, so two unknown programs are still told apart.
+#[must_use]
+pub fn monogram(engine: Option<&str>) -> String {
+    let known = match engine {
+        None => "S",
+        Some("claude") => "Cl",
+        Some("codex") => "Cx",
+        Some("grok") => "Gk",
+        Some("opencode") => "Oc",
+        Some("antigravity") => "Ag",
+        Some(other) => {
+            let mut letters = other.chars().filter(|letter| letter.is_alphanumeric());
+            let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+            let second = letters.next().map(|letter| letter.to_ascii_lowercase());
+            let own: String = first.into_iter().chain(second).collect();
+            return if own.is_empty() { "?".to_owned() } else { own };
+        }
+    };
+    known.to_owned()
 }
 
 fn need_of(queue: &[Waiting], item: &Item) -> Option<Need> {

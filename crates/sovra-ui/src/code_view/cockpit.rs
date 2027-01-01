@@ -698,19 +698,9 @@ impl CodeView {
     }
 }
 
-/// The colour of a state, for its mark. The mark's shape says the same.
+/// The strong colour of a state, for its edge. A shape always says the same.
 fn tone(need: Option<Need>, state: AgentState, cx: &App) -> gpui_kit::Hsla {
-    let t = design::tokens(cx);
-    match (need, state) {
-        (Some(Need::Request), _) => cx.theme().warning,
-        (Some(Need::Stuck | Need::CheckFailing), _) => cx.theme().danger,
-        (Some(Need::Ready), _) => cx.theme().success,
-        (None, AgentState::Working) => cx.theme().link,
-        (
-            None,
-            AgentState::NeedsYou | AgentState::Stuck | AgentState::Finished | AgentState::Quiet,
-        ) => t.text_secondary,
-    }
+    design::Standing::of(need, state).tone(cx).line
 }
 
 /// The mark of a state: a bell, a warning, a tick, a spinner or a plain dot.

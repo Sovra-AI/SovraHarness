@@ -15,38 +15,24 @@ fn says(seat: &Seat) -> String {
     words
 }
 
-/// The round mark of a session: its number in a ring of its state's colour, with
-/// the state's own mark on it. Colour is never the only sign: the mark's shape
-/// says the state too.
-pub(super) fn ring(seat: &Seat, size: gpui_kit::Rems, cx: &App) -> gpui_kit::Div {
-    let t = design::tokens(cx);
-    div()
-        .relative()
-        .flex_shrink_0()
-        .size(size)
-        .child(
-            h_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .rounded(t.radius.pill)
-                .border_2()
-                .border_color(tone(seat.need, seat.state, cx))
-                .sovra_text(TextRole::Caption, cx)
-                .child(
-                    seat.number
-                        .map_or_else(|| "·".to_owned(), |number| number.to_string()),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .right_0()
-                .rounded(t.radius.pill)
-                .sovra_surface(Surface::Chrome, cx)
-                .child(mark(seat.need, seat.state, cx)),
-        )
+/// The round mark of a session: its program's letters in the ring of its state,
+/// with a badge when it needs the person, is stuck or is ready. `place` names
+/// where on the page the mark stands, so two marks of one session are told
+/// apart; `on` is the surface behind it. Colour is never the only sign: the
+/// ring's pattern and the badge's shape say the state too.
+pub(super) fn ring(
+    place: &str,
+    seat: &Seat,
+    size: design::AvatarSize,
+    on: Surface,
+) -> design::Avatar {
+    design::avatar(
+        format!("code-cockpit-{place}-mark-{}", seat.id),
+        seat.engine.as_deref(),
+        size,
+    )
+    .standing(design::Standing::of(seat.need, seat.state))
+    .on(on)
 }
 
 impl CodeView {
@@ -104,7 +90,7 @@ impl CodeView {
         let t = design::tokens(cx);
         let width = self.cockpit.width;
         let full = width >= design::WidthClass::Expanded;
-        let ring = ring(seat, t.cockpit.ring, cx);
+        let ring = ring("seat", seat, design::AvatarSize::Seat, Surface::Chrome);
         let mut body = h_flex()
             .w_full()
             .min_w_0()

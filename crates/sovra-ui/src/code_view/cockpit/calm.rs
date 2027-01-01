@@ -195,7 +195,12 @@ impl CodeView {
             .min_w_0()
             .items_center()
             .gap(t.space.small)
-            .child(presence::ring(seat, t.cockpit.ring, cx))
+            .child(presence::ring(
+                "calm",
+                seat,
+                design::AvatarSize::Seat,
+                Surface::Canvas,
+            ))
             .child(
                 h_flex()
                     .flex_1()

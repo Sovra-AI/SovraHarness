@@ -386,14 +386,7 @@ impl CodeView {
                         .flex_shrink_0()
                         .items_center()
                         .gap(t.space.hair)
-                        .child(
-                            div()
-                                .px(t.space.hair)
-                                .rounded(t.radius.small)
-                                .bg(t.subtle)
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(key),
-                        )
+                        .child(design::key_cap(key, design::KeyOn::Bar, cx))
                         .child(does)
                 }))
                 .into_any_element(),

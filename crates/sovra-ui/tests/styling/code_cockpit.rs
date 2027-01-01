@@ -95,6 +95,9 @@ fn in_front(window: &gpui_kit::Window, id: &str) -> bool {
 
 /// Brings a seat into the row's view, as scrolling the row would.
 fn see_seat(window: &mut gpui_kit::Window, id: &str, cx: &mut gpui_kit::App) {
+    // In a low window the page is one scroll, and the row of seats may have
+    // gone off its top: it is brought back before it is scrolled sideways.
+    reveal(window, "code-cockpit", "code-cockpit-presence", cx);
     reveal_across(window, "code-cockpit-presence", seat(id), cx);
 }
 

@@ -558,6 +558,40 @@ fn seats_keep_number_order_when_one_starts_needing_you() {
     assert_eq!(seats[0].place, PROJECT_FOLDER);
 }
 
+/// The round mark of a session is told by its program, from the engine the
+/// session runs on and never from the words of its name.
+#[test]
+fn a_seat_carries_its_engine_and_every_program_has_its_letters() {
+    let mut other = numbered("b", 2);
+    other.engine = Some("codex".into());
+    let desk = Desk::with(&[numbered("a", 1), other]);
+    let cards = desk.board.by_number();
+    let engines: Vec<_> = seats(&cards, &[], &no_model, None)
+        .into_iter()
+        .map(|seat| seat.engine)
+        .collect();
+    assert_eq!(engines, [None, Some("codex".to_owned())]);
+    let letters = |engine: Option<&str>| monogram(engine);
+    assert_eq!(letters(None), "S");
+    assert_eq!(letters(Some("claude")), "Cl");
+    assert_eq!(letters(Some("codex")), "Cx");
+    assert_eq!(letters(Some("grok")), "Gk");
+    assert_eq!(letters(Some("opencode")), "Oc");
+    assert_eq!(letters(Some("antigravity")), "Ag");
+    // A program Sovra has no letters for: its own first two, never another's.
+    assert_eq!(letters(Some("aider")), "Ai");
+    assert_eq!(letters(Some("q")), "Q");
+    assert_eq!(letters(Some("-")), "?");
+    // Every program Sovra can start has letters of its own.
+    let mut known: Vec<_> = crate::code::engine::ENGINES
+        .iter()
+        .map(|engine| monogram(Some(engine.id)))
+        .collect();
+    known.sort();
+    known.dedup();
+    assert_eq!(known.len(), crate::code::engine::ENGINES.len());
+}
+
 #[test]
 fn seat_who_has_no_model_when_none_is_known() {
     let mut other = numbered("b", 2);

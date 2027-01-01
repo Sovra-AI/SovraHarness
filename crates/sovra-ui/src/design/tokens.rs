@@ -325,31 +325,133 @@ pub struct DiffTokens {
     pub picker_width: Rems,
 }
 
-/// Code's Cockpit: the row of sessions over the one that needs the person.
+/// How a session stands on the Cockpit, in three colours: the strong one of its
+/// ring, its badge and the edge of its card, and a ground with the ink that is read
+/// on it for pills, the key file and lettered tiles. Each ink is at 4.5:1 or better
+/// on its ground in both themes. A shape always says the same as the colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StateTone {
+    pub line: Hsla,
+    pub ground: Hsla,
+    pub ink: Hsla,
+}
+
+/// One [`StateTone`] for each way a session stands. A failing check looks as
+/// stuck does.
+#[derive(Debug, Clone, Copy)]
+pub struct StateTones {
+    pub needs: StateTone,
+    pub stuck: StateTone,
+    pub ready: StateTone,
+    pub working: StateTone,
+    pub idle: StateTone,
+}
+
+/// Code's Cockpit: the row of sessions over the one that needs the person. The
+/// sizes are the chosen drawing's, in its reference pixels; `docs/styling.md` →
+/// Cockpit pieces says which line of the drawing each comes from.
 #[derive(Debug, Clone, Copy)]
 pub struct CockpitTokens {
+    /// What is read on the page, in one column: the band, the card, the lines,
+    /// the conversation and the message box share it.
+    pub column_width: Rems,
+    /// Beside that column, on both sides.
+    pub gutter: Rems,
+    /// Above and below the band of the session in front; between the hints of the
+    /// key bar.
+    pub band_pad: Rems,
+    /// The row with the project's name over the seats.
+    pub title_height: Rems,
+    /// The presence bar. It grows with the text size; this is its least.
+    pub presence_height: Rems,
     /// The widest a seat of the presence bar gets, and what it starts from before
     /// the seats share a wide pane.
     pub seat_width: Rems,
     /// The least a seat with its words takes; past that the row scrolls sideways.
     pub seat_min_width: Rems,
-    /// The round mark of a seat, with the session's number in it.
+    /// The round mark of a seat, with the program's letters in it.
     pub ring: Rems,
+    /// The same in a row of the calm screen.
+    pub ring_calm: Rems,
     /// The same mark on the session in front.
     pub ring_front: Rems,
+    /// A program's letters before one line of the conversation. Beside a whole
+    /// reply they are `chat.avatar`.
+    pub avatar_small: Rems,
     /// The column of the words "Goal" and "You last said" before what they name.
     pub label_width: Rems,
+    /// The name of a session's place in a row of the calm screen.
+    pub calm_name_width: Rems,
     /// How solid the answers of the card are while a press would not count yet:
     /// the moment after the screen moved to another session.
     pub unarmed_opacity: f32,
+    /// How solid the words of a seat are when its session is idle.
+    pub idle_opacity: f32,
     /// The rail of files and changes beside the card, on a large page.
     pub rail_width: Rems,
     /// The same where the page has just room enough to keep it beside the card.
     pub rail_width_narrow: Rems,
+    /// Inside the rail, to its sides; between the round mark and the heading of
+    /// the calm screen.
+    pub rail_pad: Rems,
     /// The round mark over the screen that has no session in front.
     pub calm_mark: Rems,
     /// The least the conversation under the card keeps of a short page.
     pub talk_min_height: Rems,
+    /// The widest the person's own message gets in the conversation.
+    pub bubble_width: Rems,
+    /// A state pill and a count chip.
+    pub pill_height: Rems,
+    /// The chip in the message box that says who the message is for.
+    pub chip_height: Rems,
+    pub chip_max_width: Rems,
+    /// The least the message box is high: one line of words in the glass pill.
+    pub box_min_height: Rems,
+    /// The shape before the words of a pill: a dot, a triangle, a tick.
+    pub mark: Rems,
+    /// The round tinted mark before a status line, and before a check.
+    pub line_mark: Rems,
+    /// A key cap: as high, and at least as wide.
+    pub key_cap: Rems,
+    /// The round button that puts a status line away.
+    pub dismiss: Rems,
+    /// The round previous and next buttons of the band.
+    pub turn_button: Rems,
+    /// The coloured start edge of the card and of a line about a session.
+    pub edge: Rems,
+    /// Between the parts of a row: a label and its words, a mark and its sentence.
+    pub gap: Rems,
+    /// Between the rows of the conversation, and inside one hint of the key bar.
+    pub gap_small: Rems,
+    /// Inside the card and a choice; between a program's letters and a reply.
+    pub inset: Rems,
+    /// Above and below a file row and the words of a status line.
+    pub inset_row: Rems,
+    /// Around a seat and between its mark and its words.
+    pub inset_seat: Rems,
+    /// The letters in a program's mark, as a share of the mark's size.
+    pub monogram_share: f32,
+    /// How far in from the ring the disc with the letters starts, as a share.
+    pub monogram_inset: f32,
+    /// The thickness of the ring, as a share of the mark's size.
+    pub ring_share: f32,
+    pub key_radius: Pixels,
+    /// A place chip and a lettered tile.
+    pub chip_radius: Pixels,
+    /// A status line, the tab of the seat in front and a file row.
+    pub line_radius: Pixels,
+    /// A choice, and a row of the calm screen.
+    pub row_radius: Pixels,
+    pub tones: StateTones,
+    /// The sign in a solid badge, on every state's strong colour.
+    pub badge_ink: Hsla,
+    /// Behind a key cap in a plain button, and in the filled one.
+    pub key_ground: Hsla,
+    pub key_ground_primary: Hsla,
+    pub key_opacity: f32,
+    /// The dashed edge of a line that still waits, and of the calm mark on
+    /// **All sessions**: the edge of a control, which is seen on every ground.
+    pub control_edge: Hsla,
 }
 
 impl SovraTokens {
@@ -506,18 +608,122 @@ fn build_tokens(cx: &App) -> SovraTokens {
     };
     let green = colour(0x22_c5_5e);
     let red = colour(0xef_44_44);
+    let tiles = {
+        // Light: pale wash with a deep ink. Dark: the hue at low strength on the
+        // canvas with a light ink. Both keep the ink at 4.5:1 or better.
+        let tone = |hue: u32, light_ink: u32, dark_ink: u32| TileTone {
+            background: if dark {
+                canvas.blend(colour(hue).alpha(0.2))
+            } else {
+                colour(WHITE).blend(colour(hue).alpha(0.13))
+            },
+            foreground: colour(if dark { dark_ink } else { light_ink }),
+        };
+        TileTokens {
+            neutral: tone(0x64_74_8b, 0x33_41_55, 0xcb_d5_e1),
+            categories: [
+                tone(VIOLET, VIOLET_DEEP, 0xc4_b5_fd),
+                tone(0x0e_a5_e9, 0x07_59_85, 0x7d_d3_fc),
+                tone(0x22_c5_5e, 0x16_65_34, 0x86_ef_ac),
+                tone(0xf5_9e_0b, 0x92_40_0e, 0xfc_d3_4d),
+                tone(0xf4_72_b6, 0x9d_17_4d, 0xf9_a8_d4),
+                tone(0x14_b8_a6, 0x11_5e_59, 0x5e_ea_d4),
+            ],
+        }
+    };
+    let status_pill_background = if dark {
+        canvas.blend(colour(0x22_c5_5e).alpha(0.18))
+    } else {
+        colour(0xdc_fc_e7)
+    };
+    let thinking_pill = if dark {
+        canvas.blend(colour(VIOLET_LIGHT).alpha(0.12))
+    } else {
+        colour(0xf1_ea_ff)
+    };
     SovraTokens {
         cockpit: CockpitTokens {
+            column_width: rem(860.),
+            gutter: rem(28.),
+            band_pad: rem(14.),
+            title_height: rem(40.),
+            presence_height: rem(82.),
             seat_width: rem(256.),
             seat_min_width: rem(192.),
-            ring: rem(32.),
+            ring: rem(34.),
+            ring_calm: rem(40.),
             ring_front: rem(52.),
+            avatar_small: rem(20.),
             label_width: rem(86.),
+            calm_name_width: rem(210.),
             unarmed_opacity: 0.4,
-            rail_width: rem(352.),
+            idle_opacity: 0.72,
+            rail_width: rem(392.),
             rail_width_narrow: rem(272.),
+            rail_pad: rem(18.),
             calm_mark: rem(48.),
             talk_min_height: rem(160.),
+            bubble_width: rem(560.),
+            pill_height: rem(24.),
+            chip_height: rem(32.),
+            chip_max_width: rem(300.),
+            box_min_height: rem(52.),
+            mark: rem(8.),
+            line_mark: rem(18.),
+            key_cap: rem(17.),
+            dismiss: rem(26.),
+            turn_button: rem(30.),
+            edge: rem(3.),
+            gap: rem(10.),
+            gap_small: rem(5.),
+            inset: rem(12.),
+            inset_row: rem(7.),
+            inset_seat: rem(9.),
+            monogram_share: 0.29,
+            monogram_inset: 0.13,
+            ring_share: 2.6 / 44.,
+            key_radius: radius(5.),
+            chip_radius: radius(7.),
+            line_radius: radius(10.),
+            row_radius: radius(12.),
+            tones: StateTones {
+                needs: StateTone {
+                    line: colour(p.warning),
+                    ground: colour(if dark { 0x36_26_0f } else { 0xfd_ee_d2 }),
+                    ink: tiles.categories[3].foreground,
+                },
+                stuck: StateTone {
+                    line: colour(p.danger),
+                    ground: colour(if dark { 0x32_20_27 } else { 0xf5_e6_ea }),
+                    ink: colour(p.danger),
+                },
+                ready: StateTone {
+                    line: colour(p.success),
+                    ground: status_pill_background,
+                    ink: tiles.categories[2].foreground,
+                },
+                working: StateTone {
+                    line: colour(VIOLET_LIGHT),
+                    ground: thinking_pill,
+                    ink: tiles.categories[0].foreground,
+                },
+                idle: StateTone {
+                    line: colour(p.control_border),
+                    ground: cx.theme().button,
+                    ink: colour(p.muted_text),
+                },
+            },
+            // The drawing's dark sign on every strong colour; the light theme's
+            // strong colours are deep, so the sign on them is white.
+            badge_ink: colour(if dark { 0x0b_09_10 } else { WHITE }),
+            key_ground: if dark {
+                colour(WHITE).alpha(0.16)
+            } else {
+                colour(p.text).alpha(0.10)
+            },
+            key_ground_primary: colour(WHITE).alpha(0.22),
+            key_opacity: 0.85,
+            control_edge: colour(p.control_border),
         },
         diff: DiffTokens {
             added_background: green.alpha(if dark { 0.16 } else { 0.12 }),
@@ -559,29 +765,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             sky: colour(0x0e_a5_e9),
             slate: colour(0x64_74_8b),
         },
-        tiles: {
-            // Light: pale wash with a deep ink. Dark: the hue at low strength on the
-            // canvas with a light ink. Both keep the ink at 4.5:1 or better.
-            let tone = |hue: u32, light_ink: u32, dark_ink: u32| TileTone {
-                background: if dark {
-                    canvas.blend(colour(hue).alpha(0.2))
-                } else {
-                    colour(WHITE).blend(colour(hue).alpha(0.13))
-                },
-                foreground: colour(if dark { dark_ink } else { light_ink }),
-            };
-            TileTokens {
-                neutral: tone(0x64_74_8b, 0x33_41_55, 0xcb_d5_e1),
-                categories: [
-                    tone(VIOLET, VIOLET_DEEP, 0xc4_b5_fd),
-                    tone(0x0e_a5_e9, 0x07_59_85, 0x7d_d3_fc),
-                    tone(0x22_c5_5e, 0x16_65_34, 0x86_ef_ac),
-                    tone(0xf5_9e_0b, 0x92_40_0e, 0xfc_d3_4d),
-                    tone(0xf4_72_b6, 0x9d_17_4d, 0xf9_a8_d4),
-                    tone(0x14_b8_a6, 0x11_5e_59, 0x5e_ea_d4),
-                ],
-            }
-        },
+        tiles,
         space: SpaceTokens {
             hair: rem(2.),
             compact: rem(4.),
@@ -691,11 +875,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
             user_bubble_tail_radius: radius(6.),
             user_bubble_shadow: shadow(0., 0., 0., 0.),
             avatar_ring: colour(VIOLET_LIGHT).alpha(0.55),
-            thinking_pill: if dark {
-                canvas.blend(colour(VIOLET_LIGHT).alpha(0.12))
-            } else {
-                colour(0xf1_ea_ff)
-            },
+            thinking_pill,
             thinking_rule: colour(VIOLET_LIGHT).alpha(0.3),
             thinking_max_height: rem(240.),
             terminal_output_max_height: rem(320.),
@@ -828,11 +1008,7 @@ fn build_tokens(cx: &App) -> SovraTokens {
         nav_active_background: colour(p.hover),
         speech: colour(p.speech),
         speech_foreground: colour(p.speech_text),
-        status_pill_background: if dark {
-            canvas.blend(colour(0x22_c5_5e).alpha(0.18))
-        } else {
-            colour(0xdc_fc_e7)
-        },
+        status_pill_background,
         // Code and diffs sit on a surface barely lifted from the canvas, as editors do.
         code_background: if dark {
             layer(0.035)

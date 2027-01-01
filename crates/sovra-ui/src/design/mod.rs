@@ -3,6 +3,7 @@
 //! GPUI components read `cx.theme()`; app-owned surfaces use [`tokens`] and
 //! [`SovraStyled`]. All raw visual values belong in this module tree.
 
+mod cockpit;
 pub(crate) mod library;
 mod logo;
 mod moments;
@@ -28,6 +29,11 @@ use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, highlighter::HighlightT
 use gpui_kit::{App, Global};
 use sovra_core::models::{ChromeKey, UiLanguage};
 
+pub use cockpit::{
+    Avatar, AvatarSize, ChipKind, KeyOn, LineKind, Piece, Standing, StateMark, avatar, key_cap,
+    message_chip, message_pill, program_tone, round_fill_button, send_button, state_mark,
+    status_line, tone_pill, tone_pill_button,
+};
 pub(crate) use logo::logo;
 pub use paragraph::paragraph;
 pub use popup::{PopupSide, Spot, popup};
@@ -58,8 +64,8 @@ pub(crate) use styles::{
     with_soft_corners,
 };
 pub use tokens::{
-    AccentTokens, ChatTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens, SovraTokens,
-    SpaceTokens, TileTokens, TileTone, tokens,
+    AccentTokens, ChatTokens, CockpitTokens, GraphTokens, LayoutTokens, MotionTokens, RadiusTokens,
+    SovraTokens, SpaceTokens, StateTone, StateTones, TileTokens, TileTone, tokens,
 };
 pub use workflow::{BoardTokens, KindTone, KindTones, dots};
 pub(crate) use workflow::{choices_in_a_row, whole_columns, whole_table};
