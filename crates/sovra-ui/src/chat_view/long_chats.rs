@@ -8,9 +8,10 @@ mod tests {
     use std::time::Duration;
 
     use gpui_kit::component::Root;
-    use gpui_kit::{
-        AppContext as _, Entity, Focusable as _, TestAppContext, WindowHandle, px, size,
-    };
+    // Only the measuring test focuses the message box, and it is built on Linux alone.
+    #[cfg(target_os = "linux")]
+    use gpui_kit::Focusable as _;
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
     use sovra_core::chat_media::{ChatMediaItem, ChatMediaKind, ChatMediaSource};
     use sovra_core::mcp::{McpEvent, McpState};
     use sovra_core::work::{StepKind, StepState, WorkActivity, WorkStep};
@@ -179,6 +180,7 @@ mod tests {
             );
         }
 
+        #[cfg(target_os = "linux")]
         fn letter(&self, cx: &mut TestAppContext) {
             cx.simulate_keystrokes(self.window.into(), "a");
         }
