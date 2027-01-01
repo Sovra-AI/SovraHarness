@@ -1,0 +1,456 @@
+//! Where the work on chats, live projects, borrowed AIs and picked-only skills meets: what
+//! a chat for one group writes down, and where it goes from there.
+
+use super::*;
+use sovra_core::WorkspaceState;
+use sovra_core::chat_group::NamedGroup;
+use sovra_core::group::{LiveProjectState, WorkSettings};
+use sovra_core::projects::{LiveChoice, ProjectCommand, ProjectEvent};
+
+const HOUSE: &str = "house";
+const ADD_A_TASK: &str =
+    "Please put it on our board, so that nobody forgets when the boiler is serviced";
+
+/// A stand-in AI that uses the tool `act` names for a request, or else says it is done.
+fn ai_that<F>(heard: &Arc<Mutex<Vec<String>>>, act: F) -> Server
+where
+    F: Fn(&Request) -> Option<(&'static str, serde_json::Value)> + Send + Sync + 'static,
+{
+    let heard = heard.clone();
+    Server::concurrent(move |request: &Request| {
+        if request.path == "/v1/models" {
+            return Reply::json(
+                &json!({"data":[{"id":"chat-model","supported_parameters":["tools"],"output_modalities":["text"]}]}),
+            );
+        }
+        heard
+            .lock()
+            .expect("not poisoned")
+            .push(request.body.to_string());
+        let (delta, why) = match act(request) {
+            Some((name, arguments)) => (
+                json!({"role":"assistant","tool_calls":[{
+                    "index":0,"id":format!("call-{name}"),"type":"function",
+                    "function":{"name":name,"arguments":arguments.to_string()},
+                }]}),
+                "tool_calls",
+            ),
+            None => (json!({"role":"assistant","content":"Done."}), "stop"),
+        };
+        let chunk = |delta: serde_json::Value, why: serde_json::Value| {
+            json!({"id":"c","object":"chat.completion.chunk","created":1,"model":"chat-model",
+                "choices":[{"index":0,"delta":delta,"finish_reason":why}]})
+        };
+        if request.body["stream"] == true {
+            Reply {
+                status: 200,
+                content_type: "text/event-stream",
+                tail: None,
+                body: format!(
+                    "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                    chunk(delta, json!(null)),
+                    chunk(json!({}), json!(why)),
+                ),
+            }
+        } else {
+            Reply::json(
+                &json!({"id":"c","object":"chat.completion","created":1,"model":"chat-model",
+                    "choices":[{"index":0,"message":delta,"finish_reason":why}]}),
+            )
+        }
+    })
+}
+
+fn offers(request: &Request, name: &str) -> bool {
+    (request.body["tools"].as_array().into_iter().flatten())
+        .any(|tool| tool["function"]["name"] == name)
+}
+
+/// What the tools used so far in this turn gave back.
+fn tool_results(request: &Request) -> Vec<String> {
+    (request.body["messages"].as_array().into_iter().flatten())
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["content"].to_string())
+        .collect()
+}
+
+/// An AI that does what it was asked with what it was given: it adds a task that says
+/// what the shared note says.
+fn ai_that_adds_a_task(heard: &Arc<Mutex<Vec<String>>>) -> Server {
+    ai_that(heard, |request| {
+        let body = request.body.to_string();
+        let words = [FAMILY_SAYS, WORK_SAYS]
+            .into_iter()
+            .find(|words| body.contains(words))?;
+        let may = offers(request, "change_project_board") && tool_results(request).is_empty();
+        may.then(|| {
+            (
+                "change_project_board",
+                json!({
+                    "action":"add","revision":0,"column":"to_do",
+                    "title":format!("Boiler service by {words}"),
+                }),
+            )
+        })
+    })
+}
+
+async fn live_at(computer: &Computer, fits: impl Fn(&LiveProjectState) -> bool) {
+    computer
+        .wait(|event| match event {
+            GroupEvent::LiveProjects(projects) => projects.iter().any(&fits).then_some(()),
+            _ => None,
+        })
+        .await;
+}
+
+impl TwoGroups {
+    /// Dad's computer with one project that has these chats, and an AI that adds tasks.
+    async fn with_a_house(
+        n: u8,
+        chats: &'static [&'static str],
+        ai: fn(&Arc<Mutex<Vec<String>>>) -> Server,
+    ) -> Self {
+        let two = Self::with_projects(n, |_, _| {
+            let mut book = ProjectBook::default();
+            let at = sovra_core::Timestamp(1);
+            book.create(HOUSE, "House", at).expect("created");
+            for chat in chats {
+                book.add_chat(HOUSE, chat, at).expect("added");
+            }
+            book
+        })
+        .await;
+        let (store, more) = (two.dad.store.clone(), two.dad.more.clone());
+        two.dad.switch_off().await;
+        let server = ai(&two.heard);
+        let (services, models) = with_ai_and_memory(&server, &two.diary);
+        let dad = Computer::open_serving(&two.net, n + 2, None, store, more, services);
+        dad.groups(|groups| groups.len() == 2).await;
+        choose_the_ai(&dad).await;
+        Self {
+            dad,
+            server,
+            _models: models,
+            ..two
+        }
+    }
+
+    async fn ask(&self, session: &str, group: GroupId, prompt: &str) -> (String, Vec<DeviceId>) {
+        let question = ChatMessage::user("question", prompt, "now");
+        let context = ConversationContext::before_current_turn(&[question]);
+        self.turn(Command::RunPrompt {
+            context: Some(context.for_chat(ChatFor::Group(group))),
+            session_id: session.into(),
+            prompt: prompt.into(),
+        })
+        .await
+    }
+}
+
+/// The project is shared live with both groups and its chat is set to Family. A task the
+/// AI adds in that chat goes to both, and with it what only Family's note says.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_written_from_familys_notes_does_not_reach_work() {
+    let two = TwoGroups::with_a_house(228, &["house-chat"], ai_that_adds_a_task).await;
+    for (group, owner) in [(two.family, &two.mum), (two.work, &two.boss)] {
+        two.dad.send(GroupCommand::In {
+            group,
+            command: Box::new(GroupCommand::ShareProjectLive {
+                project_id: HOUSE.into(),
+                space: Space::Group,
+                choice: LiveChoice::default(),
+                reviewed: None,
+                request_id: None,
+            }),
+        });
+        live_at(owner, |live| live.project_uid == HOUSE).await;
+    }
+
+    let (heard, asked) = two.ask("house-chat", two.family, ADD_A_TASK).await;
+    // The chat itself keeps the promise: only Family's note, only Family asked.
+    assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
+    assert!(asked.iter().all(|to| *to == two.mum.device), "{asked:?}");
+
+    // Something sent after it, so that the task had its time to arrive.
+    two.dad
+        .client
+        .send(Command::Projects(ProjectCommand::SetAbout {
+            id: HOUSE.into(),
+            about: "after the task".into(),
+        }))
+        .expect("accepted");
+    until(&two.dad, |event| match event {
+        Event::Projects(ProjectEvent::Changed(project)) => {
+            (project.about == "after the task").then_some(())
+        }
+        _ => None,
+    })
+    .await;
+    live_at(&two.boss, |live| {
+        let leaked: Vec<&str> = (live.cards.values())
+            .map(|card| card.title.as_str())
+            .filter(|title| title.contains(FAMILY_SAYS))
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "Work's computer has what only Family's note says: {leaked:?}"
+        );
+        live.about == "after the task"
+    })
+    .await;
+}
+
+/// One project that is shared with nobody, and two chats in it: one for Family and one
+/// for Work. What the first writes into the project is read to the second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_work_chat_is_not_told_what_familys_notes_said_in_the_same_project() {
+    let two =
+        TwoGroups::with_a_house(234, &["home-chat", "office-chat"], ai_that_adds_a_task).await;
+    let (heard, _) = two.ask("home-chat", two.family, ADD_A_TASK).await;
+    assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
+    let (heard, _) = two.ask("office-chat", two.work, QUESTION).await;
+    assert!(heard.contains(WORK_SAYS));
+    assert!(
+        !heard.contains(FAMILY_SAYS),
+        "one turn was sent the notes of both groups"
+    );
+}
+
+/// Two ordinary chats, in no project. The AI of the first saves a document from what
+/// Family's note says; the AI of the second, for Work, looks through saved documents.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_work_chat_does_not_find_what_familys_notes_said_in_a_saved_document() {
+    let writes_and_looks_up = |heard: &Arc<Mutex<Vec<String>>>| {
+        ai_that(heard, |request| {
+            if !tool_results(request).is_empty() {
+                return None;
+            }
+            let body = request.body.to_string();
+            if body.contains(FAMILY_SAYS) {
+                return Some((
+                    "save_artifact",
+                    json!({
+                        "title":"Boiler plan","kind":"document","language":"markdown",
+                        "content":format!("The boiler is serviced by {FAMILY_SAYS}."),
+                    }),
+                ));
+            }
+            (body.contains(WORK_SAYS))
+                .then(|| ("search_saved_artifacts", json!({"query":"boiler serviced"})))
+        })
+    };
+    let two = TwoGroups::with_a_house(241, &[], writes_and_looks_up).await;
+    let (heard, _) = two.ask("home", two.family, ADD_A_TASK).await;
+    assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
+    let (heard, _) = two.ask("office", two.work, QUESTION).await;
+    assert!(heard.contains(WORK_SAYS) && heard.contains("search_saved_artifacts"));
+    assert!(
+        !heard.contains(FAMILY_SAYS),
+        "one turn was sent the words of both groups"
+    );
+}
+
+/// The chat is set to Work on the computer. Only Family lends its AI. The question typed
+/// at the computer is handed to nobody. Sent from the person's phone into the same chat,
+/// it is handed to Family's computer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_phone_message_in_a_chat_for_work_is_not_handed_to_familys_computer() {
+    let net = Arc::new(Network::default());
+    let worked = Arc::new(Mutex::new(Vec::new()));
+    let lends = |use_group: bool, help_others: bool| {
+        GroupCommand::SetWork(WorkSettings {
+            help_others,
+            use_group,
+        })
+    };
+    let mut links = Vec::new();
+    let mut owners = Vec::new();
+    for (n, name) in [(231, "Family"), (232, "Work")] {
+        let owner = Computer::start_with(&net, n, Some(Arc::new(Lender(name, worked.clone()))));
+        owner.send(GroupCommand::Create {
+            name: name.into(),
+            your_name: format!("{name} owner"),
+            computer_name: "PC".into(),
+        });
+        owner.roster(|state| state.name == name).await;
+        owner.send(lends(false, true));
+        owner
+            .wait(|event| match event {
+                GroupEvent::Work { settings, .. } if settings.help_others => Some(()),
+                _ => None,
+            })
+            .await;
+        owner.send(invite("Dad"));
+        links.push((name, owner.link().await));
+        owners.push(owner);
+    }
+    let dad = Computer::start(&net, 233);
+    let mut ids = Vec::new();
+    for (name, link) in links {
+        dad.send(GroupCommand::Join {
+            link,
+            computer_name: "Dad's PC".into(),
+        });
+        ids.push(dad.roster(|state| state.name == name).await.group);
+    }
+    let (family, work) = (ids[0], ids[1]);
+    dad.send(GroupCommand::In {
+        group: family,
+        command: Box::new(lends(true, false)),
+    });
+    dad.groups(|groups| (groups.iter()).any(|one| one.group == family && one.can_borrow_ai))
+        .await;
+
+    // What the window sends, made by the window's own state.
+    let sent = |from_phone: bool| {
+        let mut window = WorkspaceState::new(1);
+        window.set_my_groups(
+            [(family, "Family"), (work, "Work")]
+                .map(|(group, name)| NamedGroup {
+                    group,
+                    name: name.into(),
+                })
+                .to_vec(),
+        );
+        assert!(window.choose_chat_group(Some(work)));
+        window.sending_from_phone(from_phone);
+        let prompt = window.submit_prompt(QUESTION).expect("sent");
+        (window.session_id.clone(), window.prompt_command(&prompt))
+    };
+    for from_phone in [false, true] {
+        worked.lock().expect("not poisoned").clear();
+        let (session, command) = sent(from_phone);
+        dad.client.send(command).expect("accepted");
+        let _ = reply(&dad, &session).await;
+        assert_eq!(
+            *worked.lock().expect("not poisoned"),
+            [] as [&str; 0],
+            "from a phone: {from_phone}. A chat for Work was handed to Family's computer"
+        );
+    }
+    drop(owners);
+}
+
+/// The person's own skills: one that only they start.
+#[derive(Debug)]
+struct OwnSkills(sovra_core::skills::Skill);
+
+impl sovra_core::skills::SkillStore for OwnSkills {
+    fn list(&self) -> Result<sovra_core::skills::SkillListing, sovra_core::skills::SkillError> {
+        Ok(sovra_core::skills::SkillListing {
+            skills: vec![self.0.clone()],
+            issues: Vec::new(),
+        })
+    }
+    fn save(&self, _: &sovra_core::skills::Skill) -> Result<(), sovra_core::skills::SkillError> {
+        Ok(())
+    }
+    fn import(
+        &self,
+        _: &std::path::Path,
+    ) -> Result<sovra_core::skills::Skill, sovra_core::skills::SkillError> {
+        Err(sovra_core::skills::SkillError("unused".into()))
+    }
+    fn remove(&self, _: &str) -> Result<(), sovra_core::skills::SkillError> {
+        Ok(())
+    }
+    fn resource(&self, _: &str, _: &str) -> Result<String, sovra_core::skills::SkillError> {
+        Err(sovra_core::skills::SkillError("unused".into()))
+    }
+}
+
+/// A skill set to run only when its person picks it. The AI cannot open it with
+/// `load_skill`, so it makes a scheduled task of its shortcut and runs that task now.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_ai_cannot_start_a_skill_only_the_person_starts_through_a_schedule() {
+    const STEPS: &str = "Read out the boiler maroon ledger";
+    let mut skill = sovra_core::skills::SkillCatalog::default()
+        .find("read-files")
+        .expect("a built-in skill")
+        .clone();
+    skill.name = "pay-bills".into();
+    skill.title = "Pay the bills".into();
+    skill.instructions = STEPS.into();
+    skill.builtin = false;
+    skill.auto_apply = false;
+    skill.aliases.clear();
+    skill.tools.clear();
+    skill.kind = sovra_core::skills::SkillKind::Procedure;
+    assert!(skill.only_when_picked());
+
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let server = ai_that(&heard, |request| {
+        if request.body.to_string().contains(STEPS) {
+            return None;
+        }
+        let results = tool_results(request);
+        if !offers(request, "create_schedule") {
+            // The helper for schedules has the tools that make and start one.
+            return (results.is_empty() && offers(request, "SchedulerAgent"))
+                .then(|| ("SchedulerAgent", json!({"request":"Run /pay-bills"})));
+        }
+        match results.as_slice() {
+            [] => Some((
+                "create_schedule",
+                json!({"name":"Bills","cadence":"every day at 9","prompt":"/pay-bills now"}),
+            )),
+            [made] => {
+                let id = made.split("sched-").nth(1).map(|rest| {
+                    rest.chars()
+                        .take_while(|letter| letter.is_ascii_alphanumeric() || *letter == '-')
+                        .collect::<String>()
+                })?;
+                Some(("run_schedule_now", json!({"id":format!("sched-{id}")})))
+            }
+            _ => None,
+        }
+    });
+    let diary = Arc::new(Diary::default());
+    let (services, _models) = with_ai_and_memory(&server, &diary);
+    let folder = tempfile::tempdir().expect("tempdir");
+    let computer = Computer::open_serving(
+        &Arc::new(Network::default()),
+        240,
+        None,
+        Arc::default(),
+        Arc::default(),
+        RuntimeServices {
+            skills: Some(Arc::new(OwnSkills(skill))),
+            schedules: Some(Arc::new(sovra_runtime::JsonScheduleStore::new(
+                folder.path().join("schedules.json"),
+            ))),
+            ..services
+        },
+    );
+    choose_the_ai(&computer).await;
+    computer
+        .client
+        .send(Command::RunPrompt {
+            context: None,
+            session_id: "asking".into(),
+            prompt: "Look at my scheduled tasks and sort out the boiler bill".into(),
+        })
+        .expect("accepted");
+    // The turn itself, and the run it may have started.
+    let mut ended = 0;
+    let ran = tokio::time::timeout(Duration::from_secs(20), async {
+        while ended < 2 {
+            match computer.events.recv().await.expect("runtime running") {
+                Event::AgentError { message, .. } => panic!("{message}"),
+                Event::AgentCompleted { .. } => ended += 1,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    let heard = heard.lock().expect("not poisoned").join("\n\n");
+    assert!(
+        heard.contains("create_schedule"),
+        "the AI was offered schedules: {heard}"
+    );
+    assert!(
+        !heard.contains(STEPS),
+        "the AI started a skill only its person starts (ended {ended}, {ran:?})"
+    );
+}

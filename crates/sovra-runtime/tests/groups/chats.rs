@@ -22,6 +22,9 @@ use sovra_core::{
 use sovra_providers::{CompatibleProvider, CredentialStore, ModelRepository, SavedModels};
 use sovra_runtime::ModelsConfig;
 
+#[path = "chats/two_places.rs"]
+mod two_places;
+
 /// Words that only Mum's note in Family has, and only the boss's in Work.
 const FAMILY_SAYS: &str = "zebra lantern";
 const WORK_SAYS: &str = "copper falcon";
@@ -91,6 +94,13 @@ impl sovra_core::MemoryStore for Diary {
                     .map_err(|error| MemoryError::Backend(error.0))
             })
             .collect()
+    }
+    async fn save_record(
+        &self,
+        _: &sovra_core::records::RecordRow,
+        _: u64,
+    ) -> Result<(), MemoryError> {
+        Ok(())
     }
     async fn health(&self) -> Result<(), MemoryError> {
         Ok(())
