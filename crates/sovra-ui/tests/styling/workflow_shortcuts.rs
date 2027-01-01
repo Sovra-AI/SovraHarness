@@ -707,6 +707,11 @@ fn the_chat_says_why_the_name_started_nothing(cx: &mut TestAppContext) {
     // not said again.
     show_skills(&desk, cx);
     desk.with(cx, |window, cx| {
+        // Only the cards near what is on screen are drawn.
+        super::skills_example::look_through(window, cx, |window| {
+            window.try_find(("workflow-card-run", 0usize)).map(drop)
+        })
+        .expect("the workflow is on the Skills page");
         reveal(window, PAGE, ("workflow-card-run", 0usize), cx);
         window.click(("workflow-card-run", 0usize), cx);
     });

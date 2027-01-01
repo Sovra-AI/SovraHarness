@@ -32,6 +32,7 @@ use super::{
 };
 use crate::RuntimeClient;
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::near_rows::{NearRows, row_key};
 use crate::widgets::record_fields::{input, now, textarea};
 
 /// The colours a board can have, in the order the phones use.
@@ -80,6 +81,9 @@ pub(super) struct BoardState {
     refused: Option<String>,
     /// The card that was ticked or moved last, and when.
     pressed: Option<(u64, std::time::Instant)>,
+    /// The cards of each column.
+    lanes: [NearRows; BoardColumn::ALL.len()],
+    archive: NearRows,
 }
 
 struct BoardForm {
@@ -1310,15 +1314,14 @@ impl ProjectsView {
         if self.board.archived && !editing {
             board = board
                 .child(section_title("board-archive-heading", "Archived tasks", cx))
-                .child(
-                    v_flex().w_full().min_w_0().gap(t.space.small).children(
-                        active
-                            .cards
-                            .iter()
-                            .filter(|c| c.archived)
-                            .map(|card| self.board_card(project, active, card, editing, cx)),
-                    ),
-                );
+                .child(self.cards(
+                    &self.board.archive,
+                    project,
+                    active,
+                    |card| card.archived,
+                    editing,
+                    cx,
+                ));
         }
         let lanes = BoardColumn::ALL
             .into_iter()
@@ -1353,7 +1356,7 @@ impl ProjectsView {
             .cards
             .iter()
             .filter(|c| !c.archived && c.column == column);
-        let count = cards.clone().count();
+        let count = cards.count();
         let (id, key, add_id) = (project.id.clone(), board.id.clone(), project.id.clone());
         let highlight = cx.theme().accent;
         v_flex()
@@ -1423,8 +1426,45 @@ impl ProjectsView {
                         }
                     }))
             })
-            .children(cards.map(|card| self.board_card(project, board, card, editing, cx)))
+            .when(count > 0, |lane| {
+                lane.child(self.cards(
+                    &self.board.lanes[index],
+                    project,
+                    board,
+                    |card| !card.archived && card.column == column,
+                    editing,
+                    cx,
+                ))
+            })
             .into_any_element()
+    }
+
+    /// The cards of `board` that `belong` below each other.
+    fn cards(
+        &self,
+        rows: &NearRows,
+        project: &Project,
+        board: &ProjectBoard,
+        belong: impl Fn(&BoardCard) -> bool,
+        editing: bool,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Div {
+        let cards: Vec<_> = board.cards.iter().filter(|card| belong(card)).collect();
+        let key = |card: &BoardCard| {
+            row_key((
+                (&project.id, &board.id, card.id, editing),
+                (&card.title, &card.details, card.reminder.is_some()),
+            ))
+        };
+        let keys: Vec<_> = cards.iter().map(|card| key(card)).collect();
+        // The keyboard goes back to the button of a menu that closes.
+        let with_menu = (cards.iter())
+            .find(|card| self.board.menu_of == Some(card.id))
+            .map(|card| key(card));
+        rows.list(&keys, self.page(with_menu, cx), cx, |index| {
+            self.board_card(project, board, cards[index], editing, cx)
+        })
+        .gap(design::tokens(cx).space.small)
     }
 
     /// One card: a box that finishes it, its words, which open it, and a menu
@@ -1437,6 +1477,8 @@ impl ProjectsView {
         editing: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
+        #[cfg(test)]
+        crate::page_costs::built("card");
         let t = design::tokens(cx);
         let id = card.id;
         let at = Place::of(project, board);

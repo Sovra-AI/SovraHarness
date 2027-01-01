@@ -361,7 +361,9 @@ These come from measured fixes (see the changelog entry "Searching is faster"):
   instead (`code_view/rows.rs`): an empty box of the row's height, which says what the
   drawn row said in the frames a phone or a testing tool reads. A row that changes by
   itself or can be answered from anywhere is always drawn. Whatever changes a row's
-  looks belongs in its `Looks`, or the old row stays.
+  looks belongs in its `Looks`, or the old row stays. An ordinary long list on a page
+  uses `near_rows.rs`: far rows are empty boxes there too, and all of them are drawn in
+  the frames that somebody reads ([Other pages](#other-pages)).
 - **What stands beside the chat keeps its looks.** The sidebar and the workflow pane are
   drawn through `drawn_when_told` in `shell.rs`: they are built again when they or the
   shell are told of a change, not for each letter typed or word that arrives beside them.
@@ -560,12 +562,65 @@ What was measured and left as it is:
   is worked out once for each change of the workflow (7 ms for 200 steps), never for a
   frame.
 - Opening a workflow takes about 20 ms with 5 steps and 50 ms with 200, in two frames.
-- **Past runs**, the **Workflows** page, **Skills** and the menu under `/` build every row,
-  also those out of sight, which a phone or a testing tool can read. One redraw of the runs
+- **Past runs**, the **Workflows** page and the menu under `/` build every row, also
+  those out of sight, which a phone or a testing tool can read. One redraw of the runs
   takes 13 ms with 20 runs, 18 ms with 50 and 45 ms with 200, the most that are kept. The
   page takes 9 ms with 10 workflows, 27 ms with 100 and 113 ms with 500. The menu takes 15
   to 21 ms with Sovra's own skills and 30 to 45 ms with 100 workflows more. Should that ever
-  be too slow, `code_view/rows.rs` shows the way.
+  be too slow, `near_rows.rs` shows the way.
+
+## Other pages
+
+Every page with a lot in it: 300 projects with 200 tasks each, 600 chats, 2,000 saved
+documents, 256 skills (the most there may be), 100 schedules with 200 runs (the same), a
+group with 2,000 notes, 2,000 models, 1,000 people and a knowledge map of 5,000 points.
+Milliseconds of processor time for one of each, in headless tests on one Linux machine
+with this repository's crates built with `opt-level = 2`. A frame has 16 ms. Take them
+again with
+
+```sh
+CARGO_PROFILE_TEST_OPT_LEVEL=2 cargo nextest run -p sovra-ui --lib page_costs \
+  --run-ignored all --no-capture
+```
+
+| Page | Open | Redraw | Letter typed | Word of an answer |
+| --- | --- | --- | --- | --- |
+| Skills | 89 → 14 | 92 → 11 | 21 → 7 | 0 |
+| A board, beside its chat | 40 → 20 | 44 → 14 | 47 → 13 | 43 → 12 |
+| List of projects | 35 → 9 | 37 → 7 | 39 → 6 | 36 → 0 |
+| Schedules | 34 → 16 | 37 → 12 | | 0 |
+| One project, beside its chat | 7 | 6 | 4 | 3 |
+| Artifacts | 10 | 11 | 7 | 0 |
+| Knowledge | 3 | 3 | 2 | 0 |
+| Knowledge, 50 saved details | 34 | 17 | | 0 |
+| Knowledge, people | 7 | 7 | | 0 |
+| Knowledge map | 54 | 26 | | 0 |
+| Group, what is shared | 55 | 9 | 7 | 0 |
+| Models | 5 | 5 | | 0 |
+| Every model | 34 | 4 | 6 | 0 |
+
+The letter is typed in the page's search box or, beside a chat, in the message box. Two
+numbers with an arrow are before and after; the other pages were not changed. To open a
+group or every model takes one more click, which is in the number.
+
+- **The four slow pages built every row for every redraw**, and everything redraws them: a
+  letter, a word that arrives beside them and the blinking of the text cursor. They now
+  build the rows on screen and one page above and below (`near_rows.rs`). The rest are
+  empty boxes as tall as the rows are, or as rows usually are until they were on screen.
+- **Whoever reads the whole page still gets it.** Everything is built in the frames that a
+  phone or a testing tool reads, and always while a screen reader is connected. The Tab
+  key goes on from row to row, because the rows beside the one it came to are built, and
+  so are the first and the last two.
+- **The list of projects copied every project**, with every task and note in it, and went
+  through all chats for each. It now takes the name and the counts.
+- **While a new, empty chat was open, each word of an answer in another chat redrew the
+  whole window**, whatever page it showed. Now only a page with that empty chat on it.
+- **What was measured and left as it is:** the knowledge map with 5,000 points takes 26 ms
+  for a frame, and draws only while it is moved or touched. A page of 50 saved
+  details takes 17 ms. **Artifacts** goes through everything it has for each redraw but
+  builds only one page of cards. While nothing happens, none of these pages draws.
+
+How many rows are built is held by the tests in `page_costs.rs`.
 
 ## Long chats
 

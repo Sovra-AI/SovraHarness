@@ -18,6 +18,7 @@ use sovra_core::{
 };
 
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
+use crate::near_rows::{self, NearRows, row_key};
 use crate::shell::Shell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +43,8 @@ pub(crate) struct ScheduleForm<'a> {
     pub prompt: &'a Entity<InputState>,
     pub open: bool,
     pub status: ScheduleFormStatus,
-    pub scroll: &'a gpui_kit::ScrollHandle,
+    pub page: near_rows::Page<'a>,
+    pub rows: &'a NearRows,
     pub error: Option<&'a str>,
     pub compact: bool,
     pub range: TimelineRange,
@@ -130,12 +132,7 @@ pub(crate) fn render_schedules_view(
         page = page.child(render_timeline(state, form.compact, form.range, cx));
     }
     if show_list {
-        page = page.child(render_schedule_list(
-            state,
-            form.can_share,
-            form.compact,
-            cx,
-        ));
+        page = page.child(render_schedule_list(state, form, cx));
     }
 
     v_flex()
@@ -147,7 +144,7 @@ pub(crate) fn render_schedules_view(
         .min_w_0()
         .h_full()
         .overflow_y_scroll()
-        .track_scroll(form.scroll)
+        .track_scroll(form.page.scroll)
         .p(pad)
         .child(page)
 }
@@ -238,21 +235,26 @@ fn render_schedule_form(
 
 fn render_schedule_list(
     state: &WorkspaceState,
-    can_share: bool,
-    compact: bool,
-    cx: &mut Context<Shell>,
+    form: &ScheduleForm<'_>,
+    cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
     let t = design::tokens(cx);
     // Each task's newest run, found once for the whole list.
     let latest = sovra_core::latest_runs(&state.schedule_runs);
-    v_flex()
+    // The rows show one line of everything, so only the buttons can take more room.
+    let keys: Vec<_> = (state.schedules.iter())
+        .map(|item| row_key((&item.id, form.compact, form.can_share)))
+        .collect();
+    form.rows
+        .list(&keys, form.page, cx, |idx| {
+            let item = &state.schedules[idx];
+            let last = latest.get(item.id.as_str()).copied();
+            render_schedule_row(state, item, last, idx, form.can_share, form.compact, cx)
+                .into_any_element()
+        })
         .id("schedules-list")
         .test_support()
         .gap(t.space.small)
-        .children(state.schedules.iter().enumerate().map(|(idx, item)| {
-            let last = latest.get(item.id.as_str()).copied();
-            render_schedule_row(state, item, last, idx, can_share, compact, cx)
-        }))
 }
 
 fn render_schedules_placeholder(
@@ -720,8 +722,10 @@ fn render_schedule_row(
     idx: usize,
     can_share: bool,
     compact: bool,
-    cx: &mut Context<Shell>,
+    cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
+    #[cfg(test)]
+    crate::page_costs::built("schedule");
     // Schedules that send messages on someone's behalf are never shared.
     let shared = (can_share && item.send.is_none()).then(|| {
         let label = item.name.clone();
@@ -833,7 +837,8 @@ fn render_schedule_row(
                 .truncate()
                 .child(timing),
         )
-        .child(
+        // The list learns from this which row the keyboard is at.
+        .child(design::group_in_sight(
             h_flex()
                 .w_full()
                 .min_w_0()
@@ -890,7 +895,7 @@ fn render_schedule_row(
                         shell.request_delete_schedule(&schedule_id_delete, cx);
                     })),
                 ),
-        )
+        ))
 }
 
 #[expect(
