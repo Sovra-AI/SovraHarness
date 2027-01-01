@@ -7,6 +7,10 @@ use super::*;
 #[path = "code_cockpit_card.rs"]
 mod card;
 
+/// The rail, the conversation, the held answer's line and the calm screen.
+#[path = "code_cockpit_below.rs"]
+mod below;
+
 const RECIPES: &str = "/projects/recipes";
 const COPY: &str = "/projects/garden-photo-page";
 

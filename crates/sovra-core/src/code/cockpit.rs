@@ -16,16 +16,20 @@ use crate::Timestamp;
 pub mod bands;
 pub mod card;
 pub mod files;
+pub mod lines;
 pub mod state;
 pub mod talk;
 
 pub use bands::{
-    Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, name, seats, waited,
+    Context, Focus, GoalLine, PROJECT_FOLDER, Place, Seat, focus, goal_line, name, seats, waited,
 };
 pub use card::{Card, CopyState, card, instead_commands, save_message};
-pub use files::{EditedFile, Save, changes_line, edited, save, touches, trouble};
+pub use files::{
+    EditedFile, Save, changes_line, copy_line, edited, more_words, save, touches, trouble,
+};
+pub use lines::{Calm, CalmKind, arrival_line, back_label, calm, hold_line};
 pub use state::{Answered, Arrival, Busy, Cockpit, Effect, Hold, Input, Origin};
-pub use talk::{TalkRow, fold};
+pub use talk::{TalkRow, fold, steps_words};
 
 /// How long a decision waits before it is sent, so it can still be cancelled.
 pub const HOLD_MS: i64 = 5_000;

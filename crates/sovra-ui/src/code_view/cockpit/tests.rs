@@ -85,10 +85,26 @@ pub(super) fn desk(
     WindowHandle<Root>,
     async_channel::Receiver<Command>,
 ) {
+    desk_of(cx, desk_size(), 100)
+}
+
+/// The same in a window of `size`, at `scale` percent of the text size.
+pub(super) fn desk_of(
+    cx: &mut TestAppContext,
+    size: Size<Pixels>,
+    scale: u16,
+) -> (
+    Entity<Shell>,
+    WindowHandle<Root>,
+    async_channel::Receiver<Command>,
+) {
     let (client, commands, _events) = Client::loopback();
-    cx.update(|cx| crate::init(client, cx));
+    cx.update(|cx| {
+        crate::init(client, cx);
+        design::set_interface_scale(sovra_core::models::InterfaceScale::from_percent(scale), cx);
+    });
     let mut shell = None;
-    let window = cx.open_window(desk_size(), |window, cx| {
+    let window = cx.open_window(size, |window, cx| {
         let view = cx.new(|cx| Shell::new(0, window, cx));
         shell = Some(view.clone());
         Root::new(view, window, cx)

@@ -473,7 +473,7 @@ fn a_choice_is_answered_and_held(cx: &mut TestAppContext) {
         assert_eq!(label(window, "code-cockpit-card-label"), "Sending");
         assert_eq!(
             label(window, "code-cockpit-card-about"),
-            "Answer “Green” is on its way. Press Esc to cancel."
+            "Answer “Green” is on its way. Cancel it in the line below, or press Esc."
         );
         assert!(window.try_find("code-cockpit-choice-1").is_none());
         due(&shell, window, cx);

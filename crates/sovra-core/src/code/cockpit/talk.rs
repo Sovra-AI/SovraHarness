@@ -6,6 +6,27 @@
 
 use crate::code::tail::{LiveTail, StepState, TailEntry, TailKind};
 
+/// Said in place of the step or question the card is showing.
+pub const WAITING_ABOVE: &str = "Waiting for your answer above";
+/// Said first when older entries are no longer kept here.
+pub const EARLIER: &str = "Earlier messages are in the full conversation";
+/// Said under an entry that is kept only in part.
+pub const CLIPPED: &str = "Open the full conversation to read all of it";
+
+/// A run of steps in one line: "Took 11 steps · last: Ran npm test", and
+/// "· 2 failed" when some did not work. `last` is the last step's words
+/// ([`TalkRow::Steps`]); that it is done goes without saying.
+#[must_use]
+pub fn steps_words(count: usize, last: &str, failed: usize) -> String {
+    let done = format!("{}: ", StepState::Done.label());
+    let last = last.strip_prefix(&done).unwrap_or(last);
+    let mut words = format!("Took {count} steps · last: {last}");
+    if failed > 0 {
+        words = format!("{words} · {failed} failed");
+    }
+    words
+}
+
 /// One row of the conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TalkRow<'a> {

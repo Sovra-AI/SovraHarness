@@ -62,8 +62,14 @@ fn the_session_in_front_and_its_answers_fit_at_every_size(cx: &mut TestAppContex
                     "the card is no wider than a page is read at, at {at:?}: {card:?}"
                 );
                 if page.size.width > cap + px(64.) {
+                    // Centred in what the rail beside it leaves of the page.
+                    let edge = window
+                        .try_find("code-cockpit-rail")
+                        .map(|rail| rail.bounds())
+                        .filter(|rail| rail.left() >= card.right())
+                        .map_or(page.right(), |rail| rail.left());
                     let left = card.left() - page.left();
-                    let right = page.right() - card.right();
+                    let right = edge - card.right();
                     assert!(
                         (left - right).abs() <= px(2.),
                         "the card is centred at {at:?}: {left:?} and {right:?}"

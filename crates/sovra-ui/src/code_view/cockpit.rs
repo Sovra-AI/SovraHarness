@@ -10,11 +10,15 @@
 //! (`CodeState.active`): stepping through what waits must not reorder the
 //! sessions, start helpers or mark news as read.
 
+mod banner;
+mod calm;
 mod card;
 mod decide;
 mod focus;
 mod presence;
+mod rail;
 mod states;
+mod talk;
 mod title;
 
 use std::collections::HashSet;
@@ -22,7 +26,7 @@ use std::time::Duration;
 
 use super::*;
 pub(super) use decide::Decision;
-use gpui_kit::{FocusHandle, ScrollHandle, Task};
+use gpui_kit::{FocusHandle, ScrollHandle, SharedString, Task};
 use sovra_core::Timestamp;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::cockpit::{
@@ -91,6 +95,9 @@ pub(super) struct View {
     /// Draws the card again as its answers grow solid and the moment they
     /// count, and when that next frame is due.
     arming: Option<(Timestamp, Task<()>)>,
+    /// Each session's conversation under the card: its rows, which runs of
+    /// steps are open and where its reader is.
+    talks: HashMap<String, talk::Talk>,
 }
 
 /// What the words in the Cockpit's message box are.
@@ -152,6 +159,12 @@ struct Front {
     trouble: Option<String>,
     /// The message **Save changes** proposes.
     save_as: String,
+    /// The files it edited, what the request is about first, and how many more
+    /// there are than the rail lists.
+    files: Vec<rules::EditedFile>,
+    more_files: usize,
+    /// Where its work is, when it has a copy of its own.
+    copy_line: Option<&'static str>,
 }
 
 /// What of a session the waiting order is decided by.
@@ -188,6 +201,17 @@ struct Shown {
     elsewhere: usize,
     /// The session in front; `None` for all sessions and while nothing waits.
     front: Option<Front>,
+    /// What stands in its place then.
+    calm: Option<calm::CalmShown>,
+    /// The answer that is held: "Allow once for #1 Claude · sends in 4 s. …".
+    hold: Option<String>,
+    /// The last thing done, and the words of the way back to its session.
+    sent: Option<(String, Option<String>)>,
+    /// Why something was not sent.
+    note: Option<String>,
+    /// A request that arrived while another session is in front, and why it
+    /// waits.
+    arrival: Option<(String, Option<Need>)>,
 }
 
 impl View {
@@ -216,6 +240,7 @@ impl View {
             save_message: None,
             brought_in: Vec::new(),
             arming: None,
+            talks: HashMap::new(),
         }
     }
 }
@@ -310,7 +335,15 @@ impl CodeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The line about the last thing done was about the screen they left.
+        self.cockpit.state.dismiss_sent();
         self.cockpit_feed(Input::Show(session_id.map(Item::Session)), window, cx);
+    }
+
+    /// Whether the rail stands beside the card: from a page wide enough to
+    /// keep both readable. Narrower, it is a block under the card.
+    fn cockpit_docks(&self) -> bool {
+        self.cockpit.width >= design::WidthClass::Expanded
     }
 
     /// The next session that waits, or the one before. From nothing in front it
@@ -326,6 +359,7 @@ impl CodeView {
         } else {
             Input::Head
         };
+        self.cockpit.state.dismiss_sent();
         self.cockpit_feed(input, window, cx);
     }
 
@@ -390,10 +424,10 @@ impl CodeView {
         let on_screen = self.cockpit_on_screen(cx);
         let busy = Busy {
             typing: self.cockpit_typing(cx),
+            reading: self.cockpit_reading(window, cx),
             // The question before work goes into the project is not to be
             // covered by a request that arrives.
             sheet_open: self.confirm_bring.is_some(),
-            ..Busy::default()
         };
         let effects = {
             let code = &shell.read(cx).state.code;
@@ -643,6 +677,15 @@ impl CodeView {
                 crate::notifications_view::now(),
             );
             let git = code.git.get(&id);
+            let limit = if self.cockpit_docks() {
+                rail::DOCKED_FILES
+            } else {
+                rail::INLINE_FILES
+            };
+            // The request the session waits on, whether or not its card shows
+            // it now: the file it is about stays marked while an answer is held.
+            let (files, more_files) =
+                rules::edited(card, ask.as_ref().or(card.asks.first()), limit);
             Some(Front {
                 name: rules::name(card),
                 seat,
@@ -654,9 +697,34 @@ impl CodeView {
                 save: rules::save(git),
                 trouble: rules::trouble(git),
                 save_as: rules::save_message(&focus.goal, card.number),
+                files,
+                more_files,
+                copy_line: rules::copy_line(card),
                 focus,
                 id,
             })
+        });
+        let calm = front.is_none().then(|| calm::CalmShown {
+            calm: rules::calm(&cards, &queue),
+            rows: seats
+                .iter()
+                .zip(&cards)
+                .map(|(seat, card)| {
+                    let goal = rules::goal_line(card, code.goals.get(&card.id));
+                    (seat.clone(), goal.text().map(str::to_owned))
+                })
+                .collect(),
+        });
+        let state = &self.cockpit.state;
+        let now = crate::notifications_view::now();
+        let arrival = rules::arrival_line(state, &cards).map(|words| {
+            let need = state.arrival.as_ref().and_then(|arrival| {
+                queue
+                    .iter()
+                    .find(|waiting| waiting.item == arrival.item)
+                    .map(|waiting| waiting.need)
+            });
+            (words, need)
         });
         let others: Vec<&AgentCard> = code
             .board
@@ -680,8 +748,15 @@ impl CodeView {
             seats,
             elsewhere: rules::queue(&others, &[]).len(),
             outside: terminal_agents::waiting(&code.board.terminal),
+            hold: rules::hold_line(state, &cards, now),
+            sent: state
+                .sent_words()
+                .map(|words| (words, rules::back_label(state, &cards))),
+            note: state.note.clone(),
+            arrival,
             queue,
             front,
+            calm,
         })
     }
 
@@ -751,34 +826,63 @@ impl CodeView {
         if stale {
             self.cockpit.mode = BoxMode::Message;
         }
-        let mut in_front = None;
+        // Conversations are kept for the sessions that have a seat.
+        self.cockpit
+            .talks
+            .retain(|id, _| shown.seats.iter().any(|seat| seat.id == *id));
+        let docked = self.cockpit_docks();
+        let banners = Self::cockpit_banners(&shown, cx);
+        // What is read is capped and centred on a wide page.
+        let column = |blocks: gpui_kit::Div| {
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .justify_center()
+                .px(t.space.medium)
+                .child(
+                    blocks
+                        .w_full()
+                        .min_w_0()
+                        .max_w(t.layout.page_width)
+                        .gap(t.space.small),
+                )
+        };
+        let mut left = v_flex().flex_1().min_w_0().pb(t.space.small);
+        let mut beside = None;
         if let Some(front) = &shown.front {
             let band = self.cockpit_focus_band(front, &shown, cx);
             let card = self.cockpit_card(front, window, cx);
-            in_front = Some(
-                div()
-                    .w_full()
-                    .min_w_0()
+            let rail = self.cockpit_rail(front, docked, cx);
+            let talk = self.cockpit_talk(front, window, cx);
+            let mut top = v_flex().child(band).child(card);
+            if docked {
+                beside = Some(rail);
+            } else {
+                top = top.child(rail);
+            }
+            left = left
+                .child(
+                    column(top)
+                        .flex_shrink_0()
+                        .py(t.space.small)
+                        .border_b_1()
+                        .border_color(cx.theme().border),
+                )
+                .child(
+                    column(v_flex().children(banners).child(talk))
+                        .flex_1()
+                        .pt(t.space.small),
+                );
+        } else if let Some(calm) = &shown.calm {
+            let calm = Self::cockpit_calm(calm, cx);
+            left = left.child(
+                column(v_flex().children(banners).child(calm))
                     .flex_shrink_0()
-                    .flex()
-                    .justify_center()
-                    .px(t.space.medium)
-                    .py(t.space.small)
-                    .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        // What is read is capped and centred on a wide page.
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .max_w(t.layout.page_width)
-                            .gap(t.space.small)
-                            .child(band)
-                            .child(card),
-                    ),
+                    .pt(t.space.small),
             );
         }
-        let calm = in_front.is_none();
+        let calm = shown.front.is_none();
         v_flex()
             .id("code-cockpit")
             .test_support()
@@ -802,18 +906,27 @@ impl CodeView {
             .child(self.cockpit_title(&shown, cx))
             .children(Self::cockpit_outside(shown.outside, cx))
             .child(self.cockpit_presence(&shown.seats, cx))
-            .children(in_front)
             .child(
-                // What moved and what was sent, for a screen reader. The bands
-                // show the same to the eye.
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_1()
+                    .items_stretch()
+                    .child(left)
+                    .children(beside),
+            )
+            .child(
+                // What moved and what was sent, for a screen reader. The lines
+                // under the card show the same to the eye, so it takes no room.
                 div()
                     .id("code-cockpit-said")
                     .test_support()
                     .role(Role::Status)
                     .aria_label(said)
-                    .flex_1()
-                    .min_h_0()
-                    .p(t.space.small),
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size(t.space.hair),
             )
             .into_any_element()
     }
@@ -851,6 +964,8 @@ fn mark(need: Option<Need>, state: AgentState, cx: &App) -> AnyElement {
     agents::state_icon(shown, cx)
 }
 
+#[cfg(test)]
+mod below_tests;
 #[cfg(test)]
 mod card_tests;
 #[cfg(test)]

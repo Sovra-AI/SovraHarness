@@ -447,12 +447,32 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   question with a few answers is answered with one press; a stuck session offers **Give
   a hint** and **Leave it for now**; an interrupted one **Carry on** and **Leave it**; a
   finished one says what it said and whether its changes are saved, with **Save
-  changes** and, for a session that worked in its own copy, **Bring into project**. An
-  answer is held 5 seconds before it is sent; Esc cancels it. In the moment after the
-  screen moved the answers are dim and a press is not taken, and the page says so. When
-  **Save changes** cannot be pressed, or a save failed, the card says why and what to do.
-  **Tell it what to do instead**, **Type your own answer** and **Give a hint** open the
-  session's full conversation for your words.
+  changes** and, for a session that worked in its own copy, **Bring into project**. In
+  the moment after the screen moved the answers are dim and a press is not taken, and
+  the page says so. When **Save changes** cannot be pressed, or a save failed, the card
+  says why and what to do. **Tell it what to do instead**, **Type your own answer** and
+  **Give a hint** open the session's full conversation for your words.
+- **A held answer** is one line under the card: "Allow once for #1 Claude · sends in
+  4 s. Now showing #2 Codex." **Cancel** (or Esc) takes it back and returns to that
+  session; **Send now** sends it without waiting. Once sent, the line says so and
+  **Back to #1** shows that session again. If the request was answered somewhere else
+  in the meantime, nothing is sent and the line says why.
+- **A request that arrives** while a session is in front never takes the screen. It
+  shows as one line ("#3 Grok finished. Nothing here moves. It is 2 of 3 in line.") with
+  **Show it**.
+- **The rail** beside the card (under it in a narrow window) lists the files the
+  session edited, with the file the waiting request is about first and marked, says
+  that Sovra does not read test results yet, and says whether the session's changes are
+  saved. Nothing in it is pressed.
+- **The conversation** under the card is the session's own, as compact rows: what you
+  told it, what it wrote, and each run of steps as one row ("Took 11 steps · last: Ran
+  npm test") that opens to one line per step. What a command printed is never shown,
+  and the request on the card is not repeated. Scrolled up, you are left where you
+  read; at the end you see new lines. Each session keeps its own place.
+- **With nothing in front** the page says **Nothing needs you**, how many sessions work
+  and how many are idle, and lists what every session is working on; pressing one shows
+  it. The moment a session asks, it comes in front. **All sessions** shows the same list
+  while something waits, with **Back to what needs you**.
 
 The Cockpit has no terminal. Code still opens on the conversation, and the Sessions
 page is unchanged.

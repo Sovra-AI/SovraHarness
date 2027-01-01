@@ -116,6 +116,9 @@ pub struct Cockpit {
     answered: Vec<Answered>,
     /// The items that waited when the board was last looked at, to spot new ones.
     known: BTreeSet<Item>,
+    /// `sent` was held first and then sent, and is not something done at once:
+    /// the line about it says "Sent:", so a held answer is known to have gone.
+    released: bool,
 }
 
 /// What the person did, or what happened.
@@ -358,6 +361,29 @@ impl Cockpit {
         Some(u8::try_from(seconds).unwrap_or(u8::MAX))
     }
 
+    /// The last thing done, as its line says it: "Sent: Allow once for #1
+    /// Claude." for an answer that was held, "Left #1 Claude for now." for
+    /// something done at once.
+    #[must_use]
+    pub fn sent_words(&self) -> Option<String> {
+        let (label, _) = self.sent.as_ref()?;
+        Some(if self.released {
+            format!("Sent: {label}.")
+        } else {
+            format!("{label}.")
+        })
+    }
+
+    /// Puts the line about the last thing done away, with its way back.
+    pub fn dismiss_sent(&mut self) {
+        self.sent = None;
+    }
+
+    /// Puts away the line that says why something was not sent.
+    pub fn dismiss_note(&mut self) {
+        self.note = None;
+    }
+
     /// Whether time matters now: a hold waits to be sent, or something dealt
     /// with here waits for the board. The page feeds [`Input::Tick`] while so.
     #[must_use]
@@ -541,6 +567,7 @@ impl Cockpit {
         effects.extend(commands.into_iter().map(Effect::Send));
         self.note = None;
         self.sent = Some((label.to_owned(), item.clone()));
+        self.released = false;
         effects.push(focus(origin));
         // A message beside a request that still waits answers nothing: the
         // request stays in front until it is answered itself.
@@ -601,6 +628,7 @@ impl Cockpit {
         effects.extend(hold.commands.into_iter().map(Effect::Send));
         effects.push(Effect::Say(format!("Sent: {}.", hold.label)));
         self.sent = Some((hold.label, hold.back));
+        self.released = true;
     }
 
     /// Drops a hold whose session is gone, or that answers what no longer

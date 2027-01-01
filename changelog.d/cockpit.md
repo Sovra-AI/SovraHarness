@@ -62,3 +62,14 @@
   page.
 - **Tell it what to do instead, from a session's card on Sessions, opens the
   conversation with its other choices showing.** They stayed folded before.
+- **The Cockpit shows what a session changed, what it said, and the answer you can
+  still take back.** Beside the card stands a rail with the files the session
+  edited, the one the waiting request is about first and marked, and whether its
+  changes are saved. Under the card is its conversation as compact rows: your
+  messages, its replies, and each run of steps as one row that opens; what a
+  command printed is never shown, and someone who scrolled up to read is left
+  there. A held answer is a line with a countdown, **Cancel** and **Send now**,
+  then "Sent" with **Back to #1**. A request that arrives while another session
+  is in front is one line with **Show it**. With nothing in front the page says
+  **Nothing needs you** and lists what every session is working on, and **All
+  sessions** has **Back to what needs you**.

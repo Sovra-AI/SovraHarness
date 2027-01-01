@@ -212,7 +212,10 @@ fn pill(card: &AgentCard, need: Option<Need>, now: Timestamp) -> (&'static str, 
     (need.pill(), minutes)
 }
 
-fn goal_line(card: &AgentCard, goal: Option<&GoalState>) -> GoalLine {
+/// What `card`'s session is for: its own goal (`goal`) while that stands, else
+/// the goal it shares, else the first thing it was asked.
+#[must_use]
+pub fn goal_line(card: &AgentCard, goal: Option<&GoalState>) -> GoalLine {
     let own = goal
         .filter(|goal| match goal.status {
             GoalStatus::Active | GoalStatus::Paused => true,

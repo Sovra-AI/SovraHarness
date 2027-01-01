@@ -1572,7 +1572,8 @@ impl AgentBoard {
     /// it (`From <its name>: …`, [`super::agent_talk::shown`]). Only a name a
     /// session has had in this run counts, so the person's own "From now on: …"
     /// is theirs. A name the sender no longer has counts too: it wrote under it.
-    fn is_from_an_agent(&self, prompt: &str) -> bool {
+    #[must_use]
+    pub fn is_from_an_agent(&self, prompt: &str) -> bool {
         let Some(rest) = prompt.trim_start().strip_prefix(LETTER_LEAD) else {
             return false;
         };

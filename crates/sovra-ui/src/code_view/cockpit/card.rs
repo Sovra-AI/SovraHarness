@@ -118,13 +118,13 @@ impl CodeView {
             }
             Card::Sending { label } => {
                 // The card is this session's own, so its name is not said again.
-                // Esc is the way to take it back until a line above offers it.
+                // The line under the card counts down and has Cancel.
                 let what = label
                     .strip_suffix(&format!(" for {}", front.name))
                     .unwrap_or(label);
                 Parts::new(
                     "Sending",
-                    format!("{what} is on its way. Press Esc to cancel."),
+                    format!("{what} is on its way. Cancel it in the line below, or press Esc."),
                 )
             }
             Card::Sent => Parts::new("Sent", SENT),

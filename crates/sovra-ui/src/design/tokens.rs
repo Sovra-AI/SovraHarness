@@ -342,6 +342,14 @@ pub struct CockpitTokens {
     /// How solid the answers of the card are while a press would not count yet:
     /// the moment after the screen moved to another session.
     pub unarmed_opacity: f32,
+    /// The rail of files and changes beside the card, on a large page.
+    pub rail_width: Rems,
+    /// The same where the page has just room enough to keep it beside the card.
+    pub rail_width_narrow: Rems,
+    /// The round mark over the screen that has no session in front.
+    pub calm_mark: Rems,
+    /// The least the conversation under the card keeps of a short page.
+    pub talk_min_height: Rems,
 }
 
 impl SovraTokens {
@@ -506,6 +514,10 @@ fn build_tokens(cx: &App) -> SovraTokens {
             ring_front: rem(52.),
             label_width: rem(86.),
             unarmed_opacity: 0.4,
+            rail_width: rem(352.),
+            rail_width_narrow: rem(272.),
+            calm_mark: rem(48.),
+            talk_min_height: rem(160.),
         },
         diff: DiffTokens {
             added_background: green.alpha(if dark { 0.16 } else { 0.12 }),

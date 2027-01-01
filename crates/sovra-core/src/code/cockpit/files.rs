@@ -104,6 +104,35 @@ pub fn trouble(git: Option<&SessionGit>) -> Option<String> {
     Some(format!("That did not work: {error}{stop} {on}"))
 }
 
+/// Said under **Files edited** for a session that changed nothing.
+pub const NO_FILES: &str = "No files changed yet";
+/// Said under **Checks** until Sovra reads what a test run reported.
+pub const NO_CHECKS: &str = "Sovra does not read test results yet";
+
+/// Said under **Changes** for a session whose own copy holds work the project
+/// does not have.
+pub const COPY_NOT_IN: &str = "It works in its own copy. The project itself has not changed yet.";
+/// Said there for an own copy with nothing waiting to go into the project.
+pub const COPY_IN: &str =
+    "It works in its own copy. Nothing in it is waiting to go into the project.";
+
+/// Where the work of `card`'s session is, when it has a copy of its own: the
+/// changes beside it are not the project's until they are brought in.
+#[must_use]
+pub fn copy_line(card: &AgentCard) -> Option<&'static str> {
+    match (card.own_copy, card.to_bring_in) {
+        (false, _) => None,
+        (true, true) => Some(COPY_NOT_IN),
+        (true, false) => Some(COPY_IN),
+    }
+}
+
+/// "and 12 more", under a list that was capped.
+#[must_use]
+pub fn more_words(more: usize) -> Option<String> {
+    (more > 0).then(|| format!("and {more} more"))
+}
+
 /// One file in **Files edited**.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditedFile {
@@ -116,6 +145,37 @@ pub struct EditedFile {
     pub pending: bool,
     /// Why it is marked, as a fact.
     pub why: Option<&'static str>,
+}
+
+impl EditedFile {
+    /// The path as its folders, with the separator that ends them, and the
+    /// file's own name: the name is what is read, the folders say where.
+    #[must_use]
+    pub fn parts(&self) -> (&str, &str) {
+        let cut = self.path.rfind(['/', '\\']).map_or(0, |at| at + 1);
+        self.path.split_at(cut)
+    }
+
+    /// "+12 −3", only where Sovra counted the lines.
+    #[must_use]
+    pub fn counts(&self) -> Option<String> {
+        let (added, removed) = (self.added?, self.removed?);
+        Some(format!("+{added} −{removed}"))
+    }
+
+    /// The row as one sentence, for a screen reader.
+    #[must_use]
+    pub fn says(&self) -> String {
+        let mut says = self.path.clone();
+        if let (Some(added), Some(removed)) = (self.added, self.removed) {
+            says = format!("{says}: {added} added, {removed} removed");
+        }
+        if let Some(why) = self.why {
+            says.push_str(". ");
+            says.push_str(why);
+        }
+        says
+    }
 }
 
 /// The files `card`'s session edited, at most `limit` of them, and how many more
