@@ -35,6 +35,9 @@ pub(super) struct Talk {
     /// The saved conversation was asked for and has not arrived.
     loading: bool,
     problem: Option<String>,
+    /// The saved conversation was asked for again after it could not be read,
+    /// and how many answers the session had then: the next one ends the wait.
+    again: Option<u32>,
     /// The newest row in plain words, for a screen reader and for tests.
     latest: SharedString,
 }
@@ -51,6 +54,7 @@ impl Default for Talk {
             earlier: false,
             loading: false,
             problem: None,
+            again: None,
             latest: SharedString::default(),
         }
     }
@@ -124,7 +128,9 @@ impl CodeView {
         let state = &shell.read(cx).state.code;
         let talk = self.cockpit.talks.entry(id.to_owned()).or_default();
         let tail = state.tails.get(id);
-        talk.loading = state.wants_peek(id);
+        let answers = tail.map_or(0, |tail| tail.peeks);
+        talk.again.take_if(|asked| *asked != answers);
+        talk.loading = state.wants_peek(id) || talk.again.is_some();
         talk.problem = tail.and_then(|tail| tail.problem.clone());
         keep_place(&talk.scroll, &mut talk.follow, &mut talk.last_offset, slack);
         let revision = tail.map(sovra_core::code::tail::LiveTail::revision);
@@ -203,6 +209,25 @@ impl CodeView {
             .into();
         talk.earlier = skip > 0 || dropped > 0;
         talk.rows = Rc::from(rows);
+    }
+
+    /// Asks once more for a saved conversation that could not be read. Nothing
+    /// is started and nothing on disk changes: it is the same look as before.
+    fn cockpit_ask_again(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        let answers = self.shell.upgrade().map_or(0, |shell| {
+            let tails = &shell.read(cx).state.code.tails;
+            tails.get(session_id).map_or(0, |tail| tail.peeks)
+        });
+        if let Some(talk) = self.cockpit.talks.get_mut(session_id) {
+            talk.again = Some(answers);
+        }
+        self.dispatch(
+            CodeCommand::Peek {
+                session_id: session_id.to_owned(),
+            },
+            cx,
+        );
+        cx.notify();
     }
 
     /// Opens a run of steps, or closes it again.
@@ -289,31 +314,27 @@ impl CodeView {
                     ),
             );
         }
-        if let Some(problem) = problem {
+        if loading && (rows.is_empty() || problem.is_some()) {
             body = body.child(
-                caption(problem.clone(), cx)
-                    .id("code-cockpit-talk-problem")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(problem)
-                    .text_color(cx.theme().danger),
-            );
-        } else if rows.is_empty() {
-            let nothing = if loading {
-                "Loading the conversation…"
-            } else {
-                "Nothing said yet."
-            };
-            body = body.child(
-                caption(nothing, cx)
+                caption(texts::LOADING, cx)
                     .id("code-cockpit-talk-empty")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(nothing),
+                    .aria_label(texts::LOADING),
+            );
+        } else if let Some(problem) = problem {
+            body = body.child(Self::cockpit_talk_problem(front, &problem, cx));
+        } else if rows.is_empty() {
+            body = body.child(
+                caption(texts::NOTHING_SAID, cx)
+                    .id("code-cockpit-talk-empty")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(texts::NOTHING_SAID),
             );
         }
         for row in rows.iter() {
-            body = body.child(Self::cockpit_talk_row(&front.id, row, cx));
+            body = body.child(Self::cockpit_talk_row(front, row, cx));
         }
         let label = if latest.is_empty() {
             format!("Nothing from {} yet", front.name)
@@ -362,8 +383,66 @@ impl CodeView {
             .into_any_element()
     }
 
-    fn cockpit_talk_row(session_id: &str, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+    /// The saved conversation could not be read: that it could not, why, and
+    /// the two ways on. The session itself is untouched, so its card above
+    /// still answers it.
+    fn cockpit_talk_problem(front: &Front, problem: &str, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let (again, open) = (front.id.clone(), front.id.clone());
+        v_flex()
+            .id("code-cockpit-talk-problem")
+            .test_support()
+            .role(Role::Alert)
+            .aria_label(format!("{} {problem}", texts::NOT_LOADED))
+            .w_full()
+            .min_w_0()
+            .items_start()
+            .gap(t.space.hair)
+            .child(caption(texts::NOT_LOADED, cx).text_color(cx.theme().danger))
+            .child(caption(problem.to_owned(), cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap(t.space.small)
+                    .pt(t.space.hair)
+                    .child(
+                        design::button("code-cockpit-talk-retry", "Try again", cx)
+                            .small()
+                            .icon(IconName::RefreshCw)
+                            .accessibility_label(format!(
+                                "Try again to load the conversation of {}",
+                                front.name
+                            ))
+                            .tooltip("Read the saved conversation again")
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.cockpit_ask_again(&again, cx);
+                            })),
+                    )
+                    .child(
+                        design::button(
+                            "code-cockpit-talk-problem-open",
+                            "Open full conversation",
+                            cx,
+                        )
+                        .small()
+                        .ghost()
+                        .accessibility_label(format!(
+                            "Open the full conversation of {}",
+                            front.name
+                        ))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.open_agent(&open, cx);
+                        })),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn cockpit_talk_row(front: &Front, row: &Row, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
+        let session_id = front.id.as_str();
         match row {
             Row::Line { line, you, clipped } => v_flex()
                 .w_full()
@@ -377,15 +456,26 @@ impl CodeView {
                         .child("You")
                 }))
                 .child(Self::tail_line(line, cx))
+                .items_start()
                 .children(clipped.then(|| {
-                    caption(texts::CLIPPED, cx)
-                        .id(SharedString::from(format!(
-                            "code-cockpit-clipped-{}",
-                            line.key
-                        )))
-                        .test_support()
-                        .role(Role::Note)
-                        .aria_label(texts::CLIPPED)
+                    // What names a way on is the way on: the rest of a long
+                    // reply is one press from the line that says it is cut.
+                    let id = session_id.to_owned();
+                    design::button(
+                        format!("code-cockpit-clipped-{}", line.key),
+                        texts::CLIPPED,
+                        cx,
+                    )
+                    .small()
+                    .ghost()
+                    .accessibility_label(format!(
+                        "{}. It opens the full conversation of {}",
+                        texts::CLIPPED,
+                        front.name
+                    ))
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.open_agent(&id, cx);
+                    }))
                 }))
                 .into_any_element(),
             Row::Steps {

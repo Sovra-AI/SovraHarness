@@ -17,21 +17,31 @@ fn find<'c>(cards: &[&'c AgentCard], item: &Item) -> Option<&'c AgentCard> {
 
 /// The held decision in one line: "Allow once for #1 Claude · sends in 4 s. Now
 /// showing #2 Codex." The last part says where the screen went, so the person
-/// knows the session they see is not the one they answered.
+/// knows the session they see is not the one they answered. It is said from
+/// what waits now, not from what was true when the answer was pressed: the
+/// person may have gone to another session or to all of them since.
 #[must_use]
 pub fn hold_line(cockpit: &Cockpit, cards: &[&AgentCard], now: Timestamp) -> Option<String> {
     let hold = cockpit.hold.as_ref()?;
     let seconds = cockpit.seconds_left(now)?;
     let mut line = format!("{} · sends in {seconds} s.", hold.label);
+    let queue = cockpit.queue(cards);
     let next = match &cockpit.front {
         // A decision that stays moved nothing.
         _ if hold.stay => None,
         Some(front) if *front == hold.back => {
-            // Still in front with its answer held: it asked something else too.
-            find(cards, front).map(|card| format!("{} has another request.", who(card, None)))
+            // In front with its answer held. Only a session that still waits
+            // asked something else too: one the person came back to look at,
+            // or one that was told to carry on, has nothing more to answer.
+            find(cards, front)
+                .filter(|_| queue.iter().any(|waiting| waiting.item == *front))
+                .map(|card| format!("{} has another request.", who(card, None)))
         }
         Some(front) => find(cards, front).map(|card| format!("Now showing {}.", who(card, None))),
-        None => Some("Nothing else needs you.".to_owned()),
+        None if queue.is_empty() => Some("Nothing else needs you.".to_owned()),
+        // All sessions, with some of them waiting: the screen under this line
+        // says how many.
+        None => Some("Showing all sessions.".to_owned()),
     };
     if let Some(next) = next {
         line.push(' ');
@@ -95,6 +105,8 @@ pub fn calm(cards: &[&AgentCard], queue: &[Waiting]) -> Calm {
         return Calm {
             kind: CalmKind::NoSessions,
             heading: "No sessions yet",
+            // Until the Cockpit has a message box of its own (then: "Say what
+            // you want done below."), the way to start is the button.
             line: "Press New session to start one.".to_owned(),
         };
     }

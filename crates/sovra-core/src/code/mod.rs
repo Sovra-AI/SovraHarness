@@ -1901,10 +1901,13 @@ impl CodeState {
                 if self.open_session(session_id).is_none() {
                     return;
                 }
+                // What was saved is taken once. A read that failed took
+                // nothing, so the answer to asking again is still wanted.
                 let known = self
                     .tails
                     .get(session_id)
-                    .is_some_and(|tail| tail.restored);
+                    .is_some_and(|tail| tail.restored && tail.problem.is_none());
+                let peeks = self.tails.get(session_id).map_or(0, |tail| tail.peeks);
                 if let Some(saved) = transcript
                     && !known
                 {
@@ -1923,6 +1926,7 @@ impl CodeState {
                 let tail = self.tail(session_id);
                 tail.restored = true;
                 tail.problem.clone_from(error);
+                tail.peeks = peeks.saturating_add(1);
             }
             CodeEvent::TurnStarted { session_id, prompt } => {
                 self.transcript(session_id).start(prompt);

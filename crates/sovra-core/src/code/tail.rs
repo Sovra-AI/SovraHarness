@@ -260,6 +260,10 @@ pub struct LiveTail {
     pub restored: bool,
     /// Why the saved conversation could not be read, when it could not.
     pub problem: Option<String>,
+    /// How many answers to "what was saved for it?" arrived. Whoever asks again
+    /// after a `problem` knows by this that the new answer is in, even when it
+    /// is the same problem.
+    pub peeks: u32,
 }
 
 impl LiveTail {

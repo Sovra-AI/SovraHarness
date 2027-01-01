@@ -18,11 +18,17 @@ struct Line {
     /// Held, not done: its edge is dashed until it is sent.
     held: bool,
     buttons: Vec<AnyElement>,
+    /// Keeps where the line stands, for the one the page brings into view.
+    place: Option<ScrollHandle>,
 }
 
 impl CodeView {
     /// The lines that stand now, in the order they are read.
-    pub(super) fn cockpit_banners(shown: &Shown, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn cockpit_banners(
+        shown: &Shown,
+        hold_place: &ScrollHandle,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let t = design::tokens(cx);
         let mut lines = Vec::new();
         if let Some(words) = &shown.hold {
@@ -52,6 +58,7 @@ impl CodeView {
                     .into_any_element(),
                 words: words.clone(),
                 held: true,
+                place: Some(hold_place.clone()),
                 buttons: vec![cancel.into_any_element(), now.into_any_element()],
             });
         } else if let Some((words, back)) = &shown.sent {
@@ -85,6 +92,7 @@ impl CodeView {
                     .into_any_element(),
                 words: words.clone(),
                 held: false,
+                place: None,
                 buttons,
             });
         }
@@ -99,6 +107,7 @@ impl CodeView {
                     .into_any_element(),
                 words: words.clone(),
                 held: false,
+                place: None,
                 buttons: vec![Self::banner_dismiss(
                     "code-cockpit-dismiss-note",
                     |view| view.cockpit.state.dismiss_note(),
@@ -128,6 +137,7 @@ impl CodeView {
                 icon: mark(*need, AgentState::Quiet, cx),
                 words: words.clone(),
                 held: false,
+                place: None,
                 buttons: vec![show.into_any_element(), dismiss.into_any_element()],
             });
         }
@@ -176,11 +186,16 @@ impl CodeView {
             .border_1()
             .border_color(cx.theme().border)
             .when(line.held, gpui_kit::Styled::border_dashed)
+            .when_some(line.place, |row, place| row.track_scroll(&place))
             .sovra_surface(Surface::Subtle, cx)
             .child(line.icon)
             .child(
                 div()
-                    .flex_1()
+                    // The words keep a width they can be read at: in a narrow
+                    // page or at a large text size the buttons go under them
+                    // instead of squeezing them into a column beside.
+                    .flex_basis(t.cockpit.seat_min_width)
+                    .flex_grow(1.)
                     .min_w_0()
                     .whitespace_normal()
                     .sovra_text(TextRole::Caption, cx)

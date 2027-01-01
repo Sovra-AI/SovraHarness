@@ -10,8 +10,14 @@ use crate::code::tail::{LiveTail, StepState, TailEntry, TailKind};
 pub const WAITING_ABOVE: &str = "Waiting for your answer above";
 /// Said first when older entries are no longer kept here.
 pub const EARLIER: &str = "Earlier messages are in the full conversation";
-/// Said under an entry that is kept only in part.
+/// Said under an entry that is kept only in part, on the button that does it.
 pub const CLIPPED: &str = "Open the full conversation to read all of it";
+/// Said while what was saved for the session is being read.
+pub const LOADING: &str = "Loading the conversation…";
+/// Said for a session that was told nothing and wrote nothing.
+pub const NOTHING_SAID: &str = "Nothing said yet.";
+/// Said before the reason when what was saved for the session could not be read.
+pub const NOT_LOADED: &str = "Sovra could not load this conversation.";
 
 /// A run of steps in one line: "Took 11 steps · last: Ran npm test", and
 /// "· 2 failed" when some did not work. `last` is the last step's words

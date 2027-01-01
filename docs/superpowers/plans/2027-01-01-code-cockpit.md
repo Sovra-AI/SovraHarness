@@ -150,7 +150,9 @@ UI (`crates/sovra-ui/src/code_view/`):
 
 | File | Draws | Phase |
 | --- | --- | --- |
-| `cockpit.rs` | `View` state, `show_cockpit`, `cockpit_page`, `sync_cockpit`, `cockpit_decide`, layout by width | P1 |
+| `cockpit.rs` | `View` state, `show_cockpit`, `sync_cockpit`, `cockpit_feed`, the hold ticker | P1 |
+| `cockpit/shown.rs` | `Shown`, `Front`, `cockpit_shown`: what one frame draws, read in one go | P1 |
+| `cockpit/page.rs` | `cockpit_page`: layout by width, the live region, bringing a held answer's line into view | P1 |
 | `cockpit/title.rs` | title row | P1 |
 | `cockpit/presence.rs` | presence bar and seats | P1 |
 | `cockpit/focus.rs` | focus band header | P1 |
@@ -828,12 +830,19 @@ tab in front, so a hold is always sent when due. `cockpit/calm.rs` (front is `No
 asks." and one row per session (`code-cockpit-calm-row-{id}`: ring, place, who, goal,
 doing; click = `Input::Show`); when the queue is not empty the heading is "All sessions"
 with "2 waiting on you" and **Back to what needs you** (`Input::Head`); with no session at
-all, "No sessions yet. Say what you want done below." `busy.sheet_open` is true while the
-card's overflow menu or the bring-in confirmation is open. A live region
+all, "No sessions yet. Say what you want done below." (until T16 draws the calm box the
+line is "Press New session to start one." and the block has its own **New session**
+button; T16 changes the line back). `busy.sheet_open` is true while the bring-in
+confirmation is open (**More** and **Saves as** do not count: see "Settled in review of
+T13 to T15"). A live region
 (`Role::Status`, `code-cockpit-said`) holds the last `Say`.
 Accept: tests `cancel_within_the_hold_sends_nothing`, `send_now_sends_at_once`,
 `the_hold_is_sent_when_due_and_the_ticker_stops`,
-`a_request_does_not_take_the_screen_while_typing`, `show_it_brings_the_arrival_in_front`,
+`a_request_never_replaces_the_session_in_front` (the page cannot show "typing on a clear
+screen" before T16's calm box exists; core's `a_new_request_waits_as_an_arrival_while_typing`
+holds the rule, and T16 adds the page test `a_request_does_not_take_the_screen_while_typing`:
+words in the calm box, a request arrives, `code-cockpit-calm` stays and
+`code-cockpit-arrival` shows), `show_it_brings_the_arrival_in_front`,
 `all_clear_lists_what_everyone_is_working_on`, `a_new_request_takes_the_clear_screen`.
 
 **T15. Conversation.** `cockpit/talk.rs`: header "Conversation · only #n Claude"
@@ -1691,6 +1700,53 @@ These fill gaps the tasks above left open. Later tasks build on them.
 - **A goal longer than one line** is whole under the pointer and with **More** open.
 - **More** is an inline row under the band, not a menu; nothing is in front when
   `busy.sheet_open` matters, so it does not count as a sheet.
+
+## Settled in review of T13 to T15
+
+- **The view is split further.** `cockpit.rs` keeps the state, the feed and the
+  ticker; `cockpit/shown.rs` reads what one frame draws (`Shown`, `Front`,
+  `cockpit_shown`); `cockpit/page.rs` places the bands (`cockpit_page`) and brings a
+  new held answer's line into view.
+- **Where the lines stand.** Docked: card, then the lines, then the conversation.
+  Not docked: card, the lines, the rail, the conversation, so **Cancel** is never
+  under a list of files. When an answer begins to be held the page scrolls once so
+  its line is on screen (its end, where the buttons are, if it is taller than the
+  room); after that the page is the reader's.
+- **The hold line is said from what waits now.** "has another request" only while
+  the decided session is still in `Cockpit::queue`; "Nothing else needs you" only
+  when that queue is empty; above All sessions with something waiting it says
+  "Showing all sessions."
+- **`busy.sheet_open` is the bring-in confirmation alone.** **More** is an inline
+  row and **Saves as** a field on the card; both are put away the frame their
+  session leaves the front, and `sheet_open` is read only when nothing is in front.
+  Counting them would turn a session that disappears while **More** is open into an
+  arrival line over an empty screen.
+- **The sent line stays** until it is dismissed or the person moves to another
+  session. The mockup puts it away after 9 seconds; a line that carries the only way
+  back (**Back to #1**) must not vanish under a slow reader, and a line that leaves by
+  itself would move the page under the pointer.
+- **Sent words.** "Sent: Allow once for #1 Claude." for a held answer and the bare
+  label for something done at once ("Left #2 Codex for now."), not the plan's "Sent to
+  #1 Claude": the line says what was sent, not only to whom.
+- **One sentence for an own copy.** `cockpit::files::COPY_WAITS` is the Sessions
+  page's sentence and is used by both; it is said when
+  `AgentCard::waits_to_be_brought_in()`. A copy still at work says `COPY_AT_WORK`, one
+  with nothing to bring in `COPY_IN`. `copy_note` itself is not reused on the rail:
+  it carries buttons, and nothing on the rail is pressed.
+- **A saved conversation that cannot be read** shows "Sovra could not load this
+  conversation.", the reason, **Try again** (`CodeCommand::Peek` again; the reducer
+  takes the answer to a re-ask after a failure and counts answers in
+  `LiveTail::peeks`, so the page knows the answer is in even when it is the same
+  failure) and **Open full conversation**.
+- **A clipped entry's line is a button** that opens the full conversation.
+- **Drift from the mockup kept for P2:** the rail's heading shows the count of files
+  only (the mockup adds `+a −d` totals) and **Changes** is always shown (the mockup
+  hides it with no files). P1 has counts only on the pending rows.
+- **Pending for T18:** in Compact and Medium the rail is an always-open block capped
+  at six files (`rail::INLINE_FILES`), not yet the one line that opens in place.
+- **Pending for T16:** the no-sessions line goes back to "Say what you want done
+  below."; the page test for typing on a clear screen (above); `cockpit_typing`
+  counts the calm box.
 
 ## Open questions for the owner
 

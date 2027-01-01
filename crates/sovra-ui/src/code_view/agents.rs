@@ -1553,13 +1553,12 @@ impl CodeView {
                         .aria_label(shared)
                         .text_color(cx.theme().warning)
                 }))
-                .children(ready.then(|| {
-                    caption(
-                        "This session worked in its own copy. The project itself has not changed yet.",
-                        cx,
-                    )
-                }))
-                .children(ready.then(|| self.copy_problem("open", session_id, cx)).flatten())
+                .children(ready.then(|| caption(sovra_core::code::cockpit::files::COPY_WAITS, cx)))
+                .children(
+                    ready
+                        .then(|| self.copy_problem("open", session_id, cx))
+                        .flatten(),
+                )
                 .children(actions)
                 .children(ready.then(|| Self::bring_in_button("open", session_id, &row.title, cx)))
                 .into_any_element(),

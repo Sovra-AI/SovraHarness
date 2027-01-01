@@ -109,9 +109,13 @@ pub const NO_FILES: &str = "No files changed yet";
 /// Said under **Checks** until Sovra reads what a test run reported.
 pub const NO_CHECKS: &str = "Sovra does not read test results yet";
 
-/// Said under **Changes** for a session whose own copy holds work the project
-/// does not have.
-pub const COPY_NOT_IN: &str = "It works in its own copy. The project itself has not changed yet.";
+/// Said for a session that finished in its own copy with work the project
+/// does not have. One sentence for the fact, wherever it is said: the Sessions
+/// page says it under the session, the Cockpit under **Changes**.
+pub const COPY_WAITS: &str =
+    "This session worked in its own copy. The project itself has not changed yet.";
+/// Said under **Changes** while a session is still at work in its own copy.
+pub const COPY_AT_WORK: &str = "It works in its own copy. The project itself has not changed yet.";
 /// Said there for an own copy with nothing waiting to go into the project.
 pub const COPY_IN: &str =
     "It works in its own copy. Nothing in it is waiting to go into the project.";
@@ -120,11 +124,18 @@ pub const COPY_IN: &str =
 /// changes beside it are not the project's until they are brought in.
 #[must_use]
 pub fn copy_line(card: &AgentCard) -> Option<&'static str> {
-    match (card.own_copy, card.to_bring_in) {
-        (false, _) => None,
-        (true, true) => Some(COPY_NOT_IN),
-        (true, false) => Some(COPY_IN),
+    if !card.own_copy {
+        return None;
     }
+    // The board's own rule for work that can be brought in now, so this line
+    // and **Bring into project** never disagree.
+    Some(if card.waits_to_be_brought_in() {
+        COPY_WAITS
+    } else if card.to_bring_in {
+        COPY_AT_WORK
+    } else {
+        COPY_IN
+    })
 }
 
 /// "and 12 more", under a list that was capped.

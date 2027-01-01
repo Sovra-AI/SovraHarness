@@ -73,3 +73,14 @@
   is in front is one line with **Show it**. With nothing in front the page says
   **Nothing needs you** and lists what every session is working on, and **All
   sessions** has **Back to what needs you**.
+- **The Cockpit's held answer is always on screen, and a conversation that cannot be
+  read has a way on.** In a narrow window the line with **Cancel** and **Send now**
+  stands straight under the card, before the files, and the page scrolls to it the
+  moment an answer is held; at a large text size its buttons go under its words
+  instead of squeezing them. The line no longer says "Nothing else needs you" above a
+  list of sessions that wait, or "has another request" for a session that has none.
+  When a saved conversation cannot be read the page says so with **Try again** and
+  **Open full conversation**. A long reply kept only in part ends with a button that
+  opens the full conversation. A project with no session has its own **New session**
+  button, and a session's own copy is described in the same words on the Cockpit and
+  on Sessions.

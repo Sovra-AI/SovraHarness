@@ -417,6 +417,25 @@ fn a_peek_never_replaces_a_running_conversation_and_reports_a_file_it_cannot_rea
     );
     assert!(state.transcripts.get("b").is_none());
     assert_eq!(state.error, None);
+    assert_eq!(state.tails["b"].peeks, 1);
+
+    // Asked again, the same problem is still an answer, and a read that works
+    // is taken: the failure before it had taken nothing.
+    state.apply(&CodeEvent::Peeked {
+        session_id: "b".into(),
+        transcript: None,
+        error: Some("The saved conversation could not be read.".into()),
+    });
+    assert_eq!(state.tails["b"].peeks, 2);
+    state.apply(&CodeEvent::Peeked {
+        session_id: "b".into(),
+        transcript: Some(saved()),
+        error: None,
+    });
+    assert_eq!(state.tails["b"].peeks, 3);
+    assert_eq!(state.tails["b"].problem, None);
+    assert_eq!(state.tails["b"].len(), 4);
+    assert!(!state.wants_peek("b"));
 }
 
 #[test]

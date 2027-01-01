@@ -70,6 +70,48 @@ fn the_hold_line_says_when_nothing_else_needs_the_person() {
 }
 
 #[test]
+fn the_hold_line_does_not_say_nothing_waits_above_all_sessions_that_wait() {
+    let (desk, mut cockpit) = pit(&["a", "b"]);
+    feed(&mut cockpit, &desk, allow("a", "#1 Sovra"), 10_000);
+    // All sessions, while the answer is still held and `b` still waits.
+    feed(&mut cockpit, &desk, Input::Show(None), 11_000);
+    let cards = desk.board.by_number();
+    assert!(cockpit.hold.is_some(), "looking at the list sends nothing");
+    assert_eq!(cockpit.queue(&cards).len(), 1);
+    assert_eq!(
+        hold_line(&cockpit, &cards, Timestamp(11_000)).as_deref(),
+        Some("Allow once for #1 Sovra · sends in 4 s. Showing all sessions.")
+    );
+}
+
+#[test]
+fn the_hold_line_says_another_request_only_when_there_is_one() {
+    // Back on the session that was answered: it asked nothing else.
+    let (desk, mut cockpit) = pit(&["a", "b"]);
+    feed(&mut cockpit, &desk, allow("a", "#1 Sovra"), 10_000);
+    feed(
+        &mut cockpit,
+        &desk,
+        Input::Show(Some(Item::Session("a".into()))),
+        11_000,
+    );
+    assert_eq!(
+        hold_line(&cockpit, &desk.board.by_number(), Timestamp(11_000)).as_deref(),
+        Some("Allow once for #1 Sovra · sends in 4 s.")
+    );
+
+    // With a second request of its own, it is said.
+    let (mut desk, mut cockpit) = pit(&["a", "b"]);
+    asks(&mut desk, "a", "2");
+    feed(&mut cockpit, &desk, allow("a", "#1 Sovra"), 10_000);
+    assert_eq!(cockpit.front, Some(Item::Session("a".into())));
+    assert_eq!(
+        hold_line(&cockpit, &desk.board.by_number(), Timestamp(10_000)).as_deref(),
+        Some("Allow once for #1 Sovra · sends in 5 s. #1 Sovra has another request.")
+    );
+}
+
+#[test]
 fn the_sent_line_says_sent_only_for_what_was_held() {
     let (desk, mut cockpit) = pit(&["a", "b"]);
     assert_eq!(cockpit.sent_words(), None);
@@ -188,6 +230,30 @@ fn a_session_in_the_project_folder_has_no_line_about_a_copy() {
     let (desk, _) = pit(&[]);
     let card = desk.board.get("a").unwrap();
     assert_eq!(copy_line(card), None);
+}
+
+#[test]
+fn a_copy_is_said_in_the_words_of_the_sessions_page() {
+    use super::super::files::{COPY_AT_WORK, COPY_IN, COPY_WAITS};
+    let (mut desk, _) = pit(&[]);
+    finishes(&mut desk, "c");
+    let copy = |id: &str| {
+        let mut card = desk.board.get(id).unwrap().clone();
+        card.own_copy = true;
+        card.to_bring_in = true;
+        card.files.insert("menu.html".into());
+        card
+    };
+    // Still at work: nothing can be brought in yet, whatever the flag says.
+    let at_work = copy("a");
+    assert!(!at_work.waits_to_be_brought_in());
+    assert_eq!(copy_line(&at_work), Some(COPY_AT_WORK));
+    // Finished: the sentence the Sessions page says beside Bring into project.
+    let mut done = copy("c");
+    assert!(done.waits_to_be_brought_in());
+    assert_eq!(copy_line(&done), Some(COPY_WAITS));
+    done.to_bring_in = false;
+    assert_eq!(copy_line(&done), Some(COPY_IN));
 }
 
 #[test]

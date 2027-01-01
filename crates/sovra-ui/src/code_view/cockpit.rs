@@ -15,8 +15,10 @@ mod calm;
 mod card;
 mod decide;
 mod focus;
+mod page;
 mod presence;
 mod rail;
+mod shown;
 mod states;
 mod talk;
 mod title;
@@ -27,6 +29,7 @@ use std::time::Duration;
 use super::*;
 pub(super) use decide::Decision;
 use gpui_kit::{FocusHandle, ScrollHandle, SharedString, Task};
+use shown::{Front, Shown};
 use sovra_core::Timestamp;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::cockpit::{
@@ -98,7 +101,29 @@ pub(super) struct View {
     /// Each session's conversation under the card: its rows, which runs of
     /// steps are open and where its reader is.
     talks: HashMap<String, talk::Talk>,
+    /// Where the page as a whole is scrolled to: in a short window it is one
+    /// scroll.
+    page: ScrollHandle,
+    /// Where the line of a held answer stands on the page.
+    hold_place: ScrollHandle,
+    /// That line has just appeared and is still to be brought onto the screen.
+    hold_reveal: Reveal,
 }
+
+/// Whether the line of a held answer is still being brought onto the screen.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Reveal {
+    /// Nothing to do: no answer is held, or its line was shown already.
+    #[default]
+    No,
+    /// An answer began to be held: its line is looked for on this many more
+    /// frames.
+    Frames(u8),
+}
+
+/// The frames on which a new held answer's line is brought into view: one to
+/// draw it, then as many as the page under it takes to settle.
+const REVEAL_FRAMES: u8 = 4;
 
 /// What the words in the Cockpit's message box are.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -137,36 +162,6 @@ enum Room {
     Request,
     ItSaid,
 }
-
-/// The session in front, as its header and its card draw it.
-struct Front {
-    id: String,
-    /// `#1 Claude`, as lines about it name it.
-    name: String,
-    seat: Seat,
-    focus: Focus,
-    card: Card,
-    /// The request the card shows, whole.
-    ask: Option<AgentAsk>,
-    row: SessionRow,
-    /// Whether its changes are saved, in one line.
-    changes: String,
-    /// The card holds only the start of what it said last.
-    said_cut: bool,
-    /// Whether its changes can be saved now, and why not.
-    save: rules::Save,
-    /// What went wrong with its changes last, with the way on.
-    trouble: Option<String>,
-    /// The message **Save changes** proposes.
-    save_as: String,
-    /// The files it edited, what the request is about first, and how many more
-    /// there are than the rail lists.
-    files: Vec<rules::EditedFile>,
-    more_files: usize,
-    /// Where its work is, when it has a copy of its own.
-    copy_line: Option<&'static str>,
-}
-
 /// What of a session the waiting order is decided by.
 #[derive(PartialEq, Eq)]
 struct Mark {
@@ -185,33 +180,6 @@ enum Among {
     /// Every session. For leaving: a decision held for a session is still sent
     /// when the project in front is no longer its own.
     Everywhere,
-}
-
-/// Everything the page draws, read from the app's state in one go.
-struct Shown {
-    /// The project's name, or "All projects".
-    project: String,
-    /// The branch of the project's own folder, when a session works there.
-    branch: Option<String>,
-    seats: Vec<Seat>,
-    queue: Vec<Waiting>,
-    /// Sessions run outside Sovra that wait for input.
-    outside: usize,
-    /// Sessions of other projects that wait.
-    elsewhere: usize,
-    /// The session in front; `None` for all sessions and while nothing waits.
-    front: Option<Front>,
-    /// What stands in its place then.
-    calm: Option<calm::CalmShown>,
-    /// The answer that is held: "Allow once for #1 Claude · sends in 4 s. …".
-    hold: Option<String>,
-    /// The last thing done, and the words of the way back to its session.
-    sent: Option<(String, Option<String>)>,
-    /// Why something was not sent.
-    note: Option<String>,
-    /// A request that arrived while another session is in front, and why it
-    /// waits.
-    arrival: Option<(String, Option<Need>)>,
 }
 
 impl View {
@@ -241,6 +209,9 @@ impl View {
             brought_in: Vec::new(),
             arming: None,
             talks: HashMap::new(),
+            page: ScrollHandle::new(),
+            hold_place: ScrollHandle::new(),
+            hold_reveal: Reveal::default(),
         }
     }
 }
@@ -429,6 +400,7 @@ impl CodeView {
             // covered by a request that arrives.
             sheet_open: self.confirm_bring.is_some(),
         };
+        let held = self.cockpit.state.hold.as_ref().map(|hold| hold.due);
         let effects = {
             let code = &shell.read(cx).state.code;
             let cards = match among {
@@ -466,6 +438,10 @@ impl CodeView {
                     self.cockpit.said = Some(words);
                 }
             }
+        }
+        let holds = self.cockpit.state.hold.as_ref().map(|hold| hold.due);
+        if holds.is_some() && holds != held {
+            self.cockpit.hold_reveal = Reveal::Frames(REVEAL_FRAMES);
         }
         self.keep_cockpit_time(window, cx);
         cx.notify();
@@ -621,314 +597,6 @@ impl CodeView {
             );
         }
         self.dispatch(CodeCommand::GitRefresh { session_id }, cx);
-    }
-
-    /// What the page draws, or `None` while the app's state is gone.
-    fn cockpit_shown(&self, snapshot: &Snapshot, cx: &App) -> Option<Shown> {
-        let shell = self.shell.upgrade()?;
-        let shell = shell.read(cx);
-        let code = &shell.state.code;
-        let models = shell.models_state(cx);
-        let cards = here(code);
-        let queue = self.cockpit.state.queue(&cards);
-        // What a session runs on, only where that is known: another program says
-        // so once it has run, Sovra's own helper by what it ran on or will use.
-        let model = |card: &AgentCard| {
-            if card.engine.is_some() {
-                code.engine_options
-                    .get(&card.id)
-                    .and_then(|options| sovra_core::code::engine_model(options))
-                    .map(str::to_owned)
-            } else {
-                card.runs_on()
-                    .and_then(|on| sovra_core::code::ran_on_words(&on, models))
-            }
-        };
-        let seats = rules::seats(&cards, &queue, &model, self.cockpit.state.front.as_ref());
-        let front = self.cockpit_front().and_then(|id| {
-            let card = cards.iter().find(|card| card.id == id)?;
-            let seat = seats.iter().find(|seat| seat.id == id)?.clone();
-            let shown = rules::card(
-                card,
-                code.questions.get(&id),
-                self.cockpit.state.hold.as_ref(),
-                &self.cockpit.state.dealt_with(&cards),
-            );
-            let ask = match &shown {
-                Card::Approve { call_id, .. } | Card::Ask { call_id, .. } => card
-                    .asks
-                    .iter()
-                    .find(|ask| ask.call_id() == call_id)
-                    .cloned(),
-                Card::Interrupted { .. }
-                | Card::Stuck { .. }
-                | Card::Ready { .. }
-                | Card::Working { .. }
-                | Card::Idle { .. }
-                | Card::Sending { .. }
-                | Card::Sent => None,
-            };
-            let focus = rules::focus(
-                card,
-                code.goals.get(&id),
-                code.tails.get(&id),
-                model(card).as_deref(),
-                &queue,
-                crate::notifications_view::now(),
-            );
-            let git = code.git.get(&id);
-            let limit = if self.cockpit_docks() {
-                rail::DOCKED_FILES
-            } else {
-                rail::INLINE_FILES
-            };
-            // The request the session waits on, whether or not its card shows
-            // it now: the file it is about stays marked while an answer is held.
-            let (files, more_files) =
-                rules::edited(card, ask.as_ref().or(card.asks.first()), limit);
-            Some(Front {
-                name: rules::name(card),
-                seat,
-                card: shown,
-                ask,
-                row: self.session_row(&id, cx)?,
-                changes: rules::changes_line(git),
-                said_cut: card.said_is_cut(),
-                save: rules::save(git),
-                trouble: rules::trouble(git),
-                save_as: rules::save_message(&focus.goal, card.number),
-                files,
-                more_files,
-                copy_line: rules::copy_line(card),
-                focus,
-                id,
-            })
-        });
-        let calm = front.is_none().then(|| calm::CalmShown {
-            calm: rules::calm(&cards, &queue),
-            rows: seats
-                .iter()
-                .zip(&cards)
-                .map(|(seat, card)| {
-                    let goal = rules::goal_line(card, code.goals.get(&card.id));
-                    (seat.clone(), goal.text().map(str::to_owned))
-                })
-                .collect(),
-        });
-        let state = &self.cockpit.state;
-        let now = crate::notifications_view::now();
-        let arrival = rules::arrival_line(state, &cards).map(|words| {
-            let need = state.arrival.as_ref().and_then(|arrival| {
-                queue
-                    .iter()
-                    .find(|waiting| waiting.item == arrival.item)
-                    .map(|waiting| waiting.need)
-            });
-            (words, need)
-        });
-        let others: Vec<&AgentCard> = code
-            .board
-            .by_number()
-            .into_iter()
-            .filter(|card| !code.is_here(&card.id))
-            .collect();
-        let (project, branch) = match &snapshot.here {
-            Some(agents::Here::One(name)) => (
-                name.clone(),
-                cards
-                    .iter()
-                    .find(|card| !card.own_copy)
-                    .and_then(|card| card.branch.clone()),
-            ),
-            Some(agents::Here::All) | None => ("All projects".to_owned(), None),
-        };
-        Some(Shown {
-            project,
-            branch,
-            seats,
-            elsewhere: rules::queue(&others, &[]).len(),
-            outside: terminal_agents::waiting(&code.board.terminal),
-            hold: rules::hold_line(state, &cards, now),
-            sent: state
-                .sent_words()
-                .map(|words| (words, rules::back_label(state, &cards))),
-            note: state.note.clone(),
-            arrival,
-            queue,
-            front,
-            calm,
-        })
-    }
-
-    /// The Cockpit page.
-    pub(super) fn cockpit_page(
-        &mut self,
-        snapshot: &Snapshot,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let shown = self.cockpit_shown(snapshot, cx);
-        let Some(shown) = shown.filter(|shown| !shown.seats.is_empty() || snapshot.here.is_some())
-        else {
-            // No project yet: the first step is the same as everywhere in Code.
-            self.cockpit.seated = false;
-            return self.welcome(snapshot, cx);
-        };
-        self.cockpit.seated = true;
-        let t = design::tokens(cx);
-        // A save that did not work is said the moment its card shows it.
-        let trouble = shown.front.as_ref().and_then(|front| front.trouble.clone());
-        if trouble != self.cockpit.troubled {
-            if let Some(words) = &trouble {
-                self.cockpit.said = Some(words.clone());
-            }
-            self.cockpit.troubled = trouble;
-        }
-        let said = self.cockpit.said.clone().unwrap_or_default();
-        // What belongs to a session that is no longer in front is put away.
-        let front_id = shown.front.as_ref().map(|front| front.id.as_str());
-        self.cockpit
-            .more
-            .take_if(|open| Some(open.as_str()) != front_id);
-        self.cockpit
-            .save_message
-            .take_if(|saving| Some(saving.session_id.as_str()) != front_id);
-        // The question before work goes into the project is asked on the card
-        // of its session. Left open behind another, it would count as a sheet
-        // that keeps every new request off a clear screen, and would stand
-        // there already open, one press from going in, on the way back.
-        self.confirm_bring
-            .take_if(|asked| Some(asked.as_str()) != front_id);
-        self.cockpit
-            .it_said
-            .take_if(|room| Some(room.key.as_str()) != front_id);
-        if front_id.is_none() {
-            self.cockpit.request = None;
-        }
-        // Words asked for by a card belong to the request that card showed:
-        // once another is shown, the box is for a message again.
-        let asked = shown.front.as_ref().and_then(|front| match &front.card {
-            Card::Approve { call_id, .. } | Card::Ask { call_id, .. } => Some(call_id.as_str()),
-            Card::Interrupted { .. }
-            | Card::Stuck { .. }
-            | Card::Ready { .. }
-            | Card::Working { .. }
-            | Card::Idle { .. }
-            | Card::Sending { .. }
-            | Card::Sent => None,
-        });
-        let stale = match &self.cockpit.mode {
-            BoxMode::Message => false,
-            BoxMode::Instead { call_id } | BoxMode::OwnAnswer { call_id } => {
-                asked != Some(call_id.as_str())
-            }
-        };
-        if stale {
-            self.cockpit.mode = BoxMode::Message;
-        }
-        // Conversations are kept for the sessions that have a seat.
-        self.cockpit
-            .talks
-            .retain(|id, _| shown.seats.iter().any(|seat| seat.id == *id));
-        let docked = self.cockpit_docks();
-        let banners = Self::cockpit_banners(&shown, cx);
-        // What is read is capped and centred on a wide page.
-        let column = |blocks: gpui_kit::Div| {
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .justify_center()
-                .px(t.space.medium)
-                .child(
-                    blocks
-                        .w_full()
-                        .min_w_0()
-                        .max_w(t.layout.page_width)
-                        .gap(t.space.small),
-                )
-        };
-        let mut left = v_flex().flex_1().min_w_0().pb(t.space.small);
-        let mut beside = None;
-        if let Some(front) = &shown.front {
-            let band = self.cockpit_focus_band(front, &shown, cx);
-            let card = self.cockpit_card(front, window, cx);
-            let rail = self.cockpit_rail(front, docked, cx);
-            let talk = self.cockpit_talk(front, window, cx);
-            let mut top = v_flex().child(band).child(card);
-            if docked {
-                beside = Some(rail);
-            } else {
-                top = top.child(rail);
-            }
-            left = left
-                .child(
-                    column(top)
-                        .flex_shrink_0()
-                        .py(t.space.small)
-                        .border_b_1()
-                        .border_color(cx.theme().border),
-                )
-                .child(
-                    column(v_flex().children(banners).child(talk))
-                        .flex_1()
-                        .pt(t.space.small),
-                );
-        } else if let Some(calm) = &shown.calm {
-            let calm = Self::cockpit_calm(calm, cx);
-            left = left.child(
-                column(v_flex().children(banners).child(calm))
-                    .flex_shrink_0()
-                    .pt(t.space.small),
-            );
-        }
-        let calm = shown.front.is_none();
-        v_flex()
-            .id("code-cockpit")
-            .test_support()
-            .role(Role::Group)
-            .aria_label("Cockpit")
-            .key_context("CodeCockpit")
-            // With no session in front there is no card: the page itself takes
-            // the keys it would.
-            .when(calm, |page| page.track_focus(&self.cockpit.card_focus))
-            .relative()
-            .flex_1()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            // A short window at a large text size has less room than the bands
-            // take: the page scrolls as one.
-            .overflow_y_scroll()
-            .child(design::width_probe(cx, |view: &mut Self| {
-                &mut view.cockpit.width
-            }))
-            .child(self.cockpit_title(&shown, cx))
-            .children(Self::cockpit_outside(shown.outside, cx))
-            .child(self.cockpit_presence(&shown.seats, cx))
-            .child(
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .flex_1()
-                    .items_stretch()
-                    .child(left)
-                    .children(beside),
-            )
-            .child(
-                // What moved and what was sent, for a screen reader. The lines
-                // under the card show the same to the eye, so it takes no room.
-                div()
-                    .id("code-cockpit-said")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(said)
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size(t.space.hair),
-            )
-            .into_any_element()
     }
 }
 

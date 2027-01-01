@@ -130,3 +130,219 @@ fn all_sessions_lists_every_session_at_every_size(cx: &mut TestAppContext) {
         none_sent(&desk, &format!("looking at all sessions at {at:?}"));
     }
 }
+
+/// What was saved for `id` arrives: nothing, or why it could not be read.
+fn peeked(desk: &Desk, id: &str, error: Option<&str>, cx: &mut TestAppContext) {
+    desk.deliver(
+        CodeEvent::Peeked {
+            session_id: id.into(),
+            transcript: None,
+            error: error.map(Into::into),
+        },
+        cx,
+    );
+}
+
+/// How often the page asked for what was saved for `id` since the last look.
+fn asked_for(desk: &Desk, id: &str) -> usize {
+    desk.drain()
+        .into_iter()
+        .filter(|command| {
+            matches!(
+                command,
+                Command::Code(CodeCommand::Peek { session_id }) if session_id == id
+            )
+        })
+        .count()
+}
+
+/// Brings a part of the conversation onto the screen by scrolling the page
+/// alone: these states are short, so they must fit the conversation's room
+/// without a second scroll inside it.
+fn read(window: &mut gpui_kit::Window, id: &'static str, cx: &mut gpui_kit::App) {
+    reveal(window, "code-cockpit", id, cx);
+    inside(window, id, "in the conversation");
+}
+
+#[gpui_kit::test]
+fn the_conversation_says_loading_nothing_and_what_went_wrong_at_every_size(
+    cx: &mut TestAppContext,
+) {
+    const WHY: &str = "The saved conversation could not be read.";
+    for at in SIZES {
+        let desk = desk(cx, at);
+        desk.draw(cx, open_cockpit);
+        // Nothing waits: the second session is put in front from the list. It
+        // has not run since Sovra started, so what was saved for it is read.
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-cockpit", "code-cockpit-calm-row-two", cx);
+            window.click("code-cockpit-calm-row-two", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            assert!(in_front(window, "two"), "{at:?}");
+            read(window, "code-cockpit-talk-empty", cx);
+            assert_eq!(
+                label(window, "code-cockpit-talk-empty"),
+                "Loading the conversation…",
+                "{at:?}"
+            );
+        });
+        assert_eq!(asked_for(&desk, "two"), 1, "asked once at {at:?}");
+
+        // Nothing was saved for it.
+        peeked(&desk, "two", None, cx);
+        desk.draw(cx, |window, cx| {
+            read(window, "code-cockpit-talk-empty", cx);
+            assert_eq!(
+                label(window, "code-cockpit-talk-empty"),
+                "Nothing said yet.",
+                "{at:?}"
+            );
+            assert!(window.try_find("code-cockpit-talk-problem").is_none());
+        });
+
+        // It could not be read: what happened, why, and two ways on.
+        peeked(&desk, "two", Some(WHY), cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                label(window, "code-cockpit-talk-problem"),
+                format!("Sovra could not load this conversation. {WHY}"),
+                "{at:?}"
+            );
+            assert!(window.try_find("code-cockpit-talk-empty").is_none());
+            inside(window, "code-cockpit-talk-problem", &format!("at {at:?}"));
+            read(window, "code-cockpit-talk-problem-open", cx);
+            read(window, "code-cockpit-talk-retry", cx);
+            window.click("code-cockpit-talk-retry", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            // The press is seen to have done something.
+            assert_eq!(
+                label(window, "code-cockpit-talk-empty"),
+                "Loading the conversation…",
+                "{at:?}"
+            );
+            assert!(window.try_find("code-cockpit-talk-problem").is_none());
+        });
+        assert_eq!(asked_for(&desk, "two"), 1, "asked again at {at:?}");
+
+        // The same answer again is still an answer: the way on comes back.
+        peeked(&desk, "two", Some(WHY), cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            read(window, "code-cockpit-talk-retry", cx);
+            window.click("code-cockpit-talk-retry", cx);
+        });
+        assert_eq!(asked_for(&desk, "two"), 1, "and again at {at:?}");
+        peeked(&desk, "two", None, cx);
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("code-cockpit-talk-problem").is_none());
+            assert_eq!(
+                label(window, "code-cockpit-talk-empty"),
+                "Nothing said yet.",
+                "{at:?}"
+            );
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_project_with_no_sessions_offers_to_start_one_at_every_size(cx: &mut TestAppContext) {
+    for at in SIZES {
+        let desk = desk(cx, at);
+        desk.deliver(
+            CodeEvent::Projects(sovra_core::code::projects::ProjectChoice {
+                chosen: Some("/projects/blog".into()),
+                hidden: Vec::new(),
+                ..Default::default()
+            }),
+            cx,
+        );
+        desk.drain();
+        desk.draw(cx, open_cockpit);
+        desk.draw(cx, |window, cx| {
+            assert_eq!(
+                label(window, "code-cockpit-calm-heading"),
+                "No sessions yet",
+                "{at:?}"
+            );
+            assert_eq!(
+                label(window, "code-cockpit-calm-line"),
+                "Press New session to start one.",
+                "{at:?}"
+            );
+            assert!(window.try_find("code-cockpit-calm-rows").is_none());
+            assert!(window.try_find("code-cockpit-card").is_none());
+            // The button the line names is there under its own name, also
+            // where the title row's is only a plus.
+            for part in [
+                "code-cockpit-calm-heading",
+                "code-cockpit-calm-line",
+                "code-cockpit-calm-new",
+            ] {
+                reveal(window, "code-cockpit", part, cx);
+                inside(window, part, &format!("at {at:?}"));
+            }
+            assert_eq!(label(window, "code-cockpit-calm-new"), "New session");
+            window.click("code-cockpit-calm-new", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            assert!(
+                window.try_find("code-new-agent-prompt").is_some(),
+                "the form to start a session opens at {at:?}"
+            );
+            assert!(window.try_find("code-cockpit").is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn a_rail_under_the_card_says_how_many_more_files_there_are(cx: &mut TestAppContext) {
+    let edits = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.starts("one", cx);
+        for n in 0..9 {
+            let path = format!("src/garden/bed-{n}.ts");
+            let mut edit = step(&format!("d{n}"), &format!("Edit {path}"));
+            edit.state = CallState::Done;
+            edit.change = Some(FileChange::between(&path, None, "x"));
+            desk.asks("one", edit, cx);
+        }
+        desk.asks("one", step("c1", "Run the tests: npm test"), cx);
+        desk.drain();
+    };
+    // Under the card the list is short, and says what it leaves out.
+    for at in [SIZES[0], SIZES[3]] {
+        let desk = desk(cx, at);
+        edits(&desk, cx);
+        desk.draw(cx, open_cockpit);
+        desk.draw(cx, |window, cx| {
+            assert_eq!(
+                label(window, "code-cockpit-files"),
+                "Files edited: 9",
+                "{at:?}"
+            );
+            reveal(window, "code-cockpit", "code-cockpit-files-more", cx);
+            inside(window, "code-cockpit-files-more", &format!("at {at:?}"));
+            assert_eq!(
+                label(window, "code-cockpit-files-more"),
+                "and 3 more files",
+                "{at:?}"
+            );
+            assert!(window.try_find("code-cockpit-file-5").is_some());
+            assert!(window.try_find("code-cockpit-file-6").is_none());
+        });
+    }
+    // Beside the card there is room for all of them.
+    let desk = desk(cx, SIZES[1]);
+    edits(&desk, cx);
+    desk.draw(cx, open_cockpit);
+    desk.draw(cx, |window, _| {
+        assert!(window.try_find("code-cockpit-file-8").is_some());
+        assert!(window.try_find("code-cockpit-files-more").is_none());
+    });
+}

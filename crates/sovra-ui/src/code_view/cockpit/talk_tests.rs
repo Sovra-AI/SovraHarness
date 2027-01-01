@@ -305,3 +305,40 @@ fn a_long_conversation_says_where_the_rest_is(cx: &mut TestAppContext) {
     })
     .expect("the window is open");
 }
+
+#[gpui_kit::test]
+fn a_reply_kept_only_in_part_opens_the_full_conversation(cx: &mut TestAppContext) {
+    let (shell, window, commands) = desk(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        let long = "The garden page needs a new heading. ".repeat(200);
+        happen(
+            &shell,
+            &[
+                started("one", "Fix the login form"),
+                said("one", &long),
+                ended("one", None),
+            ],
+            cx,
+        );
+        open_cockpit(&shell, window, cx);
+        frames(window, cx);
+        assert_eq!(front(&shell, cx).as_deref(), Some("one"));
+        // A short conversation: nothing is "earlier", so the line under the
+        // reply is the only way on, and it is a button.
+        assert!(window.try_find("code-cockpit-talk-earlier").is_none());
+        let way = label(window, "code-cockpit-clipped-1");
+        assert!(
+            way.starts_with("Open the full conversation to read all of it"),
+            "{way}"
+        );
+        sent(&commands);
+        window.click("code-cockpit-clipped-1", cx);
+        assert_eq!(
+            sent(&commands),
+            vec![CodeCommand::Resume {
+                session_id: "one".into()
+            }]
+        );
+    })
+    .expect("the window is open");
+}

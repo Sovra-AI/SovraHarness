@@ -108,6 +108,19 @@ impl CodeView {
                                     .on_click(cx.listener(|view, _, window, cx| {
                                         view.cockpit_feed(Input::Head, window, cx);
                                     }))
+                            }))
+                            // A project with no session has one thing to do,
+                            // and the title row's button is only a plus in a
+                            // narrow page: here it is named.
+                            .children((calm.kind == CalmKind::NoSessions).then(|| {
+                                design::button("code-cockpit-calm-new", "New session", cx)
+                                    .small()
+                                    .primary()
+                                    .icon(IconName::Plus)
+                                    .tooltip("Start a new coding session")
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        view.show_new_agent(window, cx);
+                                    }))
                             })),
                     ),
             );

@@ -267,8 +267,13 @@ fn a_held_answer_that_was_answered_elsewhere_says_why_it_was_not_sent(cx: &mut T
     .expect("the window is open");
 }
 
+/// With a session in front a new request is one line, whatever the person is
+/// doing, and what they typed for that session is untouched. That a request
+/// does not take a *clear* screen from someone typing is the reducer's rule
+/// (`a_new_request_waits_as_an_arrival_while_typing` in core); the page can
+/// only show it once the calm screen has a box to type in.
 #[gpui_kit::test]
-fn a_request_does_not_take_the_screen_while_typing(cx: &mut TestAppContext) {
+fn a_request_never_replaces_the_session_in_front(cx: &mut TestAppContext) {
     let (shell, window, _commands) = desk(cx);
     cx.update_window(window.into(), |_, window, cx| {
         happen(&shell, &asks("one", "c1"), cx);
@@ -408,46 +413,77 @@ fn all_sessions_has_the_way_back_to_what_needs_you(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_held_answer_and_its_cancel_fit_a_small_window_and_large_text(cx: &mut TestAppContext) {
+fn the_held_answer_and_its_cancel_are_on_screen_in_a_small_window_and_large_text(
+    cx: &mut TestAppContext,
+) {
     use gpui_kit::{Pixels, size};
     for (width, height, scale) in [
         (640_u32, 420_u32, 100_u16),
         (640, 420, 200),
         (2560, 1440, 100),
     ] {
+        let at = format!("at {width}x{height}, {scale}%");
         let (shell, window, commands) =
             desk_of(cx, size(Pixels::from(width), Pixels::from(height)), scale);
         cx.update_window(window.into(), |_, window, cx| {
             happen(&shell, &asks("one", "c1"), cx);
             happen(&shell, &asks("two", "c2"), cx);
+            // Files, so a rail under the card has something to push down with.
+            let edits: Vec<CodeEvent> = (0..7)
+                .map(|n| {
+                    changes(
+                        "two",
+                        &format!("d{n}"),
+                        CallState::Done,
+                        &format!("src/bed-{n}.ts"),
+                    )
+                })
+                .collect();
+            happen(&shell, &edits, cx);
             open_cockpit(&shell, window, cx);
             hold_allow(&shell, window, cx);
             frames(window, cx);
+            frames(window, cx);
+            assert_eq!(front(&shell, cx).as_deref(), Some("two"));
+            // Nothing is scrolled by hand: the line is there for five seconds.
             let page = window.find("code-cockpit").bounds();
-            for part in [
-                "code-cockpit-hold",
-                "code-cockpit-cancel",
-                "code-cockpit-send-now",
-            ] {
+            let floor = page.bottom().min(Pixels::from(height));
+            let line = window.find("code-cockpit-hold").bounds();
+            for part in ["code-cockpit-cancel", "code-cockpit-send-now"] {
                 let bounds = window.find(part).bounds();
                 assert!(
                     bounds.left() >= page.left() && bounds.right() <= page.right(),
-                    "{part} is inside the page at {width}x{height}, {scale}%: {bounds:?} in {page:?}"
+                    "{part} is inside the page {at}: {bounds:?} in {page:?}"
+                );
+                assert!(
+                    bounds.top() >= page.top() && bounds.bottom() <= floor,
+                    "{part} is on screen without scrolling {at}: {bounds:?} in {page:?}"
+                );
+                assert!(
+                    bounds.top() >= line.top() && bounds.bottom() <= line.bottom(),
+                    "{part} is part of the line {at}: {bounds:?} in {line:?}"
                 );
             }
-            let (line, cancel) = (
-                window.find("code-cockpit-hold").bounds(),
-                window.find("code-cockpit-cancel").bounds(),
-            );
             assert!(
-                cancel.top() >= line.top() && cancel.bottom() <= line.bottom(),
-                "Cancel is part of the line: {cancel:?} in {line:?}"
+                line.left() >= page.left() && line.right() <= page.right(),
+                "the line is inside the page {at}: {line:?} in {page:?}"
             );
-            code(&shell, cx).update(cx, |view, cx| {
-                view.cockpit_feed(Input::Cancel, window, cx);
-            });
+            // Straight under the card; where the files have no room beside the
+            // card they come after it, not before.
+            let card = window.find("code-cockpit-card").bounds();
+            let rail = window.find("code-cockpit-rail").bounds();
+            assert!(line.top() >= card.bottom(), "{at}: {line:?} under {card:?}");
+            if rail.left() < card.right() {
+                assert!(
+                    rail.top() >= line.bottom(),
+                    "the files are under the held answer {at}: {rail:?} and {line:?}"
+                );
+            }
+            window.click("code-cockpit-cancel", cx);
             frames(window, cx);
             assert!(window.try_find("code-cockpit-hold").is_none());
+            assert_eq!(held(&shell, cx), None);
+            assert_eq!(front(&shell, cx).as_deref(), Some("one"), "{at}");
             assert_eq!(sent(&commands), Vec::new());
         })
         .expect("the window is open");

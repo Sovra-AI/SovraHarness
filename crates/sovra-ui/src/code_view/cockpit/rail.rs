@@ -12,7 +12,10 @@ use sovra_core::code::cockpit::{EditedFile, files, more_words};
 /// The files a rail beside the card lists before it says how many more there are.
 pub(super) const DOCKED_FILES: usize = 50;
 /// The same for a rail that stands under the card, where the conversation and
-/// the rest of the page follow it.
+/// the rest of the page follow it. The plan's narrow layout is one line that
+/// opens in place ("Files edited 6 · not saved yet"); that folding comes with
+/// the responsive rules (T18). Until then the block is always open, so it is
+/// kept short.
 pub(super) const INLINE_FILES: usize = 6;
 
 /// "Files edited: 6", or "Files edited: none".
