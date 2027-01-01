@@ -359,22 +359,26 @@ better on the page, in both themes (`design/cockpit_tests.rs`).
   and dotted for Idle, and Needs, Stuck and Ready get the solid 16 badge (dot,
   exclamation mark in a rounded square, tick) with a halo in the colour of `.on(..)`.
   Sizes: `AvatarSize::Line` 20, `Reply` 28 (`chat.avatar`), `Seat` 34, `Calm` 40, `Front`
-  52. The arc goes round only with `.turning(true)`, and stands still under reduced
-  motion.
+  52. A ring's pattern begins at three o'clock, as the drawing's does. The arc goes
+  round only with `.turning(true)`, and stands still under reduced motion.
 - **Tone pill.** 24 high, 10 to each side, the state's shape first, 12px medium words,
   a count in bold.
 - **Key cap.** 17 high and at least 17 wide, radius 5, 10.5px semibold. It is not part
   of a button's accessible name.
 - **Message pill.** Glass, at least 52 high, radius 26 (`chat.composer_radius`), the
-  violet edge and glow with `focused`. The chip is 32 high and at most 300 wide:
+  violet edge and glow with `focused`. The chip is 32 high, at most 300 wide and has 11
+  to each side (`chat.message_padding`):
   `ChipKind::To` on the plain button ground, `New` with a plus on the chosen ground,
   `Answer` in the Needs tone, `Problem` in the Stuck tone. The send button is the round
-  36 arrow (`chat.send_size`), solid when `ready` and not pressable before.
+  36 arrow (`chat.send_size`), solid when `ready`; before that it is the quiet arrow on
+  the plain button ground and cannot be pressed.
 - **Status line.** `lead` in the text colour at medium weight, `rest` in the secondary
   colour, 13px, on the subtle ground with a radius of 10. `LineKind::Held` has a clock
-  on the violet tint and a dashed edge; `Done` a tick on the green tint; `Problem` an
-  exclamation mark on the red tint; `About(standing)` that state's shape and a 3-wide
-  start edge in its colour. Buttons are added as children and stand at the end.
+  on the violet tint and a dashed edge; `Done` a tick on the green tile
+  (`tiles.categories[2]`); `Problem` an exclamation mark on the red tint;
+  `About(standing)` that state's shape and a 3-wide start edge in its colour, which
+  stands in place of the hairline on that side. Buttons are added as children and stand
+  at the end.
 
 Type, with the drawn size each role stands for:
 

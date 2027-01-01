@@ -130,4 +130,5 @@
   whole when it needs you or is ready, dashed when it is stuck, one arc while it works
   and dots when it is idle, with a small solid badge (a dot, an exclamation mark or a
   tick) on the three that wait for you. The state beside the name in front is a filled
-  pill with a shape before its words, and the files rail is wider.
+  pill with a shape before its words, and the files rail is wider. The arc of a working
+  session starts at the right of its ring, as in the chosen drawing.

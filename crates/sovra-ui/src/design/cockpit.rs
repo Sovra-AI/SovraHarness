@@ -7,7 +7,7 @@
 //! tokens, so they follow the text size. A state is never said by colour alone:
 //! each has a shape of its own (dot, triangle, tick, open ring, dash).
 
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
 use gpui_kit::assets::IconName;
@@ -321,6 +321,8 @@ fn circle(
 /// The ring of a state: whole for a session that needs the person or is ready,
 /// dashed for a stuck one, one arc over a faint track for a working one and
 /// dotted for an idle one. `turn` is how far round the arc is, in [`TURN_STEPS`].
+/// A pattern begins at the ring's end side, at three o'clock, as the drawing's
+/// does, so an arc that stands still is where the drawing has it.
 fn ring(
     standing: Standing,
     line: Hsla,
@@ -337,7 +339,7 @@ fn ring(
             let radius = unit * RING_RADIUS;
             let dashes = |pattern: [f32; 2]| Some(pattern.map(|length| unit * length));
             #[expect(clippy::cast_precision_loss, reason = "a step is below twelve")]
-            let start = TAU * (turn as f32 / TURN_STEPS as f32) - FRAC_PI_2;
+            let start = TAU * (turn as f32 / TURN_STEPS as f32);
             let (dashes, colour) = match standing {
                 Standing::Needs | Standing::Ready => (None, line),
                 Standing::Stuck => (dashes(STUCK_DASHES), line),
@@ -361,10 +363,11 @@ fn ring(
 /// one. A working or idle session has none.
 fn badge(standing: Standing, line: Hsla, on: Surface, cx: &App) -> Option<Div> {
     let t = tokens(cx);
-    let sign = match standing {
-        Standing::Needs => Sign::Dot,
-        Standing::Stuck => Sign::Bang,
-        Standing::Ready => Sign::Tick,
+    // A stuck session's badge is a square with soft corners, the others a disc.
+    let (sign, corners) = match standing {
+        Standing::Needs => (Sign::Dot, t.radius.pill),
+        Standing::Stuck => (Sign::Bang, t.cockpit.key_radius),
+        Standing::Ready => (Sign::Tick, t.radius.pill),
         Standing::Working | Standing::Idle => return None,
     };
     // The halo is the badge's own edge in the colour of what it stands on, so the
@@ -387,10 +390,7 @@ fn badge(standing: Standing, line: Hsla, on: Surface, cx: &App) -> Option<Div> {
             .size(side)
             .items_center()
             .justify_center()
-            .map(|badge| match standing {
-                Standing::Stuck => badge.rounded(t.cockpit.key_radius),
-                _ => badge.rounded(t.radius.pill),
-            })
+            .rounded(corners)
             .bg(line)
             .border_2()
             .border_color(on.ground(cx))
@@ -747,7 +747,7 @@ pub fn message_chip(
         .items_center()
         .gap(t.space.snug)
         .h(t.cockpit.chip_height)
-        .px(t.cockpit.gap)
+        .px(t.chat.message_padding)
         .rounded(t.radius.pill)
         .bg(ground)
         .sovra_text(TextRole::Small, cx)
@@ -775,7 +775,7 @@ pub fn message_chip(
 /// there are words (`ready`) and cannot be pressed before. Give it its accessible
 /// name, its tooltip and what a press does.
 pub fn send_button(id: impl Into<ElementId>, ready: bool, cx: &App) -> Button {
-    let c = tokens(cx).chat;
+    let c = &tokens(cx).chat;
     let send = round_icon_button(id, c.send_size)
         .border_0()
         .flex_shrink_0()
@@ -785,7 +785,10 @@ pub fn send_button(id: impl Into<ElementId>, ready: bool, cx: &App) -> Button {
         send.bg(c.send_ready_background)
             .text_color(c.send_ready_foreground)
     } else {
-        send.text_color(c.send_idle_foreground)
+        // The toolkit draws a button that cannot be pressed on the ground of a
+        // field; the drawing keeps the plain button ground under the quiet arrow.
+        send.bg(cx.theme().button)
+            .text_color(c.send_idle_foreground)
     }
 }
 
@@ -817,32 +820,38 @@ pub fn status_line(
     let t = tokens(cx);
     let (lead, rest) = (lead.into(), rest.into());
     let tones = t.cockpit.tones;
-    let round = |tone: StateTone, sign: AnyElement| {
+    let round = |ground: Hsla, ink: Hsla, sign: AnyElement| {
         h_flex()
             .flex_shrink_0()
             .size(t.cockpit.line_mark)
             .items_center()
             .justify_center()
             .rounded(t.radius.pill)
-            .bg(tone.ground)
-            .text_color(tone.ink)
+            .bg(ground)
+            .text_color(ink)
             .child(sign)
             .into_any_element()
     };
+    // What was done is told on the green tile, as the drawing has it, which is a
+    // shade apart from the ground of a Ready pill.
+    let done = t.tiles.categories[2];
     let glyph = Rems(t.cockpit.line_mark.0 * SIGN_SHARE);
     let mark = match kind {
         LineKind::Held => round(
-            tones.working,
+            tones.working.ground,
+            tones.working.ink,
             Icon::new(IconName::Clock).size(glyph).into_any_element(),
         ),
         LineKind::Done => round(
-            tones.ready,
-            sign_of(Sign::Tick, tones.ready.ink)
+            done.background,
+            done.foreground,
+            sign_of(Sign::Tick, done.foreground)
                 .size(glyph)
                 .into_any_element(),
         ),
         LineKind::Problem => round(
-            tones.stuck,
+            tones.stuck.ground,
+            tones.stuck.ink,
             sign_of(Sign::Bang, tones.stuck.ink)
                 .size(glyph)
                 .into_any_element(),
@@ -883,8 +892,20 @@ pub fn status_line(
         .border_1()
         .map(|line| match kind {
             LineKind::Held => line.border_dashed().border_color(t.cockpit.control_edge),
-            LineKind::Done | LineKind::About(_) | LineKind::Problem => {
-                line.border_color(cx.theme().border)
+            LineKind::Done | LineKind::Problem => line.border_color(cx.theme().border),
+            // The coloured edge stands in place of the hairline on its side, and
+            // the words keep their distance from it.
+            LineKind::About(_) => {
+                let line = line.border_color(cx.theme().border);
+                let (near, far) = (
+                    Rems(t.cockpit.inset.0 + t.cockpit.edge.0),
+                    Rems(t.space.small.0 + t.cockpit.edge.0),
+                );
+                if is_rtl(cx) {
+                    line.border_r_0().pr(far)
+                } else {
+                    line.border_l_0().pl(near)
+                }
             }
         })
         .sovra_text(TextRole::Note, cx)

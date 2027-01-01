@@ -468,5 +468,7 @@ fn the_cockpit_scale_is_the_drawings(cx: &mut TestAppContext) {
         }
         assert!((px16(tokens(cx).chat.avatar) - 28.).abs() < 0.01);
         assert!((px16(tokens(cx).chat.send_size) - 36.).abs() < 0.01);
+        // To each side of the words in the message pill's chip.
+        assert!((px16(tokens(cx).chat.message_padding) - 11.).abs() < 0.01);
     });
 }
