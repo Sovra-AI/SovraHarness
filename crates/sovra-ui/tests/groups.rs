@@ -3670,6 +3670,43 @@ fn file_erase_requires_two_step_confirmation_and_toast_clears_on_tab_switch(
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
+        assert!(
+            window.try_find(("groups-file-saved", 0usize)).is_none(),
+            "nothing was saved yet"
+        );
+        window.click(("groups-file-save", 0usize), cx);
+    })
+    .expect("window open");
+    assert!(
+        drain(&commands).contains(&Command::Group(GroupCommand::SaveFileLocally {
+            id: OpHash([77; 32]),
+            target_path: None,
+        }))
+    );
+    // The card says the name the file really got, and where it is.
+    group_event(
+        &events,
+        GroupEvent::FileSaved {
+            id: OpHash([77; 32]),
+            saved: sovra_core::group::SavedFile {
+                file_name: "notes (2).pdf".into(),
+                folder: "Downloads".into(),
+                taken: Some("notes.pdf".into()),
+            },
+        },
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let saved = window.find(("groups-file-saved", 0usize));
+        assert!(saved.visible());
+        assert_eq!(
+            saved.label(),
+            Some(
+                "Saved in Downloads as “notes (2).pdf”. You already had a file called \
+                 “notes.pdf”, and it was not changed."
+            )
+        );
         window.click(("groups-file-erase", 0usize), cx);
         window.render_frame(cx);
         assert!(window.find(("groups-file-erase-yes", 0usize)).visible());

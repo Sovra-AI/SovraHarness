@@ -1017,6 +1017,10 @@ fn group_services(
         // "Use my own relay", kept for this computer whichever groups it is in.
         network: Some(groups_dir.join("network.json")),
         blobs_dir: Some(groups_dir.join("blobs")),
+        downloads: directories::UserDirs::new().map(|dirs| {
+            dirs.download_dir()
+                .map_or_else(|| dirs.home_dir().join("Downloads"), Into::into)
+        }),
     }
 }
 

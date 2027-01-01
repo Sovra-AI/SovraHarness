@@ -429,6 +429,8 @@ struct Computer {
     /// The roster and group list arrive from separate tasks. Awaiting a roster
     /// must not discard a list that the screen would already have remembered.
     memberships: Mutex<Option<Vec<sovra_core::group::GroupSummary>>>,
+    /// Its Downloads folder.
+    downloads: tempfile::TempDir,
 }
 
 impl Computer {
@@ -500,6 +502,7 @@ impl Computer {
         more: Arc<MemoryStores>,
     ) -> Self {
         let device = DeviceId([n; 32]);
+        let downloads = tempfile::tempdir().expect("temporary Downloads");
         let transport: Arc<dyn GroupTransport> = Arc::new(LoopTransport {
             me: device,
             net: net.clone(),
@@ -524,6 +527,7 @@ impl Computer {
                     more: Some(more.clone()),
                     network: None,
                     blobs_dir: None,
+                    downloads: Some(downloads.path().to_path_buf()),
                 }),
                 training,
                 ..RuntimeServices::default()
@@ -538,6 +542,7 @@ impl Computer {
             store,
             more,
             memberships: Mutex::default(),
+            downloads,
         }
     }
 
@@ -3776,6 +3781,7 @@ fn scripted_computer() -> (
         store: Arc::default(),
         more: Arc::default(),
         memberships: Mutex::default(),
+        downloads: tempfile::tempdir().expect("temporary Downloads"),
     };
     (computer, commands, events)
 }
@@ -4264,6 +4270,7 @@ fn start_flaky(
                 more: None,
                 network,
                 blobs_dir: None,
+                downloads: None,
             }),
             ..RuntimeServices::default()
         },
@@ -4858,6 +4865,174 @@ async fn shared_file_transfers_chunks_and_erase_removes_it() {
         _ => None,
     })
     .await;
+}
+
+/// Shares `contents` as a file called `name` and returns its id.
+async fn share_file(
+    computer: &Computer,
+    request: u64,
+    name: &str,
+    contents: &[u8],
+) -> sovra_core::group::OpHash {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let source = tmp.path().join("source");
+    std::fs::write(&source, contents).expect("write");
+    let request_id = sovra_core::group::ShareRequestId(request);
+    computer.send(GroupCommand::ShareFile {
+        path: source.to_string_lossy().into_owned(),
+        file_name: name.into(),
+        mime_type: "application/octet-stream".into(),
+        // Marks which of two files with one name this is.
+        caption: format!("file {request}"),
+        space: sovra_core::group::Space::Group,
+        request_id: Some(request_id),
+    });
+    computer
+        .wait(|event| match event {
+            GroupEvent::Files(files) => files
+                .iter()
+                .find(|file| file.caption == format!("file {request}"))
+                .map(|file| file.id),
+            _ => None,
+        })
+        .await
+}
+
+/// Waits until `count` shared files are saved, and returns where each one went.
+async fn saved_files(computer: &Computer, count: usize) -> Vec<sovra_core::group::SavedFile> {
+    let mut all = Vec::new();
+    while all.len() < count {
+        all.push(
+            computer
+                .wait(|event| match event {
+                    GroupEvent::FileSaved { saved, .. } => Some(saved),
+                    GroupEvent::Problem(problem) => panic!("{}", problem.message()),
+                    _ => None,
+                })
+                .await,
+        );
+    }
+    all
+}
+
+/// Every file in a folder with its contents, by name.
+fn files_in(folder: &std::path::Path) -> BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(folder)
+        .expect("folder")
+        .map(|entry| {
+            let entry = entry.expect("entry");
+            (
+                entry.file_name().into_string().expect("plain name"),
+                std::fs::read(entry.path()).expect("read"),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saving_a_shared_file_never_replaces_one_that_is_already_there() {
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 173).await;
+    let shared = share_file(&mum, 1, "Quote.pdf", b"the quote from the group").await;
+    let downloads = mum.downloads.path().to_path_buf();
+    std::fs::write(downloads.join("Quote.pdf"), b"my own quote").expect("write");
+
+    let save = || {
+        mum.send(GroupCommand::SaveFileLocally {
+            id: shared,
+            target_path: None,
+        });
+    };
+    save();
+    let first = saved_files(&mum, 1).await.remove(0);
+    assert_eq!(first.file_name, "Quote (2).pdf");
+    assert_eq!(first.taken.as_deref(), Some("Quote.pdf"));
+    save();
+    assert_eq!(saved_files(&mum, 1).await[0].file_name, "Quote (3).pdf");
+
+    let expected: BTreeMap<String, Vec<u8>> = [
+        ("Quote.pdf", b"my own quote".to_vec()),
+        ("Quote (2).pdf", b"the quote from the group".to_vec()),
+        ("Quote (3).pdf", b"the quote from the group".to_vec()),
+    ]
+    .into_iter()
+    .map(|(name, contents)| (name.to_owned(), contents))
+    .collect();
+    assert_eq!(files_in(&downloads), expected, "and no temporary file");
+
+    // The exact place picked in the system's save dialog, which asked first, is used.
+    let picked = downloads.join("Quote.pdf");
+    mum.send(GroupCommand::SaveFileLocally {
+        id: shared,
+        target_path: Some(picked.to_string_lossy().into_owned()),
+    });
+    let saved = saved_files(&mum, 1).await.remove(0);
+    assert_eq!((saved.file_name.as_str(), saved.taken), ("Quote.pdf", None));
+    assert_eq!(
+        std::fs::read(&picked).expect("read"),
+        b"the quote from the group"
+    );
+}
+
+/// Two different files with one name are saved over and over at the same time, while
+/// another program keeps creating files with the very names Sovra is about to use.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn saves_of_one_name_at_the_same_time_keep_every_file_whole() {
+    const EACH: usize = 12;
+    let net = Arc::new(Network::default());
+    let mum = founded(&net, 174).await;
+    let (one, two) = (vec![1u8; 300 * 1024], vec![2u8; 300 * 1024]);
+    let first = share_file(&mum, 1, "backup.tar.gz", &one).await;
+    let second = share_file(&mum, 2, "backup.tar.gz", &two).await;
+    let downloads = mum.downloads.path().to_path_buf();
+
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let other_program = {
+        let (busy, downloads) = (busy.clone(), downloads.clone());
+        std::thread::spawn(move || {
+            let mut made = 0usize;
+            while busy.load(std::sync::atomic::Ordering::SeqCst) {
+                for copy in 1..=200 {
+                    let name = sovra_core::group::numbered_file_name("backup.tar.gz", copy);
+                    if let Ok(mut file) = std::fs::File::create_new(downloads.join(name)) {
+                        std::io::Write::write_all(&mut file, b"made by another program")
+                            .expect("write");
+                        made += 1;
+                        break;
+                    }
+                }
+                std::thread::yield_now();
+                if made == 60 {
+                    break;
+                }
+            }
+            made
+        })
+    };
+    for _ in 0..EACH {
+        for id in [first, second] {
+            mum.send(GroupCommand::SaveFileLocally {
+                id,
+                target_path: None,
+            });
+        }
+    }
+    let saved = saved_files(&mum, EACH * 2).await;
+    busy.store(false, std::sync::atomic::Ordering::SeqCst);
+    let made = other_program.join().expect("other program");
+
+    let names: BTreeSet<_> = saved.iter().map(|saved| saved.file_name.clone()).collect();
+    assert_eq!(names.len(), EACH * 2, "each save has a name of its own");
+    let files = files_in(&downloads);
+    let holding = |contents: &[u8]| files.values().filter(|held| *held == contents).count();
+    assert_eq!(holding(&one), EACH);
+    assert_eq!(holding(&two), EACH);
+    assert_eq!(holding(b"made by another program"), made);
+    assert_eq!(
+        files.len(),
+        EACH * 2 + made,
+        "nothing else, half written or temporary"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

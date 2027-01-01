@@ -20,6 +20,7 @@ mod membership;
 mod pairing;
 mod relay;
 mod sas;
+mod saved_file;
 mod session;
 mod shared_artifact;
 mod space;
@@ -75,6 +76,7 @@ pub use pairing::{
 };
 pub use relay::{GroupNetworkSettings, MAX_RELAY_CHARS, RelayProblem, check_relay, relay_summary};
 pub use sas::{SAS_EMOJI, ShortAuthString, short_auth_string};
+pub use saved_file::{SavedFile, numbered_file_name};
 pub use session::{
     ComputerRow, FIND_NOTES_FROM, FIND_PEOPLE_FROM, FeedFilter, GroupCommand, GroupEvent,
     GroupFeedItem, GroupFeedKind, GroupNetwork, GroupProblem, GroupSummary, GroupsView,

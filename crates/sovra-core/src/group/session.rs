@@ -180,7 +180,10 @@ pub enum GroupCommand {
         space: Space,
         request_id: Option<ShareRequestId>,
     },
-    /// Decrypt and save a shared file locally (to `target_path` or the default downloads dir).
+    /// Decrypt and save a shared file locally. With a `target_path`, the exact place the
+    /// person picked in the system's save dialog, which already asked about a file
+    /// there, that file is replaced. Without one it goes to Downloads and never
+    /// replaces a file: a name that is taken gets the next free one.
     SaveFileLocally {
         id: OpHash,
         target_path: Option<String>,
@@ -298,6 +301,11 @@ pub enum GroupEvent {
     FileProgress {
         id: OpHash,
         percent: u8,
+    },
+    /// A shared file was saved on this computer, and where.
+    FileSaved {
+        id: OpHash,
+        saved: super::saved_file::SavedFile,
     },
     /// This computer's federated recall choices and the questions it answered lately.
     Federated {
@@ -695,6 +703,8 @@ pub struct GroupsView {
     pub live_projects: Vec<LiveProjectState>,
     /// Download/upload progress (0..=100) per shared file id.
     pub file_progress: std::collections::BTreeMap<OpHash, u8>,
+    /// Where each shared file was last saved on this computer, since Sovra started.
+    pub saved_files: std::collections::BTreeMap<OpHash, super::saved_file::SavedFile>,
     pub federated: FederatedSettings,
     /// Questions other helpers asked this computer, newest first.
     pub recent_asks: Vec<AskRecord>,
@@ -744,6 +754,7 @@ impl Default for GroupsView {
             files: Vec::new(),
             live_projects: Vec::new(),
             file_progress: std::collections::BTreeMap::new(),
+            saved_files: std::collections::BTreeMap::new(),
             federated: FederatedSettings::default(),
             recent_asks: Vec::new(),
             answers: None,
@@ -843,6 +854,13 @@ impl GroupsView {
             GroupEvent::LiveProjects(projects) => self.live_projects = projects,
             GroupEvent::FileProgress { id, percent } => {
                 self.file_progress.insert(id, percent.min(100));
+                if percent < 100 {
+                    // It is being saved again: what was said about the last time goes.
+                    self.saved_files.remove(&id);
+                }
+            }
+            GroupEvent::FileSaved { id, saved } => {
+                self.saved_files.insert(id, saved);
             }
             GroupEvent::Federated { settings, recent } => {
                 self.federated = settings;
@@ -931,6 +949,7 @@ impl GroupsView {
         self.files.clear();
         self.live_projects.clear();
         self.file_progress.clear();
+        self.saved_files.clear();
         self.recent_asks.clear();
         self.answers = None;
         self.last_seen.clear();

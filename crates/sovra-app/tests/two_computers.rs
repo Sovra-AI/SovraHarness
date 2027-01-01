@@ -137,6 +137,7 @@ impl Computer {
                     more: Some(Arc::new(sovra_mesh::FileGroupStores::new(store_dir))),
                     network: None,
                     blobs_dir: None,
+                    downloads: None,
                 }),
                 ..RuntimeServices::default()
             },
