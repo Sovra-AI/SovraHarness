@@ -596,6 +596,8 @@ impl Kind {
                 repo: repo()?,
                 number: number()?,
                 method: MergeMethod::parse(&text("method")),
+                // The helper's own tool merges what the Allow card names.
+                head: None,
             },
             Self::WriteFile => {
                 let path = clean_repo_path(&text("path"))?;

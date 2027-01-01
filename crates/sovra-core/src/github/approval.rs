@@ -40,6 +40,7 @@ pub fn approval_for(id: u64, request: &GitHubRequest) -> Option<GitHubApproval> 
             repo,
             number,
             method,
+            head: _,
         } => (
             repo.full(),
             format!("Merge pull request #{number}"),
@@ -267,6 +268,7 @@ mod tests {
                 repo: repo(),
                 number: 7,
                 method: MergeMethod::Squash,
+                head: None,
             },
             GitHubRequest::SetOpen {
                 repo: repo(),
@@ -392,6 +394,7 @@ mod tests {
                 repo: repo(),
                 number: 4,
                 method: MergeMethod::Squash,
+                head: None,
             },
         )
         .expect("asks");

@@ -22,6 +22,10 @@ pub const WATCH_BUSY_MS: i64 = 30_000;
 pub const WATCH_QUIET_MS: i64 = 300_000;
 /// The longest title kept, in characters.
 pub const MAX_TITLE_CHARS: usize = 256;
+/// How long a commit with no check at all is read as "not known yet". GitHub
+/// takes a moment to start a project's checks after a push, and in that moment
+/// a project with checks looks the same as one without.
+pub const NO_CHECKS_WAIT_MS: i64 = 120_000;
 
 /// A pull request's automatic checks, counted. GitHub names each check; Sovra
 /// keeps only how many, and links to the pull request's page for the rest.
@@ -50,6 +54,11 @@ impl ChecksSummary {
             parts.join(", ")
         }
     }
+
+    /// GitHub knows of no check at all for the commit.
+    pub const fn none(&self) -> bool {
+        self.passed == 0 && self.failed == 0 && self.running == 0
+    }
 }
 
 /// One pull request as last read.
@@ -71,6 +80,13 @@ pub struct PullRequest {
     #[serde(default)]
     pub closed: bool,
     pub url: String,
+    /// The newest commit it proposes, as GitHub named it. The checks were read
+    /// for this commit, and a merge is asked for this commit only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// When Sovra first read [`Self::head`] with no check at all ([`settle`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchecked_since: Option<Timestamp>,
 }
 
 /// Why a pull request wants the owner.
@@ -90,6 +106,7 @@ impl PullRequest {
 
     /// Whether the owner has something to decide. A merged or closed pull request
     /// never does, and neither does one whose checks are unknown or still running.
+    /// "No checks" counts as known only once [`settle`] has let it through.
     pub fn attention(&self) -> Option<Attention> {
         if !self.open() {
             return None;
@@ -191,7 +208,44 @@ pub fn read_pull_request(reply: &Value) -> Result<PullRequest, ParseProblem> {
         merged,
         closed: !merged && text(&reply["state"]) == "closed",
         url: address(reply, number)?,
+        head: commit_id(text(&reply["head_commit"])),
+        unchecked_since: None,
     })
+}
+
+/// A commit's full id as GitHub writes it, and nothing else.
+fn commit_id(id: &str) -> Option<String> {
+    (matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| id.to_ascii_lowercase())
+}
+
+/// A fresh read, with "no checks" held back as "not known yet" until it has
+/// stayed that way for `wait_ms` on the same commit. `before` is what Sovra knew
+/// of this pull request until now. Right after a push or after opening, GitHub
+/// has not started the checks yet, so one look that finds none says nothing; a
+/// later look on the same commit that still finds none does.
+pub fn settle(
+    mut fresh: PullRequest,
+    before: Option<&PullRequest>,
+    now: Timestamp,
+    wait_ms: i64,
+) -> PullRequest {
+    fresh.unchecked_since = None;
+    if !fresh.checks.is_some_and(|checks| checks.none()) {
+        return fresh;
+    }
+    let since = before
+        .filter(|before| before.number == fresh.number)
+        .filter(|before| before.head.is_some() && before.head == fresh.head)
+        .and_then(|before| before.unchecked_since)
+        // A clock set back does not make the wait longer than it is.
+        .filter(|since| since.0 <= now.0)
+        .unwrap_or(now);
+    fresh.unchecked_since = Some(since);
+    if fresh.head.is_none() || now.0.saturating_sub(since.0) < wait_ms {
+        fresh.checks = None;
+    }
+    fresh
 }
 
 /// Reads the reply to `GitHubRequest::CreatePullRequest`: its number and page.
@@ -200,17 +254,47 @@ pub fn created_pull_request(reply: &Value) -> Result<(u64, String), ParseProblem
     Ok((number, address(reply, number)?))
 }
 
+/// A pull request that was already open for a session's branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub number: u64,
+    /// The branch it proposes to merge into.
+    pub into: String,
+}
+
 /// Reads the reply to `GitHubRequest::ListPullRequests` and finds the open pull
-/// request that proposes `branch`, so a second one is never opened for it.
-pub fn open_for_branch(reply: &Value, branch: &str) -> Result<Option<u64>, ParseProblem> {
+/// request that is the one Sovra would open now, so a second is never opened: it
+/// proposes `branch` of `repo` itself (not a copy of the repository under
+/// another account), into `into`, or into the repository's main branch when
+/// `into` is `None`. Any other pull request from a branch of that name is left
+/// alone: somebody else opened it for something else, and Sovra neither watches
+/// nor merges it.
+pub fn open_for_branch(
+    reply: &Value,
+    repo: &RepoName,
+    branch: &str,
+    into: Option<&str>,
+) -> Result<Option<Found>, ParseProblem> {
     let list = reply["pull_requests"]
         .as_array()
         .ok_or(ParseProblem::NotAList)?;
+    let ours = repo.full();
     Ok(list
         .iter()
         .filter(|pull| text(&pull["from_branch"]) == branch)
         .filter(|pull| text(&pull["state"]) != "closed")
-        .find_map(|pull| pull["number"].as_u64().filter(|number| *number != 0)))
+        .filter(|pull| text(&pull["from_repo"]).eq_ignore_ascii_case(&ours))
+        .filter(|pull| {
+            let onto = text(&pull["into_branch"]);
+            !onto.is_empty() && onto == into.unwrap_or_else(|| text(&pull["main_branch"]))
+        })
+        .find_map(|pull| {
+            let number = pull["number"].as_u64().filter(|number| *number != 0)?;
+            Some(Found {
+                number,
+                into: text(&pull["into_branch"]).to_owned(),
+            })
+        }))
 }
 
 /// Whether the reply to `GitHubRequest::Merge` says the pull request is merged.
@@ -324,7 +408,8 @@ impl Watched {
 }
 
 /// How long to wait before looking at these again: short while any check runs,
-/// or its result is not known yet, long otherwise. `None` when none is open, so
+/// or its result is not known yet (which includes a commit so new that no check
+/// has started, [`settle`]), long otherwise. `None` when none is open, so
 /// nothing is asked of GitHub for pull requests that are over.
 pub fn next_look_ms(list: &[PullRequest]) -> Option<i64> {
     let mut open = list.iter().filter(|pull| pull.open()).peekable();

@@ -153,17 +153,29 @@ pub(crate) async fn call(
                 .await?;
             let sha = pull["head"]["sha"].as_str().unwrap_or_default();
             // Only a commit id GitHub itself sent goes back into an address.
-            let checks = if !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit()) {
-                api.get(
-                    api.repo_url(&repo, &["commits", sha, "check-runs"])?,
-                    &[("per_page", "100".into())],
-                )
-                .await
-                .unwrap_or(Value::Null)
-            } else {
-                Value::Null
-            };
-            Ok(pull_request(&repo, &pull, &files, &checks))
+            // Checks report in two ways (check runs, and the older commit
+            // statuses); a project can use either, so both are read.
+            let (checks, statuses) =
+                if !sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit()) {
+                    let checks = api
+                        .get(
+                            api.repo_url(&repo, &["commits", sha, "check-runs"])?,
+                            &[("per_page", "100".into())],
+                        )
+                        .await
+                        .unwrap_or(Value::Null);
+                    let statuses = api
+                        .get(
+                            api.repo_url(&repo, &["commits", sha, "status"])?,
+                            &[("per_page", "100".into())],
+                        )
+                        .await
+                        .unwrap_or(Value::Null);
+                    (checks, statuses)
+                } else {
+                    (Value::Null, Value::Null)
+                };
+            Ok(pull_request(&repo, &pull, &files, &checks, &statuses))
         }
         GitHubRequest::ReadFile {
             repo,
@@ -391,14 +403,31 @@ pub(crate) fn issue_with_comments(repo: &RepoName, issue: &Value, comments: &Val
     })
 }
 
-/// Counts check runs by outcome and names the ones that did not pass.
-pub(crate) fn checks_summary(checks: &Value) -> Value {
-    let Some(runs) = checks["check_runs"].as_array() else {
+/// Counts a commit's checks by outcome and names the ones that did not pass.
+/// `checks` is GitHub's list of check runs and `statuses` its combined commit
+/// status: a project's checks can report through either. When either could not
+/// be read the result is "not known", never "none": a check Sovra cannot see
+/// must not read as a check that passed.
+pub(crate) fn checks_summary(checks: &Value, statuses: &Value) -> Value {
+    let (Some(runs), Some(statuses)) = (
+        checks["check_runs"].as_array(),
+        statuses["statuses"].as_array(),
+    ) else {
         return json!({ "known": false });
     };
     let mut passed = 0;
     let mut running = 0;
     let mut problems = Vec::new();
+    for status in statuses {
+        match text(&status["state"]) {
+            "success" => passed += 1,
+            "pending" => running += 1,
+            state => problems.push(json!({
+                "name": status["context"],
+                "result": state,
+            })),
+        }
+    }
     for run in runs {
         match (text(&run["status"]), text(&run["conclusion"])) {
             (status, _) if status != "completed" => running += 1,
@@ -417,7 +446,13 @@ pub(crate) fn checks_summary(checks: &Value) -> Value {
     })
 }
 
-pub(crate) fn pull_request(repo: &RepoName, pull: &Value, files: &Value, checks: &Value) -> Value {
+pub(crate) fn pull_request(
+    repo: &RepoName,
+    pull: &Value,
+    files: &Value,
+    checks: &Value,
+    statuses: &Value,
+) -> Value {
     let changed: Vec<Value> = files
         .as_array()
         .map(Vec::as_slice)
@@ -449,18 +484,20 @@ pub(crate) fn pull_request(repo: &RepoName, pull: &Value, files: &Value, checks:
         "author": pull["user"]["login"],
         "into_branch": pull["base"]["ref"],
         "from_branch": pull["head"]["ref"],
+        "head_commit": pull["head"]["sha"],
         "added_lines": pull["additions"],
         "removed_lines": pull["deletions"],
         "changed_file_count": pull["changed_files"],
         "url": pull["html_url"],
-        "checks": checks_summary(checks),
+        "checks": checks_summary(checks, statuses),
         "untrusted": UNTRUSTED,
         "text": clip_text(text(&pull["body"]), BODY_CHARS),
         "files": changed,
     })
 }
 
-/// The open pull requests of a repository, compact: number, title and branches.
+/// The open pull requests of a repository, compact: number, title, branches,
+/// the repository each comes from and the main branch of the one it goes into.
 pub(crate) fn pull_requests(repo: &RepoName, found: &Value) -> Value {
     let listed: Vec<Value> = found
         .as_array()
@@ -475,7 +512,9 @@ pub(crate) fn pull_requests(repo: &RepoName, found: &Value) -> Value {
                 "draft": pull["draft"],
                 "author": pull["user"]["login"],
                 "from_branch": pull["head"]["ref"],
+                "from_repo": pull["head"]["repo"]["full_name"],
                 "into_branch": pull["base"]["ref"],
+                "main_branch": pull["base"]["repo"]["default_branch"],
                 "url": pull["html_url"],
             })
         })

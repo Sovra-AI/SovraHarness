@@ -9,7 +9,7 @@
 use base64::Engine as _;
 use reqwest::Method;
 use serde_json::{Value, json};
-use sovra_core::github::{GitHubRequest, RepoName, UNTRUSTED, clip_text};
+use sovra_core::github::{GitHubRequest, MergeMethod, RepoName, UNTRUSTED, clip_text};
 
 use super::{
     Api, BODY_CHARS, PREVIEW_CHARS, Result, TITLE_CHARS, WRITE_BODY_CHARS, one_line, text,
@@ -275,12 +275,13 @@ pub(super) async fn call(api: &Api<'_>, request: GitHubRequest) -> Result<Value>
             repo,
             number,
             method,
+            head,
         } => {
             let merged = api
                 .send(
                     Method::PUT,
                     api.repo_url(&repo, &["pulls", &number.to_string(), "merge"])?,
-                    Some(&json!({ "merge_method": method.api_name() })),
+                    Some(&merge_body(method, head.as_deref())?),
                 )
                 .await?;
             Ok(json!({
@@ -360,6 +361,16 @@ async fn default_branch(api: &Api<'_>, repo: &RepoName) -> Result<String> {
     } else {
         Ok(branch.to_owned())
     }
+}
+
+/// What a merge sends. With `head`, GitHub merges only while the pull request
+/// still ends at that commit and refuses (409) when something was pushed since.
+fn merge_body(method: MergeMethod, head: Option<&str>) -> Result<Value> {
+    let mut body = json!({ "merge_method": method.api_name() });
+    if let Some(head) = head {
+        body["sha"] = Value::String(commit_id(&Value::String(head.to_owned()))?);
+    }
+    Ok(body)
 }
 
 /// Only an id GitHub sent goes back into a request, and only when it looks like one.
@@ -697,5 +708,21 @@ mod tests {
                         "repository": { "full_name": "octocat/hello" } }]
         }));
         assert_eq!(code["results"][0]["path"], "src/a.rs");
+    }
+
+    #[test]
+    fn a_merge_names_the_commit_it_was_read_at() {
+        let head = "a3f5c1d2e4b6a7980123456789abcdef01234567";
+        assert_eq!(
+            merge_body(MergeMethod::Merge, Some(head)).expect("a body"),
+            json!({ "merge_method": "merge", "sha": head })
+        );
+        assert_eq!(
+            merge_body(MergeMethod::Squash, None).expect("a body"),
+            json!({ "merge_method": "squash" })
+        );
+        // Only a commit id goes back to GitHub.
+        assert!(merge_body(MergeMethod::Merge, Some("main")).is_err());
+        assert!(merge_body(MergeMethod::Merge, Some("")).is_err());
     }
 }

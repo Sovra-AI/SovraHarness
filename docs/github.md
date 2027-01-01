@@ -132,11 +132,20 @@ merged by itself. The pure rules are `sovra_core::code::ship` (which step is nex
 groundwork for the Code Cockpit.
 
 - **The push is git's, not GitHub's.** It uses the computer's own git sign-in and works
-  for a project kept anywhere. Sovra never forces a push.
+  for a project kept anywhere. Sovra never forces a push. It always writes the branch
+  of the same name online (`refs/heads/<branch>:refs/heads/<branch>`), never the branch
+  it follows: a session's branch can follow the project's main one
+  (`branch.autoSetupMerge`, a start point online, `git branch -u`), and the work must
+  not land there. The place is a name `git remote` lists; an address in
+  `branch.<name>.remote` is ignored.
+- **Pushed means pushed under its own name.** For a session in its own copy,
+  `ship::pushed_as_itself` needs the branch to follow `<remote>/<its own name>` with
+  nothing ahead. Being level with `main` or `origin/main` does not count, so the push is
+  not skipped before a pull request.
 - **Four requests to GitHub**, through the same `GitHubConnector::call` the helper's
-  tools use: `ListPullRequests` (is one already open for this branch, so a second is
-  never opened), `CreatePullRequest`, `ReadPullRequest` and `Merge` with
-  `MergeMethod::Merge`. The repository is read from the project's git address with
+  tools use: `ListPullRequests` (is one already open that proposes the same thing, so a
+  second is never opened), `CreatePullRequest`, `ReadPullRequest` and `Merge` with
+  `MergeMethod::Merge` and the commit that was read (`head`). The repository is read from the project's git address with
   `repo_from_remote`; an address that is not on `github.com` gets no pull request, and
   GitHub is not asked about it.
 - **No Allow card for these two changes.** The Allow card exists so that a model's word
@@ -144,14 +153,30 @@ groundwork for the Code Cockpit.
   the agreement. The helper's own `github_merge` tool still shows the Allow card.
 - **Merging waits for the checks.** A pull request wants the owner when a check failed
   (`Attention::CheckFailing`) or when nothing failed and nothing is running
-  (`Attention::Ready`). Only a ready one can be merged, and it is read again from
-  GitHub immediately before. Merging does not change the project folder.
+  (`Attention::Ready`). Only a ready one can be merged, it is read again from
+  GitHub immediately before, and not while the session's helper is working. The merge
+  sends the commit the checks were read for as `sha`; GitHub answers 409 when a newer
+  commit was pushed since, and nothing is merged. Merging does not change the project
+  folder.
+- **An existing pull request is taken up only when it is the same proposal.**
+  `pull_requests::open_for_branch` accepts an open one from this repository's branch
+  (`from_repo`) into the branch Sovra would name: the one the project folder follows,
+  else the repository's main branch (`main_branch`). The conversation then says
+  "A pull request was already open for this branch…" with its number and target
+  (`ship::found_notice`). One into another branch, or from somebody's copy of the
+  repository, is not taken up, watched or merged; Sovra opens its own.
 - **Checks are counts.** `ReadPullRequest` gives how many passed, failed and are
   running, so Sovra shows "3 passed, 1 failed, 2 running" and the pull request's page
-  for the rest.
+  for the rest. Both check runs and commit statuses are counted; if either cannot be
+  read, the checks are "not known" (`known: false`), never "none".
+- **"No checks" has to last.** GitHub starts a project's checks a moment after a push,
+  so a commit with none reads as "Checks not known yet" until it has stayed that way
+  for two minutes on the same commit (`pull_requests::settle`,
+  `NO_CHECKS_WAIT_MS`), and is looked at every 30 seconds meanwhile. Only then does a
+  project that runs no checks read as "No checks" and ready.
 - **Watching.** `CodeCommand::WatchPullRequests { project, on }` re-reads the pull
-  requests Sovra opened for that project every 30 seconds while a check runs and every
-  5 minutes otherwise, and stops on `on: false`, when none is open, or when GitHub is not
+  requests of that project's sessions every 30 seconds while a check runs or is not
+  known yet and every 5 minutes otherwise, and stops on `on: false`, when none is open, or when GitHub is not
   connected. Answers arrive as `CodeEvent::PullRequests`.
 - **Without GitHub connected** the push still works; opening a pull request answers
   "Connect GitHub to open pull requests".

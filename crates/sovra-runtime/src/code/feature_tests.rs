@@ -643,3 +643,59 @@ async fn after_a_restart_agents_whose_work_is_not_brought_in_are_still_known_wit
     assert_ne!(third.folder, upload.folder);
     stop(client).await;
 }
+
+#[tokio::test]
+async fn a_session_whose_helper_is_working_is_not_saved_or_pushed_from_under_it() {
+    use sovra_core::code::ship::{self, ShipState, Target};
+
+    let office = Office::new();
+    let client = office.client().await;
+    let busy = begin(&client, &office.folder, "Hold on", false, None).await;
+    event(
+        &client,
+        |event| matches!(event, CodeEvent::TurnStarted { session_id, .. } if *session_id == busy.id),
+    )
+    .await;
+    std::fs::write(office.folder.join("half.rs"), "// half written\n").unwrap();
+
+    for target in [Target::Save, Target::PushProject] {
+        send(
+            &client,
+            CodeCommand::Ship {
+                session_id: busy.id.clone(),
+                target,
+                message: "Too early".into(),
+            },
+        );
+        let told = event(
+            &client,
+            |event| matches!(event, CodeEvent::Shipping { session_id, .. } if *session_id == busy.id),
+        )
+        .await;
+        let CodeEvent::Shipping { step, state, .. } = told else {
+            unreachable!()
+        };
+        assert_eq!(
+            (step, state),
+            (
+                target.step(),
+                ShipState::Failed(ship::STILL_WORKING.to_owned())
+            )
+        );
+    }
+    let log = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&office.folder)
+        .args(["log", "-1", "--format=%s"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&log.stdout).trim(),
+        "First",
+        "nothing was saved while the helper worked"
+    );
+
+    office.open.send(()).unwrap();
+    ended(&client, &busy.id).await;
+    stop(client).await;
+}

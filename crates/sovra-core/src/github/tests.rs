@@ -248,6 +248,7 @@ fn merging_writing_and_closing_need_the_persons_ok() {
             repo: repo.clone(),
             number: 1,
             method: MergeMethod::Merge,
+            head: None,
         },
         GitHubRequest::SetOpen {
             repo: repo.clone(),
@@ -277,6 +278,7 @@ fn allow_cards_come_and_go_and_vanish_on_disconnect() {
             repo: RepoName::parse("a/b").expect("repo"),
             number: 2,
             method: MergeMethod::Merge,
+            head: None,
         },
     )
     .expect("asks");

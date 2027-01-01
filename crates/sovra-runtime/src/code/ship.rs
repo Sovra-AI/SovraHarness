@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use sovra_core::Event;
-use sovra_core::code::pull_requests::{self, Attention, PullRequest};
+use sovra_core::code::pull_requests::{self, Attention, Found, PullRequest};
 use sovra_core::code::ship::{self, Facts, Online, Place, ShipState, Step, Target};
 use sovra_core::code::{CodeEvent, board, projects};
 use sovra_core::github::{GitHubConnector, GitHubError, GitHubRequest, MergeMethod, RepoName};
@@ -29,8 +29,7 @@ type GitHub = Arc<dyn GitHubConnector>;
 const NO_HISTORY: &str =
     "This folder does not keep its history with git, so there is nothing to save or push.";
 const ARCHIVED: &str = "Resume this session first, then try again.";
-const NOT_SOVRAS: &str =
-    "Sovra did not open that pull request, so it does not merge it. Merge it on its own page.";
+const NOT_SOVRAS: &str = "That pull request does not belong to a session here, so Sovra does not merge it. Merge it on its own page.";
 const CONNECT_TO_MERGE: &str = "Connect GitHub to merge pull requests";
 const CONNECT_TO_WATCH: &str = "Connect GitHub to see how this pull request's checks are going";
 const NOT_MERGED: &str = "GitHub did not merge it. Nothing changed. Look at the pull request's own page to see what it still needs.";
@@ -86,13 +85,27 @@ fn repo_of(pull: &PullRequest) -> Result<RepoName, String> {
     RepoName::parse(&pull.url).map_err(|_| ADDRESS_UNREADABLE.to_owned())
 }
 
-/// Asks GitHub how pull request `number` stands, for the session that opened it.
+/// How long "no checks" has to stay true of a commit before it is believed.
+/// Tests do not wait two minutes.
+fn no_checks_wait() -> i64 {
+    if cfg!(test) {
+        600
+    } else {
+        pull_requests::NO_CHECKS_WAIT_MS
+    }
+}
+
+/// Asks GitHub how pull request `number` stands, for the session that opened
+/// it. `before` is what Sovra knew of it until now: a commit GitHub has no
+/// check for yet is read as "not known" until that has lasted
+/// ([`pull_requests::settle`]).
 async fn read_pull(
     github: &GitHub,
     repo: &RepoName,
     number: u64,
     session_id: &str,
     connect: &str,
+    before: Option<&PullRequest>,
 ) -> Result<PullRequest, String> {
     let reply = github
         .call(GitHubRequest::ReadPullRequest {
@@ -104,7 +117,12 @@ async fn read_pull(
     let mut pull =
         pull_requests::read_pull_request(&reply).map_err(|problem| problem.to_string())?;
     pull.session_id = Some(session_id.to_owned());
-    Ok(pull)
+    Ok(pull_requests::settle(
+        pull,
+        before,
+        crate::schedules::now(),
+        no_checks_wait(),
+    ))
 }
 
 /// One press of a button on a session's card, with all it needs to run away from
@@ -139,7 +157,10 @@ impl Plan {
     /// be older than the press.
     async fn facts(&self) -> Result<Facts, String> {
         let checkout = git::status(&self.folder).await?.ok_or(NO_HISTORY)?;
-        let branch_pushed = ship::pushed(&checkout);
+        let branch_pushed = match self.place() {
+            Place::OwnCopy => ship::pushed_as_itself(&checkout),
+            Place::Project => ship::pushed(&checkout),
+        };
         let (to_bring_in, project_pushed) = match &self.project {
             Some(project) => (
                 git::push::ahead_of_project(&self.folder, project).await?,
@@ -293,8 +314,11 @@ impl Plan {
                 Ok(Some(ship::done_notice(step, &pushed.words())))
             }
             Step::OpenPullRequest => {
-                let pull = self.open_pull_request().await?;
-                let said = ship::done_notice(step, &pull.url);
+                let (pull, found) = self.open_pull_request().await?;
+                let said = match found {
+                    Some(found) => ship::found_notice(found.number, &found.into, &pull.url),
+                    None => ship::done_notice(step, &pull.url),
+                };
                 let report = Report::PullRequests {
                     project: self.project_name(),
                     read: vec![pull],
@@ -317,9 +341,11 @@ impl Plan {
             .into_owned()
     }
 
-    /// Opens a pull request for the session's pushed branch, or finds the one
-    /// already open for it.
-    async fn open_pull_request(&self) -> Result<PullRequest, String> {
+    /// Opens a pull request for the session's pushed branch, or takes up the one
+    /// already open that proposes the same thing (this repository's branch,
+    /// into the branch Sovra would name). The second value is that one, when it
+    /// is new to this session, so the owner is told it was found, not opened.
+    async fn open_pull_request(&self) -> Result<(PullRequest, Option<Found>), String> {
         let connect = ship::CONNECT_GITHUB;
         let github = self.github.clone().ok_or(connect)?;
         let checkout = git::status(&self.folder).await?.ok_or(NO_HISTORY)?;
@@ -338,10 +364,13 @@ impl Plan {
             })
             .await
             .map_err(|error| words(error, connect))?;
-        let already = pull_requests::open_for_branch(&listed, &branch)
+        let into = self.target_branch(&branch).await;
+        let already = pull_requests::open_for_branch(&listed, &repo, &branch, into.as_deref())
             .map_err(|problem| problem.to_string())?;
-        let (number, url) = if let Some(number) = already {
-            (number, None)
+        let known = self.known.as_ref().filter(|known| known.open());
+        let (number, url, found) = if let Some(found) = already {
+            let news = known.is_none_or(|known| known.number != found.number);
+            (found.number, None, news.then_some(found))
         } else {
             let created = github
                 .call(GitHubRequest::CreatePullRequest {
@@ -349,22 +378,24 @@ impl Plan {
                     title: self.title.clone(),
                     body: "Opened from Sovra.".to_owned(),
                     from_branch: branch.clone(),
-                    into_branch: self.target_branch(&branch).await,
+                    into_branch: into,
                     draft: false,
                 })
                 .await
                 .map_err(|error| words(error, connect))?;
             let (number, url) = pull_requests::created_pull_request(&created)
                 .map_err(|problem| problem.to_string())?;
-            (number, Some(url))
+            (number, Some(url), None)
         };
-        match read_pull(&github, &repo, number, &self.session_id, connect).await {
-            Ok(pull) => Ok(pull),
+        let before = known.filter(|known| known.number == number);
+        let read = read_pull(&github, &repo, number, &self.session_id, connect, before).await;
+        let pull = match read {
+            Ok(pull) => pull,
             // It is open all the same: keep what is known, and the watch reads
             // the rest.
             Err(error) => {
                 tracing::debug!(%error, "a new pull request could not be read back");
-                Ok(PullRequest {
+                PullRequest {
                     number,
                     title: pull_requests::plain_title(&self.title),
                     branch,
@@ -375,9 +406,12 @@ impl Plan {
                     url: url.unwrap_or_else(|| {
                         format!("https://github.com/{}/pull/{number}", repo.full())
                     }),
-                })
+                    head: None,
+                    unchecked_since: None,
+                }
             }
-        }
+        };
+        Ok((pull, found))
     }
 
     /// The branch the pull request proposes to merge into: the one the project
@@ -410,7 +444,15 @@ async fn watch(
             let session_id = pull.session_id.clone().unwrap_or_default();
             let fresh = match repo_of(pull) {
                 Ok(repo) => {
-                    read_pull(github, &repo, pull.number, &session_id, CONNECT_TO_WATCH).await
+                    read_pull(
+                        github,
+                        &repo,
+                        pull.number,
+                        &session_id,
+                        CONNECT_TO_WATCH,
+                        Some(&*pull),
+                    )
+                    .await
                 }
                 Err(why) => Err(why),
             };
@@ -511,18 +553,33 @@ impl Merge {
         let repo = repo_of(&self.pull).map_err(Refused::unread)?;
         // What the window showed may be minutes old: read it again first, and
         // merge only what is ready now.
-        let fresh = read_pull(&self.github, &repo, number, &self.session_id, connect)
-            .await
-            .map_err(Refused::unread)?;
+        let before = Some(&self.pull);
+        let fresh = read_pull(
+            &self.github,
+            &repo,
+            number,
+            &self.session_id,
+            connect,
+            before,
+        )
+        .await
+        .map_err(Refused::unread)?;
         if fresh.attention() != Some(Attention::Ready) {
             return Err(Refused::after(ship::NOT_READY_TO_MERGE.to_owned(), &fresh));
         }
+        // The checks just read belong to this commit. GitHub is asked to merge
+        // this commit and no other, so work pushed in the moment between the
+        // read and the merge is refused there instead of merged unchecked.
+        let Some(head) = fresh.head.clone() else {
+            return Err(Refused::after(ship::NOT_READY_TO_MERGE.to_owned(), &fresh));
+        };
         let reply = self
             .github
             .call(GitHubRequest::Merge {
                 repo: repo.clone(),
                 number,
                 method: MergeMethod::Merge,
+                head: Some(head),
             })
             .await
             .map_err(|error| Refused::after(words(error, connect), &fresh))?;
@@ -530,7 +587,16 @@ impl Merge {
             return Err(Refused::after(NOT_MERGED.to_owned(), &fresh));
         }
         Ok(
-            match read_pull(&self.github, &repo, number, &self.session_id, connect).await {
+            match read_pull(
+                &self.github,
+                &repo,
+                number,
+                &self.session_id,
+                connect,
+                Some(&fresh),
+            )
+            .await
+            {
                 Ok(after) if after.merged => after,
                 // GitHub said it merged; a read that lags or fails does not undo that.
                 Ok(_) | Err(_) => PullRequest {
@@ -732,8 +798,9 @@ impl Actor {
         }
     }
 
-    /// Merges a pull request Sovra opened, on the owner's press. Refused unless
-    /// it was last read as ready, and read once more before anything is changed.
+    /// Merges a session's pull request, on the owner's press. Refused unless it
+    /// was last read as ready and the session is not at work, and read once more
+    /// before anything is changed.
     pub(super) async fn merge_pull_request(
         &mut self,
         project: &str,
@@ -747,6 +814,9 @@ impl Actor {
         let session_id = pull.session_id.clone().ok_or(NOT_SOVRAS)?;
         let refusal = if pull.attention() != Some(Attention::Ready) {
             Some(ship::NOT_READY_TO_MERGE)
+        } else if self.busy(&session_id) {
+            // A helper at work can save and push more at any moment.
+            Some(ship::STILL_WORKING)
         } else if self.git_busy(&session_id) {
             Some(ship::ALREADY_RUNNING)
         } else if self.services.github.is_none() {

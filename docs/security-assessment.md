@@ -1042,7 +1042,15 @@ proposed or merged by itself, a failed step is never tried again without a press
 helper, a paired phone or text in a repository cannot send either command: a phone's
 requests are a fixed list that does not include them. A push runs `git push` for the one
 branch checked out in that folder, with the computer's own git sign-in (its credential
-helper or SSH key), never with `--force`, and never a tag or another branch. Git's
+helper or SSH key), never with `--force`, and never a tag or another branch. It writes
+the branch of the same name online and no other, whatever the branch follows: a
+session's branch is made from the project's main one and git, or a helper, can make it
+follow that one, so a push to what it follows would put unreviewed work on the main
+branch online. When the branch followed one of another name, the line added to the
+conversation says it was pushed as a branch of its own. The place pushed to is one of
+the names `git remote` lists (the one the branch follows, else `origin`, else the only
+one); an address written where that name belongs in the project's settings, which a
+helper can edit, is never pushed to and never shown. Git's
 terminal prompt is off and the push is stopped after three minutes. Only `https`, `ssh`
 and local-folder addresses are allowed, so an address in the project's settings that
 names a program to run (`ext::`) is refused. The project's own `pre-push` hook runs, as
@@ -1056,11 +1064,25 @@ line "Opened from Sovra."; the commits themselves were sent by the push before i
 two changes do not show the GitHub Allow card: the owner's press on the named button is
 the agreement, and it cannot come from a model. A merge is refused unless the pull
 request was last read with no failed and no running check, is read again from GitHub
-immediately before, and uses GitHub's plain merge (no squash or rebase). It changes
-nothing in the project folder. While the page that shows them asks, Sovra re-reads the
-pull requests it opened (every 30 seconds while a check runs, every 5 minutes otherwise)
-and stops when the page is left; pull requests it did not open are never watched or
-merged this way. Their number, title, branch, address and check counts are kept with the
+immediately before, and uses GitHub's plain merge (no squash or rebase). It is also
+refused while the session's helper is working. Checks are read both ways a project can
+report them (check runs and commit statuses); when either cannot be read the checks
+count as not known, and so does a commit GitHub lists no check for until that has stayed
+true for two minutes, because GitHub starts a project's checks a moment after a push.
+The merge names the commit whose checks were read, and GitHub refuses it when a newer
+commit was pushed since, so nothing is merged that was not checked. What Sovra cannot
+see is a rule the project has only on GitHub (a required review, a required check that
+never started): GitHub refuses those merges itself. It changes
+nothing in the project folder. While the page that shows them asks, Sovra re-reads each
+session's pull request (every 30 seconds while a check runs or is not known yet, every
+5 minutes otherwise) and stops when the page is left. A session's pull request is the
+one Sovra opened for its branch, or one that was already open and proposes the same
+thing: the same branch of the same repository (not a copy of it under another account)
+into the branch Sovra would have named. Sovra takes that one up, since GitHub allows
+only one, and says in the conversation that it was found and which branch it goes into.
+Any other pull request, including one from a branch of the same name into another
+branch, is never watched or merged this way. Their number, title, branch, address,
+newest commit and check counts are kept with the
 session list on this computer. A title from GitHub is outside text: kept as one plain
 line, and sent to a helper only inside a fixed request that quotes it and says it is not
 an instruction.

@@ -228,6 +228,20 @@ pub fn pushed(status: &GitStatus) -> bool {
     status.upstream.is_some() && status.ahead == 0
 }
 
+/// Whether a session's own branch is online under its own name with everything
+/// saved here. A branch made from another one can follow that one (`main`, or
+/// `origin/main`): being level with it says nothing about this branch having
+/// been pushed, and a pull request needs the branch itself online.
+pub fn pushed_as_itself(status: &GitStatus) -> bool {
+    let follows_itself = match (&status.branch, &status.upstream) {
+        (Some(branch), Some(upstream)) => upstream
+            .split_once('/')
+            .is_some_and(|(remote, onto)| !remote.is_empty() && onto == branch),
+        (None, _) | (_, None) => false,
+    };
+    follows_itself && status.ahead == 0
+}
+
 impl Facts {
     /// Reads the facts from what the window knows. `None` until git has been read
     /// for the session's folder, and for a folder git does not keep: not having
@@ -245,7 +259,10 @@ impl Facts {
         } else {
             Place::Project
         };
-        let branch_pushed = pushed(status);
+        let branch_pushed = match place {
+            Place::OwnCopy => pushed_as_itself(status),
+            Place::Project => pushed(status),
+        };
         Some(Self {
             place,
             unsaved: status.dirty() || changes.is_some_and(|changes| changes.unsaved > 0),
@@ -487,6 +504,21 @@ pub fn done_notice(step: Step, detail: &str) -> String {
         Step::OpenPullRequest => format!("Pull request opened: {detail}"),
         Step::Merge => format!("Pull request merged: {detail}"),
     }
+}
+
+/// The line added when a pull request was already open for the session's branch
+/// and Sovra took it up in place of opening one. `into` is the branch it
+/// proposes to merge into: GitHub's text, so it is shown as one plain word.
+pub fn found_notice(number: u64, into: &str, address: &str) -> String {
+    let into: String = into
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .take(120)
+        .collect();
+    format!(
+        "A pull request was already open for this branch, so Sovra did not open another: \
+         #{number}, into {into}. Sovra follows that one from here: {address}"
+    )
 }
 
 /// The line a failed step adds to the session's conversation.

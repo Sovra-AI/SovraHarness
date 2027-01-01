@@ -55,6 +55,12 @@ fn online_copy(repo: &Path, github: bool) -> tempfile::TempDir {
     online
 }
 
+const REPOSITORY: &str = "sovra-test/not-a-real-repository";
+
+fn commit(letter: char) -> String {
+    letter.to_string().repeat(40)
+}
+
 #[derive(Debug, Default)]
 struct Script {
     signed_out: bool,
@@ -64,6 +70,30 @@ struct Script {
     /// The branch of the pull request that is open, once one is.
     open: Option<String>,
     merged: bool,
+    /// The newest commit of pull request 7; `aaaa…` until a test says otherwise.
+    head: Option<String>,
+    /// Somebody pushes a commit in the moment before the next merge arrives.
+    pushed_before_merge: bool,
+    /// Pull requests that were open before Sovra asked, as GitHub lists them.
+    existing: Vec<serde_json::Value>,
+}
+
+impl Script {
+    fn head(&self) -> String {
+        self.head.clone().unwrap_or_else(|| commit('a'))
+    }
+}
+
+/// A pull request somebody opened before Sovra looked.
+fn listed(number: u64, from_repo: &str, into: &str) -> serde_json::Value {
+    json!({
+        "number": number,
+        "from_branch": "feat/side",
+        "from_repo": from_repo,
+        "into_branch": into,
+        "main_branch": "main",
+        "state": "open",
+    })
 }
 
 /// GitHub as a script: one pull request, number 7.
@@ -81,8 +111,26 @@ impl FakeGitHub {
         self.0.lock().unwrap().checks = (passed, failed, running);
     }
 
+    fn set_head(&self, letter: char) {
+        self.0.lock().unwrap().head = Some(commit(letter));
+    }
+
     fn requests(&self) -> Vec<GitHubRequest> {
         self.0.lock().unwrap().requests.clone()
+    }
+
+    fn count(&self, which: fn(&GitHubRequest) -> bool) -> usize {
+        self.requests()
+            .iter()
+            .filter(|request| which(request))
+            .count()
+    }
+
+    fn merges(&self) -> Vec<GitHubRequest> {
+        self.requests()
+            .into_iter()
+            .filter(|request| matches!(request, GitHubRequest::Merge { .. }))
+            .collect()
     }
 
     fn reads(&self) -> usize {
@@ -129,12 +177,29 @@ impl GitHubConnector for FakeGitHub {
         script.requests.push(request.clone());
         match request {
             GitHubRequest::ListPullRequests { repo, branch, .. } => {
-                let open: Vec<_> = script
-                    .open
+                let mut open: Vec<_> = script
+                    .existing
                     .iter()
-                    .filter(|open| !script.merged && Some(*open) == branch.as_ref())
-                    .map(|open| json!({ "number": 7, "from_branch": open, "state": "open" }))
+                    .filter(|pull| pull["from_branch"].as_str() == branch.as_deref())
+                    .cloned()
                     .collect();
+                let ours = script.existing.iter().any(|pull| pull["number"] == 7);
+                open.extend(
+                    script
+                        .open
+                        .iter()
+                        .filter(|open| !ours && !script.merged && Some(*open) == branch.as_ref())
+                        .map(|open| {
+                            json!({
+                                "number": 7,
+                                "from_branch": open,
+                                "from_repo": repo.full(),
+                                "into_branch": "main",
+                                "main_branch": "main",
+                                "state": "open",
+                            })
+                        }),
+                );
                 Ok(json!({ "ok": true, "repo": repo.full(), "pull_requests": open }))
             }
             GitHubRequest::CreatePullRequest {
@@ -162,6 +227,7 @@ impl GitHubConnector for FakeGitHub {
                     "state": if script.merged { "closed" } else { "open" },
                     "merged": script.merged,
                     "from_branch": script.open.clone().unwrap_or_default(),
+                    "head_commit": script.head(),
                     "url": PAGE,
                     "checks": {
                         "known": true,
@@ -171,7 +237,17 @@ impl GitHubConnector for FakeGitHub {
                     },
                 }))
             }
-            GitHubRequest::Merge { number, .. } => {
+            GitHubRequest::Merge { number, head, .. } => {
+                if std::mem::take(&mut script.pushed_before_merge) {
+                    script.head = Some(commit('f'));
+                }
+                // As GitHub does: a merge that names a commit is refused when
+                // the pull request has moved on from it.
+                if head.is_some_and(|head| head != script.head()) {
+                    return Err(GitHubError::Failed(
+                        "Something on GitHub changed at the same moment.".into(),
+                    ));
+                }
                 script.merged = true;
                 Ok(json!({ "ok": true, "number": number, "merged": true }))
             }
@@ -287,9 +363,20 @@ struct Desk {
 }
 
 async fn desk(github: Option<Arc<FakeGitHub>>, on_github: bool) -> Desk {
+    desk_with(github, on_github, |_| {}).await
+}
+
+/// [`desk`], with `prepare` run on the project before Sovra opens it and before
+/// the session's copy is made.
+async fn desk_with(
+    github: Option<Arc<FakeGitHub>>,
+    on_github: bool,
+    prepare: impl FnOnce(&Path),
+) -> Desk {
     let data = tempfile::tempdir().unwrap();
     let repo = repository();
     let online = online_copy(repo.path(), on_github);
+    prepare(repo.path());
     let client = client_with_github(&data.path().join("code"), github);
     let project = open(&client, repo.path()).await;
     let side = copy_of(&client, &project).await;
@@ -669,8 +756,9 @@ async fn merge_uses_the_merge_method() {
             [GitHubRequest::Merge {
                 number: 7,
                 method: MergeMethod::Merge,
+                head: Some(head),
                 ..
-            }]
+            }] if *head == commit('a')
         ),
         "{:?}",
         merges()
@@ -687,11 +775,11 @@ async fn merge_uses_the_merge_method() {
         "merging on GitHub changes nothing in the project folder"
     );
 
-    // One Sovra did not open is not merged by it.
+    // One that belongs to no session here is not merged by Sovra.
     merge(8);
     assert!(matches!(
         next_for(&desk.client, |event| matches!(event, CodeEvent::Error(_))).await,
-        CodeEvent::Error(message) if message.contains("did not open")
+        CodeEvent::Error(message) if message.contains("does not belong to a session")
     ));
     assert_eq!(merges().len(), 1);
     stop(desk.client).await;
@@ -813,4 +901,570 @@ async fn each_step_adds_a_line_to_the_conversation_before_its_outcome() {
         ]
     );
     stop(client).await;
+}
+
+/// The steps of a plan as [`steps`] gives them, and every line the plan added
+/// to the session's conversation.
+async fn told(
+    client: &crate::Client,
+    session: &CodeSessionSummary,
+    last: Step,
+) -> (Vec<(Step, ShipState)>, Vec<String>) {
+    let mut went = Vec::new();
+    let mut said = Vec::new();
+    loop {
+        let id = session.id.clone();
+        let event = next_for(client, move |event| {
+            matches!(event,
+                CodeEvent::Notice { session_id, .. } | CodeEvent::Shipping { session_id, .. }
+                    if *session_id == id)
+        })
+        .await;
+        match event {
+            CodeEvent::Notice { text, .. } => said.push(text),
+            CodeEvent::Shipping { step, state, .. } => {
+                let over = matches!(state, ShipState::Failed(_))
+                    || (step == last && state == ShipState::Done);
+                went.push((step, state));
+                if over {
+                    return (went, said);
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Puts the project's own branch online, as its owner would have long ago.
+fn put_main_online(repo: &Path) {
+    run(
+        repo,
+        &["push", "--quiet", "--set-upstream", "origin", "main"],
+    );
+}
+
+fn project_of(desk: &Desk) -> String {
+    let project = desk.repo.path().canonicalize().unwrap();
+    project.to_str().unwrap().to_owned()
+}
+
+fn merge(desk: &Desk, number: u64) {
+    send(
+        &desk.client,
+        CodeCommand::MergePullRequest {
+            project: project_of(desk),
+            number,
+        },
+    );
+}
+
+fn watch(desk: &Desk, on: bool) {
+    send(
+        &desk.client,
+        CodeCommand::WatchPullRequests {
+            project: project_of(desk),
+            on,
+        },
+    );
+}
+
+/// Watches until the session's pull request reads as `line`, then stops.
+async fn watched_until(desk: &Desk, line: &str) -> PullRequest {
+    watch(desk, true);
+    let read = loop {
+        let (list, _) = pull_requests(&desk.client).await;
+        if list[0].checks_line() == line {
+            break list[0].clone();
+        }
+    };
+    watch(desk, false);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    read
+}
+
+#[tokio::test]
+async fn a_copy_that_follows_the_projects_branch_never_pushes_onto_main() {
+    // Git makes every new branch follow the one it was made from, so the copy
+    // Sovra makes follows the project's main branch.
+    let desk = desk_with(None, false, |repo| {
+        put_main_online(repo);
+        run(repo, &["config", "branch.autoSetupMerge", "always"]);
+    })
+    .await;
+    let copy = Path::new(&desk.side.folder);
+    assert_eq!(
+        run(copy, &["config", "--get", "branch.feat/side.merge"]),
+        "refs/heads/main"
+    );
+    let main = run(desk.online.path(), &["rev-parse", "refs/heads/main"]);
+
+    ship_it(&desk.client, &desk.side, Target::Push);
+    let (went, said) = told(&desk.client, &desk.side, Step::Push).await;
+    assert_eq!(went, went_through(&[Step::Save, Step::Push]));
+    assert_eq!(
+        said,
+        [
+            "Changes saved.",
+            "This session's work was pushed (feat/side to origin)."
+        ],
+        "the owner is told where it went"
+    );
+    assert_eq!(
+        run(desk.online.path(), &["rev-parse", "refs/heads/main"]),
+        main,
+        "the project's main branch online does not have the session's work"
+    );
+    assert_eq!(
+        run(desk.online.path(), &["rev-parse", "refs/heads/feat/side"]),
+        run(copy, &["rev-parse", "HEAD"])
+    );
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_copy_whose_branch_follows_main_online_is_pushed_as_itself_and_says_so() {
+    let desk = desk_with(None, false, put_main_online).await;
+    let copy = Path::new(&desk.side.folder);
+    // What a helper can run, and what git does for a branch made from
+    // `origin/main`.
+    run(copy, &["branch", "--quiet", "-u", "origin/main"]);
+    let main = run(desk.online.path(), &["rev-parse", "refs/heads/main"]);
+
+    ship_it(&desk.client, &desk.side, Target::Push);
+    let (went, said) = told(&desk.client, &desk.side, Step::Push).await;
+    assert_eq!(went, went_through(&[Step::Save, Step::Push]));
+    assert_eq!(
+        said.last().map(String::as_str),
+        Some(
+            "This session's work was pushed (feat/side to origin, as a branch of its own; it \
+             followed main there before and main was not changed)."
+        )
+    );
+    assert_eq!(
+        run(desk.online.path(), &["rev-parse", "refs/heads/main"]),
+        main,
+        "main online is untouched"
+    );
+    assert_eq!(
+        run(desk.online.path(), &["rev-parse", "refs/heads/feat/side"]),
+        run(copy, &["rev-parse", "HEAD"])
+    );
+
+    // It is online under its own name now, so nothing is left to push.
+    ship_it(&desk.client, &desk.side, Target::Push);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::Push).await,
+        [(Step::Push, ShipState::Failed(ship::NOTHING_TO_DO.into()))]
+    );
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_saved_copy_level_with_main_online_still_has_to_be_pushed_before_a_pull_request() {
+    let github = FakeGitHub::with_checks(1, 0, 0);
+    let desk = desk_with(Some(github.clone()), true, put_main_online).await;
+    let copy = Path::new(&desk.side.folder);
+    run(copy, &["add", "export.rs"]);
+    run(copy, &["commit", "--quiet", "-m", "Add the export button"]);
+    // Following main online and level with what was pushed there: the branch
+    // itself is still nowhere online.
+    run(copy, &["branch", "--quiet", "-u", "origin/main"]);
+    run(copy, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert_eq!(run(copy, &["rev-list", "--count", "@{u}..HEAD"]), "0");
+
+    ship_it(&desk.client, &desk.side, Target::PullRequest);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::OpenPullRequest).await,
+        went_through(&[Step::Push, Step::OpenPullRequest]),
+        "the push is not skipped"
+    );
+    assert_eq!(
+        run(desk.online.path(), &["rev-parse", "refs/heads/feat/side"]),
+        run(copy, &["rev-parse", "HEAD"])
+    );
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn ship_stops_when_the_online_copy_has_work_this_computer_lacks() {
+    let data = tempfile::tempdir().unwrap();
+    let repo = repository();
+    let online = online_copy(repo.path(), false);
+    put_main_online(repo.path());
+    // Someone else pushes from another copy.
+    let other = tempfile::tempdir().unwrap();
+    let bare = online.path().to_str().unwrap();
+    run(other.path(), &["clone", "--quiet", bare, "."]);
+    run(other.path(), &["config", "user.name", "Someone Else"]);
+    run(
+        other.path(),
+        &["config", "user.email", "else@sovra.invalid"],
+    );
+    run(other.path(), &["config", "commit.gpgsign", "false"]);
+    std::fs::write(other.path().join("theirs.txt"), "theirs\n").unwrap();
+    run(other.path(), &["add", "theirs.txt"]);
+    run(other.path(), &["commit", "--quiet", "-m", "Theirs"]);
+    run(other.path(), &["push", "--quiet", "origin", "main"]);
+    let theirs = run(online.path(), &["rev-parse", "refs/heads/main"]);
+
+    let client = client_with_github(&data.path().join("code"), None);
+    let session = open(&client, repo.path()).await;
+    std::fs::write(repo.path().join("export.rs"), "pub fn export() {}\n").unwrap();
+    ship_it(&client, &session, Target::PushProject);
+    let (went, said) = told(&client, &session, Step::PushProject).await;
+    assert_eq!(
+        went[..3],
+        went_through(&[Step::Save, Step::PushProject])[..3]
+    );
+    let (Step::PushProject, ShipState::Failed(why)) = &went[3] else {
+        panic!("{went:?}");
+    };
+    assert!(why.starts_with("Nothing was pushed."), "{why}");
+    assert!(why.contains("does not have yet"), "{why}");
+    assert!(!why.contains(bare), "no address is shown: {why}");
+    assert_eq!(
+        said.last(),
+        Some(&format!("Push did not go through. {why}")),
+        "and the conversation says the same"
+    );
+    assert_eq!(
+        run(online.path(), &["rev-parse", "refs/heads/main"]),
+        theirs,
+        "their work is still there: nothing was forced"
+    );
+    assert_eq!(
+        run(repo.path(), &["log", "-1", "--format=%s"]),
+        "Add the export button",
+        "the save stands"
+    );
+    stop(client).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn ship_stops_when_the_online_copy_turns_the_push_away() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let github = FakeGitHub::with_checks(1, 0, 0);
+    let desk = desk(Some(github.clone()), true).await;
+    // An online copy that takes no pushes, as a protected branch does.
+    let hook = desk.online.path().join("hooks").join("pre-receive");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    ship_it(&desk.client, &desk.side, Target::PullRequest);
+    let went = steps(&desk.client, &desk.side, Step::OpenPullRequest).await;
+    assert_eq!(went[..3], went_through(&[Step::Save, Step::Push])[..3]);
+    let (Step::Push, ShipState::Failed(why)) = &went[3] else {
+        panic!("{went:?}");
+    };
+    assert!(
+        why.contains("does not take changes pushed straight to this branch"),
+        "{why}"
+    );
+    assert_eq!(went.len(), 4, "no pull request is tried after it");
+    assert_eq!(run(desk.online.path(), &["for-each-ref"]), "");
+    assert_eq!(github.requests(), Vec::new(), "GitHub was never asked");
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_copy_off_any_branch_is_saved_but_not_pushed() {
+    let desk = desk(None, false).await;
+    let copy = Path::new(&desk.side.folder);
+    run(copy, &["checkout", "--quiet", "--detach"]);
+    ship_it(&desk.client, &desk.side, Target::Push);
+    let went = steps(&desk.client, &desk.side, Step::Push).await;
+    assert_eq!(
+        went.last(),
+        Some(&(Step::Push, ShipState::Failed(ship::NO_BRANCH.into())))
+    );
+    assert_eq!(
+        run(desk.online.path(), &["for-each-ref"]),
+        "",
+        "nothing was pushed"
+    );
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn an_archived_session_is_refused_before_anything_runs() {
+    let desk = desk(None, false).await;
+    send(
+        &desk.client,
+        CodeCommand::Archive {
+            session_id: desk.side.id.clone(),
+        },
+    );
+    next_for(&desk.client, |event| {
+        matches!(event, CodeEvent::Archived { .. })
+    })
+    .await;
+    ship_it(&desk.client, &desk.side, Target::Push);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::Push).await,
+        [(
+            Step::Push,
+            ShipState::Failed("Resume this session first, then try again.".into())
+        )]
+    );
+    assert_eq!(run(desk.online.path(), &["for-each-ref"]), "");
+    assert_eq!(
+        run(Path::new(&desk.side.folder), &["log", "-1", "--format=%s"]),
+        "First",
+        "nothing was saved either"
+    );
+    stop(desk.client).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_session_waits_while_one_of_the_project_is_mid_plan() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // The project's own check before a push takes a while, so the first plan
+    // is still running when the second is pressed.
+    let hooks = tempfile::tempdir().unwrap();
+    let hook = hooks.path().join("pre-push");
+    std::fs::write(&hook, "#!/bin/sh\nsleep 4\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let desk = desk_with(None, false, |repo| {
+        run(
+            repo,
+            &["config", "core.hooksPath", hooks.path().to_str().unwrap()],
+        );
+    })
+    .await;
+    send(
+        &desk.client,
+        CodeCommand::NewWorktree {
+            session_id: desk.project.id.clone(),
+            branch: "feat/other".into(),
+        },
+    );
+    let CodeEvent::Opened(other) =
+        next_for(&desk.client, |event| matches!(event, CodeEvent::Opened(_))).await
+    else {
+        panic!("Expected the second copy's session");
+    };
+    std::fs::write(Path::new(&other.folder).join("other.rs"), "// other\n").unwrap();
+
+    ship_it(&desk.client, &desk.side, Target::Push);
+    ship_it(&desk.client, &other, Target::BringIn);
+    assert_eq!(
+        steps(&desk.client, &other, Step::BringIn).await,
+        [(
+            Step::BringIn,
+            ShipState::Failed(crate::code::agents::PROJECT_BUSY.into())
+        )]
+    );
+    assert!(
+        !desk.repo.path().join("other.rs").exists(),
+        "nothing of the second session reached the project"
+    );
+    // Only saving is let through meanwhile: it touches nothing but its own copy.
+    ship_it(&desk.client, &other, Target::Save);
+    assert_eq!(
+        steps(&desk.client, &other, Step::Save).await,
+        went_through(&[Step::Save])
+    );
+    // The first plan is not disturbed.
+    let first = steps(&desk.client, &desk.side, Step::Push).await;
+    assert_eq!(first.last(), Some(&(Step::Push, ShipState::Done)));
+    assert_eq!(
+        run(desk.online.path(), &["for-each-ref", "--format=%(refname)"]),
+        "refs/heads/feat/side"
+    );
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_new_pull_request_with_no_checks_yet_is_not_ready_and_not_merged() {
+    // Just pushed: GitHub has started no check yet.
+    let github = FakeGitHub::with_checks(0, 0, 0);
+    let desk = desk(Some(github.clone()), true).await;
+    ship_it(&desk.client, &desk.side, Target::PullRequest);
+    steps(&desk.client, &desk.side, Step::OpenPullRequest).await;
+    let (list, _) = pull_requests(&desk.client).await;
+    assert_eq!(list[0].checks_line(), "Checks not known yet");
+    assert_eq!(list[0].attention(), None, "not counted as ready to merge");
+
+    merge(&desk, 7);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::Merge).await,
+        [(
+            Step::Merge,
+            ShipState::Failed(ship::NOT_READY_TO_MERGE.into())
+        )]
+    );
+    assert_eq!(github.merges(), Vec::new());
+
+    // The checks start a moment later: the next look sees them.
+    github.set_checks(0, 0, 2);
+    assert_eq!(
+        watched_until(&desk, "2 running").await.attention(),
+        None,
+        "still not ready"
+    );
+
+    // A project that runs no checks at all: still none after the wait, on the
+    // same commit, and only then is it ready.
+    github.set_checks(0, 0, 0);
+    let settled = watched_until(&desk, "No checks").await;
+    assert_eq!(
+        settled.attention(),
+        Some(sovra_core::code::pull_requests::Attention::Ready)
+    );
+
+    // More work is pushed: the new commit has no check yet, so the press that
+    // follows is refused after reading it again, and nothing is merged.
+    github.set_head('b');
+    merge(&desk, 7);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::Merge).await,
+        [
+            (Step::Merge, ShipState::Started),
+            (
+                Step::Merge,
+                ShipState::Failed(ship::NOT_READY_TO_MERGE.into())
+            ),
+        ]
+    );
+    assert_eq!(github.merges(), Vec::new());
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_commit_pushed_while_merging_is_not_merged_unchecked() {
+    let github = FakeGitHub::with_checks(4, 0, 0);
+    let desk = desk(Some(github.clone()), true).await;
+    ship_it(&desk.client, &desk.side, Target::PullRequest);
+    steps(&desk.client, &desk.side, Step::OpenPullRequest).await;
+    let (list, _) = pull_requests(&desk.client).await;
+    assert_eq!(list[0].head, Some(commit('a')));
+
+    // A commit lands between Sovra's last read and the merge reaching GitHub.
+    github.0.lock().unwrap().pushed_before_merge = true;
+    merge(&desk, 7);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::Merge).await,
+        [
+            (Step::Merge, ShipState::Started),
+            (
+                Step::Merge,
+                ShipState::Failed("Something on GitHub changed at the same moment.".into())
+            ),
+        ]
+    );
+    assert!(
+        matches!(
+            github.merges().as_slice(),
+            [GitHubRequest::Merge { head: Some(head), .. }] if *head == commit('a')
+        ),
+        "the merge named the commit whose checks were read: {:?}",
+        github.merges()
+    );
+    assert!(!github.0.lock().unwrap().merged, "nothing was merged");
+
+    // Pressed again: the new commit is read, with its checks, and merged.
+    loop {
+        let (list, _) = pull_requests(&desk.client).await;
+        if list[0].open() {
+            break;
+        }
+    }
+    merge(&desk, 7);
+    assert_eq!(
+        steps(&desk.client, &desk.side, Step::Merge).await,
+        went_through(&[Step::Merge])
+    );
+    assert!(matches!(
+        github.merges().last(),
+        Some(GitHubRequest::Merge { head: Some(head), .. }) if *head == commit('f')
+    ));
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_pull_request_already_open_for_the_same_thing_is_taken_up_and_said_so() {
+    let github = FakeGitHub::with_checks(2, 0, 0);
+    {
+        let mut script = github.0.lock().unwrap();
+        script.existing = vec![listed(7, REPOSITORY, "main")];
+        script.open = Some("feat/side".into());
+    }
+    let desk = desk(Some(github.clone()), true).await;
+    ship_it(&desk.client, &desk.side, Target::PullRequest);
+    let (went, said) = told(&desk.client, &desk.side, Step::OpenPullRequest).await;
+    assert_eq!(
+        went,
+        went_through(&[Step::Save, Step::Push, Step::OpenPullRequest])
+    );
+    assert_eq!(
+        said.last(),
+        Some(&ship::found_notice(7, "main", PAGE)),
+        "the owner is told it was found, and where it goes"
+    );
+    assert_eq!(
+        github.count(|request| matches!(request, GitHubRequest::CreatePullRequest { .. })),
+        0,
+        "a second one is not opened"
+    );
+    let (list, _) = pull_requests(&desk.client).await;
+    assert_eq!(list[0].number, 7);
+    assert_eq!(list[0].session_id.as_deref(), Some(desk.side.id.as_str()));
+    stop(desk.client).await;
+}
+
+#[tokio::test]
+async fn a_pull_request_somebody_opened_for_something_else_is_left_alone() {
+    let github = FakeGitHub::with_checks(2, 0, 0);
+    // From the same branch name: one into a release branch, and one from
+    // somebody's own copy of the repository.
+    github.0.lock().unwrap().existing = vec![
+        listed(9, REPOSITORY, "release/1.0"),
+        listed(11, "mallory/not-a-real-repository", "main"),
+    ];
+    let desk = desk(Some(github.clone()), true).await;
+    ship_it(&desk.client, &desk.side, Target::PullRequest);
+    let (went, said) = told(&desk.client, &desk.side, Step::OpenPullRequest).await;
+    assert_eq!(
+        went,
+        went_through(&[Step::Save, Step::Push, Step::OpenPullRequest])
+    );
+    assert_eq!(
+        said.last(),
+        Some(&format!("Pull request opened: {PAGE}")),
+        "Sovra opened its own"
+    );
+    assert_eq!(
+        github.count(|request| matches!(request, GitHubRequest::CreatePullRequest { .. })),
+        1
+    );
+    let (list, _) = pull_requests(&desk.client).await;
+    assert_eq!(
+        list.iter().map(|pull| pull.number).collect::<Vec<_>>(),
+        [7],
+        "only its own is kept for the session"
+    );
+    assert_eq!(
+        github.count(|request| matches!(
+            request,
+            GitHubRequest::ReadPullRequest { number: 9 | 11, .. }
+        )),
+        0,
+        "the others are not even read"
+    );
+
+    // Neither is merged from here, ready or not.
+    for theirs in [9, 11] {
+        merge(&desk, theirs);
+        assert!(matches!(
+            next_for(&desk.client, |event| matches!(event, CodeEvent::Error(_))).await,
+            CodeEvent::Error(message) if message.contains("does not belong to a session")
+        ));
+    }
+    assert_eq!(github.merges(), Vec::new());
+    stop(desk.client).await;
 }

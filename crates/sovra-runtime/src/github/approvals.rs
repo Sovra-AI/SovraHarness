@@ -104,6 +104,7 @@ mod tests {
                 repo: RepoName::parse("a/b").expect("repo"),
                 number: 3,
                 method: MergeMethod::Merge,
+                head: None,
             },
         )
         .expect("merging asks first")

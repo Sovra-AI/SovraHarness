@@ -370,6 +370,10 @@ pub enum GitHubRequest {
         repo: RepoName,
         number: u64,
         method: MergeMethod,
+        /// The commit the pull request must still end at. With one, GitHub
+        /// refuses when a newer commit was pushed since it was read, so nothing
+        /// is merged that nobody looked at. `None` merges whatever is there.
+        head: Option<String>,
     },
     /// Creates or replaces one text file with a commit on `branch` (the default
     /// branch when `None`).

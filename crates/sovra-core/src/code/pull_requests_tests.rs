@@ -15,6 +15,7 @@ fn recorded() -> Value {
         "author": "octocat",
         "into_branch": "main",
         "from_branch": "sovra/export-button",
+        "head_commit": "A3F5C1D2E4B6A7980123456789ABCDEF01234567",
         "added_lines": 212,
         "removed_lines": 8,
         "changed_file_count": 6,
@@ -45,6 +46,8 @@ fn pull(number: u64, checks: Option<(u32, u32, u32)>) -> PullRequest {
         merged: false,
         closed: false,
         url: format!("https://github.com/octocat/hello-world/pull/{number}"),
+        head: None,
+        unchecked_since: None,
     }
 }
 
@@ -66,6 +69,22 @@ fn read_pull_request_parses_a_recorded_reply() {
     assert_eq!(read.url, "https://github.com/octocat/hello-world/pull/12");
     assert_eq!(read.checks_line(), "3 passed, 1 failed, 2 running");
     assert_eq!(read.session_id, None, "the runtime says whose it is");
+    assert_eq!(
+        read.head.as_deref(),
+        Some("a3f5c1d2e4b6a7980123456789abcdef01234567")
+    );
+    assert_eq!(read.unchecked_since, None);
+    // Only a whole commit id is kept: nothing else goes back to GitHub.
+    for strange in [
+        "",
+        "abc123",
+        "main",
+        "a3f5c1d2e4b6a7980123456789abcdef0123456z",
+    ] {
+        let mut reply = recorded();
+        reply["head_commit"] = json!(strange);
+        assert_eq!(read_pull_request(&reply).unwrap().head, None, "{strange}");
+    }
 }
 
 #[test]
@@ -149,24 +168,184 @@ fn created_pull_request_gives_its_number_and_page() {
     );
 }
 
+fn listed(number: u64, from: &str, into: &str) -> Value {
+    json!({
+        "number": number,
+        "from_branch": from,
+        "from_repo": "octocat/hello-world",
+        "into_branch": into,
+        "main_branch": "main",
+        "state": "open",
+    })
+}
+
+fn hello_world() -> RepoName {
+    RepoName::parse("octocat/hello-world").unwrap()
+}
+
 #[test]
 fn the_open_pull_request_of_a_branch_is_found_and_no_other() {
+    let mut closed = listed(7, "sovra/fix", "main");
+    closed["state"] = json!("closed");
     let reply = json!({
         "ok": true,
         "repo": "octocat/hello-world",
         "pull_requests": [
-            { "number": 4, "from_branch": "other", "state": "open" },
-            { "number": 0, "from_branch": "sovra/fix", "state": "open" },
-            { "number": 7, "from_branch": "sovra/fix", "state": "closed" },
-            { "number": 9, "from_branch": "sovra/fix", "state": "open" },
+            listed(4, "other", "main"),
+            listed(0, "sovra/fix", "main"),
+            closed,
+            listed(9, "sovra/fix", "main"),
         ],
     });
-    assert_eq!(open_for_branch(&reply, "sovra/fix"), Ok(Some(9)));
-    assert_eq!(open_for_branch(&reply, "sovra/fi"), Ok(None));
+    let repo = hello_world();
+    let nine = Found {
+        number: 9,
+        into: "main".into(),
+    };
     assert_eq!(
-        open_for_branch(&json!({ "ok": true }), "sovra/fix"),
+        open_for_branch(&reply, &repo, "sovra/fix", Some("main")),
+        Ok(Some(nine.clone()))
+    );
+    assert_eq!(
+        open_for_branch(&reply, &repo, "sovra/fix", None),
+        Ok(Some(nine)),
+        "no branch named: the repository's main one"
+    );
+    assert_eq!(open_for_branch(&reply, &repo, "sovra/fi", None), Ok(None));
+    assert_eq!(
+        open_for_branch(&json!({ "ok": true }), &repo, "sovra/fix", None),
         Err(ParseProblem::NotAList)
     );
+}
+
+#[test]
+fn a_pull_request_somebody_else_opened_for_something_else_is_not_taken_up() {
+    let repo = hello_world();
+    let list = |pull: Value| json!({ "ok": true, "pull_requests": [pull] });
+
+    // Into another branch than Sovra would propose.
+    let release = list(listed(5, "sovra/fix", "release/1.0"));
+    assert_eq!(
+        open_for_branch(&release, &repo, "sovra/fix", None),
+        Ok(None)
+    );
+    assert_eq!(
+        open_for_branch(&release, &repo, "sovra/fix", Some("main")),
+        Ok(None)
+    );
+    assert_eq!(
+        open_for_branch(&release, &repo, "sovra/fix", Some("release/1.0")),
+        Ok(Some(Found {
+            number: 5,
+            into: "release/1.0".into()
+        })),
+        "it is Sovra's own proposal when that is the project's branch"
+    );
+
+    // From a branch of the same name in somebody's copy of the repository.
+    let mut theirs = listed(6, "sovra/fix", "main");
+    theirs["from_repo"] = json!("mallory/hello-world");
+    assert_eq!(
+        open_for_branch(&list(theirs), &repo, "sovra/fix", None),
+        Ok(None)
+    );
+    let mut cased = listed(6, "sovra/fix", "main");
+    cased["from_repo"] = json!("Octocat/Hello-World");
+    assert!(
+        open_for_branch(&list(cased), &repo, "sovra/fix", None)
+            .unwrap()
+            .is_some(),
+        "GitHub's names ignore case"
+    );
+
+    // A reply that does not say where it comes from or goes is not trusted.
+    for missing in ["from_repo", "into_branch", "main_branch"] {
+        let mut pull = listed(6, "sovra/fix", "main");
+        pull[missing] = Value::Null;
+        assert_eq!(
+            open_for_branch(&list(pull), &repo, "sovra/fix", None),
+            Ok(None),
+            "{missing}"
+        );
+    }
+}
+
+#[test]
+fn no_checks_is_not_known_until_it_has_stayed_so_on_the_same_commit() {
+    const WAIT: i64 = 1_000;
+    let commit = |id: char| Some(id.to_string().repeat(40));
+    let mut fresh = pull(3, Some((0, 0, 0)));
+    fresh.head = commit('a');
+
+    // Just opened: GitHub has not started the checks yet.
+    let first = settle(fresh.clone(), None, Timestamp(5_000), WAIT);
+    assert_eq!(first.checks, None);
+    assert_eq!(first.unchecked_since, Some(Timestamp(5_000)));
+    assert_eq!(first.attention(), None, "not ready on one look");
+    assert_eq!(first.checks_line(), "Checks not known yet");
+    assert_eq!(
+        next_look_ms(std::slice::from_ref(&first)),
+        Some(WATCH_BUSY_MS),
+        "looked at again soon"
+    );
+
+    // Still none a little later: the wait is counted from the first look.
+    let second = settle(fresh.clone(), Some(&first), Timestamp(5_600), WAIT);
+    assert_eq!(second.checks, None);
+    assert_eq!(second.unchecked_since, Some(Timestamp(5_000)));
+
+    // Still none once the wait is over: this project runs no checks.
+    let third = settle(fresh.clone(), Some(&second), Timestamp(6_000), WAIT);
+    assert_eq!(third.checks, Some(ChecksSummary::default()));
+    assert_eq!(third.attention(), Some(Attention::Ready));
+    assert_eq!(third.checks_line(), "No checks");
+    assert_eq!(
+        next_look_ms(std::slice::from_ref(&third)),
+        Some(WATCH_QUIET_MS)
+    );
+
+    // A new commit starts the wait again.
+    let mut pushed = fresh.clone();
+    pushed.head = commit('b');
+    let again = settle(pushed, Some(&third), Timestamp(9_000), WAIT);
+    assert_eq!(again.checks, None);
+    assert_eq!(again.unchecked_since, Some(Timestamp(9_000)));
+
+    // What was known of another pull request does not count.
+    let mut other = third;
+    other.number = 4;
+    assert_eq!(
+        settle(fresh.clone(), Some(&other), Timestamp(9_000), WAIT).checks,
+        None
+    );
+    // A clock set back does not stretch the wait or end it early.
+    let back = settle(fresh.clone(), Some(&first), Timestamp(100), WAIT);
+    assert_eq!(back.unchecked_since, Some(Timestamp(100)));
+    assert_eq!(back.checks, None);
+
+    // Without a commit to tie it to, "no checks" is never taken as known.
+    let mut nameless = fresh.clone();
+    nameless.head = None;
+    let kept = settle(nameless.clone(), None, Timestamp(0), WAIT);
+    assert_eq!(
+        settle(nameless, Some(&kept), Timestamp(50_000), WAIT).checks,
+        None
+    );
+
+    // Checks that exist are passed through, and the wait is forgotten.
+    let mut running = fresh.clone();
+    running.checks = Some(ChecksSummary {
+        passed: 0,
+        failed: 0,
+        running: 2,
+    });
+    let seen = settle(running.clone(), Some(&first), Timestamp(5_100), WAIT);
+    assert_eq!(seen.checks, running.checks);
+    assert_eq!(seen.unchecked_since, None);
+    let mut unknown = fresh;
+    unknown.checks = None;
+    let seen = settle(unknown, Some(&first), Timestamp(5_100), WAIT);
+    assert_eq!((seen.checks, seen.unchecked_since), (None, None));
 }
 
 #[test]

@@ -20,17 +20,28 @@ const PUSH_ENV: &[(&str, &str)] = &[("GIT_ALLOW_PROTOCOL", "https:ssh:file")];
 
 const SEVERAL_REMOTES: &str = "This project is kept in more than one place online and Sovra can't tell which to push to, so nothing was pushed. Push once with git in a terminal; Sovra uses the same place afterwards.";
 
-/// What was pushed where.
+/// What was pushed where. All are names: the place's address is never here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::code) struct Pushed {
     pub(in crate::code) remote: String,
+    /// The branch, here and online: a push never writes one of another name.
     pub(in crate::code) branch: String,
+    /// The branch of another name it followed on `remote` until this push.
+    pub(in crate::code) followed: Option<String>,
 }
 
 impl Pushed {
-    /// "work to origin": for the line added to the conversation.
+    /// "work to origin": for the line added to the conversation. Says so when
+    /// the branch followed one of another name, since it no longer does.
     pub(in crate::code) fn words(&self) -> String {
-        format!("{} to {}", self.branch, self.remote)
+        let Self { remote, branch, .. } = self;
+        match &self.followed {
+            None => format!("{branch} to {remote}"),
+            Some(followed) => format!(
+                "{branch} to {remote}, as a branch of its own; it followed {followed} there \
+                 before and {followed} was not changed"
+            ),
+        }
     }
 }
 
@@ -47,35 +58,64 @@ async fn config(dir: &Path, key: &str) -> Result<Option<String>, String> {
     Ok((read.success && !value.is_empty()).then(|| value.to_owned()))
 }
 
-/// The remote `branch` is pushed to: the one it already follows, else `origin`,
-/// else the only one there is.
-pub(in crate::code) async fn remote_of(dir: &Path, branch: &str) -> Result<String, String> {
-    if let Some(remote) = config(dir, &format!("branch.{branch}.remote")).await?
-        && remote != "."
-        && plain_name(&remote)
-    {
-        return Ok(remote);
-    }
+/// The names of the places this project is kept online, as `git remote` lists
+/// them.
+async fn remotes(dir: &Path) -> Result<Vec<String>, String> {
     let listed = git(dir, &["remote"], QUICK).await?;
     if !listed.success {
         return Err(failure(&listed));
     }
-    let remotes: Vec<&str> = listed
+    Ok(listed
         .stdout
         .lines()
         .map(str::trim)
         .filter(|name| plain_name(name))
-        .collect();
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The remote `branch` follows, when it is one of the project's own by name.
+/// Git also lets `branch.<name>.remote` hold an address, and a project's
+/// settings are files a helper can write: an address there is never pushed to
+/// and never shown, and `.` (this repository itself) is nowhere online.
+async fn followed_remote(dir: &Path, branch: &str, remotes: &[String]) -> Option<String> {
+    let followed = config(dir, &format!("branch.{branch}.remote"))
+        .await
+        .ok()??;
+    remotes.contains(&followed).then_some(followed)
+}
+
+/// The remote `branch` is pushed to: the one it already follows, else `origin`,
+/// else the only one there is. Always one of the names `git remote` lists.
+pub(in crate::code) async fn remote_of(dir: &Path, branch: &str) -> Result<String, String> {
+    let remotes = remotes(dir).await?;
+    if let Some(followed) = followed_remote(dir, branch, &remotes).await {
+        return Ok(followed);
+    }
     match remotes.as_slice() {
         [] => Err(ship::NO_REMOTE.to_owned()),
-        [only] => Ok((*only).to_owned()),
-        several if several.contains(&"origin") => Ok("origin".to_owned()),
+        [only] => Ok(only.clone()),
+        several if several.iter().any(|name| name == "origin") => Ok("origin".to_owned()),
         _ => Err(SEVERAL_REMOTES.to_owned()),
     }
 }
 
+/// The branch of `remote` that `branch` follows, when it follows one there.
+/// What it follows anywhere else (this repository itself, another place) says
+/// nothing about where a push to `remote` should go.
+async fn followed_branch(dir: &Path, branch: &str, remote: &str) -> Option<String> {
+    let remotes = [remote.to_owned()];
+    followed_remote(dir, branch, &remotes).await?;
+    let onto = config(dir, &format!("branch.{branch}.merge"))
+        .await
+        .ok()??;
+    let name = onto.strip_prefix("refs/heads/")?;
+    plain_name(name).then(|| name.to_owned())
+}
+
 /// The address of `remote`, for telling whether it is on GitHub. It can hold a
-/// name and password, so it is never logged, shown or kept.
+/// name and password, so it is never logged, shown or kept. `remote` is a name
+/// from [`remote_of`]; an address is not looked up.
 pub(in crate::code) async fn remote_address(dir: &Path, remote: &str) -> Option<String> {
     if !plain_name(remote) {
         return None;
@@ -113,7 +153,13 @@ pub(in crate::code) async fn ahead_of_project(
     Ok(counted.stdout.trim() != "0")
 }
 
-/// Pushes the branch checked out in `dir` and makes it follow its online copy.
+/// Pushes the branch checked out in `dir` to the branch of the same name online
+/// and makes it follow that one. Never to a branch of another name, whatever
+/// the branch follows: a branch made from the project's main one can follow it
+/// (`branch.autoSetupMerge`, a start point online, or a helper running
+/// `git branch -u`), and pushing to what it follows would write the work
+/// straight onto the project's main branch online.
+///
 /// On failure says why in plain words ([`ship::push_failure`]); git's own words
 /// stay out of the message and out of the log, since they can hold the online
 /// copy's address.
@@ -126,12 +172,10 @@ pub(in crate::code) async fn push(dir: &Path) -> Result<Pushed, String> {
         .filter(|branch| plain_name(branch))
         .ok_or(ship::NO_BRANCH)?;
     let remote = remote_of(dir, &branch).await?;
-    // A branch that already follows one of another name keeps going there.
-    let onto = config(dir, &format!("branch.{branch}.merge"))
-        .await?
-        .filter(|onto| onto.starts_with("refs/heads/") && plain_name(onto))
-        .unwrap_or_else(|| format!("refs/heads/{branch}"));
-    let refspec = format!("refs/heads/{branch}:{onto}");
+    let followed = followed_branch(dir, &branch, &remote)
+        .await
+        .filter(|followed| *followed != branch);
+    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
     let pushed = git_with(
         dir,
         PUSH_ENV,
@@ -152,7 +196,11 @@ pub(in crate::code) async fn push(dir: &Path) -> Result<Pushed, String> {
         tracing::debug!(reason = %words, "a push did not go through");
         return Err(words);
     }
-    Ok(Pushed { remote, branch })
+    Ok(Pushed {
+        remote,
+        branch,
+        followed,
+    })
 }
 
 #[cfg(test)]

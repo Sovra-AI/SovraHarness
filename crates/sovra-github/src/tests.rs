@@ -241,11 +241,54 @@ fn checks_are_counted_and_failures_named() {
         { "name": "lint", "status": "completed", "conclusion": "failure" },
         { "name": "deploy", "status": "in_progress", "conclusion": null },
     ]});
-    let summary = api::checks_summary(&checks);
+    let none = json!({ "state": "pending", "statuses": [], "total_count": 0 });
+    let summary = api::checks_summary(&checks, &none);
     assert_eq!(summary["passed"], 1);
     assert_eq!(summary["still_running"], 1);
     assert_eq!(summary["did_not_pass"][0]["name"], "lint");
-    assert_eq!(api::checks_summary(&Value::Null)["known"], false);
+    assert_eq!(
+        api::checks_summary(&Value::Null, &Value::Null)["known"],
+        false
+    );
+}
+
+#[test]
+fn checks_that_report_as_commit_statuses_are_counted_too() {
+    let no_runs = json!({ "check_runs": [] });
+    let statuses = json!({ "state": "failure", "statuses": [
+        { "context": "ci/build", "state": "success" },
+        { "context": "ci/test", "state": "pending" },
+        { "context": "ci/lint", "state": "failure" },
+        { "context": "ci/deploy", "state": "error" },
+    ]});
+    let summary = api::checks_summary(&no_runs, &statuses);
+    assert_eq!(summary["known"], true);
+    assert_eq!(summary["passed"], 1);
+    assert_eq!(summary["still_running"], 1);
+    let failed = summary["did_not_pass"].as_array().expect("a list");
+    assert_eq!(failed.len(), 2);
+    assert_eq!(failed[0]["name"], "ci/lint");
+    assert_eq!(failed[1]["result"], "error");
+
+    // Both kinds on one commit add up.
+    let runs = json!({ "check_runs": [
+        { "name": "build", "status": "completed", "conclusion": "success" },
+    ]});
+    assert_eq!(api::checks_summary(&runs, &statuses)["passed"], 2);
+
+    // Either one unreadable: not known, never "none" or "all passed".
+    assert_eq!(api::checks_summary(&runs, &Value::Null)["known"], false);
+    assert_eq!(api::checks_summary(&Value::Null, &statuses)["known"], false);
+    let read = sovra_core::code::pull_requests::read_pull_request(&api::pull_request(
+        &repo(),
+        &json!({ "number": 9, "html_url": "https://github.com/octocat/hello-world/pull/9" }),
+        &Value::Null,
+        &runs,
+        &Value::Null,
+    ))
+    .expect("readable");
+    assert_eq!(read.checks, None);
+    assert_eq!(read.attention(), None);
 }
 
 #[test]
@@ -254,7 +297,13 @@ fn pull_requests_show_files_and_some_patches() {
         .map(|n| json!({ "filename": format!("f{n}.rs"), "patch": "+line" }))
         .collect();
     let pull = json!({ "number": 9, "head": { "ref": "fix" }, "base": { "ref": "main" } });
-    let shaped = api::pull_request(&repo(), &pull, &Value::Array(files), &Value::Null);
+    let shaped = api::pull_request(
+        &repo(),
+        &pull,
+        &Value::Array(files),
+        &Value::Null,
+        &Value::Null,
+    );
     let shown = shaped["files"].as_array().expect("files");
     assert_eq!(shown.len(), 60);
     assert!(shown[0]["patch"].is_string());
@@ -271,8 +320,8 @@ fn open_pull_requests_list_their_branches_and_one_line_titles() {
             "state": "open",
             "draft": false,
             "user": { "login": "octocat" },
-            "head": { "ref": "sovra/export" },
-            "base": { "ref": "main" },
+            "head": { "ref": "sovra/export", "repo": { "full_name": repo().full() } },
+            "base": { "ref": "main", "repo": { "default_branch": "main" } },
             "html_url": "https://github.com/octocat/hello-world/pull/12",
         },
     ]);
@@ -294,10 +343,11 @@ fn open_pull_requests_list_their_branches_and_one_line_titles() {
         Some(0)
     );
     // Core reads this shape back for Code.
-    assert_eq!(
-        sovra_core::code::pull_requests::open_for_branch(&shaped, "sovra/export"),
-        Ok(Some(12))
-    );
+    let found =
+        sovra_core::code::pull_requests::open_for_branch(&shaped, &repo(), "sovra/export", None)
+            .expect("a list")
+            .expect("found");
+    assert_eq!((found.number, found.into.as_str()), (12, "main"));
 }
 
 #[test]
@@ -307,7 +357,7 @@ fn core_reads_the_pull_request_this_adapter_shapes() {
         "title": "Fix it",
         "state": "open",
         "merged": false,
-        "head": { "ref": "fix" },
+        "head": { "ref": "fix", "sha": "a3f5c1d2e4b6a7980123456789abcdef01234567" },
         "base": { "ref": "main" },
         "html_url": "https://github.com/octocat/hello-world/pull/9",
     });
@@ -316,8 +366,13 @@ fn core_reads_the_pull_request_this_adapter_shapes() {
         { "name": "lint", "status": "completed", "conclusion": "failure" },
         { "name": "deploy", "status": "in_progress", "conclusion": null },
     ]});
-    let shaped = api::pull_request(&repo(), &pull, &Value::Null, &checks);
+    let statuses = json!({ "state": "success", "statuses": [] });
+    let shaped = api::pull_request(&repo(), &pull, &Value::Null, &checks, &statuses);
     let read = sovra_core::code::pull_requests::read_pull_request(&shaped).expect("readable");
+    assert_eq!(
+        read.head.as_deref(),
+        Some("a3f5c1d2e4b6a7980123456789abcdef01234567")
+    );
     assert_eq!(read.number, 9);
     assert_eq!(read.branch, "fix");
     let counted = read.checks.expect("checks known");

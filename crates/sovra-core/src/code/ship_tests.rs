@@ -90,6 +90,8 @@ fn pull(number: u64, merged: bool) -> PullRequest {
         merged,
         closed: false,
         url: format!("https://github.com/octocat/hello-world/pull/{number}"),
+        head: None,
+        unchecked_since: None,
     }
 }
 
@@ -714,4 +716,43 @@ fn a_pull_request_is_kept_per_session_and_counted_when_it_wants_the_owner() {
     state.apply(&seen(vec![open]));
     assert_eq!(state.board.needs_owner(), 0);
     assert_eq!(state.ship("a", String::new()).unwrap().stage, Stage::Merged);
+}
+
+#[test]
+fn a_copy_that_follows_another_branch_is_not_pushed_yet() {
+    let desk = copy_card(&["src/lib.rs"]);
+    let card = desk.board.get("a").unwrap();
+    // Level with the project's branch, or with its online copy: the session's
+    // own branch is still nowhere online.
+    for followed in ["main", "origin/main", "/work"] {
+        assert_eq!(
+            stage(card, None, Some(&git(false, Some(followed), 0)), None, None),
+            Some(Stage::Saved),
+            "{followed}"
+        );
+    }
+    assert_eq!(
+        stage(
+            card,
+            None,
+            Some(&git(false, Some("origin/work"), 0)),
+            None,
+            None
+        ),
+        Some(Stage::Pushed)
+    );
+    let status = git(false, Some("origin/main"), 0).status.unwrap();
+    assert!(pushed(&status), "a project's branch may follow any name");
+    assert!(!pushed_as_itself(&status));
+    let mut detached = git(false, Some("origin/work"), 0).status.unwrap();
+    detached.branch = None;
+    assert!(!pushed_as_itself(&detached));
+}
+
+#[test]
+fn a_pull_request_that_was_already_there_is_named_with_where_it_goes() {
+    let said = found_notice(7, "release\n/1.0", "https://github.com/o/n/pull/7");
+    assert!(said.contains("#7, into release/1.0."), "{said}");
+    assert!(said.contains("did not open another"), "{said}");
+    assert!(said.ends_with("https://github.com/o/n/pull/7"), "{said}");
 }
