@@ -3281,6 +3281,9 @@ async fn a_dropped_training_helper_does_not_change_the_saved_run() {
 #[path = "groups/training_together.rs"]
 mod training_together;
 
+#[path = "groups/live_projects.rs"]
+mod live_projects;
+
 // ---- groups across the internet --------------------------------------------
 
 impl Computer {
