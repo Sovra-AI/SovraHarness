@@ -13,6 +13,12 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.85.0] — 2027-01-02
+
+- **Highlighted deep research plan review, team customization, and live site telemetry.** Interactive deep research now drafts and highlights the plan immediately using your saved defaults, pauses with an auto-start countdown (10 seconds by default) before searching, and freezes the timer the moment you pause or customize. Choose report length, team size (`Auto`, `1`, `2`, `3`, `4`, or `6`), built-in research angles or active **Team** helpers, an optional focus note, and **Remember as my defaults** (also editable under Settings → Deep research defaults). Live runs now show a 4-step phase stepper, progress bar, sites found, pages read, domains, searches, facts noted, sites currently being viewed, an optional Plan/Board toggle, and a compact live bar above the message box.
+
+- **Deep research** uses the helpers you pick when you press **Start now**, even without updating the plan. Saving your choices keeps **Always pause** if you chose it.
+
 ## [0.84.0] — 2027-01-01
 
 - **Security:** The part of the database that cleans web page text is updated (`ammonia` 4.2.9). The version before could stop on purpose-made styles in a page ([RUSTSEC-2026-0756](https://rustsec.org/advisories/RUSTSEC-2026-0756)).
@@ -7119,7 +7125,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.84.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.85.0...HEAD
+[0.85.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.84.0...v0.85.0
 [0.84.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...v0.84.0
 [0.83.4]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.3...v0.83.4
 [0.83.3]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.2...v0.83.3
