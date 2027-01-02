@@ -262,6 +262,11 @@ pub struct MessageParts {
     /// chat is for cannot be seen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_phone: bool,
+    /// On a message of the person: they sent these words from a message box. A button,
+    /// a task and a message from before this was written down have no such mark: their
+    /// words can be the AI's or somebody else's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub typed: bool,
 }
 
 impl Clone for ChatMessage {
@@ -361,6 +366,7 @@ impl ChatMessage {
             group: None,
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
+            typed: false,
         })
     }
 
@@ -388,6 +394,7 @@ impl ChatMessage {
             group: None,
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
+            typed: false,
         })
     }
 }
