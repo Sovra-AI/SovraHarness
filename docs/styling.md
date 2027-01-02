@@ -134,7 +134,9 @@ claims that the upstream library prescribes Sovra's visual design.
 ## Conversational chat
 
 Chat uses plain assistant prose, a compact user bubble, and aligned transcript
-and composer widths. `chat.column_width` caps the reading column. Enter submits
+and composer widths. Every conversation is drawn from the shared [Chat pieces](#chat-pieces):
+its rows, bubbles, cards and message box share the 860 frame (`design::chat_frame`), and
+the paragraphs of a reply are capped at `chat.column_width` (46rem) inside it. Enter submits
 and Shift+Enter inserts a newline. Each assistant
 message retains a `TextViewState`: incremental Markdown parsing preserves text
 selection and supports incomplete formatting while streaming. Code and tables
@@ -319,8 +321,11 @@ headless layout, focus and protocol tests.
 Code's Cockpit is drawn from the chosen drawing, "Option C · Conductor chat"
 (`c-conductor-chat.html`; the line numbers below are that file's). Its shared parts are
 built once in `crates/sovra-ui/src/design/cockpit.rs` and its sizes are
-`design::tokens(cx).cockpit`. A Cockpit view draws these and adds nothing of its own
-beside them: no second avatar, pill or key cap.
+`design::tokens(cx).cockpit`. A view draws these and adds nothing of its own beside
+them: no second avatar, pill or key cap. The parts a conversation is made of (the
+program mark, the message pill, its chip, the round arrow, the round tinted mark) are
+not the Cockpit's alone: every chat draws the same ones, with the rest of the
+[Chat pieces](#chat-pieces).
 
 A session's state is `design::Standing` (`Needs`, `Stuck`, `Ready`, `Working`, `Idle`),
 made with `Standing::of(need, state)`. A failing check stands as `Stuck`. Each state has
@@ -347,8 +352,9 @@ better on the page, in both themes (`design/cockpit_tests.rs`).
 | Key cap | `design::key_cap(key, KeyOn::{Button, Primary, Bar}, cx)` | 120-122, 370 |
 | Round plain button | `design::round_fill_button(id, icon, size, name, cx)` | 191-192 |
 | Card button | `design::card_button(id, label, key, cx)`; **Deny**: `danger_words_button`; **Stop**: `stop_button` | 112-122, 840-857, 872 |
-| Message pill | `design::message_pill(id, focused, cx)` with `message_chip` and `send_button` | 287-298, 920-924 |
+| Message pill | `design::message_pill(id, focused, cx)` with `message_chip` and `send_button`; where a press without words still says something: `send_button_pressable` | 287-298, 920-924 |
 | Status line | `design::status_line(id, LineKind, lead, rest, cx)` | 232-237, 903-907 |
+| Round tinted mark | `design::round_mark(RoundMark::{Done, Problem, Held, Quiet}, size, cx)` | 232-237, 262 |
 
 - **Program mark.** The letters come from the session's engine id through
   `sovra_core::code::cockpit::monogram` (`Seat::engine`; `None` is Sovra): Cl, Cx, Gk, Oc,
@@ -465,6 +471,94 @@ is `chat.composer_radius`, 8 is `radius.small`; heights 28 and 36 are
 `layout.compact_control_height` and `layout.control_height`; the badge's 16 is
 `layout.badge_size`. Do not add a second name for a value in this table.
 
+
+## Chat pieces
+
+Every conversation in Sovra is drawn from one kit, `crates/sovra-ui/src/design/chat.rs`,
+after the same drawing as the Cockpit (`c-conductor-chat.html`; the line numbers are that
+file's): the main chat, the open session in Code, the Sessions panes, People, groups, and
+the small boxes that ask something. A page composes these and sets no chat size, radius
+or colour of its own. The kit adds no second token set: it reads `cockpit.*` and `chat.*`.
+The pieces are checked in `design/chat_tests.rs` at 100% and 200% text, in a 640×420 and
+a 2560-wide window, in both themes.
+
+**Column and type.** `design::chat_measures(cx)` gives the widths: `frame` 860
+(`cockpit.column_width`), `gutter` 28, `prose` 736 (`chat.column_width`), `bubble` 560,
+`indent` 40 (the 28 mark and the 12 after it) and `row_gap` 5. `chat_gutters(cx)` holds a
+centred `chat_frame(cx)`; rows, bubbles, cards, tables, code and the message box take the
+frame, and only the paragraphs of a reply are narrowed with `chat_prose(cx)`. The ramp is
+`TextRole::Fine` 11.5 for captions, times and hints; `Small` 12.5 for steps, events,
+one-line rows and chips; `Note` 13 for why-lines and opened reasoning; `Detail` 13.5 for
+buttons and choice labels; `Body` 14 for the bubble and card lines; `Reply` 15 / 1.6 for
+what a helper says. `chat_markdown_style(cx)` is the Markdown of a reply (headings 17.25,
+16, 15); `markdown_style` and `TextRole::Reading` (16 / 1.7) stay for the pages that are
+not a conversation.
+
+| Piece | Call | Drawing |
+| --- | --- | --- |
+| Reply | `reply_row(mark, caption, body, cx)`; later parts of a turn: `reply_row_continued(body, cx)`; a pane under about 480: `reply_row_compact(mark20, caption, body, cx)` | 251-255, 260 |
+| Round mark | a program: `avatar(id, engine, AvatarSize::Reply)`; Sovra: `logo_mark(id, size, ring, cx)`; a team helper: `emoji_mark(id, emoji, size, name, cx)` | 84-101 |
+| Caption | `caption(id, lead, rest, cx)`; from parts: `caption_line(cx)` with `caption_lead` and `caption_rest` | 253-254 |
+| Own message | `own_bubble(id, body)`, then `.caption(..)`, `.under(..)`, `.beside(..)`, `.waiting(bool)`, `.share(f32)` | 256-259 |
+| Action row | `action_row(cx)` | — |
+| Steps | `steps_rail(rows, cx)` with `steps_header(id, open, title, tail, mark, cx)` and `step_row(key, words, result, bad, cx)`; the rail alone: `rail(rows, cx)` | 263-272 |
+| Event | `event_row(id, RoundMark, words, cx)` | 261-262 |
+| One-line row | `compact_row(id, mark, name, text, end, cx)` | 244-250 |
+| Card that asks | `ask_card(id, standing, cx)` with `ask_label`, `ask_why` and `choice_row(id, label, detail, cx)` | 194-206 |
+| Message box | `message_pill_growing(id, focused, cx)` with `pill_slot`, `pill_chip_slot`, `pill_field`; the chip to press: `message_chip_button(id, kind, lead, name, chosen, cx)` | 288-297 |
+| Menu from the box | `menu_panel(id, cx)` with `menu_panel_row(id, cx)` | 298-301 |
+| Text edge | `chat_inset(content, cx)` | 261 |
+
+- **Reply.** No bubble. The 28 round mark stands under the caption's line, beside the
+  first line of the words, with 12 (`cockpit.inset`) between them and 5 above and below the
+  row. Sovra's own replies keep the logo in the round mark (`logo_mark`; with `ring` it
+  makes way for the thin ring of a reply being written); programs in Code use their
+  letters; team helpers keep their emoji in the same round shape.
+- **Caption.** `lead` ("name · model") in semibold in the secondary colour, then `rest`
+  ("place · time") muted, 11.5, on one line that is cut at its end, 2 over the words. It
+  reads as the whole line. A time is part of it only where the data has one.
+- **Own message.** At the far side, at most 560 wide and never wider than its pane, on
+  `chat.user_bubble` with radii 20/20/6/20, 9 above and below and 15 to each side, 14 / 1.5
+  words that wrap. No avatar. `.under` holds the `action_row` (copy, share, read aloud),
+  `.beside` the buttons Code keeps before the bubble, `.waiting(true)` draws a message that
+  is not sent yet with no fill and a dashed `cockpit.control_edge`; say so in its caption.
+- **Steps.** A 2-wide rail in the border colour at the text edge, the rows 14 further in.
+  The header is one line of at least 26: chevron, title in medium weight, and while folded
+  "· last: …" cut at the end. A clean finished run folds to it; a run that failed or was
+  stopped gets a 16 `round_mark` before its title and keeps its status as a wrapping line;
+  a live run stays open. A step has a 44-wide muted key column, words that wrap and a
+  result that is muted, or in the danger colour and in words when it is bad.
+- **Event.** A 16 round mark and 12.5 secondary words, at least 24 high, at the text edge.
+  The green tick is only for something that worked; `RoundMark::Quiet` is the neutral dot
+  and `Problem` the exclamation mark with danger words.
+- **One-line row.** 28 high, radius 8, the 20 mark, a medium-weight name, text cut at the
+  end and an 11.5 end word. Only for lists of helpers or sessions: a question and words
+  that go out always wrap in full.
+- **Card that asks.** Matte, radius 14, no outline or shadow, the state's `line` as a
+  3-wide start edge; 12 above and below, 16 at the start, 14 at the end, 9 between rows.
+  The label is 12.5 semibold in the state's `ink`, the why-line 13 secondary. A choice is
+  the button ground with a radius of 12 and 10/12 inside, 13.5 semibold over 12.5.
+- **Message box.** The glass pill of the Cockpit, 52 high with one line and growing with
+  the words; the chip and the buttons stay on the last line. The chip is inside at the
+  start; at a compact pane, 200% text or a short window the page puts it above the pill.
+  `send_button` turns solid with words and cannot be pressed before; `send_button_pressable`
+  looks the same and can.
+
+A reply and the person's message in a page:
+
+```rust
+let says = TextView::markdown(("reply", key), text).style(design::chat_markdown_style(cx));
+let reply = design::reply_row(
+    design::avatar(("mark", key), engine, design::AvatarSize::Reply),
+    design::caption(("caption", key), "Claude · Opus", "checkout · 2 min ago", cx),
+    design::chat_prose(cx).child(says),
+    cx,
+);
+let yours = design::own_bubble(("bubble", key), words)
+    .caption(design::caption(("you", key), "", "You to #1 checkout", cx))
+    .under(design::action_row(cx).justify_end().child(copy));
+design::chat_gutters(cx).child(design::chat_frame(cx).child(reply).child(yours))
+```
 
 ## Workflow picture
 
@@ -665,7 +759,7 @@ Radii are pixels (GPUI buttons take `Pixels`) multiplied by the live root. Only
 | Breakpoints | `WidthClass` uses Material 3 window classes in rems: compact <37.5, medium <52.5, expanded <75, large <100, extra-large. Because they are rems, zooming in moves a window into a narrower class, like `em` media queries. | [Material 3 window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes) |
 | Container, not device | Only the shell (the window root) reads the window. Nested views use `design::width_probe`, a `canvas` that measures the parent's bounds in prepaint and notifies only when the class changes. This is Zed's centre-pane measurement pattern. | [Apple HIG: Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [MDN: container queries](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Containment/Container_queries) |
 | Pane order | What is open beside a list in Knowledge takes the list's place when that pane is below Expanded; the model detail pane undocks when the models pane itself is below Expanded. Below Expanded, the sidebar becomes an icon rail with an overlay. The user's explicit collapse still wins. | [Apple HIG: Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars), [Material canonical layouts](https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts), [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) |
-| Large monitors | Chat prose is capped at `chat.column_width` (46rem, ≈80 characters of reading text) and centred. Forms use `reading_width` (48rem), card pages `page_width` (67.5rem). There are no full-bleed paragraphs. | [WCAG 1.4.8 Visual presentation](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html), [Practical Typography: line length](https://practicaltypography.com/line-length.html) |
+| Large monitors | A conversation is one centred frame of 53.75rem (`design::chat_frame`, 860) with 1.75rem gutters; inside it the paragraphs of a reply are capped at `chat.column_width` (46rem, ≈80 characters of reading text). Forms use `reading_width` (48rem), card pages `page_width` (67.5rem). There are no full-bleed paragraphs. | [WCAG 1.4.8 Visual presentation](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html), [Practical Typography: line length](https://practicaltypography.com/line-length.html) |
 | Short windows | The minimum window at 200% text is only 13rem tall, and on macOS and Windows Sovra's own title bar takes another 34px. `design::is_short_window` (under 20rem, read by the shell) reduces the gap above the message box, tightens the message box's own padding, and keeps the model chip on one line, so the conversation keeps room. It also leaves out the keyboard tips below the message box once a conversation shows anything. A message waiting to be sent keeps Send, Cancel and Save on one row in that pane. An empty chat still shows how to get help, and notes about attached files stay. Pages whose lists keep a minimum height (the model catalog's `layout.catalog_min_height`) scroll as a whole rather than letting rows run under the status bar. | [Apple HIG: Accessibility (200% text)](https://developer.apple.com/design/human-interface-guidelines/accessibility) |
 | Window | First launch uses 1280×820, clamped to 90% of the display's visible area (dock and taskbar excluded) and centred. The minimum is 640×420. | [Apple: Designing for macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) |
 

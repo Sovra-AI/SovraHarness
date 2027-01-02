@@ -187,14 +187,7 @@ impl CodeView {
     /// Starts `content` at the edge a reply's words start at: past the column
     /// the marks stand in.
     pub(super) fn cockpit_talk_inset(content: impl IntoElement, cx: &App) -> gpui_kit::Div {
-        let t = design::tokens(cx);
-        h_flex()
-            .w_full()
-            .min_w_0()
-            .items_start()
-            .gap(t.cockpit.inset)
-            .child(div().flex_shrink_0().w(t.chat.avatar))
-            .child(content)
+        design::chat_inset(content, cx)
     }
 
     /// The words over a message: who, where and when. `strong` of them, from
@@ -570,21 +563,7 @@ impl CodeView {
     /// The rail steps stand on: a line down the column of the marks, and the
     /// steps beside it at the edge a reply's words start at.
     fn cockpit_talk_rail(steps: impl IntoElement, cx: &App) -> AnyElement {
-        let t = design::tokens(cx);
-        Self::cockpit_talk_inset(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .items_start()
-                .pl(t.cockpit.inset)
-                .border_l_2()
-                .border_color(cx.theme().border)
-                .sovra_text(TextRole::Small, cx)
-                .text_color(t.text_secondary)
-                .child(steps),
-            cx,
-        )
-        .into_any_element()
+        design::steps_rail([steps], cx).into_any_element()
     }
 
     /// A run of steps that are over: "**Took 11 steps** · last: Ran npm test",
