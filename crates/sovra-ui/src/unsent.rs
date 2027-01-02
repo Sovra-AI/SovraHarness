@@ -154,7 +154,12 @@ impl Shell {
     /// Whether the person wrote all that the message box holds. What they put there by
     /// choosing a skill or an example of Sovra counts: they see it, and send it themselves.
     pub(crate) fn the_box_is_typed(&self, cx: &App) -> bool {
-        let held = on_one_line(&self.composer_input.read(cx).value());
+        self.is_typed(&self.composer_input.read(cx).value())
+    }
+
+    /// The same for `held`, which was taken out of the box.
+    pub(crate) fn is_typed(&self, held: &str) -> bool {
+        let held = on_one_line(held);
         (self.not_typed.get(&self.state.session_id))
             .is_none_or(|words| !words.iter().any(|words| held.contains(words.as_str())))
     }

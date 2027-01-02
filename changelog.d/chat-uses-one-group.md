@@ -35,6 +35,12 @@
 - **A project shared with several people one by one** does not give the AI what only one
   of them wrote, because the AI's answers there reach the others. When you stop sharing a
   project, its chats keep using their own earlier answers.
+- **What a group shared stays in the chat when you go on in Code.** "Start a project on it",
+  **Open in Code** and **Continue in Code** pass on what you typed, and no answer or button
+  that used a group's notes, because the folder you choose can be for other people. Code says
+  when something was left out.
+- **Only what you type can run something in Code.** `!command`, `/command` and `@skill` in
+  words that a button, a task or the AI wrote are passed on as plain words.
 - **A coding session uses one group's notes at most**, also after a restart. When its
   project is for another group later, the helper tells you that a new session can use
   that group's notes.
