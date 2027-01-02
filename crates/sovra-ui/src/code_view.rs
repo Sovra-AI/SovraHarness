@@ -130,6 +130,11 @@ gpui_kit::actions!(
         FindFile,
         CycleMode,
         SaveOpenFile,
+        // In a terminal these keys are the program's, not Sovra's: see `terminal_keys`.
+        TerminalEscape,
+        TerminalTab,
+        TerminalBackTab,
+        TerminalNewLine,
         // The Agents page: go to an agent by its own number, wherever its pane is.
         GoToAgent1,
         GoToAgent2,
@@ -267,6 +272,16 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("escape", ClosePanel, Some("CodeWorkspace")),
     ]);
     cockpit::bind_keys(cx);
+    // While a terminal has the keyboard, the keys a coding program lives on go to
+    // it. The terminal is nearer than the workspace, so these win over closing a
+    // panel, changing the mode and moving to the next control.
+    let terminal = Some(console::TERMINAL_KEYS);
+    cx.bind_keys([
+        KeyBinding::new("escape", TerminalEscape, terminal),
+        KeyBinding::new("tab", TerminalTab, terminal),
+        KeyBinding::new("shift-tab", TerminalBackTab, terminal),
+        KeyBinding::new("shift-enter", TerminalNewLine, terminal),
+    ]);
 }
 
 struct Draft {
@@ -1751,6 +1766,7 @@ impl CodeView {
             | CodeEvent::Folder { .. }
             | CodeEvent::FilesFound { .. }
             | CodeEvent::FileFailed { .. }
+            | CodeEvent::TerminalAgent { .. }
             | CodeEvent::Integration(_)
             | CodeEvent::GitMap(_)
             | CodeEvent::Git { .. }
@@ -3350,6 +3366,9 @@ impl CodeView {
         else {
             return self.welcome(snapshot, cx);
         };
+        if session.surface == sovra_core::code::Surface::Terminal {
+            return self.program_page(&session, window, cx);
+        }
         self.read_place(&session.id, snapshot);
         let transcript = self.session_transcript(&session.id, cx);
         let transcript = transcript.as_deref();

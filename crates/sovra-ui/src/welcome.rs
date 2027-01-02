@@ -516,6 +516,7 @@ mod tests {
             language: None,
             worktree_root: None,
             project: None,
+            surface: sovra_core::code::Surface::Transcript,
         }
     }
 

@@ -762,7 +762,7 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "new-session",
             "Start another coding session",
-            "Start a coding session on a task while others keep working. Type what it should do after the shortcut. You choose who does it (Sovra, Claude, Codex, Grok, OpenCode or Antigravity); when another session is busy in the same project it gets its own copy, so they never overwrite each other.",
+            "Start a coding session on a task while others keep working. Type what it should do after the shortcut. You choose who does it (Sovra, Claude, Codex, Grok, OpenCode or Antigravity). Those five can run in their own screen, as they do in a terminal, and Sovra shows which are working and which wait for you. When another session is busy in the same project it gets its own copy, so they never overwrite each other.",
             SkillAction::CodeNewAgent,
             &["start-session", "new-agent", "start-agent"],
         ),

@@ -50,6 +50,7 @@ fn six_sessions() -> [CodeSessionSummary; 6] {
             folder: COPY.into(),
             worktree_root: Some(COPY.into()),
             project: Some(PROJECT.into()),
+            surface: sovra_core::code::Surface::Transcript,
             ..numbered(4, "four", "Add a photo page", Some("claude"))
         },
         numbered(5, "five", "Update the guide", None),

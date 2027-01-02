@@ -836,6 +836,7 @@ mod tests {
                 language: None,
                 worktree_root: None,
                 project: None,
+                surface: sovra_core::code::Surface::Transcript,
             }),
         ] {
             stage.tell(cx, Event::Code(event));

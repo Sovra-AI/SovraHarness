@@ -180,6 +180,8 @@ pub fn separate_start(session: &super::CodeSessionSummary, objective: &str) -> s
         // agent works in was made from one.
         starting_point: super::starting_point::StartingPoint::Never,
         feature: session.feature.clone(),
+        surface: crate::code::Surface::Transcript,
+        engine_model: None,
     }
 }
 

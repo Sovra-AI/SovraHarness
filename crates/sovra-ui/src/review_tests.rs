@@ -651,6 +651,7 @@ mod tests {
             language: None,
             worktree_root: None,
             project: None,
+            surface: sovra_core::code::Surface::Transcript,
         };
         let deliver = |event: CodeEvent, cx: &mut TestAppContext| {
             events
@@ -743,6 +744,7 @@ mod tests {
             language: None,
             worktree_root: None,
             project: None,
+            surface: sovra_core::code::Surface::Transcript,
         };
         let deliver = |event: CodeEvent, cx: &mut TestAppContext| {
             events
