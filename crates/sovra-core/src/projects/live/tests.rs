@@ -595,6 +595,35 @@ fn a_project_shared_by_others_first_goes_on_without_their_words() {
     assert_eq!(held_back(&project, place, None), 2);
 }
 
+/// What is given to an AI whose answers more people see.
+#[test]
+fn a_project_is_read_without_what_others_wrote_for_fewer_people() {
+    let mut garden = Garden::new();
+    garden.share_with(FAMILY, with(ANNA), LiveChoice::default());
+    garden.brought(with(ANNA), |garden| {
+        garden.about("Anna's rules");
+        garden.add("Anna's task");
+    });
+    garden.edit(|garden| {
+        garden.add("Mine");
+    });
+    let project = garden.project();
+    assert_eq!(project.without_words_for(|_| false), None, "all of it");
+    let left = (project.without_words_for(|space| space != with(BOB))).expect("without Anna's");
+    let all = serde_json::to_string(&left.all_cards().collect::<Vec<_>>()).expect("json");
+    assert!(all.contains("Mine") && !all.contains("Anna"), "{all}");
+    assert_eq!(left.about, "");
+    assert!(!left.guidance().contains("Anna"));
+    assert_eq!(left.revision, project.revision);
+    // A text the person wrote over is theirs, so nothing is missing any more.
+    garden.edit(|garden| garden.about("My rules"));
+    let hidden = |project: &Project| project.without_words_for(|space| space != with(BOB));
+    assert_eq!(
+        hidden(&garden.project()).expect("the task").about,
+        "My rules"
+    );
+}
+
 /// Saved by a version that let one project be in two groups.
 #[test]
 fn a_saved_project_in_two_groups_is_for_neither() {

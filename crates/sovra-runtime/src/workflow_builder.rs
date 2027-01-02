@@ -44,7 +44,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_channel::Sender;
 use async_trait::async_trait;
 use serde_json::Value as Json;
-use sovra_core::chat_group::{FromGroup, may_read};
+use sovra_core::chat_group::FromGroup;
 use sovra_core::mcp::McpService;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
@@ -70,6 +70,7 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
+use crate::chat_group::TurnMark;
 use crate::mcp::ServicesNow;
 use crate::workflow_desk::DeskReader;
 
@@ -520,17 +521,18 @@ impl ChatBuilders {
         unattended: bool,
         prompt: &str,
         context: Option<&ConversationContext>,
-        holds: Option<FromGroup>,
+        mark: impl Into<TurnMark>,
     ) -> Option<WorkflowTurn> {
-        self.forget_a_plan_of_another_group(session_id, holds);
-        self.turn_of(session_id, skills, unattended, prompt, context, holds)
+        let mark = mark.into();
+        self.forget_a_plan_of_another_group(session_id, &mark);
+        self.turn_of(session_id, skills, unattended, prompt, context, mark)
     }
 
     /// The person chose another group for this chat, or none, since its plan was made.
     /// The plan can hold words of the group from before, so the helper does not get it.
-    fn forget_a_plan_of_another_group(&self, session_id: &str, holds: Option<FromGroup>) {
+    fn forget_a_plan_of_another_group(&self, session_id: &str, mark: &TurnMark) {
         let from = self.shared.plans_from().get(session_id).copied();
-        if may_read(holds, from) {
+        if mark.may_read(from) {
             return;
         }
         self.shared.plans_from().remove(session_id);
@@ -550,7 +552,7 @@ impl ChatBuilders {
         unattended: bool,
         prompt: &str,
         context: Option<&ConversationContext>,
-        holds: Option<FromGroup>,
+        mark: TurnMark,
     ) -> Option<WorkflowTurn> {
         offered(session_id, skills, unattended).then(|| {
             // An answer on the way to a plan is one more message of that turn.
@@ -591,7 +593,7 @@ impl ChatBuilders {
                 may_make,
             };
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id, message, holds)),
+                builder: Arc::new(self.port(session_id, message, mark)),
                 words: asked_for(skills, prompt),
                 plans,
                 before,
@@ -648,7 +650,8 @@ impl ChatBuilders {
         prompt: &str,
         context: Option<&ConversationContext>,
     ) -> bool {
-        self.turn_of(session_id, skills, unattended, prompt, context, None)
+        let mark = TurnMark::default();
+        self.turn_of(session_id, skills, unattended, prompt, context, mark)
             .is_some_and(|turn| turn.builds() || turn.builder.turn.message.about_it)
     }
 
@@ -735,14 +738,14 @@ impl ChatBuilders {
         }
     }
 
-    fn port(&self, session_id: &str, message: Message, holds: Option<FromGroup>) -> ChatPort {
+    fn port(&self, session_id: &str, message: Message, mark: TurnMark) -> ChatPort {
         ChatPort {
             shared: Arc::clone(&self.shared),
             session: session_id.to_owned(),
             turn: Arc::new(Turn {
                 number: self.shared.next(),
-                holds,
-                desk: self.shared.desk.for_turn(holds),
+                desk: self.shared.desk.for_turn(mark.clone()),
+                mark,
                 over: AtomicBool::new(false),
                 gave_way: AtomicBool::new(false),
                 goes_on: message.said.trim() == BUILD_IT,
@@ -796,8 +799,8 @@ struct Message {
 struct Turn {
     /// Later for a later turn.
     number: u64,
-    /// The group whose words its answer can hold, and the desk as it may read it.
-    holds: Option<FromGroup>,
+    /// What it may read and what its answer can hold, and the desk as it may read it.
+    mark: TurnMark,
     desk: DeskReader,
     /// Whether its reply is over. Set and read while the plans are held.
     over: AtomicBool,
@@ -1954,7 +1957,7 @@ impl WorkflowBuilder for ChatPort {
                 if self.needs_no_plan(&plan, &apps) {
                     return BuilderAnswer::Refused(no_plan_first());
                 }
-                match self.turn.holds {
+                match self.turn.mark.holds() {
                     Some(from) => (self.shared.plans_from()).insert(self.session.clone(), from),
                     None => self.shared.plans_from().remove(&self.session),
                 };

@@ -3,11 +3,11 @@
 mod notes;
 mod operations;
 use super::{ProjectsRuntime, Shared};
-use crate::{ActiveRun, artifacts::ArtifactRuntime};
+use crate::{ActiveRun, artifacts::ArtifactRuntime, chat_group::TurnMark};
 use serde_json::{Value, json};
 use sovra_core::{
     Event,
-    chat_group::{FromGroup, LEFT_OUT, fits_project},
+    chat_group::LEFT_OUT_OF_PROJECT,
     file_index::{CatalogQuery, IndexStatus, IndexedFiles, IndexedRoot},
     projects::{
         BoardAction, BoardCard, ChatProject, Project, ProjectBook, ProjectEdit, ProjectError,
@@ -28,9 +28,11 @@ pub(crate) struct Session {
     artifacts: ArtifactRuntime,
     /// What its boards and open tasks were called when the person wrote.
     names: Vec<String>,
-    /// What the answer can hold of a group. It reads no saved work that can hold the
-    /// words of another one, and writes nothing into a project those words may not be in.
-    holds: Option<FromGroup>,
+    /// What the turn may read of a group, and what its answer can hold. An AI writes
+    /// nothing into a project those words may not be in.
+    turn: TurnMark,
+    /// Sovra answers the person itself, who sees all of their own project.
+    for_person: bool,
 }
 
 impl ProjectsRuntime {
@@ -56,7 +58,8 @@ impl ProjectsRuntime {
             project_id: project.id.clone(),
             index: gate.scoped(reader, Some(session)),
             artifacts: artifacts.clone(),
-            holds: FromGroup::of_project(project),
+            turn: TurnMark::default(),
+            for_person: false,
             names: project
                 .boards()
                 .map(|board| board.name.clone())
@@ -183,21 +186,32 @@ impl Files {
 
 impl Session {
     /// The same chat, for the AI that answers this turn.
-    pub(crate) fn for_turn(&self, holds: Option<FromGroup>) -> Arc<Self> {
+    pub(crate) fn for_turn(&self, turn: TurnMark) -> Arc<Self> {
         Arc::new(Self {
-            holds,
+            turn,
             ..self.clone()
         })
     }
 
-    fn project<'a>(&self, book: &'a ProjectBook) -> Result<&'a Project, String> {
+    fn own<'a>(&self, book: &'a ProjectBook) -> Option<&'a Project> {
         book.of_chat(&self.chat_id)
-            .filter(|p| p.id == self.project_id && p.is_active() && fits_project(self.holds, p))
+            .filter(|p| p.id == self.project_id && p.is_active())
+    }
+    fn project<'a>(&self, book: &'a ProjectBook) -> Result<&'a Project, String> {
+        self.own(book)
+            .filter(|p| self.for_person || self.turn.fits(p))
             .ok_or_else(|| CHANGED.to_owned())
     }
-    async fn current(&self) -> Result<Project, String> {
+    /// The project without what others wrote in it that this turn may not read, and
+    /// whether there is any.
+    fn readable(&self, project: &Project) -> (Project, bool) {
+        let less = project.without_words_for(|space| !self.turn.may_read_words_for(space));
+        let left_out = less.is_some();
+        (less.unwrap_or_else(|| project.clone()), left_out)
+    }
+    async fn current(&self) -> Result<(Project, bool), String> {
         let book = self.shared.gate.book().await?;
-        self.project(&book).cloned()
+        Ok(self.readable(self.project(&book)?))
     }
     async fn checked<T>(&self, p: &Project, value: T) -> Result<T, String> {
         let book = self.shared.gate.book().await?;
@@ -277,15 +291,24 @@ impl Session {
     pub(crate) fn belongs_to(&self, id: &str) -> bool {
         self.project_id == id
     }
+    /// What `prompt` asks of the project itself, which needs no AI.
+    pub(crate) fn asked(&self, prompt: &str) -> Option<ProjectRequest> {
+        let book = self.shared.gate.0.borrow().clone()?;
+        self.own(&book)?.request(prompt)
+    }
+    /// Answers the person without an AI. `turn` is what that answer can hold.
     pub(crate) fn local(
-        self: &Arc<Self>,
-        prompt: &str,
+        &self,
+        request: ProjectRequest,
+        turn: TurnMark,
         handle: &tokio::runtime::Handle,
         events: &async_channel::Sender<Event>,
-    ) -> Option<ActiveRun> {
-        let book = self.shared.gate.0.borrow().clone()?;
-        let request = self.project(&book).ok()?.request(prompt)?;
-        let this = self.clone();
+    ) -> ActiveRun {
+        let this = Self {
+            turn,
+            for_person: true,
+            ..self.clone()
+        };
         let events = events.clone();
         let session_id = self.chat_id.clone();
         let task = handle.spawn(async move {
@@ -309,14 +332,14 @@ impl Session {
                 }
             }
         });
-        Some(ActiveRun {
+        ActiveRun {
             task,
             harness: Arc::default(),
-        })
+        }
     }
 
     async fn answer(&self, request: ProjectRequest) -> Result<String, String> {
-        let p = self.current().await?;
+        let (p, _) = self.current().await?;
         match request {
             ProjectRequest::Note(note) => return self.note_reply(&p, note).await,
             ProjectRequest::Operation(op) => return self.operation_reply(&p, op).await,
@@ -399,10 +422,10 @@ impl Session {
             lines.push("\n**Saved work**".into());
             let (items, left_out) = self
                 .artifacts
-                .project_items(&p, self.holds, 0, 201, 0)
+                .project_items(&p, &self.turn, 0, 201, 0)
                 .await?;
-            if left_out {
-                lines.push("Some saved work here can hold the words of another of your groups, so it is not listed in this chat. Open the project to see it.".into());
+            if left_out.is_some() {
+                lines.push("Some saved work here can hold the words of another group, so it is not listed in this chat. Open the project to see it.".into());
             } else if items.is_empty() {
                 lines.push(
                     "Nothing saved here yet. Save a reply or link an item from Artifacts.".into(),
@@ -469,6 +492,11 @@ impl Session {
         let mut saved = None;
         let changed = self.shared.apply(|book| {
             let p = self.project(book).map_err(ProjectError)?;
+            if let BoardAction::Move { id, .. } = &action
+                && self.readable(p).0.find_card(*id).is_none()
+            {
+                return Err(ProjectError("That task is not listed here.".into()));
+            }
             let next_id = p.next_card_id()?;
             let target = match board_id {
                 None => &p.board,
@@ -505,8 +533,9 @@ impl Session {
 impl ChatProject for Session {
     async fn guidance(&self, documents_only: bool) -> Result<ProjectGuidance, String> {
         let book = self.shared.gate.book().await?;
-        let p = self.project(&book)?;
-        let intro = book.guidance(&self.chat_id).ok_or(CHANGED)?;
+        let (p, hidden) = self.readable(self.project(&book)?);
+        let p = &p;
+        let intro = p.guidance();
         let files = self.files(p, 40).await;
         let mut names = files.names.iter();
         let mut paths = Vec::new();
@@ -525,8 +554,8 @@ impl ChatProject for Session {
                 now: format!("The project's enabled sources and sample file names:\n{inventory}"),
             }).await;
         }
-        let saved = self.artifacts.project_items(p, self.holds, 0, 9, 384).await;
-        let left_out = saved.as_ref().is_ok_and(|(_, left_out)| *left_out);
+        let saved = self.artifacts.project_items(p, &self.turn, 0, 9, 384).await;
+        let left_out = (saved.as_ref().ok()).and_then(|(_, left_out)| left_out.clone());
         let saved = saved.map(|(items, _)| items);
         let cards: Vec<_> = p.all_cards().filter(|(_, c)| !c.archived).collect();
         let left: usize = p
@@ -553,7 +582,8 @@ impl ChatProject for Session {
             "cards":cards.iter().take(12).map(|(b,c)|json!({"id":c.id,"board_id":b.id,"board_name":b.name,"title":c.title,"column":c.column,"reminder":c.reminder,"details_excerpt":clip(&c.details,180)})).collect::<Vec<_>>(),
             "saved_work":saved.as_ref().ok().map(|v|v.iter().take(8).collect::<Vec<_>>()),
             "saved_work_unavailable":saved.is_err(),"more_saved_work":saved.is_ok_and(|v|v.len()>8),
-            "saved_work_left_out":left_out.then_some(LEFT_OUT),
+            "saved_work_left_out":left_out,
+            "left_out":hidden.then_some(LEFT_OUT_OF_PROJECT),
             "meeting_count":p.meetings.len(),
             "recent_meetings":p.meetings.iter().take(4).map(|m|json!({"title":m.title,"notes_excerpt":clip(&m.notes,360),"id":m.id})).collect::<Vec<_>>(),
             "linked_coding_projects":p.coding_names()
@@ -565,7 +595,7 @@ impl ChatProject for Session {
     }
 
     async fn list(&self, section: ProjectSection, offset: usize) -> Result<Value, String> {
-        let p = self.current().await?;
+        let (p, hidden) = self.current().await?;
         let mut result = match section {
             ProjectSection::Sources => self.files(&p, 0).await.sources(&p, offset),
             ProjectSection::Meetings => {
@@ -603,22 +633,25 @@ impl ChatProject for Session {
             ProjectSection::Artifacts => {
                 let (mut result, left_out) = self
                     .artifacts
-                    .project_items(&p, self.holds, offset, PAGE + 1, 0)
+                    .project_items(&p, &self.turn, offset, PAGE + 1, 0)
                     .await?;
                 let next = (result.len() > PAGE).then(|| offset + PAGE);
                 result.truncate(PAGE);
-                json!({"items":result,"next_offset":next,"left_out":left_out.then_some(LEFT_OUT)})
+                json!({"items":result,"next_offset":next,"left_out":left_out})
             }
         };
+        if hidden && matches!(section, ProjectSection::Board | ProjectSection::Meetings) {
+            result["left_out"] = json!(LEFT_OUT_OF_PROJECT);
+        }
         result["board_revision"] = json!(p.board.revision);
         self.checked(&p, result).await
     }
 
     async fn artifact(&self, id: &str, offset: usize) -> Result<Value, String> {
-        let p = self.current().await?;
+        let (p, _) = self.current().await?;
         let result = self
             .artifacts
-            .project_text(&p, self.holds, id, offset)
+            .project_text(&p, &self.turn, id, offset)
             .await?;
         self.checked(&p, result).await
     }
@@ -634,6 +667,7 @@ impl ChatProject for Session {
             (None, BoardAction::Move { id, .. }) => self
                 .current()
                 .await?
+                .0
                 .find_card(*id)
                 .map(|(b, _)| b.id.clone()),
             _ => None,
@@ -657,9 +691,14 @@ impl ChatProject for Session {
         ) {
             return Err("Only the person can do that. Tell them what to type or press.".into());
         }
-        let p = self.current().await?;
+        let (p, _) = self.current().await?;
+        if let ProjectEdit::MoveToBoard { id, .. } | ProjectEdit::Reminder(id, _) = &edit
+            && p.find_card(*id).is_none()
+        {
+            return Err("That task is not listed here.".into());
+        }
         let said = self.edit_project(&p, &edit).await?;
-        let p = self.current().await?;
+        let (p, _) = self.current().await?;
         Ok(json!({
             "done": said,
             "boards": p.boards()

@@ -13,7 +13,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use serde_json::json;
 use sovra_adk::{ScheduleTools, SearchClient};
-use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
+use sovra_core::chat_group::FromGroup;
 use sovra_core::connections::{ConnectionCommand, SyncedGroup};
 use sovra_core::people::PeopleBook;
 
@@ -27,6 +27,8 @@ use sovra_core::{
 };
 use tokio::sync::RwLock;
 use tokio::sync::{oneshot, watch};
+
+use crate::chat_group::TurnMark;
 
 /// A scheduled search that has not answered by then is tried again later.
 const SEARCH_LIMIT: Duration = Duration::from_secs(120);
@@ -459,14 +461,15 @@ impl SchedulesRuntime {
     /// `asked` is the message the turn answers, as the person wrote it: only a skill
     /// named there may go into a task when the person keeps it for themselves.
     ///
-    /// What the answer can hold, `turn`, is kept with a task it makes, and a task that
-    /// was made with another group's notes is left out of the list.
+    /// What the answer can hold is kept with a task it makes, and a task that `turn` may
+    /// not read is left out of the list.
     pub(crate) fn tools_for(
         &self,
         session_id: &str,
         asked: &str,
-        turn: Option<FromGroup>,
+        turn: impl Into<TurnMark>,
     ) -> ScheduleTools {
+        let turn = turn.into();
         if self.is_unattended(session_id) {
             self.tools(asked, turn).listing_only()
         } else {
@@ -504,19 +507,20 @@ impl SchedulesRuntime {
         })
     }
 
-    fn tools(&self, asked: &str, turn: Option<FromGroup>) -> ScheduleTools {
+    fn tools(&self, asked: &str, turn: TurnMark) -> ScheduleTools {
         let messages = self.messages.clone();
         let asked: Arc<str> = asked.into();
         ScheduleTools::from_fn(move |command| {
             let messages = messages.clone();
             let asked = Arc::clone(&asked);
+            let turn = turn.clone();
             let makes_look_up = matches!(command, ScheduleCommand::CreateResearch { .. });
             async move {
                 let (reply, wait) = oneshot::channel();
                 messages
                     .send(Message::Command {
                         command,
-                        from_group: turn.map(Box::new),
+                        from_group: turn.holds().map(Box::new),
                         reply: Some(reply),
                         helper: Some(asked),
                     })
@@ -527,7 +531,7 @@ impl SchedulesRuntime {
                     .map_err(|_| "The schedule helper stopped unexpectedly.".to_owned())??;
                 let at = now();
                 let (readable, left_out): (Vec<_>, Vec<_>) =
-                    (book.schedules.iter()).partition(|item| may_read(turn, item.from_group));
+                    (book.schedules.iter()).partition(|item| turn.may_read(item.from_group));
                 let mut answer = json!({
                     "ok": true,
                     // Times below are on this clock, so "tomorrow" means the person's tomorrow.
@@ -555,8 +559,8 @@ impl SchedulesRuntime {
                         })),
                     })).collect::<Vec<_>>(),
                 });
-                if !left_out.is_empty() {
-                    answer["left_out"] = json!(LEFT_OUT);
+                if let Some(why) = turn.left_out(left_out.iter().map(|item| item.from_group)) {
+                    answer["left_out"] = json!(why);
                 }
                 if makes_look_up && web == WebLookups::Off {
                     answer["tell_the_person"] = json!(MADE_WHILE_WEB_SEARCH_IS_OFF);
@@ -2282,7 +2286,7 @@ mod tests {
     /// list, and the run itself, must not carry them to a second group.
     #[tokio::test]
     async fn a_task_written_with_a_groups_notes_is_left_out_for_any_other_turn() {
-        use sovra_core::chat_group::SeenBy;
+        use sovra_core::chat_group::{LEFT_OUT, SeenBy};
         use sovra_core::group::GroupId;
         let from = |group: u8| {
             Some(FromGroup {

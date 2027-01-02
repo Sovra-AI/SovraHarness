@@ -355,31 +355,35 @@ impl GroupKnowledge {
         }
     }
 
-    /// `from`, known to hold nothing but what everyone in the group sees when nothing
-    /// was ever shared with only a part of the group here. A note that was taken back
-    /// counts too: earlier work can hold its words. Sharing a project later then
-    /// leaves out no answers that could have stayed.
-    pub(crate) async fn seen_by_everyone(&self, from: FromGroup) -> FromGroup {
-        let id = from.group.to_hex();
+    /// The groups this computer is in now.
+    pub(crate) async fn my_groups(&self) -> BTreeSet<GroupId> {
+        let all = self.0.read().await;
+        (all.values())
+            .filter_map(|visible| GroupId::from_hex(&visible.id).ok())
+            .collect()
+    }
+
+    /// Who has seen all the notes of `group` that ever were on this computer: everyone
+    /// in it when none was shared with only a part of it. A note that was taken back
+    /// counts too: earlier work can hold its words.
+    pub(crate) async fn notes_seen_by(&self, group: GroupId) -> SeenBy {
+        let id = group.to_hex();
         let all = self.0.read().await;
         let mut views = (all.values())
             .filter(|visible| visible.id == id)
             .flat_map(|visible| &visible.views)
             .peekable();
-        let known = views.peek().is_some();
-        let for_everyone = |view: &Arc<KnowledgeView>| {
-            view.space == Space::Group
-                || (view.details.is_empty()
-                    && view.artifacts.is_empty()
-                    && view.unreadable.is_empty())
-        };
-        if from.seen_by == SeenBy::Me && known && views.all(for_everyone) {
-            return FromGroup {
-                seen_by: SeenBy::Everyone,
-                ..from
-            };
+        if views.peek().is_none() {
+            return SeenBy::Me;
         }
-        from
+        let is_empty = |view: &KnowledgeView| {
+            view.details.is_empty() && view.artifacts.is_empty() && view.unreadable.is_empty()
+        };
+        views
+            .filter(|view| !is_empty(view))
+            .fold(SeenBy::Everyone, |all, view| {
+                all.and(SeenBy::only(view.space))
+            })
     }
 
     /// The groups, of those `allowed`, whose notes on this computer are clearly about
@@ -7721,8 +7725,7 @@ mod tests {
 
         // All of Family's notes are for everyone in it. Work has others.
         for (group, all) in [(family, SeenBy::Everyone), (work, SeenBy::Me)] {
-            let notes = FromGroup::for_chat_in(None, group);
-            assert_eq!(knowledge.seen_by_everyone(notes).await.seen_by, all);
+            assert_eq!(knowledge.notes_seen_by(group).await, all);
         }
 
         // What goes out to everyone by itself is written only from what everyone sees,

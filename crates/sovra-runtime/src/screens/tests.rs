@@ -445,7 +445,7 @@ async fn making_a_new_screen_never_rewrites_an_older_one() {
 /// screen up by name must not read them there, nor put a second group's into it.
 #[tokio::test]
 async fn a_screen_written_with_a_groups_notes_is_read_only_for_that_group() {
-    use sovra_core::chat_group::SeenBy;
+    use sovra_core::chat_group::{FromGroup, LEFT_OUT, SeenBy};
     use sovra_core::group::GroupId;
     let from = |group: u8| {
         Some(FromGroup {

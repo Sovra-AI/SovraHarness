@@ -10,7 +10,6 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use sovra_core::MemoryStore;
 use sovra_core::artifacts::{Artifact, ArtifactKind, CODE_PREVIEW_MESSAGE};
-use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
 use sovra_core::chat_media::{
     ChatMediaItem, ChatMediaKind, ChatMediaProvider, ChatMediaSource, ViewableItemSummary,
 };
@@ -20,6 +19,7 @@ use sovra_core::projects::{ProjectBook, SavedRecording, SourceKind};
 use sovra_core::remote_control::data::library as phone_library;
 
 use crate::artifacts::ArtifactRuntime;
+use crate::chat_group::TurnMark;
 use crate::projects::Meetings;
 
 /// Hard size cap for streaming/reading a linked project source file.
@@ -565,12 +565,12 @@ pub(crate) struct RuntimeChatMediaProvider {
     pub(crate) files: Option<Arc<dyn FileStore>>,
     pub(crate) live_attachments: LiveChatAttachments,
     pub(crate) playback: Option<Arc<dyn AudioPlaybackDevice>>,
-    /// What the answer that asks can hold of a group.
-    pub(crate) turn: Option<FromGroup>,
+    /// What the turn that asks may read of a group.
+    pub(crate) turn: TurnMark,
 }
 
 impl RuntimeChatMediaProvider {
-    pub(crate) fn for_turn(&self, turn: Option<FromGroup>) -> Arc<dyn ChatMediaProvider> {
+    pub(crate) fn for_turn(&self, turn: TurnMark) -> Arc<dyn ChatMediaProvider> {
         Arc::new(Self {
             turn,
             ..self.clone()
@@ -644,10 +644,10 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
             let held = artifacts.library().await;
             if let Some(library) = held.as_ref() {
                 for item in library.values() {
-                    let allowed = may_read(self.turn, item.source.from_group())
-                        && book
-                            .as_deref()
-                            .is_none_or(|b| b.may_read_artifact(session_id, item));
+                    let allowed = book
+                        .as_deref()
+                        .is_none_or(|b| b.may_read_artifact(session_id, item))
+                        && self.turn.may_read(item.source.from_group());
                     if !allowed {
                         continue;
                     }
@@ -830,8 +830,9 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
                     .get(id)
                     .await
                     .ok_or("This artifact is no longer available.")?;
-                if !may_read(self.turn, item.source.from_group()) {
-                    return Err(LEFT_OUT.into());
+                let mark = item.source.from_group();
+                if !self.turn.may_read(mark) {
+                    return Err(self.turn.left_out([mark]).unwrap_or_default());
                 }
                 if let Some(b) = book.as_deref()
                     && !b.may_read_artifact(session_id, &item)

@@ -516,7 +516,8 @@ mod tests {
     use gpui_kit::component::{Root, Theme, ThemeMode};
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
-        AppContext as _, Bounds, Entity, Pixels, TestAppContext, Window, WindowHandle, px, size,
+        AppContext as _, Bounds, Entity, Pixels, ScrollDelta, TestAppContext, Window, WindowHandle,
+        point, px, size,
     };
     use sovra_core::chat_group::{ChatFor, ChatGroupEvent};
     use sovra_core::group::{GroupEvent, GroupId, GroupSummary, Role};
@@ -738,6 +739,149 @@ mod tests {
         assert_eq!(desk.sent().1, [ChatFor::Unchosen]);
         desk.tell(in_groups(&[]), cx);
         assert_eq!(desk.label("chat-group-chip", cx), None);
+    }
+
+    /// One task that an AI wrote in a chat for Family, and two that are for no group.
+    fn with_tasks(desk: &Desk, cx: &mut TestAppContext) {
+        let zone = sovra_core::LocalZone::utc();
+        let at = sovra_core::Timestamp(1);
+        let mut book = sovra_core::ScheduleBook::default();
+        for (name, asks) in [
+            ("Boiler", "Say: on 12 March"),
+            ("Plants", "Water them"),
+            ("Bills", "List them"),
+        ] {
+            sovra_core::create_in_book(&mut book, name, "every day at 9", asks, None, at, &zone)
+                .expect("a daily task");
+        }
+        let boiler = (book.schedules.iter_mut()).find(|item| item.name == "Boiler");
+        boiler.expect("the first task").from_group = Some(sovra_core::chat_group::FromGroup {
+            group: FAMILY,
+            seen_by: sovra_core::chat_group::SeenBy::Everyone,
+        });
+        desk.tell(
+            Event::Schedule(sovra_core::snapshot_event(&book, &zone)),
+            cx,
+        );
+    }
+
+    /// The row of a task on the Schedules page, scrolled to: what it says about a new
+    /// chat, and the name of its button.
+    fn row(desk: &Desk, task: &str, cx: &mut TestAppContext) -> (usize, Option<String>, String) {
+        desk.act(cx, |window, cx| {
+            desk.shell
+                .update(cx, |shell, cx| shell.select_tab(NavTab::Schedules, cx));
+            window.render_frame(cx);
+            let tasks = &desk.shell.read(cx).state.schedules;
+            let index = (tasks.iter().position(|item| item.name == task)).expect("listed");
+            for _ in 0..3 {
+                let pane = window.find("sovra-schedules-view").bounds();
+                let button = window.find(("schedule-run", index)).bounds();
+                let delta = pane.center().y - button.center().y;
+                let delta = ScrollDelta::Pixels(point(px(0.), delta));
+                window.scroll("sovra-schedules-view", delta, cx);
+                window.render_frame(cx);
+            }
+            let label = |id: (&'static str, usize)| {
+                (window.try_find(id)).map(|part| part.label().unwrap_or_default().to_string())
+            };
+            let button = label(("schedule-run", index)).expect("it can run in a chat");
+            (index, label(("schedule-new-chat", index)), button)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn run_in_chat_says_and_opens_a_new_chat_where_the_open_one_is_not_the_place(
+        cx: &mut TestAppContext,
+    ) {
+        for (width, height, scale) in [(1280., 820., 100), (640., 420., 200), (2560., 1440., 100)] {
+            let desk = Desk::in_two_groups(width, height, cx);
+            cx.update(|cx| {
+                design::set_interface_scale(
+                    sovra_core::models::InterfaceScale::from_percent(scale),
+                    cx,
+                );
+            });
+            with_tasks(&desk, cx);
+            let session = |cx: &mut TestAppContext| {
+                desk.act(cx, |_, cx| desk.shell.read(cx).state.session_id.clone())
+            };
+            // Just me: an ordinary task is asked there, as ever.
+            let (plants, new_chat, button) = row(&desk, "Plants", cx);
+            assert_eq!(
+                (new_chat, button.as_str()),
+                (None, "Run schedule now in chat")
+            );
+            let open = session(cx);
+            desk.click(("schedule-run", plants), cx);
+            assert_eq!(
+                (session(cx), desk.sent().0),
+                (open.clone(), Some(ChatFor::Unchosen))
+            );
+            desk.answered(cx);
+
+            // The same chat is for Work now. Its words stay where they were typed.
+            desk.act(cx, |window, cx| {
+                desk.shell.update(cx, |shell, cx| {
+                    assert!(shell.state.choose_chat_group(Some(WORK)));
+                    shell.fill_composer_draft("half a question", window, cx);
+                });
+            });
+            let (boiler, new_chat, button) = row(&desk, "Boiler", cx);
+            let says = new_chat.expect("it says what happens");
+            assert!(says.contains("a new chat for Family"), "{says}");
+            assert_eq!(button, "Run schedule now in a new chat");
+            assert!(
+                row(&desk, "Plants", cx).1.is_some(),
+                "not in Work's chat either"
+            );
+            desk.act(cx, |window, _| {
+                let bounds = window.find(("schedule-new-chat", boiler)).bounds();
+                assert!(
+                    bounds.left() >= px(0.) && bounds.right() <= px(width),
+                    "{bounds:?}"
+                );
+            });
+            desk.sent();
+            desk.click(("schedule-run", boiler), cx);
+            let family = session(cx);
+            assert_ne!(family, open);
+            assert_eq!(desk.sent().0, Some(ChatFor::Group(FAMILY)));
+            desk.act(cx, |_, cx| {
+                let state = &desk.shell.read(cx).state;
+                assert_eq!(state.active_tab, NavTab::Chat);
+                assert_eq!(
+                    state.chat_group().map(|group| group.name.as_str()),
+                    Some("Family")
+                );
+                let before = state.threads.iter().find(|thread| thread.id == open);
+                let before = before.expect("the chat for Work is still there");
+                assert_eq!(before.chat_for, ChatFor::Group(WORK));
+                assert!(!format!("{:?}", before.messages).contains("12 March"));
+            });
+            desk.answered(cx);
+            desk.act(cx, |window, cx| {
+                desk.shell
+                    .update(cx, |shell, cx| shell.select_thread(&open, cx));
+                window.render_frame(cx);
+                let typed = desk.shell.read(cx).composer_input.read(cx).value();
+                assert_eq!(typed.as_ref(), "half a question");
+            });
+
+            // An empty chat that was set to Work is not used either.
+            desk.act(cx, |window, cx| {
+                desk.shell.update(cx, |shell, cx| {
+                    shell.open_empty_chat(window, cx);
+                    assert!(shell.state.choose_chat_group(Some(WORK)));
+                });
+            });
+            let empty = session(cx);
+            desk.sent();
+            let (bills, ..) = row(&desk, "Bills", cx);
+            desk.click(("schedule-run", bills), cx);
+            assert_ne!(session(cx), empty);
+            assert_eq!(desk.sent().0, Some(ChatFor::Unchosen));
+        }
     }
 
     /// A project is for one group at most. The choice says so, offers only that group,

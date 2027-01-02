@@ -10,6 +10,8 @@ const TRIP: &str = "trip";
 /// Words that only the two people who shared the project have seen.
 const ONE_PERSON_SAYS: &str = "purple anchor";
 const EARLIER: &str = "Who is paid for the boiler?";
+/// Sent to Family to know that everything before it has arrived.
+const LAST: &str = "sent after everything else";
 
 impl TwoGroups {
     /// Switches Dad's computer off and on again, with this AI.
@@ -176,7 +178,6 @@ async fn what_one_person_wrote_does_not_reach_everyone_through_a_moved_chat() {
     let (heard, _) = two.ask_after(&answered_with(mark), ADD_A_TASK).await;
 
     // Everything Family was sent, until something that left after all of it.
-    const LAST: &str = "sent after everything else";
     two.dad.send(GroupCommand::In {
         group: two.family,
         command: Box::new(GroupCommand::Share {
@@ -241,4 +242,72 @@ async fn a_project_chat_keeps_its_own_answers_when_sharing_with_one_person_ends(
         heard.contains(ONE_PERSON_SAYS),
         "the AI lost its own earlier answer. It is marked {mark:?}, and this turn is {now:?}"
     );
+}
+
+/// The house is shared live with two people, each by themselves, and one of them wrote
+/// its instructions. What the AI writes there goes to both, so it is not given them. Dad
+/// sees them, also when he asks for them in the chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_one_of_two_people_wrote_is_shown_to_the_person_and_not_to_the_ai() {
+    let with = |other: u8| Space::pair(PersonId([3; 32]), PersonId([other; 32]));
+    let two = TwoGroups::with_projects(86, |family, _| {
+        let at = sovra_core::Timestamp(1);
+        let mut book = ProjectBook::default();
+        book.create(HOUSE, "House", at).expect("created");
+        for other in [4, 5] {
+            let place = SharedPlace::new(family, with(other), HOUSE);
+            book.add_shared_place(HOUSE, place, at).expect("shared");
+        }
+        let about = format!("The boiler is paid from the {ONE_PERSON_SAYS} account");
+        book.set_about(HOUSE, &about, at).expect("written");
+        book.came_from(HOUSE, None, with(4), at)
+            .expect("from one of them");
+        book.add_chat(HOUSE, "house-chat", at).expect("added");
+        book
+    })
+    .await;
+    let (heard, mark) = two.ask_after(&[], EARLIER).await;
+    assert!(heard.contains(EARLIER) && heard.contains("This chat is in the person's project"));
+    assert!(
+        !heard.contains(ONE_PERSON_SAYS),
+        "the AI was given what one person wrote: {heard}"
+    );
+    assert!(heard.contains(sovra_core::chat_group::LEFT_OUT_OF_PROJECT));
+    let all = FromGroup {
+        group: two.family,
+        seen_by: SeenBy::Everyone,
+    };
+    assert_eq!(mark, Some(all));
+
+    let command = "Show project status";
+    let question = ChatMessage::user("q", command, "now");
+    two.dad
+        .client
+        .send(Command::RunPrompt {
+            context: Some(ConversationContext::before_current_turn(&[question])),
+            session_id: "house-chat".into(),
+            prompt: command.into(),
+        })
+        .expect("accepted");
+    let (mut shown, mut mark) = (String::new(), None);
+    until(&two.dad, |event| match event {
+        Event::AgentError { message, .. } => panic!("{message}"),
+        Event::AgentChunk { text, .. } => {
+            shown.push_str(text);
+            None
+        }
+        Event::ChatGroup(ChatGroupEvent::Using { from, .. }) => {
+            mark = Some(*from);
+            None
+        }
+        Event::AgentCompleted { .. } => Some(()),
+        _ => None,
+    })
+    .await;
+    assert!(shown.contains(ONE_PERSON_SAYS), "{shown}");
+    let few = FromGroup {
+        seen_by: SeenBy::Only(with(4)),
+        ..all
+    };
+    assert_eq!(mark, Some(few), "no AI of this project reads it back");
 }

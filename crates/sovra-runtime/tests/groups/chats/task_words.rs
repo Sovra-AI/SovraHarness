@@ -152,3 +152,123 @@ async fn running_a_task_from_family_in_a_work_chat_tells_work_nothing() {
         "one turn was sent the words of both groups"
     );
 }
+
+/// Nobody typed them either way, and the helpers get a run as well as one AI does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_run_asks_by_itself_is_never_the_persons_words() {
+    let folder = tempfile::tempdir().expect("tempdir");
+    let file = folder.path().join("schedules.json");
+    let two = TwoGroups::start(78)
+        .await
+        .with_this_ai(
+            78,
+            |heard| ai_that(heard, |_| None),
+            |services| RuntimeServices {
+                schedules: Some(Arc::new(sovra_runtime::JsonScheduleStore::new(file))),
+                ..services
+            },
+        )
+        .await;
+    for prompt in ["Water the cactus", "/team water the cactus"] {
+        two.dad
+            .client
+            .send(Command::Schedule(ScheduleCommand::Create {
+                name: "Cactus".into(),
+                cadence: "every day at 9".into(),
+                prompt: prompt.into(),
+                send: None,
+            }))
+            .expect("accepted");
+        let id = until(&two.dad, |event| match event {
+            Event::Schedule(ScheduleEvent::Created { schedule }) => Some(schedule.id.clone()),
+            _ => None,
+        })
+        .await;
+        two.heard.lock().expect("not poisoned").clear();
+        two.dad
+            .client
+            .send(Command::Schedule(ScheduleCommand::RunNow {
+                id: id.clone(),
+                session_id: None,
+            }))
+            .expect("accepted");
+        until(&two.dad, |event| match event {
+            Event::AgentError { message, .. } => panic!("{message}"),
+            Event::Schedule(ScheduleEvent::Snapshot { runs, .. }) => runs
+                .iter()
+                .any(|run| run.schedule_id == id && run.finished_at.is_some())
+                .then_some(()),
+            _ => None,
+        })
+        .await;
+        let heard = two.heard.lock().expect("not poisoned").join("\n");
+        assert!(heard.contains("ater the cactus"), "it ran: {heard}");
+    }
+    // What the person types in the chat of a run is theirs.
+    let typed = "The cactus is from Aunt Rose";
+    let question = ChatMessage::user("q", typed, "now");
+    two.dad
+        .client
+        .send(Command::RunPrompt {
+            context: Some(ConversationContext::before_current_turn(&[question])),
+            session_id: "sched-going-on".into(),
+            prompt: typed.into(),
+        })
+        .expect("accepted");
+    until(&two.dad, |event| match event {
+        Event::AgentError { message, .. } => panic!("{message}"),
+        Event::AgentCompleted { .. } => Some(()),
+        _ => None,
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let said = two.diary.said.lock().expect("not poisoned");
+    let words: Vec<_> = (said.iter())
+        .filter(|one| one.kind == EpisodeKind::UserMessage)
+        .map(|one| one.content.as_str())
+        .collect();
+    assert_eq!(words, [typed]);
+}
+
+/// The chat of a run shows the task's words as a message of the person. Going on there
+/// for another group leaves it out of what is sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn going_on_after_a_run_keeps_its_words_with_their_group() {
+    const MORE: &str = "Say the boiler thing shorter";
+    let (two, task, _folder) = a_task_from_familys_notes(82).await;
+    let mut window = WorkspaceState::new(1);
+    window.set_my_groups(
+        [(two.family, "Family"), (two.work, "Work")]
+            .map(|(group, name)| NamedGroup {
+                group,
+                name: name.into(),
+            })
+            .to_vec(),
+    );
+    window.apply_event(&Event::Schedule(ScheduleEvent::Snapshot {
+        schedules: vec![task.clone()],
+        runs: Vec::new(),
+        zone: sovra_core::LocalZone::utc(),
+    }));
+    window.apply_event(&Event::Schedule(ScheduleEvent::Fired {
+        schedule_id: task.id.clone(),
+        session_id: "sched-9-now-9".into(),
+        name: task.name.clone(),
+    }));
+    assert!(window.select_thread("sched-9-now-9"));
+    window.is_generating = false;
+    window.submit_prompt(MORE).expect("it is sent");
+    for (chat_for, reads_it) in [
+        (Some(two.work), false),
+        (None, false),
+        (Some(two.family), true),
+    ] {
+        window.choose_chat_group(chat_for);
+        let (heard, asked) = two.turn(window.prompt_command(MORE)).await;
+        assert_eq!(heard.contains(&task.prompt), reads_it, "{chat_for:?}");
+        if chat_for == Some(two.work) {
+            assert!(!heard.contains(FAMILY_SAYS), "{heard}");
+            assert!(!asked.contains(&two.mum.device));
+        }
+    }
+}

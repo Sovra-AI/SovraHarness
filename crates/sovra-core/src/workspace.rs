@@ -6,6 +6,7 @@ mod chat_group;
 mod conversations;
 mod unfinished;
 mod workflow_lines;
+pub use chat_group::TaskChat;
 use conversations::ConversationRun;
 pub(crate) use unfinished::before_note;
 use workflow_lines::WorkflowLines;
@@ -1439,11 +1440,18 @@ impl WorkspaceState {
                         .iter()
                         .find(|item| item.id == *schedule_id)
                         .filter(|item| item.send.is_none() && item.research.is_none())
-                        .map(|item| crate::schedules::fire_prompt(&item.name, &item.prompt));
-                    if let Some(asked) = asked {
+                        .map(|item| {
+                            let asked = crate::schedules::fire_prompt(&item.name, &item.prompt);
+                            (asked, item.from_group)
+                        });
+                    if let Some((asked, from)) = asked {
                         let id = self.fresh_message_id("user");
                         let mut message = ChatMessage::user(id, asked, "Just now");
                         message.occurred_at = Some(self.observed_at);
+                        if let Some(from) = from {
+                            message.ask_for_task(from);
+                            thread.chat_for = self.chat_of_task_from(from);
+                        }
                         thread.messages.push(message);
                         thread.refresh_summary(self.observed_at);
                     }
@@ -1714,8 +1722,9 @@ impl WorkspaceState {
         std::mem::take(&mut self.started_schedule_runs)
     }
 
-    /// Runs a task in the open chat. Returns the prompt to send, or `None` when
-    /// nothing should be sent now: the task is already running
+    /// Runs a task in the open chat, or in a new one when the open chat is not the
+    /// place for its words ([`Self::task_runs_in`]). Returns the prompt to send, or
+    /// `None` when nothing should be sent now: the task is already running
     /// ([`Self::schedule_is_running`]), or the chat is busy and the prompt waits
     /// its turn. A waiting run is recorded when its prompt goes out
     /// ([`Self::take_started_schedule_runs`]).
@@ -1727,6 +1736,16 @@ impl WorkspaceState {
         }
         let schedule_name = item.name.clone();
         let prompt = crate::schedules::fire_prompt(&item.name, &item.prompt);
+        let from = item.from_group;
+        if self.task_runs_in(item) != TaskChat::Open {
+            self.start_new_chat();
+            if let Some(from) = from {
+                let chat_for = self.chat_of_task_from(from);
+                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id) {
+                    thread.chat_for = chat_for;
+                }
+            }
+        }
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id)
             && thread.messages.is_empty()
         {
@@ -1737,7 +1756,11 @@ impl WorkspaceState {
         self.history_filter = ChatHistoryFilter::Scheduled;
         self.active_tab = NavTab::Chat;
         let waiting = self.queued_prompts.len();
-        let Some(sent) = self.submit_prompt(&prompt) else {
+        let sent = self.submit_prompt(&prompt);
+        if let Some(from) = from {
+            self.latest_is_from_task(from);
+        }
+        let Some(sent) = sent else {
             // The chat is busy and the prompt joined its queue: remember which
             // task it belongs to, so the run is recorded when it is sent.
             if self.queued_prompts.len() > waiting {

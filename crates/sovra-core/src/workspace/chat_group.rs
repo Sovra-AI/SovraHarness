@@ -6,7 +6,77 @@ use crate::chat_group::{ChatFor, ChatGroupEvent, FromGroup, GroupOffer, NamedGro
 use crate::group::GroupId;
 use crate::{ConversationContext, MessageRole};
 
+/// Where **Run in chat** asks what a task says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskChat {
+    /// In the chat that is open.
+    Open,
+    /// In a new one, because the open chat is for a group and the task is not.
+    New,
+    /// In a new one for this group: an AI wrote the task in a chat for it.
+    NewFor(String),
+    /// In a new one that is Just me: this computer is not in the group it was written for.
+    NewForNobody,
+}
+
+impl TaskChat {
+    /// What the Schedules page says beside the task when a new chat opens.
+    pub fn in_words(&self) -> Option<String> {
+        match self {
+            Self::Open => None,
+            Self::New => {
+                Some("Run in chat opens a new chat. The chat you have open is for a group, or in a group's \
+                 project."
+                    .into())
+            }
+            Self::NewFor(group) => Some(format!(
+                "Run in chat opens a new chat for {group}. This task was made in a chat for \
+                 that group."
+            )),
+            Self::NewForNobody => Some(
+                "Run in chat opens a new chat for Just me. This task was made in a chat for a \
+                 group that this computer is not in now."
+                    .into(),
+            ),
+        }
+    }
+}
+
 impl WorkspaceState {
+    /// Where **Run in chat** asks what `item` says. What an AI wrote for one group goes
+    /// into no chat that may be for another, and no task goes into a group's chat.
+    pub fn task_runs_in(&self, item: &crate::ScheduleItem) -> TaskChat {
+        if let Some(from) = item.from_group {
+            let group = self.chat_groups.named(from.group);
+            return group.map_or(TaskChat::NewForNobody, |group| {
+                TaskChat::NewFor(group.name.clone())
+            });
+        }
+        let is_a_groups = |project| FromGroup::of_project(project).is_some();
+        if matches!(self.chat_for(), ChatFor::Group(_))
+            || self.chat_project().is_some_and(is_a_groups)
+        {
+            TaskChat::New
+        } else {
+            TaskChat::Open
+        }
+    }
+
+    /// The choice of a chat that is opened for a task with this mark.
+    pub(super) fn chat_of_task_from(&self, from: FromGroup) -> ChatFor {
+        (self.chat_groups.named(from.group))
+            .map_or(ChatFor::JustMe, |group| ChatFor::Group(group.group))
+    }
+
+    /// The latest message of the open chat is what a task with this mark asks.
+    pub(super) fn latest_is_from_task(&mut self, from: FromGroup) {
+        let latest = (self.messages.iter_mut()).rfind(|one| one.role == MessageRole::User);
+        if let Some(message) = latest {
+            message.ask_for_task(from);
+            self.sync_active_thread();
+        }
+    }
+
     /// Takes the groups this computer is in now. A chat that was for a group it left
     /// is Just me again. Gives back the chats to save.
     pub fn set_my_groups(&mut self, groups: Vec<NamedGroup>) -> Vec<String> {
@@ -90,15 +160,13 @@ impl WorkspaceState {
     /// the person saves from it.
     pub fn from_group_at(&self, index: usize) -> Option<FromGroup> {
         let message = self.messages.get(index)?;
-        if message.role == MessageRole::User {
-            return None;
+        // What a task asked and a line of a workflow have a mark of their own.
+        if message.role == MessageRole::User || message.from_group().is_some() {
+            return message.words_from();
         }
-        // A line of a workflow has a mark of its own.
-        message.from_group().or_else(|| {
-            (self.messages[..index].iter())
-                .rfind(|message| message.role == MessageRole::User)?
-                .from_group()
-        })
+        (self.messages[..index].iter())
+            .rfind(|message| message.role == MessageRole::User)?
+            .from_group()
     }
 
     /// The same for something an AI wrote in a chat beside its answers, such as a

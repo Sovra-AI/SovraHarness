@@ -1076,30 +1076,34 @@ impl ProjectBook {
 
     /// What the AI is told about the project a conversation is in.
     pub fn guidance(&self, session_id: &str) -> Option<String> {
-        let project = self.of_chat(session_id)?;
-        let mut guidance = format!(
-            "This chat is in the person's project \"{}\". The connected-folder tools read only this project's own files, folders and notes.",
-            project.name
-        );
-        if project.sources.is_empty() {
-            guidance.push_str(
-                " No file sources have been attached. They can press Add in the project. Check meetings, the board and saved work separately.",
-            );
-        }
-        if !project.sources.is_empty() && project.in_use() == 0 {
-            guidance.push_str(
-                " All file sources are switched off. They can turn one on in the project.",
-            );
-        }
-        if !project.about.is_empty() {
-            guidance.push_str("\nWhat the person wrote about this project:\n");
-            guidance.push_str(&project.about);
-        }
-        Some(guidance)
+        self.of_chat(session_id).map(Project::guidance)
     }
 }
 
 impl Project {
+    /// What a helper is told about it at the start of every message of its chats.
+    pub fn guidance(&self) -> String {
+        let mut guidance = format!(
+            "This chat is in the person's project \"{}\". The connected-folder tools read only this project's own files, folders and notes.",
+            self.name
+        );
+        if self.sources.is_empty() {
+            guidance.push_str(
+                " No file sources have been attached. They can press Add in the project. Check meetings, the board and saved work separately.",
+            );
+        }
+        if !self.sources.is_empty() && self.in_use() == 0 {
+            guidance.push_str(
+                " All file sources are switched off. They can turn one on in the project.",
+            );
+        }
+        if !self.about.is_empty() {
+            guidance.push_str("\nWhat the person wrote about this project:\n");
+            guidance.push_str(&self.about);
+        }
+        guidance
+    }
+
     /// One policy for the reader and chat, even in a project without chats.
     pub fn file_scope(&self) -> FileScope {
         FileScope::Project {

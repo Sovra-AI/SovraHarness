@@ -64,7 +64,10 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat, Message::default(), None))
+        Arc::new(
+            self.builders
+                .port(chat, Message::default(), TurnMark::default()),
+        )
     }
 
     /// The person sends a message in the chat.
@@ -80,7 +83,7 @@ impl Fixture {
                 plans: true,
                 ..Message::default()
             },
-            None,
+            TurnMark::default(),
         ))
     }
 
@@ -1300,7 +1303,7 @@ async fn what_a_call_leaves_out_of_the_persons_words_is_told_once_in_a_turn() {
                 about_it: true,
                 ..Message::default()
             },
-            None,
+            TurnMark::default(),
         ))
     };
     let list = json!({ "steps": [

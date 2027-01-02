@@ -1,10 +1,10 @@
 //! Only the current versions of linked items or work from this project’s chats. Never send a
 //! library dump, the original conversation, previous versions or local paths.
 use super::{ArtifactRuntime, COULD_NOT_OPEN};
+use crate::chat_group::TurnMark;
 use serde_json::{Value, json};
 use sovra_core::{
     Timestamp,
-    chat_group::{FromGroup, LEFT_OUT, may_read},
     projects::{Project, ProjectBook, ProjectError},
 };
 use std::collections::HashSet;
@@ -70,18 +70,18 @@ impl ArtifactRuntime {
         Self::set_project_link_in(library, book, project, id, linked, expected, now)
     }
 
-    /// The saved work of `project` that an answer which can hold `turn` may read, and
-    /// whether some was left out because it can hold another group's words.
+    /// The saved work of `project` that `turn` may read, and what to tell the AI about
+    /// the rest.
     pub(crate) async fn project_items(
         &self,
         project: &Project,
-        turn: Option<FromGroup>,
+        turn: &TurnMark,
         offset: usize,
         limit: usize,
         excerpt: usize,
-    ) -> Result<(Vec<Value>, bool), String> {
+    ) -> Result<(Vec<Value>, Option<String>), String> {
         if !project.is_active() {
-            return Ok((Vec::new(), false));
+            return Ok((Vec::new(), None));
         }
         let chats: HashSet<_> = project.chats.iter().map(String::as_str).collect();
         let linked: HashSet<_> = project.artifact_ids.iter().map(String::as_str).collect();
@@ -93,14 +93,14 @@ impl ArtifactRuntime {
                 chats.contains(a.source.session_id.as_str()) || linked.contains(a.id.as_str())
             })
             .collect();
-        let all = items.len();
-        items.retain(|a| may_read(turn, a.source.from_group()));
-        let left_out = items.len() < all;
+        let left_out = turn.left_out(items.iter().map(|a| a.source.from_group()));
+        items.retain(|a| turn.allows(a.source.from_group()));
         items.sort_unstable_by_key(|a| (std::cmp::Reverse(a.updated_at), &a.id));
         let items = items
             .into_iter()
             .skip(offset)
             .take(limit)
+            .filter(|a| turn.may_read(a.source.from_group()))
             .map(|a| {
                 let mut entry = json!({"id":a.id,"title":a.title,"kind":a.kind});
                 if excerpt > 0 {
@@ -116,7 +116,7 @@ impl ArtifactRuntime {
     pub(crate) async fn project_text(
         &self,
         project: &Project,
-        turn: Option<FromGroup>,
+        turn: &TurnMark,
         id: &str,
         offset: usize,
     ) -> Result<Value, String> {
@@ -127,8 +127,10 @@ impl ArtifactRuntime {
             .get(id)
             .filter(|a| project.includes_artifact(a))
             .ok_or("Choose saved work in this project.")?;
-        if !may_read(turn, item.source.from_group()) {
-            return Err(LEFT_OUT.into());
+        if !turn.may_read(item.source.from_group()) {
+            return Err(turn
+                .left_out([item.source.from_group()])
+                .unwrap_or_default());
         }
         let text = &item.content;
         if !text.is_char_boundary(offset) {
@@ -143,7 +145,7 @@ impl ArtifactRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::ArtifactRuntime;
+    use super::{ArtifactRuntime, TurnMark};
     use sovra_core::{
         Timestamp,
         artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource},
@@ -172,7 +174,7 @@ mod tests {
         let initial = book.create("p", "Review", Timestamp(1)).unwrap();
         assert!(
             library
-                .project_text(&initial, None, &item.id, 0)
+                .project_text(&initial, &TurnMark::default(), &item.id, 0)
                 .await
                 .is_err()
         );
@@ -180,7 +182,7 @@ mod tests {
             .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(2))
             .unwrap();
         let page = library
-            .project_text(&linked, None, &item.id, 0)
+            .project_text(&linked, &TurnMark::default(), &item.id, 0)
             .await
             .unwrap();
         assert_eq!(page["text"], item.content);
@@ -189,7 +191,7 @@ mod tests {
             .unwrap();
         assert!(
             library
-                .project_text(&removed, None, &item.id, 0)
+                .project_text(&removed, &TurnMark::default(), &item.id, 0)
                 .await
                 .is_err()
         );
@@ -199,7 +201,10 @@ mod tests {
             .unwrap();
         book.add_chat("p", "original", Timestamp(5)).unwrap();
         let both = book.get("p").unwrap();
-        let (rows, _) = library.project_items(both, None, 0, 10, 0).await.unwrap();
+        let (rows, _) = library
+            .project_items(both, &TurnMark::default(), 0, 10, 0)
+            .await
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], item.id);
         library
@@ -212,8 +217,16 @@ mod tests {
         );
         let both = book.get("p").unwrap();
         library.delete(&item.id).await;
-        assert!(library.project_text(both, None, &item.id, 0).await.is_err());
-        let (rows, _) = library.project_items(both, None, 0, 10, 0).await.unwrap();
+        assert!(
+            library
+                .project_text(both, &TurnMark::default(), &item.id, 0)
+                .await
+                .is_err()
+        );
+        let (rows, _) = library
+            .project_items(both, &TurnMark::default(), 0, 10, 0)
+            .await
+            .unwrap();
         assert_eq!(rows.len(), 0);
     }
 }

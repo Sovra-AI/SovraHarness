@@ -19,9 +19,10 @@ use sovra_core::artifacts::{
     Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
     artifact_id, browser_page,
 };
-use sovra_core::chat_group::{FromGroup, may_read};
 use sovra_core::{Event, MemoryStore};
 use tokio::sync::Mutex;
+
+use crate::chat_group::TurnMark;
 
 /// Why [`ArtifactRuntime::save_once`] or [`ArtifactRuntime::remove_own`] did
 /// not do what it was asked.
@@ -123,13 +124,15 @@ impl ArtifactRuntime {
     }
 
     /// The `save_artifact` tool's persistence, for agents. What the answer can hold of a
-    /// group, `turn`, stays with what it saves, and decides what it may look up.
+    /// group stays with what it saves, and `turn` decides what it may look up.
     pub(crate) fn saver(
         &self,
         session: &str,
         gate: &crate::projects::ProjectGate,
-        turn: Option<FromGroup>,
+        turn: impl Into<TurnMark>,
     ) -> ArtifactSaver {
+        let turn = turn.into();
+        let saving = turn.clone();
         let session = session.to_owned();
         let chat_gate = gate.clone();
         let deploy_gate = gate.clone();
@@ -138,7 +141,7 @@ impl ArtifactRuntime {
         let searching = self.clone();
         ArtifactSaver::from_fn(move |mut draft| {
             let runtime = runtime.clone();
-            draft.source.mark_from(turn);
+            draft.source.mark_from(saving.holds());
             async move {
                 if runtime.inner.store.is_none() {
                     return Err("Your saved-work library is unavailable. Keep the source from this chat and try saving again.".into());
@@ -167,20 +170,22 @@ impl ArtifactRuntime {
             let runtime=searching.clone();
             let chat=session.clone();
             let gate=chat_gate.clone();
+            let turn=turn.clone();
             async move{
                 let mut excerpts=runtime.excerpts(query,lang).await?;
                 let library=runtime.library().await;
                 let library=library.as_ref().ok_or(COULD_NOT_OPEN)?;
                 let book=gate.book().await?;
-                let mut left_out=false;
+                let mut unread=Vec::new();
                 excerpts.retain(|r|{
                     let sovra_core::knowledge_analysis::Citation::Artifact{id,updated}=&r.citation else {return false};
                     let Some(found)=library.get(id).filter(|a|a.updated_at==*updated && book.may_read_artifact(&chat,a)) else {return false};
-                    let may=may_read(turn,found.source.from_group());
-                    left_out|=!may;
+                    let mark=found.source.from_group();
+                    let may=turn.may_read(mark);
+                    if !may {unread.push(mark);}
                     may
                 });
-                Ok(SavedWork{excerpts,left_out})
+                Ok(SavedWork{excerpts,left_out:turn.left_out(unread)})
             }
         })
         .with_deployer(move |id, session| {

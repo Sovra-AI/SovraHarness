@@ -815,6 +815,7 @@ async fn serve(
         known_people.clone(),
     );
     let events = connections.route_events(ui_events, &handle);
+    let never_full = events.clone();
     let connector_hub = remote_control::connectors::ConnectorHub::new();
     let events = connector_hub.observe_events(events, &handle);
     let mut auth = auth::AuthRuntime::start_with_gate(
@@ -1052,7 +1053,7 @@ async fn serve(
     let chat_groups = chat_group::ChatGroups {
         knowledge: groups.knowledge.clone(),
         projects: projects.meetings(),
-        events: events.clone(),
+        events: never_full,
     };
     let mut group_looks = tokio::task::JoinSet::new();
     let mut routing_config = RoutingConfig::default();
@@ -1155,7 +1156,7 @@ async fn serve(
         files: files.clone(),
         live_attachments: live_attachments.clone(),
         playback: playback.clone(),
-        turn: None,
+        turn: chat_group::TurnMark::default(),
     };
     let mut remembering = memory.as_ref().map(|store| {
         remembering::RememberingRuntime::start(
@@ -1449,17 +1450,16 @@ async fn serve(
                 .await;
             continue;
         }
+        // Nobody types what a task asks when it runs by itself, and what an AI wrote for a
+        // group is not the person's to be remembered by.
         let captured_input = if let (Some(worker), Some((session_id, prompt, context))) =
             (&remembering, turn)
             && connections.private_access(session_id)
+            && !schedules.is_unattended(session_id)
+            && let current = context.and_then(sovra_core::ConversationContext::current)
+            && current.is_none_or(|said| said.from.is_none())
         {
-            worker
-                .record_user(
-                    session_id,
-                    prompt,
-                    context.and_then(sovra_core::ConversationContext::current),
-                )
-                .await
+            worker.record_user(session_id, prompt, current).await
         } else {
             None
         };
@@ -1745,17 +1745,17 @@ async fn serve(
                         remembers: memory_control.enabled(),
                     })
                     .await;
-                let holds = turn_group.holds;
+                let mark = turn_group.mark.clone();
                 let base = base
                     .with_artifact_saver(artifact_library.saver(
                         &session_id,
                         memory_control.projects(),
-                        holds,
+                        mark.clone(),
                     ))
                     .unwrap_or(base);
-                let context = context.only_with(holds);
+                let context = context.only_with(|from| mark.may_read(Some(from)));
                 let capture = memory_capture::Capture::new(Some(&context), captured_input);
-                if holds.is_some() {
+                if mark.holds().is_some() {
                     capture.inputs.untracked();
                 }
                 let inputs = capture.inputs.clone();
@@ -1816,9 +1816,9 @@ async fn serve(
                     .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
-                let schedule_tools = schedules.tools_for(&session_id, &prompt, holds);
+                let schedule_tools = schedules.tools_for(&session_id, &prompt, mark.clone());
                 let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
-                let base = base.with_chat_media_provider(chat_media_provider.for_turn(holds));
+                let base = base.with_chat_media_provider(chat_media_provider.for_turn(mark));
                 if let Some(previous) = runs.remove(&session_id) {
                     previous.interrupt(&session_id);
                     previous.task.abort();
@@ -1961,8 +1961,9 @@ async fn serve(
                         remembers: memory_control.enabled(),
                     })
                     .await;
-                let holds = turn_group.holds;
-                let context = context.map(|context| context.only_with(holds));
+                let mark = turn_group.mark.clone();
+                let context =
+                    context.map(|context| context.only_with(|from| mark.may_read(Some(from))));
                 let memory_reader = chat_group::ChatMemory {
                     store: memory.as_ref(),
                     control: &memory_control,
@@ -2007,7 +2008,7 @@ async fn serve(
                             Some(artifact_library.saver(
                                 &session_id,
                                 memory_control.projects(),
-                                holds,
+                                mark,
                             ))
                         } else {
                             None
@@ -2159,15 +2160,15 @@ async fn serve(
                 }
                 if !schedules.is_unattended(&session_id)
                     && sovra_core::channel_of_session(&session_id).is_none()
-                    && let Some(run) = project
-                        .as_ref()
-                        .and_then(|p| p.local(&prompt, &handle, &events))
+                    && let Some(project) = &project
+                    && let Some(request) = project.asked(&prompt)
                 {
                     if let Some(previous) = runs.remove(&session_id) {
                         previous.interrupt(&session_id);
                         previous.task.abort();
                     }
-                    (chat_groups.project_answers(&session_id, context.as_ref())).await;
+                    let mark = chat_groups.project_answers(&session_id, context.as_ref());
+                    let run = project.local(request, mark.await, &handle, &events);
                     writing(&run);
                     runs.insert(session_id, run);
                     continue;
@@ -2183,10 +2184,11 @@ async fn serve(
                         remembers: memory_control.enabled(),
                     })
                     .await;
-                let (notes, holds, lender) =
-                    (turn_group.notes, turn_group.holds, turn_group.lender);
+                let (notes, lender) = (turn_group.notes, turn_group.lender);
+                let mark = turn_group.mark.clone();
                 let project = turn_group.project(project);
-                let context = context.map(|context| context.only_with(holds));
+                let context =
+                    context.map(|context| context.only_with(|from| mark.may_read(Some(from))));
                 // With a chat model ready (the usual case) the AI is chosen by
                 // difficulty in the prompt's own task: sorting a message can
                 // take over a second, and Stop and every other command would
@@ -2271,7 +2273,7 @@ async fn serve(
                         .load(std::sync::atomic::Ordering::Relaxed)
                 });
                 let capture = memory_capture::Capture::new(context.as_ref(), captured_input);
-                if holds.is_some() {
+                if mark.holds().is_some() {
                     capture.inputs.untracked();
                 }
                 let inputs = capture.inputs.clone();
@@ -2324,7 +2326,7 @@ async fn serve(
                         schedules.is_unattended(&session_id),
                         &prompt,
                         context.as_ref(),
-                        holds,
+                        mark.clone(),
                     )
                 } else {
                     None
@@ -2332,11 +2334,11 @@ async fn serve(
                 // Gives whichever AI answers the owner's own tools. Applied in
                 // the prompt's task, once the AI is chosen.
                 let equip: Equip = if private_access {
-                    let saver =
-                        artifact_library.saver(&session_id, memory_control.projects(), holds);
-                    let screen_maker = screens.maker(holds);
+                    let projects = memory_control.projects();
+                    let saver = artifact_library.saver(&session_id, projects, mark.clone());
+                    let screen_maker = screens.maker(mark.clone());
                     let terminal_access = terminal.access();
-                    let schedule_tools = schedules.tools_for(&session_id, &prompt, holds);
+                    let schedule_tools = schedules.tools_for(&session_id, &prompt, mark.clone());
                     let observer = inputs.clone();
                     let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
                         Arc::new(chrome::SessionChromeControl::new(
@@ -2347,7 +2349,7 @@ async fn serve(
                             live_attachments.clone(),
                         ));
                     let screen_search = web_search_enabled.then(|| search.clone());
-                    let media_provider = chat_media_provider.for_turn(holds);
+                    let media_provider = chat_media_provider.for_turn(mark);
                     Box::new(move |base: AdkHarness| {
                         let base = base.with_artifact_saver(saver).unwrap_or(base);
                         let base = base

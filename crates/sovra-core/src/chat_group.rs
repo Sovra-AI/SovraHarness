@@ -7,6 +7,11 @@
 //!
 //! What an AI writes in such a turn can hold the group's words, so it carries a
 //! [`FromGroup`] mark, and a later turn reads it only when it is for that group too.
+//!
+//! What a turn may read and what its answer can hold are two things. Where nobody else
+//! sees what is written, a turn reads as the person does ([`FromGroup::of_project`]).
+//! The mark of its answer names those who have seen all that was read for it, however
+//! few ([`FromGroup::and`]).
 
 use std::collections::BTreeMap;
 
@@ -96,11 +101,46 @@ impl ChatFor {
 }
 
 /// What an AI is told when saved work it asked for can hold another group's words.
-/// It names neither the work nor the group.
+/// Like the other reasons, it names neither the work nor the group.
 pub const LEFT_OUT: &str = "Something that fits was written with the notes of a group this \
 chat does not use, so it is left out. Do not guess what it says or which group it is. \
 Tell the person that it is in Sovra, where they can open it, and that a chat for that \
-group can use it: the group is chosen above the message box.";
+group can usually use it: the group is chosen above the message box.";
+
+/// The same when it can hold what only some people of the chat's own group have seen.
+/// That happens only in a project others see.
+pub const LEFT_OUT_FOR_FEWER: &str = "Something that fits can hold what only some people of \
+this chat's group have seen. More people see this project, so it is left out. Do not guess \
+what it says or who has seen it. Tell the person that it is in Sovra, where they can open \
+it, and that they can copy what they need from it into a chat that is in no project.";
+
+/// The same when no chat can be set to that group.
+pub const LEFT_OUT_FOR_GOOD: &str = "Something that fits was written with the notes of a group \
+that no chat here can use now: this computer left the group, or Sovra cannot tell which group \
+it was. So it is left out. Do not guess what it says or which group it is. Tell the person \
+that it is in Sovra, where they can open it, and that they can copy what they need from it \
+into a message.";
+
+/// The same for what others wrote in the chat's own project.
+pub const LEFT_OUT_OF_PROJECT: &str = "Some of this project was written for only some of the \
+people who see it now, so it is not listed. Do not guess what it says or who wrote it. Tell the \
+person that they can see all of it in the project.";
+
+/// Why a turn that reads `turn` does not read what has the mark `mark`. `mine` says
+/// whether this computer is in a group now.
+pub fn why_left_out(
+    turn: Option<FromGroup>,
+    mark: FromGroup,
+    mine: impl Fn(GroupId) -> bool,
+) -> &'static str {
+    if !mine(mark.group) {
+        LEFT_OUT_FOR_GOOD
+    } else if turn.is_some_and(|turn| turn.group == mark.group) {
+        LEFT_OUT_FOR_FEWER
+    } else {
+        LEFT_OUT
+    }
+}
 
 /// Whose computer may answer for this one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -130,6 +170,25 @@ pub enum SeenBy {
 impl SeenBy {
     pub(crate) fn is_me(&self) -> bool {
         *self == Self::Me
+    }
+
+    /// Those who were shown something in `space`.
+    pub fn only(space: Space) -> Self {
+        match space {
+            Space::Group => Self::Everyone,
+            Space::Pair { .. } | Space::Department { .. } => Self::Only(space),
+        }
+    }
+
+    /// Those who have seen both. Two parts of a group can have nobody in common but the
+    /// person here.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Everyone, one) | (one, Self::Everyone) => one,
+            (one, same) if one == same => one,
+            _ => Self::Me,
+        }
     }
 
     /// Who reads what an AI writes in `project` without being sent it: everyone the
@@ -168,9 +227,10 @@ impl FromGroup {
         }
     }
 
-    /// What every answer in `project` may hold, also when no note was read for it: what
-    /// is in the project came from its group too. A group Sovra cannot name gets a mark
-    /// of its own, which no group's turn fits.
+    /// What an answer in `project` may be made from, also when no note was read for it:
+    /// what is in the project came from its group too. Where nobody else sees the
+    /// project, that is all the person sees. A group Sovra cannot name gets a mark of
+    /// its own, which no group's turn fits.
     pub fn of_project(project: &Project) -> Option<Self> {
         let unknown = GroupId::unknown_of(&project.id);
         // What could still become any group's holds nothing of one.
@@ -182,6 +242,15 @@ impl FromGroup {
             .filter(|group| project.may_be_for(*group))
             .unwrap_or(unknown);
         Some(Self::for_chat_in(Some(project), group))
+    }
+
+    /// For a turn whose answer nobody but the person sees: it reads all of the group's.
+    #[must_use]
+    pub fn read_by_the_person(self) -> Self {
+        Self {
+            seen_by: SeenBy::Me,
+            ..self
+        }
     }
 
     /// For what was written by something Sovra can no longer look up, by its id. The
@@ -206,12 +275,10 @@ impl FromGroup {
     /// one history never holds.
     #[must_use]
     pub fn and(self, other: Self) -> Option<Self> {
-        let seen_by = match (self.seen_by, other.seen_by) {
-            (SeenBy::Everyone, one) | (one, SeenBy::Everyone) => one,
-            (one, same) if one == same => one,
-            _ => SeenBy::Me,
-        };
-        (self.group == other.group).then_some(Self { seen_by, ..self })
+        (self.group == other.group).then(|| Self {
+            seen_by: self.seen_by.and(other.seen_by),
+            ..self
+        })
     }
 
     /// Whether this turn may read what was written in a turn with the mark `other`.
@@ -236,6 +303,23 @@ pub fn fits_project(turn: Option<FromGroup>, project: &Project) -> bool {
 /// holds no group's words.
 pub fn may_read(turn: Option<FromGroup>, mark: Option<FromGroup>) -> bool {
     mark.is_none_or(|mark| turn.is_some_and(|turn| turn.reads_what_is(mark)))
+}
+
+impl ProjectBook {
+    /// Who has seen everything others wrote in this computer's projects for `group`, one
+    /// that was deleted included: what an AI wrote from it can be anywhere in the group's
+    /// work here.
+    pub fn others_seen_by(&self, group: GroupId) -> SeenBy {
+        (self.all().iter())
+            .filter(|project| {
+                !project.from_others.is_empty()
+                    && FromGroup::of_project(project).is_some_and(|of| of.group == group)
+            })
+            .flat_map(|project| &project.from_others)
+            .fold(SeenBy::Everyone, |all, others| {
+                all.and(SeenBy::only(others.space))
+            })
+    }
 }
 
 /// The group a coding folder is for: the one that every project linked to it is

@@ -3,7 +3,6 @@
 use adk_core::{Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sovra_core::chat_group::LEFT_OUT;
 use sovra_core::knowledge_analysis::{
     AnalysisOptions, Citation, Language, MAX_ANALYSIS_BYTES, SourceAnalysis,
 };
@@ -114,8 +113,8 @@ impl Tool for Search {
                     }))
                 }).collect();
                 let mut result = json!({"artifacts":matches});
-                if found.left_out {
-                    result["left_out"] = json!(LEFT_OUT);
+                if let Some(left_out) = found.left_out {
+                    result["left_out"] = json!(left_out);
                 }
                 result
             }

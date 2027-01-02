@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::chat_group::{ChatFor, FromGroup, may_read};
+use crate::chat_group::{ChatFor, FromGroup};
 use crate::workflow_builder::{OpenAsk, PlanAsk, agrees, offered, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::workflows::WorkflowId;
@@ -110,7 +110,7 @@ pub struct ContextMessage {
     /// a reader gets them from [`Self::text`], which marks a workflow's.
     said: String,
     pub source: Option<crate::EpisodeId>,
-    /// The group whose words it can hold, when a helper wrote it.
+    /// The group whose words it can hold, when the person did not type it.
     from: Option<FromGroup>,
 }
 
@@ -127,6 +127,8 @@ pub struct ConversationInput {
     pub text: String,
     pub source: Option<crate::EpisodeId>,
     pub occurred_at: Option<crate::Timestamp>,
+    /// The group whose words it can hold. Nobody typed it then: a task asked it.
+    pub from: Option<Box<FromGroup>>,
 }
 
 /// A message before it is cut to size: who wrote it, its words, where it is saved,
@@ -146,6 +148,8 @@ pub struct ConversationContext {
     expected_project: Option<String>,
     current: Option<ConversationInput>,
     open_ask: Option<OpenAsk>,
+    /// The groups whose words that can hold, because a task asked for the plan.
+    open_ask_from: Vec<FromGroup>,
     open_workflow: Option<WorkflowId>,
     chat_for: ChatFor,
     unseen: bool,
@@ -165,11 +169,19 @@ impl ConversationContext {
                     let ask = PlanAsk::New;
                     Some(OpenAsk { ask, said })
                 });
+                if context.open_ask.is_some() {
+                    let asked = messages[..end].iter();
+                    context.open_ask_from = asked
+                        .filter(|message| message.role == MessageRole::User)
+                        .filter_map(|message| message.words_from())
+                        .collect();
+                }
                 context.current = Some(ConversationInput {
                     id: message.id.clone(),
                     text: message.text.clone(),
                     source: message.source.clone(),
                     occurred_at: message.occurred_at,
+                    from: message.words_from().map(Box::new),
                 });
                 context
             })
@@ -210,14 +222,17 @@ impl ConversationContext {
     pub fn chosen_for(&self) -> ChatFor {
         self.chat_for
     }
-    /// Leaves out the replies that can hold words of a group which a turn for `turn`
-    /// may not read, so they do not reach a turn that is for nobody or for others. What
-    /// the person wrote stays.
+    /// Leaves out what can hold words of a group that this turn may not read, so they do
+    /// not reach a turn that is for nobody or for others. `may_read` is asked about the
+    /// mark of each message that has one. What the person typed stays.
     #[must_use]
-    pub fn only_with(mut self, turn: Option<FromGroup>) -> Self {
+    pub fn only_with(mut self, may_read: impl Fn(FromGroup) -> bool) -> Self {
         let before = self.messages.len();
-        self.messages.retain(|message| may_read(turn, message.from));
+        (self.messages).retain(|message| message.from.is_none_or(&may_read));
         self.shortened |= self.messages.len() < before;
+        if !self.open_ask_from.iter().copied().all(&may_read) {
+            self.open_ask = None;
+        }
         self
     }
 
@@ -230,11 +245,11 @@ impl ConversationContext {
                 let from = match speaker {
                     SaidBy::Person => {
                         answers = message.from_group();
-                        None
+                        message.words_from()
                     }
                     SaidBy::Helper(_) => answers,
                     // A line of a workflow answers nothing, so it has a mark of its own.
-                    SaidBy::Workflow => message.from_group(),
+                    SaidBy::Workflow => message.words_from(),
                 };
                 (
                     speaker,
@@ -382,7 +397,8 @@ mod tests {
                 id: current.id.clone(),
                 text: current.text.clone(),
                 source: current.source.clone(),
-                occurred_at: current.occurred_at
+                occurred_at: current.occurred_at,
+                from: None,
             })
         );
         let history = context.team_history();

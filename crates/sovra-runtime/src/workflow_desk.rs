@@ -29,7 +29,7 @@ use sovra_core::artifacts::{
     Artifact, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource, ArtifactVersion,
     clean_title,
 };
-use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
+use sovra_core::chat_group::FromGroup;
 use sovra_core::workflow_desk::{
     Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
     DeskEvent, DeskFailure, DeskRecord, DeskRefusal, GONE, HelperAnswer, HelperRequest, InUse,
@@ -50,6 +50,7 @@ use sovra_core::{Event, MemoryStore, Timestamp};
 use tokio::sync::{Notify, oneshot};
 
 use crate::artifacts::ArtifactRuntime;
+use crate::chat_group::TurnMark;
 use crate::workflow_door::{Inside, WorkflowDoor};
 use crate::workflows::{DefinitionSource, LiveActions};
 
@@ -94,15 +95,14 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(10);
 const VERSIONS_AT_HAND: usize = 64;
 
 /// Who inside Sovra asks the desk.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 enum Asker {
     /// Sovra itself, for the person. It reads every workflow.
     #[default]
     Sovra,
-    /// The helper in one turn of a chat, and the group whose words that turn can hold.
-    /// What it writes is marked with it, and a workflow that can hold another group's
-    /// words is not there for it.
-    Turn(Option<FromGroup>),
+    /// The helper in one turn of a chat. What it writes is marked with what that turn can
+    /// hold, and a workflow that turn may not read is not there for it.
+    Turn(TurnMark),
 }
 
 enum Message {
@@ -560,10 +560,10 @@ pub(crate) struct DeskReader {
 }
 
 impl DeskReader {
-    /// The same desk for the helper in a turn whose answer can hold the words of `turn`.
-    pub(crate) fn for_turn(&self, turn: Option<FromGroup>) -> Self {
+    /// The same desk for the helper in one turn of a chat.
+    pub(crate) fn for_turn(&self, turn: impl Into<TurnMark>) -> Self {
         Self {
-            asker: Asker::Turn(turn),
+            asker: Asker::Turn(turn.into()),
             ..self.clone()
         }
     }
@@ -616,7 +616,7 @@ impl DeskReader {
         let asked = self.asked(|reply| Message::Asked {
             command,
             quiet,
-            asker: self.asker,
+            asker: self.asker.clone(),
             reply,
         });
         match asked.await {
@@ -1638,31 +1638,35 @@ impl Worker {
 
     /// Whether whoever asks may read this workflow.
     fn may_be_read(&self, id: &WorkflowId) -> bool {
-        let Asker::Turn(turn) = self.asker else {
-            return true;
+        self.why_not_read(id).is_none()
+    }
+
+    /// What to tell a helper that may not read this workflow.
+    fn why_not_read(&self, id: &WorkflowId) -> Option<String> {
+        let Asker::Turn(turn) = &self.asker else {
+            return None;
         };
-        let entry = (self.entries.as_ref()).and_then(|entries| entries.get(id));
-        entry.is_none_or(|entry| may_read(turn, entry.from_group))
+        let mark = (self.entries.as_ref()?).get(id)?.from_group;
+        (!turn.may_read(mark)).then(|| turn.left_out([mark]).unwrap_or_default())
     }
 
     fn check_may_be_read(&self, id: &WorkflowId) -> Result<(), Stop> {
-        if self.may_be_read(id) {
-            return Ok(());
-        }
-        let left_out = DeskRefusal::plain(Asked::Edit, Proposer::Helper, LEFT_OUT);
-        Err(Stop::no(left_out))
+        self.why_not_read(id).map_or(Ok(()), |why| {
+            let left_out = DeskRefusal::plain(Asked::Edit, Proposer::Helper, &why);
+            Err(Stop::no(left_out))
+        })
     }
 
     /// Saves, before the helper's change of a workflow, which group's words it can hold
     /// from then on.
     async fn marked(&mut self, id: &WorkflowId, artifact: Artifact) -> Result<Artifact, Stop> {
         self.check_may_be_read(id)?;
-        let Asker::Turn(Some(turn)) = self.asker else {
+        let Asker::Turn(turn) = &self.asker else {
             return Ok(artifact);
         };
-        let held = artifact.source.from_group();
-        let mark = held.map_or(Some(turn), |held| held.and(turn));
-        if mark == held {
+        // It was read just now, so the mark of this turn is of what it held as well.
+        let mark = turn.holds();
+        if mark == artifact.source.from_group() {
             return Ok(artifact);
         }
         let artifact = self
@@ -2034,8 +2038,8 @@ impl Worker {
                             Proposer::Person => String::new(),
                             Proposer::Helper => "Sovra".into(),
                         },
-                        from_group: match self.asker {
-                            Asker::Turn(turn) => turn.map(Box::new),
+                        from_group: match &self.asker {
+                            Asker::Turn(turn) => turn.holds().map(Box::new),
                             Asker::Sovra => None,
                         },
                         ..ArtifactSource::default()
@@ -3723,7 +3727,7 @@ mod tests {
     /// sees it as before.
     #[tokio::test]
     async fn a_workflow_written_with_a_groups_notes_is_there_only_for_that_group() {
-        use sovra_core::chat_group::SeenBy;
+        use sovra_core::chat_group::{LEFT_OUT, SeenBy};
         use sovra_core::group::GroupId;
         let from = |group: u8| {
             Some(FromGroup {

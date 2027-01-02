@@ -740,6 +740,41 @@ impl Project {
         self.from_others.iter().any(|others| others.space != *space)
     }
 
+    /// The project without what others wrote for the people of a space that `hidden` is
+    /// true of: what is left may be used where more people see what comes of it. `None`
+    /// when that is all of it.
+    pub fn without_words_for(&self, hidden: impl Fn(Space) -> bool) -> Option<Self> {
+        let hidden: BTreeSet<&LiveItem> = (self.from_others.iter())
+            .filter(|others| hidden(others.space))
+            .flat_map(|others| &others.items)
+            .collect();
+        if hidden.is_empty() {
+            return None;
+        }
+        let mut left = self.clone();
+        if hidden.contains(&LiveItem::Name) {
+            "This project".clone_into(&mut left.name);
+        }
+        if hidden.contains(&LiveItem::About) {
+            left.about.clear();
+        }
+        for board in std::iter::once(&mut left.board).chain(&mut left.extra_boards) {
+            board.cards.retain_mut(|card| {
+                if hidden.contains(&LiveItem::TaskDetails(card.id)) {
+                    card.details.clear();
+                }
+                !hidden.contains(&LiveItem::TaskTitle(card.id))
+            });
+        }
+        left.meetings.retain_mut(|meeting| {
+            if hidden.contains(&LiveItem::MeetingNotes(meeting.id.clone())) {
+                meeting.notes.clear();
+            }
+            !hidden.contains(&LiveItem::MeetingTitle(meeting.id.clone()))
+        });
+        (left != *self).then_some(left)
+    }
+
     /// Writes down who wrote these texts: others, for the people of `space`, or the
     /// person at this computer.
     fn written_by(&mut self, items: &BTreeSet<LiveItem>, others: Option<Space>) {

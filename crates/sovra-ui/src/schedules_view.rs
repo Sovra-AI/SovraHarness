@@ -760,6 +760,14 @@ fn render_schedule_row(
     // message (or researches and sends) would look as if it ran while nothing
     // was sent, so those tasks do not offer it.
     let runs_in_chat = item.send.is_none() && item.research.is_none();
+    let new_chat = runs_in_chat
+        .then(|| state.task_runs_in(item).in_words())
+        .flatten();
+    let run_label = if new_chat.is_some() {
+        "Run schedule now in a new chat"
+    } else {
+        "Run schedule now in chat"
+    };
     let t = design::tokens(cx);
     let theme = cx.theme();
     let schedule_id_toggle = item.id.clone();
@@ -849,6 +857,18 @@ fn render_schedule_row(
                 .child(timing),
         )
         .children(waiting.map(|reason| render_waiting(reason, idx, control, cx)))
+        .children(new_chat.map(|words| {
+            div()
+                .id(("schedule-new-chat", idx))
+                .test_support()
+                .role(gpui_kit::Role::Note)
+                .aria_label(words.clone())
+                .w_full()
+                .min_w_0()
+                .sovra_text(TextRole::Caption, cx)
+                .text_color(t.text_secondary)
+                .child(words)
+        }))
         // The list learns from this which row the keyboard is at.
         .child(design::group_in_sight(
             h_flex()
@@ -870,7 +890,7 @@ fn render_schedule_row(
                 )
                 .children(runs_in_chat.then(|| {
                     design::button(("schedule-run", idx), "Run in chat", cx)
-                        .accessibility_label("Run schedule now in chat")
+                        .accessibility_label(run_label)
                         .icon(IconName::Play)
                         .small()
                         .h(control)

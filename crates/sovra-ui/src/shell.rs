@@ -20,7 +20,7 @@ use sovra_core::bug_reports::BugReportBanner;
 use sovra_core::models::ChromeKey;
 use sovra_core::{
     ChatHistoryFilter, Command, NavTab, RuntimeStatus, ScheduleCommand, ScheduleStatus,
-    ScreenRoute, TimelineRange, WorkspaceState,
+    ScreenRoute, TaskChat, TimelineRange, WorkspaceState,
 };
 
 use crate::RuntimeClient;
@@ -5192,7 +5192,7 @@ impl Shell {
     pub fn run_schedule_in_chat(
         &mut self,
         schedule_id: &str,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.state.observe_time(wall_time());
@@ -5205,14 +5205,18 @@ impl Shell {
             return;
         }
         self.schedule_error = None;
-        let session_id = self.state.session_id.clone();
+        let item = (self.state.schedules.iter()).find(|item| item.id == schedule_id);
+        if item.is_some_and(|item| self.state.task_runs_in(item) != TaskChat::Open) {
+            // The open chat keeps what was typed in it, and the task gets one of its own.
+            self.open_empty_chat(window, cx);
+        }
         if let Some(dispatched) = self.state.trigger_schedule(schedule_id) {
             self.dispatch_runtime_prompt(&dispatched, cx);
             self.persist_active_thread(cx);
             Self::send_schedule(
                 ScheduleCommand::RunNow {
                     id: schedule_id.to_owned(),
-                    session_id: Some(session_id),
+                    session_id: Some(self.state.session_id.clone()),
                 },
                 cx,
             );

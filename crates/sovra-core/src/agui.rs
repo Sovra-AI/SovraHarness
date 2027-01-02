@@ -262,6 +262,10 @@ pub struct MessageParts {
     /// chat is for cannot be seen.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_phone: bool,
+    /// On a message of the person: nobody typed it. A task asked it that an AI wrote for
+    /// a group, so these words can be that group's as well.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked_by_task: bool,
 }
 
 impl Clone for ChatMessage {
@@ -330,6 +334,19 @@ impl MessageParts {
             seen_by: self.group_seen_by,
         })
     }
+
+    /// The words are those of a task, and can hold what `from` says.
+    pub fn ask_for_task(&mut self, from: crate::chat_group::FromGroup) {
+        self.asked_by_task = true;
+        self.mark_from(from);
+    }
+
+    /// What the message itself can hold of a group, when Sovra knows that by this message
+    /// alone. What the person typed is theirs, and an answer goes by its question.
+    pub fn words_from(&self) -> Option<crate::chat_group::FromGroup> {
+        let own = self.role != MessageRole::User || self.asked_by_task;
+        self.from_group().filter(|_| own)
+    }
 }
 
 impl ChatMessage {
@@ -361,6 +378,7 @@ impl ChatMessage {
             group: None,
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
+            asked_by_task: false,
         })
     }
 
@@ -388,6 +406,7 @@ impl ChatMessage {
             group: None,
             group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
+            asked_by_task: false,
         })
     }
 }

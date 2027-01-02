@@ -86,6 +86,17 @@ fn sent(state: &WorkspaceState, prompt: &str) -> ConversationContext {
     }
 }
 
+/// What a turn for `turn` is given of it.
+fn read_for(context: &ConversationContext, turn: Option<FromGroup>) -> ConversationContext {
+    (context.clone()).only_with(|mark| may_read(turn, Some(mark)))
+}
+
+fn words(context: &ConversationContext) -> Vec<String> {
+    (context.messages().iter())
+        .map(|message| message.text().into_owned())
+        .collect()
+}
+
 #[test]
 fn a_chat_is_for_one_group_at_most_and_never_for_a_guess() {
     let private = book(&[]);
@@ -437,18 +448,10 @@ fn replies_made_with_one_group_stay_out_of_turns_for_anyone_else() {
     state.apply_event(&done(&state));
     state.submit_prompt("And the car?").unwrap();
     let context = sent(&state, "And the car?");
-    let words = |context: &ConversationContext| -> Vec<String> {
-        (context.messages().iter())
-            .map(|message| message.text().into_owned())
-            .collect()
-    };
     let everything = ["When is the boiler serviced?", "On 12 March."];
-    assert_eq!(
-        words(&context.clone().only_with(Some(all_of(FAMILY)))),
-        everything
-    );
+    assert_eq!(words(&read_for(&context, Some(all_of(FAMILY)))), everything);
     for other in [None, Some(all_of(WORK))] {
-        let kept = context.clone().only_with(other);
+        let kept = read_for(&context, other);
         assert_eq!(words(&kept), ["When is the boiler serviced?"]);
         assert!(kept.shortened(), "the AI is told that something is missing");
         assert_eq!(kept.team_history().len(), 2, "the note and the question");
@@ -457,7 +460,10 @@ fn replies_made_with_one_group_stay_out_of_turns_for_anyone_else() {
     let saved = serde_json::to_string(&state.messages).unwrap();
     let back: Vec<ChatMessage> = serde_json::from_str(&saved).unwrap();
     assert_eq!(
-        words(&ConversationContext::before_current_turn(&back).only_with(None)),
+        words(&read_for(
+            &ConversationContext::before_current_turn(&back),
+            None
+        )),
         ["When is the boiler serviced?"]
     );
 }
@@ -543,5 +549,187 @@ fn the_shortcut_understands_just_me_and_a_group_that_only_one_has() {
     // Two groups with one name: nobody can say which was meant.
     for words in ["work", "fam", "the neighbours", ""] {
         assert_eq!(meant(words, mine.iter()), None, "{words}");
+    }
+}
+
+/// A window in two groups with one task, which an AI wrote for `from`.
+fn with_task(from: Option<FromGroup>) -> (WorkspaceState, String) {
+    let mut state = WorkspaceState::new(1);
+    state.set_my_groups(mine());
+    let task = state
+        .create_schedule("Boiler", "every day at 9", "Say: on 12 March")
+        .expect("a plain daily task is accepted");
+    state.schedules[0].from_group = from;
+    (state, task.id)
+}
+
+#[test]
+fn what_a_run_asks_goes_on_only_for_the_group_it_was_written_for() {
+    let (mut state, id) = with_task(Some(all_of(FAMILY)));
+    state.apply_event(&Event::Schedule(crate::ScheduleEvent::Fired {
+        schedule_id: id,
+        session_id: "sched-1-now-1".into(),
+        name: "Boiler".into(),
+    }));
+    assert!(state.select_thread("sched-1-now-1"));
+    // The person sees whose it is, and can go on with it.
+    assert_eq!(state.chat_group().unwrap().name, "Family");
+    assert_eq!(state.from_group_at(0), Some(all_of(FAMILY)));
+    state.is_generating = false;
+    state.submit_prompt("Move it to April").unwrap();
+    let asked = "[Schedule: Boiler] Say: on 12 March";
+    let context = sent(&state, "Move it to April");
+    let typed = context.current().unwrap();
+    assert_eq!(typed.from, None, "the person wrote this one");
+    assert_eq!(words(&read_for(&context, Some(all_of(FAMILY)))), [asked]);
+    for other in [None, Some(all_of(WORK))] {
+        let kept = read_for(&context, other);
+        assert_eq!(words(&kept), [] as [String; 0]);
+        assert!(kept.shortened() && !kept.team_history().is_empty());
+    }
+    // The same after a restart. Chats from before say nothing about it.
+    let saved = serde_json::to_string(&state.messages).unwrap();
+    assert_eq!(saved.matches("asked_by_task").count(), 1);
+    let back: Vec<ChatMessage> = serde_json::from_str(&saved).unwrap();
+    assert_eq!(back, state.messages);
+    let first = ConversationContext::before_current_turn(&back[..1]);
+    let asked = first.current().unwrap().from.as_deref();
+    assert_eq!(asked, Some(&all_of(FAMILY)));
+}
+
+#[test]
+fn a_plan_a_task_asked_for_stays_with_its_group() {
+    let mut task = ChatMessage::user("u", "Make a workflow that books Anna, 12 March", "");
+    task.ask_for_task(all_of(FAMILY));
+    let chat = [
+        task,
+        ChatMessage::assistant("a", "Which folder holds the form?", "", vec![]),
+        ChatMessage::user("now", "The one on my desk", ""),
+    ];
+    let context = ConversationContext::before_current_turn(&chat);
+    let for_family = read_for(&context, Some(all_of(FAMILY)));
+    assert!(for_family.open_ask().unwrap().said.contains("Anna"));
+    for other in [None, Some(all_of(WORK))] {
+        assert_eq!(read_for(&context, other).open_ask(), None);
+    }
+}
+
+#[test]
+fn run_in_chat_asks_a_task_only_where_its_words_may_be() {
+    let asked = |state: &WorkspaceState| {
+        let prompt = state.messages.last().unwrap().text.clone();
+        let asked = sent(state, &prompt).current().unwrap().from.clone();
+        asked.map(|from| *from)
+    };
+    let says = |state: &WorkspaceState| state.task_runs_in(&state.schedules[0]).in_words();
+
+    // Nobody's words: the open chat, as long as that is for nobody.
+    let (mut state, id) = with_task(None);
+    state.submit_prompt("Hello").unwrap();
+    state.is_generating = false;
+    let open = state.session_id.clone();
+    assert_eq!(says(&state), None);
+    state.trigger_schedule(&id).expect("it is sent");
+    assert_eq!((state.session_id.clone(), asked(&state)), (open, None));
+
+    // The open chat is for Work, by choice or because its project is.
+    for through_a_project in [false, true] {
+        let (mut state, id) = with_task(None);
+        state.submit_prompt("Hello").unwrap();
+        state.is_generating = false;
+        let open = state.session_id.clone();
+        if through_a_project {
+            let mut book = book(&[WORK]);
+            book.add_chat("p", &open, Timestamp(5)).unwrap();
+            state.projects.book = book;
+            assert!(state.choose_chat_group(None), "Just me in Work's project");
+        } else {
+            assert!(state.choose_chat_group(Some(WORK)));
+        }
+        assert!(says(&state).unwrap().contains("a new chat"));
+        state.trigger_schedule(&id).expect("it is sent");
+        assert_ne!(state.session_id, open);
+        assert_eq!((state.chat_group(), asked(&state)), (None, None));
+        assert_eq!(state.chat_project(), None);
+        assert_eq!(state.schedule_runs[0].session_id, state.session_id);
+    }
+
+    // Family's words: a new chat for Family, also when the open one is busy.
+    let (mut state, id) = with_task(Some(all_of(FAMILY)));
+    state.submit_prompt("Hello").unwrap();
+    assert!(state.choose_chat_group(Some(WORK)));
+    let open = state.session_id.clone();
+    assert!(says(&state).unwrap().contains("a new chat for Family"));
+    state.trigger_schedule(&id).expect("it is sent");
+    assert_ne!(state.session_id, open);
+    assert_eq!(state.chat_group().unwrap().name, "Family");
+    assert_eq!(asked(&state), Some(all_of(FAMILY)));
+    assert_eq!(state.active_thread().unwrap().title, "Boiler");
+
+    // This computer left Family: Just me, and the words stay marked.
+    let (mut state, id) = with_task(Some(all_of(FAMILY)));
+    state.set_my_groups(vec![mine().remove(1)]);
+    assert!(says(&state).unwrap().contains("a new chat for Just me"));
+    assert!(!says(&state).unwrap().contains("Family"));
+    state.trigger_schedule(&id).expect("it is sent");
+    assert_eq!(state.active_thread().unwrap().chat_for, ChatFor::JustMe);
+    assert_eq!(asked(&state), Some(all_of(FAMILY)));
+}
+
+#[test]
+fn a_mark_names_those_who_have_seen_all_of_it() {
+    let (legal, sales) = (department(7), department(8));
+    let only = SeenBy::only;
+    assert_eq!(only(Space::Group), SeenBy::Everyone);
+    assert_eq!(only(legal), SeenBy::Only(legal));
+    for (one, other, both) in [
+        (SeenBy::Everyone, only(legal), only(legal)),
+        (only(legal), only(legal), only(legal)),
+        (only(legal), only(sales), SeenBy::Me),
+        (SeenBy::Me, SeenBy::Everyone, SeenBy::Me),
+    ] {
+        assert_eq!((one.and(other), other.and(one)), (both, both));
+    }
+
+    // What others wrote in any project of the group counts, also when its sharing is over.
+    let mut book = book(&[]);
+    assert_eq!(book.others_seen_by(FAMILY), SeenBy::Everyone);
+    for (at, space) in [(3, legal), (5, sales)] {
+        let few = SharedPlace::new(FAMILY, space, "one");
+        let before = book.get("p").unwrap().clone();
+        book.add_shared_place("p", few.clone(), Timestamp(at))
+            .unwrap();
+        book.set_about("p", &format!("Written at {at}"), Timestamp(at))
+            .unwrap();
+        book.came_from("p", Some(&before), space, Timestamp(at))
+            .unwrap();
+        book.forget_shared_place("p", Some(&few), Timestamp(at + 1))
+            .unwrap();
+        assert_eq!(
+            book.others_seen_by(FAMILY),
+            only(space),
+            "the later text is all there is"
+        );
+    }
+    assert_eq!(book.others_seen_by(WORK), SeenBy::Everyone);
+}
+
+#[test]
+fn an_ai_is_told_why_something_is_left_out_and_nothing_about_it() {
+    let in_family = |group| group == FAMILY;
+    let family = Some(all_of(FAMILY));
+    let few = FromGroup {
+        group: FAMILY,
+        seen_by: SeenBy::Only(department(7)),
+    };
+    assert_eq!(why_left_out(None, all_of(FAMILY), in_family), LEFT_OUT);
+    assert_eq!(why_left_out(family, few, in_family), LEFT_OUT_FOR_FEWER);
+    for turn in [None, family] {
+        let why = why_left_out(turn, all_of(WORK), in_family);
+        assert_eq!(why, LEFT_OUT_FOR_GOOD);
+        assert!(
+            !why.contains("a chat for that group"),
+            "there is none: {why}"
+        );
     }
 }

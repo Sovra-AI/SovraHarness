@@ -36,8 +36,9 @@ pub struct ArtifactSaver {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SavedWork {
     pub excerpts: Vec<sovra_core::knowledge_analysis::Excerpt>,
-    /// Something that matched can hold the words of a group this turn is not for.
-    pub left_out: bool,
+    /// Something that matched can hold words this turn may not read. What to tell the AI
+    /// about it.
+    pub left_out: Option<String>,
 }
 
 impl std::fmt::Debug for ArtifactSaver {

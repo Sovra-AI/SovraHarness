@@ -14,7 +14,6 @@ use async_channel::Sender;
 use serde_json::{Value, json};
 use sovra_core::Event;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
-use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
 use sovra_core::mcp::{RemoteCall, RemoteToolCaller, TOOL_FAILED_TEXT, ToolAccess, ToolOffer};
 use sovra_core::plugins::{PluginStore, WorkspaceOutcome, WorkspaceReply};
 use sovra_core::screens::{
@@ -27,6 +26,7 @@ use sovra_core::screens::{
 use tokio::sync::oneshot;
 
 use crate::artifacts::ArtifactRuntime;
+use crate::chat_group::TurnMark;
 
 const MAX_OPEN: usize = 4;
 /// Away from plugin page sessions, so the two never share a browser origin.
@@ -72,8 +72,8 @@ impl TriedTools {
 #[derive(Clone)]
 pub(crate) struct ScreenRuntime {
     inner: Arc<Inner>,
-    /// For the AI of one turn: the group whose words what it writes can hold.
-    turn: Option<FromGroup>,
+    /// For the AI of one turn: what it may read, and the mark of what it writes.
+    turn: TurnMark,
 }
 
 struct Inner {
@@ -153,7 +153,7 @@ impl ScreenRuntime {
                 state: Mutex::default(),
                 tasks: Mutex::default(),
             }),
-            turn: None,
+            turn: TurnMark::default(),
         }
     }
 
@@ -161,13 +161,16 @@ impl ScreenRuntime {
         self.inner.tried.clone()
     }
 
-    /// For the AI of a turn whose answer can hold `turn`. It reads and changes no screen
-    /// that can hold another group's words.
-    pub(crate) fn maker(&self, turn: Option<FromGroup>) -> Arc<dyn ScreenMaker> {
+    /// For the AI of one turn. It reads and changes no screen that `turn` may not read.
+    pub(crate) fn maker(&self, turn: impl Into<TurnMark>) -> Arc<dyn ScreenMaker> {
         Arc::new(Self {
-            turn,
+            turn: turn.into(),
             ..self.clone()
         })
+    }
+
+    fn left_out(&self, screen: &Artifact) -> String {
+        (self.turn.left_out([screen.source.from_group()])).unwrap_or_default()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -727,9 +730,11 @@ impl ScreenRuntime {
                 .iter()
                 .find(|screen| screen.source.session_id == chat),
         };
-        let may = |screen: &Artifact| may_read(self.turn, screen.source.from_group());
-        if found.is_some_and(|screen| !may(screen)) {
-            return Err(LEFT_OUT.to_owned());
+        let may = |screen: &Artifact| self.turn.may_read(screen.source.from_group());
+        if let Some(screen) = found
+            && !may(screen)
+        {
+            return Err(self.left_out(screen));
         }
         found.cloned().ok_or_else(|| {
             let names: Vec<_> = screens
@@ -844,7 +849,7 @@ impl ScreenMaker for ScreenRuntime {
                     message_id: UNKEPT_SCREEN_MESSAGE.into(),
                     author: "Sovra".into(),
                     shared_from: String::new(),
-                    from_group: self.turn.map(Box::new),
+                    from_group: self.turn.holds().map(Box::new),
                 },
             })
             .await?;
@@ -905,7 +910,8 @@ impl ScreenMaker for ScreenRuntime {
         self.inner.packages.load(&next.packages).await?;
         let title = change.title.unwrap_or_else(|| screen.title.clone());
         let content = next.to_content();
-        let (was, turn) = (screen.content, self.turn);
+        let left_out = self.left_out(&screen);
+        let (was, turn) = (screen.content, self.turn.clone());
         let changed = self
             .inner
             .artifacts
@@ -913,14 +919,11 @@ impl ScreenMaker for ScreenRuntime {
                 if saved.content != was {
                     return Err("The screen changed meanwhile. Read it again first.".into());
                 }
-                // It was read for this turn, so a mark it has is of the same group.
-                let mark = match (saved.source.from_group(), turn) {
-                    (Some(held), Some(turn)) => {
-                        Some(held.and(turn).ok_or_else(|| LEFT_OUT.to_owned())?)
-                    }
-                    (held, turn) => held.or(turn),
-                };
-                saved.source.mark_from(mark);
+                // What it holds stays in it, so the mark is of both.
+                if !turn.may_read(saved.source.from_group()) {
+                    return Err(left_out);
+                }
+                saved.source.mark_from(turn.holds());
                 saved.edit(&title, &content, crate::now());
                 Ok(())
             })
