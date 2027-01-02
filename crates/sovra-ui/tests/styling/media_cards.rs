@@ -41,7 +41,15 @@ fn click_in_chat(
     for _ in 0..40 {
         window.render_frame(cx);
         let bounds = window.find(id.clone()).bounds();
-        let pane = window.find("chat-scroll-area").bounds();
+        let mut pane = window.find("chat-scroll-area").bounds();
+        // Only the exposed part of a card can receive the click.
+        for overlay in ["chat-jump-latest", "chat-nav-pill"] {
+            if let Some(control) = window.try_find(overlay)
+                && control.bounds().intersects(&bounds)
+            {
+                pane.size.height = pane.size.height.min(control.bounds().top() - pane.top());
+            }
+        }
         let top = if bounds.top() > pane.top() {
             bounds.top()
         } else {
@@ -84,14 +92,10 @@ fn click_in_chat(
             );
             return;
         }
-        let delta = if bounds.bottom() > pane.bottom() {
-            -160.
-        } else {
-            160.
-        };
+        let delta = pane.top() - bounds.top();
         window.scroll(
             "chat-scroll-area",
-            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ScrollDelta::Pixels(point(px(0.), delta)),
             cx,
         );
     }
