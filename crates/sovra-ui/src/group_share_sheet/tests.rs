@@ -429,13 +429,12 @@ fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppCont
         desk.share(the_trip(true), cx);
         let what = format!("{width}x{height}@{scale}");
         desk.act(cx, |window, cx| {
-            let room = window.viewport_size();
             let panel = window.find("group-share-sheet-panel").bounds();
             assert!(
                 panel.left() >= Pixels::ZERO
-                    && panel.right() <= room.width
+                    && panel.right() <= Pixels::from(width)
                     && panel.top() >= Pixels::ZERO
-                    && panel.bottom() <= room.height,
+                    && panel.bottom() <= Pixels::from(height),
                 "{what}: {panel:?}"
             );
             let parts: [gpui_kit::ElementId; 4] = [
