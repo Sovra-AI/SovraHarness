@@ -35,6 +35,10 @@ const KEPT_FOR_NEW: &str = "Draft kept for a new session";
 const DRAFT_WORDS: &str = "Ask for a change, a fix or an explanation…";
 /// The chip of the line that starts a session.
 const NEW_SESSION: &str = "New session";
+/// How much of the room left in the row over the box goes to who is next, for
+/// each part that goes to the kept drafts: all but nothing, so the drafts keep
+/// the far end without taking words from the line before them.
+const NEXT_GROWS: f32 = 1000.;
 
 /// The line that starts a session while none is in front.
 pub(super) struct StartLine {
@@ -521,7 +525,8 @@ impl CodeView {
             return None;
         }
         // What was kept stands at the far end, also where it goes under the
-        // rest of the row.
+        // rest of the row. Beside who is next it takes only the room of its
+        // own words: the line before it is the one that is cut.
         let kept = h_flex()
             .flex_grow(1.)
             .min_w_0()
@@ -555,8 +560,17 @@ impl CodeView {
                 .min_h(t.cockpit.pill_height)
                 .sovra_text(TextRole::Small, cx)
                 .text_color(cx.theme().muted_foreground)
-                // Who is next leads the row and takes the room that is left.
-                .children(next.map(|next| div().flex_1().min_w_0().child(next)))
+                // Who is next leads the row and takes the room that is left,
+                // and never less than a name can be read in: narrower than
+                // that, the rest of the row goes under it.
+                .children(next.map(|next| {
+                    div()
+                        .flex_basis(t.cockpit.seat_min_width)
+                        .flex_grow(NEXT_GROWS)
+                        .flex_shrink(1.)
+                        .min_w_0()
+                        .child(next)
+                }))
                 .children(waiting)
                 .child(kept)
                 .into_any_element(),

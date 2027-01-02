@@ -9,7 +9,7 @@
 //! first and stands out, the rest of the sentence is quieter.
 
 use super::*;
-use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::button::{Button, ButtonVariants};
 
 /// The key that takes back a held answer and goes back to the session of the
 /// last thing done. It is drawn on the button that does the same.
@@ -23,6 +23,17 @@ fn after(rest: &str) -> String {
     } else {
         format!(" {rest}")
     }
+}
+
+/// A button of a line: the drawing's small one, so a line with buttons is as
+/// tall as one without.
+fn line_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
+    let t = design::tokens(cx);
+    design::button(id, label, cx)
+        .small()
+        .h(t.layout.compact_control_height)
+        .min_h(t.layout.compact_control_height)
+        .px(t.cockpit.inset)
 }
 
 impl CodeView {
@@ -69,8 +80,7 @@ impl CodeView {
                 || (whole.clone(), String::new()),
                 |line| (line.lead, after(&line.rest)),
             );
-            let cancel = design::button("code-cockpit-cancel", "Cancel", cx)
-                .small()
+            let cancel = line_button("code-cockpit-cancel", "Cancel", cx)
                 .icon(IconName::Undo2)
                 .accessibility_label("Cancel")
                 .tooltip("Take it back. Nothing is sent. (Z)")
@@ -80,8 +90,7 @@ impl CodeView {
                 }));
             // Not in the drawing, which has no way to skip the wait: it stays
             // quiet and after Cancel, so Cancel is the action that is seen.
-            let now = design::button("code-cockpit-send-now", "Send now", cx)
-                .small()
+            let now = line_button("code-cockpit-send-now", "Send now", cx)
                 .ghost()
                 .text_color(t.text_secondary)
                 .tooltip("Send it without waiting")
@@ -108,8 +117,7 @@ impl CodeView {
             let mut row = Vec::new();
             if let Some(back) = back {
                 row.push(
-                    design::button("code-cockpit-back", back.clone(), cx)
-                        .small()
+                    line_button("code-cockpit-back", back.clone(), cx)
                         .icon(IconName::Undo2)
                         .accessibility_label(back.clone())
                         .tooltip("Show that session again (Z)")
@@ -164,8 +172,7 @@ impl CodeView {
                 || (whole.clone(), String::new()),
                 |line| (line.lead, after(&line.rest)),
             );
-            let show = design::button("code-cockpit-show-arrival", "Show it", cx)
-                .small()
+            let show = line_button("code-cockpit-show-arrival", "Show it", cx)
                 .tooltip("Put that session in front")
                 .on_click(cx.listener(|view, _, window, cx| {
                     view.cockpit_feed(Input::ShowArrival, window, cx);

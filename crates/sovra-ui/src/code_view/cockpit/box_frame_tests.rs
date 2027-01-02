@@ -175,13 +175,24 @@ fn what_waits_to_be_read_and_what_was_kept_stand_over_the_box(cx: &mut TestAppCo
         happen(&shell, &asks("two", "c2"), cx);
         open_cockpit(&shell, window, cx);
         assert_eq!(front(&shell, cx).as_deref(), Some("one"));
-        assert!(
-            window.try_find("code-cockpit-waiting").is_none()
-                && window.try_find("code-cockpit-over-box").is_none(),
-            "nothing is said over the box while nothing of it is true"
-        );
+        // Two waits behind one: who is next is all the row says, and nothing
+        // of what is not true.
+        assert!(window.try_find("code-cockpit-waiting").is_none());
+        assert!(window.try_find("code-cockpit-kept-two").is_none());
+        inside(window, "code-cockpit-next-up", "code-cockpit-over-box");
         write(&shell, "half a thought", window, cx);
         show(&shell, "two", window, cx);
+        // One row, as the drawing has it: who is next leads it, and what was
+        // kept closes it.
+        inside(window, "code-cockpit-next-up", "code-cockpit-over-box");
+        let next = window.find("code-cockpit-next-up").bounds();
+        let kept = window.find("code-cockpit-kept-one").bounds();
+        assert!(label(window, "code-cockpit-next-up").starts_with("Next: #1 Claude. "));
+        assert!(next.right() <= kept.left(), "{next:?} then {kept:?}");
+        assert!(
+            next.top() < kept.bottom() && kept.top() < next.bottom(),
+            "who is next and what was kept share a line: {next:?} and {kept:?}"
+        );
         happen(
             &shell,
             &[CodeEvent::Inbox {
@@ -215,6 +226,18 @@ fn what_waits_to_be_read_and_what_was_kept_stand_over_the_box(cx: &mut TestAppCo
             "what was kept stands at the far end: {kept:?} over {pill:?}"
         );
         inside(window, "code-cockpit-over-box", "code-cockpit-message");
+        // With all three there is no room for one row here: who is next
+        // still leads, with room to be read, and the rest goes under it.
+        inside(window, "code-cockpit-next-up", "code-cockpit-over-box");
+        let next = window.find("code-cockpit-next-up").bounds();
+        assert!(
+            next.left() <= waits.left() && next.top() <= waits.top() && next.top() <= kept.top(),
+            "{next:?} then {waits:?} then {kept:?}"
+        );
+        assert!(
+            next.size.width >= t.cockpit.seat_min_width.to_pixels(window.rem_size()) / 2.,
+            "who is next has room to be read: {next:?}"
+        );
     })
     .expect("the window is open");
 }
@@ -300,6 +323,42 @@ fn the_bar_of_keys_ends_with_how_many_sessions_there_are(cx: &mut TestAppContext
         assert!(
             (bar.size.height - high).abs() <= Pixels::from(1_u32),
             "{bar:?}"
+        );
+    })
+    .expect("the window is open");
+}
+
+#[gpui_kit::test]
+fn a_line_with_buttons_is_as_tall_as_the_drawing_has_it(cx: &mut TestAppContext) {
+    // Wide enough for the line's words to stand on one row beside its buttons.
+    let wide = size(Pixels::from(1800_u32), Pixels::from(1000_u32));
+    let (shell, window, _commands) = desk_of(cx, wide, 100);
+    cx.update_window(window.into(), |_, window, cx| {
+        happen(&shell, &asks("one", "c1"), cx);
+        happen(&shell, &asks("two", "c2"), cx);
+        open_cockpit(&shell, window, cx);
+        arm(&shell, cx);
+        window.click("code-cockpit-allow", cx);
+        frames(window, cx);
+        let t = design::tokens(cx);
+        let rem = window.rem_size();
+        let one = Pixels::from(1_u32);
+        let small = t.layout.compact_control_height.to_pixels(rem);
+        // The drawing's small button, not the full one of a form.
+        for button in ["code-cockpit-cancel", "code-cockpit-send-now"] {
+            let at = window.find(button).bounds();
+            assert!(
+                (at.size.height - small).abs() <= one,
+                "{button} is the small button: {at:?}"
+            );
+            inside(window, button, "code-cockpit-hold");
+        }
+        // Seven above and below the button, and the line's own edge.
+        let line = window.find("code-cockpit-hold").bounds();
+        let tall = small + t.cockpit.inset_row.to_pixels(rem) * 2. + one * 2.;
+        assert!(
+            (line.size.height - tall).abs() <= one * 2.,
+            "the held line is one row: {line:?}, for {tall:?}"
         );
     })
     .expect("the window is open");

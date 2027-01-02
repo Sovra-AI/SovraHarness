@@ -187,7 +187,11 @@ impl CodeView {
             .border_1()
             .border_color(design::unseen())
             .track_focus(&self.cockpit.card_focus)
-            .focus(move |style| style.border_color(ring));
+            // The page gives this group the keyboard by itself, so an edge
+            // shown whenever it has it would stand round the card all day.
+            // It is shown to someone who is using the keyboard, as on every
+            // control: after a key, not after a press of the mouse.
+            .focus_visible(move |style| style.border_color(ring));
         if !letters {
             return group;
         }

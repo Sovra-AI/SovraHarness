@@ -125,8 +125,10 @@ impl CodeView {
             let card = self.cockpit_card(front, window, cx);
             let rail = self.cockpit_rail(front, docked, cx);
             let talk = self.cockpit_talk(front, &shown, low, window, cx);
-            // Who is next is said by the line under the conversation's rows.
-            let message = self.cockpit_message(front, &shown.seats, None, window, cx);
+            // Who is next leads the one row over the box, as in the drawing:
+            // before what waits to be read and the drafts kept elsewhere.
+            let next = shown.next.as_ref().map(|next| Self::cockpit_next(next, cx));
+            let message = self.cockpit_message(front, &shown.seats, next, window, cx);
             let top = v_flex().child(
                 v_flex()
                     .w_full()
@@ -174,7 +176,7 @@ impl CodeView {
                     .children(message.map(|message| message.pb(t.cockpit.band_pad)))
             };
         } else if let Some(calm) = &shown.calm {
-            let calm = Self::cockpit_calm(calm, cx);
+            let calm = self.cockpit_calm(calm, cx);
             // The list takes the letters; the line that starts a session stands
             // beside it, never inside, so what is typed there stays typed.
             let calm = self.cockpit_keyed(v_flex().w_full().min_w_0().child(calm), true, cx);
