@@ -13,6 +13,22 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.89.0] — 2027-01-02
+
+- **Easier navigation in long conversations.** Long chats now show an
+  scrollbar you can drag along the edge and a floating navigation bar with
+  **Jump to top**, **Previous message**, a message position counter (when the
+  window is tall enough), and **Next message**. **Jump to latest** appears
+  beside the pill when you scroll up so the pill buttons never shift under the
+  pointer. In narrow chats the button shows a down arrow. Clicking the controls
+  leaves the message underneath alone. In very short panes they hide so you
+  can still press buttons in the conversation. Earlier messages now load ahead of time as you scroll near the top,
+  **Jump to top** loads the whole conversation right away, and keyboard
+  shortcuts (**Alt+Up**, **Alt+Down**, **Alt+Home** / **Alt+Page Up**,
+  **Alt+End** / **Alt+Page Down**, and **Shift+Page Up** / **Shift+Page Down**)
+  work even while typing in the message box (with **Page Up**, **Page Down**,
+  **Home**, and **End** also active outside the message box).
+
 ## [0.88.0] — 2027-01-02
 
 - **An answer in a shared project is no longer lost.** When the AI added a task in a project
@@ -7386,7 +7402,8 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.88.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.89.0...HEAD
+[0.89.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.88.0...v0.89.0
 [0.88.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.87.0...v0.88.0
 [0.87.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.86.0...v0.87.0
 [0.86.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.85.0...v0.86.0
