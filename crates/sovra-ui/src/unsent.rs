@@ -14,7 +14,7 @@ use gpui_kit::{
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
-use sovra_core::chat_group::FromGroup;
+use sovra_core::chat_group::{ChatFor, FromGroup};
 use sovra_core::skills::on_one_line;
 use sovra_core::teams::TeamRoom;
 
@@ -22,9 +22,9 @@ use sovra_core::teams::TeamRoom;
 pub(crate) const FINISH_YOURS_FIRST: &str =
     "Send or clear the draft in Chat on your computer first.";
 
-/// Said when words that can be one group's were to go to a project of another. They stay.
-const NOT_FOR_THAT_PROJECT: &str = "These words can hold what a group shared, and the project \
-    is for another group, so they were not sent. Write what you want there in your own words.";
+/// Said when words that can be one group's were to go to a chat of another. They stay.
+const NOT_FOR_THAT_CHAT: &str = "These words can hold what a group shared, and the new chat \
+    would be for another group, so they were not sent. Write what you want in your own words.";
 
 /// The words of a button that wait for an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,18 +156,19 @@ impl Shell {
         }
     }
 
-    /// Whether words with the mark `from` may go to a chat of the project `id`. Says beside
-    /// the box why they may not.
-    pub(crate) fn may_go_to_project(
+    /// Whether words with the mark `from` may go to a new chat with this `choice`, in the
+    /// project `id` if there is one. Says beside the box why they may not.
+    pub(crate) fn may_go_to_new_chat(
         &mut self,
-        id: &str,
+        id: Option<&str>,
+        choice: ChatFor,
         from: Option<FromGroup>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let may = self.state.project_takes_words_of(id, from);
+        let may = self.state.new_chat_takes_words_of(id, choice, from);
         if !may {
-            self.project_draft_notice(NOT_FOR_THAT_PROJECT, window, cx);
+            self.project_draft_notice(NOT_FOR_THAT_CHAT, window, cx);
             cx.notify();
         }
         may

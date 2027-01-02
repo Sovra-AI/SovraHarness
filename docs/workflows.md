@@ -72,7 +72,8 @@ not know an app's address, the card says so. Sovra never guesses one.
   AI there. The message is sent by itself after that.
 - **The AI cannot use tools.** Sovra says so. Choose another AI in
   [Models](models.md).
-- **The chat has files in it.** Sovra starts a new chat for the workflow and says so.
+- **The chat has files in it.** Sovra starts a new chat for the workflow and says so. It
+  uses the same group as the chat you asked in, or none when that one is **Just me**.
 - **Automate a task is switched off.** The Workflows page says so. Press **Open
   Skills** to switch it on. You can still open and run the workflows you have.
 

@@ -5,7 +5,7 @@
 
 use super::WorkspaceState;
 use crate::agui::{AgUiWidget, ChatMessage, MessageRole, UiComponent};
-use crate::chat_group::FromGroup;
+use crate::chat_group::{ChatFor, FromGroup};
 use crate::remote_control::activity::place_name;
 use crate::skills::{on_one_line, without_shortcuts};
 
@@ -69,11 +69,23 @@ impl WorkspaceState {
         }
     }
 
-    /// Whether words with the mark `from` may go to a chat of the project `id`. What one
-    /// group shared never goes to a project that is for another.
-    pub fn project_takes_words_of(&self, id: &str, from: Option<FromGroup>) -> bool {
-        let project = self.projects.book.get(id).and_then(FromGroup::of_project);
-        project.is_none_or(|project| from.is_none_or(|from| from.group == project.group))
+    /// Whether words with the mark `from` may go to a new chat with this `choice`, in the
+    /// project `id` if there is one. What one group shared never goes to a project or a
+    /// chat that is for another.
+    pub fn new_chat_takes_words_of(
+        &self,
+        id: Option<&str>,
+        choice: ChatFor,
+        from: Option<FromGroup>,
+    ) -> bool {
+        let project = id.and_then(|id| self.projects.book.get(id));
+        let of_project = project.and_then(FromGroup::of_project);
+        let chosen = match choice {
+            ChatFor::Group(group) => Some(group),
+            ChatFor::Unchosen | ChatFor::JustMe => None,
+        };
+        let mut groups = of_project.map(|of| of.group).into_iter().chain(chosen);
+        from.is_none_or(|from| groups.all(|group| group == from.group))
     }
 
     /// Where the words come from of the message that begins a turn.

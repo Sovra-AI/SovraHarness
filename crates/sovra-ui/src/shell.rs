@@ -17,6 +17,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div, img,
 };
 use sovra_core::bug_reports::BugReportBanner;
+use sovra_core::chat_group::ChatFor;
 use sovra_core::models::ChromeKey;
 use sovra_core::{
     ChatHistoryFilter, Command, NavTab, Pressed, RuntimeStatus, ScheduleCommand, ScheduleStatus,
@@ -3509,11 +3510,16 @@ impl Shell {
             }
             let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
-                if !question.is_empty() && !self.may_go_to_project(&id, from, window, cx) {
+                // A question is sent there at once, so **Just me** has to hold. Another
+                // group does not: a project that is named has its own.
+                let asks = !question.is_empty();
+                let choice = self.state.chat_for().unseen();
+                let choice = if asks { choice } else { ChatFor::Unchosen };
+                if asks && !self.may_go_to_new_chat(Some(&id), choice, from, window, cx) {
                     return;
                 }
                 self.clear_composer(window, cx);
-                self.start_project_chat(&id, window, cx);
+                self.start_project_chat_for(&id, choice, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
                     self.put_words(&text, free, window, cx);
                     self.note_put_back(&text, from);
@@ -4335,7 +4341,18 @@ impl Shell {
     /// An empty chat for a button that is about something else than New chat. What was
     /// typed in it before and not sent is still there.
     pub(crate) fn open_empty_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let words = self.begin_chat(|state| drop(state.start_new_chat()), window, cx);
+        self.open_empty_chat_for(ChatFor::Unchosen, window, cx);
+    }
+
+    /// The same for something from a chat with this choice.
+    pub(crate) fn open_empty_chat_for(
+        &mut self,
+        choice: ChatFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = |state: &mut WorkspaceState| drop(state.start_new_chat_for(choice));
+        let words = self.begin_chat(open, window, cx);
         self.put_back(words);
     }
 
@@ -4412,11 +4429,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.start_project_chat_for(project_id, ChatFor::Unchosen, window, cx)
+    }
+
+    /// The same for something from a chat with this choice.
+    pub(crate) fn start_project_chat_for(
+        &mut self,
+        project_id: &str,
+        choice: ChatFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.state.observe_time(wall_time());
         self.history_overlay_open = false;
         self.remember_regular_chat();
         let previous = self.state.session_id.clone();
-        let Some(thread) = self.state.start_project_chat(project_id) else {
+        let Some(thread) = self.state.start_project_chat_for(project_id, choice) else {
             return false;
         };
         // The runtime must know the chat is in the project before its first

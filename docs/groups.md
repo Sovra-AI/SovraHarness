@@ -410,7 +410,8 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
   group makes its chats **Just me** again.
 - **Chats in a project.** A project shared live with a group uses that group by
   itself. In a project shared with nobody, its chats are **Just me** until you choose
-  a group.
+  a group. When you type `@` and the project's name in a chat you set to **Just me**, the
+  new chat in the project is **Just me** too.
 - **A project is for one group at most.** What the AI writes into a project is read by
   every chat in it. So before a chat in a project reads a group's notes, Sovra saves
   that the project is for that group. If that cannot be saved, or another chat was

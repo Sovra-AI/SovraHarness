@@ -2,6 +2,7 @@
 //! person's own there either, and they never go to a chat of another group.
 
 use super::*;
+use sovra_core::chat_group::{ChatFor, NamedGroup};
 use sovra_core::group::{GroupId, Space};
 use sovra_core::projects::SharedPlace;
 
@@ -13,6 +14,22 @@ type Said = (String, Option<FromGroup>, bool);
 fn as_it_was(words: &str, typed: bool) -> Said {
     let from = (!typed).then(family);
     (words.into(), from, typed)
+}
+
+/// A question about a file, in the chat that is open.
+fn asks_about_a_file(shell: &mut Shell) {
+    shell.state.submit_prompt("What does this say?");
+    let asked = shell.state.messages.last_mut().expect("it is sent");
+    asked.attachments = vec![sovra_core::files::Attachment {
+        id: "file-1".into(),
+        name: "invoice.pdf".into(),
+        mime_type: "application/pdf".into(),
+        size_bytes: 10,
+        purpose: sovra_core::files::ModelPurpose::Documents,
+        sections: 1,
+        note: None,
+        thumbnail: Vec::new(),
+    }];
 }
 
 impl Desk {
@@ -44,6 +61,34 @@ impl Desk {
                 shell.put_not_typed(vec![words.into()]);
             }
         });
+    }
+
+    /// The person chooses whose notes the open chat uses.
+    fn chooses(&self, choice: ChatFor, cx: &mut TestAppContext) {
+        let group = match choice {
+            ChatFor::Unchosen => return,
+            ChatFor::JustMe => None,
+            ChatFor::Group(group) => Some(group),
+        };
+        self.with(cx, |shell, _, _| {
+            let named = |group, name: &str| NamedGroup {
+                group,
+                name: name.into(),
+            };
+            let mine = vec![named(family().group, "Family"), named(WORK, "Work")];
+            shell.state.set_my_groups(mine);
+            assert!(shell.state.choose_chat_group(group));
+        });
+    }
+
+    /// The choice that the message which was sent just now goes out with.
+    fn sent_for(&self) -> Option<ChatFor> {
+        let sent = self.asked().into_iter().rev();
+        let mut sent = sent.filter_map(|command| match command {
+            Command::RunPrompt { context, .. } => Some(context?.chat_for()),
+            _ => None,
+        });
+        sent.next()
     }
 
     fn sends(&self, cx: &mut TestAppContext) {
@@ -155,18 +200,7 @@ fn a_workflow_asked_for_beside_files_keeps_whose_words_it_has(cx: &mut TestAppCo
             if group.is_some() {
                 assert!(shell.start_project_chat("garden", window, cx));
             }
-            shell.state.submit_prompt("What does this say?");
-            let asked = shell.state.messages.last_mut().expect("it is sent");
-            asked.attachments = vec![sovra_core::files::Attachment {
-                id: "file-1".into(),
-                name: "invoice.pdf".into(),
-                mime_type: "application/pdf".into(),
-                size_bytes: 10,
-                purpose: sovra_core::files::ModelPurpose::Documents,
-                sections: 1,
-                note: None,
-                thumbnail: Vec::new(),
-            }];
+            asks_about_a_file(shell);
         });
         let (chat, held) = (desk.chat(cx), format!("/workflows {SECRET}"));
         desk.holds(&held, SECRET, typed, cx);
@@ -258,5 +292,106 @@ fn a_note_for_a_project_goes_there_as_what_it_was(cx: &mut TestAppContext) {
                 assert_eq!(desk.last(cx), Some(as_it_was(&note, typed)), "{group:?}");
             }
         }
+    }
+}
+
+/// Sovra opens the new chat by itself and sends the request there at once, so nobody has
+/// seen whose notes it would use.
+#[gpui_kit::test]
+fn a_workflow_asked_for_beside_files_is_for_whom_the_chat_was(cx: &mut TestAppContext) {
+    let (family, just_me) = (Some(family().group), ChatFor::JustMe);
+    for (project, choice, sent_before) in [
+        (family, just_me, true),
+        // The file is only added, in the empty chat that the project's page has.
+        (family, just_me, false),
+        (family, ChatFor::Unchosen, true),
+        (None, just_me, true),
+        (None, ChatFor::Group(WORK), true),
+    ] {
+        let desk = Desk::with_a_project(project, cx);
+        if project.is_some() {
+            desk.with(cx, |shell, _, cx| {
+                shell.state.projects.open = Some("garden".into());
+                shell.select_tab(NavTab::Projects, cx);
+            });
+        }
+        desk.chooses(choice, cx);
+        let chat = desk.chat(cx);
+        desk.with(cx, |shell, _, cx| {
+            if sent_before {
+                assert!(shell.link_project_draft(cx));
+                asks_about_a_file(shell);
+            } else {
+                let files = shell.state.file_drafts.entry(chat.clone()).or_default();
+                assert!(files.begin("file-1".into(), "invoice.pdf".into()));
+            }
+        });
+        desk.holds("/workflows File my invoices", "", true, cx);
+        desk.asked();
+        desk.sends(cx);
+        assert_ne!(desk.chat(cx), chat);
+        assert_eq!(desk.sent_for(), Some(choice), "{project:?}");
+        let kept = desk.with(cx, |shell, _, _| {
+            shell.state.active_thread().map(|thread| thread.chat_for)
+        });
+        assert_eq!(kept, Some(choice), "{project:?}");
+    }
+}
+
+/// What somebody typed in an empty chat of the project is still for the project's group.
+#[gpui_kit::test]
+fn an_empty_chat_that_waits_is_not_used_for_a_choice_made_elsewhere(cx: &mut TestAppContext) {
+    let desk = Desk::with_a_project(Some(family().group), cx);
+    let start = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.with(cx, |shell, window, cx| {
+            assert!(shell.start_project_chat("garden", window, cx));
+        });
+        desk.chat(cx)
+    };
+    start(&desk, cx);
+    desk.chooses(ChatFor::JustMe, cx);
+    desk.with(cx, |shell, _, _| asks_about_a_file(shell));
+    let first = desk.chat(cx);
+    let waits = start(&desk, cx);
+    desk.holds("Dear Sam", "", true, cx);
+    desk.with(cx, |shell, _, cx| shell.select_thread(&first, cx));
+    desk.holds("/workflows File my invoices", "", true, cx);
+    desk.asked();
+    desk.sends(cx);
+    assert_eq!(desk.sent_for(), Some(ChatFor::JustMe));
+    assert_ne!(desk.chat(cx), waits);
+    desk.with(cx, |shell, _, cx| shell.select_thread(&waits, cx));
+    assert_eq!(desk.held(cx), "Dear Sam");
+    let kept = desk.with(cx, |shell, _, _| {
+        shell.state.active_thread().map(|thread| thread.chat_for)
+    });
+    assert_eq!(kept, Some(ChatFor::Unchosen));
+}
+
+/// The new chat would be for Work, as the one with the files is.
+#[gpui_kit::test]
+fn words_of_one_group_follow_no_choice_of_another(cx: &mut TestAppContext) {
+    let desk = Desk::with_a_project(None, cx);
+    desk.chooses(ChatFor::Group(WORK), cx);
+    desk.with(cx, |shell, _, _| asks_about_a_file(shell));
+    let (chat, held) = (desk.chat(cx), format!("/workflows {SECRET}"));
+    desk.holds(&held, SECRET, false, cx);
+    desk.asked();
+    desk.sends(cx);
+    desk.stayed(&chat, &held, cx);
+}
+
+/// A question that names a project is sent in a new chat there at once, too.
+#[gpui_kit::test]
+fn just_me_holds_for_a_question_that_names_a_project(cx: &mut TestAppContext) {
+    for choice in [ChatFor::JustMe, ChatFor::Unchosen] {
+        let desk = Desk::with_a_project(Some(family().group), cx);
+        desk.chooses(choice, cx);
+        let chat = desk.chat(cx);
+        desk.holds("@Garden When do we plant?", "", true, cx);
+        desk.asked();
+        desk.sends(cx);
+        assert_ne!(desk.chat(cx), chat);
+        assert_eq!(desk.sent_for(), Some(choice));
     }
 }
