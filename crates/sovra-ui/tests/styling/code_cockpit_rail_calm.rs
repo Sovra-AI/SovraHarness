@@ -199,3 +199,68 @@ fn the_calm_screen_is_one_row_a_session_under_a_large_heading(cx: &mut TestAppCo
         }
     }
 }
+
+#[gpui_kit::test]
+fn a_calm_row_keeps_the_drawings_columns_and_a_narrow_page_its_phone_shape(
+    cx: &mut TestAppContext,
+) {
+    for at in [
+        (640., 420., 100),
+        (1280., 820., 100),
+        (2560., 1440., 100),
+        (640., 420., 200),
+    ] {
+        let desk = cockpit(cx, at);
+        desk.draw(cx, |window, cx| {
+            window.click("code-cockpit-all", cx);
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            let t = design::tokens(cx);
+            let rem = window.rem_size();
+            let narrow = at.0 < 1280.;
+            let mut names: Option<gpui_kit::Pixels> = None;
+            for id in ["one", "two", "three"] {
+                reveal(
+                    window,
+                    "code-cockpit",
+                    format!("code-cockpit-calm-row-{id}"),
+                    cx,
+                );
+                let mark = window.find(format!("code-cockpit-calm-mark-{id}")).bounds();
+                let name = window.find(format!("code-cockpit-calm-name-{id}")).bounds();
+                // The drawing's first column is wider than the mark in it; its
+                // phone has the mark fill the column.
+                let apart = if narrow {
+                    t.cockpit.inset
+                } else {
+                    t.space.medium
+                };
+                assert!(
+                    near(name.left() - mark.right(), apart.to_pixels(rem)),
+                    "the name stands {apart:?} from the mark at {at:?}: {name:?} after {mark:?}"
+                );
+                assert!(
+                    name.size.width <= t.cockpit.calm_name_width.to_pixels(rem) + px(1.),
+                    "names keep to their column at {at:?}: {name:?}"
+                );
+                if let Some(left) = names {
+                    assert!(near(name.left(), left), "names are one column at {at:?}");
+                }
+                names = Some(name.left());
+                // What a session is for is read in a row with room for it, and
+                // always said in the row's name.
+                let goal = window.try_find(format!("code-cockpit-calm-goal-{id}"));
+                assert_eq!(
+                    goal.is_some(),
+                    !narrow,
+                    "the line of what it is for at {at:?}"
+                );
+                assert!(
+                    label(window, format!("code-cockpit-calm-row-{id}")).contains("Goal: "),
+                    "the row still says what it is for at {at:?}"
+                );
+            }
+        });
+    }
+}

@@ -1,7 +1,9 @@
 //! The screen with no session in front: "Nothing needs you" with what everyone
 //! is working on, or **All sessions** when the person asked for the list while
 //! something waits. The heading with its round mark, then one row a session in
-//! four columns, as the chosen drawing has them.
+//! four columns, as the chosen drawing has them. A narrow page takes the
+//! drawing's phone shape: closer together, and a row says what its session is
+//! doing without what it is for.
 //!
 //! The line that starts a session is not drawn here. The page puts it after
 //! this block and pins it to its foot (`page.rs`, `cockpit_start_box`); this
@@ -38,8 +40,9 @@ fn says(seat: &Seat, goal: Option<&str>) -> String {
 }
 
 impl CodeView {
-    pub(super) fn cockpit_calm(shown: &CalmShown, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn cockpit_calm(&self, shown: &CalmShown, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
+        let narrow = self.cockpit.width == design::WidthClass::Compact;
         let calm = &shown.calm;
         let clear = calm.kind == CalmKind::AllClear;
         let muted = cx.theme().muted_foreground;
@@ -81,7 +84,11 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(t.cockpit.rail_pad)
+            .gap(if narrow {
+                t.cockpit.band_pad
+            } else {
+                t.cockpit.rail_pad
+            })
             .child(round)
             .child(
                 v_flex()
@@ -157,7 +164,7 @@ impl CodeView {
                         .child("What everyone is working on"),
                 )
                 .children(shown.rows.iter().enumerate().map(|(index, (seat, goal))| {
-                    Self::cockpit_calm_row(index, seat, goal.as_deref(), cx)
+                    Self::cockpit_calm_row(index, seat, goal.as_deref(), narrow, cx)
                 }))
         });
         v_flex()
@@ -170,8 +177,14 @@ impl CodeView {
             .max_w(t.cockpit.column_width)
             .mx_auto()
             .flex_shrink_0()
-            .gap(t.space.large)
-            .pt(t.space.large)
+            // With the page's own room over this block, the heading stands as
+            // far under the seats as the drawing has it.
+            .gap(if narrow { t.cockpit.gap } else { t.space.large })
+            .pt(if narrow {
+                t.space.compact
+            } else {
+                t.cockpit.rail_pad
+            })
             .pb(t.cockpit.gap)
             .child(head)
             .children(list)
@@ -185,11 +198,13 @@ impl CodeView {
     /// the name of its work over who does it, then what it is for over what it
     /// is doing. The fourth, how much it changed, waits for Sovra to count the
     /// lines. A hairline parts it from the row before. Pressing it puts it in
-    /// front.
+    /// front. A `narrow` page leaves what it is for to the row's spoken name
+    /// and stands its lines closer.
     fn cockpit_calm_row(
         index: usize,
         seat: &Seat,
         goal: Option<&str>,
+        narrow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -210,6 +225,11 @@ impl CodeView {
             // Names stand in a column of one width, so what each session is
             // doing starts at the same place down the list.
             .w(t.cockpit.calm_name_width)
+            .id(SharedString::from(format!(
+                "code-cockpit-calm-name-{}",
+                seat.id
+            )))
+            .test_support()
             .child(
                 one_line(seat.title.clone(), TextRole::Detail, cx)
                     .font_weight(FontWeight::SEMIBOLD),
@@ -221,8 +241,14 @@ impl CodeView {
             // Where the page is too narrow for both, this goes under the name.
             .flex_basis(t.cockpit.seat_min_width)
             .flex_grow(1.)
-            .children(goal.map(|goal| {
-                one_line(goal.to_owned(), TextRole::Detail, cx).font_weight(FontWeight::MEDIUM)
+            .children(goal.filter(|_| !narrow).map(|goal| {
+                one_line(goal.to_owned(), TextRole::Detail, cx)
+                    .id(SharedString::from(format!(
+                        "code-cockpit-calm-goal-{}",
+                        seat.id
+                    )))
+                    .test_support()
+                    .font_weight(FontWeight::MEDIUM)
             }))
             .child(
                 div()
@@ -237,7 +263,13 @@ impl CodeView {
             .w_full()
             .min_w_0()
             .items_center()
-            .gap(t.cockpit.inset)
+            // The drawing keeps a column a little wider than the mark for it,
+            // so the names start further from it than they do from each other.
+            .gap(if narrow {
+                t.cockpit.inset
+            } else {
+                t.space.medium
+            })
             .text_color(cx.theme().foreground)
             .child(presence::ring(
                 "calm",
@@ -264,7 +296,11 @@ impl CodeView {
         .h_auto()
         .w_full()
         .justify_start()
-        .py(t.cockpit.inset_seat)
+        .py(if narrow {
+            t.cockpit.gap_small
+        } else {
+            t.cockpit.inset_seat
+        })
         .px(t.cockpit.gap)
         .accessibility_label(says(seat, goal))
         .child(body)

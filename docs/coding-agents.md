@@ -544,7 +544,8 @@ session needs you**. The tab shows how many of the project's sessions wait for y
 - **With nothing in front** the page says **Nothing needs you**, how many sessions work
   and how many are idle, and lists what every session is working on, one row each:
   its program's letters in the ring of its state, the name of its work over who does
-  it, then what it is for over what it is doing. Pressing one shows it. The moment a
+  it, then what it is for over what it is doing (a narrow page leaves out what it is
+  for). Pressing one shows it. The moment a
   session asks, it comes in front. **All sessions** shows the same list
   while something waits, with **Back to what needs you**. At the foot of the page is
   the same rounded box as a session's, with the chip **New session**: say what

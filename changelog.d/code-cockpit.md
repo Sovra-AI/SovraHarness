@@ -167,7 +167,8 @@
   nothing in front, the heading is large beside its round mark, and each session is
   one row: its program's letters, the name of its work, what it is for and what it
   is doing, with a hairline between rows. **Back to what needs you** is a link in
-  the sentence.
+  the sentence. A narrow page stands these rows closer and leaves out what each
+  session is for.
 - **The Cockpit's conversation is one chat of every session.** Under the card the
   session in front is read in full, with its program's letters and its name over what
   it wrote and your own messages as bubbles at the far side, while every other session
