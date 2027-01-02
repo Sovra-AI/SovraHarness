@@ -9,7 +9,6 @@ use crate::Timestamp;
 use crate::code::board::{AgentAsk, AgentCard, AgentState};
 use crate::code::goal::{self, GoalState, GoalStatus};
 use crate::code::tail::{LiveTail, TailKind};
-use crate::code::terminal_agents::Provider;
 
 /// What a session that works in the project's own folder is called: that folder
 /// is named after the project, which every seat already shares.
@@ -258,22 +257,6 @@ pub fn monogram(engine: Option<&str>) -> String {
         }
     };
     known.to_owned()
-}
-
-/// The engine id a program run in its own terminal is known by, for its round
-/// mark ([`monogram`]). It is the id a managed session of the same program has,
-/// so both wear the same letters: the command that starts Antigravity is `agy`,
-/// its engine is `antigravity`.
-#[must_use]
-pub const fn provider_engine(provider: Provider) -> &'static str {
-    match provider {
-        Provider::Claude => "claude",
-        Provider::Codex => "codex",
-        Provider::Grok => "grok",
-        Provider::Antigravity => "antigravity",
-        Provider::Gemini => "gemini",
-        Provider::OpenCode => "opencode",
-    }
 }
 
 fn need_of(queue: &[Waiting], item: &Item) -> Option<Need> {

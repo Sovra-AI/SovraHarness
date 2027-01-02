@@ -679,6 +679,33 @@ The cards and answer boxes that stand in a conversation are drawn from the same 
   "Activity" a `step_row` on the rail, anything else a `reply_row` under the program's
   mark (`sovra_core::code::cockpit::bands::provider_engine` gives its letters), in the
   860 frame with its gutters when the team list is not beside it.
+- **The open session in Code** (`code_view.rs`, `code_view/transcript.rs`): the strip,
+  the session's name, the conversation and the message box share one `chat_frame` in
+  `chat_gutters`; the name has no line under it and the box stands on the page, with no
+  band. The first reply of a request is a `reply_row` under the program's `avatar` (the
+  `logo_mark` for Sovra's own helper) and a `caption` "#1 Claude · Sonnet · folder"; the
+  later replies of that request are `reply_row_continued`. The model is said only on the
+  newest request's replies, because it is the session's current one, and no time is
+  shown: a Code entry has none. Read aloud stands at the caption's end, **Save** in an
+  `action_row` under the words, thinking between the two on its violet rule at 12.5 in
+  a room of at most `chat.thinking_max_height`; the words are in `chat_prose`. A request
+  is an `own_bubble` under "You to #1 folder" with read aloud, fork and go back `beside`
+  it. Every step is a `step_row` on a `steps_rail` of its own, and a 5-high joint drawn
+  out of the lower row closes the rail over the room between two rows, so each entry
+  stays one row of `code_view/rows.rs`; past requests are not folded, because a paired
+  phone reads every step. A step that asks is an `ask_card` with the needs edge. Notes
+  and the line about what a turn changed are `event_row`s (quiet dot, problem mark, or
+  the tick for what was changed); what the helper is doing and its plan start at the
+  same edge on the quiet ground with a radius of 10. Rows are `chat_measures().row_gap`
+  apart and a message keeps its own 5 above and below inside its row, so the height
+  kept for a row that is put away holds them. The box rests as a
+  `message_pill_growing` (a 32 round attach button, the mode as a `message_chip_button`,
+  the words, what does the work, 32 round undo and redo, the `send_button` or Stop) and
+  is two rows, the words over the buttons, once the draft has a line break, something
+  is attached, a list is open, it was dragged taller, or its pane is narrower than
+  about 640 (`CodeView::rests_now`). The goal is one 12.5 line over it, a queued message
+  a `waiting` `own_bubble` that says when it goes in, and the lists of commands, files
+  and modes are `menu_panel`s in the flow over the words.
 
 ## Workflow picture
 

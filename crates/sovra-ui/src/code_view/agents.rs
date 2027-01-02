@@ -95,9 +95,6 @@ pub(super) struct SessionRow {
     pub(super) model: Option<String>,
     /// Who alone: `Sovra`, `Claude`.
     pub(super) who: String,
-    /// The program's id, for the letters on its round mark; `None` is Sovra's own
-    /// helper. Never a name that is on screen.
-    pub(super) engine: Option<String>,
     /// Which coding tool or connection is actually backing this session.
     pub(super) provider: &'static str,
     pub(super) subagents: usize,
@@ -153,7 +150,6 @@ impl SessionRow {
             helper_spoken: sovra_core::code::helper_on_spoken(card.helper(), model),
             model: model.map(str::to_owned),
             who: card.helper().to_owned(),
-            engine: card.engine.clone(),
             provider,
             since: card.since,
             last_active: card.last_active,

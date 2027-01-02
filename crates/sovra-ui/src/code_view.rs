@@ -22,7 +22,6 @@ mod review;
 mod rows;
 mod session_list;
 mod several;
-mod talk_rows;
 mod terminal_agents;
 mod transcript;
 pub(crate) mod unfinished;
@@ -568,6 +567,8 @@ pub(crate) struct CodeView {
     box_lines: Option<u8>,
     /// The least and most lines the drafts were last given (see `fit_boxes`).
     box_fit: Option<(usize, usize)>,
+    /// Whether the conversation's box may rest as one pill (see `rests_now`).
+    box_rests: bool,
     box_drag: Option<box_size::BoxDrag>,
     box_edge_focus: gpui_kit::FocusHandle,
     /// What the panes were dragged to, and the drag in progress.
@@ -1025,6 +1026,7 @@ impl CodeView {
             several,
             box_lines: None,
             box_fit: None,
+            box_rests: false,
             box_drag: None,
             box_edge_focus: cx.focus_handle().tab_stop(true),
             columns: columns::Columns::new(cx),
@@ -2345,19 +2347,14 @@ impl CodeView {
             })
         })?;
         let t = design::tokens(cx);
-        let mut menu = v_flex()
-            .id("code-mention-menu")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .gap(t.space.hair)
-            .p(t.space.compact)
-            .rounded(t.radius.small)
-            .sovra_surface(Surface::Subtle, cx);
+        let mut menu = design::menu_panel("code-mention-menu", cx)
+            .flex_shrink_0()
+            .gap(t.space.hair);
         if paths.is_empty() {
             menu = menu.child(
                 div()
-                    .sovra_text(TextRole::Caption, cx)
+                    .p(t.space.compact)
+                    .sovra_text(TextRole::Small, cx)
                     .text_color(t.text_secondary)
                     .child("No file in the project matches that."),
             );
@@ -2365,10 +2362,7 @@ impl CodeView {
         for path in paths {
             let (id, chosen) = (session_id.to_owned(), path.clone());
             menu = menu.child(
-                design::button(format!("code-mention-{path}"), "", cx)
-                    .ghost()
-                    .small()
-                    .w_full()
+                design::menu_panel_row(format!("code-mention-{path}"), cx)
                     .accessibility_label(format!("Mention {path}"))
                     .child(
                         div()
@@ -2376,7 +2370,7 @@ impl CodeView {
                             .min_w_0()
                             .truncate()
                             .font_family(cx.theme().mono_font_family.clone())
-                            .sovra_text(TextRole::Body, cx)
+                            .sovra_text(TextRole::Detail, cx)
                             .child(format!("@{path}")),
                     )
                     .on_click(cx.listener(move |view, _, window, cx| {
@@ -3454,25 +3448,17 @@ impl CodeView {
                 .flex_shrink_0()
                 .max_h(gpui_kit::relative(0.5))
                 .overflow_y_scroll()
-                .px(t.space.large)
                 .pt(t.space.large)
-                .child(
-                    h_flex().w_full().min_w_0().justify_center().child(
-                        div()
-                            .w_full()
-                            .max_w(t.chat.column_width)
-                            .min_w_0()
-                            .child(panel),
-                    ),
-                )
+                // The same column as the conversation under it, so they line up.
+                .child(design::chat_gutters(cx).child(design::chat_frame(cx).child(panel)))
         });
-        let column = v_flex()
-            .w_full()
-            .max_w(t.chat.column_width)
-            .min_w_0()
-            .gap(t.space.large)
-            .p(t.space.large)
-            .child(self.transcript(&session, transcript, window, cx))
+        let speaker = Self::speaker(&session, snapshot);
+        // The drawing's column: 860 wide between 28 gutters, 8 above and 10 under.
+        let column = design::chat_frame(cx)
+            .flex()
+            .flex_col()
+            .gap(t.cockpit.gap)
+            .child(self.transcript(&session, &speaker, transcript, window, cx))
             .children(transcript.and_then(|log| self.delegated_tasks(&session.id, log, cx)))
             .children(self.shell.upgrade().and_then(|shell| {
                 let artifact = shell
@@ -3521,7 +3507,12 @@ impl CodeView {
         let conversation = conversation
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(h_flex().w_full().min_w_0().justify_center().child(column));
+            .child(
+                design::chat_gutters(cx)
+                    .pt(t.space.small)
+                    .pb(t.cockpit.gap)
+                    .child(column),
+            );
         // With the terminal under a short window the message box already takes
         // most of the session. A control-height floor on the conversation then
         // pushed the terminal below the page.
@@ -4398,6 +4389,44 @@ impl CodeView {
         part.child(self.git_more.clone()).into_any_element()
     }
 
+    /// Who answers in `session` and where, for the line over a message of its
+    /// conversation: the program or helper, the model it uses now, and the folder.
+    fn speaker(session: &CodeSessionSummary, snapshot: &Snapshot) -> transcript::Speaker {
+        let (name, model) = match session
+            .engine
+            .as_deref()
+            .and_then(sovra_core::code::engine::engine)
+        {
+            Some(engine) => (
+                engine.name.to_owned(),
+                sovra_core::code::engine_model(&snapshot.engine_options)
+                    .or_else(|| {
+                        snapshot
+                            .engine_options
+                            .first()
+                            .map(EngineOption::current_name)
+                    })
+                    .map(ToString::to_string),
+            ),
+            None => (
+                session.agent.as_deref().map_or_else(
+                    || BUILT_IN_NAME.to_owned(),
+                    |agent| agent_name(snapshot, Some(agent)),
+                ),
+                Some(snapshot.model_words.clone()).filter(|model| !model.is_empty()),
+            ),
+        };
+        let place = sovra_core::code::board::folder_name(
+            session.project.as_deref().unwrap_or(&session.folder),
+        );
+        transcript::Speaker {
+            number: session.number,
+            name,
+            model,
+            place: sovra_core::code::visible::visible(place).into_owned(),
+        }
+    }
+
     fn composer(
         &mut self,
         session: &CodeSessionSummary,
@@ -4450,6 +4479,13 @@ impl CodeView {
             }
         }
         self.settle_goal_draft(&session.id, &draft, window, cx);
+        // Whether the box may rest as one pill is known from the pane it is in;
+        // the draft then starts at one line, not two.
+        let rests = self.rests_now(window, cx);
+        if rests != self.box_rests {
+            self.box_rests = rests;
+            self.fit_boxes(cx);
+        }
         let text = draft.read(cx).value().to_string();
         let saved = text == session.draft;
         let running = transcript.is_some_and(|t| t.running);
@@ -4465,19 +4501,16 @@ impl CodeView {
             && !text.trim_start().contains(char::is_whitespace))
         .then(|| {
             let choices = self.slash_choices(&session.id, &text, cx);
-            let mut menu = v_flex()
-                .id("code-slash-menu")
-                .test_support()
-                .w_full()
-                .min_w_0()
-                .gap(t.space.hair)
-                .p(t.space.compact)
-                .rounded(t.radius.small)
-                .sovra_surface(Surface::Subtle, cx);
+            // The drawing's list over the box: glass, a radius of 14, in the flow
+            // so a press reaches it.
+            let mut menu = design::menu_panel("code-slash-menu", cx)
+                .flex_shrink_0()
+                .gap(t.space.hair);
             if choices.is_empty() {
                 menu = menu.child(
                     div()
-                        .sovra_text(TextRole::Caption, cx)
+                        .p(t.space.compact)
+                        .sovra_text(TextRole::Small, cx)
                         .text_color(t.text_secondary)
                         .child("No command or skill starts like that."),
                 );
@@ -4486,9 +4519,7 @@ impl CodeView {
                 let session_id = session.id.clone();
                 let chosen = name.clone();
                 menu = menu.child(
-                    design::button(format!("code-slash-{name}"), "", cx)
-                        .ghost()
-                        .w_full()
+                    design::menu_panel_row(format!("code-slash-{name}"), cx)
                         .accessibility_label(format!("Use {name}"))
                         .child(
                             h_flex()
@@ -4498,7 +4529,7 @@ impl CodeView {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .sovra_text(TextRole::Body, cx)
+                                        .sovra_text(TextRole::Detail, cx)
                                         .child(format!("/{name}")),
                                 )
                                 .child(
@@ -4506,7 +4537,7 @@ impl CodeView {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .sovra_text(TextRole::Caption, cx)
+                                        .sovra_text(TextRole::Small, cx)
                                         .text_color(t.text_secondary)
                                         .child(about),
                                 ),
@@ -4530,35 +4561,31 @@ impl CodeView {
         let c = &t.chat;
         let focused = draft.read(cx).focus_handle(cx).is_focused(window);
         // How much the helper asks, in one word; the list opens above the box.
-        let mode_chip = design::button("code-mode-chip", session.mode.label(), cx)
-            .ghost()
-            .small()
-            .flex_shrink_0()
-            .icon(IconName::ChevronsUpDown)
-            .selected(self.panels.modes == ModeList::Open)
-            .accessibility_label(readout::mode_chip_label(session.mode.label()))
-            .tooltip("How much the helper asks before it acts. Shift+Tab switches.")
-            .disabled(self.pending.is_some())
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.panels.modes = view.panels.modes.toggled();
-                cx.notify();
-            }));
+        // The chip of the drawing's box: a 32 pill that opens the list of modes.
+        let mode_chip = design::message_chip_button(
+            "code-mode-chip",
+            design::ChipKind::To,
+            None,
+            session.mode.label(),
+            self.panels.modes == ModeList::Open,
+            cx,
+        )
+        .accessibility_label(readout::mode_chip_label(session.mode.label()))
+        .tooltip("How much the helper asks before it acts. Shift+Tab switches.")
+        .disabled(self.pending.is_some())
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.panels.modes = view.panels.modes.toggled();
+            cx.notify();
+        }));
         let modes = (self.panels.modes == ModeList::Open).then(|| {
             // In the message box, above the words. An absolute list sat outside
             // the box, so a press could not reach it, and a list inside the
             // scrolling words was clipped.
-            let mut menu = v_flex()
-                .id("code-modes")
-                .test_support()
+            let mut menu = design::menu_panel("code-modes", cx)
                 .role(Role::RadioGroup)
                 .aria_label(readout::MODES)
-                .w_full()
-                .min_w_0()
                 .flex_shrink_0()
-                .gap(t.space.hair)
-                .p(t.space.compact)
-                .rounded(t.radius.small)
-                .sovra_surface(Surface::Subtle, cx);
+                .gap(t.space.hair);
             for mode in PermissionMode::ALL
                 .into_iter()
                 .filter(|mode| mode.available(snapshot.sandboxed))
@@ -4566,9 +4593,7 @@ impl CodeView {
                 let session_id = session.id.clone();
                 let current = session.mode == mode;
                 menu = menu.child(
-                    design::button(format!("code-mode-{}", mode_slug(mode)), "", cx)
-                        .ghost()
-                        .w_full()
+                    design::menu_panel_row(format!("code-mode-{}", mode_slug(mode)), cx)
                         .selected(current)
                         // The current choice, for phones and screen readers.
                         .toggled(current)
@@ -4587,7 +4612,7 @@ impl CodeView {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .sovra_text(TextRole::Body, cx)
+                                        .sovra_text(TextRole::Detail, cx)
                                         .child(mode.label()),
                                 )
                                 .child(
@@ -4595,7 +4620,7 @@ impl CodeView {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .sovra_text(TextRole::Caption, cx)
+                                        .sovra_text(TextRole::Small, cx)
                                         .text_color(t.text_secondary)
                                         .child(mode_hint(mode)),
                                 )
@@ -4672,8 +4697,8 @@ impl CodeView {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(t.text_secondary)
+                        .sovra_text(TextRole::Small, cx)
+                        .text_color(cx.theme().muted_foreground)
                         .child(setup_text),
                 )
                 .on_click(cx.listener(|view, _, _, cx| {
@@ -4701,31 +4726,29 @@ impl CodeView {
                 .w_full()
                 .min_w_0()
                 .whitespace_normal()
-                .sovra_text(TextRole::Caption, cx)
+                .sovra_text(TextRole::Small, cx)
                 .text_color(cx.theme().danger)
                 .child(error)
         });
+        // A round sign of the chip's height: its name is said and is in its tip.
         let undo = undoable.then(|| {
             let id = session.id.clone();
-            // The label will not shrink on its own. This slot does, so Undo stays
-            // inside the box at the largest text size.
-            div().min_w_0().flex_shrink_1().overflow_hidden().child(
-                design::button("code-undo", "Undo", cx)
-                    .ghost()
-                    .small()
-                    .max_w_full()
-                    .icon(IconName::Undo2)
-                    .accessibility_label("Undo changes")
-                    .tooltip("Put every file the last request changed back the way it was.")
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.dispatch(
-                            CodeCommand::Undo {
-                                session_id: id.clone(),
-                            },
-                            cx,
-                        );
-                    })),
+            design::round_fill_button(
+                "code-undo",
+                IconName::Undo2,
+                t.cockpit.chip_height,
+                "Undo changes",
+                cx,
             )
+            .tooltip("Undo: put every file the last request changed back the way it was.")
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.dispatch(
+                    CodeCommand::Undo {
+                        session_id: id.clone(),
+                    },
+                    cx,
+                );
+            }))
         });
         let attached_items: Vec<sovra_core::code::attach::AttachedItem> = self
             .shell
@@ -4735,12 +4758,13 @@ impl CodeView {
         let attached_count = attached_items.len();
         let attach_button = {
             let id = session.id.clone();
-            design::button("code-attach", "", cx)
-                .ghost()
-                .small()
-                .flex_shrink_0()
-                .icon(IconName::Plus)
-                .accessibility_label("Attach pictures or files")
+            design::round_fill_button(
+                "code-attach",
+                IconName::Plus,
+                t.cockpit.chip_height,
+                "Attach pictures or files",
+                cx,
+            )
                 .tooltip("Attach pictures or files to your next request. You can also paste a picture into the box.")
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.choose_attachments(&id, window, cx);
@@ -4748,36 +4772,34 @@ impl CodeView {
         };
         let redo = redoable.then(|| {
             let id = session.id.clone();
-            div().min_w_0().flex_shrink_1().overflow_hidden().child(
-            design::button("code-redo", "Redo", cx)
-                .ghost()
-                .small()
-                .max_w_full()
-                .icon(IconName::Redo2)
-                .accessibility_label("Redo: bring back what Go back took away")
-                .tooltip("Puts the files and the conversation back as they were before you went back. Sending a new request clears this.")
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.dispatch(
-                        CodeCommand::Redo {
-                            session_id: id.clone(),
-                        },
-                        cx,
-                    );
-                })),
+            design::round_fill_button(
+                "code-redo",
+                IconName::Redo2,
+                t.cockpit.chip_height,
+                "Redo: bring back what Go back took away",
+                cx,
             )
+            .tooltip("Redo: puts the files and the conversation back as they were before you went back. Sending a new request clears this.")
+            .on_click(cx.listener(move |view, _, _, cx| {
+                view.dispatch(
+                    CodeCommand::Redo {
+                        session_id: id.clone(),
+                    },
+                    cx,
+                );
+            }))
         });
         let running = running && sovra_core::code::goal::slash_input(&text).is_none();
         let ready = !text.trim().is_empty();
         let send_id = session.id.clone();
-        let send = design::round_icon_button("code-send", c.send_size)
-            .icon(IconName::ArrowUp)
+        // The drawing's round arrow: the plain button ground until there are words.
+        let send = design::send_button("code-send", ready, cx)
             .accessibility_label("Send")
             .tooltip(if running {
                 "Send this message to the helper's next step. Enter does the same; ⌘Enter waits until it finishes."
             } else {
                 "Send (Enter). Shift+Enter starts a new line."
             })
-            .disabled(!ready)
             .on_click(cx.listener(move |view, _, window, cx| {
                 let prompt = view
                     .drafts
@@ -4786,12 +4808,6 @@ impl CodeView {
                     .unwrap_or_default();
                 view.submit(&send_id, prompt, window, cx);
             }));
-        let send = if ready {
-            send.bg(c.send_ready_background)
-                .text_color(c.send_ready_foreground)
-        } else {
-            send.ghost().text_color(c.send_idle_foreground)
-        };
         let act: AnyElement = if running {
             let stop_id = session.id.clone();
             let stop = design::round_icon_button("code-stop", c.send_size)
@@ -4810,7 +4826,7 @@ impl CodeView {
                 }));
             let row = h_flex()
                 .items_center()
-                .gap(t.space.compact)
+                .gap(t.space.small)
                 .children(ready.then_some(send))
                 .child(stop);
             row.into_any_element()
@@ -4827,35 +4843,45 @@ impl CodeView {
             || slash_menu.is_some()
             || mention_menu.is_some()
             || goal_choice.is_some();
-        let mut field = v_flex()
-            .id("code-composer-box")
-            .test_support()
-            .relative()
-            .child(self.box_edge(window, cx))
-            .w_full()
-            .min_w_0()
-            .gap(t.space.compact)
-            .pl(t.space.medium)
-            .pr(t.space.small)
-            .py(t.space.small)
-            .bg(c.composer_background)
-            .rounded(c.composer_radius)
-            .border_1()
-            .border_color(if focused {
-                c.composer_focus_border
-            } else {
-                c.composer_border
-            });
-        if !menu_open {
+        // At rest the box is the drawing's one pill: attach, the chip, the words,
+        // what does the work, and the round arrow, 52 high. It becomes two rows
+        // (the words over the buttons) once the words have a line of their own
+        // making, something is attached, a list is open, the box was dragged
+        // taller, or the pane is too narrow to leave the words their room.
+        let one_row =
+            !menu_open && attached_items.is_empty() && !text.contains('\n') && self.box_rests;
+        let field = if one_row {
+            design::message_pill_growing("code-composer-box", focused, cx)
+        } else {
+            v_flex()
+                .id("code-composer-box")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.compact)
+                .pl(t.space.medium)
+                .pr(t.space.small)
+                .py(t.space.small)
+                .bg(c.composer_background)
+                .rounded(c.composer_radius)
+                .border_1()
+                .border_color(if focused {
+                    c.composer_focus_border
+                } else {
+                    c.composer_border
+                })
+                .shadow(vec![if focused {
+                    c.composer_focus_glow.clone()
+                } else {
+                    t.glass_shadow.clone()
+                }])
+        };
+        let mut field = field.relative().child(self.box_edge(window, cx));
+        if !menu_open && !one_row {
             // Shrink only down to the words and Send. A clip here trapped Send
             // under the cap, where scrolling the message box could not reach it.
             field = field.flex_1().min_h_0();
         }
-        field = field.shadow(vec![if focused {
-            c.composer_focus_glow.clone()
-        } else {
-            t.glass_shadow.clone()
-        }]);
         let mut words = div()
             .id("code-draft")
             .test_support()
@@ -4869,7 +4895,7 @@ impl CodeView {
                 let id = session.id.clone();
                 move |view, _: &MoveDown, window, cx| view.recall(&id, false, window, cx)
             }));
-        if !menu_open {
+        if !menu_open && !one_row {
             // The draft fills the note, so a click in its middle hits the words.
             // A picture note inside this element stole that click.
             words = words.flex_1().min_h(c.composer_line);
@@ -4901,7 +4927,7 @@ impl CodeView {
             .appearance(false)
             .bordered(false)
             .w_full();
-        if !menu_open {
+        if !menu_open && !one_row {
             area = area.h_full();
         }
         // At large text the field is shorter than its own line, so a click in
@@ -4926,7 +4952,7 @@ impl CodeView {
         // The note follows the words. Above Send it used the whole cap, and
         // the cap could not scroll Send back into reach. Scrolling needs an id.
         let mut note = v_flex().id("code-composer-note").w_full().min_w_0();
-        if !menu_open {
+        if !menu_open && !one_row {
             // A zero floor let the action row cover the words at large text.
             // One line stays visible; a picture under it scrolls away.
             note = note.flex_1().min_h(c.composer_line).overflow_y_scroll();
@@ -4935,28 +4961,48 @@ impl CodeView {
         if !attached_items.is_empty() {
             note = note.child(Self::attached_panel(&session.id, &attached_items, cx));
         }
-        let field = field.child(note).child(
-            h_flex()
-                .w_full()
-                .min_w_0()
-                .flex_nowrap()
-                .flex_shrink_0()
-                .items_center()
-                .gap(t.space.compact)
-                .child(attach_button)
+        let field = if one_row {
+            // One line: each part stands in the pill's own 36, so the chip and the
+            // arrow stay on the last line when the words wrap to more.
+            field
+                .child(design::pill_slot(attach_button, cx))
+                .child(design::pill_chip_slot(mode_chip, cx))
+                .child(design::pill_field(note, cx).min_w(t.layout.filter_width))
+                // What does the work gives way first, down to its sign.
                 .child(
-                    div()
-                        .min_w_0()
-                        .flex_shrink_1()
-                        .overflow_hidden()
-                        .child(mode_chip.max_w_full()),
+                    design::pill_chip_slot(setup, cx)
+                        .flex_basis(t.layout.filter_width)
+                        .max_w(t.cockpit.chip_max_width),
                 )
-                .child(setup)
-                .child(status)
-                .children(undo)
-                .children(redo)
-                .child(div().flex_shrink_0().child(act)),
-        );
+                // Nothing to see: out of the row, so it adds no room between parts.
+                .child(status.absolute())
+                .children(undo.map(|undo| design::pill_slot(undo, cx)))
+                .children(redo.map(|redo| design::pill_slot(redo, cx)))
+                .child(design::pill_slot(act, cx))
+        } else {
+            field.child(note).child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .flex_nowrap()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(attach_button)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_shrink_1()
+                            .overflow_hidden()
+                            .child(mode_chip),
+                    )
+                    .child(setup)
+                    .child(status)
+                    .children(undo)
+                    .children(redo)
+                    .child(div().flex_shrink_0().child(act)),
+            )
+        };
         // This element is the session column's child. A wrapper around it made the
         // height cap a share of that wrapper, which clipped the mode chip and Send.
         let mut composer = v_flex()
@@ -4975,19 +5021,35 @@ impl CodeView {
             // With the terminal open, a taller floor covered it. Otherwise the
             // share can be shorter than Send, and the minimum wins.
             if !self.cut_short(cx) {
-                let floor = c.send_size + c.composer_line + t.space.small + t.space.medium;
+                let floor = if one_row {
+                    // The pill and the room round it.
+                    t.cockpit.box_min_height + t.space.small + t.cockpit.band_pad
+                } else {
+                    c.send_size + c.composer_line + t.space.small + t.space.medium
+                };
                 composer = composer.min_h(floor);
             }
         }
-        let mut column = v_flex()
-            .w_full()
-            .max_w(t.chat.column_width)
-            .min_w_0()
+        // The drawing's column: 860 wide between 28 gutters, 8 above the box and
+        // 14 under it. The goal and the messages that wait stand in it too, so
+        // they line up with the conversation.
+        let mut column = design::chat_frame(cx)
+            .flex()
+            .flex_col()
             .gap(t.space.small)
-            .px(t.space.medium)
             // Room for the box's drag edge, which straddles its top border.
             .pt(t.space.small)
-            .pb(t.space.medium)
+            .pb(t.cockpit.band_pad)
+            .children(
+                snapshot
+                    .goal
+                    .as_ref()
+                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
+            )
+            .children(
+                (!snapshot.inbox.is_empty())
+                    .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
+            )
             .children(self.unsent_question(&session.id, &draft, cx))
             .children(slash_menu)
             .children(mention_menu)
@@ -4995,7 +5057,7 @@ impl CodeView {
             .children(draft_error)
             .child(field)
             .children(goal_choice);
-        let mut holder = v_flex().w_full().min_w_0().items_center();
+        let mut holder = design::chat_gutters(cx);
         if !menu_open {
             column = column.flex_1().min_h_0();
             holder = holder.flex_1().min_h_0();
@@ -5029,21 +5091,9 @@ impl CodeView {
         .w_full()
         .h(gpui_kit::px(0.))
         .flex_shrink_0();
+        // No band and no line over it: the box stands on the page, as drawn.
         composer
             .child(restore_focus)
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .sovra_surface(Surface::Chrome, cx)
-            .children(
-                snapshot
-                    .goal
-                    .as_ref()
-                    .map(|goal| self.goal_panel(&session.id, goal, cx)),
-            )
-            .children(
-                (!snapshot.inbox.is_empty())
-                    .then(|| Self::inbox_panel(&session.id, &snapshot.inbox, cx)),
-            )
             .child(holder.child(column))
             .into_any_element()
     }

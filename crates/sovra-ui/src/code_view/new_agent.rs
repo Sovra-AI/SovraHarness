@@ -921,7 +921,7 @@ impl CodeView {
                             .child(hint),
                     )
             }))
-            .child(self.new_agent_box(ready, window, cx))
+            .child(self.new_agent_box(window, cx))
             // While a question is open it says the reason itself.
             .children(
                 self.new_agent
@@ -1232,28 +1232,10 @@ impl CodeView {
         field.into_any_element()
     }
 
-    /// The box the request is written in: the drawing's pill with its "New
-    /// session" chip and the round arrow that starts it. The arrow is ready by
-    /// the same rule as **Start** under the form, which stays for someone who
-    /// reads the choices first.
-    fn new_agent_box(&self, ready: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn new_agent_box(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = design::tokens(cx);
         let area = &self.new_agent.prompt_area;
-        let focused = self
-            .new_agent
-            .prompt
-            .read(cx)
-            .focus_handle(cx)
-            .is_focused(window);
-        let chip = design::message_chip(
-            "code-new-agent-chip",
-            design::ChipKind::New,
-            None,
-            "New session",
-            cx,
-        );
-        // The words keep their own id and their place for the keyboard; a
-        // press on the arrow beside them is the arrow's alone.
-        let field = div()
+        div()
             .id("code-new-agent-prompt")
             .test_support()
             .map(|this| {
@@ -1262,21 +1244,19 @@ impl CodeView {
             })
             .w_full()
             .min_w_0()
+            .px(t.space.medium)
+            .py(t.space.small)
+            .bg(t.chat.composer_background)
+            .rounded(t.chat.composer_radius)
+            .border_1()
+            .border_color(cx.theme().input)
             .child(
                 Textarea::new(&self.new_agent.prompt)
                     .aria_label(PROMPT_LABEL)
-                    // The pill is the box: the words have no edge of their own.
                     .appearance(false)
                     .bordered(false)
                     .w_full(),
-            );
-        let send = design::send_button("code-new-agent-send", ready, cx)
-            .accessibility_label("Start")
-            .tooltip("Start it and watch it work (Enter)")
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.start_agent(false, window, cx);
-            }));
-        talk_rows::pill("code-new-agent-box", focused, chip, field, Some(send), cx)
+            )
             .into_any_element()
     }
 

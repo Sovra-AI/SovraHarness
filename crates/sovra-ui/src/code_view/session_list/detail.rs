@@ -1,8 +1,6 @@
 //! A conversation stays inside Sessions. Switching helpers changes the recipient,
 //! never the draft. The runtime advertises which deliveries are available.
 use super::*;
-use crate::code_view::talk_rows::{self, Room};
-use sovra_core::code::cockpit::bands::provider_engine;
 use sovra_core::code::terminal_agents::{Conversation, Provider};
 use std::fmt::Write as _;
 
@@ -41,13 +39,11 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(provider: Provider, window: &mut Window, cx: &mut Context<CodeView>) -> Self {
+    fn new(window: &mut Window, cx: &mut Context<CodeView>) -> Self {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(format!("Reply to {}", provider.label()))
-                // One line at rest, so the pill it stands in is as high as the
-                // drawing's.
-                .auto_grow(1, 6)
+                .placeholder("Write a message…")
+                .auto_grow(2, 6)
         });
         let events = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
         Self {
@@ -255,19 +251,16 @@ impl CodeView {
                 .child(self.external_details(agent, snapshot, cx));
         }
         let footer = if let Some(conversation) = agent.conversation.as_deref() {
-            body = body.child(self.session_messages(agent, conversation, cx));
+            body = body.child(self.session_messages(conversation, cx));
             Some(self.session_composer(agent, conversation, window, cx))
         } else {
             body = body.child(caption("Loading conversation…", cx));
             None
         };
-        // Alone, the conversation is the drawing's column: 860 with its gutters,
-        // and prose in it no wider than it is read at.
-        let (max_width, gutter) = if split {
-            (t.layout.page_width, t.space.medium)
+        let max_width = if split {
+            t.layout.page_width
         } else {
-            let chat = design::chat_measures(cx);
-            (chat.frame, chat.gutter)
+            t.layout.reading_width
         };
         let mut page = v_flex()
             .w_full()
@@ -275,8 +268,7 @@ impl CodeView {
             .max_w(max_width)
             .mx_auto()
             .flex_shrink_0()
-            .py(t.space.medium)
-            .px(gutter)
+            .p(t.space.medium)
             .gap(t.space.medium)
             .child(nav);
         page = if split {
@@ -333,7 +325,7 @@ impl CodeView {
                             .min_w_0()
                             .max_w(max_width)
                             .mx_auto()
-                            .px(gutter)
+                            .px(t.space.medium)
                             .py(t.space.small)
                             .child(footer),
                     ),
@@ -468,29 +460,14 @@ impl CodeView {
         list.into_any_element()
     }
 
-    /// The conversation as the drawing's chat: what the program wrote under
-    /// its round mark and name, what the person told it as a bubble at the far
-    /// side, and what it did as a step on the rail. The runtime keeps one
-    /// action of each burst, so a step is one line and nothing is folded away.
-    fn session_messages(
-        &self,
-        agent: &Agent,
-        conversation: &Conversation,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn session_messages(&self, conversation: &Conversation, cx: &Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
-        let mut messages = v_flex().w_full().min_w_0().gap(t.cockpit.gap_small);
+        let mut messages = v_flex().w_full().min_w_0().gap(t.space.small);
         if conversation.entries.is_empty() {
             return messages
                 .child(caption("No messages to show yet.", cx))
                 .into_any_element();
         }
-        // A narrow pane has no column for the round marks.
-        let room = if self.overview.detail_width == design::WidthClass::Compact {
-            Room::Narrow
-        } else {
-            Room::Wide
-        };
         let history = self.overview.detail.history;
         let earlier = conversation.entries.len().saturating_sub(RECENT);
         if earlier > 0 {
@@ -501,8 +478,7 @@ impl CodeView {
             } else {
                 format!("Show {earlier} earlier messages")
             };
-            messages = messages.child(talk_rows::quiet(
-                room,
+            messages = messages.child(
                 design::button("code-session-history", label, cx)
                     .small()
                     .ghost()
@@ -512,12 +488,8 @@ impl CodeView {
                             cx.notify();
                         }
                     })),
-                cx,
-            ));
+            );
         }
-        // Who wrote the reply above, so the next one of a run has no second
-        // mark and name.
-        let mut said: Option<String> = None;
         for (index, entry) in
             conversation
                 .entries
@@ -527,53 +499,8 @@ impl CodeView {
         {
             let role = visible(&entry.role).into_owned();
             let text = visible(&entry.text).into_owned();
-            let words = ("code-private-session-md", index);
-            let row = match role.as_str() {
-                "You" => {
-                    said = None;
-                    talk_rows::own(
-                        format!("code-private-session-own-{index}"),
-                        format!("You to {}", agent.provider.label()),
-                        talk_rows::plain_words(words, text.clone()),
-                        false,
-                        cx,
-                    )
-                }
-                "Activity" => {
-                    said = None;
-                    talk_rows::steps(
-                        room,
-                        [design::step_row(
-                            None,
-                            talk_rows::plain_words(words, text.clone()),
-                            None,
-                            false,
-                            cx,
-                        )
-                        .into_any_element()],
-                        cx,
-                    )
-                }
-                // The program itself, under the name the runtime gives it. No
-                // time: an entry has none.
-                _ => {
-                    let lead = said.as_deref() != Some(role.as_str());
-                    said = Some(role.clone());
-                    talk_rows::reply(
-                        room,
-                        lead.then(|| talk_rows::Caption {
-                            key: format!("code-private-session-said-{index}").into(),
-                            engine: Some(provider_engine(agent.provider).to_owned()),
-                            lead: role.clone().into(),
-                            rest: gpui_kit::SharedString::default(),
-                        }),
-                        talk_rows::reply_words(words, text.clone(), cx),
-                        cx,
-                    )
-                }
-            };
             messages = messages.child(
-                div()
+                v_flex()
                     .id(gpui_kit::SharedString::from(format!(
                         "code-private-session-message-{index}"
                     )))
@@ -582,7 +509,25 @@ impl CodeView {
                     .aria_label(format!("{role}. {text}"))
                     .w_full()
                     .min_w_0()
-                    .child(row),
+                    .gap(t.space.compact)
+                    .p(t.space.medium)
+                    .sovra_surface(Surface::Matte, cx)
+                    .rounded(t.radius.card)
+                    .child(caption(role, cx))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .sovra_text(TextRole::Reading, cx)
+                            .child(
+                                gpui_kit::component::text::TextView::markdown(
+                                    ("code-private-session-md", index),
+                                    text,
+                                )
+                                .selectable(true)
+                                .scrollable(false),
+                            ),
+                    ),
             );
         }
         messages.into_any_element()
@@ -611,17 +556,14 @@ impl CodeView {
             );
         }
         if conversation.sending {
-            body = body.child(
-                talk_rows::quiet_words(format!("Sending to {}…", agent.provider.label()), cx)
-                    .flex_none()
-                    .w_full(),
-            );
+            body = body.child(caption(
+                format!("Sending to {}…", agent.provider.label()),
+                cx,
+            ));
         }
         let help = visible(&conversation.help).into_owned();
         body = body.child(
-            talk_rows::quiet_words(help.clone(), cx)
-                .flex_none()
-                .w_full()
+            caption(help.clone(), cx)
                 .id("code-private-session-help")
                 .test_support()
                 .role(Role::Note)
@@ -632,71 +574,56 @@ impl CodeView {
             return body.into_any_element();
         };
         let key = recipient(agent);
-        let provider = agent.provider;
         let draft = self
             .overview
             .detail
             .drafts
             .entry(key.clone())
-            .or_insert_with(|| Draft::new(provider, window, cx));
+            .or_insert_with(|| Draft::new(window, cx));
         draft.receive(conversation, window, cx);
-        let input = draft.input.clone();
-        let disabled = conversation.sending || input.read(cx).value().trim().is_empty();
-        let focused = input.read(cx).focus_handle(cx).is_focused(window);
-        // An arrow alone says "send". Where the runtime means something else by
-        // it ("Queue message"), the chip says so beside who gets it.
-        let to = if label.eq_ignore_ascii_case("send") {
-            provider.label().to_owned()
-        } else {
-            format!("{} · {label}", provider.label())
-        };
-        let chip = design::message_chip(
-            "code-private-session-to",
-            design::ChipKind::To,
-            Some("To"),
-            to,
-            cx,
-        );
-        let field = div()
-            .id("code-private-session-draft")
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .child(
-                Textarea::new(&input)
-                    .aria_label(format!("Message {}", provider.label()))
-                    // The pill is the box: the words have no edge of their own.
-                    .appearance(false)
-                    .bordered(false)
-                    .w_full(),
-            );
-        let send = design::send_button("code-private-session-send", !disabled, cx)
-            .accessibility_label(label.clone())
-            .tooltip(label)
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if disabled
-                    || crate::remote_control_view::is_remote_input(cx)
-                    || view.terminals.open.as_deref() != Some(id.as_str())
-                {
-                    return;
-                }
-                if let Some(draft) = view.overview.detail.drafts.get_mut(&key) {
-                    let text = draft.input.read(cx).value().trim().to_owned();
-                    if !text.is_empty() {
-                        draft.submitted = Some(text.clone());
-                        view.send_terminal_message(&id, text, cx);
-                        cx.notify();
-                    }
-                }
-            }));
-        body.child(talk_rows::pill(
-            "code-private-session-box",
-            focused,
-            chip,
-            field,
-            Some(send),
-            cx,
-        ))
+        let disabled = conversation.sending || draft.input.read(cx).value().trim().is_empty();
+        body.child(
+            div()
+                .id("code-private-session-draft")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .px(t.space.medium)
+                .py(t.space.small)
+                .bg(t.chat.composer_background)
+                .rounded(t.chat.composer_radius)
+                .border_1()
+                .border_color(cx.theme().input)
+                .child(
+                    Textarea::new(&draft.input)
+                        .aria_label(format!("Message {}", agent.provider.label()))
+                        .appearance(false)
+                        .bordered(false)
+                        .w_full(),
+                ),
+        )
+        .child(
+            h_flex().w_full().justify_end().child(
+                design::primary_button("code-private-session-send", label, cx)
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        if disabled
+                            || crate::remote_control_view::is_remote_input(cx)
+                            || view.terminals.open.as_deref() != Some(id.as_str())
+                        {
+                            return;
+                        }
+                        if let Some(draft) = view.overview.detail.drafts.get_mut(&key) {
+                            let text = draft.input.read(cx).value().trim().to_owned();
+                            if !text.is_empty() {
+                                draft.submitted = Some(text.clone());
+                                view.send_terminal_message(&id, text, cx);
+                                cx.notify();
+                            }
+                        }
+                    })),
+            ),
+        )
         .into_any_element()
     }
 }

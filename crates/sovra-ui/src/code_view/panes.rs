@@ -15,15 +15,13 @@ mod overview;
 use std::rc::Rc;
 
 use super::agents::{OwnCopy, SessionRow, caption, state_icon, summary};
-use super::talk_rows::{self, Room};
 use super::waiting::{MORE, more_below, note, scroll_by};
 use super::*;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{FocusHandle, ScrollHandle, SharedString};
 use sovra_core::code::board::{AgentAsk, AgentState};
-use sovra_core::code::cockpit::{TalkRow, steps_words, talk::fold};
 use sovra_core::code::plain;
-use sovra_core::code::tail::{StepState, TailEntry, TailKind, pane_markdown};
+use sovra_core::code::tail::{StepState, TailKind, pane_markdown};
 use sovra_core::code::visible::visible;
 
 /// Panes side by side at most, however wide the page: more would be too narrow to
@@ -38,8 +36,6 @@ const ALWAYS_PANED: usize = 9;
 const MAX_CHANGE_LINES: usize = 400;
 /// Entries of an agent's tail a pane draws; the rest are in its conversation.
 const MAX_LINES: usize = 40;
-/// Said over a message the session has not read yet.
-const QUEUED: &str = "Waiting: it reads this when it finishes";
 
 /// What the Agents page keeps between frames.
 pub(super) struct Panes {
@@ -92,9 +88,7 @@ struct PaneView {
     revision: Option<u64>,
     /// What the request area shows, so these lines leave it out.
     below: Option<String>,
-    rows: Rc<[PaneRow]>,
-    /// The runs of steps that are open, by the number of their first step.
-    open: BTreeSet<usize>,
+    lines: Rc<[TailLine]>,
     /// The newest line as plain words, for a screen reader and for tests.
     latest: SharedString,
     /// Entries of the tail that are not drawn.
@@ -119,29 +113,6 @@ pub(super) struct TailLine {
     pub(super) kind: TailKind,
     /// Written so the text view shows it exactly as it is.
     pub(super) text: SharedString,
-}
-
-/// One row of a pane's tail, ready to draw.
-#[derive(Clone)]
-enum PaneRow {
-    /// A message, a reply, a note, or a step that is not over.
-    Line {
-        line: TailLine,
-        /// The person wrote it, not another session.
-        you: bool,
-        /// The first of a run of replies: it shows the mark and who wrote it.
-        lead: bool,
-    },
-    /// A run of steps that are over, in one line that opens.
-    Steps {
-        first: usize,
-        /// "Took 11 steps · last: Ran npm test · 2 failed".
-        words: String,
-        failed: usize,
-        /// One line per step while the run is open: its words, and whether it
-        /// did not work.
-        steps: Option<Vec<(SharedString, bool)>>,
-    },
 }
 
 /// Keeps a reader's place in a log that grows at its end, for a pane's tail and
@@ -203,38 +174,6 @@ enum Shape {
     Open,
 }
 
-impl Shape {
-    /// Whether the pane has a column for the round marks. One among several
-    /// is too narrow to give every line up to a hanging mark.
-    const fn room(self) -> Room {
-        match self {
-            Self::Single | Self::Open => Room::Wide,
-            Self::Column => Room::Narrow,
-        }
-    }
-}
-
-/// How a session stands, for the ring and badge of its round mark. The words
-/// beside it say the same.
-const fn standing(state: AgentState) -> design::Standing {
-    match state {
-        AgentState::NeedsYou => design::Standing::Needs,
-        AgentState::Stuck => design::Standing::Stuck,
-        AgentState::Finished => design::Standing::Ready,
-        AgentState::Working => design::Standing::Working,
-        AgentState::Quiet => design::Standing::Idle,
-    }
-}
-
-/// `#3 Fix the login page`: what a line about a session calls it, on its
-/// message box and over what the person told it.
-fn tag(row: &SessionRow) -> String {
-    match row.number {
-        Some(number) => format!("#{number} {}", row.title),
-        None => row.title.clone(),
-    }
-}
-
 impl CodeView {
     /// The keyboard focus of the pane being attended to, if it has been drawn.
     pub(super) fn attended_pane(&self) -> Option<FocusHandle> {
@@ -256,8 +195,7 @@ impl CodeView {
                 asked: None,
                 revision: None,
                 below: None,
-                rows: Rc::from(Vec::new()),
-                open: BTreeSet::new(),
+                lines: Rc::from(Vec::new()),
                 latest: SharedString::default(),
                 older: 0,
                 follow: true,
@@ -661,89 +599,32 @@ impl CodeView {
         if view.revision != revision || view.below != below {
             view.revision = revision;
             // The request area is the one place that says what the agent waits for.
-            let shown = |entry: &TailEntry| below.is_none() || entry.call_id() != below.as_deref();
-            let (rows, older) = tail.map_or_else(
+            let shown = |entry: &sovra_core::code::tail::TailEntry| {
+                below.is_none() || entry.call_id() != below.as_deref()
+            };
+            let (lines, older) = tail.map_or_else(
                 || (Vec::new(), 0),
                 |tail| {
-                    // Counted in entries, so the words about the earlier ones stay true.
                     let older = tail.len().saturating_sub(MAX_LINES);
-                    let entries: Vec<&TailEntry> = tail.entries().collect();
-                    let mut rows = Vec::new();
-                    // Where the next row's first entry stands among what the tail keeps.
-                    let mut here = 0;
-                    // A reply straight after a reply needs no second mark and name.
-                    let mut after_reply = false;
-                    for row in fold(tail) {
-                        let start = here;
-                        here += match &row {
-                            TalkRow::Entry(_) | TalkRow::WaitingAbove(_) => 1,
-                            TalkRow::Steps { count, .. } => *count,
-                        };
-                        if here <= older {
-                            continue;
-                        }
-                        match row {
-                            // A step that waits and is not the one the request area
-                            // shows stands alone here, in the waiting colour.
-                            TalkRow::Entry(entry) | TalkRow::WaitingAbove(entry) => {
-                                if !shown(entry) {
-                                    continue;
-                                }
-                                let reply = matches!(
-                                    entry.kind,
-                                    TailKind::Reply | TailKind::Question { .. }
-                                );
-                                rows.push(PaneRow::Line {
-                                    line: TailLine {
-                                        key: tail.dropped() + start,
-                                        kind: entry.kind,
-                                        text: pane_markdown(entry.kind, &entry.words()).into(),
-                                    },
-                                    you: entry.kind == TailKind::Message
-                                        && !state.board.is_from_an_agent(&entry.text),
-                                    lead: reply && !after_reply,
-                                });
-                                after_reply = reply;
-                            }
-                            TalkRow::Steps { first, count, .. } => {
-                                // Only the steps among the newest entries: the ones
-                                // before them are counted as earlier.
-                                let from = start.max(older);
-                                let run: Vec<&TailEntry> = entries
-                                    .iter()
-                                    .skip(from)
-                                    .take((start + count).saturating_sub(from))
-                                    .copied()
-                                    .collect();
-                                let Some(last) = run.last() else {
-                                    continue;
-                                };
-                                let bad = |step: &TailEntry| {
-                                    step.kind == TailKind::Step(StepState::Failed)
-                                };
-                                let failed = run.iter().filter(|step| bad(step)).count();
-                                rows.push(PaneRow::Steps {
-                                    first,
-                                    words: steps_words(run.len(), &last.words(), failed),
-                                    failed,
-                                    steps: view.open.contains(&first).then(|| {
-                                        run.iter()
-                                            .map(|step| (step.words().into(), bad(step)))
-                                            .collect()
-                                    }),
-                                });
-                                after_reply = false;
-                            }
-                        }
-                    }
-                    (rows, older + tail.dropped())
+                    let lines = tail
+                        .entries()
+                        .enumerate()
+                        .skip(older)
+                        .filter(|(_, entry)| shown(entry))
+                        .map(|(index, entry)| TailLine {
+                            key: tail.dropped() + index,
+                            kind: entry.kind,
+                            text: pane_markdown(entry.kind, &entry.words()).into(),
+                        })
+                        .collect();
+                    (lines, older + tail.dropped())
                 },
             );
             view.latest = tail
                 .and_then(|tail| tail.entries().rev().find(|entry| shown(entry)))
                 .map(|entry| entry.words().into())
                 .unwrap_or_default();
-            view.rows = Rc::from(rows);
+            view.lines = Rc::from(lines);
             view.older = older;
             view.below = below;
         }
@@ -760,20 +641,6 @@ impl CodeView {
                 tracing::warn!(%error, "could not ask for a saved conversation");
             }
         }
-    }
-
-    /// Opens a run of steps in a pane, or closes it again. A reader who
-    /// scrolled up stays where they are: only the run's own lines appear.
-    fn toggle_pane_steps(&mut self, id: &str, first: usize, cx: &mut Context<Self>) {
-        let Some(view) = self.panes.views.get_mut(id) else {
-            return;
-        };
-        if !view.open.remove(&first) {
-            view.open.insert(first);
-        }
-        // Its rows are made again on the next frame.
-        view.revision = None;
-        cx.notify();
     }
 
     /// The **Agents** page.
@@ -895,7 +762,7 @@ impl CodeView {
         let header = h_flex()
             .w_full()
             .when(single && !overview, |header| {
-                header.max_w(t.cockpit.column_width).mx_auto()
+                header.max_w(t.layout.reading_width).mx_auto()
             })
             .min_w_0()
             .flex_shrink_0()
@@ -1043,7 +910,7 @@ impl CodeView {
                     div()
                         .w_full()
                         .min_w_0()
-                        .max_w(t.cockpit.column_width)
+                        .max_w(t.layout.reading_width)
                         .mx_auto()
                         .flex_shrink_0()
                         .child(several::goal_heading("agents", goal, cx)),
@@ -1197,8 +1064,7 @@ impl CodeView {
         })
     }
 
-    /// Who does the work: the program's round mark and its name, never a colour
-    /// alone.
+    /// Who does the work: a mark and a word, never a colour alone.
     fn helper_badge(row: &SessionRow, cx: &App) -> AnyElement {
         let t = design::tokens(cx);
         h_flex()
@@ -1211,26 +1077,28 @@ impl CodeView {
             .min_w_0()
             .items_center()
             .gap(t.space.compact)
-            .child(design::avatar(
-                SharedString::from(format!("code-agent-helper-mark-{}", row.id)),
-                row.engine.as_deref(),
-                design::AvatarSize::Line,
-            ))
+            .px(t.space.small)
+            .rounded(t.radius.pill)
+            .border_1()
+            .border_color(t.material_border)
+            .child(
+                Icon::new(IconName::Bot)
+                    .small()
+                    .flex_shrink_0()
+                    .text_color(t.text_secondary),
+            )
             .child(
                 div()
                     .min_w_0()
                     .truncate()
-                    .sovra_text(TextRole::Small, cx)
-                    .text_color(t.text_secondary)
+                    .sovra_text(TextRole::Caption, cx)
                     .child(row.helper.clone()),
             )
             .into_any_element()
     }
 
-    /// One agent as a single line, where the panes fold into a list: its round
-    /// mark with the ring of its state, its number and name, what it does in
-    /// words, and when it last did something. Pressing it opens its pane in
-    /// place. Where it works is the line under it.
+    /// One agent as a single line, where the panes fold into a list. Pressing it
+    /// opens its pane in place.
     fn folded_row(row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let id = row.id.clone();
@@ -1241,52 +1109,55 @@ impl CodeView {
             | AgentState::Finished
             | AgentState::Working => format!("{} · {}", row.state.label(), row.doing),
         };
-        // Only a time that was recorded is said.
-        let when = row.last_active.map(|at| {
-            SharedString::from(sovra_core::notifications::when(
-                crate::notifications_view::now(),
-                at,
-            ))
-        });
-        let mark = design::avatar(
-            SharedString::from(format!("code-agent-row-mark-{}", row.id)),
-            row.engine.as_deref(),
-            design::AvatarSize::Line,
-        )
-        .standing(standing(row.state));
-        let line = design::compact_row(
-            format!("code-agent-row-{}", row.id),
-            mark,
-            tag(row),
-            words,
-            when,
-            cx,
-        )
-        .flex_shrink_0()
-        .accessibility_label(format!("{}. Show it here", Self::pane_name(row)))
-        .tooltip("Show this session here")
-        .on_click(cx.listener(move |view, _, window, cx| {
-            view.focus_pane(&id, window, cx);
-        }));
-        v_flex()
+        design::button(format!("code-agent-row-{}", row.id), "", cx)
+            .ghost()
             .w_full()
-            .min_w_0()
             .flex_shrink_0()
-            .child(line)
+            .h_auto()
+            .min_h(t.layout.control_height)
+            .px(t.space.small)
+            .py(t.space.compact)
+            .justify_start()
+            .accessibility_label(format!("{}. Show it here", Self::pane_name(row)))
+            .tooltip("Show this session here")
             .child(
-                // Under the name, past the mark.
                 h_flex()
                     .w_full()
                     .min_w_0()
-                    .pl(t.cockpit.avatar_small)
+                    .items_center()
+                    .gap(t.space.small)
+                    .children(Self::number_mark(row, cx))
+                    .child(state_icon(row.state, cx))
                     .child(
-                        div()
+                        v_flex()
                             .flex_1()
                             .min_w_0()
-                            .pl(t.cockpit.inset)
+                            .items_start()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Body, cx)
+                                    // Who alone: the model would push the title out of a
+                                    // narrow line. It is in the label and in the pane.
+                                    .child(format!("{} · {}", row.who, row.title)),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .truncate()
+                                    .sovra_text(TextRole::Caption, cx)
+                                    .text_color(t.text_secondary)
+                                    .child(words),
+                            )
                             .child(row.workspace_line("folded", cx)),
                     ),
             )
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.focus_pane(&id, window, cx);
+            }))
             .into_any_element()
     }
 
@@ -1316,7 +1187,7 @@ impl CodeView {
         let starting = shape == Shape::Single
             && row.state == AgentState::Quiet
             && !row.running
-            && pane.rows.is_empty()
+            && pane.lines.is_empty()
             && pane.problem.is_none()
             && !pane.loading
             && draft.is_some();
@@ -1410,7 +1281,7 @@ impl CodeView {
             } else if let Some(input) = draft.as_ref().filter(|_| starting) {
                 Self::agent_starters(row, input, cx)
             } else {
-                self.pane_tail(row, shape.room(), cx)
+                self.pane_tail(row, cx)
             })
             .children(self.changing_note(&row.id, cx))
             .children(shared.map(|shared| {
@@ -1452,7 +1323,7 @@ impl CodeView {
         if let Some(draft) = draft {
             // A goal typed here and accepted leaves the box, as in the conversation.
             self.settle_goal_draft(&row.id, &draft, window, cx);
-            card = card.child(self.pane_box(row, &draft, shape, window, cx));
+            card = card.child(self.pane_box(row, &draft, cx));
         }
         // Why its work could not be brought in, beside the button that was pressed.
         let problem = (row.copy == OwnCopy::ToBringIn)
@@ -1520,10 +1391,9 @@ impl CodeView {
             pane = pane.border_color(ring);
         }
         pane = match shape {
-            // The drawing's column: 860, with prose in it no wider than it is read at.
             Shape::Single => pane
                 .w_full()
-                .max_w(t.cockpit.column_width)
+                .max_w(t.layout.reading_width)
                 .mx_auto()
                 .flex_shrink_0()
                 .when(!starting, |pane| pane.flex_grow(1.)),
@@ -1535,45 +1405,28 @@ impl CodeView {
         pane.into_any_element()
     }
 
-    /// What the agent wrote and did, newest last, as the drawing's chat: a
-    /// reply under its round mark and name, what the person told it as a
-    /// bubble at the far side, a run of steps as one line that opens, and what
-    /// Sovra says happened with a mark before it. All of it can be scrolled
-    /// and selected.
-    fn pane_tail(&mut self, row: &SessionRow, room: Room, cx: &mut Context<Self>) -> AnyElement {
+    /// What the agent wrote and did, newest last, as text that can be scrolled
+    /// and selected: its writing as Markdown, its steps exactly as they are.
+    fn pane_tail(&mut self, row: &SessionRow, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let view = self.pane_view(&row.id, cx);
-        let (rows, scroll) = (view.rows.clone(), view.scroll.clone());
+        let (lines, scroll) = (view.lines.clone(), view.scroll.clone());
         let (older, loading) = (view.older, view.loading);
         let (latest, problem) = (view.latest.clone(), view.problem.clone());
-        // What the person wrote while it works, which it has not read yet.
-        let queued: Vec<(u64, SharedString)> = self
-            .shell
-            .upgrade()
-            .and_then(|shell| {
-                shell.read(cx).state.code.inbox.get(&row.id).map(|waiting| {
-                    waiting
-                        .iter()
-                        .map(|message| (message.id, visible(&message.text).into_owned().into()))
-                        .collect()
-                })
-            })
-            .unwrap_or_default();
         let label = if latest.is_empty() {
             format!("Nothing from {} yet", row.title)
         } else {
             format!("Latest from {}: {latest}", row.title)
         };
-        let mut body = v_flex().w_full().min_w_0().gap(t.cockpit.gap_small);
+        let mut body = v_flex().w_full().min_w_0().gap(t.space.compact);
         if older > 0 {
             let words = if older == 1 {
                 "1 earlier line is in its conversation. Open it to read it.".to_owned()
             } else {
                 format!("{older} earlier lines are in its conversation. Open it to read them.")
             };
-            body = body.child(talk_rows::quiet(
-                room,
-                talk_rows::quiet_words(words.clone(), cx)
+            body = body.child(
+                caption(words.clone(), cx)
                     .id(SharedString::from(format!(
                         "code-agent-tail-earlier-{}",
                         row.id
@@ -1581,13 +1434,11 @@ impl CodeView {
                     .test_support()
                     .role(Role::Note)
                     .aria_label(words),
-                cx,
-            ));
+            );
         }
         if let Some(problem) = problem {
-            body = body.child(talk_rows::quiet(
-                room,
-                talk_rows::quiet_words(problem.clone(), cx)
+            body = body.child(
+                caption(problem.clone(), cx)
                     .id(SharedString::from(format!(
                         "code-agent-tail-problem-{}",
                         row.id
@@ -1596,9 +1447,8 @@ impl CodeView {
                     .role(Role::Alert)
                     .aria_label(problem)
                     .text_color(cx.theme().danger),
-                cx,
-            ));
-        } else if rows.is_empty() {
+            );
+        } else if lines.is_empty() {
             let words = if loading {
                 "Loading the conversation…"
             } else if !row.asks.is_empty() {
@@ -1608,9 +1458,8 @@ impl CodeView {
             } else {
                 "Nothing here yet. Send it a message below to start it."
             };
-            body = body.child(talk_rows::quiet(
-                room,
-                talk_rows::quiet_words(words, cx)
+            body = body.child(
+                caption(words, cx)
                     .id(SharedString::from(format!(
                         "code-agent-tail-empty-{}",
                         row.id
@@ -1618,25 +1467,10 @@ impl CodeView {
                     .test_support()
                     .role(Role::Status)
                     .aria_label(words),
-                cx,
-            ));
+            );
         }
-        for line in rows.iter() {
-            body = body.child(Self::pane_row(row, room, line, cx));
-        }
-        // After everything it has read: the edge says they wait, and so do the
-        // words over them.
-        for (id, text) in queued {
-            body = body.child(talk_rows::own(
-                format!("code-agent-queued-{}-{id}", row.id),
-                QUEUED,
-                talk_rows::plain_words(
-                    SharedString::from(format!("code-agent-queued-{}-{id}-words", row.id)),
-                    text,
-                ),
-                true,
-                cx,
-            ));
+        for line in lines.iter() {
+            body = body.child(Self::tail_line(line, cx));
         }
         // The lines stand in a layer over the tail's room, so however many there
         // are they scroll inside it and never make the pane, or its row, taller.
@@ -1664,115 +1498,45 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// One row of a pane's tail, drawn from the chat kit's pieces.
-    fn pane_row(
-        row: &SessionRow,
-        room: Room,
-        line: &PaneRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        match line {
-            PaneRow::Line { line, you, lead } => {
-                let words = ("code-agent-line", line.key);
-                match (line.kind, *you) {
-                    (TailKind::Message, true) => talk_rows::own(
-                        format!("code-agent-own-{}-{}", row.id, line.key),
-                        format!("You to {}", tag(row)),
-                        talk_rows::plain_words(words, line.text.clone()),
-                        false,
-                        cx,
-                    ),
-                    // What another session wrote to this one says who wrote it
-                    // in its own first words: it stays at the near side.
-                    (TailKind::Message, false) => talk_rows::reply(
-                        room,
-                        None,
-                        talk_rows::reply_words(words, line.text.clone(), cx),
-                        cx,
-                    ),
-                    (TailKind::Reply | TailKind::Question { .. }, _) => {
-                        let caption = lead.then(|| {
-                            let who = match &row.model {
-                                Some(model) => format!("{} · {model}", row.who),
-                                None => row.who.clone(),
-                            };
-                            talk_rows::Caption {
-                                key: format!("code-agent-said-{}-{}", row.id, line.key).into(),
-                                engine: row.engine.clone(),
-                                lead: match row.number {
-                                    Some(number) => format!("#{number} {who}"),
-                                    None => who,
-                                }
-                                .into(),
-                                // No time: a tail's entry has none.
-                                rest: row.title.clone().into(),
-                            }
-                        });
-                        talk_rows::reply(
-                            room,
-                            caption,
-                            talk_rows::reply_words(words, line.text.clone(), cx),
-                            cx,
-                        )
-                    }
-                    (TailKind::Note { error }, _) => talk_rows::event(
-                        room,
-                        SharedString::from(format!("code-agent-event-{}-{}", row.id, line.key)),
-                        error,
-                        talk_rows::plain_words(words, line.text.clone()),
-                        cx,
-                    )
-                    .into_any_element(),
-                    // A step that is not over stands alone on the rail. One that
-                    // waits has the waiting colour, and its words say it waits.
-                    (TailKind::Step(state), _) => {
-                        let step = design::step_row(
-                            None,
-                            talk_rows::plain_words(words, line.text.clone()),
-                            None,
-                            false,
-                            cx,
-                        );
-                        let step = match state {
-                            StepState::Failed => step.text_color(cx.theme().danger),
-                            StepState::Waiting => step.text_color(cx.theme().warning),
-                            StepState::Running | StepState::Done | StepState::NotRun => step,
-                        };
-                        talk_rows::steps(room, [step.into_any_element()], cx)
-                    }
-                }
+    pub(super) fn tail_line(line: &TailLine, cx: &App) -> AnyElement {
+        let t = design::tokens(cx);
+        let (role, colour) = match line.kind {
+            TailKind::Message | TailKind::Reply | TailKind::Question { .. } => {
+                (TextRole::Body, cx.theme().foreground)
             }
-            PaneRow::Steps {
-                first,
-                words,
-                failed,
-                steps,
-            } => {
-                let (id, first) = (row.id.clone(), *first);
-                let fold = talk_rows::steps_fold(
-                    format!("code-agent-steps-{}-{first}", row.id),
-                    steps.is_some(),
-                    words,
-                    *failed,
-                    cx,
-                )
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    view.toggle_pane_steps(&id, first, cx);
-                }));
-                let list = steps.as_deref().map(|steps| {
-                    talk_rows::steps_list(
-                        SharedString::from(format!("code-agent-steps-open-{}-{first}", row.id)),
-                        steps,
-                        cx,
-                    )
-                });
-                talk_rows::steps(
-                    room,
-                    std::iter::once(fold.into_any_element()).chain(list),
-                    cx,
-                )
+            TailKind::Step(StepState::Failed) | TailKind::Note { error: true } => {
+                (TextRole::Caption, cx.theme().danger)
             }
+            TailKind::Step(StepState::Waiting) => (TextRole::Caption, cx.theme().warning),
+            TailKind::Step(StepState::Running | StepState::Done | StepState::NotRun)
+            | TailKind::Note { error: false } => (TextRole::Caption, t.text_secondary),
+        };
+        let text = div()
+            .w_full()
+            .min_w_0()
+            .sovra_text(role, cx)
+            .text_color(colour)
+            .child(
+                gpui_kit::component::text::TextView::markdown(
+                    ("code-agent-line", line.key),
+                    line.text.clone(),
+                )
+                .selectable(true)
+                .scrollable(false),
+            );
+        match line.kind {
+            // What the agent was told stands apart from what it wrote by a bar at
+            // its side, not by colour.
+            TailKind::Message => text
+                .pl(t.space.small)
+                .border_l_2()
+                .border_color(t.material_border),
+            TailKind::Reply
+            | TailKind::Step(_)
+            | TailKind::Question { .. }
+            | TailKind::Note { .. } => text,
         }
+        .into_any_element()
     }
 
     /// Everything the agent waits for, whole: it wraps, and scrolls in its own
@@ -2051,15 +1815,12 @@ impl CodeView {
         Some((files.into_any_element(), rest))
     }
 
-    /// The pane's own message box: the glass pill with who the words are for,
-    /// the words, and the round arrow. It holds the same draft as the agent's
+    /// The pane's own message box. It holds the same draft as the agent's
     /// conversation does, so nothing typed here is lost by opening it.
     fn pane_box(
         &self,
         row: &SessionRow,
         draft: &Entity<TextareaState>,
-        shape: Shape,
-        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
@@ -2076,61 +1837,44 @@ impl CodeView {
             (1, _) => Some("1 message is waiting for it.".to_owned()),
             (waiting, _) => Some(format!("{waiting} messages are waiting for it.")),
         };
-        let focused = draft.read(cx).focus_handle(cx).is_focused(window);
-        let blank = draft.read(cx).value().trim().is_empty();
-        // Among several panes the number alone: a whole name would leave no
-        // room to type in a pane that narrow.
-        let name = match (shape, row.number) {
-            (Shape::Column, Some(number)) => format!("#{number}"),
-            (Shape::Column, None) | (Shape::Single | Shape::Open, _) => tag(row),
-        };
-        let chip = design::message_chip(
-            SharedString::from(format!("code-agent-to-{}", row.id)),
-            design::ChipKind::To,
-            Some("To"),
-            name,
-            cx,
-        );
-        let field = div()
-            .id(SharedString::from(format!("code-agent-draft-{}", row.id)))
-            .test_support()
-            .w_full()
-            .min_w_0()
-            .child(
-                Textarea::new(draft)
-                    .aria_label(format!("Message for {}", row.title))
-                    // The pill is the box: the words have no edge of their own.
-                    .appearance(false)
-                    .bordered(false)
-                    .w_full(),
-            );
-        // It can be pressed with nothing written, as before: the page then says
-        // what is missing.
-        let send = design::send_button_pressable(format!("code-agent-send-{}", row.id), !blank, cx)
-            .accessibility_label(format!("Send to {}", row.title))
-            .tooltip("Send this message to the session (Enter)")
-            .on_click(cx.listener(move |view, _, window, cx| {
-                let prompt = input.read(cx).value().to_string();
-                view.submit(&id, prompt, window, cx);
-            }));
         v_flex()
             .w_full()
             .min_w_0()
             .flex_shrink_0()
             .gap(t.space.hair)
-            .child(talk_rows::pill(
-                SharedString::from(format!("code-agent-box-{}", row.id)),
-                focused,
-                chip,
-                field,
-                Some(send),
-                cx,
-            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_end()
+                    .gap(t.space.compact)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("code-agent-draft-{}", row.id)))
+                            .test_support()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Textarea::new(draft)
+                                    .aria_label(format!("Message for {}", row.title))
+                                    .w_full(),
+                            ),
+                    )
+                    .child(
+                        design::primary_button(format!("code-agent-send-{}", row.id), "Send", cx)
+                            .small()
+                            .flex_shrink_0()
+                            .accessibility_label(format!("Send to {}", row.title))
+                            .tooltip("Send this message to the session (Enter)")
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                let prompt = input.read(cx).value().to_string();
+                                view.submit(&id, prompt, window, cx);
+                            })),
+                    ),
+            )
             .children(self.goal_choice_panel("card", &row.id, cx))
             .children(note.map(|note| {
-                talk_rows::quiet_words(note.clone(), cx)
-                    .flex_none()
-                    .w_full()
+                caption(note.clone(), cx)
                     .id(SharedString::from(format!("code-agent-waiting-{}", row.id)))
                     .test_support()
                     .role(Role::Status)

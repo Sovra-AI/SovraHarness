@@ -50,3 +50,18 @@
   pane and a private session are as wide as the chat's column. Nothing was taken away:
   every button, name and key is still there, and **Start** and **Send to 3 sessions**
   stay where they were.
+- **An open session in Code looks like the chat.** The conversation, the session's name
+  and the message box share one column, wider than before, with no band under the
+  conversation. The first reply to each request stands under the program's round mark
+  (the Sovra logo for Sovra's own helper) and one small line with its number, name,
+  model and folder; your request is a bubble at the right under "You to" and the
+  session, with read aloud, fork and go back beside it. Each step is a plain line on
+  one rail that runs down the whole turn, and only a step that waits for you is a card.
+  How a turn ended and what it changed are one quiet line with a round mark. The
+  message box rests as one rounded line (attach, how much the helper asks, your words,
+  what does the coding, the arrow) and becomes two rows when you write more, attach
+  something or the window is narrow; **Undo** and **Redo** are round buttons that say
+  their names. The goal is one quiet line over the box, and a message that waits is a
+  dashed bubble that says when it goes in. Long thinking scrolls in its own room.
+  Nothing was taken away: every button and name is still there, and a paired phone
+  reads two new lines (who answered, and "You to").
