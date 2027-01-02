@@ -277,6 +277,11 @@ Each activation has a fresh random generation. Bind pending requests to the
 generation and authenticated phone. Recheck permission immediately before input
 dispatch and before publishing a reply; stop/revoke invalidates queued work.
 Transport encryption cannot replace these application-level checks.
+
+To help find connection problems, the computer's log records each phone request:
+its kind, how long the answer took, whether it was sent and, for a refusal, the
+error code. Successful requests are logged at debug level. The log never holds
+what a request asked for or what the answer contained.
 While a pairing invitation is available, existing phones cannot inspect, capture
 screenshots or send input: a screenshot must not reveal the new bearer invitation.
 Control resumes once pairing consumes the invitation or it expires.
