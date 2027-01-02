@@ -210,6 +210,10 @@ Floating controls in the bottom corner give you one-click jumps:
 - **Jump to latest** appears whenever you scroll up and returns you to the
   newest message. In a narrow chat, look for the down arrow pointing at a line.
 
+When there is very little space above the message box, the floating controls
+hide so you can still press buttons in the conversation. Use the scrollbar
+or the keyboard to move around.
+
 You can also use the keyboard without leaving the message box (unless skill
 help or the model picker is open):
 

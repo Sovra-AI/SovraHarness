@@ -131,6 +131,31 @@ fn press_on_the_card(desk: &Desk, cx: &mut TestAppContext, name: &'static str) {
                 .find(|id| there(window, id.clone()));
             if let Some(id) = part {
                 reveal(window, id.clone(), cx);
+                // Scroll the whole button clear of the floating navigation controls.
+                let part = window.find(id.clone()).bounds();
+                if ["chat-jump-latest", "chat-nav-pill"]
+                    .into_iter()
+                    .any(|overlay| {
+                        window
+                            .try_find(overlay)
+                            .is_some_and(|control| control.bounds().intersects(&part))
+                    })
+                {
+                    let chat = window.find("chat-scroll-area").bounds();
+                    let delta = point(px(0.), chat.top() - part.top());
+                    window.scroll("chat-scroll-area", ScrollDelta::Pixels(delta), cx);
+                    window.render_frame(cx);
+                }
+                let button = window.find(id.clone()).bounds();
+                for overlay in ["chat-jump-latest", "chat-nav-pill"] {
+                    if let Some(control) = window.try_find(overlay) {
+                        assert!(
+                            !control.bounds().intersects(&button),
+                            "{name} at {button:?} is behind {overlay} {:?}",
+                            control.bounds()
+                        );
+                    }
+                }
                 window.click(id, cx);
                 return;
             }

@@ -169,7 +169,9 @@ shifts the pill buttons. In a compact pane the button uses a labeled down arrow
 beside the other icons. The toolbar blocks clicks on the message behind it and
 lets the mouse wheel scroll the chat. The last row leaves room for the toolbar
 below the reply so its actions remain reachable at the end. A delivery review with no messages has
-no toolbar.
+no toolbar. When the conversation pane has less than two action buttons and
+a small gap of height, the scrollbar and keyboard shortcuts remain available
+and the floating controls hide to leave space for the message.
 
 In the Chat pane, `Alt+Up` (previous message), `Alt+Down` (next message),
 `Alt+Home` / `Alt+PageUp` (jump to top), `Alt+End` / `Alt+PageDown` (jump to

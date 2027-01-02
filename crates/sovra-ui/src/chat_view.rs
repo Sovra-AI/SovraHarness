@@ -1181,7 +1181,12 @@ fn render_transcript(
     let following_tail = chat.list.is_following_tail();
     // A pending delivery can fill the pane even when there is no chat to step through.
     let show_navigation = !state.messages.is_empty() && nav.scrollable;
-    let show_controls = show_navigation || !following_tail;
+    // The project heading can leave less than two buttons of height at large text
+    // sizes. Leave that space to the message and keep the scrollbar and shortcuts.
+    let height = chat.list.viewport_bounds().size.height;
+    let room = (t.board.action + t.board.action + t.space.small).to_pixels(window.rem_size());
+    let show_controls =
+        (show_navigation || !following_tail) && (height == px(0.) || height >= room);
     let compact = design::WidthClass::of(chat.list.viewport_bounds().size.width, window)
         == design::WidthClass::Compact;
     let is_rtl = design::is_rtl(cx);
