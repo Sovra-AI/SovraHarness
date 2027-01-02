@@ -375,3 +375,150 @@ async fn with_web_search_on_tasks_and_chats_use_the_window_as_before() {
     let (done, offered) = this.browsed();
     assert!(done > 0 && offered);
 }
+
+/// An AI that writes a research plan and refuses everything after it, so nothing is
+/// ever looked up by this test.
+fn ai_that_only_plans() -> Server {
+    Server::concurrent(|request: &Request| {
+        if request.path == "/v1/models" {
+            return Reply::json(
+                &json!({"data":[{"id":"chat-model","supported_parameters":["tools"],"output_modalities":["text"]}]}),
+            );
+        }
+        if !request.body.to_string().contains("Create a research plan") {
+            return Reply {
+                status: 400,
+                ..Reply::json(&json!({"error":{"message":"only plans here"}}))
+            };
+        }
+        let chunk = |delta: serde_json::Value, why: serde_json::Value| {
+            json!({"id":"c","object":"chat.completion.chunk","created":1,"model":"chat-model",
+                "choices":[{"index":0,"delta":delta,"finish_reason":why}]})
+        };
+        let plan = "- [RESEARCH] Compare running costs\n- [DELIVERABLE] Write a table\n";
+        Reply {
+            status: 200,
+            content_type: "text/event-stream",
+            tail: None,
+            body: format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                chunk(json!({"role":"assistant","content":plan}), json!(null)),
+                chunk(json!({}), json!("stop")),
+            ),
+        }
+    })
+}
+
+/// The plan waits for the person. What counts is the switch when they press Start, on
+/// this window or on a paired phone: both send the same command.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_research_plan_that_waited_starts_only_while_web_search_is_on() {
+    use sovra_core::{
+        AgUiEvent, LiveActivity, ResearchBoard, ResearchCommand, ResearchLaunchConfig,
+        ResearchPhase, ResearchPreferences,
+    };
+    async fn board(
+        computer: &Computer,
+        fits: impl Fn(&ResearchBoard) -> bool,
+    ) -> (String, ResearchBoard) {
+        until(computer, |event| match event {
+            Event::AgUi {
+                session_id,
+                event:
+                    AgUiEvent::ActivitySnapshot {
+                        activity: LiveActivity::Research(board),
+                        ..
+                    },
+            } if fits(board) => Some((session_id.clone(), board.clone())),
+            _ => None,
+        })
+        .await
+    }
+    let server = ai_that_only_plans();
+    let (services, _models) = with_ai_and_memory(&server, &Arc::new(Diary::default()));
+    let computer = Computer::open_serving(
+        &Arc::new(Network::default()),
+        190,
+        None,
+        Arc::default(),
+        Arc::default(),
+        services,
+    );
+    choose_the_ai(&computer).await;
+    let switch = async |on: bool| {
+        (computer.client)
+            .send(Command::Models(ModelCommand::SetAgentSettings {
+                settings: AgentSettings {
+                    web_search_enabled: on,
+                    ..AgentSettings::default()
+                },
+            }))
+            .expect("accepted");
+        until(&computer, |event| match event {
+            Event::Models(ModelEvent::PreferencesChanged(saved)) => {
+                (saved.agent_settings.web_search_enabled == on).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    };
+    switch(true).await;
+    // "Always pause": the plan waits until the person presses Start.
+    let waits = ResearchPreferences {
+        countdown_secs: None,
+        ..ResearchPreferences::default()
+    };
+    (computer.client)
+        .send(Command::Models(ModelCommand::SetResearchPreferences {
+            preferences: waits.clone(),
+        }))
+        .expect("accepted");
+    until(&computer, |event| match event {
+        Event::Models(ModelEvent::PreferencesChanged(saved)) => {
+            (saved.research == waits).then_some(())
+        }
+        _ => None,
+    })
+    .await;
+
+    let mut window = WorkspaceState::new(190);
+    let prompt = window
+        .submit_prompt("/deep-research Compare heat pumps and gas boilers")
+        .expect("sent");
+    (computer.client)
+        .send(window.prompt_command(&prompt))
+        .expect("accepted");
+    let (session_id, plan) = board(&computer, |board| {
+        board.phase == ResearchPhase::Reviewing && board.countdown.is_some()
+    })
+    .await;
+    let start = || {
+        Command::Research(ResearchCommand::StartNow {
+            session_id: session_id.clone(),
+            run_id: plan.run_id.clone(),
+            config: ResearchLaunchConfig {
+                depth: waits.default_depth,
+                team_size: waits.team_size,
+                helper_mode: waits.helper_mode,
+                selected_helpers: Vec::new(),
+                enabled_goal_ids: Vec::new(),
+                focus_note: String::new(),
+                countdown_secs: None,
+                save_as_default: false,
+            },
+        })
+    };
+
+    switch(false).await;
+    computer.client.send(start()).expect("accepted");
+    let (_, held) = board(&computer, |_| true).await;
+    assert_eq!(held.phase, ResearchPhase::Reviewing, "{held:?}");
+    assert!(held.countdown.is_some_and(|countdown| countdown.paused));
+    assert!(held.status.contains(WHERE_TO_TURN_IT_ON), "{}", held.status);
+    assert_eq!(held.goals, plan.goals, "the plan is kept");
+
+    switch(true).await;
+    computer.client.send(start()).expect("accepted");
+    let (_, begun) = board(&computer, |_| true).await;
+    assert_eq!(begun.phase, ResearchPhase::Researching, "{begun:?}");
+}

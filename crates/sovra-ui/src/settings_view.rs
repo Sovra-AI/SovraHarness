@@ -1265,7 +1265,7 @@ impl ModelsView {
                         })),
                 )
                 .child(caption(
-                    "Lets Sovra search the internet for you in chat, in Code and in scheduled tasks, for things like today's news or the weather. While this is off, scheduled tasks that look something up wait and send nothing, and a task that runs by itself never opens Chrome. In a chat, Sovra opens Chrome only when you ask for the browser or give a web address to open. Plugins and services you connected keep working.",
+                    "Lets Sovra search the internet for you in chat, in Code and in scheduled tasks, for things like today's news or the weather. While this is off, scheduled tasks that look something up wait and send nothing, and a task that runs by itself never opens Chrome. In a chat, Sovra opens Chrome only when you ask for the browser or give a web address to open. Plugins and services you connected keep working. Coding programs such as Claude and Codex have a web search of their own: New session in Code says whether this switch turns it off.",
                     cx,
                 )),
         )

@@ -300,6 +300,12 @@ impl ModelsRuntime {
         }
     }
 
+    /// Asks the Web search switch as it stands at that moment.
+    pub(crate) fn web_search_allowed(&self) -> sovra_adk::WebSearchAllowed {
+        let on = Arc::clone(&self.web_search_enabled);
+        Arc::new(move || on.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     pub(crate) fn save_research_hook(&self) -> sovra_adk::SaveResearchPreferencesHook {
         let commands = self.commands.clone();
         let prefs = self.research_preferences.clone();

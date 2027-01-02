@@ -217,9 +217,29 @@ Never change, commit in, or reset the project folder itself: only your own copy.
     )
 }
 
+const WORKING_NOW: &str =
+    "This session is working right now. Wait for it to finish, or stop it, then ask again.";
+
 /// Whether the agent can be sent [`fit_request`] or [`update_request`] now. `busy`
 /// is whether a turn of its is running.
 pub fn may_ask(card: Option<&AgentCard>, busy: bool) -> Result<(), &'static str> {
+    let card = with_a_copy(card)?;
+    if busy || matches!(card.state, AgentState::Working | AgentState::NeedsYou) {
+        return Err(WORKING_NOW);
+    }
+    Ok(())
+}
+
+/// The same for a program in its own screen. One that has finished waits there for the
+/// person's next words, so waiting is the moment to ask.
+pub fn may_ask_in_its_screen(card: Option<&AgentCard>) -> Result<(), &'static str> {
+    if with_a_copy(card)?.state == AgentState::Working {
+        return Err(WORKING_NOW);
+    }
+    Ok(())
+}
+
+fn with_a_copy(card: Option<&AgentCard>) -> Result<&AgentCard, &'static str> {
     let card = card.ok_or("This session is no longer open.")?;
     if card.archived {
         return Err("This session was archived. Resume it first.");
@@ -229,12 +249,7 @@ pub fn may_ask(card: Option<&AgentCard>, busy: bool) -> Result<(), &'static str>
             "This session works in the project itself, so it already has the project's latest work.",
         );
     }
-    if busy || matches!(card.state, AgentState::Working | AgentState::NeedsYou) {
-        return Err(
-            "This session is working right now. Wait for it to finish, or stop it, then ask again.",
-        );
-    }
-    Ok(())
+    Ok(card)
 }
 
 /// The question **Save these changes** asks before anything is saved: every file it

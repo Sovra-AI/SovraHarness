@@ -68,6 +68,10 @@ pub struct Signals {
 /// spinner or a timer several times a second; one that waits draws nothing.
 pub const QUIET_MS: u64 = 2_000;
 
+/// Said instead of typing a message into a program that rang for the person: Enter
+/// could take the answer it has highlighted, such as "Yes".
+pub const ANSWER_IT_FIRST: &str = "This program is waiting for your answer in its own screen. Answer it there, then send your message.";
+
 /// The longest line [`working_on`] gives, in characters.
 pub const MAX_WORKING_ON: usize = 80;
 
