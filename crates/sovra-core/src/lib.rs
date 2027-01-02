@@ -242,6 +242,6 @@ pub use web_search::{
     rank_search_outcomes, strip_html, wikipedia_article_url,
 };
 pub use workspace::{
-    MessageWaits, NavTab, Pressed, ScreenRoute, TaskChat, TourStep, UserProfile, WorkspaceState,
-    window_title,
+    EarlierWords, MessageWaits, NavTab, Pressed, ScreenRoute, TaskChat, TourStep, UserProfile,
+    WorkspaceState, window_title,
 };

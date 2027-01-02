@@ -370,6 +370,7 @@ fn render_code_offer(
         .device
         .map_or_else(String::new, |device| format!("For your {}. ", device.name));
     let detail = format!("{board}You choose where it is saved, then the coding helper starts.");
+    let offer = offer.clone();
     h_flex()
         .id(("code-offer", index))
         .test_support()
@@ -406,8 +407,9 @@ fn render_code_offer(
                 .small()
                 .icon(Icon::new(IconName::Code))
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    let project = shell.state.project_offered(&offer);
                     let chat_pi = shell.chat_pi_reference();
-                    shell.route_project(project.clone(), chat_pi.as_ref(), cx);
+                    shell.route_project(project, chat_pi.as_ref(), cx);
                 })),
         )
 }

@@ -1420,8 +1420,9 @@ impl Shell {
                             && *session_id == shell.state.session_id
                             && shell.state.showing_chat()
                         {
+                            let project = shell.state.project_offered(offer);
                             let chat_pi = shell.chat_pi_reference();
-                            shell.route_project(offer.project(), chat_pi.as_ref(), cx);
+                            shell.route_project(project, chat_pi.as_ref(), cx);
                         }
                         // Google's consent page opens in the person's own browser.
                         if let sovra_core::Event::Google(event) = &event {
@@ -2616,10 +2617,8 @@ impl Shell {
             };
             sovra_core::code::entry::device_target(model, bound.as_ref(), &setups)
         });
-        let request = project.request.unwrap_or_default();
-        let name = project.folder_name;
         self.code_view
-            .update(cx, |view, cx| view.carry_project(request, device, name, cx));
+            .update(cx, |view, cx| view.carry_project(project, device, cx));
         self.select_tab(NavTab::Code, cx);
     }
 
@@ -2642,7 +2641,11 @@ impl Shell {
         let typed = self.composer_input.read(cx).value().trim().to_owned();
         // A shortcut being typed is not a description of the project.
         let shortcut_or_empty = typed.is_empty() || typed.starts_with('/');
-        let request = (!shortcut_or_empty).then_some(typed);
+        let request = (!shortcut_or_empty)
+            .then(|| self.state.words_for_code(&typed, self.the_box_is_typed(cx)))
+            .flatten();
+        // What can be a group's stays in the box.
+        let left_out = !shortcut_or_empty && request.is_none();
         if request.is_some() {
             self.clear_composer(window, cx);
         }
@@ -2650,7 +2653,10 @@ impl Shell {
             service_id: Some(service_id.to_owned()),
         };
         self.route_project(
-            sovra_core::code::entry::NewProject::new(request, model),
+            sovra_core::code::entry::NewProject {
+                left_out,
+                ..sovra_core::code::entry::NewProject::new(request, model)
+            },
             Some(&chat_pi),
             cx,
         );
@@ -2700,31 +2706,6 @@ impl Shell {
             .filter_map(|service| {
                 sovra_core::raspberry_pi::service_setup(service)
                     .map(|setup| (service.id.clone(), setup))
-            })
-            .collect()
-    }
-
-    /// The conversation before the message being sent, as text, for
-    /// [`sovra_core::code::entry::code_entry`]. A Pi card counts as naming its board.
-    pub(crate) fn earlier_for_code_entry(&self) -> Vec<String> {
-        let skip = self
-            .state
-            .messages
-            .len()
-            .saturating_sub(sovra_core::code::entry::EARLIER_MESSAGES);
-        self.state.messages[skip..]
-            .iter()
-            .map(|message| {
-                let boards = message.widgets.iter().filter_map(|widget| match widget {
-                    sovra_core::AgUiWidget::RaspberryPi { board_id, .. } => {
-                        sovra_core::raspberry_pi::board(board_id).map(|board| board.name)
-                    }
-                    _ => None,
-                });
-                std::iter::once(message.text.as_str())
-                    .chain(boards)
-                    .collect::<Vec<_>>()
-                    .join(". ")
             })
             .collect()
     }
@@ -3648,6 +3629,7 @@ impl Shell {
                     return;
                 }
                 if let sovra_core::skills::SkillKind::Action(action) = invocation.skill.kind {
+                    self.note_put_back(invocation.arguments);
                     self.run_skill_action(action, invocation.arguments, window, cx);
                     return;
                 }
@@ -3721,13 +3703,16 @@ impl Shell {
             .skills
             .find(sovra_core::CODING_SKILL)
             .is_some_and(|skill| skill.enabled);
+        // So do words that nobody typed and that can hold what a group shared.
+        let typed = self.state.person_types();
         if self.state.room == sovra_core::teams::TeamRoom::Ordinary
             && !self.state.talks_about_a_workflow()
             && !self.state.is_local_project_request(&text)
             && !self.state.is_project_document_request(&text)
+            && let Some(text) = self.state.words_for_code(&text, typed)
         {
             // The last few messages say what "it" is in "start a project on it".
-            let earlier = self.earlier_for_code_entry();
+            let earlier = self.state.earlier_for_code().messages;
             let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
             if let Some((_, plan)) =
                 sovra_core::code_preparation::project_entry(&text, &earlier, coding_enabled)
