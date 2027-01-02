@@ -3,7 +3,8 @@
   **Jump to top**, **Previous message**, a message position counter (when the
   window is tall enough), and **Next message**. **Jump to latest** appears
   beside the pill when you scroll up so the pill buttons never shift under the
-  pointer. Earlier messages now load ahead of time as you scroll near the top,
+  pointer. In narrow chats the button shows a down arrow. Clicking the controls
+  leaves the message underneath alone. Earlier messages now load ahead of time as you scroll near the top,
   **Jump to top** loads the whole conversation right away, and keyboard
   shortcuts (**Alt+Up**, **Alt+Down**, **Alt+Home** / **Alt+Page Up**,
   **Alt+End** / **Alt+Page Down**, and **Shift+Page Up** / **Shift+Page Down**)

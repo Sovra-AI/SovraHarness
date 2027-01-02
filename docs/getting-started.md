@@ -208,7 +208,7 @@ Floating controls in the bottom corner give you one-click jumps:
 - **Previous message** and **Next message** step one message at a time, with a
   message counter between them when the window has room.
 - **Jump to latest** appears whenever you scroll up and returns you to the
-  newest message.
+  newest message. In a narrow chat, look for the down arrow pointing at a line.
 
 You can also use the keyboard without leaving the message box (unless skill
 help or the model picker is open):

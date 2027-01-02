@@ -926,7 +926,6 @@ impl ChatPresentation {
             None
         };
         let next_message = navigation::next_target(&navigable, current_msg, following_tail);
-        let can_jump_next = next_message.is_some() || can_scroll_down;
         let current_position = navigation::position_of(&navigable, current_msg);
         navigation::NavState {
             scrollable,
@@ -934,7 +933,6 @@ impl ChatPresentation {
             can_scroll_down,
             prev_message,
             next_message,
-            can_jump_next,
             current_position,
         }
     }
@@ -1104,6 +1102,7 @@ fn render_nav_pill(
         .filter(|&(_, total)| total >= 2);
     h_flex()
         .id("chat-nav-pill")
+        .block_mouse_except_scroll()
         .test_support()
         .role(Role::Toolbar)
         .aria_label("Conversation navigation")
@@ -1158,7 +1157,7 @@ fn render_nav_pill(
                 "chat-next-message",
                 IconName::ChevronDown,
                 "Next message (Alt+Down)",
-                !nav.can_jump_next,
+                nav.next_message.is_none() && !nav.can_scroll_down,
                 cx,
             )
             .on_click(cx.listener(|shell, _, window, cx| {
@@ -1180,7 +1179,11 @@ fn render_transcript(
     let t = design::tokens(cx);
     let nav = chat.nav_state(state, window, cx);
     let following_tail = chat.list.is_following_tail();
-    let show_controls = nav.scrollable || !following_tail;
+    // A pending delivery can fill the pane even when there is no chat to step through.
+    let show_navigation = !state.messages.is_empty() && nav.scrollable;
+    let show_controls = show_navigation || !following_tail;
+    let compact = design::WidthClass::of(chat.list.viewport_bounds().size.width, window)
+        == design::WidthClass::Compact;
     let is_rtl = design::is_rtl(cx);
     div()
         .id("chat-scroll-area")
@@ -1208,16 +1211,31 @@ fn render_transcript(
         .children(show_controls.then(|| {
             h_flex()
                 .absolute()
-                .bottom(t.space.small)
+                .bottom(if short_window {
+                    t.space.hair
+                } else {
+                    t.space.small
+                })
                 .when(is_rtl, |el| el.left(t.space.large).flex_row_reverse())
                 .when(!is_rtl, |el| el.right(t.space.large))
                 .items_center()
                 .gap(t.space.small)
                 .child(chat.covered.probe(&chat.list))
                 .children((!following_tail).then(|| {
-                    design::floating_button("chat-jump-latest", "Jump to latest", cx)
-                        .icon(IconName::ArrowDownToLine)
-                        .small()
+                    let latest = if compact && show_navigation {
+                        design::quiet_icon_button(
+                            "chat-jump-latest",
+                            IconName::ArrowDownToLine,
+                            "Jump to latest",
+                            cx,
+                        )
+                        .bg(t.elevated)
+                    } else {
+                        design::floating_button("chat-jump-latest", "Jump to latest", cx)
+                            .icon(IconName::ArrowDownToLine)
+                            .small()
+                    };
+                    latest
                         .accessibility_label("Jump to latest")
                         .tooltip("Jump to latest (Alt+End)")
                         .on_click(cx.listener(|shell, _, _, cx| {
@@ -1225,7 +1243,7 @@ fn render_transcript(
                             shell.refresh(cx);
                         }))
                 }))
-                .child(render_nav_pill(&nav, short_window, cx))
+                .children(show_navigation.then(|| render_nav_pill(&nav, short_window, cx)))
         }))
 }
 
@@ -1298,22 +1316,14 @@ pub(crate) fn render_chat_column(
                             let Shell { chat, state, .. } = shell;
                             chat.jump_to_next_message(state, window, cx)
                         }
-                        "home" | "pageup" => {
-                            if !shell.state.messages.is_empty() {
-                                let Shell { chat, state, .. } = shell;
-                                chat.jump_to_top(state, cx);
-                                true
-                            } else {
-                                false
-                            }
+                        "home" | "pageup" if !shell.state.messages.is_empty() => {
+                            let Shell { chat, state, .. } = shell;
+                            chat.jump_to_top(state, cx);
+                            true
                         }
-                        "end" | "pagedown" => {
-                            if !shell.chat.list.is_following_tail() {
-                                shell.chat.follow_latest();
-                                true
-                            } else {
-                                false
-                            }
+                        "end" | "pagedown" if !shell.chat.list.is_following_tail() => {
+                            shell.chat.follow_latest();
+                            true
                         }
                         _ => false,
                     }
@@ -1344,22 +1354,14 @@ pub(crate) fn render_chat_column(
                 let handled = match event.keystroke.key.as_str() {
                     "pageup" => shell.chat.scroll_page(true, window, cx),
                     "pagedown" => shell.chat.scroll_page(false, window, cx),
-                    "home" => {
-                        if !shell.state.messages.is_empty() {
-                            let Shell { chat, state, .. } = shell;
-                            chat.jump_to_top(state, cx);
-                            true
-                        } else {
-                            false
-                        }
+                    "home" if !shell.state.messages.is_empty() => {
+                        let Shell { chat, state, .. } = shell;
+                        chat.jump_to_top(state, cx);
+                        true
                     }
-                    "end" => {
-                        if !shell.chat.list.is_following_tail() {
-                            shell.chat.follow_latest();
-                            true
-                        } else {
-                            false
-                        }
+                    "end" if !shell.chat.list.is_following_tail() => {
+                        shell.chat.follow_latest();
+                        true
                     }
                     _ => false,
                 };
@@ -1629,6 +1631,13 @@ fn render_row(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> impl Into
             message_gap,
             message_gap,
         ),
+    };
+    // At the end there's no more scrolling to uncover a button behind the toolbar.
+    // Keep the final row's actions above it even while following a new reply.
+    let bottom = if index + 1 == chat.rows.len() && !state.messages.is_empty() {
+        t.board.action + t.space.hair + t.space.hair + t.space.small
+    } else {
+        bottom
     };
     h_flex()
         .w_full()
@@ -4050,7 +4059,7 @@ mod tests {
         ));
         let seg_text = format!(
             "First part {}\n\nSecond part {}",
-            "beta ".repeat(260),
+            "beta ".repeat(350),
             "gamma ".repeat(260)
         );
         thread
@@ -4058,7 +4067,7 @@ mod tests {
             .push(ChatMessage::assistant("a1", seg_text, "", Vec::new()));
         thread.messages.push(ChatMessage::user(
             "u2",
-            format!("Follow-up {}", "delta ".repeat(120)),
+            format!("Follow-up {}", "delta ".repeat(320)),
             "",
         ));
         events

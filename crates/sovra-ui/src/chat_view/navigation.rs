@@ -14,7 +14,6 @@ pub(super) struct NavState {
     pub(super) can_scroll_down: bool,
     pub(super) prev_message: Option<usize>,
     pub(super) next_message: Option<usize>,
-    pub(super) can_jump_next: bool,
     pub(super) current_position: Option<(usize, usize)>,
 }
 
@@ -124,7 +123,7 @@ mod tests {
     #[test]
     fn empty_chat_has_no_targets_or_position() {
         let nav = navigable_messages(&[], |_| false);
-        assert!(nav.is_empty());
+        assert_eq!(nav, [] as [usize; 0]);
         assert_eq!(prev_target(&nav, None, true, true), None);
         assert_eq!(prev_target(&nav, None, false, false), None);
         assert_eq!(next_target(&nav, None, false), None);
