@@ -562,8 +562,9 @@ impl Shell {
 /// The most lines the message box grows to before its text scrolls.
 pub(crate) const MOST_LINES: usize = 6;
 /// The same in a short window under the group this chat uses, which is always seen: a
-/// taller message would push **Send** out of view there.
-const LINES_UNDER_A_GROUP: usize = 3;
+/// taller message would push **Send** out of view there. The words of the pill stand
+/// at 15 on a taller line than before, so two of them take the room three did.
+const LINES_UNDER_A_GROUP: usize = 2;
 
 impl Shell {
     /// Gives the message box the lines there is room for, when that changed.
