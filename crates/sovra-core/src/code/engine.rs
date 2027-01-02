@@ -676,15 +676,34 @@ pub fn tui_command(
     let row = TUI.iter().find(|row| row.engine == engine)?;
     let mut command = vec![row.program];
     if let (Some(flag), Some(model)) = (row.model, given(model)) {
+        if !valid_terminal_model(model) {
+            return None;
+        }
         command.extend([flag, model]);
     }
+    let padded;
     if let Some(id) = given(resume) {
+        if id.starts_with('-') {
+            return None;
+        }
         command.extend([row.resume, id]);
     } else if let Some(prompt) = given(prompt) {
         command.extend(row.prompt);
-        command.push(prompt);
+        // These programs use different option parsers. Keep the request one
+        // argument and protect a leading dash even for a bulleted first line.
+        if prompt.starts_with('-') {
+            padded = format!(" {prompt}");
+            command.push(&padded);
+        } else {
+            command.push(prompt);
+        }
     }
     Some(command.into_iter().map(str::to_owned).collect())
+}
+
+/// Check before making a project copy or passing the model to an external CLI.
+pub fn valid_terminal_model(model: &str) -> bool {
+    !model.trim_start().starts_with('-') && !model.chars().any(char::is_control)
 }
 
 /// Whether `engine`'s own terminal interface can be started on a named model.
@@ -701,6 +720,9 @@ pub fn tui_continue(engine: &str, model: Option<&str>) -> Option<Vec<String>> {
     let mut command = vec![row.program];
     let model = model.map(str::trim).filter(|model| !model.is_empty());
     if let (Some(flag), Some(model)) = (row.model, model) {
+        if !valid_terminal_model(model) {
+            return None;
+        }
         command.extend([flag, model]);
     }
     command.extend(row.carry_on);
@@ -1534,6 +1556,20 @@ mod tests {
             words("claude|fix it\nand test it"),
             "a request stays one argument"
         );
+    }
+
+    #[test]
+    fn a_dash_at_the_start_of_a_request_is_text_for_every_program() {
+        for row in TUI {
+            let args = tui_command(row.engine, Some("  - check this"), None, None).unwrap();
+            let request = args.last().unwrap();
+            assert!(!request.starts_with('-'));
+            assert_eq!(request.trim(), "- check this");
+            if row.model.is_some() {
+                assert!(tui_command(row.engine, None, Some("--help"), None).is_none());
+                assert!(tui_continue(row.engine, Some("--help")).is_none());
+            }
+        }
     }
 
     #[test]

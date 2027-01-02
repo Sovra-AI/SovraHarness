@@ -870,6 +870,17 @@ version under the group write lock. Borrowed AI turns (`AdkHarness::through_grou
 disable tools and exclude `about_you`, personal memories, indexed files, and
 other groups' notes from requests sent to lending peers.
 
+### Coding programs in their own screens
+
+With [Use its own screen](code-tab.md#use-its-own-screen) on, Sovra starts the
+installed program in the session folder with your account's permissions.
+The program controls its own approvals, credentials, network access and tools.
+It can read or change files outside a project copy and run commands without
+asking Sovra. Requests and project content can go to its provider. The first
+request and model name are launch arguments, which may be visible to other
+local processes. Keep secrets out of them. Review the program's own settings
+and trust prompts before using this mode.
+
 ### Interactive project terminal
 
 [Terminal](code-tab.md#project-terminal) uses the existing local

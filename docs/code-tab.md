@@ -359,8 +359,13 @@ instead, like Sovra's own helper.
   the program is not running and **Resume** starts it again on the newest
   conversation it had in that session's folder. If it has none there, it starts
   fresh. A model typed when the session began is not remembered for **Resume**.
-- Sovra's own controls for how much a helper asks do not apply: the program asks
-  and remembers in its own way.
+- The program uses its own permissions. It can run commands or change files
+  without asking Sovra, even outside the project copy. Check its settings
+  before you start. Switch off **Use its own screen** to see **How much it
+  asks first** in Sovra.
+- You can start the request with a bulleted list. In the model box, enter
+  only a model name. Keep secrets out of both boxes because other programs
+  on your computer may see the launch arguments.
 - On a phone the session is listed with its name and counts in what needs you. Its
   screen is on the computer.
 

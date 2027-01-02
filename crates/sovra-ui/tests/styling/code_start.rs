@@ -805,6 +805,8 @@ fn switching_project_in_new_agent_uses_its_own_helper_and_permissions(cx: &mut T
     let desk = desk_with(cx, SIZES[2], &[first, second]);
     open_new_agent(&desk, cx);
     desk.draw(cx, |window, cx| {
+        window.click("code-new-agent-screen", cx);
+        window.render_frame(cx);
         assert_eq!(
             label(window, "code-new-agent-mode"),
             "How much it asks first: Auto"
@@ -829,7 +831,7 @@ fn switching_project_in_new_agent_uses_its_own_helper_and_permissions(cx: &mut T
         CodeCommand::StartAgent(AgentStart {
             folder: "/projects/shop".into(),
             engine: Some("codex".into()),
-            surface: sovra_core::code::Surface::Terminal,
+            surface: sovra_core::code::Surface::Transcript,
             ..start(false, StartingPoint::Ask)
         })
     );
@@ -870,6 +872,9 @@ fn helper_discovery_keeps_the_mode_and_helper_chosen_for_this_project(cx: &mut T
     desk.draw(cx, |window, cx| {
         window.input("Add a photo page", cx);
         window.click("code-new-agent-who-codex", cx);
+        window.render_frame(cx);
+        window.click("code-new-agent-screen", cx);
+        window.render_frame(cx);
         window.click("code-new-agent-mode", cx);
         window.render_frame(cx);
         window.input("Plan only", cx);
@@ -894,7 +899,7 @@ fn helper_discovery_keeps_the_mode_and_helper_chosen_for_this_project(cx: &mut T
         CodeCommand::StartAgent(AgentStart {
             mode: PermissionMode::Plan,
             engine: Some("codex".into()),
-            surface: sovra_core::code::Surface::Terminal,
+            surface: sovra_core::code::Surface::Transcript,
             ..start(false, StartingPoint::Ask)
         })
     );

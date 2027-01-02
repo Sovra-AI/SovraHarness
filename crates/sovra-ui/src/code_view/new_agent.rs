@@ -717,6 +717,7 @@ impl CodeView {
             .clone()
             .map(|asked| self.start_question(&asked, window, cx));
         let asking = question.is_some();
+        let own_screen = has_own_screen(&chosen) && self.new_agent.own_screen.unwrap_or(true);
         let reviewing = matches!(self.new_agent.brief, ProjectBrief::Reviewing);
         let title = if reviewing {
             "Review your project"
@@ -841,19 +842,21 @@ impl CodeView {
                             .size_full(),
                         cx,
                     ))
-                    .child(labelled(
-                        "code-new-agent-mode-field",
-                        "How much it asks first",
-                        Select::new(&self.new_agent.modes)
-                            .cursor_pointer()
-                            .id("code-new-agent-mode")
-                            .accessibility_label(format!(
-                                "How much it asks first: {}",
-                                self.new_agent.mode.unwrap_or_default().label()
-                            ))
-                            .size_full(),
-                        cx,
-                    ))
+                    .children((!own_screen).then(|| {
+                        labelled(
+                            "code-new-agent-mode-field",
+                            "How much it asks first",
+                            Select::new(&self.new_agent.modes)
+                                .cursor_pointer()
+                                .id("code-new-agent-mode")
+                                .accessibility_label(format!(
+                                    "How much it asks first: {}",
+                                    self.new_agent.mode.unwrap_or_default().label()
+                                ))
+                                .size_full(),
+                            cx,
+                        )
+                    }))
                     .child(
                         design::button(
                             "code-new-agent-folder",
@@ -1210,16 +1213,15 @@ impl CodeView {
         let name = sovra_core::code::engine::engine_name(Some(chosen));
         let own_screen = self.new_agent.own_screen.unwrap_or(true);
         let takes_model = sovra_core::code::engine::tui_takes_model(chosen);
-        let hint = if own_screen && takes_model {
+        let hint = if own_screen {
+            let model_hint = if takes_model {
+                String::new()
+            } else {
+                format!(" Choose its model inside {name}.")
+            };
             format!(
-                "{name} runs here as it does in your own terminal, with all of its own \
-                 commands and keys. Sovra shows when it is working and when it waits for you."
-            )
-        } else if own_screen {
-            format!(
-                "{name} runs here as it does in your own terminal, with all of its own \
-                 commands and keys. Sovra shows when it is working and when it waits for you. \
-                 Choose its model inside {name}."
+                "{name} runs here as it does in your own terminal. It uses its own permissions \
+                 and can change files or run commands without asking Sovra.{model_hint}"
             )
         } else {
             format!("{name} answers in Sovra's conversation, like Sovra's own helper.")

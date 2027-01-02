@@ -70,6 +70,12 @@ impl Actor {
         if start.prompt.len() > MAX_PROMPT_BYTES {
             return Err("This request is over 64 KiB. Shorten it and try again.".into());
         }
+        if start.surface == Surface::Terminal
+            && let Some(model) = &start.engine_model
+            && !sovra_core::code::engine::valid_terminal_model(model)
+        {
+            return Err("Enter just the model name or leave it blank.".into());
+        }
         if start.folder.trim().is_empty() {
             return Err("Choose the project it should work on.".into());
         }

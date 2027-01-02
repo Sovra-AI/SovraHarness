@@ -1,0 +1,1 @@
+- **New session** explains when a coding program uses its own permissions and hides the Sovra approval setting in that mode. A first request starting with a dash stays part of the message.

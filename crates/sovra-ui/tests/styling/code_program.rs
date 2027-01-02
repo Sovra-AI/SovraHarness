@@ -381,6 +381,8 @@ fn new_session_offers_its_own_screen_to_the_helpers_that_have_one_at_every_size(
                     "{at}: {}",
                     label(window, "code-new-agent-screen-hint")
                 );
+                assert!(window.try_find("code-new-agent-mode").is_none(), "{at}");
+                assert!(label(window, "code-new-agent-screen-hint").contains("own permissions"));
                 shown(window, "code-new-agent-engine-model", &at, cx);
                 let field = window.find("code-new-agent-engine-model-field").bounds();
                 let input = window.find("code-new-agent-engine-model").bounds();
@@ -394,6 +396,7 @@ fn new_session_offers_its_own_screen_to_the_helpers_that_have_one_at_every_size(
                 shown(window, "code-new-agent-screen", &at, cx);
                 window.click("code-new-agent-screen", cx);
                 window.render_frame(cx);
+                assert!(window.try_find("code-new-agent-mode").is_some(), "{at}");
                 assert!(
                     window
                         .try_find("code-new-agent-engine-model-field")
