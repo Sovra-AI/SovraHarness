@@ -134,13 +134,16 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   group**: nobody you chose in the group before stays chosen.
 - **Sharing says whose words something can hold.** An answer, something saved or a
   schedule that the AI wrote with what Family shares can hold Family's words. If you
-  choose people who may not have seen that, the sheet says so above the button: "This was
-  written with what Family shares. Work has not seen that." The button then reads **Share
-  with Work anyway**. It stays your decision, and nothing goes before you press it. The
-  same holds inside one group, when only some people there have seen what something was
-  written with. A button that shares in one press opens the sheet first then. Sovra cannot
-  say it for answers and saved work from before it kept this, or for a copy you saved
-  from **Groups → Shared**.
+  choose people who may not have seen that, the sheet says so above the button: "This
+  was written with what Family shares. Work has not seen that." The button then reads
+  **Share with Work anyway**. It stays your decision, and nothing goes before you
+  press it. The same holds inside one group, when only some people there have seen
+  what something was written with. A button that shares in one press opens the sheet
+  first then. Sovra cannot say it for answers and saved work from before it kept this,
+  or for a copy you saved from **Groups → Shared**. A phone shares a message's text as
+  a note without saying it. When you send a copy of a project to other people in the
+  same group, Sovra does not say that its description or tasks came from only some of
+  that group; you see the whole text before you send it.
 - **One press only with one group.** **Share with my group** on a helper or a
   skill, **Share with <group>** on something saved, and the quick share on a saved
   detail are there when you are in one group. With more, **Share…** asks which
