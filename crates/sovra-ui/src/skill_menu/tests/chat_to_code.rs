@@ -31,9 +31,16 @@ struct Desk {
 
 impl Desk {
     fn new(cx: &mut TestAppContext) -> Self {
+        Self::of_size((1600., 1200.), 100, cx)
+    }
+
+    fn of_size((width, height): (f32, f32), scale: u16, cx: &mut TestAppContext) -> Self {
         let (client, commands, events) = Client::loopback();
-        cx.update(|cx| crate::init(client, cx));
-        let (shell, window) = open(cx, viewport(1600., 1200.));
+        cx.update(|cx| {
+            crate::init(client, cx);
+            design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+        });
+        let (shell, window) = open(cx, viewport(width, height));
         Self {
             shell,
             window,
@@ -405,5 +412,54 @@ fn what_the_box_holds_of_a_group_is_not_sent_to_code(cx: &mut TestAppContext) {
             let says_so = (notice.as_ref()).is_some_and(|notice| notice.contains("group"));
             assert!(says_so, "{shortcut}{notice:?}");
         }
+    }
+}
+
+/// A Pi card's **Build a project** takes the message box along: what was typed there, and
+/// not what an answer for a group put there.
+#[gpui_kit::test]
+fn build_a_project_takes_only_typed_words_from_the_box(cx: &mut TestAppContext) {
+    for typed in [true, false] {
+        let desk = Desk::new(cx);
+        desk.said(("Hello", true), Some(family()), ("Hello.", Vec::new()), cx);
+        let words = format!("A lamp for the garden. {SECRET}");
+        desk.with(cx, |shell, window, cx| {
+            shell.fill_composer_draft(&words, window, cx);
+            if !typed {
+                shell.put_not_typed(vec![words.clone()]);
+            }
+        });
+        let held = desk.with(cx, |shell, window, cx| {
+            shell.build_on_chat_pi("garden-pi", "pi-5", window, cx);
+            shell.draft_in_the_box(cx)
+        });
+        assert_eq!(desk.tab(cx), NavTab::Code);
+        assert_eq!(held, if typed { "" } else { words.as_str() });
+        let says_so = desk.label("code-carried-left-out", cx).is_some();
+        assert_eq!(says_so, !typed);
+        let asked = if typed { asks(&words) } else { Vec::new() };
+        assert_eq!(desk.chooses_a_folder(cx), asked);
+    }
+}
+
+#[gpui_kit::test]
+fn what_was_left_out_is_read_in_any_window(cx: &mut TestAppContext) {
+    for (size, scale) in [
+        ((640., 420.), 100),
+        ((2560., 1440.), 100),
+        ((640., 420.), 200),
+    ] {
+        let desk = Desk::of_size(size, scale, cx);
+        let cards = vec![offer(SECRET)];
+        desk.said((TYPED, true), Some(family()), ("Opening.", cards), cx);
+        cx.update_window(desk.window.into(), |_, window, _| {
+            let pane = window.find("code-workspace-scroll").bounds();
+            let line = window.find("code-carried-left-out").bounds();
+            assert!(
+                line.left() >= pane.left() && line.right() <= pane.right(),
+                "{line:?} in {pane:?} at {scale}%"
+            );
+        })
+        .unwrap();
     }
 }
