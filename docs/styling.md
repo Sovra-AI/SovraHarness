@@ -533,7 +533,9 @@ not a conversation.
   letters; team helpers keep their emoji in the same round shape.
 - **Caption.** `lead` ("name · model") in semibold in the secondary colour, then `rest`
   ("place · time") muted, 11.5, on one line that is cut at its end, 2 over the words. It
-  reads as the whole line. A time is part of it only where the data has one.
+  reads as the whole line with the role `Caption`, never `Note`: a paired phone reads the
+  notes of a Code conversation as lines of it (and as the note of the step before them),
+  and skips a caption. A time is part of it only where the data has one.
 - **Own message.** At the far side, at most 560 wide and never wider than its pane, on
   `chat.user_bubble` with radii 20/20/6/20, 9 above and below and 15 to each side, 14 / 1.5
   words that wrap. No avatar. `.under` holds the `action_row` (copy, share, read aloud),
@@ -705,7 +707,10 @@ The cards and answer boxes that stand in a conversation are drawn from the same 
   is attached, a list is open, it was dragged taller, or its pane is narrower than
   about 640 (`CodeView::rests_now`). The goal is one 12.5 line over it, a queued message
   a `waiting` `own_bubble` that says when it goes in, and the lists of commands, files
-  and modes are `menu_panel`s in the flow over the words.
+  and modes are `menu_panel`s in the flow over the words. The goal and the queued
+  messages stand in a `chat_frame` of their own over the box's, which keeps its height;
+  the box's frame gives way only down to one line of words over the buttons (or the
+  pill), so in a short pane the composer scrolls to **Send** and never cuts it.
 
 ## Workflow picture
 

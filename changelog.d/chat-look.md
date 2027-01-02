@@ -63,5 +63,12 @@
   something or the window is narrow; **Undo** and **Redo** are round buttons that say
   their names. The goal is one quiet line over the box, and a message that waits is a
   dashed bubble that says when it goes in. Long thinking scrolls in its own room.
-  Nothing was taken away: every button and name is still there, and a paired phone
-  reads two new lines (who answered, and "You to").
+  Nothing was taken away: every button and name is still there. A paired phone reads
+  what it read before: the two new lines (who answered, and "You to") are captions,
+  which the phone apps of today pass over.
+- **The new look holds in a small window and at large text.** In a short Code pane with
+  a goal or waiting messages over the box, the box keeps its height and the composer
+  scrolls to **Send**. The line that says a workflow was started keeps a readable width,
+  and **Show the run** goes under it where there is no room beside it. The main message
+  box is 52 high with one line, as drawn. The talk with a taught model stays on its
+  last line.
