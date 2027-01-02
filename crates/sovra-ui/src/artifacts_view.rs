@@ -36,8 +36,8 @@ use sovra_core::artifacts::{
     ArtifactSort, ArtifactSource, Glance, GlanceLine, KINDS, glance,
 };
 use sovra_core::group::{
-    DetailStatus, GroupCommand, OpHash, SharedArtifact, SharingState, check_artifact, lineage_ids,
-    sharing_state,
+    DetailStatus, GroupCommand, GroupId, OpHash, SharedArtifact, SharingState, check_artifact,
+    lineage_ids, sharing_state,
 };
 use sovra_core::workflows::{Definition, Sentence, WorkflowId, sentences};
 use sovra_core::{Command, LocalZone, Timestamp, format_relative_time};
@@ -368,7 +368,10 @@ fn open_piece_body(
 
 /// What the page needs from this computer's group, copied small each render.
 struct GroupGlance {
+    id: GroupId,
     name: String,
+    /// This computer is in no other group, so there is nothing to choose.
+    only: bool,
     /// This person may add to the group (not a Viewer).
     can_share: bool,
 }
@@ -642,7 +645,9 @@ impl ArtifactsView {
         let group = groups.group.as_ref()?;
 
         Some(GroupGlance {
+            id: group.group,
             name: group.name.clone(),
+            only: matches!(groups.memberships.as_slice(), [only] if only.group == group.group),
             can_share: groups
                 .my_role()
                 .is_some_and(sovra_core::group::Role::writes),
@@ -706,7 +711,7 @@ impl ArtifactsView {
         artifact: &Artifact,
         version_of: Option<OpHash>,
         with: Option<&(sovra_core::group::PersonId, String)>,
-        group: &str,
+        group: &GroupGlance,
         cx: &mut Context<Self>,
     ) {
         if self.pending_share.is_some() || self.pending_withdraw.is_some() {
@@ -743,20 +748,21 @@ impl ArtifactsView {
             }
         };
         let before = groups.artifacts.iter().map(|item| item.id).collect();
-        let sent =
-            cx.global::<RuntimeClient>()
-                .0
-                .send(Command::Group(GroupCommand::ShareArtifact {
-                    title: artifact.title.clone(),
-                    kind: artifact.kind,
-                    language: artifact.language.clone(),
-                    content: artifact.content.clone(),
-                    new_version_of: version_of,
-                    local_id: artifact.id.clone(),
-                    with: with.map(|(person, _)| *person),
-                    space: None,
-                    request_id: None,
-                }));
+        let share = GroupCommand::ShareArtifact {
+            title: artifact.title.clone(),
+            kind: artifact.kind,
+            language: artifact.language.clone(),
+            content: artifact.content.clone(),
+            new_version_of: version_of,
+            local_id: artifact.id.clone(),
+            with: with.map(|(person, _)| *person),
+            space: None,
+            request_id: None,
+        };
+        let sent = (cx.global::<RuntimeClient>().0).send(Command::Group(GroupCommand::In {
+            group: group.id,
+            command: Box::new(share),
+        }));
         self.share_notice = None;
         if sent.is_ok() {
             self.share_error = None;
@@ -769,7 +775,8 @@ impl ArtifactsView {
                     ),
                     None => {
                         format!(
-                            "Shared with {group}. Other computers receive it when they connect."
+                            "Shared with {}. Other computers receive it when they connect.",
+                            group.name
                         )
                     }
                 }
@@ -1684,7 +1691,10 @@ impl ArtifactsView {
         if let (Some(group), Some(sharing)) = (group, sharing) {
             let label = match &sharing {
                 SharingState::NotShared => Some(format!("Share with {}", group.name)),
-                SharingState::Changed { .. } => Some("Share your changes".to_owned()),
+                SharingState::Changed { .. } if group.only => Some("Share your changes".to_owned()),
+                SharingState::Changed { .. } => {
+                    Some(format!("Share your changes with {}", group.name))
+                }
                 SharingState::UpToDate => {
                     share_status = Some("This version is shared. Recipients receive it when their computers connect.".into());
                     None
@@ -1704,23 +1714,23 @@ impl ArtifactsView {
                     local_id: artifact.id.clone(),
                     new_version_of: version_of,
                 };
-                let name = group.name;
+                // Changes go back to the group that has it. Anything new goes to a group
+                // in one press only when there is no other group it could be for.
+                let one_press = (version_of.is_some() || group.only).then(|| {
+                    design::calm_button("artifact-share-group", label, cx)
+                        .disabled(self.pending_share.is_some() || self.pending_withdraw.is_some())
+                        .icon(Icon::new(IconName::Users))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.share_with_group(&shared, version_of, None, &group, cx);
+                        }))
+                });
                 share_buttons = Some(
                     h_flex()
                         .w_full()
                         .min_w_0()
                         .flex_wrap()
                         .gap(t.space.small)
-                        .child(
-                            design::calm_button("artifact-share-group", label, cx)
-                                .disabled(
-                                    self.pending_share.is_some() || self.pending_withdraw.is_some(),
-                                )
-                                .icon(Icon::new(IconName::Users))
-                                .on_click(cx.listener(move |view, _, _, cx| {
-                                    view.share_with_group(&shared, version_of, None, &name, cx);
-                                })),
-                        )
+                        .children(one_press)
                         .child(
                             design::button("artifact-share-sheet", "Share…", cx)
                                 .ghost()

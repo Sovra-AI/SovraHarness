@@ -1,7 +1,9 @@
 //! Unified `GroupShareSheet` modal used across Chat, Artifacts, Projects, Memory,
 //! Team, Skills, Schedules, and Models.
 //!
-//! 1. Pick any Group (disables Viewer-only groups with a `"Read-only"` caption).
+//! 1. Pick any Group (disables Viewer-only groups with a `"Read-only"` caption). With
+//!    more than one, none is picked for the person unless it is certain
+//!    ([`GroupsView::certain_group`]), and the steps below wait for the choice.
 //! 2. Pick Audience: Everyone, any Circle, or any 1-on-1 person (searchable, no cap).
 //! 3. Preview / item-specific options (Live vs Snapshot for Projects, Note vs Doc
 //!    for Chat messages, editable statement for Notes/Memories). A live project shows
@@ -38,6 +40,8 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::caption;
 use crate::shell::Shell;
 
+const CHOOSE_A_GROUP: &str = "Choose a group first. Nothing is sent before you press Share.";
+const ONLY_READS: &str = "You can only read in these groups. Ask an admin to let you share.";
 const WHO_IN_THAT_GROUP: &str =
     "Sovra can't tell yet who you are in that group. Open the group once, then try again.";
 
@@ -84,7 +88,6 @@ pub(crate) struct GroupShareSheet {
     open: bool,
     item: Option<ShareItem>,
     selected_group: Option<GroupId>,
-    last_group: Option<GroupId>,
     selected_circle: Option<OpHash>,
     selected_person: Option<PersonId>,
     search: Entity<InputState>,
@@ -145,7 +148,6 @@ impl GroupShareSheet {
             open: false,
             item: None,
             selected_group: None,
-            last_group: None,
             selected_circle: None,
             selected_person: None,
             search,
@@ -164,27 +166,18 @@ impl GroupShareSheet {
         self.open
     }
 
+    /// `certain_group` is the one the item is for, or the only one there is. Without it
+    /// the person chooses: see [`GroupsView::certain_group`].
     pub(crate) fn open_with(
         &mut self,
         item: ShareItem,
-        groups: &[GroupSummary],
-        own_group: Option<GroupId>,
+        certain_group: Option<GroupId>,
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
-        let can_share = |id: &GroupId| groups.iter().any(|g| g.group == *id && g.can_share);
-        let default_group = own_group
-            .filter(can_share)
-            .or_else(|| self.last_group.filter(can_share))
-            .or_else(|| groups.iter().find(|g| g.can_share).map(|g| g.group))
-            .or_else(|| groups.first().map(|g| g.group));
-        self.selected_group = default_group;
-        self.selected_circle = None;
-        self.selected_person = None;
-        self.live_choice = None;
+        self.choose_group(certain_group);
         self.live_details = false;
         self.toast = None;
-        self.error = None;
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
         let editable = match &item {
@@ -199,6 +192,16 @@ impl GroupShareSheet {
         self.item = Some(item);
         self.open = true;
         cx.notify();
+    }
+
+    /// Everyone in `group`. Nobody who was chosen in another group stays chosen, and a
+    /// tick was for the people chosen before.
+    fn choose_group(&mut self, group: Option<GroupId>) {
+        self.selected_group = group;
+        self.selected_circle = None;
+        self.selected_person = None;
+        self.live_choice = None;
+        self.error = None;
     }
 
     pub(crate) fn close(&mut self) {
@@ -409,7 +412,12 @@ impl GroupShareSheet {
                 kind,
                 language,
                 content,
-                new_version_of,
+                // A new version goes to everyone who has the one before, whoever is chosen
+                // here. For others this is a copy of its own.
+                new_version_of: new_version_of.filter(|before| {
+                    (shell.models().read(cx).groups.artifacts.iter())
+                        .any(|shared| shared.id == *before && shared.space == space)
+                }),
                 local_id,
                 with: shell.share_sheet.selected_person,
                 space: Some(space),
@@ -504,7 +512,6 @@ impl GroupShareSheet {
             .send(Command::Group(command))
             .is_ok()
         {
-            shell.share_sheet.last_group = Some(group_id);
             if tracks_request {
                 shell.share_sheet.pending = Some((req, done));
             } else {
@@ -566,21 +573,38 @@ impl GroupShareSheet {
                             .min_w_0()
                             .disabled(!group.can_share)
                             .selected(self.selected_group == Some(id))
+                            .toggled(self.selected_group == Some(id))
                             .when(self.selected_group == Some(id), |button| {
                                 button.icon(IconName::Check)
                             })
                             .accessibility_label(format!("Share to group {label}"))
                             .on_click(cx.listener(move |shell, _, _, cx| {
-                                shell.share_sheet.selected_group = Some(id);
-                                shell.share_sheet.selected_circle = None;
-                                shell.share_sheet.selected_person = None;
-                                // A tick was for the people chosen before.
-                                shell.share_sheet.live_choice = None;
+                                shell.share_sheet.choose_group(Some(id));
                                 cx.notify();
                             }))
                     }),
                 )),
         );
+
+        let to_choose = chosen.is_none();
+        if to_choose {
+            let words = if groups.iter().any(|group| group.can_share) {
+                CHOOSE_A_GROUP
+            } else {
+                ONLY_READS
+            };
+            body = body.child(
+                div()
+                    .id("share-sheet-choose-group")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(words)
+                    .w_full()
+                    .min_w_0()
+                    .sovra_text(TextRole::Detail, cx)
+                    .child(design::paragraph(words)),
+            );
+        }
 
         if let Some((why, group)) = refused {
             let words = format!(
@@ -603,6 +627,7 @@ impl GroupShareSheet {
 
         // 2. Pick Audience (zero .take(4) truncation)
         if let Some(group) = chosen.filter(|_| refused.is_none()) {
+            let everyone = self.selected_circle.is_none() && self.selected_person.is_none();
             let mut audience = v_flex()
                 .gap(t.space.compact)
                 .child(caption("2. Audience", cx))
@@ -614,11 +639,9 @@ impl GroupShareSheet {
                 .child(
                     design::button("share-sheet-everyone", "Everyone in this group", cx)
                         .xsmall()
-                        .selected(self.selected_circle.is_none() && self.selected_person.is_none())
-                        .when(
-                            self.selected_circle.is_none() && self.selected_person.is_none(),
-                            |button| button.icon(IconName::Check),
-                        )
+                        .selected(everyone)
+                        .toggled(everyone)
+                        .when(everyone, |button| button.icon(IconName::Check))
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.share_sheet.selected_circle = None;
                             shell.share_sheet.selected_person = None;
@@ -641,6 +664,7 @@ impl GroupShareSheet {
                                 .xsmall()
                                 .min_w_0()
                                 .selected(self.selected_circle == Some(cid))
+                                .toggled(self.selected_circle == Some(cid))
                                 .when(self.selected_circle == Some(cid), |button| {
                                     button.icon(IconName::Check)
                                 })
@@ -670,6 +694,7 @@ impl GroupShareSheet {
                                 .xsmall()
                                 .min_w_0()
                                 .selected(self.selected_person == Some(person))
+                                .toggled(self.selected_person == Some(person))
                                 .when(self.selected_person == Some(person), |button| {
                                     button.icon(IconName::Check)
                                 })
@@ -705,7 +730,9 @@ impl GroupShareSheet {
         }
 
         // 3. Options / Preview
-        if let ShareItem::ChatMessage { as_document, .. } = item {
+        if let ShareItem::ChatMessage { as_document, .. } = item
+            && !to_choose
+        {
             let is_doc = *as_document;
             body = body.child(
                 h_flex()
@@ -739,6 +766,7 @@ impl GroupShareSheet {
             );
         }
         if let ShareItem::Project { live, .. } = item
+            && !to_choose
             && refused.is_none()
         {
             let is_live = *live;
@@ -793,8 +821,11 @@ impl GroupShareSheet {
         }
         let is_live = matches!(item, ShareItem::Project { live: true, .. });
         body = match live_share {
+            _ if to_choose => body,
             _ if !is_live => body.child(
                 v_flex()
+                    .id("share-sheet-details")
+                    .test_support()
                     .gap(t.space.hair)
                     .child(caption("3. Details", cx))
                     .child(Textarea::new(&self.draft).aria_label("Share details")),
@@ -805,10 +836,10 @@ impl GroupShareSheet {
             }
             Some(Err(_)) => body,
             None => {
-                let why = match (self.selected_group, self.selected_person) {
-                    (Some(_), Some(_)) => WHO_IN_THAT_GROUP,
-                    (Some(_), None) => "This project is no longer here.",
-                    (None, _) => "Choose a group to see what will be sent.",
+                let why = if self.selected_person.is_some() {
+                    WHO_IN_THAT_GROUP
+                } else {
+                    "This project is no longer here."
                 };
                 body.child(
                     caption(why, cx)
@@ -1095,3 +1126,6 @@ impl GroupShareSheet {
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests;

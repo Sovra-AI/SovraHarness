@@ -157,6 +157,7 @@ See [Training from marked knowledge](training.md#train-from-what-you-marked).
 On a skill you made, the card also offers **Turn off** and **Remove**. When you
 can add things to your group, **Share with my group** sends the title,
 description, and instructions only; any tools it names stay on this computer.
+In more than one group, press **Share…** and choose which one gets it.
 
 The editor retains your draft if saving fails. Back asks before discarding
 unsaved changes. Typing during a save preserves the newer draft and reminds you

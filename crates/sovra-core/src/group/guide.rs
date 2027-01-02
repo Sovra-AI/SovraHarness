@@ -227,7 +227,7 @@ impl GroupPage {
             Self::Helpers => &[
                 "A helper is a ready-made assistant for one kind of job, like planning meals. Read what it says first.",
                 "Press Use this helper, Use this skill or Add to my schedules to get your own copy.",
-                "To share one of yours, open the Team or Schedules page and press Share with my group.",
+                "To share one of yours, open the Team or Schedules page and press Share….",
             ],
             Self::Ask => &[
                 "Type a question, like “Who is our plumber?”, and press Ask my group.",

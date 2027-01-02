@@ -21,6 +21,8 @@ use sovra_ui::{Shell, design};
 
 #[path = "groups/answer_details.rs"]
 mod answer_details;
+#[path = "groups/which_group.rs"]
+mod which_group;
 
 /// Rosters are folded for real; only signature checking is waived in this UI test.
 struct AcceptAll;
@@ -182,6 +184,18 @@ fn press(
     window.render_frame(cx);
 }
 
+/// What `sent` asks of Family by name, and not of whichever group is on screen.
+fn of_family(sent: &[Command]) -> Vec<&GroupCommand> {
+    (sent.iter())
+        .filter_map(|command| match command {
+            Command::Group(GroupCommand::In { group, command }) if *group == family().group => {
+                Some(&**command)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn drain(commands: &async_channel::Receiver<Command>) -> Vec<Command> {
     std::iter::from_fn(|| commands.try_recv().ok()).collect()
 }
@@ -288,10 +302,7 @@ fn the_group_shows_who_is_in_it_and_what_was_shared(cx: &mut TestAppContext) {
     })
     .expect("window open");
     let sent = drain(&commands);
-    assert!(
-        sent.iter()
-            .any(|command| matches!(command, Command::Group(GroupCommand::Share { .. })))
-    );
+    assert!((of_family(&sent).iter()).any(|command| matches!(command, GroupCommand::Share { .. })));
     assert!(sent.contains(&Command::Group(GroupCommand::Agree {
         detail: OpHash([7; 32])
     })));
@@ -519,11 +530,11 @@ fn an_admin_makes_a_department_and_members_share_just_with_it(cx: &mut TestAppCo
     settle(cx);
     let sent = drain(&commands);
     assert!(
-        sent.contains(&Command::Group(GroupCommand::ShareInDepartment {
+        of_family(&sent).contains(&&GroupCommand::ShareInDepartment {
             department: id,
             text: "The Jones contract renews in June".into(),
             about: Vec::new(),
-        }))
+        })
     );
 }
 
@@ -587,6 +598,8 @@ fn mums_letter() -> Artifact {
 }
 
 fn in_group_with_artifacts(events: &async_channel::Sender<Event>) {
+    let only = vec![membership("Family", 0, 2, true)];
+    group_event(events, GroupEvent::Memberships(only));
     group_event(
         events,
         GroupEvent::Loaded {
@@ -651,13 +664,13 @@ fn artifacts_can_be_shared_with_the_group_and_shared_ones_kept(cx: &mut TestAppC
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    assert!(sent.iter().any(|command| matches!(
+    assert!(of_family(&sent).iter().any(|command| matches!(
         command,
-        Command::Group(GroupCommand::ShareArtifact {
+        GroupCommand::ShareArtifact {
             local_id,
             new_version_of: None,
             ..
-        }) if local_id == "art-letter"
+        } if local_id == "art-letter"
     )));
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -752,9 +765,9 @@ fn group_members_can_ask_each_others_memories_with_consent_and_a_log(cx: &mut Te
         })),
         "answering is turned on for the group on screen, by name"
     );
-    assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+    assert!(of_family(&sent).contains(&&GroupCommand::AskGroup {
         question: "who is our dentist".into()
-    })));
+    }));
 
     group_event(
         &events,
@@ -808,9 +821,9 @@ fn a_detail_can_go_to_just_one_person_and_private_ones_say_so(cx: &mut TestAppCo
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    assert!(sent.iter().any(|command| matches!(
+    assert!(of_family(&sent).iter().any(|command| matches!(
         command,
-        Command::Group(GroupCommand::Share { with: Some(person), .. }) if *person == PersonId([20; 32])
+        GroupCommand::Share { with: Some(person), .. } if *person == PersonId([20; 32])
     )));
 }
 
@@ -989,6 +1002,8 @@ fn a_shared_helper_or_schedule_becomes_your_own_copy_when_you_choose(cx: &mut Te
 #[gpui_kit::test]
 fn your_own_helper_can_be_shared_from_the_team_page(cx: &mut TestAppContext) {
     let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    let only = vec![membership("Family", 0, 2, true)];
+    group_event(&events, GroupEvent::Memberships(only));
     group_event(
         &events,
         GroupEvent::Loaded {
@@ -1038,13 +1053,13 @@ fn your_own_helper_can_be_shared_from_the_team_page(cx: &mut TestAppContext) {
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(
+    assert!(of_family(&drain(&commands)).iter().any(|command| matches!(
         command,
-        Command::Group(GroupCommand::ShareTemplate {
+        GroupCommand::ShareTemplate {
             template: sovra_core::group::Template::Helper { name, personality, .. },
             with: None,
             ..
-        }) if name == "Gardener"
+        } if name == "Gardener"
             && personality
                 .as_ref()
                 .is_some_and(|profile| profile.lens == "Soil and seasons.")
@@ -1476,9 +1491,13 @@ fn failed_note_shares_keep_the_draft_and_success_does_not_erase_newer_words(
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(command,
-        Command::Group(GroupCommand::Share { text, .. }) if text == "Keep my words"
-    )));
+    assert!(
+        of_family(&drain(&commands))
+            .iter()
+            .any(|command| matches!(command,
+                GroupCommand::Share { text, .. } if text == "Keep my words"
+            ))
+    );
     // A matching local share confirms only the submitted words, not later edits.
     cx.update_window(window.into(), |_, window, cx| {
         window.click("groups-share-input", cx);
@@ -1498,9 +1517,13 @@ fn failed_note_shares_keep_the_draft_and_success_does_not_erase_newer_words(
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(command,
-        Command::Group(GroupCommand::Share { text, .. }) if text == "Keep my words and these newer words"
-    )));
+    assert!(
+        of_family(&drain(&commands))
+            .iter()
+            .any(|command| matches!(command,
+                GroupCommand::Share { text, .. } if text == "Keep my words and these newer words"
+            ))
+    );
     let mut newest = dads_detail();
     newest.author = MUM;
     newest.id = OpHash([9; 32]);
@@ -1652,9 +1675,13 @@ fn changes_to_a_private_artifact_confirm_in_the_original_audience(cx: &mut TestA
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(command,
-        Command::Group(GroupCommand::ShareArtifact { new_version_of: Some(id), .. }) if *id == private.id
-    )));
+    assert!(
+        of_family(&drain(&commands))
+            .iter()
+            .any(|command| matches!(command,
+                GroupCommand::ShareArtifact { new_version_of: Some(id), .. } if *id == private.id
+            ))
+    );
     let mut changed = private;
     changed.id = OpHash([9; 32]);
     changed.author = MUM;
@@ -3105,9 +3132,9 @@ fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) 
             press(window, cx, "groups-ask-input");
             window.input("When is our next meeting?", cx);
             window.render_frame(cx);
-            assert!(!drain(&commands).iter().any(|command| matches!(
+            assert!(!of_family(&drain(&commands)).iter().any(|command| matches!(
                 command,
-                Command::Group(GroupCommand::Share { .. } | GroupCommand::AskGroup { .. })
+                GroupCommand::Share { .. } | GroupCommand::AskGroup { .. }
             )));
             press(window, cx, "groups-ask");
             page(window, cx, "notes");
@@ -3115,14 +3142,15 @@ fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) 
         })
         .expect("window open");
         let sent = drain(&commands);
-        assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+        let sent = of_family(&sent);
+        assert!(sent.contains(&&GroupCommand::AskGroup {
             question: "When is our next meeting?".into(),
-        })));
-        assert!(sent.contains(&Command::Group(GroupCommand::Share {
+        }));
+        assert!(sent.contains(&&GroupCommand::Share {
             text: "Please pick up milk".into(),
             about: Vec::new(),
             with: Some(PersonId([20; 32])),
-        })));
+        }));
     }
 }
 
@@ -3181,14 +3209,15 @@ fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut T
     })
     .expect("window open");
     let sent = drain(&commands);
-    assert!(sent.contains(&Command::Group(GroupCommand::Share {
+    let sent = of_family(&sent);
+    assert!(sent.contains(&&GroupCommand::Share {
         text: "Surprise party".into(),
         about: Vec::new(),
         with: Some(PersonId([20; 32])),
-    })));
-    assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+    }));
+    assert!(sent.contains(&&GroupCommand::AskGroup {
         question: "Who is our plumber?".into(),
-    })));
+    }));
 }
 
 #[gpui_kit::test]
@@ -3370,6 +3399,8 @@ fn group_share_sheet_supports_viewer_disable_circles_many_people_and_request_id(
             Some(true),
             "viewer-only groups are disabled"
         );
+        window.click(("share-sheet-group", 0usize), cx);
+        window.render_frame(cx);
         assert!(
             window.find(("share-sheet-person", 5usize)).visible(),
             "all >4 1:1 recipients are shown without truncation"

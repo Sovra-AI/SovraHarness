@@ -3001,6 +3001,49 @@ fn switching_groups_clears_what_was_said_about_the_last_one() {
 }
 
 #[test]
+fn a_group_is_certain_only_when_there_is_one_or_it_is_the_things_own() {
+    let (family, work) = (summary("Family", 1, false), summary("Work", 2, true));
+    let (familys, works) = (Some(family.group), Some(work.group));
+    let reads_only = |mut group: GroupSummary| {
+        group.can_share = false;
+        group
+    };
+    let view = |memberships: Vec<GroupSummary>| GroupsView {
+        memberships,
+        ..GroupsView::default()
+    };
+
+    let nowhere = view(Vec::new());
+    assert_eq!(nowhere.certain_group(None), None);
+    assert_eq!(nowhere.share_offer(), ShareOffer::Nothing);
+
+    let one = view(vec![family.clone()]);
+    assert_eq!(one.certain_group(None), familys);
+    assert_eq!(
+        one.certain_group(works),
+        None,
+        "it is for a group that was left"
+    );
+    assert_eq!(one.share_offer(), ShareOffer::OnePress(family.group));
+    let reading = view(vec![reads_only(family.clone())]);
+    assert_eq!(reading.share_offer(), ShareOffer::Nothing);
+
+    // Work is on screen. That says nothing about where something should go.
+    let both = view(vec![family.clone(), work.clone()]);
+    assert_eq!(both.certain_group(None), None);
+    assert_eq!(both.certain_group(familys), familys);
+    assert_eq!(both.share_offer(), ShareOffer::Choose);
+
+    // Only Work can be added to, which still does not make it the one that was meant.
+    let half = view(vec![reads_only(family.clone()), work.clone()]);
+    assert_eq!(half.certain_group(None), None);
+    assert_eq!(half.certain_group(familys), None);
+    assert_eq!(half.share_offer(), ShareOffer::Choose);
+    let neither = view(vec![reads_only(family), reads_only(work)]);
+    assert_eq!(neither.share_offer(), ShareOffer::Nothing);
+}
+
+#[test]
 fn people_and_notes_can_be_found_by_typing_part_of_them() {
     let log = family_of_three();
     let mut view = GroupsView::default();
