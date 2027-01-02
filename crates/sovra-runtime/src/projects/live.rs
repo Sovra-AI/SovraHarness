@@ -92,12 +92,14 @@ impl LiveSharing {
         };
         for project in book.all().iter().filter(|project| project.is_active()) {
             for place in &project.shared_places {
+                // Saved before a second group was refused. The page says why nothing goes.
+                let refused = project.cannot_take(place.group).is_some();
                 if open && self.groups.membership(&place.group).await == Membership::Out {
                     self.write(|book| {
                         book.forget_shared_group(&project.id, place.group, crate::now())
                     })
                     .await;
-                } else if !place.waiting.is_empty() {
+                } else if !place.waiting.is_empty() && !refused {
                     self.share_waiting(&project.id, place, open).await;
                 }
             }
@@ -133,13 +135,23 @@ impl LiveSharing {
         }
     }
 
-    /// Copies added by an older Sovra did not say which group they came from. Their ID
-    /// does: it was made from the group and the project's name there.
+    /// Copies added by an older Sovra did not say which group they came from. For a live
+    /// one its ID does: it was made from the group and the project's name there. For a
+    /// one-time copy it is the group that has the document.
     async fn place_older_copies(&self) {
         let Some(book) = self.shared.gate.current() else {
             return;
         };
         for project in book.all().iter().filter(|project| project.is_active()) {
+            if let Some(document) = project.copied_from_unknown() {
+                if let Some((group, space)) = self.groups.document_place(&document).await {
+                    self.write(|book| {
+                        book.set_copied_from(&project.id, group, space, crate::now())
+                    })
+                    .await;
+                }
+                continue;
+            }
             let Some(uid) = project.unplaced_uid() else {
                 continue;
             };
@@ -170,11 +182,18 @@ impl LiveSharing {
         let Some(computer) = self.groups.computer_in(&group) else {
             return refuse("This computer isn't in that group any more.");
         };
+        // Until this is over the project stays as it was read through, and nothing else
+        // can make it a project for another group.
+        let _in_order = self.shared.telling.lock().await;
         let book = (self.shared.gate.book().await).map_err(GroupProblem::Other)?;
         let Some(project) = (book.get(&share.project_id)).filter(|project| project.is_active())
         else {
             return refuse("This project is no longer here.");
         };
+        // Before anything is sent: what one group wrote is in it, and would go along.
+        if let Some(why) = project.not_for(group) {
+            return refuse(why.words());
+        }
         if (share.reviewed).is_some_and(|revision| revision != project.revision) {
             return refuse(
                 "This project just changed. Check what will be sent, then press Share again.",
@@ -194,7 +213,7 @@ impl LiveSharing {
             .await?;
         // Only now: a place the group did not accept would get every later change.
         if !self
-            .write(|book| book.start_sharing(project, place, crate::now()))
+            .write_in_order(|book| book.start_sharing(project, place, crate::now()))
             .await
         {
             let words = "The group has this project now, but later changes stay here. Share it again to send those too.";
@@ -218,6 +237,9 @@ impl LiveSharing {
             return Err(
                 "This project was deleted. Restore it under Recently deleted first.".into(),
             );
+        }
+        if let Some(why) = known.and_then(|project| project.cannot_take(place.group)) {
+            return Err(why.words().into());
         }
         // A project that began here has no note that says what somebody else shared.
         let note = if known.is_some_and(|project| project.joined.is_none()) {
@@ -274,6 +296,14 @@ impl LiveSharing {
         change: impl FnOnce(&mut ProjectBook) -> Result<Project, ProjectError>,
     ) -> bool {
         let _in_order = self.shared.telling.lock().await;
+        self.write_in_order(change).await
+    }
+
+    /// As [`LiveSharing::write`], for whoever holds the order already.
+    async fn write_in_order(
+        &self,
+        change: impl FnOnce(&mut ProjectBook) -> Result<Project, ProjectError>,
+    ) -> bool {
         match self.shared.apply(|book| change(book).map(|p| vec![p])) {
             Ok(changed) => self.shared.report_change(None, Ok(changed)).await,
             Err(problem) => {

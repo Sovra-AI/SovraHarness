@@ -1,8 +1,9 @@
 //! Brings what a group shares live into a project on this computer.
 //!
 //! What goes the other way is decided in [`sovra_core::projects::live`]. Chats, code,
-//! files and everything else that is only this computer's stays as it is here, and so
-//! does a change that waits to be shared.
+//! files and everything else that is only this computer's stays as it is here. So does a
+//! change that waits to be shared, and a text that came from other people in the group:
+//! it was never shared on, so the words at this place are older ones.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -83,8 +84,9 @@ pub(crate) fn live_project_summary_markdown(live: &LiveProjectState) -> String {
 }
 
 /// Brings `live` into the project `local_id`, which is made when it is new, and writes
-/// down where it came from. `found` is that place for a project that does not have it
-/// yet. However much of it is new, it is one change of the project.
+/// down where it came from, and whose words it brought. `found` is that place for a
+/// project that does not have it yet. However much of it is new, it is one change of the
+/// project.
 pub(crate) fn apply_live_project_to_book(
     book: &mut ProjectBook,
     local_id: &str,
@@ -93,24 +95,25 @@ pub(crate) fn apply_live_project_to_book(
     note: Option<CopyNote>,
     now: Timestamp,
 ) -> Result<Project, ProjectError> {
-    let before = book.get(local_id).map_or(0, |project| project.revision);
+    let before = book.get(local_id).cloned();
     let name = one_line(&live.name, "Shared project", MAX_PROJECT_NAME);
-    if book.get(local_id).is_none() {
+    if before.is_none() {
         book.create(local_id, &name, now)?;
     }
     let project = read(book, local_id)?;
     let mut place = project.place(&found).cloned().unwrap_or(found);
-    // A change that still waits, for this group or another, is newer than what is here.
+    // A change that still waits, for these people or others, is newer than what is here.
     let waiting: BTreeSet<LiveItem> = (project.shared_places.iter())
         .flat_map(|place| place.waiting.iter().cloned())
         .collect();
-    if !waiting.contains(&LiveItem::About) {
+    let space = place.space;
+    let stays = |item: &LiveItem| waiting.contains(item) || !project.may_read(item, &space);
+    if !stays(&LiveItem::Name) {
         book.rename(local_id, &name, now)?;
-        book.set_about(
-            local_id,
-            &truncate_chars(&live.about, MAX_PROJECT_ABOUT),
-            now,
-        )?;
+    }
+    if !stays(&LiveItem::About) {
+        let about = truncate_chars(&live.about, MAX_PROJECT_ABOUT);
+        book.set_about(local_id, &about, now)?;
     }
 
     let mut cards: Vec<_> = live.cards.values().collect();
@@ -118,9 +121,9 @@ pub(crate) fn apply_live_project_to_book(
     cards.sort_by_key(|card| (card.card_uid.len(), &card.card_uid));
     for card in cards {
         match place.item_of(&project, &card.card_uid) {
-            Some(item) if waiting.contains(&item) => {}
-            Some(LiveItem::Task(id)) => bring_task(book, local_id, id, card, now)?,
-            Some(LiveItem::About | LiveItem::Meeting(_)) => {}
+            Some(LiveItem::Task(id)) => bring_task(book, local_id, id, card, &stays, now)?,
+            // It has the name of something else.
+            Some(_) => {}
             None => {
                 let id = read(book, local_id)?.next_card_id()?;
                 let add = BoardAction::Add {
@@ -142,7 +145,7 @@ pub(crate) fn apply_live_project_to_book(
     // Somebody took it out. Nothing is erased here: it is put away.
     for uid in (live.removed_items.keys()).filter(|uid| !live.cards.contains_key(*uid)) {
         if let Some(item) = place.item_of(&project, uid)
-            && !waiting.contains(&item)
+            && !waiting.iter().any(|waits| waits.whole() == item)
             && let LiveItem::Task(id) = item
             && (project.board.cards.iter()).any(|card| card.id == id && !card.archived)
         {
@@ -151,13 +154,9 @@ pub(crate) fn apply_live_project_to_book(
     }
 
     for meeting in live.meetings.values() {
-        let known = place.item_of(&project, &meeting.meeting_uid);
-        if known.as_ref().is_some_and(|item| waiting.contains(item)) {
-            continue;
-        }
-        let id = match known {
+        let id = match place.item_of(&project, &meeting.meeting_uid) {
             Some(LiveItem::Meeting(id)) => id,
-            Some(LiveItem::About | LiveItem::Task(_)) => continue,
+            Some(_) => continue,
             None => {
                 // A group must not be able to name one of this project's own meetings.
                 let id = joined_meeting_id(&meeting.meeting_uid);
@@ -168,14 +167,25 @@ pub(crate) fn apply_live_project_to_book(
                 }
             }
         };
-        let title = one_line(&meeting.title, "Meeting", MAX_MEETING_TITLE);
-        let notes = truncate_bytes(&meeting.notes, MAX_MEETING_NOTES);
         let here = project.meeting(&id);
         // Meetings may not be shared from here. Then this is the only copy of the
         // person's own words, and an older version must not replace them.
-        if here.is_some_and(|here| {
-            (here.title == title && here.notes == notes) || here.updated_at > meeting.recorded_at
-        }) {
+        if here.is_some_and(|here| here.updated_at > meeting.recorded_at) {
+            continue;
+        }
+        let (title, notes) = (
+            here.filter(|_| stays(&LiveItem::MeetingTitle(id.clone())))
+                .map_or_else(
+                    || one_line(&meeting.title, "Meeting", MAX_MEETING_TITLE),
+                    |here| here.title.clone(),
+                ),
+            here.filter(|_| stays(&LiveItem::MeetingNotes(id.clone())))
+                .map_or_else(
+                    || truncate_bytes(&meeting.notes, MAX_MEETING_NOTES),
+                    |here| here.notes.clone(),
+                ),
+        );
+        if here.is_some_and(|here| here.title == title && here.notes == notes) {
             continue;
         }
         let draft = MeetingDraft {
@@ -196,7 +206,8 @@ pub(crate) fn apply_live_project_to_book(
         book.set_joined(local_id, &note.home, joined, now)?;
     }
     book.add_shared_place(local_id, place, now)?;
-    book.as_one_change(local_id, before)
+    book.came_from(local_id, before.as_ref(), space, now)?;
+    book.as_one_change(local_id, before.map_or(0, |before| before.revision))
 }
 
 fn read(book: &ProjectBook, id: &str) -> Result<Project, ProjectError> {
@@ -216,33 +227,48 @@ fn on_board(
     book.change_board(id, revision, action, now).map(|_| ())
 }
 
-/// Makes task `id` what the group has. One that stands on another board by now is left
-/// alone, and a reminder is only this computer's.
+/// Makes task `id` what the group has, but for what `stays` here. One that stands on
+/// another board by now is left alone, and a reminder is only this computer's.
 fn bring_task(
     book: &mut ProjectBook,
     project: &str,
     id: u64,
     card: &LiveProjectCard,
+    stays: &impl Fn(&LiveItem) -> bool,
     now: Timestamp,
 ) -> Result<(), ProjectError> {
     let here = (read(book, project)?.board.cards)
         .into_iter()
         .find(|here| here.id == id);
-    let Some(here) = here.filter(|here| !(here.archived && card.archived)) else {
-        return Ok(());
+    let Some(here) = here else { return Ok(()) };
+    let (column, archived) = if stays(&LiveItem::Task(id)) {
+        (here.column, here.archived)
+    } else {
+        (card.column, card.archived)
     };
+    if here.archived && archived {
+        return Ok(());
+    }
     if here.archived {
         on_board(book, project, BoardAction::Restore { id }, now)?;
     }
     let set = BoardAction::SetTask {
         id: Some(id),
-        title: one_line(&card.title, "Card", 120),
-        details: truncate_chars(&card.details, 2_000),
-        column: card.column,
+        title: if stays(&LiveItem::TaskTitle(id)) {
+            here.title
+        } else {
+            one_line(&card.title, "Card", 120)
+        },
+        details: if stays(&LiveItem::TaskDetails(id)) {
+            here.details
+        } else {
+            truncate_chars(&card.details, 2_000)
+        },
+        column,
         reminder: here.reminder,
     };
     on_board(book, project, set, now)?;
-    if card.archived {
+    if archived {
         on_board(book, project, BoardAction::Archive { id }, now)?;
     }
     Ok(())
@@ -427,7 +453,74 @@ mod tests {
         let copy = join(&mut book, &group, 2_000);
         assert_eq!(copy.board.cards[0].title, "Order my tiles");
         assert_eq!(copy.about, "Phase two");
-        assert!(copy.shared_places[0].waiting.contains(&LiveItem::Task(1)));
+        let waiting = &copy.shared_places[0].waiting;
+        assert!(waiting.contains(&LiveItem::TaskTitle(1)));
+
+        // Every text waits on its own: what somebody did with the task is brought.
+        group.takes(&ProjectSyncBody::UpsertBoardCard {
+            project_uid: "uid-kitchen".into(),
+            card_uid: "c1".into(),
+            title: "Order cheap tiles".into(),
+            details: String::new(),
+            column: BoardColumn::Done,
+            archived: false,
+        });
+        let copy = join(&mut book, &group, 2_001);
+        let card = &copy.board.cards[0];
+        assert_eq!(
+            (card.title.as_str(), card.column),
+            ("Order my tiles", BoardColumn::Done)
+        );
+    }
+
+    /// Bob was never sent what Anna wrote, so what Bob has is older, and must not
+    /// replace it.
+    #[test]
+    fn older_words_of_other_people_do_not_replace_what_came_since() {
+        let mut anna = Group::new();
+        let mut book = ProjectBook::default();
+        let with = |person: u8| Space::pair(ME, PersonId([person; 32]));
+        let place = |space| {
+            let mut place = SharedPlace::new(GroupId([3; 32]), space, "uid-kitchen");
+            if space == with(4) {
+                // Bob has the same task and meeting, as they were before Anna's changes.
+                place.set_name(LiveItem::Task(1), "c1");
+                place.set_name(LiveItem::Meeting("m1".into()), "m1");
+            }
+            place
+        };
+        let mut bring = |group: &Group, space, at| {
+            apply_live_project_to_book(
+                &mut book,
+                "kitchen",
+                &group.0,
+                place(space),
+                None,
+                Timestamp(at),
+            )
+            .expect("brought")
+        };
+        bring(&anna, with(2), 1_000);
+        let mut bob = Group::new();
+        anna.takes(&kitchen("Kitchen", "Anna's rules"));
+        anna.takes(&card("c1", "Anna's tiles", false));
+        anna.takes(&meeting("Anna's notes", 1_001));
+        let project = bring(&anna, with(2), 1_001);
+        for item in [LiveItem::About, LiveItem::TaskTitle(1), LiveItem::Name] {
+            assert!(project.may_read(&item, &with(2)) && !project.may_read(&item, &with(4)));
+        }
+        bob.takes(&card("c2", "Bob's own task", false));
+        bob.takes(&meeting("Starts Monday.", 2_000));
+        let project = bring(&bob, with(4), 1_002);
+        assert_eq!(project.about, "Anna's rules");
+        let titles: Vec<_> = (project.board.cards.iter())
+            .map(|card| card.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Anna's tiles", "Bob's own task"]);
+        assert_eq!(project.meetings.len(), 1);
+        assert_eq!(project.meetings[0].notes, "Anna's notes");
+        assert!(project.may_read(&LiveItem::TaskTitle(2), &with(4)));
+        assert!(!project.may_read(&LiveItem::TaskTitle(2), &with(2)));
     }
 
     /// Meetings are not shared back unless ticked, so these may be the only ones.

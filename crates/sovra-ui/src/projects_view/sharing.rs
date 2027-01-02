@@ -14,7 +14,8 @@ use sovra_core::{
     Command,
     group::{GroupCommand, GroupEvent, GroupId, OpHash, PersonId, Space},
     projects::{
-        Project, ProjectAudience, ProjectCommand, ProjectGroup, ProjectPublication, my_shared,
+        NotFor, Project, ProjectAudience, ProjectCommand, ProjectGroup, ProjectPublication,
+        my_shared,
     },
 };
 
@@ -165,6 +166,20 @@ impl ProjectsView {
                 cx,
             ),
         }
+    }
+
+    /// Starts the one-time copy for `group`, chosen before this page was opened.
+    pub(crate) fn copy_for_group(&mut self, id: &str, group: GroupId, cx: &mut Context<Self>) {
+        self.shared_from = Panel::Closed;
+        self.go(Panel::Share, cx);
+        self.reset_share(cx);
+        if let Some(shell) = self.shell.upgrade() {
+            let groups = &shell.read(cx).groups(cx).project_groups;
+            self.share.target = (groups.iter())
+                .find(|known| known.audience.id == group && known.audience.can_share)
+                .map(|known| Target::of(known, groups, Some(id)));
+        }
+        cx.notify();
     }
 
     pub(super) fn reset_share(&mut self, cx: &mut Context<Self>) {
@@ -444,6 +459,25 @@ impl ProjectsView {
                     ))
                     .child(cancel),
             );
+        // Sent by hand, it may hold what people in the other group wrote.
+        if let Some(why) = project.not_for(group.id) {
+            let words = match why {
+                NotFor::For(other) => {
+                    let known = shown.groups.iter().find(|known| known.group.id == other);
+                    format!(
+                        "This project is for {}. People there may have written parts of it, so \
+                         read the copy through before you send it.",
+                        known.map_or("another group", |known| known.label.as_str())
+                    )
+                }
+                NotFor::Unknown | NotFor::TwoGroups => {
+                    "People in another group may have written parts of this project, so read \
+                     the copy through before you send it."
+                        .to_owned()
+                }
+            };
+            panel = panel.child(caption("project-share-other-group", words, cx));
+        }
         if shown.preparing_share {
             return panel
                 .child(caption(

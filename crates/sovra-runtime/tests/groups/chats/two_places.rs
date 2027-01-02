@@ -4,8 +4,8 @@
 use super::*;
 use sovra_core::WorkspaceState;
 use sovra_core::chat_group::NamedGroup;
-use sovra_core::group::{LiveProjectState, WorkSettings};
-use sovra_core::projects::{LiveChoice, ProjectCommand, ProjectEvent};
+use sovra_core::group::{GroupProblem, LiveProjectState, ShareRequestId, WorkSettings};
+use sovra_core::projects::LiveChoice;
 
 const HOUSE: &str = "house";
 const ADD_A_TASK: &str =
@@ -148,12 +148,12 @@ impl TwoGroups {
     }
 }
 
-/// The project is shared live with both groups and its chat is set to Family. A task the
-/// AI adds in that chat goes to both, and with it what only Family's note says.
+/// The project is shared live with Family and its chat is set to Family. Work is refused
+/// the project, so a task the AI writes from Family's note reaches Family and never Work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_task_written_from_familys_notes_does_not_reach_work() {
     let two = TwoGroups::with_a_house(228, &["house-chat"], ai_that_adds_a_task).await;
-    for (group, owner) in [(two.family, &two.mum), (two.work, &two.boss)] {
+    let share = |group, id: u64| {
         two.dad.send(GroupCommand::In {
             group,
             command: Box::new(GroupCommand::ShareProjectLive {
@@ -161,44 +161,61 @@ async fn a_task_written_from_familys_notes_does_not_reach_work() {
                 space: Space::Group,
                 choice: LiveChoice::default(),
                 reviewed: None,
-                request_id: None,
+                request_id: Some(ShareRequestId(id)),
             }),
         });
-        live_at(owner, |live| live.project_uid == HOUSE).await;
-    }
+    };
+    share(two.family, 1);
+    live_at(&two.mum, |live| live.project_uid == HOUSE).await;
+    let refused = async |id: u64| {
+        two.dad
+            .wait(|event| match event {
+                GroupEvent::ShareFailed {
+                    request_id,
+                    problem: GroupProblem::Other(words),
+                    ..
+                } if request_id == ShareRequestId(id) => Some(words),
+                _ => None,
+            })
+            .await
+    };
+    share(two.work, 2);
+    assert!(refused(2).await.contains("one group at most"));
 
     let (heard, asked) = two.ask("house-chat", two.family, ADD_A_TASK).await;
     // The chat itself keeps the promise: only Family's note, only Family asked.
     assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
     assert!(asked.iter().all(|to| *to == two.mum.device), "{asked:?}");
+    live_at(&two.mum, |live| {
+        (live.cards.values()).any(|card| card.title.contains(FAMILY_SAYS))
+    })
+    .await;
 
-    // Something sent after it, so that the task had its time to arrive.
-    two.dad
-        .client
-        .send(Command::Projects(ProjectCommand::SetAbout {
-            id: HOUSE.into(),
-            about: "after the task".into(),
-        }))
-        .expect("accepted");
-    until(&two.dad, |event| match event {
-        Event::Projects(ProjectEvent::Changed(project)) => {
-            (project.about == "after the task").then_some(())
-        }
-        _ => None,
-    })
-    .await;
-    live_at(&two.boss, |live| {
-        let leaked: Vec<&str> = (live.cards.values())
-            .map(|card| card.title.as_str())
-            .filter(|title| title.contains(FAMILY_SAYS))
-            .collect();
-        assert!(
-            leaked.is_empty(),
-            "Work's computer has what only Family's note says: {leaked:?}"
-        );
-        live.about == "after the task"
-    })
-    .await;
+    // Now that Family's words are in it, too. Something else sent to Work after it shows
+    // that the project had its time to arrive.
+    share(two.work, 3);
+    assert!(refused(3).await.contains("one group at most"));
+    two.dad.send(GroupCommand::In {
+        group: two.work,
+        command: Box::new(GroupCommand::Share {
+            text: "after the task".into(),
+            about: Vec::new(),
+            with: None,
+        }),
+    });
+    two.boss
+        .wait(|event| match event {
+            GroupEvent::LiveProjects(projects) => {
+                assert_eq!(projects, [], "Work's computer was sent the project");
+                None
+            }
+            GroupEvent::Knowledge(details) => {
+                assert!(!has(&details, FAMILY_SAYS));
+                has(&details, "after the task").then_some(())
+            }
+            _ => None,
+        })
+        .await;
 }
 
 /// One project that is shared with nobody, and two chats in it: one for Family and one

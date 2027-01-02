@@ -11,7 +11,7 @@ use sovra_core::group::{
 };
 use sovra_core::projects::{
     BoardAction, BoardColumn, JoinedProject, LiveChoice, LiveItem, MeetingDraft, PROJECT_RECORD,
-    Project, ProjectBook, ProjectCommand, ProjectEvent,
+    Project, ProjectBook, ProjectCommand, ProjectEvent, SharedPlace,
 };
 use sovra_core::records::RecordRow;
 use sovra_core::teams::TeamMember;
@@ -250,14 +250,14 @@ fn live_share(choice: LiveChoice, request_id: Option<ShareRequestId>) -> GroupCo
     }
 }
 
-async fn let_in(owner: &Computer, guest: &Computer, name: &str) {
+async fn let_in(owner: &Computer, guest: &Computer, name: &str) -> GroupState {
     owner.send(invite(name));
     guest.send(GroupCommand::Join {
         link: owner.link().await,
         computer_name: "Laptop".into(),
     });
     guest.roster(|state| state.admits(&guest.device)).await;
-    owner.roster(|state| state.admits(&guest.device)).await;
+    owner.roster(|state| state.admits(&guest.device)).await
 }
 
 /// The edit arrives at `right`. One that turns up at `wrong` fails at once, and says so.
@@ -434,59 +434,65 @@ async fn sharing_live_sends_no_meeting_and_no_archived_card_unless_chosen() {
         .await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_project_shared_with_both_groups_reaches_both() {
-    let root = tempfile::tempdir().expect("tempdir");
-    let net = Arc::new(Network::default());
-    let (dad, family) = owner(&net, 211, root.path(), "Family").await;
-    let (boss, work) = owner(&net, 212, root.path(), "Work").await;
-    let mum = start(&net, 213, root.path());
-    let_in(&dad, &mum, "Mum").await;
-    let_in(&boss, &mum, "Mum").await;
-    let copy = mum.join_garden(family).await;
-
-    // Mum passes her copy of Dad's garden on to Work, where the boss has his own.
-    mum.send(GroupCommand::In {
-        group: work,
-        command: Box::new(GroupCommand::ShareProjectLive {
-            project_id: copy.id.clone(),
-            space: Space::Group,
-            choice: LiveChoice::default(),
-            reviewed: None,
-            request_id: None,
-        }),
-    });
-    let passed_on = boss
-        .live(|live| live.project_uid != GARDEN)
+/// Waits for the answer to a share that must be refused, and returns why.
+async fn refused(computer: &Computer, id: u64) -> String {
+    computer
+        .wait(|event| match event {
+            GroupEvent::ShareFailed {
+                request_id,
+                problem: GroupProblem::Other(words),
+                ..
+            } if request_id == ShareRequestId(id) => Some(words),
+            GroupEvent::Shared {
+                request_id: Some(request),
+                ..
+            } => {
+                assert_ne!(request, ShareRequestId(id), "it was sent");
+                None
+            }
+            _ => None,
+        })
         .await
-        .project_uid;
-    assert!(
-        passed_on.starts_with(&copy.id),
-        "it is not the boss's garden"
-    );
-    let project = mum.saved(|project| project.shared_places.len() == 2).await;
-    assert_eq!(project.id, copy.id);
-
-    mum.set_about(&copy.id, "for both");
-    dad.live(|live| live.project_uid == GARDEN && live.about == "for both")
-        .await;
-    boss.live(|live| live.project_uid == passed_on && live.about == "for both")
-        .await;
-
-    // What Dad changes reaches Mum when she asks for it, and does not go on by itself.
-    dad.project(ProjectCommand::SetAbout {
-        id: GARDEN.into(),
-        about: "only Dad".into(),
-    });
-    let updated = (mum.join_until(family, |copy| copy.about == "only Dad")).await;
-    assert_eq!(updated.id, copy.id);
-    never_hears(&mum, &boss, work, "only Dad").await;
 }
 
-/// Mum has Dad's garden from Family and shares her copy with Work. She takes in what Dad
-/// wrote, then does something else to the project: renames it, or moves his task.
+/// A note sent after everything else arrives, and no live project but the group's own
+/// garden, without a word of `secrets` in it, came before.
+async fn holds_only_its_own(
+    from: &Computer,
+    other: &Computer,
+    group: GroupId,
+    secrets: &'static [&'static str],
+) {
+    from.send(GroupCommand::In {
+        group,
+        command: Box::new(GroupCommand::Share {
+            text: "after all that".into(),
+            about: Vec::new(),
+            with: None,
+        }),
+    });
+    other
+        .wait(|event| match event {
+            GroupEvent::LiveProjects(projects) => {
+                for live in &projects {
+                    assert_eq!(live.project_uid, GARDEN, "another project arrived");
+                }
+                let words = serde_json::to_string(&projects).expect("json");
+                for secret in secrets {
+                    assert!(!words.contains(secret), "“{secret}” arrived");
+                }
+                None
+            }
+            GroupEvent::Knowledge(details) => has(&details, "after all that").then_some(()),
+            _ => None,
+        })
+        .await;
+}
+
+/// Mum has Dad's garden from Family. Her copy holds his words, so it cannot be shared
+/// with Work, whatever she does to it: Work gets no project and none of his words.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_family_wrote_does_not_go_on_to_work_with_another_change() {
+async fn a_copy_from_family_is_refused_for_work_before_anything_is_sent() {
     let root = tempfile::tempdir().expect("tempdir");
     let net = Arc::new(Network::default());
     let (dad, family) = owner(&net, 237, root.path(), "Family").await;
@@ -494,38 +500,35 @@ async fn what_family_wrote_does_not_go_on_to_work_with_another_change() {
     let mum = start(&net, 239, root.path());
     let_in(&dad, &mum, "Mum").await;
     let_in(&boss, &mum, "Mum").await;
-    let copy = mum.join_garden(family).await;
-    mum.send(GroupCommand::In {
-        group: work,
-        command: Box::new(GroupCommand::ShareProjectLive {
-            project_id: copy.id.clone(),
-            space: Space::Group,
-            choice: LiveChoice::default(),
-            reviewed: None,
-            request_id: None,
-        }),
-    });
-    let passed_on = boss
-        .live(|live| live.project_uid != GARDEN)
-        .await
-        .project_uid;
-    mum.saved(|project| project.shared_places.len() == 2).await;
-
     dad.set_about(GARDEN, "Dad's own words");
     dad.add_task(GARDEN, 0, "Dad's own task");
-    let updated = mum
+    let copy = mum
         .join_until(family, |copy| {
             copy.about == "Dad's own words" && !copy.board.cards.is_empty()
         })
         .await;
-    never_hears(&mum, &boss, work, "Dad's own words").await;
 
-    let task = updated.board.cards[0].id;
+    let to_work = |id: u64| {
+        mum.send(GroupCommand::In {
+            group: work,
+            command: Box::new(GroupCommand::ShareProjectLive {
+                project_id: copy.id.clone(),
+                space: Space::Group,
+                choice: LiveChoice::default(),
+                reviewed: None,
+                request_id: Some(ShareRequestId(id)),
+            }),
+        });
+    };
+    to_work(1);
+    assert!(refused(&mum, 1).await.contains("one group at most"));
+
+    // Her own changes go to Family as before, and do not open the way to Work.
     mum.board(
         &copy.id,
-        updated.board.revision,
+        copy.board.revision,
         BoardAction::Move {
-            id: task,
+            id: copy.board.cards[0].id,
             column: BoardColumn::Done,
         },
     );
@@ -533,14 +536,150 @@ async fn what_family_wrote_does_not_go_on_to_work_with_another_change() {
         id: copy.id.clone(),
         name: "Garden 2027".into(),
     });
-    let there = boss
-        .live(|live| live.project_uid == passed_on && live.name == "Garden 2027")
+    dad.live(|live| live.name == "Garden 2027" && live.about == "Dad's own words")
+        .await;
+    to_work(2);
+    assert!(refused(&mum, 2).await.contains("one group at most"));
+    // Nor does ending the sharing: what Dad wrote is still in it.
+    mum.project(ProjectCommand::StopSharing {
+        id: copy.id.clone(),
+        place: Some(Box::new(copy.shared_places[0].clone())),
+    });
+    mum.saved(|project| project.shared_places.is_empty()).await;
+    to_work(3);
+    assert!(refused(&mum, 3).await.contains("one group at most"));
+    holds_only_its_own(&mum, &boss, work, &["Dad's own", "2027"]).await;
+}
+
+/// One project, and a share with each of two groups sent at the same moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn of_two_shares_at_once_only_the_first_group_gets_the_project() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let net = Arc::new(Network::default());
+    let (dad, family) = owner(&net, 211, root.path(), "Family").await;
+    let (boss, work) = owner(&net, 212, root.path(), "Work").await;
+    let mum = start(&net, 213, root.path());
+    let_in(&dad, &mum, "Mum").await;
+    let_in(&boss, &mum, "Mum").await;
+    mum.project(ProjectCommand::Create {
+        id: "trip".into(),
+        name: "Our trip".into(),
+        chat: None,
+    });
+    for (group, id) in [(family, 1), (work, 2)] {
+        mum.send(GroupCommand::In {
+            group,
+            command: Box::new(GroupCommand::ShareProjectLive {
+                project_id: "trip".into(),
+                space: Space::Group,
+                choice: LiveChoice::default(),
+                reviewed: None,
+                request_id: Some(ShareRequestId(id)),
+            }),
+        });
+    }
+    assert!(refused(&mum, 2).await.contains("one group at most"));
+    dad.live(|live| live.project_uid == "trip").await;
+    holds_only_its_own(&mum, &boss, work, &["Our trip"]).await;
+}
+
+impl Computer {
+    /// Shares the garden with just these people in this computer's only group.
+    async fn share_with(&self, people: Space) {
+        self.send(GroupCommand::ShareProjectLive {
+            project_id: GARDEN.into(),
+            space: people,
+            choice: LiveChoice::default(),
+            reviewed: None,
+            request_id: None,
+        });
+        self.saved(|project| (project.shared_places.iter()).any(|place| place.space == people))
+            .await;
+    }
+
+    /// Presses Join or Update for what `people` share, until the copy here fits.
+    async fn bring(
+        &self,
+        group: GroupId,
+        people: Space,
+        fits: impl Fn(&Project) -> bool,
+    ) -> Project {
+        let here = |project: &Project| {
+            (project.shared_places.iter()).any(|place| place.space == people) && fits(project)
+        };
+        tokio::time::timeout(WAIT, async {
+            loop {
+                self.send(GroupCommand::JoinLiveProject {
+                    group,
+                    space: people,
+                    project_uid: GARDEN.into(),
+                });
+                let soon = Duration::from_millis(300);
+                if let Ok(project) = tokio::time::timeout(soon, self.saved(&here)).await {
+                    return project;
+                }
+            }
+        })
+        .await
+        .expect("the live project is brought here in time")
+    }
+}
+
+/// Mum shares her garden with Anna and, separately, with Bob. What Anna writes is for
+/// Mum. It does not go on to Bob when Mum moves Anna's task or renames the project.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_anna_wrote_does_not_go_on_to_bob_with_another_change() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let net = Arc::new(Network::default());
+    let (mum, family) = private_garden(&net, 245, root.path()).await;
+    let (anna, bob) = (start(&net, 246, root.path()), start(&net, 247, root.path()));
+    let_in(&mum, &anna, "Anna").await;
+    let roster = let_in(&mum, &bob, "Bob").await;
+    let person = |computer: &Computer| {
+        (roster.owner_of(&computer.device))
+            .expect("a member")
+            .person
+    };
+    let with_anna = Space::pair(person(&mum), person(&anna));
+    let with_bob = Space::pair(person(&mum), person(&bob));
+    mum.share_with(with_anna).await;
+    mum.share_with(with_bob).await;
+
+    let annas = anna.bring(family, with_anna, |_| true).await;
+    anna.set_about(&annas.id, "Anna's own words");
+    anna.add_task(&annas.id, annas.board.revision, "Anna's own task");
+    let brought = mum
+        .bring(family, with_anna, |garden| {
+            garden.about == "Anna's own words" && garden.board.cards.len() == 3
+        })
+        .await;
+    assert_eq!(brought.id, GARDEN);
+
+    let task = brought.board.cards[2].id;
+    let moved = BoardAction::Move {
+        id: task,
+        column: BoardColumn::Done,
+    };
+    mum.board(GARDEN, brought.board.revision, moved);
+    mum.project(ProjectCommand::Rename {
+        id: GARDEN.into(),
+        name: "Garden 2027".into(),
+    });
+    let there = bob
+        .live(|live| live.space == with_bob && live.name == "Garden 2027")
         .await;
     assert_eq!(
         (there.about.as_str(), titles(&there)),
-        ("", Vec::new()),
-        "what Dad wrote for Family went on to Work"
+        ("", vec!["Order seeds"]),
+        "what Anna wrote for Mum went on to Bob"
     );
+    // Anna has it all, and a task Mum writes reaches both.
+    (anna.live(|live| live.name == "Garden 2027" && live.about == "Anna's own words")).await;
+    mum.add_task(GARDEN, brought.board.revision + 1, "Mum's own task");
+    bob.live(|live| titles(live).contains(&"Mum's own task"))
+        .await;
+    anna.live(|live| titles(live).contains(&"Mum's own task"))
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -581,20 +720,8 @@ async fn a_share_that_names_no_group_or_an_old_version_sends_nothing() {
     let (dad, family) = private_garden(&net, 218, root.path()).await;
     let (boss, _) = owner(&net, 219, root.path(), "Work").await;
     let_in(&boss, &dad, "Dad").await;
-    let refused = async |id: u64| {
-        dad.wait(|event| match event {
-            GroupEvent::ShareFailed {
-                request_id,
-                problem: GroupProblem::Other(words),
-                ..
-            } if request_id == ShareRequestId(id) => Some(words),
-            GroupEvent::Shared { .. } => panic!("it was sent"),
-            _ => None,
-        })
-        .await
-    };
     dad.send(live_share(LiveChoice::default(), Some(ShareRequestId(1))));
-    assert!(refused(1).await.contains("Choose which group"));
+    assert!(refused(&dad, 1).await.contains("Choose which group"));
 
     dad.send(GroupCommand::In {
         group: family,
@@ -606,7 +733,7 @@ async fn a_share_that_names_no_group_or_an_old_version_sends_nothing() {
             request_id: Some(ShareRequestId(2)),
         }),
     });
-    assert!(refused(2).await.contains("just changed"));
+    assert!(refused(&dad, 2).await.contains("just changed"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -655,6 +782,210 @@ fn older_copy(group: GroupId) -> Project {
     let saved = serde_json::to_string(&copy).expect("json");
     assert!(!saved.contains("shared_places"), "older versions had none");
     copy
+}
+
+/// A one-time copy of Dad's holds his words in a note, and every chat in it reads them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_one_time_copy_is_for_the_group_it_came_from() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let net = Arc::new(Network::default());
+    let (dad, family) = owner(&net, 181, root.path(), "Family").await;
+    let (boss, work) = owner(&net, 182, root.path(), "Work").await;
+    // This one was added before the group was written down.
+    let records = Arc::new(Records::default());
+    let mum = start_with(&net, 183, root.path(), Some(records.clone()));
+    let_in(&dad, &mum, "Mum").await;
+    let_in(&boss, &mum, "Mum").await;
+    dad.send(GroupCommand::ShareArtifact {
+        title: "Trip".into(),
+        kind: sovra_core::artifacts::ArtifactKind::Project,
+        language: sovra_core::projects::SHARED_PROJECT.into(),
+        content: "# Trip, in Dad's own words".into(),
+        new_version_of: None,
+        local_id: "trip".into(),
+        with: None,
+        space: None,
+        request_id: None,
+    });
+    mum.send(GroupCommand::Switch { group: family });
+    let document = mum
+        .wait(|event| match event {
+            GroupEvent::Artifacts(all) => all.iter().find(|one| one.title == "Trip").cloned(),
+            _ => None,
+        })
+        .await;
+
+    let join = |id: &str, from: GroupId, shared: String| {
+        mum.project(ProjectCommand::Join {
+            id: id.into(),
+            name: "Trip".into(),
+            by: "Dad".into(),
+            from: (from, Space::Group),
+            shared,
+            text: "# Trip, in Dad's own words".into(),
+        });
+    };
+    let share = |project: &str, group: GroupId, id: u64| {
+        mum.send(GroupCommand::In {
+            group,
+            command: Box::new(GroupCommand::ShareProjectLive {
+                project_id: project.into(),
+                space: Space::Group,
+                choice: LiveChoice::default(),
+                reviewed: None,
+                request_id: Some(ShareRequestId(id)),
+            }),
+        });
+    };
+    join("trip", family, document.id.to_hex());
+    let copy = mum.saved(|project| project.joined.is_some()).await;
+    assert_eq!(copy.for_group, Some(family));
+    share("trip", work, 1);
+    assert!(refused(&mum, 1).await.contains("one group at most"));
+    // Nor can a newer version from another group be put into it.
+    join("trip", work, document.id.to_hex());
+    let why = mum
+        .project_event(|event| match event {
+            ProjectEvent::Failed { message, .. } => Some(message),
+            ProjectEvent::Changed(_) => panic!("it was changed"),
+            _ => None,
+        })
+        .await;
+    assert!(why.contains("one group at most"), "{why}");
+    share("trip", family, 2);
+    dad.live(|live| live.name == "Trip").await;
+    holds_only_its_own(&mum, &boss, work, &["Trip", "Dad's own"]).await;
+}
+
+/// Added by a version that did not write down the group of a one-time copy. The group is
+/// the one that has the document. When none has it, the copy is for none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_older_one_time_copy_finds_its_group_or_is_for_none() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let net = Arc::new(Network::default());
+    let (dad, family) = owner(&net, 184, root.path(), "Family").await;
+    let (boss, work) = owner(&net, 185, root.path(), "Work").await;
+    dad.send(GroupCommand::ShareArtifact {
+        title: "Trip".into(),
+        kind: sovra_core::artifacts::ArtifactKind::Project,
+        language: sovra_core::projects::SHARED_PROJECT.into(),
+        content: "# Trip, in Dad's own words".into(),
+        new_version_of: None,
+        local_id: "trip".into(),
+        with: None,
+        space: None,
+        request_id: None,
+    });
+    let document = dad
+        .wait(|event| match event {
+            GroupEvent::Artifacts(all) => all.iter().find(|one| one.title == "Trip").cloned(),
+            _ => None,
+        })
+        .await;
+    let records = Arc::new(Records::default());
+    for (id, shared) in [("trip", document.id), ("lost", OpHash([9; 32]))] {
+        let mut book = ProjectBook::default();
+        book.create(id, "Trip", Timestamp(1)).expect("project");
+        let joined = JoinedProject {
+            shared: shared.to_hex(),
+            by: "Dad".into(),
+            note: "/gone/trip.md".into(),
+            written: String::new(),
+        };
+        (book.set_joined(id, Path::new("/gone"), joined, Timestamp(1))).expect("joined");
+        records.keep(
+            (book.as_one_change(id, 0).expect("one change"))
+                .row()
+                .expect("row"),
+        );
+    }
+    let mum = start_with(&net, 186, root.path(), Some(records.clone()));
+    mum.project(ProjectCommand::Load);
+    let_in(&boss, &mum, "Mum").await;
+    let_in(&dad, &mum, "Mum").await;
+    mum.send(GroupCommand::Switch { group: family });
+    mum.wait(|event| match event {
+        GroupEvent::Artifacts(all) => all.iter().any(|one| one.title == "Trip").then_some(()),
+        _ => None,
+    })
+    .await;
+    let found = tokio::time::timeout(WAIT, async {
+        loop {
+            mum.project(ProjectCommand::ShareWaiting);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            if let Some(group) = records.project("trip").expect("saved").for_group {
+                return group;
+            }
+        }
+    })
+    .await
+    .expect("its group is found");
+    assert_eq!(found, family);
+    assert_eq!(records.project("lost").expect("saved").for_group, None);
+
+    for (project, group, id) in [("trip", work, 1), ("lost", work, 2), ("lost", family, 3)] {
+        mum.send(GroupCommand::In {
+            group,
+            command: Box::new(GroupCommand::ShareProjectLive {
+                project_id: project.into(),
+                space: Space::Group,
+                choice: LiveChoice::default(),
+                reviewed: None,
+                request_id: Some(ShareRequestId(id)),
+            }),
+        });
+        let why = refused(&mum, id).await;
+        let expected = if project == "trip" {
+            "one group at most"
+        } else {
+            "can't tell which group"
+        };
+        assert!(why.contains(expected), "{project}: {why}");
+    }
+    holds_only_its_own(&mum, &boss, work, &["Trip"]).await;
+}
+
+/// Saved by a version that let one project be in two groups: neither gets anything more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_project_in_two_groups_sends_nothing_to_either() {
+    let root = tempfile::tempdir().expect("tempdir");
+    let net = Arc::new(Network::default());
+    let (dad, family) = owner(&net, 187, root.path(), "Family").await;
+    let (boss, work) = owner(&net, 188, root.path(), "Work").await;
+    let mut book = ProjectBook::default();
+    book.create("house", "House", Timestamp(1)).expect("made");
+    let mut saved = book.get("house").expect("made").clone();
+    for group in [family, work] {
+        let mut place = SharedPlace::new(group, Space::Group, GARDEN);
+        place.waiting.insert(LiveItem::About);
+        saved.shared_places.push(place);
+    }
+    saved.about = "words of both".into();
+    let records = Arc::new(Records::default());
+    records.keep(saved.row().expect("row"));
+    let mum = start_with(&net, 189, root.path(), Some(records.clone()));
+    let_in(&dad, &mum, "Mum").await;
+    let_in(&boss, &mum, "Mum").await;
+    mum.project(ProjectCommand::Load);
+    mum.set_about("house", "more words of both");
+    mum.saved(|project| project.about == "more words of both")
+        .await;
+    for (group, id) in [(family, 1), (work, 2)] {
+        mum.send(GroupCommand::In {
+            group,
+            command: Box::new(GroupCommand::ShareProjectLive {
+                project_id: "house".into(),
+                space: Space::Group,
+                choice: LiveChoice::default(),
+                reviewed: None,
+                request_id: Some(ShareRequestId(id)),
+            }),
+        });
+        assert!(refused(&mum, id).await.contains("two of your groups"));
+    }
+    for (other, group) in [(&dad, family), (&boss, work)] {
+        holds_only_its_own(&mum, other, group, &["words of both", "House"]).await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

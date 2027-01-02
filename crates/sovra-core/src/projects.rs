@@ -39,7 +39,7 @@ pub use chat::{
 };
 
 pub mod live;
-pub use live::{LiveChoice, LiveItem, LiveName, LivePreview};
+pub use live::{FromOthers, LiveChoice, LiveItem, LiveName, LivePreview};
 
 mod sharing;
 pub use sharing::{
@@ -165,6 +165,13 @@ pub struct Project {
     /// notes. It stays when sharing ends, because what came from the group stays too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub for_group: Option<crate::group::GroupId>,
+    /// It was in two groups at once, before that was refused. Words of both may be in it,
+    /// so it is for neither, also once the sharing is over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_two_groups: bool,
+    /// What others wrote in it, and for whom. It is shared with nobody else from here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from_others: Vec<FromOthers>,
     /// Changes of a live copy whose group is not known yet. They go nowhere until it is.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unplaced: std::collections::BTreeSet<LiveItem>,
@@ -186,6 +193,56 @@ fn is_zero(number: &u64) -> bool {
 pub const FOR_ANOTHER_GROUP: &str = "This project is for another of your groups, and a project \
      is for one group at most. Send a copy of it instead, or start a new project.";
 
+/// Why a project may not be for a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotFor {
+    /// It is for this other one.
+    For(crate::group::GroupId),
+    /// It came from a group, and nobody wrote down which.
+    Unknown,
+    /// It was in two groups at once.
+    TwoGroups,
+}
+
+impl NotFor {
+    /// Why, for a person who just chose a group. `name` is the group it is for, when
+    /// that one is known.
+    pub fn reason(self, name: Option<&str>) -> String {
+        match (self, name) {
+            (Self::For(_), Some(name)) => {
+                format!("This project is for {name}. A project is for one group at most.")
+            }
+            (Self::For(_), None) => {
+                "This project is for another group. A project is for one group at most.".to_owned()
+            }
+            (Self::Unknown, _) => {
+                "Sovra can't tell which group this project came from, so it can't be shared live."
+                    .to_owned()
+            }
+            (Self::TwoGroups, _) => {
+                "This project was in two of your groups, and a project is for one group at most. \
+                 Nothing is sent from it any more."
+                    .to_owned()
+            }
+        }
+    }
+
+    /// The reason, where the group's name is not at hand.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::For(_) => FOR_ANOTHER_GROUP,
+            Self::Unknown => {
+                "Sovra can't tell which group this project came from, so it can't be used \
+                 with a group. Send a copy of it instead, or start a new project."
+            }
+            Self::TwoGroups => {
+                "This project was in two of your groups, and a project is for one group at \
+                 most. Nothing is sent from it any more. Send each group a copy of it instead."
+            }
+        }
+    }
+}
+
 impl Project {
     pub fn is_active(&self) -> bool {
         self.deleted_at.is_none()
@@ -195,7 +252,15 @@ impl Project {
     /// exactly one there is none, so a chat never has to guess between two.
     pub fn only_group(&self) -> Option<crate::group::GroupId> {
         let first = self.shared_places.first()?.group;
-        self.fits(first).then_some(first)
+        self.cannot_take(first).is_none().then_some(first)
+    }
+
+    /// The group it is for, when it is known and there is just one.
+    pub fn its_group(&self) -> Option<crate::group::GroupId> {
+        let mut groups = self.groups().into_iter();
+        groups
+            .next()
+            .filter(|_| !self.in_two_groups && groups.next().is_none())
     }
 
     /// Whether this project may be shared live with `group`, and its chats may use that
@@ -203,15 +268,44 @@ impl Project {
     /// by every chat in the project, and goes out with every later change. One that was
     /// added from a group Sovra cannot name is for none.
     pub fn may_be_for(&self, group: crate::group::GroupId) -> bool {
-        let unknown =
-            self.joined.is_some() && self.for_group.is_none() && self.shared_places.is_empty();
-        !unknown && self.fits(group)
+        self.not_for(group).is_none()
     }
 
-    /// Whether everything known about this project's groups is `group`.
-    fn fits(&self, group: crate::group::GroupId) -> bool {
-        self.for_group.is_none_or(|known| known == group)
-            && self.shared_places.iter().all(|place| place.group == group)
+    /// As [`Project::may_be_for`], with the reason.
+    pub fn not_for(&self, group: crate::group::GroupId) -> Option<NotFor> {
+        if self.joined.is_some() && !self.in_two_groups && self.groups().is_empty() {
+            return Some(NotFor::Unknown);
+        }
+        self.cannot_take(group)
+    }
+
+    /// Why nothing that comes from `group` may be put into this project, if so. Unlike
+    /// [`Project::not_for`] it lets a copy whose group is not known take it from there:
+    /// that is how its group becomes known.
+    pub fn cannot_take(&self, group: crate::group::GroupId) -> Option<NotFor> {
+        let groups = self.groups();
+        if self.in_two_groups || groups.len() > 1 {
+            return Some(NotFor::TwoGroups);
+        }
+        (groups.into_iter())
+            .find(|known| *known != group)
+            .map(NotFor::For)
+    }
+
+    /// Every group this project is known to have something from, or to be shared with.
+    fn groups(&self) -> std::collections::BTreeSet<crate::group::GroupId> {
+        (self.for_group.into_iter())
+            .chain(self.shared_places.iter().map(|place| place.group))
+            .collect()
+    }
+
+    /// From now on it is for `group`, unless it was for another one.
+    fn now_for(&mut self, group: crate::group::GroupId) -> Result<(), ProjectError> {
+        if let Some(why) = self.cannot_take(group) {
+            return refuse(why.words());
+        }
+        self.for_group = Some(group);
+        Ok(())
     }
 
     /// How many things its chats read now.
@@ -419,6 +513,8 @@ pub enum ProjectCommand {
         id: String,
         name: String,
         by: String,
+        /// The group it was shared in, and with whom there.
+        from: (crate::group::GroupId, crate::group::Space),
         shared: String,
         text: String,
     },
@@ -640,6 +736,8 @@ impl ProjectBook {
             joined: None,
             shared_places: Vec::new(),
             for_group: None,
+            in_two_groups: false,
+            from_others: Vec::new(),
             unplaced: std::collections::BTreeSet::new(),
             created_at: now,
             updated_at: now,
@@ -779,8 +877,8 @@ impl ProjectBook {
         now: Timestamp,
     ) -> Result<Option<Project>, ProjectError> {
         if let Some(project) = self.get(id) {
-            if !project.may_be_for(group) {
-                return refuse(FOR_ANOTHER_GROUP);
+            if let Some(why) = project.not_for(group) {
+                return refuse(why.words());
             }
             if project.for_group == Some(group) {
                 return Ok(None);
@@ -802,10 +900,7 @@ impl ProjectBook {
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
         self.change(id, now, |project| {
-            if !project.fits(place.group) {
-                return refuse(FOR_ANOTHER_GROUP);
-            }
-            project.for_group = Some(place.group);
+            project.now_for(place.group)?;
             match (project.shared_places.iter_mut()).find(|known| known.same(&place)) {
                 Some(known) => *known = place,
                 None => project.shared_places.push(place),
@@ -823,8 +918,7 @@ impl ProjectBook {
         now: Timestamp,
     ) -> Result<Project, ProjectError> {
         self.change(id, now, |project| {
-            project.shared_places.retain(|place| place.group != group);
-            project.end_live_copy();
+            project.end_places(|place| place.group == group);
             Ok(())
         })
     }
