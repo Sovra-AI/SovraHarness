@@ -14,6 +14,7 @@ use approvals::Approvals;
 use async_channel::{Receiver, Sender};
 use sovra_adk::NotebookLmTools;
 use sovra_core::Event;
+use sovra_core::chrome_helper::PagesToFetch;
 use sovra_core::notebooklm::{
     APPROVAL_WAIT_SECS, NotebookLmAccount, NotebookLmCommand, NotebookLmConnector, NotebookLmError,
     NotebookLmEvent, NotebookLmSettings, NotebookLmState, SignInCanceller, approval_for,
@@ -94,8 +95,9 @@ impl NotebookLmRuntime {
         })
     }
 
-    /// Tools for this turn while `NotebookLM` is connected and not paused.
-    pub(crate) async fn tools(&self) -> Option<NotebookLmTools> {
+    /// Tools for this turn while `NotebookLM` is connected and not paused. `pages` says which
+    /// web pages and videos they may have Google fetch.
+    pub(crate) async fn tools(&self, pages: PagesToFetch) -> Option<NotebookLmTools> {
         let connector = self.connector.clone()?;
         let (mode, read_only) = match &*self.state.read().await {
             NotebookLmState::Connected(account) if !account.paused => {
@@ -111,17 +113,25 @@ impl NotebookLmRuntime {
         let state = self.state.clone();
         let messages = self.messages.clone();
         let approvals = self.approvals.clone();
+        let pages = Arc::new(pages);
         Some(NotebookLmTools::from_fn(mode, read_only, move |request| {
             let connector = connector.clone();
             let state = state.clone();
             let messages = messages.clone();
             let approvals = approvals.clone();
+            let pages = Arc::clone(&pages);
             async move {
                 // Re-checked on every call: pausing, disconnecting, or switching
                 // permissions mid-reply immediately blocks further calls.
                 let live_mode = check_live_access(&*state.read().await, request.is_read_only())?;
                 if let Err(err) = request.validate(live_mode) {
                     return Err(err.to_string());
+                }
+                if let Some(page) = request.page_to_fetch()
+                    && let Some(refusal) = pages.refusal(page)
+                {
+                    tracing::info!("notebooklm fetches no page while web search is off");
+                    return Err(refusal.to_owned());
                 }
                 if let Some(card) = approval_for(approvals.next_id(), &request) {
                     let outcome = approvals.ask(card).await;
@@ -851,7 +861,10 @@ mod tests {
             NotebookLmState::Connected(_)
         ));
 
-        let tools = runtime.tools().await.expect("tools while connected");
+        let tools = runtime
+            .tools(PagesToFetch::Any)
+            .await
+            .expect("tools while connected");
         assert_eq!(tools.mode(), NotebookLmMode::Enterprise);
         assert!(!tools.is_read_only());
 
@@ -865,14 +878,14 @@ mod tests {
         runtime.send(NotebookLmCommand::SetPaused(true));
         let paused = next_state(&rx).await;
         assert!(matches!(paused, NotebookLmState::Connected(ref a) if a.paused));
-        assert!(runtime.tools().await.is_none());
+        assert!(runtime.tools(PagesToFetch::Any).await.is_none());
         assert!(check_live_access(&paused, true).is_err());
 
         // Resuming restores tools().
         runtime.send(NotebookLmCommand::SetPaused(false));
         let resumed = next_state(&rx).await;
         assert!(matches!(resumed, NotebookLmState::Connected(ref a) if !a.paused));
-        assert!(runtime.tools().await.is_some());
+        assert!(runtime.tools(PagesToFetch::Any).await.is_some());
 
         // Disconnecting clears state and tools().
         runtime.send(NotebookLmCommand::Disconnect);
@@ -880,7 +893,7 @@ mod tests {
             next_state(&rx).await,
             NotebookLmState::NotConnected
         ));
-        assert!(runtime.tools().await.is_none());
+        assert!(runtime.tools(PagesToFetch::Any).await.is_none());
     }
 
     #[tokio::test]
@@ -899,7 +912,10 @@ mod tests {
             Ok(NotebookLmMode::Personal)
         );
         assert!(check_live_access(&state, false).is_err());
-        let tools = runtime.tools().await.expect("read-only tools");
+        let tools = runtime
+            .tools(PagesToFetch::Any)
+            .await
+            .expect("read-only tools");
         assert!(tools.is_read_only());
     }
 }

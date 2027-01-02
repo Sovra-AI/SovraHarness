@@ -297,7 +297,7 @@ fn a_task_that_cannot_do_without_the_internet_is_told_from_one_that_may() {
             "/{shortcut}"
         );
     }
-    for said in [TASK_NEEDS_WEB_SEARCH, NOTHING_WAS_LOOKED_UP] {
+    for said in [TASK_NEEDS_WEB_SEARCH, ANSWERED_WITHOUT_WEB_SEARCH] {
         assert!(said.starts_with("Web search is off"), "{said}");
         assert!(said.contains("Settings under Memory & tools"), "{said}");
     }

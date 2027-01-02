@@ -224,6 +224,28 @@ impl NotebookLmRequest {
         matches!(self.impact(), NotebookLmImpact::Reads)
     }
 
+    /// The address of the web page or video that Google fetches for this.
+    pub fn page_to_fetch(&self) -> Option<&str> {
+        match self {
+            Self::AddWebSource { url, .. } | Self::AddYouTubeSource { url, .. } => Some(url),
+            Self::ListNotebooks { .. }
+            | Self::GetNotebook { .. }
+            | Self::CreateNotebook { .. }
+            | Self::RenameNotebook { .. }
+            | Self::ListSources { .. }
+            | Self::GetSource { .. }
+            | Self::AddTextSource { .. }
+            | Self::UploadFileSource { .. }
+            | Self::BatchDeleteNotebooks { .. }
+            | Self::ShareNotebook { .. }
+            | Self::AddDriveSource { .. }
+            | Self::BatchDeleteSources { .. }
+            | Self::CreateAudioOverview { .. }
+            | Self::DeleteAudioOverview { .. }
+            | Self::InteractSources { .. } => None,
+        }
+    }
+
     /// Validates both mode compatibility and pure field rules before any network call.
     pub fn validate(&self, mode: NotebookLmMode) -> Result<(), NotebookLmError> {
         validate_mode_support(self, mode)?;

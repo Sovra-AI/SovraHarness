@@ -2705,7 +2705,7 @@ mod web;
 use retry::{RETRY_CAP_MS, RETRY_WINDOW_MS};
 use web::wait_for_switch;
 pub use web::{
-    MADE_WHILE_WEB_SEARCH_IS_OFF, NOTHING_WAS_LOOKED_UP, TASK_NEEDS_WEB_SEARCH, TaskNeedsWeb,
+    ANSWERED_WITHOUT_WEB_SEARCH, MADE_WHILE_WEB_SEARCH_IS_OFF, TASK_NEEDS_WEB_SEARCH, TaskNeedsWeb,
     WAITING_FOR_WEB_SEARCH, WebLookups, check_may_look_up, next_look_at,
 };
 
