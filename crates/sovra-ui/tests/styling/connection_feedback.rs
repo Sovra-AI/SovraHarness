@@ -100,7 +100,7 @@ fn connection_errors_and_retry_fit_each_size(cx: &mut TestAppContext) {
                 cx.run_until_parked();
                 cx.update_window(window.into(), |_, window, cx| {
                     reveal(window, "connection-model-notice", cx);
-                    reveal(window, "connections-back", cx);
+                    assert!(window.find("connections-back").visible());
                     window.click("connections-back", cx);
                 })
                 .unwrap();

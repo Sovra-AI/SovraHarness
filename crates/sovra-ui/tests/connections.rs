@@ -428,13 +428,13 @@ fn reveal(window: &mut Window, id: &'static str, cx: &mut App) {
             return;
         }
         let delta = if bounds.top() < viewport.top() {
-            60.
+            (viewport.top() - bounds.top()).min(px(60.))
         } else {
-            -60.
+            -(bounds.bottom() - viewport.bottom()).min(px(60.))
         };
         window.scroll(
             "connections-scroll",
-            ScrollDelta::Pixels(point(px(0.), px(delta))),
+            ScrollDelta::Pixels(point(px(0.), delta)),
             cx,
         );
     }
@@ -948,4 +948,349 @@ fn github_allow_card_answers_only_on_the_persons_click(cx: &mut TestAppContext) 
             .unwrap();
         }
     }
+}
+
+fn notebooklm(
+    events: &async_channel::Sender<Event>,
+    state: sovra_core::notebooklm::NotebookLmState,
+    cx: &mut TestAppContext,
+) {
+    events
+        .send_blocking(Event::NotebookLm(
+            sovra_core::notebooklm::NotebookLmEvent::Changed(state),
+        ))
+        .expect("headless test fixture is available");
+    settle(cx);
+}
+
+fn notebooklm_commands(
+    commands: &async_channel::Receiver<Command>,
+) -> Vec<sovra_core::notebooklm::NotebookLmCommand> {
+    std::iter::from_fn(|| commands.try_recv().ok())
+        .filter_map(|command| match command {
+            Command::NotebookLm(command) => Some(command),
+            _ => None,
+        })
+        .collect()
+}
+
+fn notebooklm_account(
+    mode: sovra_core::notebooklm::NotebookLmMode,
+    location: sovra_core::notebooklm::NotebookLmLocation,
+    read_only: bool,
+    paused: bool,
+) -> sovra_core::notebooklm::NotebookLmAccount {
+    sovra_core::notebooklm::NotebookLmAccount {
+        email: "researcher@example.com".into(),
+        name: "Maya Patel".into(),
+        mode,
+        project_id: "my-notebook-123".into(),
+        location,
+        read_only,
+        include_drive: mode == sovra_core::notebooklm::NotebookLmMode::Enterprise,
+        paused,
+        via_google: false,
+    }
+}
+
+#[gpui_kit::test]
+fn notebooklm_card_setup_modes_pause_and_recovery(cx: &mut TestAppContext) {
+    use sovra_core::notebooklm::{
+        ACCOUNT_NOT_INITIALIZED_MESSAGE, NotebookLmCommand, NotebookLmEvent, NotebookLmLocation,
+        NotebookLmMode, NotebookLmState, WORKSPACE_UNSUPPORTED_MESSAGE,
+    };
+
+    let (window, _shell, commands, events) = open(cx, 1280., 960.);
+    notebooklm(&events, NotebookLmState::NotConnected, cx);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        nav::click_in_sidebar(window, "nav-connections", cx);
+        window.render_frame(cx);
+        reveal(window, "connection-action-notebooklm", cx);
+        window.click("connection-action-notebooklm", cx);
+        window.render_frame(cx);
+
+        assert!(window.find("notebooklm-card").visible());
+        assert_eq!(
+            window.find("notebooklm-status").label(),
+            Some("Not connected")
+        );
+        // Client form is collapsed on first view.
+        assert!(window.try_find("notebooklm-client-id").is_none());
+        // Location selector only shows in Enterprise mode.
+        assert!(window.try_find("notebooklm-location-group").is_none());
+
+        reveal(window, "notebooklm-mode-enterprise", cx);
+        window.click("notebooklm-mode-enterprise", cx);
+        window.render_frame(cx);
+        assert!(window.find("notebooklm-location-group").visible());
+        reveal(window, "notebooklm-location-eu", cx);
+        window.click("notebooklm-location-eu", cx);
+        reveal(window, "notebooklm-include-drive", cx);
+        window.click("notebooklm-include-drive", cx);
+        reveal(window, "notebooklm-read-only", cx);
+        window.click("notebooklm-read-only", cx);
+
+        reveal(window, "notebooklm-project-id", cx);
+        window.click("notebooklm-project-id", cx);
+        window.input("123456789012", cx);
+        reveal(window, "notebooklm-connect", cx);
+        window.click("notebooklm-connect", cx);
+    })
+    .unwrap();
+    settle(cx);
+
+    let sent = notebooklm_commands(&commands);
+    assert!(sent.iter().any(|cmd| matches!(
+        cmd,
+        NotebookLmCommand::SaveSettings(s)
+            if s.mode == NotebookLmMode::Enterprise
+                && s.location == NotebookLmLocation::Eu
+                && s.include_drive
+                && s.read_only
+                && s.project_id == "123456789012"
+    )));
+    assert!(
+        sent.contains(&NotebookLmCommand::Connect),
+        "Connect should be sent after valid settings"
+    );
+
+    // Recovery: WORKSPACE_ACCOUNT_NOT_SUPPORTED notice offers switching to Enterprise.
+    events
+        .send_blocking(Event::NotebookLm(NotebookLmEvent::Notice(
+            WORKSPACE_UNSUPPORTED_MESSAGE.into(),
+        )))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("notebooklm-switch-enterprise").visible());
+    })
+    .unwrap();
+
+    // Recovery: Account not found offers opening notebooklm.google.com.
+    events
+        .send_blocking(Event::NotebookLm(NotebookLmEvent::Notice(
+            ACCOUNT_NOT_INITIALIZED_MESSAGE.into(),
+        )))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("notebooklm-open-webapp-recovery").visible());
+    })
+    .unwrap();
+
+    // Connected Enterprise read-only state + Pause/Resume toggle.
+    notebooklm(
+        &events,
+        NotebookLmState::Connected(notebooklm_account(
+            NotebookLmMode::Enterprise,
+            NotebookLmLocation::Us,
+            true,
+            false,
+        )),
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("notebooklm-status").label(), Some("Connected"));
+        assert!(window.find("notebooklm-readonly-badge").visible());
+        assert_eq!(
+            window.find("notebooklm-mode-pill").label(),
+            Some("Enterprise (Business)")
+        );
+        assert_eq!(
+            window.find("notebooklm-location-pill").label(),
+            Some("United States (us)")
+        );
+        reveal(window, "notebooklm-pause-toggle", cx);
+        window.click("notebooklm-pause-toggle", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(notebooklm_commands(&commands).contains(&NotebookLmCommand::SetPaused(true)));
+
+    notebooklm(
+        &events,
+        NotebookLmState::Connected(notebooklm_account(
+            NotebookLmMode::Enterprise,
+            NotebookLmLocation::Us,
+            true,
+            true,
+        )),
+        cx,
+    );
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("notebooklm-status").label(), Some("Paused"));
+        reveal(window, "notebooklm-pause-toggle", cx);
+        window.click("notebooklm-pause-toggle", cx);
+    })
+    .unwrap();
+    settle(cx);
+    assert!(notebooklm_commands(&commands).contains(&NotebookLmCommand::SetPaused(false)));
+}
+
+#[gpui_kit::test]
+fn notebooklm_card_fits_minimum_wide_and_double_size_and_themes(cx: &mut TestAppContext) {
+    use sovra_core::notebooklm::{NotebookLmLocation, NotebookLmMode, NotebookLmState};
+
+    for (width, height, scale) in [(640., 420., 200), (1280., 800., 100), (2560., 1440., 100)] {
+        for mode in [ThemeMode::Dark, ThemeMode::Light] {
+            let (window, _shell, _commands, events) = open(cx, width, height);
+            cx.update(|cx| {
+                design::set_interface_scale(InterfaceScale::from_percent(scale), cx);
+                Theme::change(mode, None, cx);
+            });
+            notebooklm(&events, NotebookLmState::NotConnected, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                nav::click_in_sidebar(window, "nav-connections", cx);
+                window.render_frame(cx);
+                reveal(window, "connection-action-notebooklm", cx);
+                window.click("connection-action-notebooklm", cx);
+                window.render_frame(cx);
+                let at = format!("{width}x{height}@{scale}% {mode:?}");
+                let page = window.find("connections-page").bounds();
+                let card = window.find("notebooklm-card").bounds();
+                assert!(
+                    card.left() >= page.left() && card.right() <= page.right(),
+                    "{at}: card overflows page"
+                );
+                for id in [
+                    "notebooklm-status",
+                    "notebooklm-mode-personal",
+                    "notebooklm-mode-enterprise",
+                    "notebooklm-project-id",
+                    "notebooklm-connect",
+                ] {
+                    reveal(window, id, cx);
+                    let element = window.find(id).bounds();
+                    assert!(element.right() <= card.right(), "{at}: {id} overflows card");
+                }
+            })
+            .unwrap();
+            notebooklm(
+                &events,
+                NotebookLmState::Connected(notebooklm_account(
+                    NotebookLmMode::Enterprise,
+                    NotebookLmLocation::Eu,
+                    false,
+                    false,
+                )),
+                cx,
+            );
+            cx.update_window(window.into(), |_, window, cx| {
+                window.render_frame(cx);
+                let at = format!("{width}x{height}@{scale}% {mode:?}");
+                let card = window.find("notebooklm-card").bounds();
+                for id in [
+                    "notebooklm-account",
+                    "notebooklm-pause-toggle",
+                    "notebooklm-disconnect",
+                ] {
+                    reveal(window, id, cx);
+                    let element = window.find(id).bounds();
+                    assert!(
+                        element.left() >= card.left() && element.right() <= card.right(),
+                        "{at}: {id} overflows card"
+                    );
+                }
+            })
+            .unwrap();
+            cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn notebooklm_allow_card_answers_only_on_persons_click(cx: &mut TestAppContext) {
+    use sovra_core::notebooklm::{
+        NotebookLmCommand, NotebookLmEvent, NotebookLmLocation, NotebookLmMode, NotebookLmRequest,
+        NotebookLmState, approval_for,
+    };
+
+    let approval = approval_for(
+        42,
+        &NotebookLmRequest::BatchDeleteNotebooks {
+            notebook_ids: vec!["nb-123".into()],
+        },
+    )
+    .expect("deleting a notebook asks first");
+
+    let (window, _shell, commands, events) = open(cx, 640., 420.);
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::from_percent(200), cx));
+    notebooklm(
+        &events,
+        NotebookLmState::Connected(notebooklm_account(
+            NotebookLmMode::Enterprise,
+            NotebookLmLocation::Global,
+            false,
+            false,
+        )),
+        cx,
+    );
+    events
+        .send_blocking(Event::NotebookLm(NotebookLmEvent::ApprovalAsked(approval)))
+        .expect("card");
+    settle(cx);
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let page = window.viewport_size();
+        assert_eq!(
+            window.find("notebooklm-approval-action").label(),
+            Some("Sovra would like to: Delete notebook nb-123")
+        );
+        for id in [
+            "notebooklm-approval-allow",
+            "notebooklm-approval-deny",
+            "notebooklm-approval-look",
+        ] {
+            let mut found = false;
+            for _ in 0..40 {
+                window.render_frame(cx);
+                let bounds = window.find(id).bounds();
+                let card = window.find("notebooklm-approvals").bounds();
+                if window.find(id).visible()
+                    && bounds.top() >= card.top()
+                    && bounds.bottom() <= card.bottom()
+                {
+                    found = true;
+                    break;
+                }
+                let delta = if bounds.top() < card.top() { 40. } else { -40. };
+                window.scroll(
+                    "notebooklm-approvals",
+                    ScrollDelta::Pixels(point(px(0.), px(delta))),
+                    cx,
+                );
+            }
+            assert!(found, "{id} must be reachable in 640x420@200%");
+            let bounds = window.find(id).bounds();
+            assert!(
+                bounds.bottom() <= page.height && bounds.right() <= page.width,
+                "{id} must stay on screen"
+            );
+        }
+        window.click("notebooklm-approval-deny", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        notebooklm_commands(&commands),
+        [NotebookLmCommand::Answer {
+            id: 42,
+            allow: false
+        }]
+    );
+    events
+        .send_blocking(Event::NotebookLm(NotebookLmEvent::ApprovalEnded { id: 42 }))
+        .unwrap();
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("notebooklm-approval").is_none());
+    })
+    .unwrap();
+    cx.update(|cx| design::set_interface_scale(InterfaceScale::default(), cx));
 }

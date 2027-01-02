@@ -1,6 +1,7 @@
 use super::*;
 use crate::code::board::tests::{Desk, call, ended, session, started};
 use crate::code::inbox::{Delivery, QueuedMessage};
+use crate::code::terminal_state::TerminalState;
 use crate::code::{CallState, CodeEvent, CodeSessionSummary};
 
 /// Words a person never reads on this screen.
@@ -194,6 +195,26 @@ fn only_an_agent_in_its_own_copy_that_is_not_working_is_asked() {
         may_ask(desk.board.get("b"), false).is_err(),
         "waiting for the person"
     );
+}
+
+#[test]
+fn a_program_in_its_own_screen_is_asked_once_it_waits() {
+    let mut desk = desk();
+    let program = |state| CodeEvent::TerminalAgent {
+        session_id: "b".into(),
+        state,
+        working_on: String::new(),
+    };
+    desk.see(&program(TerminalState::Working));
+    let working = may_ask_in_its_screen(desk.board.get("b")).unwrap_err();
+    assert!(working.contains("working right now"), "{working}");
+    desk.see(&program(TerminalState::Waiting { rang: false }));
+    assert_eq!(may_ask_in_its_screen(desk.board.get("b")), Ok(()));
+    assert!(
+        may_ask_in_its_screen(desk.board.get("main")).is_err(),
+        "in the project"
+    );
+    assert!(may_ask_in_its_screen(None).is_err(), "gone");
 }
 
 #[test]

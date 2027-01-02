@@ -300,7 +300,8 @@ the helper gets no group's notes and tells you that a new session can use them. 
 in one project hear of each other only when they were given the same group's notes, or
 none.
 Whoever does the coding has this search (see
-[Choose who does the coding](#choose-who-does-the-coding)).
+[Choose who does the coding](#choose-who-does-the-coding)), except a program in
+[its own screen](#use-its-own-screen): Sovra gives it no search and no notes.
 
 
 The helper can fetch a web page you name, such as a library's documentation or an
@@ -313,7 +314,8 @@ To stop or limit fetching, add a `webfetch` rule to the project's `opencode.json
 **Always allow** on a card saves that site. The helper can also search the public web
 (`web_search`) and open a result with `webfetch` or `read_web_page`. Each search and
 each page is checked against your rules. The **Web search** switch turns both searches
-and page reads off.
+and page reads off for Sovra's own helper. Claude, Codex and the other programs have
+web tools of their own: see [Web search off in other programs](#web-search-off-in-other-programs).
 
 ## Choose who does the coding
 
@@ -355,6 +357,8 @@ instead, like Sovra's own helper.
 - **Its model (optional)** takes the model's name as that program writes it, for
   example `haiku` or `sonnet` for Claude. Leave it empty for the program's usual
   model. OpenCode has no such box: choose its model inside OpenCode with `/models`.
+- Sovra adds nothing to what you write: no notes about you, your groups or the other
+  sessions, and none of its own tools.
 - The program is found the same way Sovra finds it for conversations, and signs in
   with its own account. Its own questions, such as whether to trust the folder,
   appear in its screen for you to answer there.
@@ -369,6 +373,8 @@ instead, like Sovra's own helper.
   **Go to the next that needs you** and the numbers on the project reach it.
 - In **Sessions → Live panes** its pane shows the same screen. The pane's message
   box types your message into the program and presses Enter; **Stop** sends it Esc.
+  A project's command file or a Sovra skill written there as `/name` is not looked up:
+  the words go in as they stand, because the program has `/` commands of its own.
   [One message to several sessions](coding-agents.md#one-message-to-several-sessions)
   types it into each.
 - **End** closes the program. After that, or after Sovra restarts, the page says
@@ -382,6 +388,19 @@ instead, like Sovra's own helper.
 - You can start the request with a bulleted list. In the model box, enter
   only a model name. Keep secrets out of both boxes because other programs
   on your computer may see the launch arguments.
+- From a phone, a message that starts with `!` is not typed into the program, because
+  Claude and some others can run it as a command without asking. Type it in the
+  program's own screen on the computer.
+- **Update from project** types its request into the program once it has finished.
+  **Run** and **Deploy** ask you to write in its screen instead, because there is no
+  Sovra conversation to start them in.
+- Other sessions cannot write to it, also not after **End**: only you do. An agent
+  that tries is told to tell you instead.
+- Once the program rings for you, and the page says **Asked for you**, Sovra types
+  nothing into it until you have typed in its screen: not from the message box, not
+  from **Message several sessions…** and not from your phone. Enter could accept what
+  it asks. Some programs also ring when they finish, and some never ring: if yours
+  doesn't, look at its screen before you send a message.
 - On a phone the session is listed with its name and counts in what needs you. Its
   screen is on the computer.
 
@@ -445,6 +464,27 @@ What differs:
   helper what was said so far. Sovra's own helper keeps its own conversation and
   carries on from it when you choose it again, without what the other helper did in
   between; say what changed if it matters.
+
+### Web search off in other programs
+
+The **Web search** switch in Settings always covers Sovra's own helper. The other
+programs search the web with tools of their own, so look here at what the switch does:
+
+| Program | In its own screen | In Sovra's conversation |
+| --- | --- | --- |
+| Claude, Codex, Grok | Starts without its web search | Can still search the web |
+| OpenCode, Antigravity | Can still search the web | Can still search the web |
+
+With the switch off, **New session** says which of these holds for the program you
+chose. Good to know:
+
+- Sovra tells the program when it starts or when you press **Resume**. One that is
+  already running keeps what it had: press **End**, then **Resume**.
+- Commands the program runs, and plugins and services you added to it, can still
+  reach the internet. The program also needs its maker's service to work.
+- For OpenCode, set `webfetch` and `websearch` to `deny` in its own settings. Sovra
+  doesn't do it for you, because a project's settings can undo it. Antigravity has
+  no setting that Sovra knows to turn off its search.
 
 ### How it works
 
@@ -944,7 +984,8 @@ Code reads instruction files listed in `opencode.json(c)`, resolves `{env:NAME}`
 before each turn; configuration errors stop new work and appear in Code. A session
 model takes precedence over the project's configured model, which takes precedence
 over the chat default, and `snapshots: false` turns off project captures and edit
-backups. The **Web search** switch controls Code web searches and page reads.
+backups. The **Web search** switch controls web searches and page reads of Sovra's own
+helper ([other programs](#web-search-off-in-other-programs)).
 Background command results continue the current task automatically; **Stop** holds
 them for the next request.
 

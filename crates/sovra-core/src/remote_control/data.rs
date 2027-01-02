@@ -23,6 +23,7 @@ use crate::{
 
 use super::WireError;
 pub use super::agents::agents;
+pub use super::connections::PhoneConnectionChange;
 pub use super::groups::{PhoneGroupAction, group_detail, group_mutate_result, groups_overview};
 pub use super::knowledge::{KnowledgePart, PhoneKnowledgeChange};
 pub use super::project_boards::{PhoneBoardAction, board_summaries, project_boards};
@@ -269,6 +270,20 @@ pub enum DataQuery {
     KnowledgeChange {
         change: PhoneKnowledgeChange,
     },
+    /// The home page of Connections: counts, Needs you, Your connections, and groups.
+    Connections {},
+    /// Search Connections by everyday words, linked names or known apps.
+    ConnectionsSearch {
+        query: String,
+    },
+    /// One kind's detail view, without secrets, auth URLs or raw commands.
+    ConnectionDetail {
+        connection: String,
+    },
+    /// One of the safe actions a paired phone may take on Connections.
+    ConnectionChange {
+        change: PhoneConnectionChange,
+    },
 }
 
 impl DataQuery {
@@ -314,11 +329,16 @@ impl DataQuery {
             | Self::KnowledgeList { .. }
             | Self::KnowledgeItem { .. }
             | Self::KnowledgeSearch { .. }
-            | Self::KnowledgeChange { .. } => None,
+            | Self::KnowledgeChange { .. }
+            | Self::Connections {}
+            | Self::ConnectionsSearch { .. }
+            | Self::ConnectionDetail { .. }
+            | Self::ConnectionChange { .. } => None,
         };
         self.names_workflows_soundly()?;
         library::validate(self)?;
         super::knowledge::validate(self)?;
+        super::connections::validate(self)?;
         if let Self::GroupDetail { group, filter, .. } = self
             && (crate::group::GroupId::from_hex(group).is_err()
                 || super::groups::parse_filter(filter.as_deref()).is_none())
@@ -528,7 +548,11 @@ impl DataQuery {
             | Self::KnowledgeList { .. }
             | Self::KnowledgeItem { .. }
             | Self::KnowledgeSearch { .. }
-            | Self::KnowledgeChange { .. } => true,
+            | Self::KnowledgeChange { .. }
+            | Self::Connections {}
+            | Self::ConnectionsSearch { .. }
+            | Self::ConnectionDetail { .. }
+            | Self::ConnectionChange { .. } => true,
         };
         if sound { Ok(()) } else { Err(WireError) }
     }

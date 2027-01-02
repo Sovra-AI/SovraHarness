@@ -12,6 +12,7 @@ use crate::chrome_helper::{ChromeStatus, SetupGap};
 use crate::github::GitHubState;
 use crate::google::GoogleState;
 use crate::microsoft::MicrosoftState;
+use crate::notebooklm::NotebookLmState;
 use crate::plugins::{OFFICIAL_PLUGINS, OfficialPlugin, PluginLibrary};
 
 /// Built-in connectors and official plugins that a skill may require.
@@ -23,6 +24,7 @@ pub enum ConnectorId {
     Google,
     Microsoft,
     GitHub,
+    NotebookLm,
     Storage,
     Messaging,
     Supabase,
@@ -31,11 +33,12 @@ pub enum ConnectorId {
 }
 
 impl ConnectorId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Chrome,
         Self::Google,
         Self::Microsoft,
         Self::GitHub,
+        Self::NotebookLm,
         Self::Storage,
         Self::Messaging,
         Self::Supabase,
@@ -49,6 +52,7 @@ impl ConnectorId {
             Self::Google => "google",
             Self::Microsoft => "microsoft",
             Self::GitHub => "github",
+            Self::NotebookLm => "notebooklm",
             Self::Storage => "storage",
             Self::Messaging => "messaging",
             Self::Supabase => "supabase",
@@ -63,6 +67,7 @@ impl ConnectorId {
             "google" => Some(Self::Google),
             "microsoft" => Some(Self::Microsoft),
             "github" => Some(Self::GitHub),
+            "notebooklm" => Some(Self::NotebookLm),
             "storage" => Some(Self::Storage),
             "messaging" => Some(Self::Messaging),
             "supabase" => Some(Self::Supabase),
@@ -78,6 +83,7 @@ impl ConnectorId {
             Self::Google => "Google",
             Self::Microsoft => "Microsoft 365",
             Self::GitHub => "GitHub",
+            Self::NotebookLm => "NotebookLM",
             Self::Storage => "Online storage",
             Self::Messaging => "WhatsApp or Telegram",
             Self::Supabase => "Local database plugin",
@@ -89,7 +95,9 @@ impl ConnectorId {
     pub const fn kind(self) -> ConnectorKind {
         match self {
             Self::Chrome | Self::Voice => ConnectorKind::Helper,
-            Self::Google | Self::Microsoft | Self::GitHub => ConnectorKind::Account,
+            Self::Google | Self::Microsoft | Self::GitHub | Self::NotebookLm => {
+                ConnectorKind::Account
+            }
             Self::Storage => ConnectorKind::Storage,
             Self::Messaging => ConnectorKind::Channel,
             Self::Supabase | Self::RaspberryPi => ConnectorKind::Plugin,
@@ -124,18 +132,24 @@ impl ConnectorId {
     pub const fn fallback_tab(self) -> &'static str {
         match self {
             Self::Chrome | Self::Supabase | Self::RaspberryPi | Self::Voice => "plugins",
-            Self::Google | Self::Microsoft | Self::GitHub | Self::Storage | Self::Messaging => {
-                "connections"
-            }
+            Self::Google
+            | Self::Microsoft
+            | Self::GitHub
+            | Self::NotebookLm
+            | Self::Storage
+            | Self::Messaging => "connections",
         }
     }
 
     pub const fn fallback_label(self) -> &'static str {
         match self {
             Self::Chrome | Self::Supabase | Self::RaspberryPi | Self::Voice => "Open Plugins",
-            Self::Google | Self::Microsoft | Self::GitHub | Self::Storage | Self::Messaging => {
-                "Open Connections"
-            }
+            Self::Google
+            | Self::Microsoft
+            | Self::GitHub
+            | Self::NotebookLm
+            | Self::Storage
+            | Self::Messaging => "Open Connections",
         }
     }
 
@@ -145,6 +159,7 @@ impl ConnectorId {
             Self::Google => "Connect Google",
             Self::Microsoft => "Connect Microsoft 365",
             Self::GitHub => "Connect GitHub",
+            Self::NotebookLm => "Open NotebookLM setup",
             Self::Storage => "Open storage setup",
             Self::Messaging => "Connect chat apps",
             Self::Supabase => "Install database plugin",
@@ -163,6 +178,9 @@ impl ConnectorId {
                 "Connect your Microsoft 365 account to help with Outlook, files and tasks."
             }
             Self::GitHub => "Connect GitHub to read issues, pull requests and repositories.",
+            Self::NotebookLm => {
+                "Connect Google NotebookLM (Personal or Enterprise) to manage notebooks and research sources."
+            }
             Self::Storage => {
                 "Link an S3 bucket, WebDAV server or Azure Blob folder to browse your files."
             }
@@ -786,6 +804,74 @@ impl ConnectorSetup {
         setup
     }
 
+    pub fn from_notebooklm_state(
+        skill_name: &str,
+        state: &NotebookLmState,
+        error: Option<&str>,
+    ) -> Self {
+        let mut setup = Self::default_for(ConnectorId::NotebookLm, skill_name);
+        if let Some(error) = error {
+            setup.phase = ConnectorPhase::Failed;
+            setup.error = Some(error.to_owned());
+            "Open Connections".clone_into(&mut setup.action_label);
+            return setup;
+        }
+        match state {
+            NotebookLmState::Loading => {
+                setup.phase = ConnectorPhase::Installing;
+                setup.percent = Some(25);
+            }
+            NotebookLmState::Unavailable { reason } => {
+                setup.phase = ConnectorPhase::NeedsSetup;
+                setup.summary.clone_from(reason);
+            }
+            NotebookLmState::NotConnected => {}
+            NotebookLmState::Connecting { .. } => {
+                setup.phase = ConnectorPhase::Installing;
+                setup.percent = Some(60);
+            }
+            NotebookLmState::Connected(account) => {
+                setup.phase = ConnectorPhase::Connected;
+                setup.ready = !account.paused;
+                setup.percent = Some(100);
+                setup.summary = if account.paused {
+                    format!("Connected as {} (paused).", account.email)
+                } else {
+                    format!("Connected as {} ({}).", account.email, account.mode.label())
+                };
+                setup.steps = vec![
+                    ConnectorStep::new(
+                        "Choose mode and project",
+                        ConnectorStepState::Completed,
+                        "",
+                    ),
+                    ConnectorStep::new(
+                        "Sign in with Google",
+                        ConnectorStepState::Completed,
+                        account.email.clone(),
+                    ),
+                    ConnectorStep::new(
+                        "Ready in chat",
+                        ConnectorStepState::Completed,
+                        if account.paused {
+                            "Paused right now."
+                        } else {
+                            "Ready to use."
+                        },
+                    ),
+                ];
+            }
+            NotebookLmState::NeedsSignIn(account) => {
+                setup.phase = ConnectorPhase::NeedsSetup;
+                setup.summary = format!(
+                    "Sign in again as {} to keep using NotebookLM.",
+                    account.email
+                );
+            }
+        }
+        setup
+    }
+
     pub fn from_messaging_status(
         skill_name: &str,
         whatsapp_linked: bool,
@@ -909,6 +995,11 @@ fn default_steps(id: ConnectorId) -> Vec<ConnectorStep> {
             ConnectorStep::new("Approve on GitHub", ConnectorStepState::Pending, ""),
             ConnectorStep::new("Ready in chat", ConnectorStepState::Pending, ""),
         ],
+        ConnectorId::NotebookLm => vec![
+            ConnectorStep::new("Choose mode and project", ConnectorStepState::Pending, ""),
+            ConnectorStep::new("Sign in with Google", ConnectorStepState::Pending, ""),
+            ConnectorStep::new("Ready in chat", ConnectorStepState::Pending, ""),
+        ],
         ConnectorId::Supabase | ConnectorId::RaspberryPi => vec![
             ConnectorStep::new("Download official plugin", ConnectorStepState::Pending, ""),
             ConnectorStep::new("Enable plugin skills", ConnectorStepState::Pending, ""),
@@ -945,6 +1036,7 @@ pub fn required_connector(skill: &Skill) -> Option<ConnectorId> {
         "google-workspace" => Some(ConnectorId::Google),
         "microsoft-workspace" => Some(ConnectorId::Microsoft),
         "github" => Some(ConnectorId::GitHub),
+        "notebooklm" => Some(ConnectorId::NotebookLm),
         "storage" => Some(ConnectorId::Storage),
         "communications" => Some(ConnectorId::Messaging),
         "browse-the-web" | "install-chrome-plugin" => Some(ConnectorId::Chrome),

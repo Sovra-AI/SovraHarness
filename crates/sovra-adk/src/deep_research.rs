@@ -32,6 +32,12 @@ use crate::{AdkHarness, DEFAULT_USER_ID, extract_output};
 /// Callback invoked when the user chooses "Remember as my defaults" on the review card.
 pub type SaveResearchPreferencesHook = Arc<dyn Fn(ResearchPreferences) + Send + Sync>;
 
+/// Whether the person allows web search at the moment it is asked.
+pub type WebSearchAllowed = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Shown on a plan that would start while web search is off.
+const WAITS_FOR_WEB_SEARCH: &str = "Web search is off, so nothing was searched. Turn it on in Settings under Memory & tools, then press Start.";
+
 /// Actions routed from the runtime while a deep-research run waits in Plan Review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResearchReviewAction {
@@ -53,6 +59,9 @@ pub struct DeepResearchTurn {
     pub available_helpers: Vec<ResearchHelperProfile>,
     pub review_actions: Option<Receiver<ResearchReviewAction>>,
     pub on_save_preferences: Option<SaveResearchPreferencesHook>,
+    /// Asked when a reviewed plan is about to start, because the person may have
+    /// switched web search off while it waited. `None` when no switch stands behind it.
+    pub web_search_allowed: Option<WebSearchAllowed>,
 }
 
 impl std::fmt::Debug for DeepResearchTurn {
@@ -81,6 +90,7 @@ impl DeepResearchTurn {
             available_helpers: builtin_research_angles(),
             review_actions: None,
             on_save_preferences: None,
+            web_search_allowed: None,
         }
     }
 }
@@ -274,6 +284,27 @@ impl ResearchRun<'_> {
         Some(Ok(self.build_plan_goals(&text)))
     }
 
+    /// Whether a reviewed plan may start now. If not, it keeps waiting, paused, and the
+    /// card says why. `None` when nobody is there to see that.
+    async fn may_start(&self, total_secs: u8) -> Option<bool> {
+        if (self.turn.web_search_allowed.as_ref()).is_none_or(|allowed| allowed()) {
+            return Some(true);
+        }
+        {
+            let mut board = self
+                .board
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            board.countdown = Some(ResearchCountdown {
+                remaining_secs: 0,
+                total_secs,
+                paused: true,
+            });
+            WAITS_FOR_WEB_SEARCH.clone_into(&mut board.status);
+        }
+        self.snapshot().await.then_some(false)
+    }
+
     async fn wait_for_review(&self, actions: &Receiver<ResearchReviewAction>) -> ReviewOutcome {
         let total_secs = self
             .turn
@@ -317,6 +348,14 @@ impl ResearchRun<'_> {
                     Either::Right(((), _)) => {
                         remaining = remaining.saturating_sub(1);
                         if remaining == 0 {
+                            match self.may_start(total_secs).await {
+                                Some(true) => {}
+                                Some(false) => {
+                                    paused = true;
+                                    continue;
+                                }
+                                None => return ReviewOutcome::Disconnected,
+                            }
                             {
                                 let mut board = self
                                     .board
@@ -377,6 +416,15 @@ impl ResearchRun<'_> {
                     }
                 }
                 ResearchReviewAction::StartNow(config) => {
+                    match self.may_start(total_secs).await {
+                        Some(true) => {}
+                        Some(false) => {
+                            paused = true;
+                            remaining = 0;
+                            continue;
+                        }
+                        None => return ReviewOutcome::Disconnected,
+                    }
                     self.apply_config(&config);
                     {
                         let mut board = self
@@ -1933,6 +1981,7 @@ mod tests {
         preferences: Option<sovra_core::ResearchPreferences>,
         review_actions: Option<async_channel::Receiver<super::ResearchReviewAction>>,
         on_save_preferences: Option<super::SaveResearchPreferencesHook>,
+        web_search_allowed: Option<super::WebSearchAllowed>,
         instant_sleep: bool,
     }
 
@@ -2207,6 +2256,7 @@ mod tests {
             available_helpers: sovra_core::builtin_research_angles(),
             review_actions: script.review_actions,
             on_save_preferences: script.on_save_preferences,
+            web_search_allowed: script.web_search_allowed,
         };
         let sleep: crate::RetrySleep = if script.instant_sleep {
             Arc::new(|delay| {
@@ -2736,21 +2786,24 @@ mod tests {
         );
     }
 
+    fn boards(events: &[Event]) -> impl DoubleEndedIterator<Item = &ResearchBoard> {
+        events.iter().filter_map(|event| match event {
+            Event::AgUi {
+                event:
+                    AgUiEvent::ActivitySnapshot {
+                        activity: LiveActivity::Research(board),
+                        ..
+                    },
+                ..
+            } => Some(board),
+            _ => None,
+        })
+    }
+
     fn last_board(events: &[Event]) -> ResearchBoard {
-        events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                Event::AgUi {
-                    event:
-                        AgUiEvent::ActivitySnapshot {
-                            activity: LiveActivity::Research(board),
-                            ..
-                        },
-                    ..
-                } => Some(board.clone()),
-                _ => None,
-            })
+        boards(events)
+            .next_back()
+            .cloned()
             .expect("a board snapshot")
     }
 
@@ -2993,6 +3046,77 @@ mod tests {
         let board = last_board(&outcome.events);
         assert!(board.finished);
         assert!(board.status.contains("cancelled"));
+    }
+
+    /// Web search is switched off while the plan counts down. When it is asked about,
+    /// the next thing in `then` is pressed; it is on again once `off` questions passed.
+    async fn with_the_switch_off(
+        off: usize,
+        then: &[super::ResearchReviewAction],
+    ) -> (Outcome, usize) {
+        let (tx, rx) = async_channel::bounded(4);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (count, mut then) = (Arc::clone(&asked), then.to_vec());
+        then.reverse();
+        let then = Mutex::new(then);
+        let outcome = run_research(Script {
+            preferences: Some(sovra_core::ResearchPreferences {
+                countdown_secs: Some(3),
+                ..sovra_core::ResearchPreferences::default()
+            }),
+            review_actions: Some(rx),
+            web_search_allowed: Some(Arc::new(move || {
+                let on = count.fetch_add(1, Ordering::SeqCst) >= off;
+                if !on && let Some(next) = then.lock().unwrap().pop() {
+                    tx.try_send(next).unwrap();
+                }
+                on
+            })),
+            instant_sleep: true,
+            ..Script::default()
+        })
+        .await;
+        (outcome, asked.load(Ordering::SeqCst))
+    }
+
+    fn start_now() -> super::ResearchReviewAction {
+        super::ResearchReviewAction::StartNow(sovra_core::ResearchLaunchConfig {
+            depth: sovra_core::ResearchDepth::Detailed,
+            team_size: sovra_core::ResearchTeamSize::Auto,
+            helper_mode: sovra_core::ResearchHelperMode::Auto,
+            selected_helpers: vec![],
+            enabled_goal_ids: vec![],
+            focus_note: String::new(),
+            countdown_secs: None,
+            save_as_default: false,
+        })
+    }
+
+    #[tokio::test]
+    async fn a_plan_that_waited_searches_nothing_while_web_search_is_off() {
+        // The countdown ends, then the person presses Start, then gives up.
+        let (outcome, asked) =
+            with_the_switch_off(9, &[start_now(), super::ResearchReviewAction::Cancel]).await;
+        assert_eq!(asked, 2, "asked at the end of the countdown and at Start");
+        assert_eq!(
+            (outcome.searches, outcome.goal_calls, outcome.saved),
+            (0, 0, 0)
+        );
+        let held = boards(&outcome.events)
+            .filter(|board| board.status == super::WAITS_FOR_WEB_SEARCH)
+            .inspect(|board| {
+                assert_eq!(board.phase, sovra_core::ResearchPhase::Reviewing);
+                assert!(board.countdown.is_some_and(|countdown| countdown.paused));
+                assert!(!board.goals.is_empty(), "the plan stays");
+            })
+            .count();
+        assert_eq!(held, 2);
+
+        // Switched on again, the same plan starts.
+        let (outcome, asked) = with_the_switch_off(1, &[start_now()]).await;
+        assert_eq!(asked, 2);
+        assert!(outcome.searches >= 2);
+        assert_eq!(outcome.saved, 1);
     }
 
     #[tokio::test]

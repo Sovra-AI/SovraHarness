@@ -8,18 +8,21 @@ In the app this is the **Apps and MCP servers** card in **Connections** (the but
 
 ## Finding a connection
 
-The Connections page opens with a search box. People type what they want, not the
-card's title: *gmail*, *Outlook*, *photos*, *phone*, *ollama*, *pull request*. Every
-word must match the card's own words, its everyday keywords
-(`CatalogueKind::keywords`), or the name the person gave one of their own links under
-it, such as a bucket called "Family photos" or a server called "Shop stock". A match
-found only through such a name says so on the card ("Matches your link …"). The apps in
-`KNOWN_APPS` are found by name too: *Notion* shows this card with "You can connect Notion
-here".
+The Connections page opens with a floating glass search box (which scrolls with the
+page on short windows and at 200% text). Links that need attention appear first under
+**Needs you**, linked and working items sit under **Your connections**, available links
+are grouped under **Add a connection**, and **Sovra on your phone** sits quietly at
+the bottom. People type what they want, not the row's title: *gmail*, *Outlook*,
+*photos*, *phone*, *ollama*, *pull request*. Every word must match the row's own words,
+its everyday keywords (`CatalogueKind::keywords`), or the name the person gave one of
+their own links under it, such as a bucket called "Family photos" or a server called
+"Shop stock". A match found only through such a name says so on the row ("Matches your
+link …"). The apps in `KNOWN_APPS` are found by name too: *Notion* shows this row with
+"You can connect Notion here".
 Sections with no match are hidden. When nothing matches, the page suggests everyday
 words and offers **Add another app**, since most other apps reach Sovra by an address.
-A planned link, such as **Microsoft Foundry (Azure)**, is found the same way. Its card is
-greyed out, says **Coming soon** and cannot be opened.
+A planned link, such as **Microsoft Foundry (Azure)**, is found the same way. Its row is
+quiet and disabled, says **Coming soon** and cannot be opened.
 `/connections email` opens the page with the search already filled in. The matching is
 pure and tested in `sovra-core/src/connection_catalogue/search.rs`.
 
@@ -59,7 +62,7 @@ Connected services give the assistant tools from outside Sovra through the
 as they like (up to `MAX_SERVICES`, 100) and manage each one from its own card in
 **Connections → Other apps and extra tools → Apps and MCP servers**.
 
-Google, Microsoft 365 and GitHub are separate cards under **Your accounts**.
+Google, Microsoft 365, GitHub and NotebookLM are separate cards under **Your accounts**.
 They are not MCP servers. See [Account connections](#account-connections).
 
 ## Kinds of service
@@ -315,6 +318,38 @@ its own card. None of them is an MCP server, and none of them is added with
 | Google | **Connect Google** | Browser sign-in through `sovra-oauth` (PKCE, listener on `127.0.0.1`) | Email, Calendar, Files, Contacts, To-dos. [Google](google.md) |
 | Microsoft 365 | **Connect Microsoft 365** | Same `sovra-oauth` listener; the return address you save is `http://localhost` | Outlook email, Outlook calendar, OneDrive files, Outlook contacts, Microsoft To Do, OneNote, SharePoint, Teams chats, Teams channels, Planner. [Microsoft 365](microsoft-365.md) |
 | GitHub | **Connect GitHub** | GitHub's device code, or a key you paste. It does not use `sovra-oauth`. | One connection for repositories, issues and pull requests. [GitHub](github.md) |
+| NotebookLM | **Connect NotebookLM** | Browser sign-in through `sovra-oauth` (PKCE, listener on `127.0.0.1`), stored separately from consumer Google | Personal Gemini Notebook API (`v1`, Public Preview) or Enterprise NotebookLM (`v1alpha`, Global / `us` / `eu`). See [NotebookLM](#notebooklm) |
+
+## NotebookLM
+
+NotebookLM connects under **Connections → Your accounts → NotebookLM**. For **Personal
+(Preview)** accounts, connecting **Google** once (with the **NotebookLM** permission ticked)
+automatically links Personal NotebookLM and fills in the Google Cloud project number from
+your OAuth client ID — no second sign-in required. Switching **NotebookLM** off on the Google
+card pauses that shared link without disconnecting Gmail, Calendar or Drive. Dedicated or
+**Enterprise (Business)** sign-ins keep separate OAuth tokens, settings and any custom desktop
+client under dedicated vault keys. Optional **Read-only mode** blocks writes, uploads,
+deletes and sharing. Use **Check connection** on the card to verify live API access immediately.
+
+| Mode | Official API surface | Scopes | What works |
+| ---- | -------------------- | ------ | ---------- |
+| **Personal (Preview)** | Gemini Notebook API (`notebook.googleapis.com/v1`, upload `/upload/v1`, Public Preview) | `notebook` (or `notebook.readonly` in read-only mode) | List, create, inspect and rename notebooks; add web, text and file sources (up to 200 MiB); inspect source processing status. Personal Google accounts only. |
+| **Enterprise (Business)** | Discovery Engine (`discoveryengine.googleapis.com/v1alpha`, plus `.us.rep.` and `.eu.rep.` multi-region hosts) | `cloud-platform` (plus optional `drive.readonly` when Google Drive sources are enabled) | List, create, inspect and batch-delete notebooks (with Allow card); add web, text, file (with Allow card), YouTube and Google Drive sources; batch-delete sources and share notebooks/manage roles (with Allow card); Audio Overviews (delete with Allow card); and Q&A across sources. Note: `RenameNotebook` and `ListSources` are Personal `v1` only. |
+
+**Limits and recovery:**
+- In Personal mode, delete, share, Drive/YouTube imports, Audio Overviews and Q&A are not
+  available; switch to Enterprise mode for those capabilities.
+- If Google reports `SERVICE_DISABLED` (the API isn't enabled on your Google Cloud project),
+  the card shows a one-click **Enable API in Google Cloud** button pointing straight to that
+  project's API library page.
+- If a Workspace or business account tries Personal mode
+  (`WORKSPACE_ACCOUNT_NOT_SUPPORTED`), the card offers a one-click **Switch to Enterprise
+  mode** action.
+- If Personal mode reports `Account not found for user.`, open `notebooklm.google.com` in
+  your browser once to initialize NotebookLM on that Google account, then try again.
+- You can pause or resume NotebookLM from the card (or from a paired phone) without
+  disconnecting. Every local file upload, delete or share action waits for an explicit **Allow** card above
+  the workspace; nothing runs automatically from notebook or source text.
 
 ## Limits
 

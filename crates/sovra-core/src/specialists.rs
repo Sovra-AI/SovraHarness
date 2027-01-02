@@ -41,9 +41,9 @@ impl SpecialistAgentSpec {
     }
 }
 
-/// Returns the full 23-agent `SovraSRX` specialist roster (`create_specialist_agents`).
+/// Returns the full 25-agent `SovraSRX` specialist roster (`create_specialist_agents`).
 pub fn default_sovra_srx_agents() -> Vec<SpecialistAgentSpec> {
-    let specs: [(&str, &str, &str, &str, bool, ModelTier); 24] = [
+    let specs: [(&str, &str, &str, &str, bool, ModelTier); 25] = [
         (
             "OrchestratorAgent",
             "general",
@@ -229,6 +229,14 @@ pub fn default_sovra_srx_agents() -> Vec<SpecialistAgentSpec> {
             ModelTier::Deep,
         ),
         (
+            "NotebookLmAgent",
+            "notebooklm",
+            "NotebookLM Research Specialist",
+            "Your NotebookLM notebooks and sources, once connected in Connections: Personal Gemini Notebook API v1 (list, create, rename, inspect and add web, text or file sources) or Enterprise v1alpha (also delete, share, Drive/YouTube sources, audio overviews and Q&A across sources). Asks for your Allow before deleting or sharing anything.",
+            false,
+            ModelTier::Standard,
+        ),
+        (
             "StorageAgent",
             "storage",
             "Online Storage Specialist",
@@ -272,9 +280,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seeds_all_24_sovra_srx_specialists_and_resolves_dispatchable_keys() {
+    fn seeds_all_25_sovra_srx_specialists_and_resolves_dispatchable_keys() {
         let agents = default_sovra_srx_agents();
-        assert_eq!(agents.len(), 24);
+        assert_eq!(agents.len(), 25);
         assert_eq!(
             specialist_id_for_route_key(&agents, "coding"),
             Some("CodingAgent")

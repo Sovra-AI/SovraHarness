@@ -649,6 +649,22 @@ Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
 
+NotebookLM keeps standalone and Enterprise OAuth sessions, settings and any optional desktop
+client in vault keys separate from consumer Google (`connection.notebooklm`,
+`connection.notebooklm.settings`, `connection.notebooklm.client`). When consumer Google is
+connected with the granular `notebook` scope active, Personal mode can reuse that sign-in
+read-only; disconnecting NotebookLM never revokes or deletes `connection.google`. Enterprise
+`cloud-platform` tokens always stay strictly isolated in `connection.notebooklm`. Personal
+mode requests `notebook.readonly` when read-only mode is on; both modes enforce read-only
+gating on writes, uploads, deletes and sharing.
+Text returned from notebooks and sources carries the `UNTRUSTED` prompt-injection warning,
+NotebookLM tools are stripped for untrusted senders, and local file uploads, destructive
+or sharing actions (`UploadFileSource`, `BatchDeleteNotebooks`, `BatchDeleteSources`,
+`ShareNotebook`, `DeleteAudioOverview`) wait on a desktop **Allow** card with explicit user
+confirmation.
+Evidence: [NotebookLM core](../crates/sovra-core/src/notebooklm.rs),
+[Allow card rules](../crates/sovra-core/src/notebooklm/approval.rs).
+
 The local database setup creates a database in the app profile and enables its
 built-in MCP server. The tools read, add, edit, archive and restore bounded
 records. They accept named fields and list names. MySQL uses fixed SQL and
@@ -741,7 +757,7 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one. A paired phone can review a research plan, pause, start, replan or cancel it and save research preferences. It also includes reading and changing Knowledge: saved details, people, connected folders and what waits for a yes |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one. A paired phone can review a research plan, pause, start, replan or cancel it and save research preferences. It also includes reading and changing Knowledge: saved details, people, connected folders and what waits for a yes, and viewing Connections and toggling safe settings (never secrets, OAuth consent, program approval, or unlinking) |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
 | Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; with **Web search** off it is given only in a chat, after the person's own typed words ask for the browser, and never to a task that runs by itself; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
@@ -941,6 +957,20 @@ asking Sovra. Requests and project content can go to its provider. The first
 request and model name are launch arguments, which may be visible to other
 local processes. Keep secrets out of them. Review the program's own settings
 and trust prompts before using this mode.
+
+While **Web search** is off, Sovra starts Claude, Codex and Grok without their
+web search and page tools. This is an instruction to the program, not a network
+limit: its commands, plugins and MCP servers can still reach the internet, and a
+running program keeps what it had. OpenCode, Antigravity and all five programs
+in Sovra's conversation are not told, and **New session** says so.
+
+Only the person writes to such a program. Messages from other sessions are
+refused, also after **End**, and nothing starts a second helper beside it. Once
+it has rung for the person, Sovra types nothing into it until they have typed in
+its screen, because Enter could accept what it asks. A program that does not
+ring is not recognised as asking. A message that starts with `!` is not typed.
+Sovra gives the program no group notes, no search and no note about other
+agents.
 
 ### Interactive project terminal
 
@@ -1221,11 +1251,12 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
-With web search enabled, deep research can also run model-suggested
-queries and open up to two suggested public HTTPS documentation links per
-step before drafting a very detailed chapter or when a shorter answer lacks
-sources. The same public-page checks
-apply. The selected model can receive web excerpts again to improve a draft.
+With web search enabled, deep research can also run model-suggested queries and
+open up to two suggested public HTTPS documentation links per step before
+drafting a very detailed chapter or when a shorter answer lacks sources. The
+same public-page checks apply. The selected model can receive web excerpts again
+to improve a draft. A plan that waited for review asks the switch again when it
+starts.
 
 Paired phones can read research progress and the titles and web addresses
 returned by research tools, including before the report is ready. Cards omit
@@ -1263,6 +1294,23 @@ Evidence: [the messages and their limits](../crates/sovra-core/src/remote_contro
 `a_phone_answers_what_waits_once_and_never_sees_a_removed_folder`,
 `a_phone_reads_knowledge_while_no_window_is_open`,
 `what_a_phone_changes_about_you_shows_on_the_computer`.
+
+A paired phone can read Connections and toggle safe settings while Sovra is unlocked
+and signed in, also while no window is open. Replies omit API keys, tokens, passwords,
+client IDs, OAuth sign-in URLs, pairing codes, raw local commands, and `device_jid`
+values. Safe actions are enforced in both core validation and runtime state checks:
+ungranted Google/Microsoft services, disconnected NotebookLM pause toggles, unapproved local
+MCP programs (`needs_approval`), unknown tool names, missing storage secrets, and
+disconnected channels are refused with `invalid_request`. There is no phone request to
+enter secrets, URLs, or commands, generate QR codes, download MySQL, delete or share
+NotebookLM items, or disconnect, unlink, or remove any connection.
+
+Evidence: [the messages and their limits](../crates/sovra-core/src/remote_control/connections.rs),
+[the runtime observer and checks](../crates/sovra-runtime/src/remote_control/connections.rs). Tests:
+`connection_queries_validate_and_reject_bad_inputs`,
+`connections_match_phone_fixtures_and_never_leak_secrets`,
+`unapproved_mcp_programs_cannot_be_toggled_from_a_phone`,
+`enforces_security_boundaries_and_dispatches_safe_commands`.
 
 A paired phone can read help, connector status and suggested drafts for
 enabled skills. It can request setup of the Chrome helper, Google, Microsoft,

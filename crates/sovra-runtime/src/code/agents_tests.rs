@@ -8,6 +8,9 @@ use sovra_core::code::{AgentStart, PermissionMode};
 
 #[path = "named_skills_tests.rs"]
 mod named_skills;
+#[cfg(unix)]
+#[path = "program_screen_tests.rs"]
+mod program_screen;
 
 /// Keep the short test prompts as names. A naming request must neither trigger
 /// tool calls nor count as a turn when checking what the coding helper heard.

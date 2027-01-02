@@ -244,6 +244,7 @@ impl ConnectionKind {
             CatalogueKind::Google => "a Google account",
             CatalogueKind::GitHub => "a GitHub account",
             CatalogueKind::Microsoft => "a Microsoft account",
+            CatalogueKind::NotebookLm => "a NotebookLM account",
             CatalogueKind::Storage => "online storage",
             CatalogueKind::WebAddress => "a web address",
         }

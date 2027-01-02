@@ -384,11 +384,12 @@ In desktop chat, dropping files or pasting copied files or pictures stages them
 for local preparation. Sending the message shares the prepared content with the
 selected model. Paired phone input cannot paste the desktop clipboard into chat.
 
-With web search enabled, deep research can also run model-suggested
-queries and open up to two suggested public HTTPS documentation links per
-step before drafting a very detailed chapter or when a shorter answer lacks
-sources. The same public-page checks
-apply. The selected model can receive web excerpts again to improve a draft.
+With web search enabled, deep research can also run model-suggested queries and
+open up to two suggested public HTTPS documentation links per step before
+drafting a very detailed chapter or when a shorter answer lacks sources. The
+same public-page checks apply. The selected model can receive web excerpts again
+to improve a draft. A plan that waited for review asks the switch again when it
+starts.
 
 Paired phones can read research progress and the titles and web addresses
 returned by research tools, including before the report is ready. Cards omit
@@ -425,6 +426,18 @@ is only looked up among what is there and is never used as a path. Questions fro
 folder you removed are not shown. Anyone holding your unlocked phone can do all of this:
 disconnect a lost phone on the computer.
 
+A paired phone can read Connections and toggle safe settings while Sovra is unlocked
+and signed in, also while no window is open. Replies omit API keys, tokens, passwords,
+client IDs, OAuth sign-in URLs, pairing codes, raw local commands, and `device_jid`
+values. A phone can check links, reconnect already-linked WhatsApp, Telegram, or
+approved MCP connections, check a saved online storage place, toggle WhatsApp or
+Telegram reply switches, toggle already-granted Google or Microsoft 365 services, pause or resume a connected
+NotebookLM account (`set_notebook_lm_paused`), pause or resume approved MCP servers (or
+installed local databases), and switch known MCP tools on or off. It cannot enter secrets,
+URLs, or commands, start browser OAuth consent for new services, approve unapproved local
+programs, download MySQL, show QR codes, delete or share NotebookLM notebooks/sources, or
+disconnect, unlink, or remove any account.
+
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
 up to 20 group names from the paired computer. It carries no member names,
@@ -446,6 +459,18 @@ For official plugin setup, the saved GitHub pin must match the allowlisted
 repository, installed ID and source address. Sovra checks this again when
 turning on an existing plugin through an official install request. A matching
 catalog ID or a repository name in a URL cannot authorize that action.
+
+NotebookLM credentials and settings are isolated from consumer Google under dedicated
+vault keys (`connection.notebooklm`, `connection.notebooklm.settings`, and
+`connection.notebooklm.client`) for standalone or Enterprise sign-ins. When the user
+connects consumer Google with the granular `notebook` scope enabled, Personal NotebookLM
+can reuse that active sign-in (read-only fallback) without revoking or deleting
+`connection.google` on NotebookLM disconnect. Enterprise `cloud-platform` access always
+stays strictly in `connection.notebooklm`. Read-only mode requests `notebook.readonly` in
+Personal mode and blocks writes, uploads, deletes and sharing in both modes. Notebook and source
+text is framed as untrusted evidence (`sovra_core::notebooklm::UNTRUSTED`), NotebookLM
+tools are excluded for untrusted senders, and every local file upload, delete or share action
+requires an explicit desktop **Allow** card before running.
 
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains
@@ -974,6 +999,20 @@ asking Sovra. Requests and project content can go to its provider. The first
 request and model name are launch arguments, which may be visible to other
 local processes. Keep secrets out of them. Review the program's own settings
 and trust prompts before using this mode.
+
+While **Web search** is off, Sovra starts Claude, Codex and Grok without their
+web search and page tools. This is an instruction to the program, not a network
+limit: its commands, plugins and MCP servers can still reach the internet, and a
+running program keeps what it had. OpenCode, Antigravity and all five programs
+in Sovra's conversation are not told, and **New session** says so.
+
+Only the person writes to such a program. Messages from other sessions are
+refused, also after **End**, and nothing starts a second helper beside it. Once
+it has rung for the person, Sovra types nothing into it until they have typed in
+its screen, because Enter could accept what it asks. A program that does not
+ring is not recognised as asking. A message that starts with `!` is not typed.
+Sovra gives the program no group notes, no search and no note about other
+agents.
 
 ### Project terminal
 

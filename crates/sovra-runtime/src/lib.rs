@@ -65,6 +65,7 @@ mod memory_semantic;
 mod microsoft;
 mod model_priority;
 mod models;
+mod notebooklm;
 mod notifications;
 mod updates;
 pub use updates::UpdatesConfig;
@@ -498,6 +499,7 @@ pub fn start_with_auth(
             auth_plugin: None,
             signin: google,
             google: None,
+            notebooklm: None,
             github: None,
             bug_reports: None,
             storage: None,
@@ -555,6 +557,8 @@ pub struct RuntimeServices {
     pub signin: Option<sovra_providers::GoogleOAuthConfig>,
     /// The person's Google account (Connections page and agent tools).
     pub google: Option<Arc<dyn sovra_core::google::GoogleConnector>>,
+    /// The person's Google `NotebookLM` account (Personal or Enterprise).
+    pub notebooklm: Option<Arc<dyn sovra_core::notebooklm::NotebookLmConnector>>,
     /// The person's GitHub account (Connections page and agent tools).
     pub github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
     pub bug_reports: Option<BugReportStorage>,
@@ -614,6 +618,7 @@ impl std::fmt::Debug for RuntimeServices {
         f.debug_struct("RuntimeServices")
             .field("messaging", &self.messaging)
             .field("google", &self.google)
+            .field("notebooklm", &self.notebooklm)
             .field("github", &self.github)
             .finish_non_exhaustive()
     }
@@ -717,6 +722,7 @@ async fn serve(
         messaging,
         signin,
         google,
+        notebooklm,
         github,
         bug_reports,
         microsoft,
@@ -808,6 +814,11 @@ async fn serve(
     let known_people = Arc::new(tokio::sync::RwLock::new(
         sovra_core::people::PeopleBook::default(),
     ));
+    // Observe all connection events before the window receives them, including
+    // WhatsApp and Telegram, so paired phones can inspect Connections while closed.
+    let mut phone_connections =
+        remote_control::connections::PhoneConnections::new(None, commands_tx.clone());
+    let ui_events = phone_connections.observe_events(ui_events, &handle);
     // Every event passes the connections task first: answers for WhatsApp and Telegram
     // sessions go back to the phone instead of the chat window.
     let connections = connections::ConnectionsRuntime::start(
@@ -832,8 +843,18 @@ async fn serve(
         Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
-    let google =
-        google::GoogleRuntime::start(google, events.clone(), Some(auth.reloader()), &handle);
+    let notebooklm = notebooklm::NotebookLmRuntime::start(notebooklm, events.clone(), &handle);
+    let google_reload_notebooklm = {
+        let notebooklm_messages = notebooklm.reloader();
+        Arc::new(move || notebooklm_messages())
+    };
+    let google = google::GoogleRuntime::start(
+        google,
+        events.clone(),
+        Some(auth.reloader()),
+        Some(google_reload_notebooklm),
+        &handle,
+    );
     // The plugin reader uses the same connection for private plugin repositories.
     let mut phone_install = phone_install::PhoneInstaller::new(
         github.clone(),
@@ -1242,6 +1263,7 @@ async fn serve(
     let development = development
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
+    notebooklm.send(sovra_core::notebooklm::NotebookLmCommand::Load);
     github.send(sovra_core::github::GitHubCommand::Load);
     microsoft.send(sovra_core::microsoft::MicrosoftCommand::Load);
     storage.send(sovra_core::storage::StorageCommand::Load);
@@ -1305,7 +1327,10 @@ async fn serve(
                 ConnectorId::GitHub => commands_for_install
                     .try_send(Command::GitHub(sovra_core::github::GitHubCommand::Connect))
                     .map_err(|_| "Could not start GitHub sign-in right now.".to_owned()),
-                ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => {
+                ConnectorId::NotebookLm
+                | ConnectorId::Storage
+                | ConnectorId::Messaging
+                | ConnectorId::Voice => {
                     Err("Open the computer setup page to link this service.".to_owned())
                 }
             }
@@ -1358,6 +1383,10 @@ async fn serve(
                 commands: commands_tx.clone(),
             }),
             research: Some(commands_tx.clone()),
+            connections: Some({
+                phone_connections.attach_desk(workflow_desk.reader());
+                phone_connections
+            }),
             vault: vault_cipher,
             workspace_locked_or_signed_out: access_gate.flag(),
             live_attachments: live_attachments.clone(),
@@ -1642,6 +1671,7 @@ async fn serve(
                 });
             }
             Command::Google(command) => google.send(command),
+            Command::NotebookLm(command) => notebooklm.send(command),
             Command::GitHub(command) => github.send(command),
             Command::PhoneInstall(command) => phone_install.handle(command).await,
             Command::Storage(command) => storage.send(command),
@@ -1821,6 +1851,14 @@ async fn serve(
                 let microsoft_tools = microsoft.tools().await;
                 let base = base
                     .with_microsoft(microsoft_tools.as_ref())
+                    .unwrap_or(base);
+                let notebooklm_tools = if connections.private_access(&session_id) {
+                    notebooklm.tools().await
+                } else {
+                    None
+                };
+                let base = base
+                    .with_notebooklm(notebooklm_tools.as_ref())
                     .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
@@ -2057,6 +2095,11 @@ async fn serve(
                         },
                         google: google.tools().await,
                         github: github.tools().await,
+                        notebooklm: if connections.private_access(&session_id) {
+                            notebooklm.tools().await
+                        } else {
+                            None
+                        },
                         microsoft: microsoft.tools().await,
                         storage: storage.tools().await,
                         terminal: if connections.private_access(&session_id) {
@@ -2376,6 +2419,11 @@ async fn serve(
                 } else {
                     None
                 };
+                let notebooklm_tools = if private_access {
+                    notebooklm.tools().await
+                } else {
+                    None
+                };
                 let storage_tools = if private_access {
                     storage.tools().await
                 } else {
@@ -2436,6 +2484,9 @@ async fn serve(
                         let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
                         let base = base
                             .with_microsoft(microsoft_tools.as_ref())
+                            .unwrap_or(base);
+                        let base = base
+                            .with_notebooklm(notebooklm_tools.as_ref())
                             .unwrap_or(base);
                         let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                         let base = match terminal_access {
@@ -2520,6 +2571,9 @@ async fn serve(
                         research_save_hook: models
                             .as_ref()
                             .map(models::ModelsRuntime::save_research_hook),
+                        research_web_search: models
+                            .as_ref()
+                            .map(models::ModelsRuntime::web_search_allowed),
                         research_team: team.clone(),
                         research_gates: Arc::clone(&research_gates),
                     },
@@ -2784,6 +2838,8 @@ struct PromptJob {
     unattended: bool,
     research_preferences: sovra_core::ResearchPreferences,
     research_save_hook: Option<sovra_adk::SaveResearchPreferencesHook>,
+    /// Asked again when a plan that waited for the person is about to start.
+    research_web_search: Option<sovra_adk::WebSearchAllowed>,
     research_team: teams::TeamRuntime,
     research_gates: ResearchGates,
 }
@@ -2817,6 +2873,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         unattended,
         research_preferences,
         research_save_hook,
+        research_web_search,
         research_team,
         research_gates,
     } = job;
@@ -3114,6 +3171,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 available_helpers,
                 review_actions: (!unattended).then_some(actions_rx),
                 on_save_preferences: research_save_hook,
+                web_search_allowed: research_web_search,
             };
             // A quiet helper must never discard another helper's completed work.
             let sleep: sovra_adk::RetrySleep = Arc::new(|delay| Box::pin(tokio::time::sleep(delay)));

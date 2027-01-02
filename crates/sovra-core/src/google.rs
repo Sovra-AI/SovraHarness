@@ -30,6 +30,7 @@ pub enum GoogleService {
     Files,
     Contacts,
     Tasks,
+    NotebookLm,
 }
 
 /// Facts about one service. `icon` is a semantic key the UI maps to its icons.
@@ -53,7 +54,7 @@ const MAIL_READ: &str = "https://www.googleapis.com/auth/gmail.readonly";
 const MAIL_DRAFT: &str = "https://www.googleapis.com/auth/gmail.compose";
 
 /// One row per service, in the order the Connections page lists them.
-pub const SERVICES: [ServiceInfo; 5] = [
+pub const SERVICES: [ServiceInfo; 6] = [
     ServiceInfo {
         service: GoogleService::Mail,
         label: "Email",
@@ -95,6 +96,15 @@ pub const SERVICES: [ServiceInfo; 5] = [
         icon: "tasks",
         scopes: &["https://www.googleapis.com/auth/tasks"],
     },
+    ServiceInfo {
+        service: GoogleService::NotebookLm,
+        label: "NotebookLM",
+        product: "Google NotebookLM",
+        explanation: "Read your NotebookLM notebooks and add sources when you ask. Local file \
+                      uploads, deletes and sharing always ask for your Allow.",
+        icon: "notebooklm",
+        scopes: &["https://www.googleapis.com/auth/notebook"],
+    },
 ];
 
 pub fn service_info(service: GoogleService) -> &'static ServiceInfo {
@@ -104,17 +114,19 @@ pub fn service_info(service: GoogleService) -> &'static ServiceInfo {
         GoogleService::Files => 2,
         GoogleService::Contacts => 3,
         GoogleService::Tasks => 4,
+        GoogleService::NotebookLm => 5,
     };
     &SERVICES[index]
 }
 
 impl GoogleService {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Mail,
         Self::Calendar,
         Self::Files,
         Self::Contacts,
         Self::Tasks,
+        Self::NotebookLm,
     ];
 }
 

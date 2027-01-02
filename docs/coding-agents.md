@@ -1011,6 +1011,10 @@ not told about `list_agents`, `message_agent` or `search_knowledge`, which it
 cannot call; it is told to say in its reply what another agent needs to know, so
 you can pass it on.
 
+A program in [its own screen](code-tab.md#use-its-own-screen) gets neither the note
+nor these tools, and the other agents cannot write to it. They do see it in their
+own notes, with what it works on.
+
 ### One goal for several agents
 
 An agent can be started under an overall goal that it shares with other agents,
@@ -1054,7 +1058,8 @@ overall goal.
 
 A session that runs a program in [its own screen](code-tab.md#use-its-own-screen)
 has the message typed into that program, followed by Enter. The program queues
-it if it is busy, as it does for you at its keyboard.
+it if it is busy, as it does for you at its keyboard. If the program asked for you
+and you have not answered it in its screen, nothing is typed there and the list says so.
 
 When a project has two or more sessions started through Sovra, open
 **Sessions → Live panes** and choose **Message several sessions…**. You can
@@ -1179,6 +1184,8 @@ programs. The receiver sees who wrote, in words that say it is **not** you and
 - The sender is known from a secret each agent's own connection holds, never from
   what the message claims.
 - Messages stay inside one project. An agent you stopped cannot be woken by another.
+- A program in [its own screen](code-tab.md#use-its-own-screen) gets no messages from
+  other agents: there, only you write. The sender is told to tell you instead.
 - When an agent that must ask first writes to one that may act freely, the message
   is held above that agent's message box until you press **Send now**. Otherwise a
   careful agent could get things done through a free one. A message from an agent in
