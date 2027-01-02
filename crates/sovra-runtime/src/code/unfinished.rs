@@ -29,6 +29,8 @@ pub(super) struct Start<'a> {
     pub(super) request: &'a str,
     /// What the conversation shows instead of the request.
     pub(super) shown: Option<&'a str>,
+    /// The skills kept for the developer that they named in it, by id.
+    pub(super) named: &'a [String],
     /// Background results taken for the request.
     pub(super) notices: &'a [String],
     pub(super) history: History,
@@ -345,12 +347,14 @@ impl Events {
             run,
         )
         .with_notices(start.notices);
+        base.named = start.named.to_vec();
         if start.automatic {
             // Nobody typed this one: the agent is still on what it was asked before.
             match &earlier {
                 Some(Slot::Working(before)) => {
                     base.request.clone_from(&before.base.request);
                     base.shown.clone_from(&before.base.shown);
+                    base.named.clone_from(&before.base.named);
                 }
                 _ => {
                     if let Some(asked) = asked {

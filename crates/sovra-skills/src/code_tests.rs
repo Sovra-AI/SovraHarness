@@ -92,6 +92,39 @@ fn later_roots_override_and_missing_roots_are_skipped() {
 }
 
 #[test]
+fn a_skill_switched_off_on_the_skills_page_is_not_offered() {
+    let dir = tempfile::tempdir().expect("temp");
+    let other_app = dir.path().join("home/.claude/skills");
+    let library = dir.path().join("data/skills");
+    let project = dir.path().join("repo/.opencode/skills");
+    let saved = |enabled: bool| {
+        format!("---\ndescription: Saved\nmetadata:\n  sovra-enabled: \"{enabled}\"\n---\nS")
+    };
+    write(
+        &other_app,
+        "lint/SKILL.md",
+        "---\ndescription: Other\n---\nO",
+    );
+    write(&library, "lint/SKILL.md", &saved(false));
+    write(&library, "notes/SKILL.md", &saved(true));
+    let found = |roots: &[&Path]| -> Vec<(String, Option<String>)> {
+        let roots: Vec<String> = roots.iter().map(|root| root_string(root)).collect();
+        merge(LocalSkillFiles.discover(&roots))
+            .into_iter()
+            .map(|skill| (skill.id, skill.description))
+            .collect()
+    };
+    let notes = ("notes".to_owned(), Some("Saved".to_owned()));
+    // Nor does one of the same name take its place from another app's folder.
+    assert_eq!(found(&[&library]), std::slice::from_ref(&notes));
+    assert_eq!(found(&[&other_app, &library]), std::slice::from_ref(&notes));
+    // The project's own skill is another one, which nobody switched off.
+    write(&project, "lint/SKILL.md", "---\ndescription: Own\n---\nP");
+    let own = ("lint".to_owned(), Some("Own".to_owned()));
+    assert_eq!(found(&[&other_app, &library, &project]), [own, notes]);
+}
+
+#[test]
 fn frontmatter_is_lenient_like_opencode() {
     let dir = tempfile::tempdir().expect("temp");
     let root = dir.path().join("skills");

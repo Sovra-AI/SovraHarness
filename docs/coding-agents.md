@@ -1177,6 +1177,9 @@ programs. The receiver sees who wrote, in words that say it is **not** you and
   is held above that agent's message box until you press **Send now**. Otherwise a
   careful agent could get things done through a free one. A message from an agent in
   **Auto** is never held: you chose to let it run every step without asking.
+- A message cannot start a skill that you keep for yourself: an `@` in it does not count
+  as yours, whether the message goes in at once, waits, is passed on by you or is taken
+  up again after a restart.
 - Between two of your own requests an agent may send 12 messages and wake others 6
   times. Two agents cannot keep each other busy all night.
 
