@@ -1230,8 +1230,8 @@ async fn a_note_keeps_the_group_whose_words_its_workflow_can_hold() {
     let bench = Bench::new();
     let family = FromGroup::for_chat_in(None, sovra_core::group::GroupId([1; 32]));
     let kept = async |from: Option<FromGroup>| {
+        // The desk alone saves workflows. What counts here is the mark of what has the id.
         let mut draft = a_note_of_the_persons_own("Boiler");
-        draft.kind = ArtifactKind::Workflow;
         draft.source.mark_from(from);
         bench.notes.save(draft).await.expect("saved").id
     };
