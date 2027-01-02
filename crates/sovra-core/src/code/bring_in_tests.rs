@@ -430,6 +430,8 @@ fn a_possible_password_and_a_first_saved_state_need_a_yes_at_the_computer() {
             mode: PermissionMode::Manual,
             own_copy: true,
             starting_point,
+            surface: crate::code::Surface::Transcript,
+            engine_model: None,
         })
     };
     for command in [
