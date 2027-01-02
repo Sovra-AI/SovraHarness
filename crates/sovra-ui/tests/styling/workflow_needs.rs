@@ -353,34 +353,48 @@ fn an_app_can_be_left_out_and_one_nobody_knows_is_said_plainly(cx: &mut TestAppC
     );
 }
 
-/// The AI wrote the plan that the message says again.
+/// The AI wrote the plan that the message says again, also where the person rewrote a part
+/// of it.
 #[gpui_kit::test]
 fn a_changed_plan_goes_only_where_the_plan_may_go(cx: &mut TestAppContext) {
     use sovra_core::chat_group::{ChatGroupEvent, FromGroup, SeenBy};
-    let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
-    desk.connections(cx, Vec::new());
-    desk.writes(cx, "Every Monday, say what is due");
     let family = FromGroup {
         group: sovra_core::group::GroupId([1; 32]),
         seen_by: SeenBy::Everyone,
     };
-    let session_id = desk.session(cx);
-    desk.tell(
-        cx,
-        Event::ChatGroup(ChatGroupEvent::Using {
-            session_id,
-            message: None,
-            from: family,
-        }),
-    );
-    desk.shows_about(cx, &["Slack is where your team is"], &["Slack"]);
-    // The plan stands under the second message.
-    desk.click(cx, part_of("leave-out", "10-0"));
-    let shell = desk.shell.clone();
-    let sent = cx.update(|cx| shell.read(cx).workspace().messages.last().cloned());
-    let sent = sent.expect("it is sent");
-    assert_eq!(sent.text, "Change the plan: do it without Slack.");
-    assert_eq!((sent.words_from(), sent.typed), (Some(family), false));
+    for (mark, rewrites) in [(Some(family), false), (Some(family), true), (None, true)] {
+        let desk = desk(cx, (1280., 820., 100), ThemeMode::Light);
+        desk.connections(cx, Vec::new());
+        desk.writes(cx, "Every Monday, say what is due");
+        if let Some(from) = mark {
+            let using = ChatGroupEvent::Using {
+                session_id: desk.session(cx),
+                message: None,
+                from,
+            };
+            desk.tell(cx, Event::ChatGroup(using));
+        }
+        desk.shows_about(cx, &["Slack is where your team is"], &["Slack"]);
+        let shell = desk.shell.clone();
+        // The plan stands under the second message.
+        let says = if rewrites {
+            desk.click(cx, ElementId::Name("workflow-plan-change-10-0".into()));
+            desk.with(cx, |window, cx| window.input(", and mine", cx));
+            desk.click(cx, ("workflow-plan-change-plan", 10_usize));
+            desk.with(cx, |window, cx| {
+                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            });
+            "Change the plan: Slack is where your team is, and mine."
+        } else {
+            desk.click(cx, part_of("leave-out", "10-0"));
+            "Change the plan: do it without Slack."
+        };
+        let sent = cx.update(|cx| shell.read(cx).workspace().messages.last().cloned());
+        let sent = sent.expect("it is sent");
+        assert_eq!(sent.text, says);
+        let typed = mark.is_none();
+        assert_eq!((sent.words_from(), sent.typed), (mark, typed), "{says}");
+    }
 }
 
 #[gpui_kit::test]

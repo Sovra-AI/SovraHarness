@@ -333,8 +333,18 @@ impl Shell {
             return;
         }
         let typed = self.composer_input.read(cx).value().to_string();
-        let message = self.plan_edits(card, cx).message_for_a_change(&typed);
+        let edits = self.plan_edits(card, cx);
+        let message = edits.message_for_a_change(&typed);
+        let rewritten = edits.answers.iter().filter_map(|answer| match answer {
+            AssumptionAnswer::Changed { to } => Some(to.clone()),
+            AssumptionAnswer::AsItWas | AssumptionAnswer::TakenOut => None,
+        });
+        let rewritten: Vec<String> = rewritten.collect();
         self.put_in_message_box(&typed, &message, window, cx);
+        // What the person rewrote can still hold the group's words that stood there.
+        if self.state.from_group_at(place.message).is_some() {
+            self.put_not_typed(rewritten);
+        }
     }
 
     /// **Leave it out**: asks for the plan again without `app`, with what the person
