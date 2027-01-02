@@ -27,6 +27,7 @@ use crate::google::{self, GoogleConnection, GoogleService, GoogleState};
 use crate::mcp::{McpPhase, McpService, McpTransport};
 use crate::microsoft::{self, MicrosoftService, MicrosoftState};
 use crate::models::{Authentication, CatalogState, ModelConnection, ProviderKind};
+use crate::notebooklm::{NotebookLmConnection, NotebookLmMode, NotebookLmState};
 use crate::storage::local::LocalDatabase;
 use crate::storage::{PlaceStatus, StorageBook};
 
@@ -66,6 +67,9 @@ pub enum PhoneConnectionChange {
         service: String,
         on: bool,
     },
+    SetNotebookLmPaused {
+        paused: bool,
+    },
     CheckStoragePlace {
         id: String,
     },
@@ -86,7 +90,6 @@ pub enum PhoneConnectionChange {
 impl PhoneConnectionChange {
     pub fn validate(&self) -> Result<(), WireError> {
         let sound = match self {
-            Self::CheckLinks {} => true,
             Self::ReconnectChannel { channel } => parse_channel(channel).is_some(),
             Self::SetWhatsAppSetting { setting, .. } => {
                 matches!(setting.as_str(), "only_self_chat" | "auto_reply_enabled")
@@ -96,6 +99,7 @@ impl PhoneConnectionChange {
             }
             Self::SetGoogleService { service, .. } => parse_google_service(service).is_some(),
             Self::SetMicrosoftService { service, .. } => parse_microsoft_service(service).is_some(),
+            Self::CheckLinks {} | Self::SetNotebookLmPaused { .. } => true,
             Self::CheckStoragePlace { id }
             | Self::SetMcpEnabled { id, .. }
             | Self::ReconnectMcp { id } => is_id(id),
@@ -153,6 +157,7 @@ pub const fn google_service_slug(service: GoogleService) -> &'static str {
         GoogleService::Files => "files",
         GoogleService::Contacts => "contacts",
         GoogleService::Tasks => "tasks",
+        GoogleService::NotebookLm => "notebooklm",
     }
 }
 
@@ -228,6 +233,9 @@ pub const fn computer_only_note(kind: CatalogueKind) -> &'static str {
         }
         CatalogueKind::Microsoft => {
             "Initial setup, signing in, allowing new Microsoft services, and disconnecting stay on your computer."
+        }
+        CatalogueKind::NotebookLm => {
+            "Choosing Personal or Enterprise mode, entering your Google Cloud project ID, signing in, approving deletes or sharing, and disconnecting stay on your computer."
         }
         CatalogueKind::Storage => {
             "Adding, editing, browsing or unlinking storage, and installing MySQL, stay on your computer."
@@ -373,6 +381,7 @@ pub struct ConnectionDetailSources<'a> {
     pub github_notice: Option<&'a str>,
     pub microsoft: &'a MicrosoftState,
     pub microsoft_notice: Option<&'a str>,
+    pub notebooklm: &'a NotebookLmConnection,
     pub storage: &'a StorageBook,
     pub services: &'a [McpService],
     pub services_notice: Option<&'a str>,
@@ -403,6 +412,10 @@ pub fn connection_detail(kind: CatalogueKind, sources: &ConnectionDetailSources<
         CatalogueKind::Google => (sources.google.notice.as_deref(), google_detail(sources)),
         CatalogueKind::GitHub => (sources.github_notice, github_detail(sources)),
         CatalogueKind::Microsoft => (sources.microsoft_notice, microsoft_detail(sources)),
+        CatalogueKind::NotebookLm => (
+            sources.notebooklm.notice.as_deref(),
+            notebooklm_detail(sources),
+        ),
         CatalogueKind::Storage => (sources.storage.notice.as_deref(), storage_detail(sources)),
         CatalogueKind::WebAddress => (sources.services_notice, mcp_detail(sources)),
     };
@@ -663,6 +676,55 @@ fn github_detail(sources: &ConnectionDetailSources<'_>) -> Value {
         "status_label": sources.github.status_label(),
         "account_name": account.map(|acc| cut(&acc.name, MAX_TEXT_CHARS)),
         "account_login": account.map(|acc| cut(&acc.login, MAX_TEXT_CHARS)),
+    })
+}
+
+fn notebooklm_detail(sources: &ConnectionDetailSources<'_>) -> Value {
+    let nlm = sources.notebooklm;
+    let status = match &nlm.state {
+        NotebookLmState::Loading => "loading",
+        NotebookLmState::Unavailable { .. } => "unavailable",
+        NotebookLmState::NotConnected => "not_connected",
+        NotebookLmState::Connecting { .. } => "connecting",
+        NotebookLmState::Connected(_) => "connected",
+        NotebookLmState::NeedsSignIn(_) => "needs_sign_in",
+    };
+    let account = nlm.state.account();
+    let mode = account.map_or(nlm.settings.mode, |acc| acc.mode);
+    let location = account.map_or(nlm.settings.location, |acc| acc.location);
+    let read_only = account.map_or(nlm.settings.read_only, |acc| acc.read_only);
+    let include_drive = account.map_or(nlm.settings.include_drive, |acc| acc.include_drive);
+    let paused = account.map_or(nlm.settings.paused, |acc| acc.paused);
+    let connected = matches!(nlm.state, NotebookLmState::Connected(_));
+    let capabilities: Vec<&str> = match mode {
+        NotebookLmMode::Personal => vec![
+            "List, create, inspect and rename notebooks",
+            "Add web, text and file sources (up to 200 MiB)",
+            "Inspect source processing status",
+        ],
+        NotebookLmMode::Enterprise => vec![
+            "List, create, inspect and delete notebooks (with Allow)",
+            "Add web, text, file, YouTube and Drive sources",
+            "Share notebooks and manage roles (with Allow)",
+            "Generate and delete Audio Overviews",
+            "Ask questions across notebook sources",
+        ],
+    };
+    json!({
+        "type": "notebooklm",
+        "status": status,
+        "status_label": nlm.state.status_label(),
+        "mode": mode.slug(),
+        "mode_label": mode.label(),
+        "location": location.slug(),
+        "location_label": location.label(),
+        "read_only": read_only,
+        "include_drive": include_drive,
+        "paused": paused,
+        "can_toggle_pause": connected,
+        "account_name": account.map(|acc| cut(&acc.name, MAX_TEXT_CHARS)),
+        "account_email": account.map(|acc| cut(&acc.email, MAX_TEXT_CHARS)),
+        "capabilities": capabilities,
     })
 }
 

@@ -22,6 +22,7 @@ mod files;
 mod github;
 mod google;
 mod microsoft;
+mod notebooklm;
 mod source_analysis;
 pub use connected_tools::ConnectedTools;
 mod code_offer;
@@ -70,6 +71,7 @@ pub use github::GitHubTools;
 pub use google::GoogleTools;
 pub use group_work::{GroupLlm, HarnessWork, job_from_request};
 pub use microsoft::MicrosoftTools;
+pub use notebooklm::NotebookLmTools;
 pub use one_question::NoAnswer;
 pub use opencode::{OpenCodeTurn, new_opencode_run_id};
 pub use schedules::ScheduleTools;
@@ -159,6 +161,12 @@ fn capability_providers(
             github::TOOL_NAMES.as_slice(),
             github::PROCEDURE,
             github::ROUTING,
+        ),
+        (
+            sovra_core::Capability::NotebookLm,
+            notebooklm::TOOL_NAMES.as_slice(),
+            notebooklm::PROCEDURE,
+            notebooklm::ROUTING,
         ),
         (
             sovra_core::Capability::OnlineStorage,

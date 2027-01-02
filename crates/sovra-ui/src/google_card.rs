@@ -109,6 +109,7 @@ fn service_icon(service: GoogleService) -> IconName {
         GoogleService::Files => IconName::FolderOpen,
         GoogleService::Contacts => IconName::Contact,
         GoogleService::Tasks => IconName::ListTodo,
+        GoogleService::NotebookLm => IconName::BookOpen,
     }
 }
 
@@ -120,6 +121,7 @@ fn example(service: GoogleService) -> &'static str {
         GoogleService::Files => "Find my latest document about the holiday.",
         GoogleService::Contacts => "What is Anna's phone number?",
         GoogleService::Tasks => "Add “buy milk” to my to-dos.",
+        GoogleService::NotebookLm => "List my NotebookLM notebooks.",
     }
 }
 
@@ -274,20 +276,14 @@ fn header(google: &GoogleConnection, cx: &Context<GoogleCard>) -> impl IntoEleme
             t.tiles.neutral.foreground,
         ),
     };
+    // ConnectionsView already renders the coral Google icon + title + linked status.
+    // Keep only the compact live Google status pill here (stable `google-status` ID).
     h_flex()
         .w_full()
         .min_w_0()
         .flex_wrap()
         .gap(t.space.small)
         .items_center()
-        .child(crate::artifacts_view::tile::badge(IconName::Globe, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .sovra_text(TextRole::SectionTitle, cx)
-                .child("Google"),
-        )
         .child(
             h_flex()
                 .id("google-status")

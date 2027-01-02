@@ -346,7 +346,9 @@ pub struct Shell {
     google_card: Entity<crate::google_card::GoogleCard>,
     github_card: Entity<crate::github_card::GitHubCard>,
     microsoft_card: Entity<crate::microsoft_card::MicrosoftCard>,
+    notebooklm_card: Entity<crate::notebooklm_card::NotebookLmCard>,
     _github_try_asking: Subscription,
+    _notebooklm_try_asking: Subscription,
     /// The conversation, rendered as a cached view: composer cursor blinks, sidebar
     /// and timer updates reuse its last frame instead of laying out every message.
     pub(crate) transcript: Entity<crate::chat_view::Transcript>,
@@ -1507,6 +1509,41 @@ impl Shell {
                                 cx.notify();
                             });
                         }
+                        // NotebookLM's sign-in opens in the person's own browser using an
+                        // isolated connection separate from consumer Google.
+                        if let sovra_core::Event::NotebookLm(event) = &event {
+                            if let sovra_core::notebooklm::NotebookLmEvent::Changed(_) = event {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::NotebookLm);
+                                shell
+                                    .skill_menu
+                                    .connector_errors
+                                    .remove(&sovra_core::skills::ConnectorId::NotebookLm);
+                            } else if let sovra_core::notebooklm::NotebookLmEvent::Notice(msg) =
+                                event
+                            {
+                                shell
+                                    .skill_menu
+                                    .connector_installing
+                                    .remove(&sovra_core::skills::ConnectorId::NotebookLm);
+                                shell.skill_menu.connector_errors.insert(
+                                    sovra_core::skills::ConnectorId::NotebookLm,
+                                    msg.clone(),
+                                );
+                            }
+                            if let sovra_core::notebooklm::NotebookLmEvent::OpenSignIn { url } =
+                                event
+                            {
+                                cx.open_url(url);
+                            }
+                            shell.models.update(cx, |models, cx| {
+                                models.notebooklm.apply(event);
+                                cx.notify();
+                            });
+                            shell.notebooklm_card.update(cx, |_, cx| cx.notify());
+                        }
                         if matches!(event, sovra_core::Event::Ready { .. }) {
                             // Gate startup: check local vault & sign-in first.
                             // Workspace data loads wait until unlocked and signed in.
@@ -2093,8 +2130,23 @@ impl Shell {
         models.update(cx, |models, _| {
             models.microsoft_card = Some(microsoft_card.clone());
         });
+        let notebooklm_card = {
+            let shell = shell_handle.clone();
+            cx.new(|cx| crate::notebooklm_card::NotebookLmCard::new(shell, window, cx))
+        };
+        models.update(cx, |models, _| {
+            models.notebooklm_card = Some(notebooklm_card.clone());
+        });
         let github_try_asking = cx.subscribe_in(
             &github_card,
+            window,
+            |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
+                shell.select_tab(NavTab::Chat, cx);
+                shell.offer_words(&ask.prompt, window, cx);
+            },
+        );
+        let notebooklm_try_asking = cx.subscribe_in(
+            &notebooklm_card,
             window,
             |shell, _, ask: &crate::google_card::TryAsking, window, cx| {
                 shell.select_tab(NavTab::Chat, cx);
@@ -2259,7 +2311,9 @@ impl Shell {
             google_card,
             github_card,
             microsoft_card,
+            notebooklm_card,
             _github_try_asking: github_try_asking,
+            _notebooklm_try_asking: notebooklm_try_asking,
             turn_ticker: None,
             window_title: String::new(),
             window: window.window_handle(),
@@ -2361,6 +2415,7 @@ impl Shell {
                 self.google_card.update(cx, |_, cx| cx.notify());
                 self.github_card.update(cx, |_, cx| cx.notify());
                 self.microsoft_card.update(cx, |_, cx| cx.notify());
+                self.notebooklm_card.update(cx, |_, cx| cx.notify());
             }
             NavTab::Chat
             | NavTab::Models
@@ -6010,18 +6065,23 @@ impl Shell {
                     }
                 };
 
-                // The Allow card sits above the page only, so the sidebar keeps its
-                // full height and every page stays one click away while it waits.
-                let center = match crate::github_card::render_approvals(&self.state.github, cx) {
-                    Some(card) => v_flex()
+                // The Allow cards sit above the page only, so the sidebar keeps its
+                // full height and every page stays one click away while they wait.
+                let github_approval = crate::github_card::render_approvals(&self.state.github, cx);
+                let notebooklm_approval =
+                    crate::notebooklm_card::render_approvals(&self.state.notebooklm, cx);
+                let center = if github_approval.is_some() || notebooklm_approval.is_some() {
+                    v_flex()
                         .flex_1()
                         .min_w_0()
                         .min_h_0()
                         .h_full()
-                        .child(card)
+                        .children(github_approval)
+                        .children(notebooklm_approval)
                         .child(h_flex().flex_1().min_h_0().w_full().child(center))
-                        .into_any_element(),
-                    None => center,
+                        .into_any_element()
+                } else {
+                    center
                 };
                 let sidebar_collapsed = self.history_compact || self.state.history_collapsed;
                 let mut body = h_flex()

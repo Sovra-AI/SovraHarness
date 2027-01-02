@@ -11,6 +11,7 @@ use crate::google::GoogleAccount;
 use crate::mcp::{McpToolInfo, ToolAccess, WorkflowAccess};
 use crate::microsoft::MicrosoftAccount;
 use crate::models::{CatalogSnapshot, ModelConnection};
+use crate::notebooklm::{NotebookLmAccount, NotebookLmConnection, NotebookLmMode};
 use crate::remote_control::{RemoteOperation, RemoteRequest, phone_fixtures::is_the_example};
 use crate::storage::{PlaceView, StoragePlace, StorageService};
 
@@ -145,6 +146,7 @@ fn connection_queries_validate_and_reject_bad_inputs() {
             service: "share_point".into(),
             on: true,
         },
+        PhoneConnectionChange::SetNotebookLmPaused { paused: true },
         PhoneConnectionChange::CheckStoragePlace {
             id: "place-1".into(),
         },
@@ -204,6 +206,16 @@ fn connections_match_phone_fixtures_and_never_leak_secrets() {
     let google = sample_google();
     let github = GitHubState::NotConnected;
     let microsoft = MicrosoftState::Connected(MicrosoftAccount::default());
+    let notebooklm = NotebookLmConnection {
+        state: NotebookLmState::Connected(NotebookLmAccount {
+            email: "sam@example.com".into(),
+            name: "Sam Lee".into(),
+            mode: NotebookLmMode::Enterprise,
+            project_id: "123456789012".into(),
+            ..Default::default()
+        }),
+        ..NotebookLmConnection::default()
+    };
     let storage = sample_storage();
     let services = sample_services();
     let probed = BTreeMap::new();
@@ -215,6 +227,7 @@ fn connections_match_phone_fixtures_and_never_leak_secrets() {
         google: &google.state,
         github: &github,
         microsoft: &microsoft,
+        notebooklm: &notebooklm.state,
         storage: &storage,
         services: &services,
         probed: &probed,
@@ -237,6 +250,7 @@ fn connections_match_phone_fixtures_and_never_leak_secrets() {
         github_notice: None,
         microsoft: &microsoft,
         microsoft_notice: None,
+        notebooklm: &notebooklm,
         storage: &storage,
         services: &services,
         services_notice: None,
@@ -283,6 +297,10 @@ fn connections_match_phone_fixtures_and_never_leak_secrets() {
     assert_eq!(google_detail["detail"]["services"][0]["can_toggle"], true);
     assert_eq!(google_detail["detail"]["services"][2]["can_toggle"], false);
     is_the_example("connections-detail-google-response.json", &google_detail);
+    is_the_example(
+        "connections-detail-notebooklm-response.json",
+        &connection_detail(CatalogueKind::NotebookLm, &detail_sources),
+    );
     is_the_example(
         "connections-detail-mcp-response.json",
         &connection_detail(CatalogueKind::WebAddress, &detail_sources),
@@ -348,6 +366,7 @@ fn unapproved_mcp_programs_cannot_be_toggled_from_a_phone() {
     let catalogs = BTreeMap::new();
     let probed = BTreeMap::new();
     let google = GoogleConnection::default();
+    let notebooklm = NotebookLmConnection::default();
     let storage = StorageBook::default();
     let catalogue = catalogue_from(&CatalogueSources {
         connections: &[],
@@ -357,6 +376,7 @@ fn unapproved_mcp_programs_cannot_be_toggled_from_a_phone() {
         google: &google.state,
         github: &GitHubState::NotConnected,
         microsoft: &MicrosoftState::NotConnected,
+        notebooklm: &notebooklm.state,
         storage: &storage,
         services: &services,
         probed: &probed,
@@ -378,6 +398,7 @@ fn unapproved_mcp_programs_cannot_be_toggled_from_a_phone() {
         github_notice: None,
         microsoft: &MicrosoftState::NotConnected,
         microsoft_notice: None,
+        notebooklm: &notebooklm,
         storage: &storage,
         services: &services,
         services_notice: None,

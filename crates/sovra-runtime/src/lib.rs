@@ -64,6 +64,7 @@ mod memory_semantic;
 mod microsoft;
 mod model_priority;
 mod models;
+mod notebooklm;
 mod notifications;
 mod updates;
 pub use updates::UpdatesConfig;
@@ -491,6 +492,7 @@ pub fn start_with_auth(
             auth_plugin: None,
             signin: google,
             google: None,
+            notebooklm: None,
             github: None,
             bug_reports: None,
             storage: None,
@@ -547,6 +549,8 @@ pub struct RuntimeServices {
     pub signin: Option<sovra_providers::GoogleOAuthConfig>,
     /// The person's Google account (Connections page and agent tools).
     pub google: Option<Arc<dyn sovra_core::google::GoogleConnector>>,
+    /// The person's Google `NotebookLM` account (Personal or Enterprise).
+    pub notebooklm: Option<Arc<dyn sovra_core::notebooklm::NotebookLmConnector>>,
     /// The person's GitHub account (Connections page and agent tools).
     pub github: Option<Arc<dyn sovra_core::github::GitHubConnector>>,
     pub bug_reports: Option<BugReportStorage>,
@@ -603,6 +607,7 @@ impl std::fmt::Debug for RuntimeServices {
         f.debug_struct("RuntimeServices")
             .field("messaging", &self.messaging)
             .field("google", &self.google)
+            .field("notebooklm", &self.notebooklm)
             .field("github", &self.github)
             .finish_non_exhaustive()
     }
@@ -706,6 +711,7 @@ async fn serve(
         messaging,
         signin,
         google,
+        notebooklm,
         github,
         bug_reports,
         microsoft,
@@ -824,8 +830,18 @@ async fn serve(
         Some(access_gate.clone()),
     );
     auth.configure_plugin(auth_plugin);
-    let google =
-        google::GoogleRuntime::start(google, events.clone(), Some(auth.reloader()), &handle);
+    let notebooklm = notebooklm::NotebookLmRuntime::start(notebooklm, events.clone(), &handle);
+    let google_reload_notebooklm = {
+        let notebooklm_messages = notebooklm.reloader();
+        Arc::new(move || notebooklm_messages())
+    };
+    let google = google::GoogleRuntime::start(
+        google,
+        events.clone(),
+        Some(auth.reloader()),
+        Some(google_reload_notebooklm),
+        &handle,
+    );
     // The plugin reader uses the same connection for private plugin repositories.
     let mut phone_install = phone_install::PhoneInstaller::new(
         github.clone(),
@@ -1227,6 +1243,7 @@ async fn serve(
     let development = development
         .map(|config| development::DevelopmentRuntime::start(config, events.clone(), &handle));
     google.send(sovra_core::google::GoogleCommand::Load);
+    notebooklm.send(sovra_core::notebooklm::NotebookLmCommand::Load);
     github.send(sovra_core::github::GitHubCommand::Load);
     microsoft.send(sovra_core::microsoft::MicrosoftCommand::Load);
     storage.send(sovra_core::storage::StorageCommand::Load);
@@ -1286,7 +1303,10 @@ async fn serve(
                 ConnectorId::GitHub => commands_for_install
                     .try_send(Command::GitHub(sovra_core::github::GitHubCommand::Connect))
                     .map_err(|_| "Could not start GitHub sign-in right now.".to_owned()),
-                ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => {
+                ConnectorId::NotebookLm
+                | ConnectorId::Storage
+                | ConnectorId::Messaging
+                | ConnectorId::Voice => {
                     Err("Open the computer setup page to link this service.".to_owned())
                 }
             }
@@ -1627,6 +1647,7 @@ async fn serve(
                 });
             }
             Command::Google(command) => google.send(command),
+            Command::NotebookLm(command) => notebooklm.send(command),
             Command::GitHub(command) => github.send(command),
             Command::PhoneInstall(command) => phone_install.handle(command).await,
             Command::Storage(command) => storage.send(command),
@@ -1912,6 +1933,14 @@ async fn serve(
                 let base = base
                     .with_microsoft(microsoft_tools.as_ref())
                     .unwrap_or(base);
+                let notebooklm_tools = if connections.private_access(&session_id) {
+                    notebooklm.tools().await
+                } else {
+                    None
+                };
+                let base = base
+                    .with_notebooklm(notebooklm_tools.as_ref())
+                    .unwrap_or(base);
                 let storage_tools = storage.tools().await;
                 let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                 let schedule_tools = schedules.tools_for(&session_id);
@@ -2110,6 +2139,11 @@ async fn serve(
                         },
                         google: google.tools().await,
                         github: github.tools().await,
+                        notebooklm: if connections.private_access(&session_id) {
+                            notebooklm.tools().await
+                        } else {
+                            None
+                        },
                         microsoft: microsoft.tools().await,
                         storage: storage.tools().await,
                         terminal: if connections.private_access(&session_id) {
@@ -2391,6 +2425,11 @@ async fn serve(
                 } else {
                     None
                 };
+                let notebooklm_tools = if private_access {
+                    notebooklm.tools().await
+                } else {
+                    None
+                };
                 let storage_tools = if private_access {
                     storage.tools().await
                 } else {
@@ -2436,6 +2475,9 @@ async fn serve(
                         let base = base.with_github(github_tools.as_ref()).unwrap_or(base);
                         let base = base
                             .with_microsoft(microsoft_tools.as_ref())
+                            .unwrap_or(base);
+                        let base = base
+                            .with_notebooklm(notebooklm_tools.as_ref())
                             .unwrap_or(base);
                         let base = base.with_storage(storage_tools.as_ref()).unwrap_or(base);
                         let base = match terminal_access {

@@ -382,11 +382,12 @@ and signed in, also while no window is open. Replies omit API keys, tokens, pass
 client IDs, OAuth sign-in URLs, pairing codes, raw local commands, and `device_jid`
 values. A phone can check links, reconnect already-linked WhatsApp, Telegram, or
 approved MCP connections, check a saved online storage place, toggle WhatsApp or
-Telegram reply switches, toggle already-granted Google or Microsoft 365 services,
-pause or resume approved MCP servers (or installed local databases), and switch known
-MCP tools on or off. It cannot enter secrets, URLs, or commands, start browser OAuth
-consent for new services, approve unapproved local programs, download MySQL, show QR
-codes, or disconnect, unlink, or remove any account.
+Telegram reply switches, toggle already-granted Google or Microsoft 365 services, pause or resume a connected
+NotebookLM account (`set_notebook_lm_paused`), pause or resume approved MCP servers (or
+installed local databases), and switch known MCP tools on or off. It cannot enter secrets,
+URLs, or commands, start browser OAuth consent for new services, approve unapproved local
+programs, download MySQL, show QR codes, delete or share NotebookLM notebooks/sources, or
+disconnect, unlink, or remove any account.
 
 A paired phone can read help, structured capabilities, connector readiness, and
 suggested drafts for enabled skills. The separate Groups help request returns
@@ -409,6 +410,18 @@ For official plugin setup, the saved GitHub pin must match the allowlisted
 repository, installed ID and source address. Sovra checks this again when
 turning on an existing plugin through an official install request. A matching
 catalog ID or a repository name in a URL cannot authorize that action.
+
+NotebookLM credentials and settings are isolated from consumer Google under dedicated
+vault keys (`connection.notebooklm`, `connection.notebooklm.settings`, and
+`connection.notebooklm.client`) for standalone or Enterprise sign-ins. When the user
+connects consumer Google with the granular `notebook` scope enabled, Personal NotebookLM
+can reuse that active sign-in (read-only fallback) without revoking or deleting
+`connection.google` on NotebookLM disconnect. Enterprise `cloud-platform` access always
+stays strictly in `connection.notebooklm`. Read-only mode requests `notebook.readonly` in
+Personal mode and blocks writes, uploads, deletes and sharing in both modes. Notebook and source
+text is framed as untrusted evidence (`sovra_core::notebooklm::UNTRUSTED`), NotebookLM
+tools are excluded for untrusted senders, and every local file upload, delete or share action
+requires an explicit desktop **Allow** card before running.
 
 The phone installation action reads public metadata from the fixed official
 GitHub repositories without account credentials. The install QR code contains

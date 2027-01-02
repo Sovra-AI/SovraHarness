@@ -47,6 +47,7 @@ mod model_home;
 mod models_view;
 mod native_surface;
 mod near_rows;
+mod notebooklm_card;
 mod notifications_view;
 mod onboarding_bar;
 #[cfg(test)]

@@ -71,6 +71,8 @@ pub enum Command {
     /// The GitHub account on the Connections page.
     GitHub(crate::github::GitHubCommand),
     Microsoft(crate::microsoft::MicrosoftCommand),
+    /// `NotebookLM` (Personal Gemini Notebook v1 or Enterprise Discovery Engine v1alpha).
+    NotebookLm(crate::notebooklm::NotebookLmCommand),
     /// Online storage places (S3 buckets, `WebDAV` folders, Azure containers).
     Storage(crate::storage::StorageCommand),
     Mcp(crate::mcp::McpCommand),
@@ -212,6 +214,7 @@ pub enum Event {
     Google(crate::google::GoogleEvent),
     GitHub(crate::github::GitHubEvent),
     Microsoft(crate::microsoft::MicrosoftEvent),
+    NotebookLm(crate::notebooklm::NotebookLmEvent),
     Storage(crate::storage::StorageEvent),
     Mcp(crate::mcp::McpEvent),
     /// Terminal cards and settings. Not session-scoped: the state is shared and each
@@ -349,6 +352,7 @@ impl Event {
             | Self::Google(_)
             | Self::GitHub(_)
             | Self::Microsoft(_)
+            | Self::NotebookLm(_)
             | Self::Storage(_)
             | Self::Mcp(_)
             | Self::Terminal(_)

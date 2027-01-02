@@ -45,6 +45,7 @@ mod memory;
 pub mod microsoft;
 pub mod mining;
 pub mod models;
+pub mod notebooklm;
 pub mod notifications;
 pub mod oauth;
 pub mod people;

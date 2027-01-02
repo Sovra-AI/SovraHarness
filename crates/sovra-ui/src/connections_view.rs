@@ -965,6 +965,7 @@ impl ModelsView {
             | CatalogueKind::Google
             | CatalogueKind::GitHub
             | CatalogueKind::Microsoft
+            | CatalogueKind::NotebookLm
             | CatalogueKind::Storage
             | CatalogueKind::WebAddress => {
                 self.connections_page = true;
@@ -994,10 +995,10 @@ impl ModelsView {
             let editor = self.render_open_connection(kind, cx);
             return self.connections_frame(cx, Some(header), None, editor);
         }
-        let header = self.render_home_header(cx);
-        let search = render_search_bar(self, cx);
+        let catalogue_state = self.current_catalogue();
+        let search = render_connections_toolbar(self, &catalogue_state, cx);
         let catalogue = self.render_catalogue(cx);
-        self.connections_frame(cx, Some(header), Some(search), catalogue)
+        self.connections_frame(cx, None, Some(search), catalogue)
     }
 
     fn current_catalogue(&self) -> ConnectionCatalogue {
@@ -1009,6 +1010,7 @@ impl ModelsView {
             google: &self.google.state,
             github: &self.github.state,
             microsoft: &self.microsoft.state,
+            notebooklm: &self.notebooklm.state,
             storage: &self.storage,
             services: &self.services.services,
             probed: &self.connections.probed,
@@ -1022,66 +1024,6 @@ impl ModelsView {
         self.current_catalogue().nav_summary()
     }
 
-    fn render_home_header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = design::tokens(cx);
-        let narrow = !self.width_class.fits_detail_pane();
-        let side = if narrow {
-            t.space.small
-        } else {
-            t.space.medium
-        };
-        div()
-            .id("connections-header")
-            .test_support()
-            .w_full()
-            .flex_shrink_0()
-            .px(side)
-            .pt(if narrow {
-                t.space.compact
-            } else {
-                t.space.medium
-            })
-            .pb(if narrow {
-                t.space.compact
-            } else {
-                t.space.small
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .max_w(t.layout.reading_width)
-                    .mx_auto()
-                    .min_w_0()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(t.space.small)
-                    .child(
-                        div()
-                            .id("page-title")
-                            .test_support()
-                            .role(gpui_kit::Role::Heading)
-                            .aria_label("Connections")
-                            .min_w_0()
-                            .truncate()
-                            .sovra_text(TextRole::PageTitle, cx)
-                            .child("Connections"),
-                    )
-                    .child(
-                        design::button("connections-refresh", "Check links", cx)
-                            .ghost()
-                            .small()
-                            .icon(IconName::CircleCheck)
-                            .tooltip("Ask every linked service whether it still works")
-                            .flex_shrink_0()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.send_connection(ConnectionCommand::Refresh, cx);
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
-
     fn render_detail_header(&self, kind: CatalogueKind, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let narrow = !self.width_class.fits_detail_pane();
@@ -1091,6 +1033,8 @@ impl ModelsView {
             t.space.medium
         };
         let title = kind_title(kind);
+        let catalogue = self.current_catalogue();
+        let phase = catalogue.card(kind).phase;
         let back_label = if self.discard_confirm {
             "Discard what you typed and go back"
         } else {
@@ -1118,7 +1062,7 @@ impl ModelsView {
                     .max_w(t.layout.reading_width)
                     .mx_auto()
                     .min_w_0()
-                    .gap(t.space.hair)
+                    .gap(if narrow { t.space.hair } else { t.space.small })
                     .child(
                         h_flex()
                             .w_full()
@@ -1188,15 +1132,50 @@ impl ModelsView {
                             })),
                     )
                     .child(
-                        div()
-                            .id("page-title")
-                            .test_support()
-                            .role(gpui_kit::Role::Heading)
-                            .aria_label(title)
+                        h_flex()
+                            .w_full()
                             .min_w_0()
-                            .truncate()
-                            .sovra_text(TextRole::PageTitle, cx)
-                            .child(title),
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(t.space.small)
+                            .child(
+                                h_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(t.space.small)
+                                    .child(if narrow {
+                                        let (ground, sign) =
+                                            design::library::make_tone(kind_tone(kind, cx), cx);
+                                        h_flex()
+                                            .flex_shrink_0()
+                                            .size(t.board.tile_small)
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded(t.board.tile_small_radius)
+                                            .bg(ground)
+                                            .child(
+                                                Icon::new(kind_icon(kind))
+                                                    .size(t.board.icon_small)
+                                                    .text_color(sign),
+                                            )
+                                    } else {
+                                        kind_badge(kind, cx)
+                                    })
+                                    .child(
+                                        div()
+                                            .id("page-title")
+                                            .test_support()
+                                            .role(gpui_kit::Role::Heading)
+                                            .aria_label(title)
+                                            .min_w_0()
+                                            .truncate()
+                                            .sovra_text(TextRole::PageTitle, cx)
+                                            .child(title),
+                                    ),
+                            )
+                            .child(status_pill(None, phase, cx)),
                     ),
             )
             .into_any_element()
@@ -1217,10 +1196,15 @@ impl ModelsView {
             t.space.medium
         };
         let home = search.is_some();
+        let max_width = if home {
+            t.layout.page_width
+        } else {
+            t.layout.reading_width
+        };
         let floats = if home { search_floats(self, cx) } else { None };
         let (afloat, along) = match floats {
             Some(_) => (
-                search.map(|bar| float_over_page(bar, side, t.layout.reading_width, cx)),
+                search.map(|bar| float_over_page(bar, side, max_width, cx)),
                 None,
             ),
             None => (None, search),
@@ -1231,7 +1215,7 @@ impl ModelsView {
             .test_support()
             .relative()
             .w_full()
-            .max_w(t.layout.reading_width)
+            .max_w(max_width)
             .min_w_0()
             .mx_auto()
             .flex_shrink_0()
@@ -1240,7 +1224,7 @@ impl ModelsView {
             .when(floats.is_none() && header.is_some(), |col| {
                 col.pt(t.space.small)
             })
-            .when(header.is_none(), |col| {
+            .when(floats.is_none() && header.is_none(), |col| {
                 col.pt(if narrow {
                     t.space.small
                 } else {
@@ -1248,6 +1232,18 @@ impl ModelsView {
                 })
             })
             .children(along)
+            .when(home, |col| {
+                col.child(design::columns_probe(
+                    cx,
+                    design::ColumnFit {
+                        min: t.layout.card_min_width,
+                        gap: t.space.medium,
+                        inset: gpui_kit::Rems::ZERO,
+                        most: 3,
+                    },
+                    |view: &mut Self| &mut view.connections_columns,
+                ))
+            })
             .child(body)
             .children(floats.map(design::library::clear_of_bar));
         let scroll = v_flex()
@@ -1262,7 +1258,7 @@ impl ModelsView {
             .overflow_y_scroll()
             .track_scroll(&self.connections_scroll)
             .px(side)
-            .pb(t.space.large)
+            .pb(t.space.extra)
             .child(column);
         v_flex()
             .id("connections-page")
@@ -1299,14 +1295,49 @@ impl ModelsView {
     fn render_catalogue(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let catalogue = self.current_catalogue();
+        let columns = self.connections_columns.max(1);
         let query = self.connection_search.read(cx).value().to_string();
+        let heading = v_flex()
+            .w_full()
+            .min_w_0()
+            .gap(t.space.hair)
+            .child(
+                div()
+                    .id("page-title")
+                    .test_support()
+                    .role(gpui_kit::Role::Heading)
+                    .aria_label("Connections")
+                    .min_w_0()
+                    .truncate()
+                    .sovra_text(TextRole::PageTitle, cx)
+                    .child("Connections"),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .sovra_text(TextRole::Detail, cx)
+                    .text_color(t.text_secondary)
+                    .child("Link your AI, chat apps, accounts, storage and tools in one place."),
+            );
         if !query.trim().is_empty() {
             let found = catalogue.search(&query);
             let planned = search_upcoming(&query);
             if found.is_empty() && planned.is_empty() {
-                return Self::render_no_connection_found(&query, cx);
+                return v_flex()
+                    .w_full()
+                    .min_w_0()
+                    .gap(t.space.large)
+                    .child(heading)
+                    .child(Self::render_no_connection_found(&query, cx))
+                    .into_any_element();
             }
-            let mut results = v_flex().w_full().min_w_0().gap(t.space.large);
+            let mut results = v_flex()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.large)
+                .child(heading);
             for group in CatalogueGroup::ALL {
                 let mut rows: Vec<AnyElement> = Vec::new();
                 for hit in found.iter().filter(|hit| hit.kind.group() == group) {
@@ -1326,7 +1357,7 @@ impl ModelsView {
                 if rows.is_empty() {
                     continue;
                 }
-                results = results.child(render_group_section(group, rows, cx));
+                results = results.child(render_group_section(group, rows, columns, cx));
             }
             return results.into_any_element();
         }
@@ -1344,29 +1375,31 @@ impl ModelsView {
             count(LinkPhase::Working),
         );
         let available = catalogue.cards().len() - linked - needs_you - working;
-        let stat = |id: &'static str,
-                    icon: IconName,
-                    text: String,
-                    icon_color: Hsla,
-                    text_color: Hsla,
-                    cx: &App| {
-            h_flex()
-                .id(id)
-                .test_support()
-                .aria_label(text.clone())
-                .flex_shrink_0()
-                .items_center()
-                .gap(t.space.compact)
-                .child(design::status_icon(icon, |icon| {
-                    icon.size(t.board.icon_small).text_color(icon_color)
-                }))
-                .child(
-                    div()
-                        .sovra_text(TextRole::Caption, cx)
-                        .text_color(text_color)
-                        .child(text),
-                )
-        };
+        let (ok_bg, ok_fg) = design::library::make_tone(t.board.kinds.start, cx);
+        let (work_bg, work_fg) = design::library::make_tone(t.board.kinds.talk, cx);
+        let stat =
+            |id: &'static str, icon: IconName, text: String, bg: Hsla, fg: Hsla, cx: &App| {
+                h_flex()
+                    .id(id)
+                    .test_support()
+                    .aria_label(text.clone())
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(t.space.compact)
+                    .px(t.space.small)
+                    .py(t.space.hair)
+                    .rounded(t.radius.pill)
+                    .bg(bg)
+                    .child(design::status_icon(icon, |icon| {
+                        icon.size(t.board.icon_small).text_color(fg)
+                    }))
+                    .child(
+                        div()
+                            .sovra_text(TextRole::Caption, cx)
+                            .text_color(fg)
+                            .child(text),
+                    )
+            };
         let mut summary = h_flex()
             .id("connections-summary")
             .test_support()
@@ -1374,14 +1407,21 @@ impl ModelsView {
             .min_w_0()
             .flex_wrap()
             .items_center()
-            .px(t.space.small)
-            .gap(t.space.medium)
+            .gap(t.space.small)
             .child(stat(
                 "connections-summary-linked",
                 IconName::CircleCheck,
                 format!("{linked} linked"),
-                cx.theme().success,
-                t.text_secondary,
+                if linked > 0 {
+                    ok_bg
+                } else {
+                    t.tiles.neutral.background
+                },
+                if linked > 0 {
+                    ok_fg
+                } else {
+                    t.tiles.neutral.foreground
+                },
                 cx,
             ));
         if needs_you > 0 {
@@ -1389,7 +1429,7 @@ impl ModelsView {
                 "connections-summary-needs-you",
                 IconName::CircleAlert,
                 needs_you_words(needs_you),
-                t.board.failed,
+                t.board.failed_soft,
                 t.board.failed,
                 cx,
             ));
@@ -1399,8 +1439,8 @@ impl ModelsView {
                 "connections-summary-working",
                 IconName::LoaderCircle,
                 format!("{working} working on it"),
-                t.text_secondary,
-                t.text_secondary,
+                work_bg,
+                work_fg,
                 cx,
             ));
         }
@@ -1408,8 +1448,8 @@ impl ModelsView {
             "connections-summary-available",
             IconName::Plus,
             format!("{available} ready to add"),
-            t.text_secondary,
-            t.text_secondary,
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
             cx,
         ));
 
@@ -1417,6 +1457,7 @@ impl ModelsView {
             .w_full()
             .min_w_0()
             .gap(t.space.large)
+            .child(heading)
             .child(summary);
 
         let needs_you_rows: Vec<AnyElement> = catalogue
@@ -1434,22 +1475,26 @@ impl ModelsView {
                     .aria_label("Needs you")
                     .w_full()
                     .min_w_0()
-                    .gap(t.space.compact)
+                    .gap(t.space.small)
                     .child(
                         h_flex()
                             .w_full()
                             .min_w_0()
                             .items_center()
                             .gap(t.space.small)
-                            .px(t.space.small)
-                            .py(t.space.snug)
-                            .rounded(t.radius.input)
-                            .bg(t.board.failed_soft)
                             .child(
-                                Icon::new(IconName::CircleAlert)
-                                    .size(t.board.icon)
+                                h_flex()
                                     .flex_shrink_0()
-                                    .text_color(t.board.failed),
+                                    .size(t.board.tile_small)
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(t.board.tile_small_radius)
+                                    .bg(t.board.failed_soft)
+                                    .child(
+                                        Icon::new(IconName::CircleAlert)
+                                            .size(t.board.icon_small)
+                                            .text_color(t.board.failed),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1462,13 +1507,7 @@ impl ModelsView {
                                     .child("Needs you"),
                             ),
                     )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .min_w_0()
-                            .gap(t.space.hair)
-                            .children(needs_you_rows),
-                    ),
+                    .child(cards_grid(needs_you_rows, columns, cx)),
             );
         }
 
@@ -1487,19 +1526,38 @@ impl ModelsView {
                     .aria_label("Your connections")
                     .w_full()
                     .min_w_0()
-                    .gap(t.space.hair)
+                    .gap(t.space.small)
                     .child(
-                        div()
-                            .id("connections-section-linked-title")
-                            .test_support()
-                            .role(gpui_kit::Role::Heading)
-                            .aria_label("Your connections")
-                            .px(t.space.small)
-                            .pb(t.space.compact)
-                            .sovra_text(TextRole::SectionTitle, cx)
-                            .child("Your connections"),
+                        h_flex()
+                            .w_full()
+                            .min_w_0()
+                            .items_center()
+                            .gap(t.space.small)
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .size(t.board.tile_small)
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(t.board.tile_small_radius)
+                                    .bg(ok_bg)
+                                    .child(
+                                        Icon::new(IconName::CircleCheck)
+                                            .size(t.board.icon_small)
+                                            .text_color(ok_fg),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("connections-section-linked-title")
+                                    .test_support()
+                                    .role(gpui_kit::Role::Heading)
+                                    .aria_label("Your connections")
+                                    .sovra_text(TextRole::SectionTitle, cx)
+                                    .child("Your connections"),
+                            ),
                     )
-                    .children(active_rows),
+                    .child(cards_grid(active_rows, columns, cx)),
             );
         }
 
@@ -1520,7 +1578,7 @@ impl ModelsView {
             if rows.is_empty() {
                 continue;
             }
-            group_sections.push(render_group_section(group, rows, cx));
+            group_sections.push(render_group_section(group, rows, columns, cx));
         }
         if !group_sections.is_empty() {
             let has_active = needs_you > 0 || linked + working > 0;
@@ -1532,8 +1590,7 @@ impl ModelsView {
                         .border_t_1()
                         .border_color(t.material_border)
                         .pt(t.space.medium)
-                        .px(t.space.small)
-                        .sovra_text(TextRole::Caption, cx)
+                        .sovra_text(TextRole::Detail, cx)
                         .text_color(t.text_secondary)
                         .child("Add a connection"),
                 );
@@ -1541,7 +1598,7 @@ impl ModelsView {
             page = page.children(group_sections);
         }
 
-        page.child(Self::render_phone_install_connections(cx))
+        page.child(Self::render_phone_install_connections(columns, cx))
             .into_any_element()
     }
 
@@ -1610,29 +1667,17 @@ impl ModelsView {
         let t = design::tokens(cx);
         let slug = card.kind.slug();
         let kind = card.kind;
-        let phase = card.phase.label();
-        let (color, status_icon) = match card.phase {
-            LinkPhase::Linked => (cx.theme().success, IconName::CircleCheck),
-            LinkPhase::NeedsYou => (t.board.failed, IconName::CircleAlert),
-            LinkPhase::Working => (t.text_secondary, IconName::LoaderCircle),
-            LinkPhase::NotLinked => (t.text_secondary, IconName::Circle),
-        };
-        let row_badge = if card.phase == LinkPhase::NeedsYou {
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .justify_center()
-                .size(t.board.tile)
-                .rounded(t.board.tile_radius)
-                .bg(t.board.failed_soft)
-                .child(
-                    Icon::new(kind_icon(kind))
-                        .size(t.board.icon)
-                        .text_color(t.board.failed),
-                )
-        } else {
-            crate::artifacts_view::tile::badge(kind_icon(kind), cx)
+        let (_ground, sign) = design::library::make_tone(kind_tone(kind, cx), cx);
+        let lit = design::library::lifted(t.matte, cx.theme().foreground);
+        let group = gpui_kit::SharedString::from(format!("connection-card-group-{slug}"));
+        let surface = match card.phase {
+            LinkPhase::NeedsYou => div()
+                .border_color(t.board.failed.alpha(0.55))
+                .sovra_surface(Surface::Matte, cx),
+            LinkPhase::Linked => div()
+                .border_color(cx.theme().success.alpha(0.32))
+                .sovra_surface(Surface::Matte, cx),
+            LinkPhase::Working | LinkPhase::NotLinked => div().sovra_surface(Surface::Matte, cx),
         };
         div()
             .id(gpui_kit::SharedString::from(format!(
@@ -1641,33 +1686,48 @@ impl ModelsView {
             .test_support()
             .w_full()
             .min_w_0()
+            .self_stretch()
             .child(
-                gpui_kit::Styled::rounded(
-                    design::button(
-                        gpui_kit::SharedString::from(format!("connection-action-{slug}")),
-                        "",
-                        cx,
-                    )
-                    .ghost()
-                    .accessibility_label(card.action)
-                    .w_full()
-                    .min_w_0()
-                    .h_auto()
-                    .justify_start()
-                    .px(t.space.small)
-                    .py(t.space.compact),
-                    t.radius.input,
+                design::library::plain_button(
+                    gpui_kit::SharedString::from(format!("connection-action-{slug}")),
+                    cx,
                 )
+                .group(group.clone())
+                .accessibility_label(card.action)
+                .w_full()
+                .min_w_0()
+                .h_auto()
+                .p_0()
                 .child(
-                    h_flex()
+                    surface
                         .w_full()
                         .min_w_0()
-                        .items_center()
+                        .flex()
+                        .flex_col()
                         .gap(t.space.small)
-                        .child(row_badge)
+                        .p(t.space.medium)
+                        .rounded(t.radius.card)
+                        .group_hover(group, move |card| card.bg(lit))
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(t.space.small)
+                                .child(kind_badge(kind, cx))
+                                .child(status_pill(
+                                    Some(gpui_kit::SharedString::from(format!(
+                                        "connection-status-{slug}"
+                                    ))),
+                                    card.phase,
+                                    cx,
+                                )),
+                        )
                         .child(
                             v_flex()
-                                .flex_1()
+                                .w_full()
                                 .min_w_0()
                                 .items_start()
                                 .gap(t.space.hair)
@@ -1675,10 +1735,9 @@ impl ModelsView {
                                     h_flex()
                                         .w_full()
                                         .min_w_0()
-                                        .flex_wrap()
                                         .items_center()
                                         .justify_between()
-                                        .gap(t.space.small)
+                                        .gap(t.space.compact)
                                         .child(
                                             div()
                                                 .id(gpui_kit::SharedString::from(format!(
@@ -1694,24 +1753,10 @@ impl ModelsView {
                                                 .child(card.title),
                                         )
                                         .child(
-                                            h_flex()
-                                                .id(gpui_kit::SharedString::from(format!(
-                                                    "connection-status-{slug}"
-                                                )))
-                                                .aria_label(phase)
-                                                .test_support()
+                                            Icon::new(IconName::ChevronRight)
+                                                .size(t.layout.icon_small)
                                                 .flex_shrink_0()
-                                                .items_center()
-                                                .gap(t.space.compact)
-                                                .text_color(color)
-                                                .child(design::status_icon(status_icon, |icon| {
-                                                    icon.size(t.board.icon_small)
-                                                }))
-                                                .child(
-                                                    div()
-                                                        .sovra_text(TextRole::Caption, cx)
-                                                        .child(phase),
-                                                ),
+                                                .text_color(sign),
                                         ),
                                 )
                                 .child(
@@ -1744,12 +1789,6 @@ impl ModelsView {
                                         .text_color(cx.theme().link)
                                         .child(words)
                                 })),
-                        )
-                        .child(
-                            Icon::new(IconName::ChevronRight)
-                                .size(t.layout.icon_small)
-                                .flex_shrink_0()
-                                .text_color(t.text_secondary),
                         ),
                 )
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -1763,10 +1802,8 @@ impl ModelsView {
             .into_any_element()
     }
 
-    /// A planned link, greyed out: readable, but it cannot be opened yet.
-    ///
-    /// Greyed with secondary text rather than lowered opacity, so the words keep
-    /// the theme's readable contrast in both themes.
+    /// A planned link, muted cleanly with secondary text rather than lowered
+    /// opacity so contrast stays readable in both themes.
     fn render_upcoming_card(copy: &UpcomingCopy, cx: &mut Context<Self>) -> AnyElement {
         let t = design::tokens(cx);
         let slug = copy.slug;
@@ -1778,82 +1815,93 @@ impl ModelsView {
             .test_support()
             .w_full()
             .min_w_0()
+            .self_stretch()
             .child(
-                gpui_kit::Styled::rounded(
-                    design::button(
-                        gpui_kit::SharedString::from(format!("connection-action-{slug}")),
-                        "",
-                        cx,
-                    )
-                    .ghost()
-                    .disabled(true)
-                    .accessibility_label(status)
-                    .tooltip("Not ready yet. It will appear here when it is.")
-                    .w_full()
-                    .min_w_0()
-                    .h_auto()
-                    .justify_start()
-                    .px(t.space.small)
-                    .py(t.space.compact),
-                    t.radius.input,
+                design::library::plain_button(
+                    gpui_kit::SharedString::from(format!("connection-action-{slug}")),
+                    cx,
                 )
+                .disabled(true)
+                .accessibility_label(status)
+                .tooltip("Not ready yet. It will appear here when it is.")
+                .w_full()
+                .min_w_0()
+                .h_auto()
+                .p_0()
                 .child(
-                    h_flex()
+                    v_flex()
                         .w_full()
                         .min_w_0()
-                        .items_center()
                         .gap(t.space.small)
-                        .child(crate::artifacts_view::tile::badge(IconName::Cloud, cx))
+                        .p(t.space.medium)
+                        .sovra_surface(Surface::Subtle, cx)
+                        .rounded(t.radius.card)
+                        .child(
+                            h_flex()
+                                .w_full()
+                                .min_w_0()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(t.space.small)
+                                .child(
+                                    h_flex()
+                                        .flex_shrink_0()
+                                        .size(t.board.tile)
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(t.board.tile_radius)
+                                        .bg(t.tiles.neutral.background)
+                                        .child(
+                                            Icon::new(IconName::Cloud)
+                                                .size(t.board.icon)
+                                                .text_color(t.tiles.neutral.foreground),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .id(gpui_kit::SharedString::from(format!(
+                                            "connection-status-{slug}"
+                                        )))
+                                        .aria_label(status)
+                                        .test_support()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .gap(t.space.compact)
+                                        .px(t.space.small)
+                                        .py(t.space.hair)
+                                        .rounded(t.radius.pill)
+                                        .bg(t.tiles.neutral.background)
+                                        .text_color(t.tiles.neutral.foreground)
+                                        .child(design::status_icon(
+                                            IconName::CalendarClock,
+                                            |icon| icon.size(t.board.icon_small),
+                                        ))
+                                        .child(
+                                            div().sovra_text(TextRole::Caption, cx).child(status),
+                                        ),
+                                ),
+                        )
                         .child(
                             v_flex()
-                                .flex_1()
+                                .w_full()
                                 .min_w_0()
                                 .items_start()
                                 .gap(t.space.hair)
                                 .child(
-                                    h_flex()
+                                    div()
+                                        .id(gpui_kit::SharedString::from(format!(
+                                            "connection-title-{slug}"
+                                        )))
+                                        .aria_label(copy.title)
+                                        .test_support()
                                         .w_full()
                                         .min_w_0()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .justify_between()
-                                        .gap(t.space.small)
-                                        .child(
-                                            div()
-                                                .id(gpui_kit::SharedString::from(format!(
-                                                    "connection-title-{slug}"
-                                                )))
-                                                .aria_label(copy.title)
-                                                .test_support()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .truncate()
-                                                .text_left()
-                                                .sovra_text(TextRole::Item, cx)
-                                                .text_color(t.text_secondary)
-                                                .child(copy.title),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .id(gpui_kit::SharedString::from(format!(
-                                                    "connection-status-{slug}"
-                                                )))
-                                                .aria_label(status)
-                                                .test_support()
-                                                .flex_shrink_0()
-                                                .items_center()
-                                                .gap(t.space.compact)
-                                                .text_color(t.text_secondary)
-                                                .child(design::status_icon(
-                                                    IconName::CalendarClock,
-                                                    |icon| icon.size(t.board.icon_small),
-                                                ))
-                                                .child(
-                                                    div()
-                                                        .sovra_text(TextRole::Caption, cx)
-                                                        .child(status),
-                                                ),
-                                        ),
+                                        .truncate()
+                                        .text_left()
+                                        .sovra_text(TextRole::Item, cx)
+                                        .text_color(t.text_secondary)
+                                        .child(copy.title),
                                 )
                                 .child(
                                     div()
@@ -1906,6 +1954,10 @@ impl ModelsView {
             ),
             CatalogueKind::GitHub => self.github_card.clone().map_or_else(
                 || caption("GitHub is not available in this window.", cx).into_any_element(),
+                |card| div().w_full().min_w_0().child(card).into_any_element(),
+            ),
+            CatalogueKind::NotebookLm => self.notebooklm_card.clone().map_or_else(
+                || caption("NotebookLM is not available in this window.", cx).into_any_element(),
                 |card| div().w_full().min_w_0().child(card).into_any_element(),
             ),
             CatalogueKind::Storage => self.render_storage_section(cx),
@@ -2006,31 +2058,114 @@ fn search_floats(view: &ModelsView, cx: &App) -> Option<gpui_kit::Rems> {
     (high.0 * SEARCH_FLOAT_PARTS <= design::from_points(page).0).then_some(high)
 }
 
-fn render_search_bar(view: &ModelsView, cx: &mut Context<ModelsView>) -> AnyElement {
+fn render_connections_toolbar(
+    view: &ModelsView,
+    catalogue: &ConnectionCatalogue,
+    cx: &mut Context<ModelsView>,
+) -> AnyElement {
     let t = design::tokens(cx);
-    div()
+    let linked = catalogue
+        .cards()
+        .iter()
+        .filter(|card| card.phase == LinkPhase::Linked)
+        .count();
+    let needs_you = catalogue
+        .cards()
+        .iter()
+        .filter(|card| card.phase == LinkPhase::NeedsYou)
+        .count();
+    let (ok_bg, ok_fg) = design::library::make_tone(t.board.kinds.start, cx);
+    h_flex()
         .id("connections-search-bar")
         .test_support()
+        .role(gpui_kit::Role::Toolbar)
+        .aria_label("Connections search and actions")
         .relative()
         .w_full()
         .min_w_0()
-        .p(t.space.compact)
+        .flex_wrap()
+        .items_center()
+        .gap(t.space.small)
+        .px(t.space.small)
+        .py(t.space.snug)
         .sovra_surface(Surface::Glass, cx)
         .rounded(t.radius.panel)
-        // The wheel still moves the page. A press stays on the box.
+        // The wheel still moves the page. A press stays on the bar.
         .block_mouse_except_scroll()
         .child(
-            Input::new(&view.connection_search)
-                .id("connection-search")
-                .aria_label("Find a connection")
-                .w_full()
-                .min_w_0()
-                .prefix(
-                    Icon::new(IconName::Search)
+            div().flex_1().min_w(t.layout.filter_width).child(
+                Input::new(&view.connection_search)
+                    .id("connection-search")
+                    .aria_label("Find a connection")
+                    .w_full()
+                    .min_w_0()
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .small()
+                            .text_color(cx.theme().link),
+                    )
+                    .cleanable(true),
+            ),
+        )
+        .child(
+            h_flex()
+                .flex_shrink_0()
+                .flex_wrap()
+                .items_center()
+                .gap(t.space.compact)
+                .children((needs_you > 0).then(|| {
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(t.space.hair)
+                        .px(t.space.small)
+                        .py(t.space.hair)
+                        .rounded(t.radius.pill)
+                        .bg(t.board.failed_soft)
+                        .text_color(t.board.failed)
+                        .child(
+                            Icon::new(IconName::CircleAlert)
+                                .size(t.board.icon_small)
+                                .flex_shrink_0(),
+                        )
+                        .child(
+                            div()
+                                .sovra_text(TextRole::Caption, cx)
+                                .child(needs_you_words(needs_you)),
+                        )
+                }))
+                .children((linked > 0 && needs_you == 0).then(|| {
+                    h_flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(t.space.hair)
+                        .px(t.space.small)
+                        .py(t.space.hair)
+                        .rounded(t.radius.pill)
+                        .bg(ok_bg)
+                        .text_color(ok_fg)
+                        .child(
+                            Icon::new(IconName::CircleCheck)
+                                .size(t.board.icon_small)
+                                .flex_shrink_0(),
+                        )
+                        .child(
+                            div()
+                                .sovra_text(TextRole::Caption, cx)
+                                .child(format!("{linked} linked")),
+                        )
+                }))
+                .child(
+                    design::button("connections-refresh", "Check links", cx)
+                        .ghost()
                         .small()
-                        .text_color(t.text_secondary),
-                )
-                .cleanable(true),
+                        .icon(IconName::CircleCheck)
+                        .tooltip("Ask every linked service whether it still works")
+                        .flex_shrink_0()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.send_connection(ConnectionCommand::Refresh, cx);
+                        })),
+                ),
         )
         .child(design::room_points_probe(cx, |view: &mut ModelsView| {
             &mut view.connections_bar_size
@@ -2054,7 +2189,46 @@ fn float_over_page(
     )
 }
 
-fn render_group_section(group: CatalogueGroup, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
+fn cards_grid(rows: Vec<AnyElement>, columns: usize, cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    div()
+        .w_full()
+        .min_w_0()
+        .grid()
+        .grid_cols(u16::try_from(columns.max(1)).unwrap_or(1))
+        .gap(t.space.medium)
+        .children(rows)
+}
+
+fn group_badge(group: CatalogueGroup, cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    let (icon, tone) = match group {
+        CatalogueGroup::Ai => (IconName::Sparkles, t.tiles.categories[0]),
+        CatalogueGroup::Chat => (IconName::MessageCircle, t.tiles.categories[2]),
+        CatalogueGroup::Accounts => (IconName::UserRound, t.tiles.categories[1]),
+        CatalogueGroup::Storage => (IconName::Cloud, t.tiles.categories[3]),
+        CatalogueGroup::Tools => (IconName::Puzzle, t.tiles.categories[4]),
+    };
+    h_flex()
+        .flex_shrink_0()
+        .size(t.board.tile_small)
+        .items_center()
+        .justify_center()
+        .rounded(t.board.tile_small_radius)
+        .bg(tone.background)
+        .child(
+            Icon::new(icon)
+                .size(t.board.icon_small)
+                .text_color(tone.foreground),
+        )
+}
+
+fn render_group_section(
+    group: CatalogueGroup,
+    rows: Vec<AnyElement>,
+    columns: usize,
+    cx: &App,
+) -> AnyElement {
     let t = design::tokens(cx);
     v_flex()
         .id(gpui_kit::SharedString::from(format!(
@@ -2066,39 +2240,117 @@ fn render_group_section(group: CatalogueGroup, rows: Vec<AnyElement>, cx: &App) 
         .aria_label(group.title())
         .w_full()
         .min_w_0()
-        .gap(t.space.hair)
+        .gap(t.space.small)
         .child(
-            v_flex()
+            h_flex()
                 .w_full()
                 .min_w_0()
-                .px(t.space.small)
-                .pb(t.space.compact)
-                .gap(t.space.hair)
+                .items_center()
+                .gap(t.space.small)
+                .child(group_badge(group, cx))
                 .child(
-                    div()
-                        .id(gpui_kit::SharedString::from(format!(
-                            "connections-group-{}-title",
-                            group.slug()
-                        )))
-                        .test_support()
-                        .role(gpui_kit::Role::Heading)
-                        .aria_label(group.title())
+                    v_flex()
+                        .flex_1()
                         .min_w_0()
-                        .sovra_text(TextRole::SectionTitle, cx)
-                        .child(group.title()),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .whitespace_normal()
-                        .sovra_text(TextRole::Detail, cx)
-                        .text_color(t.text_secondary)
-                        .child(group.sentence()),
+                        .gap(t.space.hair)
+                        .child(
+                            div()
+                                .id(gpui_kit::SharedString::from(format!(
+                                    "connections-group-{}-title",
+                                    group.slug()
+                                )))
+                                .test_support()
+                                .role(gpui_kit::Role::Heading)
+                                .aria_label(group.title())
+                                .min_w_0()
+                                .sovra_text(TextRole::SectionTitle, cx)
+                                .child(group.title()),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .whitespace_normal()
+                                .sovra_text(TextRole::Detail, cx)
+                                .text_color(t.text_secondary)
+                                .child(group.sentence()),
+                        ),
                 ),
         )
-        .children(rows)
+        .child(cards_grid(rows, columns, cx))
         .into_any_element()
+}
+
+fn kind_tone(kind: CatalogueKind, cx: &App) -> design::KindTone {
+    let k = design::tokens(cx).board.kinds;
+    match kind {
+        CatalogueKind::OnlineAi | CatalogueKind::GitHub => k.talk,
+        CatalogueKind::LocalAi | CatalogueKind::NotebookLm => k.ai,
+        CatalogueKind::CompatibleService => k.flow,
+        CatalogueKind::WhatsApp => k.start,
+        CatalogueKind::Telegram | CatalogueKind::Microsoft => k.file,
+        CatalogueKind::Google => k.stop,
+        CatalogueKind::Storage => k.ask,
+        CatalogueKind::WebAddress => k.app,
+    }
+}
+
+fn kind_badge(kind: CatalogueKind, cx: &App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    let (ground, sign) = design::library::make_tone(kind_tone(kind, cx), cx);
+    h_flex()
+        .flex_shrink_0()
+        .size(t.board.tile)
+        .items_center()
+        .justify_center()
+        .rounded(t.board.tile_radius)
+        .bg(ground)
+        .child(
+            Icon::new(kind_icon(kind))
+                .size(t.board.icon)
+                .text_color(sign),
+        )
+}
+
+fn status_pill(
+    id: Option<gpui_kit::SharedString>,
+    phase: LinkPhase,
+    cx: &App,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let label = phase.label();
+    let (bg, fg, icon) = match phase {
+        LinkPhase::Linked => {
+            let (bg, fg) = design::library::make_tone(t.board.kinds.start, cx);
+            (bg, fg, IconName::CircleCheck)
+        }
+        LinkPhase::NeedsYou => (t.board.failed_soft, t.board.failed, IconName::CircleAlert),
+        LinkPhase::Working => {
+            let (bg, fg) = design::library::make_tone(t.board.kinds.talk, cx);
+            (bg, fg, IconName::LoaderCircle)
+        }
+        LinkPhase::NotLinked => (
+            t.tiles.neutral.background,
+            t.tiles.neutral.foreground,
+            IconName::Circle,
+        ),
+    };
+    h_flex()
+        .id(id.unwrap_or_else(|| gpui_kit::SharedString::from("connection-detail-status")))
+        .aria_label(label)
+        .test_support()
+        .flex_shrink_0()
+        .items_center()
+        .gap(t.space.compact)
+        .px(t.space.small)
+        .py(t.space.hair)
+        .rounded(t.radius.pill)
+        .bg(bg)
+        .text_color(fg)
+        .child(design::status_icon(icon, |icon| {
+            icon.size(t.board.icon_small)
+        }))
+        .child(div().sovra_text(TextRole::Caption, cx).child(label))
 }
 
 fn kind_title(kind: CatalogueKind) -> &'static str {
@@ -2119,6 +2371,7 @@ fn kind_icon(kind: CatalogueKind) -> IconName {
         CatalogueKind::Google => IconName::Mail,
         CatalogueKind::GitHub => IconName::Code,
         CatalogueKind::Microsoft => IconName::Briefcase,
+        CatalogueKind::NotebookLm => IconName::BookOpen,
         CatalogueKind::Storage => IconName::Cloud,
         CatalogueKind::WebAddress => IconName::Puzzle,
     }

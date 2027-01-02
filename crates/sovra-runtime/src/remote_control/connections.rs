@@ -17,6 +17,7 @@ use sovra_core::google::{GoogleCommand, GoogleConnection, GoogleState};
 use sovra_core::mcp::{McpCommand, McpPhase, McpState};
 use sovra_core::microsoft::{MicrosoftCommand, MicrosoftConnection, MicrosoftState};
 use sovra_core::models::{CatalogState, ModelConnection, ModelEvent};
+use sovra_core::notebooklm::{NotebookLmCommand, NotebookLmConnection, NotebookLmState};
 use sovra_core::remote_control::connections::{
     self as pages, ConnectionDetailSources, PhoneConnectionChange, parse_channel,
     parse_google_service, parse_kind, parse_microsoft_service,
@@ -45,6 +46,7 @@ struct LiveConnections {
     google: GoogleConnection,
     github: GitHubConnection,
     microsoft: MicrosoftConnection,
+    notebooklm: NotebookLmConnection,
     storage: StorageBook,
     mcp: McpState,
 }
@@ -115,6 +117,7 @@ impl LiveConnections {
             Event::Google(event) => self.google.apply(event),
             Event::GitHub(event) => self.github.apply(event),
             Event::Microsoft(event) => self.microsoft.apply(event),
+            Event::NotebookLm(event) => self.notebooklm.apply(event),
             Event::Storage(event) => self.storage.apply(event),
             Event::Mcp(event) => self.mcp.apply(event),
             _ => {}
@@ -130,6 +133,7 @@ impl LiveConnections {
             google: &self.google.state,
             github: &self.github.state,
             microsoft: &self.microsoft.state,
+            notebooklm: &self.notebooklm.state,
             storage: &self.storage,
             services: &self.mcp.services,
             probed: &self.channels.probed,
@@ -159,6 +163,7 @@ impl LiveConnections {
             github_notice: self.github.notice.as_deref(),
             microsoft: &self.microsoft.state,
             microsoft_notice: self.microsoft.notice.as_deref(),
+            notebooklm: &self.notebooklm,
             storage: &self.storage,
             services: &self.mcp.services,
             services_notice: self.mcp.notice.as_deref(),
@@ -430,6 +435,22 @@ fn plan_change(
             Ok((
                 Command::Microsoft(MicrosoftCommand::SetService { service, on: *on }),
                 "Updated Microsoft service.",
+            ))
+        }
+        PhoneConnectionChange::SetNotebookLmPaused { paused } => {
+            if !matches!(state.notebooklm.state, NotebookLmState::Connected(_)) {
+                return Err(refusal(
+                    ErrorCode::InvalidRequest,
+                    "Connect NotebookLM on your computer first.",
+                ));
+            }
+            Ok((
+                Command::NotebookLm(NotebookLmCommand::SetPaused(*paused)),
+                if *paused {
+                    "Paused NotebookLM."
+                } else {
+                    "Resumed NotebookLM."
+                },
             ))
         }
         PhoneConnectionChange::CheckStoragePlace { id } => {

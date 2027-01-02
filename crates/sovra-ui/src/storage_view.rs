@@ -89,6 +89,35 @@ fn service_icon(service: StorageService) -> IconName {
     }
 }
 
+fn service_tone(service: StorageService, cx: &gpui_kit::App) -> design::KindTone {
+    let k = design::tokens(cx).board.kinds;
+    match service {
+        StorageService::CloudflareR2 | StorageService::Wasabi => k.ask,
+        StorageService::AmazonS3 | StorageService::GoogleCloudStorage => k.stop,
+        StorageService::AzureBlob => k.ai,
+        StorageService::Nextcloud
+        | StorageService::OwnCloud
+        | StorageService::DigitalOceanSpaces => k.file,
+        StorageService::BackblazeB2 | StorageService::MinIo => k.app,
+        StorageService::Hetzner | StorageService::Scaleway => k.flow,
+        StorageService::Linode => k.start,
+        StorageService::OtherS3 | StorageService::OtherWebDav => k.talk,
+    }
+}
+
+fn colored_badge(icon: IconName, tone: design::KindTone, cx: &gpui_kit::App) -> gpui_kit::Div {
+    let t = design::tokens(cx);
+    let (ground, sign) = design::library::make_tone(tone, cx);
+    h_flex()
+        .flex_shrink_0()
+        .size(t.board.tile)
+        .items_center()
+        .justify_center()
+        .rounded(t.board.tile_radius)
+        .bg(ground)
+        .child(Icon::new(icon).size(t.board.icon).text_color(sign))
+}
+
 /// "1.2 MB" for a size in bytes.
 pub(crate) fn readable_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
@@ -315,7 +344,7 @@ impl ModelsView {
                 .min_w_0()
                 .gap(t.space.medium)
                 .items_center()
-                .child(crate::artifacts_view::tile::badge(IconName::Cloud, cx))
+                .child(colored_badge(IconName::Cloud, t.board.kinds.ask, cx))
                 .child(
                     v_flex()
                         .flex_1()
@@ -475,6 +504,10 @@ impl ModelsView {
                 None,
             )
         };
+        let db_tone = match database {
+            LocalDatabase::Sqlite => t.board.kinds.flow,
+            LocalDatabase::MySql => t.board.kinds.ask,
+        };
         v_flex()
             .id(format!("local-database-{}", database.slug()))
             .test_support()
@@ -484,11 +517,25 @@ impl ModelsView {
             .min_w_0()
             .sovra_surface(Surface::Subtle, cx)
             .child(
-                div()
-                    .sovra_text(TextRole::SectionTitle, cx)
-                    .child(database.name()),
+                h_flex()
+                    .w_full()
+                    .min_w_0()
+                    .items_center()
+                    .gap(t.space.small)
+                    .child(colored_badge(IconName::Database, db_tone, cx))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(t.space.hair)
+                            .child(
+                                div()
+                                    .sovra_text(TextRole::SectionTitle, cx)
+                                    .child(database.name()),
+                            )
+                            .child(caption(database.description(), cx)),
+                    ),
             )
-            .child(caption(database.description(), cx))
             .children(status.map(|status| {
                 div()
                     .id(format!("local-database-status-{}", database.slug()))
@@ -552,8 +599,9 @@ impl ModelsView {
                     .min_w_0()
                     .gap(t.space.medium)
                     .items_center()
-                    .child(crate::artifacts_view::tile::badge(
+                    .child(colored_badge(
                         service_icon(place.service),
+                        service_tone(place.service, cx),
                         cx,
                     ))
                     .child(
@@ -981,8 +1029,9 @@ impl ModelsView {
                     .min_w_0()
                     .gap(t.space.small)
                     .items_center()
-                    .child(crate::artifacts_view::tile::badge(
+                    .child(colored_badge(
                         service_icon(service),
+                        service_tone(service, cx),
                         cx,
                     ))
                     .child(
@@ -1111,21 +1160,19 @@ impl ModelsView {
                 .iter()
                 .map(|service| {
                     let service = *service;
+                    let lit = design::library::lifted(t.matte, cx.theme().foreground);
+                    let group = SharedString::from(format!("storage-svc-{}", service.slug()));
                     design::in_sight(
-                        design::button(
+                        design::library::plain_button(
                             SharedString::from(format!("storage-service-{}", service.slug())),
-                            "",
                             cx,
                         )
-                        .ghost()
+                        .group(group.clone())
                         .w_full()
                         .self_stretch()
                         .h_auto()
                         .min_h(t.layout.control_height)
-                        .items_start()
-                        .justify_start()
-                        .p(t.space.small)
-                        .rounded(t.radius.card)
+                        .p_0()
                         .accessibility_label(format!("{}: {}", service.label(), service.sentence()))
                         .child(
                             h_flex()
@@ -1133,8 +1180,13 @@ impl ModelsView {
                                 .min_w_0()
                                 .gap(t.space.small)
                                 .items_start()
-                                .child(crate::artifacts_view::tile::badge(
+                                .p(t.space.small)
+                                .sovra_surface(Surface::Matte, cx)
+                                .rounded(t.radius.card)
+                                .group_hover(group, move |card| card.bg(lit))
+                                .child(colored_badge(
                                     service_icon(service),
+                                    service_tone(service, cx),
                                     cx,
                                 ))
                                 .child(
@@ -1158,6 +1210,7 @@ impl ModelsView {
                                                 .w_full()
                                                 .min_w_0()
                                                 .whitespace_normal()
+                                                .line_clamp(2)
                                                 .text_left(),
                                         ),
                                 ),

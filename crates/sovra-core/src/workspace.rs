@@ -584,6 +584,8 @@ pub struct WorkspaceState {
     /// Online storage places on the Connections page.
     pub storage: crate::storage::StorageBook,
     pub microsoft: crate::microsoft::MicrosoftConnection,
+    /// The `NotebookLM` connection (Personal v1 or Enterprise v1alpha), folded from [`Event::NotebookLm`].
+    pub notebooklm: crate::notebooklm::NotebookLmConnection,
     /// Terminal commands, approvals and saved rules, folded from [`Event::Terminal`].
     pub terminal: crate::terminal::TerminalState,
     /// Who answers in the open chat. Each conversation keeps its own.
@@ -714,6 +716,7 @@ impl WorkspaceState {
             github: crate::github::GitHubConnection::default(),
             storage: crate::storage::StorageBook::default(),
             microsoft: crate::microsoft::MicrosoftConnection::default(),
+            notebooklm: crate::notebooklm::NotebookLmConnection::default(),
             terminal: crate::terminal::TerminalState::default(),
             room: crate::teams::TeamRoom::ordinary(),
             development: crate::development::DevelopmentState::default(),
@@ -2012,6 +2015,10 @@ impl WorkspaceState {
             }
             Event::Microsoft(event) => {
                 self.microsoft.apply(event);
+                None
+            }
+            Event::NotebookLm(event) => {
+                self.notebooklm.apply(event);
                 None
             }
             Event::GitHub(github_event) => {

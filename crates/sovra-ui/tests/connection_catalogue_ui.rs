@@ -40,6 +40,7 @@ fn fresh_sources<'a>(
         google,
         github: &sovra_core::github::GitHubState::NotConnected,
         microsoft: &sovra_core::microsoft::MicrosoftState::NotConnected,
+        notebooklm: &sovra_core::notebooklm::NotebookLmState::NotConnected,
         storage: &NO_STORAGE,
         services,
         probed,
@@ -83,6 +84,13 @@ fn connections_lists_every_shipped_kind_and_settings_does_not(cx: &mut TestAppCo
             ),
         ))
         .expect("Microsoft state");
+    events
+        .send_blocking(Event::NotebookLm(
+            sovra_core::notebooklm::NotebookLmEvent::Changed(
+                sovra_core::notebooklm::NotebookLmState::NotConnected,
+            ),
+        ))
+        .expect("NotebookLM state");
     settle(cx);
 
     let connections = Vec::new();
@@ -166,6 +174,8 @@ fn connections_lists_every_shipped_kind_and_settings_does_not(cx: &mut TestAppCo
                 "connection-key",
                 "telegram-token-input",
                 "google-client-id",
+                "notebooklm-client-id",
+                "notebooklm-project-id",
                 "mcp-service-address",
                 "connection-url",
             ] {
@@ -315,6 +325,13 @@ fn connections_nav_counts_every_linked_kind(cx: &mut TestAppContext) {
         ))
         .expect("loopback accepts the scripted Microsoft state");
     events
+        .send_blocking(Event::NotebookLm(
+            sovra_core::notebooklm::NotebookLmEvent::Changed(
+                sovra_core::notebooklm::NotebookLmState::NotConnected,
+            ),
+        ))
+        .expect("loopback accepts the scripted NotebookLM state");
+    events
         .send_blocking(Event::Connections(ConnectionEvent::StatusChanged(
             linked_whatsapp(),
         )))
@@ -392,6 +409,8 @@ fn connections_nav_counts_every_linked_kind(cx: &mut TestAppContext) {
                 "connection-key",
                 "telegram-token-input",
                 "google-client-id",
+                "notebooklm-client-id",
+                "notebooklm-project-id",
                 "mcp-service-address",
                 "connection-url",
             ] {
@@ -675,7 +694,7 @@ fn connections_responsive_layout_orders_sections_and_caps_reading_column(cx: &mu
                 let column = window.find("connections-column").bounds();
                 let cap = sovra_ui::design::tokens(cx)
                     .layout
-                    .reading_width
+                    .page_width
                     .to_pixels(window.rem_size());
                 assert!(
                     column.size.width <= cap + px(2.),

@@ -49,6 +49,15 @@
         "label": "To-dos",
         "on": false,
         "product": "Google Tasks"
+      },
+      {
+        "can_toggle": false,
+        "explanation": "Read your NotebookLM notebooks and add sources when you ask. Local file uploads, deletes and sharing always ask for your Allow.",
+        "granted": false,
+        "id": "notebooklm",
+        "label": "NotebookLM",
+        "on": false,
+        "product": "Google NotebookLM"
       }
     ],
     "status": "connected",

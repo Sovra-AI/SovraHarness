@@ -11,7 +11,13 @@ mod api;
 mod http;
 mod loopback;
 mod mail;
+mod notebooklm;
 mod oauth;
+
+pub use notebooklm::{
+    NOTEBOOKLM_CLIENT_VAULT_KEY, NOTEBOOKLM_SETTINGS_VAULT_KEY, NOTEBOOKLM_VAULT_KEY,
+    NotebookLmAdapter,
+};
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};

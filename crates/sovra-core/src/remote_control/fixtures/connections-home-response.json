@@ -98,6 +98,15 @@
       "title": "Microsoft 365"
     },
     {
+      "action": "Connect NotebookLM",
+      "group": "accounts",
+      "kind": "notebooklm",
+      "phase": "linked",
+      "phase_label": "Linked",
+      "sentence": "Connect your Google notebooks to add sources, read notes and run research helpers.",
+      "title": "NotebookLM"
+    },
+    {
       "action": "Open storage",
       "group": "storage",
       "kind": "storage",
@@ -129,7 +138,7 @@
   ],
   "summary": {
     "available": 4,
-    "linked": 5,
+    "linked": 6,
     "needs_you": 1,
     "working": 0
   }

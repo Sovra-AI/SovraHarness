@@ -44,6 +44,9 @@ impl Shell {
                 Command::Microsoft(sovra_core::microsoft::MicrosoftCommand::Connect)
             }
             ConnectorId::GitHub => Command::GitHub(sovra_core::github::GitHubCommand::Connect),
+            ConnectorId::NotebookLm => {
+                Command::NotebookLm(sovra_core::notebooklm::NotebookLmCommand::Connect)
+            }
             ConnectorId::Storage | ConnectorId::Messaging | ConnectorId::Voice => return,
         };
         if !self.skill_menu.connector_installing.insert(id) {
@@ -78,6 +81,7 @@ impl Shell {
             ConnectorId::Google
             | ConnectorId::Microsoft
             | ConnectorId::GitHub
+            | ConnectorId::NotebookLm
             | ConnectorId::Messaging
             | ConnectorId::Storage => self.select_tab(NavTab::Connections, cx),
         }
@@ -111,6 +115,9 @@ impl Shell {
             }
             ConnectorId::GitHub => {
                 ConnectorSetup::from_github_state(&skill.name, &models.github.state, error)
+            }
+            ConnectorId::NotebookLm => {
+                ConnectorSetup::from_notebooklm_state(&skill.name, &models.notebooklm.state, error)
             }
             ConnectorId::Supabase | ConnectorId::RaspberryPi => ConnectorSetup::from_plugin_state(
                 id,

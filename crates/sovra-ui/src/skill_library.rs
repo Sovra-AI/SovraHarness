@@ -786,6 +786,7 @@ pub(crate) fn skill_icon(skill: &Skill) -> IconName {
         "workflows" => IconName::Workflow,
         "table" | "spreadsheet" => IconName::Table,
         "coding" | "execution" | "github" => IconName::Code,
+        "notebooklm" => IconName::BookOpen,
         "terminal" => IconName::SquareTerminal,
         "deploy-website" => IconName::Globe,
         "stock-market" | "progress" => IconName::TrendingUp,

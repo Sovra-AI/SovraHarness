@@ -626,6 +626,22 @@ Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
 
+NotebookLM keeps standalone and Enterprise OAuth sessions, settings and any optional desktop
+client in vault keys separate from consumer Google (`connection.notebooklm`,
+`connection.notebooklm.settings`, `connection.notebooklm.client`). When consumer Google is
+connected with the granular `notebook` scope active, Personal mode can reuse that sign-in
+read-only; disconnecting NotebookLM never revokes or deletes `connection.google`. Enterprise
+`cloud-platform` tokens always stay strictly isolated in `connection.notebooklm`. Personal
+mode requests `notebook.readonly` when read-only mode is on; both modes enforce read-only
+gating on writes, uploads, deletes and sharing.
+Text returned from notebooks and sources carries the `UNTRUSTED` prompt-injection warning,
+NotebookLM tools are stripped for untrusted senders, and local file uploads, destructive
+or sharing actions (`UploadFileSource`, `BatchDeleteNotebooks`, `BatchDeleteSources`,
+`ShareNotebook`, `DeleteAudioOverview`) wait on a desktop **Allow** card with explicit user
+confirmation.
+Evidence: [NotebookLM core](../crates/sovra-core/src/notebooklm.rs),
+[Allow card rules](../crates/sovra-core/src/notebooklm/approval.rs).
+
 The local database setup creates a database in the app profile and enables its
 built-in MCP server. The tools read, add, edit, archive and restore bounded
 records. They accept named fields and list names. MySQL uses fixed SQL and
@@ -1193,10 +1209,11 @@ A paired phone can read Connections and toggle safe settings while Sovra is unlo
 and signed in, also while no window is open. Replies omit API keys, tokens, passwords,
 client IDs, OAuth sign-in URLs, pairing codes, raw local commands, and `device_jid`
 values. Safe actions are enforced in both core validation and runtime state checks:
-ungranted Google/Microsoft services, unapproved local MCP programs (`needs_approval`),
-unknown tool names, missing storage secrets, and disconnected channels are refused with
-`invalid_request`. There is no phone request to enter secrets, URLs, or commands,
-generate QR codes, download MySQL, or disconnect, unlink, or remove any connection.
+ungranted Google/Microsoft services, disconnected NotebookLM pause toggles, unapproved local
+MCP programs (`needs_approval`), unknown tool names, missing storage secrets, and
+disconnected channels are refused with `invalid_request`. There is no phone request to
+enter secrets, URLs, or commands, generate QR codes, download MySQL, delete or share
+NotebookLM items, or disconnect, unlink, or remove any connection.
 
 Evidence: [the messages and their limits](../crates/sovra-core/src/remote_control/connections.rs),
 [the runtime observer and checks](../crates/sovra-runtime/src/remote_control/connections.rs). Tests:

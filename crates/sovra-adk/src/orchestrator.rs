@@ -655,6 +655,7 @@ mod tests {
             "GoogleWorkspace",
             "TodosAgent",
             "GitHubAgent",
+            "NotebookLmAgent",
             "StorageAgent",
             "ExecutionAgent",
         ] {

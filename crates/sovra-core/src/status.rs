@@ -53,6 +53,7 @@ impl RuntimeStatus {
             | Event::Google(_)
             | Event::GitHub(_)
             | Event::Microsoft(_)
+            | Event::NotebookLm(_)
             | Event::Storage(_)
             | Event::Schedule(_)
             | Event::WorkflowDesk(_)
