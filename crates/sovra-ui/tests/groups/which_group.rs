@@ -68,7 +68,9 @@ impl Desk {
     /// Mum, with something of her own on every page, and Family on screen.
     fn open(cx: &mut TestAppContext, more: &[sovra_core::group::GroupSummary]) -> Self {
         let (window, shell, commands, events) = open(cx, 1280., 2400.);
-        let mut groups = vec![membership("Family", 0, 2, true)];
+        let mut mine = membership("Family", 0, 2, true);
+        mine.others = vec![(PersonId([20; 32]), "Dad".into())];
+        let mut groups = vec![mine];
         groups.extend_from_slice(more);
         group_event(&events, GroupEvent::Memberships(groups));
         group_event(
@@ -139,6 +141,27 @@ impl Desk {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The group answers what the sheet sent, which closes it.
+    fn taken(&self, cx: &mut TestAppContext, sent: &[GroupCommand]) {
+        let [GroupCommand::In { group, command }] = sent else {
+            panic!("{sent:?}");
+        };
+        let request_id = match &**command {
+            GroupCommand::ShareTemplate { request_id, .. }
+            | GroupCommand::ShareArtifact { request_id, .. } => *request_id,
+            // A note says that it is on its way, and does not wait.
+            _ => None,
+        };
+        let answer = GroupEvent::Shared {
+            group: *group,
+            group_name: "Work".into(),
+            request_id,
+        };
+        group_event(&self.events, answer);
+        settle(cx);
+        assert!(!self.there(cx, "group-share-sheet"));
     }
 
     /// Opens the page, and what there is on it to share.
@@ -219,7 +242,7 @@ fn one_press_shares_only_when_there_is_one_group(cx: &mut TestAppContext) {
             matches!(sent.as_slice(), [GroupCommand::In { group: WORK, .. }]),
             "{page:?}: {sent:?}"
         );
-        desk.click(cx, "share-sheet-close");
+        desk.taken(cx, &sent);
     }
 }
 
@@ -246,16 +269,12 @@ fn a_schedule_and_a_reply_ask_which_group(cx: &mut TestAppContext) {
             matches!(sent.as_slice(), [GroupCommand::In { group: WORK, .. }]),
             "{page:?}: {sent:?}"
         );
-        if desk.there(cx, "share-sheet-close") {
-            desk.click(cx, "share-sheet-close");
-        }
+        desk.taken(cx, &sent);
     }
 }
 
-/// Changes to something shared already go to the group that has it, by name.
-#[gpui_kit::test]
-fn changes_go_back_to_the_group_that_has_it(cx: &mut TestAppContext) {
-    let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+/// Everyone in Family has the letter as it was before Mum changed it.
+fn letter_shared_before(desk: &Desk, cx: &mut TestAppContext) -> OpHash {
     let mut shared = dads_list();
     shared.author = MUM;
     shared.person = Some(PersonId([10; 32]));
@@ -265,6 +284,14 @@ fn changes_go_back_to_the_group_that_has_it(cx: &mut TestAppContext) {
     let original = shared.id;
     group_event(&desk.events, GroupEvent::Artifacts(vec![shared]));
     settle(cx);
+    original
+}
+
+/// Changes to something shared already go to the group that has it, by name.
+#[gpui_kit::test]
+fn changes_go_back_to_the_group_that_has_it(cx: &mut TestAppContext) {
+    let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+    let original = letter_shared_before(&desk, cx);
     desk.go(cx, NavTab::Artifacts);
     desk.click(cx, "artifact-share-group");
     let sent = desk.sent();

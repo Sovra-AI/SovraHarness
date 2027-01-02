@@ -415,6 +415,17 @@ pub struct GroupSummary {
     pub others: Vec<(PersonId, String)>,
 }
 
+/// How something the person made can be shared from its own page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareOffer {
+    /// In no group, or in none this person may add to.
+    Nothing,
+    /// There is one group, so one press is enough.
+    OnePress(GroupId),
+    /// There are more. Which one is never guessed.
+    Choose,
+}
+
 /// Kind of item shown in the unified Shared feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1384,6 +1395,31 @@ impl GroupsView {
         let mut groups = self.memberships.clone();
         groups.sort_by_key(|group| (!group.can_share, !group.shown));
         groups
+    }
+
+    /// The group something goes to when nobody has chosen one: the one it is for already,
+    /// or the only one there is. `None` when somebody has to choose first. The group on
+    /// screen is no reason, because it is only the one that was looked at last.
+    pub fn certain_group(&self, its_own: Option<GroupId>) -> Option<GroupId> {
+        match (its_own, self.memberships.as_slice()) {
+            (Some(own), all) => (all
+                .iter()
+                .any(|group| group.group == own && group.can_share))
+            .then_some(own),
+            (None, [only]) => Some(only.group),
+            (None, _) => None,
+        }
+    }
+
+    /// What a page can offer beside something the person made.
+    pub fn share_offer(&self) -> ShareOffer {
+        match self.memberships.as_slice() {
+            [only] if only.can_share => ShareOffer::OnePress(only.group),
+            [_, _, ..] if self.memberships.iter().any(|group| group.can_share) => {
+                ShareOffer::Choose
+            }
+            _ => ShareOffer::Nothing,
+        }
     }
 
     /// Unified reverse-chronological feed of notes, files, documents, live projects,

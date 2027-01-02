@@ -377,15 +377,15 @@ impl Skill {
                 "/share-history ".to_owned(),
             ),
             "share-helper" => (
-                "Opens your team. On a helper you made, press Share with my group. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
+                "Opens your team. On a helper you made, press Share…, and choose the group if you are in more than one. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
                 "/share-helper ".to_owned(),
             ),
             "share-skill" => (
-                "Opens Skills. On a skill you made, press Share with my group. Others read the instructions first and choose to add their own copy; tool permissions always stay local.".to_owned(),
+                "Opens Skills. On a skill you made, press Share…, and choose the group if you are in more than one. Others read the instructions first and choose to add their own copy; tool permissions always stay local.".to_owned(),
                 "/share-skill ".to_owned(),
             ),
             "share-schedule" => (
-                "Opens Schedules. On a schedule you made, press Share with my group. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.".to_owned(),
+                "Opens Schedules. On a schedule you made, press Share…, and choose the group if you are in more than one. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.".to_owned(),
                 "/share-schedule ".to_owned(),
             ),
             "add-computer" => (

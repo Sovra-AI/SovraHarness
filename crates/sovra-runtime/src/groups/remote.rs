@@ -82,6 +82,18 @@ async fn find_group(host: &Arc<Host>, group_hex: &str) -> Result<Arc<Groups>, St
     Err("This computer isn't in that group.".into())
 }
 
+/// The group of a request that names none: the only one this computer is in. With more,
+/// the one on the window's screen says nothing about which one the person meant.
+fn the_only<T>(mut joined: Vec<T>) -> Result<T, String> {
+    match (joined.pop(), joined.is_empty()) {
+        (Some(only), true) => Ok(only),
+        (Some(_), false) => {
+            Err("This computer is in more than one group. Choose one first.".into())
+        }
+        (None, _) => Err("Create or join a group first.".into()),
+    }
+}
+
 async fn build_view(host: &Host, target: Option<&Arc<Groups>>) -> GroupsView {
     let state = host.state.lock().await;
     let memberships = host.summaries(&state).await;
@@ -345,10 +357,14 @@ impl GroupRuntime {
                 let target = if let Some(hex) = group.as_deref() {
                     find_group(&host, hex).await?
                 } else {
-                    let state = host.state.lock().await;
-                    state
-                        .at(state.shown)
-                        .ok_or_else(|| "Create or join a group first.".to_owned())?
+                    let groups = host.state.lock().await.groups.clone();
+                    let mut joined = Vec::new();
+                    for entry in groups {
+                        if entry.group().await.is_some() {
+                            joined.push(entry);
+                        }
+                    }
+                    the_only(joined)?
                 };
                 let invite_kind = if kind == "own_device" {
                     InviteKind::OwnDevice
@@ -816,5 +832,21 @@ impl GroupRuntime {
                 ))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::the_only;
+
+    /// Regression: an invitation that named no group was made for the one that the window
+    /// showed last.
+    #[test]
+    fn a_request_without_a_group_is_for_the_only_one_or_for_none() {
+        assert_eq!(the_only(vec!["Family"]), Ok("Family"));
+        let said = the_only(vec!["Family", "Work"]).expect_err("nobody said which");
+        assert!(said.contains("Choose one first"), "{said}");
+        let said = the_only(Vec::<&str>::new()).expect_err("there is none");
+        assert_eq!(said, "Create or join a group first.");
     }
 }

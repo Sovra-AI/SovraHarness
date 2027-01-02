@@ -60,6 +60,7 @@ fn work_projects() -> ProjectGroup {
     }
 }
 
+/// Family is on screen and listed first.
 fn groups(page: &Page, cx: &mut TestAppContext) {
     let dad = vec![(DAD_PERSON, "Dad".to_owned())];
     let mut family = membership("Family", 0, 2, true);
@@ -145,6 +146,7 @@ fn the_sheet_says_what_goes_and_meetings_and_archived_tasks_start_unticked(
     let page = open(cx, 1280., 900., vec![project.clone()]);
     groups(&page, cx);
     open_sheet(&page, cx);
+    page.click(cx, ("share-sheet-group", 0usize));
 
     let summary = "share-sheet-live-summary";
     assert_eq!(label(&page, cx, summary), "Will send: the name and 1 task.");
@@ -210,6 +212,58 @@ fn a_project_that_is_shared_already_sends_only_what_is_ticked_now(cx: &mut TestA
     let said = label(&page, cx, "share-sheet-live-summary");
     assert!(said.ends_with("Will also send: 1 meeting."), "{said}");
     assert_ne!(disabled(&page, cx), Some(true));
+}
+
+/// Work was looked at last, so it is listed first.
+fn work_on_screen(page: &Page, cx: &mut TestAppContext) {
+    let both = vec![
+        membership("Family", 0, 2, false),
+        membership("Work", 7, 2, true),
+    ];
+    group_tells(page, cx, GroupEvent::Memberships(both));
+    let known = vec![family_projects(Vec::new()), work_projects()];
+    group_tells(page, cx, GroupEvent::ProjectGroups(known));
+}
+
+/// Regression: the sheet opened with Work chosen, only because Work was looked at last.
+/// One press on Share sent the family's trip there, live.
+#[gpui_kit::test]
+fn the_group_that_was_looked_at_last_does_not_get_the_project(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 900., vec![garden()]);
+    work_on_screen(&page, cx);
+    open_sheet(&page, cx);
+    page.click(cx, "share-sheet-submit");
+    assert_eq!(shared(&page), [], "nobody chose Work");
+    let said = label(&page, cx, "share-sheet-choose-group");
+    assert!(said.starts_with("Choose a group first."), "{said}");
+    assert!(!page.shows(cx, "share-sheet-live-summary"));
+
+    page.click(cx, ("share-sheet-group", 1usize));
+    assert!(!page.shows(cx, "share-sheet-choose-group"));
+    assert!(page.shows(cx, "share-sheet-live-summary"));
+    page.click(cx, "share-sheet-submit");
+    let sent = shared(&page);
+    assert!(
+        matches!(sent.as_slice(), [(group, Space::Group, ..)] if *group == family().group),
+        "{sent:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_project_of_the_family_opens_on_family_while_work_is_on_screen(cx: &mut TestAppContext) {
+    let page = open(cx, 1280., 900., vec![familys_garden()]);
+    work_on_screen(&page, cx);
+    open_sheet(&page, cx);
+    assert!(!page.shows(cx, "share-sheet-choose-group"));
+    assert!(!page.shows(cx, "share-sheet-not-for-group"));
+    assert!(page.shows(cx, "share-sheet-live-summary"));
+    page.click(cx, "share-sheet-live-meetings");
+    page.click(cx, "share-sheet-submit");
+    let sent = shared(&page);
+    assert!(
+        matches!(sent.as_slice(), [(group, ..)] if *group == family().group),
+        "{sent:?}"
+    );
 }
 
 /// Regression: a project for Family could be shared with Work, and was refused only once
@@ -351,6 +405,7 @@ fn just_one_person_is_never_everyone(cx: &mut TestAppContext) {
     let page = open(cx, 1280., 900., vec![garden()]);
     groups(&page, cx);
     open_sheet(&page, cx);
+    page.click(cx, ("share-sheet-group", 0usize));
     page.click(cx, ("share-sheet-person", 0usize));
     page.click(cx, "share-sheet-submit");
     let sent = shared(&page);
@@ -439,9 +494,7 @@ fn the_sheet_fits(
         })
         .expect("headless window");
         page.click(cx, "project-share-live");
-        if group > 0 {
-            page.click(cx, ("share-sheet-group", group));
-        }
+        page.click(cx, ("share-sheet-group", group));
         cx.update_window(page.window.into(), |_, window, cx| {
             window.render_frame(cx);
             let room = window.viewport_size();

@@ -372,7 +372,7 @@ impl ModelsView {
                                 space,
                                 request_id: Some(req),
                             };
-                            if sent(cmd, cx) {
+                            if view.sent_to_shown(cmd, cx) {
                                 view.groups_form.pending_share_request = Some(req);
                                 view.groups_form.share_toast = None;
                             }
@@ -394,7 +394,7 @@ impl ModelsView {
                                 with: view.groups_form.share_with,
                             },
                         };
-                        if sent(command, cx) {
+                        if view.sent_to_shown(command, cx) {
                             let existing = view
                                 .groups
                                 .knowledge

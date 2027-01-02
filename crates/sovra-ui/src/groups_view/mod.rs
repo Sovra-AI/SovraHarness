@@ -998,7 +998,7 @@ impl ModelsView {
         let cmd = GroupCommand::AskGroup {
             question: question.clone(),
         };
-        self.groups_form.asking = sent(cmd, cx).then_some(question);
+        self.groups_form.asking = self.sent_to_shown(cmd, cx).then_some(question);
         cx.notify();
     }
 
@@ -1532,6 +1532,19 @@ pub(super) fn sent(command: GroupCommand, cx: &mut Context<ModelsView>) -> bool 
         .0
         .send(Command::Group(command))
         .is_ok()
+}
+
+impl ModelsView {
+    /// Sends to the group this page shows. Another one may have been asked for since, and
+    /// what was written here is not for that one.
+    pub(super) fn sent_to_shown(&self, command: GroupCommand, cx: &mut Context<Self>) -> bool {
+        let Some(shown) = &self.groups.group else {
+            return false;
+        };
+        let group = shown.group;
+        let command = Box::new(command);
+        sent(GroupCommand::In { group, command }, cx)
+    }
 }
 
 pub(super) fn value(input: &Entity<InputState>, cx: &Context<ModelsView>) -> String {

@@ -19,6 +19,7 @@ use gpui_kit::{
     WeakEntity, Window, div,
 };
 use sovra_core::Command;
+use sovra_core::group::{GroupCommand, GroupId, ShareOffer};
 use sovra_core::teams::{TeamCommand, TeamMember, TeamRoom, helper_templates, member_id_for};
 
 use crate::RuntimeClient;
@@ -236,18 +237,26 @@ impl TeamView {
         }
     }
 
-    fn share(&mut self, id: &str, template: sovra_core::group::Template, cx: &mut Context<Self>) {
+    fn share(
+        &mut self,
+        id: &str,
+        template: sovra_core::group::Template,
+        group: GroupId,
+        cx: &mut Context<Self>,
+    ) {
         if self.sharing.is_some() {
             return;
         }
-        let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
-            sovra_core::group::GroupCommand::ShareTemplate {
-                template,
-                with: None,
-                space: None,
-                request_id: None,
-            },
-        ));
+        let share = GroupCommand::ShareTemplate {
+            template,
+            with: None,
+            space: None,
+            request_id: None,
+        };
+        let sent = (cx.global::<RuntimeClient>().0).send(Command::Group(GroupCommand::In {
+            group,
+            command: Box::new(share),
+        }));
         if sent.is_ok() {
             self.sharing = Some(id.to_owned());
             self.share_notice = None;
@@ -318,12 +327,8 @@ impl TeamView {
 
 impl Render for TeamView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let can_share = self.shell.upgrade().is_some_and(|shell| {
-            shell
-                .read(cx)
-                .groups(cx)
-                .my_role()
-                .is_some_and(sovra_core::group::Role::writes)
+        let offer = (self.shell.upgrade()).map_or(ShareOffer::Nothing, |shell| {
+            shell.read(cx).groups(cx).share_offer()
         });
         let t = design::tokens(cx);
         let members = self.members(cx);
@@ -343,7 +348,7 @@ impl Render for TeamView {
         if let Some(member) = &self.editing {
             page = page.child(self.form(member, cx));
         }
-        let mut details = self.opened_details(&members, can_share, cx);
+        let mut details = self.opened_details(&members, offer, cx);
         if !project {
             page = page.children(details.take());
         }
@@ -389,7 +394,7 @@ impl TeamView {
     fn opened_details(
         &self,
         members: &[TeamMember],
-        can_share: bool,
+        offer: ShareOffer,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.editing.is_some() {
@@ -407,7 +412,7 @@ impl TeamView {
         let details = opened_helper(
             member,
             index,
-            can_share,
+            offer,
             self.picked.iter().any(|picked| picked == id),
             self.confirm_remove.as_deref() == Some(id),
             share_state,
@@ -977,7 +982,7 @@ enum ShareState {
 fn opened_helper(
     member: &TeamMember,
     index: usize,
-    can_share: bool,
+    offer: ShareOffer,
     picked: bool,
     confirm_remove: bool,
     share_state: ShareState,
@@ -992,7 +997,7 @@ fn opened_helper(
         role = member.role,
     );
     // Built-in helpers come with Sovra, so only the person's own are worth sharing.
-    let share = (can_share && !member.builtin).then(|| {
+    let share = (offer != ShareOffer::Nothing && !member.builtin).then(|| {
         let template = sovra_core::group::Template::Helper {
             name: member.name.clone(),
             icon: member.icon.clone(),
@@ -1006,10 +1011,8 @@ fn opened_helper(
         let sheet_label = member.name.clone();
         let sheet_template = template.clone();
         let sharing = matches!(share_state, ShareState::Sharing);
-        h_flex()
-            .flex_wrap()
-            .gap(t.space.hair)
-            .child(
+        let one_press = match offer {
+            ShareOffer::OnePress(group) => Some(
                 design::button(
                     ("team-member-share", index),
                     if sharing {
@@ -1023,9 +1026,15 @@ fn opened_helper(
                 .small()
                 .disabled(sharing)
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.share(&id, template.clone(), cx);
+                    view.share(&id, template.clone(), group, cx);
                 })),
-            )
+            ),
+            ShareOffer::Choose | ShareOffer::Nothing => None,
+        };
+        h_flex()
+            .flex_wrap()
+            .gap(t.space.hair)
+            .children(one_press)
             .child(
                 design::button(("team-member-share-sheet", index), "Share…", cx)
                     .ghost()

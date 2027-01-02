@@ -82,7 +82,7 @@ pub use saved_file::{SavedFile, numbered_file_name};
 pub use session::{
     ComputerRow, FIND_NOTES_FROM, FIND_PEOPLE_FROM, FeedFilter, GroupCommand, GroupEvent,
     GroupFeedItem, GroupFeedKind, GroupNetwork, GroupProblem, GroupSummary, GroupsView,
-    JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow, ROLE_CHOICES, ShareRequestId,
+    JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow, ROLE_CHOICES, ShareOffer, ShareRequestId,
     correction_targets, presence_label, removal_warning, role_explained, role_label, role_name,
     share_from_chat, shareable_text, shareable_topics,
 };

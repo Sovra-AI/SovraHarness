@@ -2814,16 +2814,25 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let groups = self.models.read(cx).groups.groups_to_share_with();
-        let own_group = match &item {
-            crate::group_share_sheet::ShareItem::Project { project_id, .. } => {
-                (self.state.projects.book.get(project_id))
-                    .and_then(sovra_core::projects::Project::its_group)
-            }
-            _ => None,
+        use crate::group_share_sheet::ShareItem;
+        // The group it is for already. The rest is not known to be for any.
+        let its_own = match &item {
+            ShareItem::Project { project_id, .. } => (self.state.projects.book.get(project_id))
+                .and_then(sovra_core::projects::Project::its_group),
+            // What it was written with counts before what the chat uses by now.
+            ShareItem::ChatMessage { message_id, .. } => (self.state.messages.iter())
+                .position(|message| message.id == *message_id)
+                .and_then(|index| self.state.from_group_at(index))
+                .map(|from| from.group)
+                .or_else(|| self.state.chat_group().map(|group| group.group)),
+            ShareItem::Artifact { local_id, .. } => (self.state.artifacts.artifacts.iter())
+                .find(|artifact| artifact.id == *local_id)
+                .and_then(|artifact| artifact.source.from_group())
+                .map(|from| from.group),
+            ShareItem::Note { .. } | ShareItem::Template { .. } | ShareItem::File { .. } => None,
         };
-        self.share_sheet
-            .open_with(item, &groups, own_group, window, cx);
+        let certain = self.models.read(cx).groups.certain_group(its_own);
+        self.share_sheet.open_with(item, certain, window, cx);
     }
 
     /// Opens the page that sends `group` a one-time copy of a project.

@@ -125,6 +125,18 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   any **Circle**, or any 1-on-1 person with live search and no truncation),
   adjust options (Note vs. Document for chat, Live Sync vs. Snapshot for
   projects), and track completion via `ShareRequestId`.
+- **Sovra does not guess the group.** With more than one group, none is chosen
+  when the sheet opens: it says **Choose a group first**, **Share** is off, and
+  the audience and options appear once you choose. A group is chosen for you only
+  when there is just one, when the project is already for it, or when a reply or
+  something saved comes from a chat that uses it. Which group you looked at last,
+  or shared with last, does not count. Choosing another group starts again with **Everyone in this
+  group**: nobody you chose in the group before stays chosen.
+- **One press only with one group.** **Share with my group** on a helper or a
+  skill, **Share with <group>** on something saved, and the quick share on a saved
+  detail are there when you are in one group. With more, **Share…** asks which
+  one. Changes to something a group already has go back to that group, and the
+  button names it.
 - **Sidebar badges:** **Groups** displays total unread items across all
   memberships, and **Models** hides its **Setup** badge whenever any joined
   group can answer chat turns.
@@ -134,8 +146,9 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
 Open a [project](projects.md#share-it-with-a-group) and press **Share** for a
 one-time copy that you review first. To keep sharing what you change later, open
 **•••** and press **Share a live copy…**. Choose the group and who in it gets the
-project. Each person has a different ID in each group, so if Sovra cannot tell who
-you are in the chosen group, it sends nothing and says so.
+project. A project that is for a group already opens on that one. Each person has a
+different ID in each group, so if Sovra cannot tell who you are in the chosen group,
+it sends nothing and says so.
 
 **What will be sent** then lists exactly what goes out, and **See everything that
 will be sent** shows every title:
@@ -335,9 +348,10 @@ disk (`AuditEvent::Purged`).
   stays open until the corrected note is seen saved. Anyone who can add may
   correct; a correction does not change the date a note is about (`valid_at`
   stays unset).
-- In **Knowledge** or **Artifacts**, use **Share…** (or quick share) to open
-  `GroupShareSheet`. Recipients save shared artifacts from **Groups → Shared**
-  with **Save to My Artifacts** (marked **Saved ✓** once saved).
+- In **Knowledge** or **Artifacts**, use **Share…** to open `GroupShareSheet`.
+  If you are in one group only, there is a quick share for it, too. Recipients
+  save shared artifacts from **Groups → Shared** with **Save to My Artifacts**
+  (marked **Saved ✓** once saved).
 - On **Groups → Shared**, helpers, skills, and schedules appear directly in
   the unified feed (filterable by **Helpers & Skills**). Press **Add to Team**,
   **Add to Skills**, or **Add to Schedules** to import locally (**Added ✓**

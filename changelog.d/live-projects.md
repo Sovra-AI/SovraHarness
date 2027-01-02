@@ -19,3 +19,11 @@
 - **"Just one person" is never everyone.** When another group was on screen, sharing with
   one person could go to the whole group. If Sovra can't tell who you are in the chosen
   group, it now sends nothing.
+- **Sovra no longer guesses which group you mean.** With two groups, the share sheet
+  opened with the one you looked at last already chosen, so one press could send the
+  family's trip to Work. It now asks you to choose first, for projects, replies, saved
+  details, files, helpers, skills and schedules. A group is chosen for you only when
+  there is just one, or when the project or the chat already belongs to it. On helpers
+  and skills, **Share with my group** is there only when you are in one group; with more,
+  press **Share…**. An invitation that a phone asks for without naming a group is
+  refused when this computer is in more than one.
