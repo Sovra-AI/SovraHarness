@@ -631,6 +631,9 @@ impl Actor {
                 .ok_or("This session is no longer open.")?;
             Ok::<_, String>((sender, agent_talk::find(board, from, to)?.clone()))
         })?;
+        if self.is_terminal(&target.id) {
+            return Err(agent_talk::OWN_SCREEN.into());
+        }
         let mode = |id: &str| {
             self.index(id)
                 .map(|index| self.book.sessions[index].mode.freedom())
@@ -710,9 +713,15 @@ impl Actor {
     pub(super) async fn fit_to_project(&mut self, session_id: String) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let busy = self.busy(&session_id) || self.slash_runs.contains_key(&session_id);
+        let in_its_screen = self.is_terminal(&session_id);
         let clash = self.events.with_board(|board| {
             let card = board.get(&session_id);
-            bring_in::may_ask(card, busy).map(|()| {
+            let may = if in_its_screen {
+                bring_in::may_ask_in_its_screen(card)
+            } else {
+                bring_in::may_ask(card, busy)
+            };
+            may.map(|()| {
                 card.and_then(|card| match &card.blocked {
                     Some(Blocked::Clash { files, .. }) => Some(files.clone()),
                     Some(Blocked::Unsaved { .. } | Blocked::Secret { .. }) | None => None,
@@ -731,6 +740,9 @@ impl Actor {
                 bring_in::UPDATE_SHOWN,
             ),
         };
+        if in_its_screen {
+            return self.tell_terminal(&session_id, &prompt);
+        }
         self.talk_budget.person_spoke(&session_id);
         self.send_shown(session_id, prompt, Some(shown.to_owned()), String::new())
             .await

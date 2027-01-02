@@ -460,6 +460,126 @@ fn new_session_offers_its_own_screen_to_the_helpers_that_have_one_at_every_size(
     }
 }
 
+/// `/tidy` is a command file of the project, which Sovra runs for its own helper. The
+/// program has commands of its own: what is written to it goes in as it stands.
+#[gpui_kit::test]
+fn a_slash_in_a_pane_is_the_programs_own_when_it_has_its_own_screen(cx: &mut TestAppContext) {
+    let desk = desk_with(
+        cx,
+        SIZES[2],
+        &[
+            program(1, "one", "Fix the login page", "claude"),
+            numbered(2, "two", "Write the tests", None),
+        ],
+    );
+    for id in ["one", "two"] {
+        desk.deliver(
+            CodeEvent::SlashCommandsLoaded {
+                session_id: id.into(),
+                commands: vec![sovra_core::code::SlashCommand {
+                    name: "tidy".into(),
+                    description: "Tidies up".into(),
+                    agent: None,
+                    model: None,
+                    subagent: false,
+                    template: "Tidy $ARGUMENTS".into(),
+                    source: sovra_core::code::SlashCommandSource::Project,
+                }],
+            },
+            cx,
+        );
+    }
+    tells(&desk, "one", TerminalState::Working, cx);
+    draws(&desk, "one", cx);
+    desk.draw(cx, show_all);
+    desk.drain();
+    desk.draw(cx, |window, cx| {
+        for id in ["one", "two"] {
+            let [draft, send] = ["draft", "send"]
+                .map(|part| gpui_kit::SharedString::from(format!("code-agent-{part}-{id}")));
+            reveal(window, "code-agents", draft.clone(), cx);
+            window.click(draft, cx);
+            window.input("/tidy the forms", cx);
+            reveal(window, "code-agents", send.clone(), cx);
+            window.click(send, cx);
+            window.render_frame(cx);
+        }
+    });
+    let sent = desk.drain();
+    assert!(
+        sent.contains(&Command::Code(CodeCommand::Send {
+            session_id: "one".into(),
+            prompt: "/tidy the forms".into(),
+        })),
+        "{sent:?}"
+    );
+    assert!(
+        sent.contains(&Command::Code(CodeCommand::RunSlash {
+            session_id: "two".into(),
+            name: "tidy".into(),
+            arguments: "the forms".into(),
+        })),
+        "Sovra's own helper runs the command file: {sent:?}"
+    );
+}
+
+/// Enter could take the answer that the program has highlighted, such as "Yes".
+#[gpui_kit::test]
+fn a_message_stays_in_its_box_while_the_program_asked_for_the_person(cx: &mut TestAppContext) {
+    let desk = desk_with(
+        cx,
+        SIZES[2],
+        &[
+            program(1, "one", "Fix the login page", "claude"),
+            numbered(2, "two", "Write the tests", None),
+        ],
+    );
+    let sends = |desk: &Desk| {
+        let sent = desk.drain();
+        let told = |command: &&Command| {
+            matches!(command, Command::Code(CodeCommand::Send { prompt, .. })
+                if prompt == "Use the other file")
+        };
+        sent.iter().filter(told).count()
+    };
+    let send = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.draw(cx, |window, cx| {
+            reveal(window, "code-agents", "code-agent-send-one", cx);
+            window.click("code-agent-send-one", cx);
+            window.render_frame(cx);
+        });
+    };
+    let written = |desk: &Desk, cx: &mut TestAppContext| {
+        desk.draw(cx, |window, cx| {
+            window.render_frame(cx);
+            (window.find_by_label("Message for Fix the login page"))
+                .value()
+                .unwrap_or_default()
+                .to_owned()
+        })
+    };
+    tells(&desk, "one", TerminalState::Waiting { rang: true }, cx);
+    draws(&desk, "one", cx);
+    desk.draw(cx, show_all);
+    desk.draw(cx, |window, cx| {
+        reveal(window, "code-agents", "code-agent-draft-one", cx);
+        window.click("code-agent-draft-one", cx);
+        window.input("Use the other file", cx);
+    });
+    send(&desk, cx);
+    assert_eq!(sends(&desk), 0, "typed on a question");
+    assert_eq!(written(&desk, cx), "Use the other file", "nothing is lost");
+    desk.draw(cx, |window, _| {
+        let why = label(window, "code-error");
+        assert!(why.contains("waiting for your answer"), "{why}");
+    });
+
+    tells(&desk, "one", TerminalState::Waiting { rang: false }, cx);
+    send(&desk, cx);
+    assert_eq!(sends(&desk), 1);
+    assert_eq!(written(&desk, cx), "");
+}
+
 // The smallest window at the largest text, and the model's field.
 
 #[gpui_kit::test]

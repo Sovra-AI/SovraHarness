@@ -299,7 +299,8 @@ the helper gets no group's notes and tells you that a new session can use them. 
 in one project hear of each other only when they were given the same group's notes, or
 none.
 Whoever does the coding has this search (see
-[Choose who does the coding](#choose-who-does-the-coding)).
+[Choose who does the coding](#choose-who-does-the-coding)), except a program in
+[its own screen](#use-its-own-screen): Sovra gives it no search and no notes.
 
 
 The helper can fetch a web page you name, such as a library's documentation or an
@@ -354,6 +355,8 @@ instead, like Sovra's own helper.
 - **Its model (optional)** takes the model's name as that program writes it, for
   example `haiku` or `sonnet` for Claude. Leave it empty for the program's usual
   model. OpenCode has no such box: choose its model inside OpenCode with `/models`.
+- Sovra adds nothing to what you write: no notes about you, your groups or the other
+  sessions, and none of its own tools.
 - The program is found the same way Sovra finds it for conversations, and signs in
   with its own account. Its own questions, such as whether to trust the folder,
   appear in its screen for you to answer there.
@@ -368,6 +371,8 @@ instead, like Sovra's own helper.
   **Go to the next that needs you** and the numbers on the project reach it.
 - In **Sessions → Live panes** its pane shows the same screen. The pane's message
   box types your message into the program and presses Enter; **Stop** sends it Esc.
+  A project's command file or a Sovra skill written there as `/name` is not looked up:
+  the words go in as they stand, because the program has `/` commands of its own.
   [One message to several sessions](coding-agents.md#one-message-to-several-sessions)
   types it into each.
 - **End** closes the program. After that, or after Sovra restarts, the page says
@@ -381,6 +386,19 @@ instead, like Sovra's own helper.
 - You can start the request with a bulleted list. In the model box, enter
   only a model name. Keep secrets out of both boxes because other programs
   on your computer may see the launch arguments.
+- From a phone, a message that starts with `!` is not typed into the program, because
+  Claude and some others can run it as a command without asking. Type it in the
+  program's own screen on the computer.
+- **Update from project** types its request into the program once it has finished.
+  **Run** and **Deploy** ask you to write in its screen instead, because there is no
+  Sovra conversation to start them in.
+- Other sessions cannot write to it, also not after **End**: only you do. An agent
+  that tries is told to tell you instead.
+- Once the program rings for you, and the page says **Asked for you**, Sovra types
+  nothing into it until you have typed in its screen: not from the message box, not
+  from **Message several sessions…** and not from your phone. Enter could accept what
+  it asks. Some programs also ring when they finish, and some never ring: if yours
+  doesn't, look at its screen before you send a message.
 - On a phone the session is listed with its name and counts in what needs you. Its
   screen is on the computer.
 

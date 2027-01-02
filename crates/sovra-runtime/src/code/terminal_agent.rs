@@ -26,6 +26,10 @@ const REDRAWN_MS: u64 = 1_500;
 /// The size a program starts with before the page has said how much room it has.
 pub(super) const START_SIZE: (u16, u16) = (120, 36);
 
+/// Said when something would start a conversation beside the program.
+pub(super) const ASK_IN_ITS_SCREEN: &str =
+    "This session runs a program in its own screen. Ask for it there.";
+
 /// One program that runs as a session.
 pub(super) struct TerminalRun {
     /// What it was first asked, for the line that says what it works on.
@@ -277,11 +281,22 @@ impl Actor {
 
     /// Types a message into the program and presses Enter, as the person would.
     pub(super) fn tell_terminal(&mut self, session_id: &str, message: &str) -> Result<(), String> {
-        let open = self
-            .consoles
-            .get(&(session_id.to_owned(), AGENT))
-            .filter(|_| self.terminal_runs.contains_key(session_id))
+        // Several programs run what follows as a command, without asking. The message
+        // may come from a paired phone, which runs no commands on this computer.
+        if message.trim_start().starts_with('!') {
+            return Err(
+                "A message that starts with ! could run a command. Type it in the program's own terminal on the computer."
+                    .into(),
+            );
+        }
+        let (open, run) = (self.consoles.get(&(session_id.to_owned(), AGENT)))
+            .zip(self.terminal_runs.get(session_id))
             .ok_or("This program is not running. Press Resume to carry on with it.")?;
+        // It rang since the person last typed in it, so it may be asking whether it
+        // may do something: Enter would take the answer it has highlighted.
+        if run.bells_answered < open.heard().bells {
+            return Err(terminal_state::ANSWER_IT_FIRST.into());
+        }
         // Marked as a paste where the program asked for that, so a message of
         // several lines arrives as one message.
         let modes = KeyModes {

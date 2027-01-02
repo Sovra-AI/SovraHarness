@@ -455,7 +455,8 @@ ordinary chat is **Just me**: no group's notes reach the AI, and no group is ask
 - **Code.** A coding session uses the one group that every project linked to its
   folder is shared with. It uses one group's notes at most, also when the folder's
   projects change later: start a new session to use the other group's. Agents that were
-  given the notes of different groups do not write to each other.
+  given the notes of different groups do not write to each other. A program that runs in
+  [its own screen](code-tab.md#use-its-own-screen) gets no group's notes from Sovra.
 - **Everywhere else.** Messages from a paired phone, scheduled tasks, and your own
   linked WhatsApp and Telegram chats show no choice, so they use the one group their
   project is shared with, or none. Other people who write to you on a messaging service
