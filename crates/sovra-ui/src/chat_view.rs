@@ -93,11 +93,15 @@ struct ThinkingView {
 
 /// How many saved messages an open conversation builds at once.
 ///
-/// Moving up to the first loaded row loads the next earlier page. Messages
+/// Moving near the first loaded row loads the next earlier page. Messages
 /// outside that page are not turned into rows or Markdown. The list uses
 /// `design::list_state`, which measures past the viewport so those rows have
 /// height and can be scrolled.
 const MESSAGE_WINDOW: usize = 16;
+
+/// Begin loading the next earlier page when the reader comes within this many
+/// rows of the top of the currently loaded window.
+const PREFETCH_ROWS: usize = 4;
 
 /// One virtualized list row: a user message, one segment of a reply, or the
 /// waiting row shown before the first output.
@@ -493,7 +497,7 @@ impl ChatPresentation {
         if replaced || (self.seen_len == 0 && !state.messages.is_empty()) {
             self.loaded_from = len.saturating_sub(MESSAGE_WINDOW);
         } else if !self.list.is_following_tail()
-            && self.list.logical_scroll_top().item_ix == 0
+            && self.list.logical_scroll_top().item_ix <= PREFETCH_ROWS
             && self.loaded_from > 0
         {
             // One earlier page per sync. A fresh tail page must not also walk
@@ -776,6 +780,165 @@ impl ChatPresentation {
         self.list.set_follow_mode(FollowMode::Tail);
     }
 
+    fn ensure_loaded(&mut self, from: usize, state: &WorkspaceState, cx: &mut Context<Shell>) {
+        if from < self.loaded_from {
+            self.loaded_from = from;
+            // Keep the anchor aligned with the new window start so `sync` does
+            // not mistake a deliberate backward jump for a replaced transcript.
+            self.loaded_anchor = state
+                .messages
+                .get(self.loaded_from)
+                .map(|message| message.id.clone());
+            self.sync(state, cx);
+        }
+    }
+
+    pub(crate) fn jump_to_top(&mut self, state: &WorkspaceState, cx: &mut Context<Shell>) {
+        self.plan_to_show = None;
+        self.list.pause_following_tail();
+        self.ensure_loaded(0, state, cx);
+        self.list.scroll_to(ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+    }
+
+    pub(crate) fn jump_to_message(
+        &mut self,
+        message: usize,
+        state: &WorkspaceState,
+        cx: &mut Context<Shell>,
+    ) {
+        self.plan_to_show = None;
+        self.list.pause_following_tail();
+        self.ensure_loaded(message, state, cx);
+        let target_row = self.row_index(message, 0).or_else(|| {
+            self.rows
+                .iter()
+                .position(|row| matches!(row, Row::Message { message: of, .. } if *of == message))
+        });
+        if let Some(row) = target_row {
+            self.list.scroll_to(ListOffset {
+                item_ix: row,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    pub(crate) fn jump_to_prev_message(
+        &mut self,
+        state: &WorkspaceState,
+        window: &Window,
+        cx: &mut Context<Shell>,
+    ) -> bool {
+        let nav = self.nav_state(state, window, cx);
+        if let Some(target) = nav.prev_message {
+            self.jump_to_message(target, state, cx);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn jump_to_next_message(
+        &mut self,
+        state: &WorkspaceState,
+        window: &Window,
+        cx: &mut Context<Shell>,
+    ) -> bool {
+        let nav = self.nav_state(state, window, cx);
+        if let Some(target) = nav.next_message {
+            self.jump_to_message(target, state, cx);
+            true
+        } else if nav.can_scroll_down {
+            self.follow_latest();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn scroll_page(&mut self, up: bool, window: &Window, cx: &Context<Shell>) -> bool {
+        let height = self.list.viewport_bounds().size.height;
+        if height <= px(0.) {
+            return false;
+        }
+        let overlap = design::tokens(cx).space.extra.to_pixels(window.rem_size());
+        let step = (height - overlap).max(overlap);
+        if up {
+            let top = self.list.logical_scroll_top();
+            if self.loaded_from == 0 && top.item_ix == 0 && top.offset_in_item <= px(0.) {
+                return false;
+            }
+            self.list.pause_following_tail();
+            self.list.scroll_by(-step);
+            true
+        } else {
+            if self.list.is_following_tail() || self.list.is_scrolled_to_end() == Some(true) {
+                return false;
+            }
+            self.list.scroll_by(step);
+            true
+        }
+    }
+
+    fn nav_state(
+        &self,
+        state: &WorkspaceState,
+        window: &Window,
+        cx: &gpui_kit::App,
+    ) -> navigation::NavState {
+        let slack = design::tokens(cx).space.hair.to_pixels(window.rem_size());
+        let following_tail = self.list.is_following_tail();
+        let top = self.list.logical_scroll_top();
+        let can_scroll_up = self.loaded_from > 0 || top.item_ix > 0 || top.offset_in_item > slack;
+        let can_scroll_down = !following_tail && self.list.is_scrolled_to_end() != Some(true);
+        let scrollable =
+            can_scroll_up || can_scroll_down || self.list.max_offset_for_scrollbar().y > slack;
+        let navigable =
+            navigation::navigable_messages(&state.messages, |msg| is_being_asked(state, msg));
+        let (current_msg, at_message_top) = match self.rows.get(top.item_ix).copied() {
+            Some(Row::Message { message, segment })
+                if navigable.binary_search(&message).is_ok() =>
+            {
+                (Some(message), segment == 0 && top.offset_in_item <= slack)
+            }
+            _ => {
+                let prev = self
+                    .rows
+                    .iter()
+                    .take(top.item_ix.min(self.rows.len()))
+                    .rev()
+                    .find_map(|row| match *row {
+                        Row::Message { message, .. }
+                            if navigable.binary_search(&message).is_ok() =>
+                        {
+                            Some(message)
+                        }
+                        _ => None,
+                    });
+                (prev, false)
+            }
+        };
+        let prev_message = if can_scroll_up {
+            navigation::prev_target(&navigable, current_msg, at_message_top, following_tail)
+        } else {
+            None
+        };
+        let next_message = navigation::next_target(&navigable, current_msg, following_tail);
+        let can_jump_next = next_message.is_some() || can_scroll_down;
+        let current_position = navigation::position_of(&navigable, current_msg);
+        navigation::NavState {
+            scrollable,
+            can_scroll_up,
+            can_scroll_down,
+            prev_message,
+            next_message,
+            can_jump_next,
+            current_position,
+        }
+    }
+
     /// All rendered answer text of a reply, across its segments.
     #[cfg(test)]
     fn rendered_answer(&self, message: usize, cx: &gpui_kit::App) -> String {
@@ -897,7 +1060,11 @@ impl Render for Transcript {
             let Shell { chat, state, .. } = shell;
             chat.sync(state, cx);
             let again = chat.move_to_the_plan();
-            (render_transcript(&shell.chat, cx).into_any_element(), again)
+            (
+                render_transcript(&shell.chat, &shell.state, shell.short_window, window, cx)
+                    .into_any_element(),
+                again,
+            )
         });
         if again {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -906,8 +1073,115 @@ impl Render for Transcript {
     }
 }
 
-fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl IntoElement + use<> {
+fn nav_icon_btn(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    disabled: bool,
+    cx: &gpui_kit::App,
+) -> gpui_kit::component::button::Button {
     let t = design::tokens(cx);
+    design::resting(
+        gpui_kit::Styled::rounded(
+            design::quiet_icon_button(id, icon, label, cx),
+            t.radius.pill,
+        )
+        .text_color(cx.theme().foreground),
+        disabled,
+        cx,
+    )
+}
+
+fn render_nav_pill(
+    nav: &navigation::NavState,
+    short_window: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let position = (!short_window)
+        .then_some(nav.current_position)
+        .flatten()
+        .filter(|&(_, total)| total >= 2);
+    h_flex()
+        .id("chat-nav-pill")
+        .test_support()
+        .role(Role::Toolbar)
+        .aria_label("Conversation navigation")
+        .items_center()
+        .gap(t.space.hair)
+        .px(t.space.compact)
+        .py(t.space.hair)
+        .sovra_surface(Surface::Glass, cx)
+        .rounded(t.radius.pill)
+        .child(
+            nav_icon_btn(
+                "chat-jump-top",
+                IconName::ArrowUpToLine,
+                "Jump to top (Alt+Home)",
+                !nav.can_scroll_up,
+                cx,
+            )
+            .on_click(cx.listener(|shell, _, _, cx| {
+                let Shell { chat, state, .. } = shell;
+                chat.jump_to_top(state, cx);
+                shell.refresh_transcript(cx);
+            })),
+        )
+        .child(
+            nav_icon_btn(
+                "chat-prev-message",
+                IconName::ChevronUp,
+                "Previous message (Alt+Up)",
+                nav.prev_message.is_none(),
+                cx,
+            )
+            .on_click(cx.listener(|shell, _, window, cx| {
+                let Shell { chat, state, .. } = shell;
+                if chat.jump_to_prev_message(state, window, cx) {
+                    shell.refresh_transcript(cx);
+                }
+            })),
+        )
+        .children(position.map(|(cur, total)| {
+            div()
+                .id("chat-nav-position")
+                .test_support()
+                .aria_label(format!("Message {cur} of {total}"))
+                .px(t.space.compact)
+                .sovra_text(TextRole::Detail, cx)
+                .text_color(t.text_secondary)
+                .whitespace_nowrap()
+                .child(format!("{cur} / {total}"))
+        }))
+        .child(
+            nav_icon_btn(
+                "chat-next-message",
+                IconName::ChevronDown,
+                "Next message (Alt+Down)",
+                !nav.can_jump_next,
+                cx,
+            )
+            .on_click(cx.listener(|shell, _, window, cx| {
+                let Shell { chat, state, .. } = shell;
+                if chat.jump_to_next_message(state, window, cx) {
+                    shell.refresh_transcript(cx);
+                }
+            })),
+        )
+}
+
+fn render_transcript(
+    chat: &ChatPresentation,
+    state: &WorkspaceState,
+    short_window: bool,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let t = design::tokens(cx);
+    let nav = chat.nav_state(state, window, cx);
+    let following_tail = chat.list.is_following_tail();
+    let show_controls = nav.scrollable || !following_tail;
+    let is_rtl = design::is_rtl(cx);
     div()
         .id("chat-scroll-area")
         .role(Role::Log)
@@ -923,24 +1197,35 @@ fn render_transcript(chat: &ChatPresentation, cx: &mut Context<Shell>) -> impl I
             )
             .size_full(),
         )
+        .child(
+            gpui_kit::component::scroll::Scrollbar::vertical(&chat.list)
+                .id("chat-scrollbar")
+                .mode(gpui_kit::component::scroll::ScrollbarMode::Always)
+                .viewport_from_layout(),
+        )
         .child(design::scroll_edge(ScrollEnd::Top, &chat.list, cx))
         .child(design::scroll_edge(ScrollEnd::Bottom, &chat.list, cx))
-        .children((!chat.list.is_following_tail()).then(|| {
+        .children(show_controls.then(|| {
             h_flex()
                 .absolute()
                 .bottom(t.space.small)
-                .w_full()
-                .justify_center()
+                .when(is_rtl, |el| el.left(t.space.large).flex_row_reverse())
+                .when(!is_rtl, |el| el.right(t.space.large))
+                .items_center()
+                .gap(t.space.small)
                 .child(chat.covered.probe(&chat.list))
-                .child(
+                .children((!following_tail).then(|| {
                     design::floating_button("chat-jump-latest", "Jump to latest", cx)
-                        .icon(IconName::ChevronDown)
+                        .icon(IconName::ArrowDownToLine)
                         .small()
+                        .accessibility_label("Jump to latest")
+                        .tooltip("Jump to latest (Alt+End)")
                         .on_click(cx.listener(|shell, _, _, cx| {
                             shell.chat.follow_latest();
                             shell.refresh(cx);
-                        })),
-                )
+                        }))
+                }))
+                .child(render_nav_pill(&nav, short_window, cx))
         }))
 }
 
@@ -995,6 +1280,95 @@ pub(crate) fn render_chat_column(
         .pb(t.space.medium)
         .overflow_hidden()
         .drag_over::<gpui_kit::ExternalPaths>(move |style, _, _, _| style.bg(drop_highlight))
+        .capture_key_down(
+            cx.listener(|shell, event: &gpui_kit::KeyDownEvent, window, cx| {
+                if shell.chat_model_picker.is_some() || shell.skill_menu.help.is_some() {
+                    return;
+                }
+                let m = &event.keystroke.modifiers;
+                let alt_only = m.alt && !m.control && !m.shift && !m.platform && !m.function;
+                let shift_only = m.shift && !m.alt && !m.control && !m.platform && !m.function;
+                let handled = if alt_only {
+                    match event.keystroke.key.as_str() {
+                        "up" => {
+                            let Shell { chat, state, .. } = shell;
+                            chat.jump_to_prev_message(state, window, cx)
+                        }
+                        "down" => {
+                            let Shell { chat, state, .. } = shell;
+                            chat.jump_to_next_message(state, window, cx)
+                        }
+                        "home" | "pageup" => {
+                            if !shell.state.messages.is_empty() {
+                                let Shell { chat, state, .. } = shell;
+                                chat.jump_to_top(state, cx);
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        "end" | "pagedown" => {
+                            if !shell.chat.list.is_following_tail() {
+                                shell.chat.follow_latest();
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        _ => false,
+                    }
+                } else if shift_only {
+                    match event.keystroke.key.as_str() {
+                        "pageup" => shell.chat.scroll_page(true, window, cx),
+                        "pagedown" => shell.chat.scroll_page(false, window, cx),
+                        _ => false,
+                    }
+                } else {
+                    false
+                };
+                if handled {
+                    shell.refresh_transcript(cx);
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_key_down(
+            cx.listener(|shell, event: &gpui_kit::KeyDownEvent, window, cx| {
+                if shell.chat_model_picker.is_some()
+                    || shell.skill_menu.help.is_some()
+                    || shell.chat.composer_focused
+                    || event.keystroke.modifiers.modified()
+                {
+                    return;
+                }
+                let handled = match event.keystroke.key.as_str() {
+                    "pageup" => shell.chat.scroll_page(true, window, cx),
+                    "pagedown" => shell.chat.scroll_page(false, window, cx),
+                    "home" => {
+                        if !shell.state.messages.is_empty() {
+                            let Shell { chat, state, .. } = shell;
+                            chat.jump_to_top(state, cx);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    "end" => {
+                        if !shell.chat.list.is_following_tail() {
+                            shell.chat.follow_latest();
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    _ => false,
+                };
+                if handled {
+                    shell.refresh_transcript(cx);
+                    cx.stop_propagation();
+                }
+            }),
+        )
         .on_drop(
             cx.listener(|shell, paths: &gpui_kit::ExternalPaths, _, cx| {
                 shell.drop_on_chat(paths.paths().to_vec(), cx);
@@ -2312,6 +2686,8 @@ fn render_model_pill(
         .child(div().min_w_0().truncate().child(label))
 }
 
+mod navigation;
+
 #[cfg(test)]
 mod long_chats;
 
@@ -3584,6 +3960,235 @@ mod tests {
             let view = shell.read(cx);
             assert_eq!(view.chat.loaded_from, 0);
             assert!(message_indexes(&view.chat.rows).contains(&0));
+        })
+        .unwrap();
+    }
+
+    fn seed_long_thread(
+        cx: &mut TestAppContext,
+        count: usize,
+        words_per_msg: usize,
+    ) -> (gpui_kit::WindowHandle<Root>, Entity<Shell>) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(900.), px(700.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        let mut thread = sovra_core::ChatThread::new(session, sovra_core::Timestamp(1));
+        for i in 0..count {
+            let text = format!("msg-marker-{i} {}", "word ".repeat(words_per_msg));
+            thread.messages.push(if i % 2 == 0 {
+                ChatMessage::user(format!("u{i}"), text, "")
+            } else {
+                ChatMessage::assistant(format!("a{i}"), text, "", Vec::new())
+            });
+        }
+        events
+            .send_blocking(Event::ChatHistoryLoaded {
+                threads: vec![thread],
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        (window, shell)
+    }
+
+    #[gpui_kit::test]
+    fn jump_to_top_loads_all_earlier_messages_and_returns_to_first_message(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, shell) = seed_long_thread(cx, 40, 80);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-nav-pill").visible());
+            assert_eq!(shell.read(cx).chat.loaded_from, 40 - MESSAGE_WINDOW);
+            assert!(window.try_find("chat-jump-latest").is_none());
+
+            window.click("chat-jump-top", cx);
+            window.render_frame(cx);
+            let view = shell.read(cx);
+            assert_eq!(view.chat.loaded_from, 0);
+            assert_eq!(view.chat.list.logical_scroll_top().item_ix, 0);
+            assert_eq!(view.chat.list.logical_scroll_top().offset_in_item, px(0.));
+            assert!(!view.chat.list.is_following_tail());
+            assert!(window.find("chat-jump-latest").visible());
+            assert_eq!(window.find("chat-jump-top").disabled(), Some(true));
+            assert_eq!(window.find("chat-prev-message").disabled(), Some(true));
+            assert_eq!(
+                window.find("chat-nav-position").label(),
+                Some("Message 1 of 40")
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn prev_and_next_message_buttons_step_through_turns_and_segments(cx: &mut TestAppContext) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let window = cx.open_window(size(px(900.), px(480.)), |window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        let mut thread = sovra_core::ChatThread::new(session, sovra_core::Timestamp(1));
+        thread.messages.push(ChatMessage::user(
+            "u0",
+            format!("First question {}", "alpha ".repeat(80)),
+            "",
+        ));
+        let seg_text = format!(
+            "First part {}\n\nSecond part {}",
+            "beta ".repeat(260),
+            "gamma ".repeat(260)
+        );
+        thread
+            .messages
+            .push(ChatMessage::assistant("a1", seg_text, "", Vec::new()));
+        thread.messages.push(ChatMessage::user(
+            "u2",
+            format!("Follow-up {}", "delta ".repeat(120)),
+            "",
+        ));
+        events
+            .send_blocking(Event::ChatHistoryLoaded {
+                threads: vec![thread],
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.find("chat-nav-pill").visible());
+            assert!(shell.read(cx).chat.segment_count(1) >= 2);
+
+            window.click("chat-jump-top", cx);
+            window.render_frame(cx);
+            let msg_at = |shell: &Shell| match shell
+                .chat
+                .rows
+                .get(shell.chat.list.logical_scroll_top().item_ix)
+            {
+                Some(Row::Message { message, segment }) => Some((*message, *segment)),
+                _ => None,
+            };
+            assert_eq!(msg_at(shell.read(cx)), Some((0, 0)));
+
+            // Next steps from message 0 to segment 0 of message 1.
+            window.click("chat-next-message", cx);
+            window.render_frame(cx);
+            assert_eq!(msg_at(shell.read(cx)), Some((1, 0)));
+
+            // Next skips remaining segments of message 1 straight to message 2.
+            window.click("chat-next-message", cx);
+            window.render_frame(cx);
+            assert_eq!(msg_at(shell.read(cx)), Some((2, 0)));
+
+            // Prev returns to segment 0 of message 1, then message 0.
+            window.click("chat-prev-message", cx);
+            window.render_frame(cx);
+            assert_eq!(msg_at(shell.read(cx)), Some((1, 0)));
+
+            window.click("chat-prev-message", cx);
+            window.render_frame(cx);
+            assert_eq!(msg_at(shell.read(cx)), Some((0, 0)));
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn chat_keyboard_shortcuts_navigate_without_breaking_composer_typing(cx: &mut TestAppContext) {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let mut shell = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| Shell::new(0, window, cx));
+            shell = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let shell = shell.unwrap();
+        let session = shell.read_with(cx, |shell, _| shell.state.session_id.clone());
+        let mut thread = sovra_core::ChatThread::new(session, sovra_core::Timestamp(1));
+        for i in 0..24 {
+            let text = format!("key-msg-{i} {}", "word ".repeat(80));
+            thread.messages.push(if i % 2 == 0 {
+                ChatMessage::user(format!("ku{i}"), text, "")
+            } else {
+                ChatMessage::assistant(format!("ka{i}"), text, "", Vec::new())
+            });
+        }
+        events
+            .send_blocking(Event::ChatHistoryLoaded {
+                threads: vec![thread],
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let input = shell.read(cx).composer_input.clone();
+            input.update(cx, |input, cx| input.focus(window, cx));
+            window.render_frame(cx);
+        });
+        // Regular typing in the focused composer still appends text.
+        cx.simulate_keystrokes("h e l l o");
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert_eq!(shell.read(cx).composer_input.read(cx).value(), "hello");
+        });
+        // Alt+Home jumps to top even while composer is focused.
+        cx.simulate_keystrokes("alt-home");
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let view = shell.read(cx);
+            assert_eq!(view.chat.loaded_from, 0);
+            assert_eq!(view.chat.list.logical_scroll_top().item_ix, 0);
+            assert!(!view.chat.list.is_following_tail());
+        });
+        // Alt+Down steps to the next message.
+        cx.simulate_keystrokes("alt-down");
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let row = shell
+                .read(cx)
+                .chat
+                .rows
+                .get(shell.read(cx).chat.list.logical_scroll_top().item_ix)
+                .copied();
+            assert_eq!(
+                row,
+                Some(Row::Message {
+                    message: 1,
+                    segment: 0
+                })
+            );
+        });
+        // Alt+End returns to following the latest message.
+        cx.simulate_keystrokes("alt-end");
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            assert!(shell.read(cx).chat.list.is_following_tail());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn short_chat_hides_navigation_pill(cx: &mut TestAppContext) {
+        let (window, _shell) = seed_long_thread(cx, 2, 3);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("chat-nav-pill").is_none());
+            assert!(window.try_find("chat-jump-latest").is_none());
         })
         .unwrap();
     }

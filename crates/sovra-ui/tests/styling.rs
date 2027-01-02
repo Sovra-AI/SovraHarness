@@ -14,6 +14,8 @@ mod chat_ai_on_models;
 mod chat_ai_phone;
 #[path = "styling/chat_keyboard.rs"]
 mod chat_keyboard;
+#[path = "styling/chat_navigation.rs"]
+mod chat_navigation;
 #[path = "styling/code_agents.rs"]
 mod code_agents;
 #[path = "styling/code_console.rs"]
