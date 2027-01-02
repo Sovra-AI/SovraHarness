@@ -2152,7 +2152,10 @@ trigger the computer's speakers, media players, or desktop browser.
 desktop window. Cards contain a title, status and bounded rows of visible
 labels. Each entry in `places` carries `name`, optional `area` and
 `description`, and optional valid `latitude`/`longitude` degree pairs
-(capped at 24 places and sharing the 64 KiB allowance). Paired Android apps
+(capped at 24 places and sharing the 64 KiB allowance). The AI chose the `name`, and a
+phone sends it as the person's message when they ask about the place, so a name such as
+`/pay-bills` arrives without its `/`. Such a message does not count as typed by the
+person. Paired Android apps
 render these places with OpenStreetMap tiles (cached for 7 days) and `geo:`
 intents; paired iOS apps render them with native MapKit maps and **Open in
 Maps**. The phone treats places and other cards as read-only content with no URLs

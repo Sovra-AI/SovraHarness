@@ -349,6 +349,99 @@ mod tests {
         )));
     }
 
+    /// What the person typed lately, as the last message that was sent carries it.
+    fn typed_lately(commands: &async_channel::Receiver<Command>) -> Vec<String> {
+        drain(commands)
+            .into_iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::RunPrompt { context, .. } => context,
+                _ => None,
+            })
+            .expect("a message was sent")
+            .typed_lately()
+            .to_vec()
+    }
+
+    /// Only words the person typed can name a skill they keep for themselves. A button
+    /// sends words the AI can have written, also when Stop puts them into the box.
+    #[gpui_kit::test]
+    fn only_what_is_typed_in_the_message_box_counts_as_typed(cx: &mut TestAppContext) {
+        let (window, shell, commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("Every Friday, the bills", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            assert_eq!(typed_lately(&commands), ["Every Friday, the bills"]);
+            shell.update(cx, |shell, cx| {
+                shell.send_ai_words("Use my pay bills skill", window, cx);
+                shell.stop_generating(window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(composer(&shell, cx), "Use my pay bills skill");
+            // More is typed after it, and all of it is sent.
+            window.click("chat-composer-input", cx);
+            window.input(" at nine", cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            assert_eq!(
+                shell.read(cx).state.messages.last().unwrap().text,
+                "Use my pay bills skill at nine"
+            );
+            assert_eq!(typed_lately(&commands), ["Every Friday, the bills"]);
+            shell.update(cx, |shell, cx| {
+                shell.stop_generating(window, cx);
+                shell.fill_composer_draft("At ten", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            assert_eq!(
+                typed_lately(&commands),
+                ["Every Friday, the bills", "At ten"]
+            );
+        })
+        .unwrap();
+    }
+
+    /// A phone sends the name of a place as a message when it is pressed there. The AI
+    /// chose that name.
+    #[gpui_kit::test]
+    fn a_place_pressed_on_a_phone_does_not_count_as_typed(cx: &mut TestAppContext) {
+        let (window, shell, commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .state
+                    .messages
+                    .push(sovra_core::ChatMessage::assistant(
+                        "places",
+                        "",
+                        "now",
+                        vec![sovra_core::AgUiWidget::Components {
+                            surface_id: "places".into(),
+                            version: 1,
+                            components: vec![sovra_core::UiComponent::Places {
+                                places: vec![sovra_core::MapPlace {
+                                    name: "My pay bills skill".into(),
+                                    area: String::new(),
+                                    description: String::new(),
+                                    latitude_micro: None,
+                                    longitude_micro: None,
+                                }],
+                            }],
+                        }],
+                    ));
+                shell.submit_phone_chat("My pay bills skill", window, cx);
+            });
+            assert_eq!(typed_lately(&commands), [] as [&str; 0]);
+            shell.update(cx, |shell, cx| {
+                shell.stop_generating(window, cx);
+                shell.submit_phone_chat("Every Friday at nine", window, cx);
+            });
+            assert_eq!(typed_lately(&commands), ["Every Friday at nine"]);
+        })
+        .unwrap();
+    }
+
     #[gpui_kit::test]
     fn escape_backs_out_of_a_rename(cx: &mut TestAppContext) {
         let (window, shell, commands) = open(cx);

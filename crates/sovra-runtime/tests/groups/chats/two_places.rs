@@ -364,7 +364,7 @@ async fn a_phone_message_in_a_chat_for_work_is_not_handed_to_familys_computer() 
 
 /// The person's own skills: one that only they start.
 #[derive(Debug)]
-struct OwnSkills(sovra_core::skills::Skill);
+pub(super) struct OwnSkills(pub(super) sovra_core::skills::Skill);
 
 impl sovra_core::skills::SkillStore for OwnSkills {
     fn list(&self) -> Result<sovra_core::skills::SkillListing, sovra_core::skills::SkillError> {

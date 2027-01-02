@@ -1319,7 +1319,7 @@ fn render_clarify_chips(
                 .flex_wrap()
                 .gap(t.space.compact)
                 .children(chips.iter().enumerate().map(|(chip_idx, chip)| {
-                    let prompt = chip.prompt.clone();
+                    let prompt = chip.message();
                     let label = chip.label.clone();
                     design::button(("agui-chip", widget_idx * 100 + chip_idx), label, cx)
                         .small()

@@ -1102,8 +1102,10 @@ pub fn check_helper_may_resume(book: &ScheduleBook, id: &str) -> Result<(), Sche
 /// Refuses a helper that would start a skill only its person starts
 /// ([`crate::skills::Skill::only_when_picked`]) by way of a task. A task runs its words
 /// as if the person had typed them, so a helper may not write one that names such a
-/// skill, nor start or switch on a saved one that begins with it. `asked` is the message
-/// the helper is answering: a skill the person named there is theirs to have started.
+/// skill, nor start or switch on a saved one that begins with it. `asked` is what the
+/// person typed lately, one message each
+/// ([`crate::ConversationContext::typed_lately`]): a skill they named there is theirs to
+/// have started.
 ///
 /// Only for helpers. What the person does on the Schedules page, and tasks that come
 /// due, are never asked this.
@@ -1111,9 +1113,11 @@ pub fn check_helper_may_start_skill(
     book: &ScheduleBook,
     catalog: &crate::skills::SkillCatalog,
     command: &ScheduleCommand,
-    asked: &str,
+    asked: &[String],
 ) -> Result<(), ScheduleError> {
-    let unnamed = |skill: &&crate::skills::Skill| !catalog.names(asked, skill);
+    // Each message by itself: the end of one and the start of the next name nothing.
+    let unnamed =
+        |skill: &&crate::skills::Skill| !asked.iter().any(|words| catalog.names(words, skill));
     let skill = match command {
         ScheduleCommand::Create { prompt, send, .. } => {
             // A message to the person's own chat can come back as their words on another
@@ -1148,8 +1152,8 @@ pub fn check_helper_may_start_skill(
         Some(skill) => Err(ScheduleError(format!(
             "/{name} is a skill that only the person starts, so you cannot put it in a task or \
              start a task that uses it. Nothing was changed. Ask them to add that task, or to \
-             press Run now on it, on the Schedules page. Or they can ask you again with /{name} \
-             in their message.",
+             press Run now on it, on the Schedules page. Or they can type /{name} in their next \
+             message to you in Sovra.",
             name = skill.name
         ))),
     }
@@ -4468,8 +4472,9 @@ mod tests {
             session_id: None,
         };
         let resume = ScheduleCommand::Resume { id: id.clone() };
-        let may = |command: &ScheduleCommand, asked: &str| {
-            check_helper_may_start_skill(&book, &catalog, command, asked)
+        let may = |command: &ScheduleCommand, asked: &[&str]| {
+            let asked: Vec<String> = asked.iter().map(ToString::to_string).collect();
+            check_helper_may_start_skill(&book, &catalog, command, &asked)
         };
         for command in [
             task("/pay-bills now"),
@@ -4483,14 +4488,22 @@ mod tests {
             run,
             resume,
         ] {
-            let refused = may(&command, "Sort out the boiler bill")
+            let refused = may(&command, &["Sort out the boiler bill"])
                 .expect_err("not without the person")
                 .0;
             assert!(refused.contains("/pay-bills"), "{refused}");
             assert!(refused.contains("Schedules page"), "{refused}");
             // The person asked for that very skill.
-            assert_eq!(may(&command, "Use /pay-bills at nine"), Ok(()));
-            assert_eq!(may(&command, "Run my pay bills skill at nine"), Ok(()));
+            assert_eq!(may(&command, &["Use /pay-bills at nine"]), Ok(()));
+            assert_eq!(may(&command, &["Run my pay bills skill at nine"]), Ok(()));
+            // And was asked for the time before that.
+            assert_eq!(
+                may(&command, &["Every Friday run /pay-bills", "At 9"]),
+                Ok(())
+            );
+            // No message of theirs, and two that only name it when read as one.
+            assert!(may(&command, &[]).is_err());
+            assert!(may(&command, &["Add a skill", "Pay bills are late"]).is_err());
         }
         for fine in [
             task("Remind me to pay the bills"),
@@ -4501,7 +4514,11 @@ mod tests {
             // Stopping it starts nothing.
             ScheduleCommand::Pause { id },
         ] {
-            assert_eq!(may(&fine, "Sort out the boiler bill"), Ok(()), "{fine:?}");
+            assert_eq!(
+                may(&fine, &["Sort out the boiler bill"]),
+                Ok(()),
+                "{fine:?}"
+            );
         }
     }
 

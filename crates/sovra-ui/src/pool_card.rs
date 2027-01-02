@@ -50,7 +50,7 @@ pub(crate) fn render(
         h_flex().w_full().min_w_0().flex_wrap().child(
             design::primary_button(("pool-action", index), follow_up.clone(), cx)
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.send_prompt_text(&follow_up, window, cx);
+                    shell.send_ai_words(&follow_up, window, cx);
                 }))
                 .map(design::in_sight),
         ),

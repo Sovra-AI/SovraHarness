@@ -778,6 +778,38 @@ fn a_skill_kept_for_the_person_is_found_wherever_a_text_writes_its_shortcut() {
 }
 
 #[test]
+fn what_the_ai_wrote_for_a_button_starts_and_names_no_skill() {
+    let catalog = with_own_skills();
+    for (written, said) in [
+        ("/pay-bills now", "pay-bills now"),
+        ("  /PAY-BILLS", "  PAY-BILLS"),
+        ("/team /pay-bills now", "team pay-bills now"),
+        (
+            "First (/bills), then \"/test-pay-bills\".",
+            "First (bills), then \"test-pay-bills\".",
+        ),
+        ("每周五运行/pay-bills。", "每周五运行pay-bills。"),
+        ("/ /pay-bills", "/ pay-bills"),
+    ] {
+        let sent = without_shortcuts(written);
+        assert_eq!(sent, said);
+        assert!(catalog.picked_skill_started_by(&sent).is_none(), "{sent}");
+        assert_eq!(catalog.picked_skills_in(&sent).count(), 0, "{sent}");
+        assert!(!matches!(catalog.resolve(&sent), Ok(Some(_))), "{sent}");
+    }
+    for same in [
+        "Central Phuket",
+        "24/7 Pharmacy",
+        "Bar / Kitchen",
+        "https://example.com/pay-bills",
+        "~/Documents/notes.txt",
+        "",
+    ] {
+        assert_eq!(without_shortcuts(same), same);
+    }
+}
+
+#[test]
 fn the_person_names_a_skill_by_its_shortcut_or_beside_the_word_skill() {
     let catalog = with_own_skills();
     let pay = catalog.find("pay-bills").unwrap();
