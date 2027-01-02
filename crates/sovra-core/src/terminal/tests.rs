@@ -929,3 +929,62 @@ fn git_commands_that_lose_work_are_destructive() {
         assert!(!always_asks(&analysis.commands[0]), "{command}");
     }
 }
+
+/// "Always allow" on `curl` once, in a chat, was a way to the internet for every task
+/// that runs by itself, whatever the Web search switch says.
+#[test]
+fn a_task_kept_offline_asks_before_it_reads_a_web_page_whatever_is_always_allowed() {
+    let os = HostOs::Linux;
+    let saved = policy(&[
+        "curl",
+        "wget",
+        "docker exec",
+        "git",
+        "python3 get.py",
+        "rsync",
+        "cp",
+        "./backup.sh",
+    ]);
+    for command in [
+        "curl https://example.com/news",
+        "curl -s example.com/news",
+        "ls && wget example.com",
+        "git clone https://example.com/a.git",
+        "python3 get.py https://example.com",
+        "docker exec web curl example.com",
+    ] {
+        assert!(
+            matches!(
+                saved.evaluate(command, os),
+                Verdict::Run(AutoApproval::Rules(_))
+            ),
+            "{command}: as before for a chat, and with web search on"
+        );
+        let Verdict::Ask(card) = saved.evaluate_kept_offline(command, os) else {
+            panic!("{command} ran without asking");
+        };
+        assert!(card.risks.contains(&Risk::UsesNetwork), "{command}");
+        assert!(card.suggested_rules.is_empty(), "{command}");
+    }
+    // No rule: it asked already, and "Always allow" would be an empty promise.
+    let Verdict::Ask(card) = policy(&[]).evaluate_kept_offline("curl example.com", os) else {
+        panic!("it ran without asking");
+    };
+    assert!(card.suggested_rules.is_empty());
+    // What only reads, or copies files, or is the person's own program, is as before.
+    for command in [
+        "ls -la",
+        "grep https:// notes.txt",
+        "cp a b",
+        "rsync -a docs home:docs",
+        "git pull",
+        "./backup.sh",
+        "touch new",
+    ] {
+        assert_eq!(
+            saved.evaluate_kept_offline(command, os),
+            saved.evaluate(command, os),
+            "{command}"
+        );
+    }
+}

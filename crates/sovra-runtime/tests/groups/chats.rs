@@ -32,6 +32,8 @@ mod no_own_ai;
 mod task_words;
 #[path = "chats/two_places.rs"]
 mod two_places;
+#[path = "chats/web_search_off.rs"]
+mod web_search_off;
 #[path = "chats/written_down.rs"]
 mod written_down;
 

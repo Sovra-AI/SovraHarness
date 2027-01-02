@@ -71,6 +71,42 @@ pub(crate) async fn until_it_ends<T>(
     (ended, held)
 }
 
+/// Runs `run` to its end. What it sends through `relayed` goes on to `events`, and `first`
+/// is said before its words, or at its end when it has none.
+pub(crate) async fn after<T>(
+    first: &str,
+    run: impl Future<Output = T>,
+    relayed: &Receiver<Event>,
+    events: &Sender<Event>,
+) -> T {
+    let mut first = Some(first);
+    let mut pass_on = async |event: Event| {
+        if let Event::AgentChunk { session_id, .. } | Event::AgentCompleted { session_id } = &event
+            && let Some(text) = first.take()
+        {
+            let said = Event::AgentChunk {
+                session_id: session_id.clone(),
+                text: text.to_owned(),
+            };
+            let _ = events.send(said).await;
+        }
+        let _ = events.send(event).await;
+    };
+    let mut run = std::pin::pin!(run);
+    let ended = loop {
+        tokio::select! {
+            // Events first, so that they stay in order.
+            biased;
+            Ok(event) = relayed.recv() => pass_on(event).await,
+            ended = &mut run => break ended,
+        }
+    };
+    while let Ok(event) = relayed.try_recv() {
+        pass_on(event).await;
+    }
+    ended
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +156,36 @@ mod tests {
         assert_eq!(held.words(), "No workflow.");
         held.say(&events).await;
         assert_eq!(all(&seen), [chunk("No "), chunk("workflow."), completed()]);
+    }
+
+    #[tokio::test]
+    async fn what_comes_first_is_said_once_and_right_before_the_words() {
+        let working = Event::AgentReconnecting {
+            session_id: "chat".into(),
+        };
+        let error = Event::AgentError {
+            session_id: "chat".into(),
+            message: "The AI stopped responding.".into(),
+        };
+        let first = || chunk("First.");
+        for (sent, shown) in [
+            (
+                vec![working.clone(), chunk("No "), chunk("news."), completed()],
+                vec![working, first(), chunk("No "), chunk("news."), completed()],
+            ),
+            (vec![completed()], vec![first(), completed()]),
+            (vec![error.clone()], vec![error]),
+        ] {
+            let (relay, relayed) = crate::quiet_deadline::relay();
+            let (events, seen) = async_channel::unbounded();
+            let work = async {
+                for event in sent {
+                    relay.send(event).await.unwrap();
+                }
+            };
+            after("First.", work, &relayed, &events).await;
+            assert_eq!(all(&seen), shown);
+        }
     }
 
     #[tokio::test]

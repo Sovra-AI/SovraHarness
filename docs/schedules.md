@@ -251,9 +251,26 @@ with "Web search was off.", however long the switch was off. A one-off whose tim
 is more than an hour gone is finished; make a new task. A search already waiting
 to be tried again is kept or given up by the same hour.
 
-Other tasks follow the switch too. A prompt task, such as one that starts with
-`/web-search` or `/deep-research`, goes to the AI like a message you type, and the
-AI is given no web search while the switch is off.
+Tasks that ask the AI follow the switch too, and they do not wait. While it is off:
+
+- The AI gets no web search, no [Chrome helper](plugins.md#chrome) and no research
+  helper. Nobody is there to watch the browser window, so a task cannot use it to
+  look things up instead, also when its words name the browser or a web address.
+- A task that is a search or a page to open does not run. Examples are a task that
+  starts with `/web-search` or `/deep-research`, "Search the web for …" and "Open
+  bbc.co.uk and …". The run shows **Didn't finish** with "Web search is off, so this
+  task can’t look anything up. Turn it on in Settings under Memory & tools." It runs
+  again at its next time.
+- A task that may need something from the internet, such as the weather, runs without
+  it. Its answer starts with "Web search is off, so nothing was looked up on the
+  internet for this."
+- A [terminal command](terminal.md) that reads a web page, such as `curl`, asks each
+  time, also when you chose **Always allow** for it before. With nobody there to
+  answer, it does not run.
+
+The switch does not cover plugins and services you connected yourself, such as
+GitHub or Google. Each has its own switch, and a task can use them. It also does not
+cover what a program or script does by itself once you chose **Always allow** for it.
 
 ### When a message cannot go out
 

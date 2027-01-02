@@ -403,6 +403,32 @@ impl TerminalPolicy {
         })
     }
 
+    /// [`Self::evaluate`] for a task that runs by itself while the person switched web
+    /// search off. What they saved with "Always allow" does not let it read a web page
+    /// then. It is asked each time, and with nobody there it does not run.
+    pub fn evaluate_kept_offline(&self, command: &str, os: HostOs) -> Verdict {
+        let verdict = self.evaluate(command, os);
+        let analysis = analyse_for(command, os);
+        if !(analysis.commands.iter())
+            .any(|simple| !is_read_only(simple) && classify::reads_the_web(simple))
+        {
+            return verdict;
+        }
+        let mut risks = match verdict {
+            Verdict::Ask(prompt) => prompt.risks,
+            Verdict::Run(_) => Vec::new(),
+        };
+        for simple in &analysis.commands {
+            classify::risks(simple, os, &mut risks);
+        }
+        risks.push(Risk::UsesNetwork);
+        Verdict::Ask(ApprovalPrompt {
+            risks: sorted(risks),
+            // "Always allow" would not hold here, so the card does not offer it.
+            suggested_rules: Vec::new(),
+        })
+    }
+
     /// Adds rules, skipping duplicates. Returns whether anything changed.
     pub fn add_rules(&mut self, rules: &[AllowRule]) -> bool {
         let before = self.rules.len();

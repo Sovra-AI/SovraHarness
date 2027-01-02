@@ -9,6 +9,10 @@ use super::{
     ScheduleError, ScheduleItem, ScheduleRun, ScheduleStatus, TickEffect, Timestamp,
     follow_on_after_run, ran_on,
 };
+use crate::capabilities::{Capability, required_capabilities};
+use crate::chrome_helper::{begins_with_a_page, route_web_request};
+use crate::skills::Skill;
+use crate::web_search::{WEB_SEARCH_AGENT_ID, is_explicit_web_search};
 
 /// Whether a task may look something up online right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -145,6 +149,57 @@ pub fn next_look_at(item: &ScheduleItem, now: Timestamp, web: WebLookups) -> Opt
         | ScheduleCadence::Weekdays { .. }
         | ScheduleCadence::Weekly { .. } => given_up,
     }))
+}
+
+/// Why a task that asks the AI to search or to open a page did not run.
+pub const TASK_NEEDS_WEB_SEARCH: &str = "Web search is off, so this task can’t look anything up. Turn it on in Settings under Memory & tools.";
+/// Said before the answer of a task that may have needed the internet.
+pub const NOTHING_WAS_LOOKED_UP: &str = "Web search is off, so nothing was looked up on the internet for this. You can turn it on in Settings under Memory & tools.\n\n";
+
+/// What a task that asks the AI by itself needs from the internet, going by its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskNeedsWeb {
+    No,
+    /// It can be about something current, or only about the person's own things. The AI
+    /// does what it can without, and the answer says so.
+    Perhaps,
+    /// It is a search or a page to open, so without the internet nothing of it can be done.
+    Yes,
+}
+
+impl TaskNeedsWeb {
+    /// `skill` is the one the task starts with, and `prompt` is what the AI is sent.
+    pub fn of(prompt: &str, skill: Option<&Skill>) -> Self {
+        // The name of a task stands in front of its words, and says nothing by itself.
+        let prompt = (prompt.strip_prefix("[Schedule: "))
+            .and_then(|named| named.split_once("] "))
+            .map_or(prompt, |(_, words)| words);
+        if let Some(skill) = skill {
+            let searches = |tool: &String| tool == "web_search" || tool == WEB_SEARCH_AGENT_ID;
+            if crate::is_deep_research_skill(&skill.name)
+                || crate::skill_requests_deep_research(&skill.tools)
+                || !skill.tools.is_empty() && skill.tools.iter().all(searches)
+            {
+                return Self::Yes;
+            }
+            let asks_the_web =
+                |tool: &String| required_capabilities(tool).contains(&Capability::WebSearch);
+            if (skill.tools.iter()).any(|tool| searches(tool) || asks_the_web(tool)) {
+                return Self::Perhaps;
+            }
+        }
+        // "Remind me to check the weather" only has to say so.
+        let reminds = (prompt.to_lowercase().split(|c: char| !c.is_alphanumeric()))
+            .any(|word| matches!(word, "remind" | "reminder"));
+        let searches = is_explicit_web_search(prompt) || begins_with_a_page(prompt);
+        if searches && !reminds {
+            Self::Yes
+        } else if searches || !reminds && route_web_request(prompt).is_some() {
+            Self::Perhaps
+        } else {
+            Self::No
+        }
+    }
 }
 
 /// Refuses "run now" for a task that looks something up while it may not.
