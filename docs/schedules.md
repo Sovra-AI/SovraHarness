@@ -68,6 +68,15 @@ on WhatsApp or Telegram or ones from before this was added. If you did not name 
 skill, the AI cannot put it in a task, and cannot start or resume a task that begins
 with it. It tells you to do that here. Tasks you already have keep running.
 
+### On a computer without an AI of its own
+
+Your chats can [borrow an AI from a group](groups.md#ask-the-group-or-borrow-an-ai). A
+task that runs by itself cannot, because it is not certain which group may read it, and
+nobody is there to say so. The run is recorded as **Didn't finish** and tells you that.
+Connect an AI in **Models**, and the task can run. The same goes for a message that
+somebody else sends you on WhatsApp or Telegram: Sovra does not hand it to a group, and
+**Connections** says why.
+
 The page shows active and paused tasks, how many are on, how many ran today,
 and how many finished in the last 30 days, plus recent results and a timeline
 for 24 hours, 7 days or 30 days. A prompt task has **Run in chat**, **Pause**

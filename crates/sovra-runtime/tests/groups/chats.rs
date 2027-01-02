@@ -26,6 +26,8 @@ use sovra_runtime::ModelsConfig;
 mod marks;
 #[path = "chats/named_before.rs"]
 mod named_before;
+#[path = "chats/no_own_ai.rs"]
+mod no_own_ai;
 #[path = "chats/task_words.rs"]
 mod task_words;
 #[path = "chats/two_places.rs"]

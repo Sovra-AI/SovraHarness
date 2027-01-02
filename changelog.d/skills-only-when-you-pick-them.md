@@ -14,6 +14,9 @@
   written like a shortcut could start a skill. It is now sent without the `/`, also when
   you press a place on your phone. **Ask about this place** sends "Tell me about" and the
   name.
+- **Sovra says why a task has no AI.** On a computer that borrows an AI from a group, a
+  scheduled task and a message from somebody else are not handed to that group. Sovra now
+  says so, and that you can connect an AI in **Models**.
 - **In Code only you can name such a skill.** An `@` in a message from another session,
   in a command file or in Sovra's review of a goal no longer starts it. Only words you
   typed do, also for messages that wait and after a restart.

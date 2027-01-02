@@ -2230,7 +2230,28 @@ async fn serve(
                             match helper {
                                 Ok(helper) => (Some(helper), None),
                                 Err(none) => {
-                                    let message = none.hint().map_or(message, str::to_owned);
+                                    let asked = if schedules.is_unattended(&session_id) {
+                                        groups::AskedBy::Task
+                                    } else if private_access {
+                                        groups::AskedBy::Person
+                                    } else {
+                                        groups::AskedBy::SomebodyElse
+                                    };
+                                    let hint = none.hint(asked);
+                                    // The chat window never sees what belongs to a linked
+                                    // chat, so Connections says it.
+                                    if let (groups::AskedBy::SomebodyElse, Some(hint)) =
+                                        (asked, hint)
+                                    {
+                                        let _ = events
+                                            .send(Event::Connections(
+                                                sovra_core::ConnectionEvent::Notice(format!(
+                                                    "Could not answer a message: {hint}"
+                                                )),
+                                            ))
+                                            .await;
+                                    }
+                                    let message = hint.map_or(message, str::to_owned);
                                     // A scheduled run with no AI did nothing; record it as
                                     // not finished before the completion below could count
                                     // it as a success.
