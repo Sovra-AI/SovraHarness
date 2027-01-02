@@ -45,7 +45,7 @@
       }
     },
     {
-      "target": "624574379ddb692c",
+      "target": "2c35e821dcffafa1",
       "visible": true,
       "bounds": {
         "x": 0.0,
@@ -77,7 +77,7 @@
       }
     },
     {
-      "target": "4b3a0659f7245941",
+      "target": "87bf8c7d555e5eae",
       "label": "Collapse sidebar",
       "role": "Button",
       "visible": true,
@@ -105,11 +105,11 @@
         "x": 272.0,
         "y": 50.0,
         "width": 992.0,
-        "height": 23497.0
+        "height": 23326.5
       }
     },
     {
-      "target": "9bfab893ab98bafe",
+      "target": "158892fa5873a61f",
       "label": "Start a fresh conversation",
       "role": "Button",
       "visible": true,
@@ -121,7 +121,7 @@
       }
     },
     {
-      "target": "a264e31fc579e78b",
+      "target": "efccf13ebc3fd723",
       "label": "Chat",
       "role": "Button",
       "visible": true,
@@ -134,7 +134,7 @@
       }
     },
     {
-      "target": "12b8de3e352cb0e7",
+      "target": "0741c543e99f7db4",
       "label": "Sidebar navigation",
       "role": "ScrollView",
       "visible": true,
@@ -146,7 +146,7 @@
       }
     },
     {
-      "target": "814c31ff2c687590",
+      "target": "4e81a4e4721c2c6e",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -156,7 +156,7 @@
       }
     },
     {
-      "target": "fb304ad254220497",
+      "target": "fda678626ec8980b",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -166,7 +166,7 @@
       }
     },
     {
-      "target": "20c3887990fa326f",
+      "target": "eeec23d5c926a340",
       "label": "Projects",
       "role": "Button",
       "visible": true,
@@ -179,7 +179,7 @@
       }
     },
     {
-      "target": "fa11f35f5f5c052c",
+      "target": "ac5ca32aea8ddab4",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -189,7 +189,7 @@
       }
     },
     {
-      "target": "9a009f50dc502a67",
+      "target": "35a0c327db42392c",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -221,7 +221,7 @@
       }
     },
     {
-      "target": "8497059561db289c",
+      "target": "b00c1d5add2c36e0",
       "label": "Code",
       "role": "Button",
       "visible": true,
@@ -234,7 +234,7 @@
       }
     },
     {
-      "target": "90d81538fd7ede7b",
+      "target": "61a77c8a31ffabc0",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -244,7 +244,7 @@
       }
     },
     {
-      "target": "9e90fd72dec1bcdf",
+      "target": "f4de28c106c7cdc7",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -254,7 +254,7 @@
       }
     },
     {
-      "target": "9aec412118143353",
+      "target": "acb2bc775fb52d90",
       "label": "Skills",
       "role": "Button",
       "visible": true,
@@ -267,7 +267,7 @@
       }
     },
     {
-      "target": "6746acf860e14574",
+      "target": "6be229eba95b7a48",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -277,7 +277,7 @@
       }
     },
     {
-      "target": "83879a93bc0c401c",
+      "target": "b2d2eab97ba057d2",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -323,7 +323,7 @@
       }
     },
     {
-      "target": "491075da78794df7",
+      "target": "ed3d2adfaf9a5572",
       "label": "Plugins",
       "role": "Button",
       "visible": true,
@@ -336,7 +336,7 @@
       }
     },
     {
-      "target": "71f4ac7f1243e423",
+      "target": "f96d22bba127557d",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -346,7 +346,7 @@
       }
     },
     {
-      "target": "17d4798426a5527c",
+      "target": "fb57248297144b21",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -357,7 +357,7 @@
     },
     {
       "target": "1246ef96dfce6ccf",
-      "label": "131 skills ready to use. In chat, type / to pick one, or /help to come back here.",
+      "label": "130 skills ready to use. In chat, type / to pick one, or /help to come back here.",
       "visible": true,
       "bounds": {
         "x": 297.0,
@@ -387,7 +387,7 @@
       }
     },
     {
-      "target": "7d031f023776ff46",
+      "target": "d5ca61f7d6d395bd",
       "label": "Team",
       "role": "Button",
       "visible": true,
@@ -400,7 +400,7 @@
       }
     },
     {
-      "target": "897c6d885363c059",
+      "target": "de5d4a82d1802dd2",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -410,7 +410,7 @@
       }
     },
     {
-      "target": "8d46e1cc98250264",
+      "target": "cb9bdd73908bdac6",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -420,7 +420,7 @@
       }
     },
     {
-      "target": "5c94bfdc7bfbc52b",
+      "target": "0e0cae98586ced87",
       "label": "Artifacts",
       "role": "Button",
       "visible": true,
@@ -433,7 +433,7 @@
       }
     },
     {
-      "target": "b34a797390fc7985",
+      "target": "7267b101c5152c0f",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -443,7 +443,7 @@
       }
     },
     {
-      "target": "9dcbf998fda71911",
+      "target": "0df0f0cf3e391089",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -453,7 +453,7 @@
       }
     },
     {
-      "target": "027c4f3c5e9542bd",
+      "target": "61618084125e3ed9",
       "label": "Schedules",
       "role": "Button",
       "visible": true,
@@ -466,7 +466,7 @@
       }
     },
     {
-      "target": "7e3c5f8015264ff8",
+      "target": "84b399840446b0cc",
       "label": "2",
       "visible": true,
       "bounds": {
@@ -477,7 +477,7 @@
       }
     },
     {
-      "target": "01dd61e8d1888924",
+      "target": "7b1d3182992980c6",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -487,7 +487,7 @@
       }
     },
     {
-      "target": "f9e634d3290d6926",
+      "target": "0029684e8626123a",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -498,7 +498,7 @@
     },
     {
       "target": "f2a3450cc5dc99f6",
-      "label": "All skills, 131 skills",
+      "label": "All skills, 130 skills",
       "role": "Button",
       "visible": true,
       "checked": true,
@@ -560,7 +560,7 @@
     },
     {
       "target": "b8bb6e0056fd31b8",
-      "label": "AI helpers, 22 skills",
+      "label": "AI helpers, 23 skills",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -572,7 +572,7 @@
       }
     },
     {
-      "target": "79bc31ca1fa4e526",
+      "target": "fb34ac26513b8fcb",
       "label": "Workflows",
       "role": "Button",
       "visible": true,
@@ -585,7 +585,7 @@
       }
     },
     {
-      "target": "727489010766a769",
+      "target": "e5587d38b6d65b06",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -595,7 +595,7 @@
       }
     },
     {
-      "target": "1b27e2a32381bee6",
+      "target": "2139aca991589b40",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -619,7 +619,7 @@
     },
     {
       "target": "73a43b3e990d89fc",
-      "label": "Quick actions, 90 skills",
+      "label": "Quick actions, 88 skills",
       "role": "Button",
       "visible": true,
       "checked": false,
@@ -644,7 +644,7 @@
       }
     },
     {
-      "target": "698bba22721f8373",
+      "target": "27ee2bec21707e5c",
       "label": "Groups",
       "role": "Button",
       "visible": true,
@@ -657,7 +657,7 @@
       }
     },
     {
-      "target": "db0740f5c0959f0a",
+      "target": "4eb03def68bc09ee",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -667,7 +667,7 @@
       }
     },
     {
-      "target": "a68253902a552a4d",
+      "target": "4133ca484ab8858e",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -677,7 +677,7 @@
       }
     },
     {
-      "target": "454eced1d7cdc0e4",
+      "target": "83ca75da1b59922f",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -687,7 +687,7 @@
       }
     },
     {
-      "target": "b4b873077bd1a597",
+      "target": "ebd81e58b2060134",
       "label": "Models",
       "role": "Button",
       "visible": true,
@@ -700,7 +700,7 @@
       }
     },
     {
-      "target": "f6fcd2ef2b3e6cbc",
+      "target": "9421df00a877df19",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -710,7 +710,7 @@
       }
     },
     {
-      "target": "c5e499166f9dd2a3",
+      "target": "0bac9d0d6c701e52",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -720,7 +720,7 @@
       }
     },
     {
-      "target": "200066ab22f6bab6",
+      "target": "f8e1903b067c8b68",
       "label": "Training",
       "role": "Button",
       "visible": true,
@@ -733,7 +733,7 @@
       }
     },
     {
-      "target": "4c37807a4c7fe0c8",
+      "target": "8a8570988287a9e5",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -743,7 +743,7 @@
       }
     },
     {
-      "target": "896eb05a0a5d821d",
+      "target": "b6fcf4f06303a7ae",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -753,7 +753,7 @@
       }
     },
     {
-      "target": "18b3c2c8defdeeb6",
+      "target": "702b1c037ed37d81",
       "visible": true,
       "bounds": {
         "x": 272.0,
@@ -763,7 +763,7 @@
       }
     },
     {
-      "target": "faa055314c5464e0",
+      "target": "83eb0165ff915097",
       "label": "Knowledge",
       "role": "Button",
       "visible": true,
@@ -776,7 +776,7 @@
       }
     },
     {
-      "target": "76a9f1d9e856d16d",
+      "target": "6fa73b6812ab4716",
       "label": "Search the live web\nCurrent information or sourced web research is needed.\nExample: “What are three easy, healthy Mediterranean dinner ideas?”",
       "role": "Note",
       "visible": true,
@@ -788,7 +788,7 @@
       }
     },
     {
-      "target": "2a348c286d78489a",
+      "target": "bdd46f0a07684cc6",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -798,7 +798,7 @@
       }
     },
     {
-      "target": "c1359ff475a128d3",
+      "target": "136fb55b2287d2fb",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -808,7 +808,7 @@
       }
     },
     {
-      "target": "b0674e547a9543c8",
+      "target": "6489b76530e89ff8",
       "label": "Connections",
       "role": "Button",
       "visible": true,
@@ -821,7 +821,7 @@
       }
     },
     {
-      "target": "7c16d4d07cb4ef77",
+      "target": "6b4a834d61894bc1",
       "visible": true,
       "bounds": {
         "x": 38.0,
@@ -831,7 +831,7 @@
       }
     },
     {
-      "target": "6472e09202c53264",
+      "target": "7fd37291a33424fb",
       "visible": true,
       "bounds": {
         "x": 16.0,
@@ -841,7 +841,7 @@
       }
     },
     {
-      "target": "8f40f7855c88dc28",
+      "target": "0f82fdc483abe14e",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -851,7 +851,7 @@
       }
     },
     {
-      "target": "76900f8c539db5a1",
+      "target": "4eb51475dd4d342a",
       "visible": true,
       "bounds": {
         "x": 33.0,
@@ -861,7 +861,7 @@
       }
     },
     {
-      "target": "0af0971574357019",
+      "target": "7fd393542b5aaeb1",
       "label": "Search chats",
       "role": "TextInput",
       "visible": true,
@@ -873,7 +873,7 @@
       }
     },
     {
-      "target": "183affb8add964c3",
+      "target": "e347815b5ec3d3a9",
       "label": "Filter conversations",
       "role": "RadioGroup",
       "visible": true,
@@ -885,7 +885,7 @@
       }
     },
     {
-      "target": "b5813f51f0f2b207",
+      "target": "42c27d86ff0c1c3b",
       "label": "Chats",
       "role": "Button",
       "visible": true,
@@ -897,7 +897,7 @@
       }
     },
     {
-      "target": "6cf8fb9486317b98",
+      "target": "d2248b3edfcf9442",
       "label": "Scheduled",
       "role": "Button",
       "visible": true,
@@ -909,7 +909,7 @@
       }
     },
     {
-      "target": "b17be4a346315d31",
+      "target": "e21d7ef658fa5112",
       "visible": true,
       "bounds": {
         "x": 289.0,
@@ -919,7 +919,7 @@
       }
     },
     {
-      "target": "00a3a6348220bcc3",
+      "target": "ab8fcc490a29259a",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -929,7 +929,7 @@
       }
     },
     {
-      "target": "747a9ac1d4a35b1c",
+      "target": "fa0a9ff79a66a136",
       "visible": true,
       "bounds": {
         "x": 8.0,
@@ -939,7 +939,7 @@
       }
     },
     {
-      "target": "bbb23b003ec1b048",
+      "target": "b146454215dbb091",
       "label": "Try in chat: Search the live web",
       "role": "Button",
       "visible": true,
@@ -951,7 +951,7 @@
       }
     },
     {
-      "target": "29903e8250ee7b69",
+      "target": "f0d9a625bf2c4cc0",
       "label": "Help and examples for Search the live web",
       "role": "Button",
       "visible": true,
@@ -963,7 +963,7 @@
       }
     },
     {
-      "target": "ee8f60ffbc3f3ae2",
+      "target": "19772f1d93b8dccc",
       "label": "Try the example",
       "role": "Button",
       "visible": true,
@@ -975,7 +975,7 @@
       }
     },
     {
-      "target": "b03a6b0a5319d41b",
+      "target": "ec973e3c540ca721",
       "label": "Take a guided tour",
       "role": "Button",
       "visible": true,
@@ -987,7 +987,7 @@
       }
     },
     {
-      "target": "82ec98eb95aa7f57",
+      "target": "d7f543863d35d352",
       "label": "Account & security",
       "role": "Button",
       "visible": true,
@@ -1031,7 +1031,7 @@
       }
     },
     {
-      "target": "c03eff81f895bd10",
+      "target": "49862b451b07f967",
       "label": "Settings",
       "role": "Button",
       "visible": false,
@@ -1044,7 +1044,7 @@
       }
     },
     {
-      "target": "c1c1e61f843d460b",
+      "target": "bad1d197f9b50899",
       "visible": false,
       "bounds": {
         "x": 38.0,
@@ -1054,7 +1054,7 @@
       }
     },
     {
-      "target": "98d241dbea202ae8",
+      "target": "fa08933e4127e1d0",
       "visible": false,
       "bounds": {
         "x": 16.0,
@@ -1064,7 +1064,7 @@
       }
     },
     {
-      "target": "34727442b65bbf61",
+      "target": "530b598a21891a46",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1074,7 +1074,7 @@
       }
     },
     {
-      "target": "676de65d2c72f096",
+      "target": "e79b2bdcf8639502",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1084,7 +1084,7 @@
       }
     },
     {
-      "target": "ed5a2fa9d8e1331c",
+      "target": "706ed1b9468ffe5d",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1094,7 +1094,7 @@
       }
     },
     {
-      "target": "1f6a9a7b464acf95",
+      "target": "89b602778286f9aa",
       "label": "Read and change records in a local database\nFind your lists, save and edit records, or archive and restore them in SQLite or MySQL.\nExample: “Show me the recipes I saved in SQLite”",
       "role": "Note",
       "visible": false,
@@ -1106,7 +1106,7 @@
       }
     },
     {
-      "target": "2774bd6244f3d275",
+      "target": "62ce4d9d3b0f0eda",
       "label": "Save work to your library\nKeeping a complete document, code sample, diagram or other result in the artifact library.\nExample: “Our family trip packing checklist”",
       "role": "Note",
       "visible": false,
@@ -1118,7 +1118,7 @@
       }
     },
     {
-      "target": "d94d77532c2135d1",
+      "target": "5cb3688183bf60da",
       "label": "Read & explain attached files\nAsk Sovra or a helper to read, search or compare files attached to your current message.\nExample: “Summarize the main points of this document in plain English”",
       "role": "Note",
       "visible": false,
@@ -1130,7 +1130,7 @@
       }
     },
     {
-      "target": "3d5ede0f58832b23",
+      "target": "a354e99bdc5a2b9d",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1140,7 +1140,7 @@
       }
     },
     {
-      "target": "0bc15e88667c1a79",
+      "target": "ea37cbad997ea6bc",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1150,7 +1150,7 @@
       }
     },
     {
-      "target": "0d73a2dd38ee90c0",
+      "target": "0163a89bb51f8faa",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1160,7 +1160,7 @@
       }
     },
     {
-      "target": "515b90c8ec96d648",
+      "target": "c972b11782811efe",
       "label": "Try in chat: Read and change records in a local database",
       "role": "Button",
       "visible": false,
@@ -1172,7 +1172,7 @@
       }
     },
     {
-      "target": "dc18d33ec8a2ee9b",
+      "target": "cfc1295816b27144",
       "label": "Try in chat: Save work to your library",
       "role": "Button",
       "visible": false,
@@ -1184,7 +1184,7 @@
       }
     },
     {
-      "target": "58cc5398382ecc74",
+      "target": "9e1f01626022c77b",
       "label": "Try in chat: Read & explain attached files",
       "role": "Button",
       "visible": false,
@@ -1196,7 +1196,7 @@
       }
     },
     {
-      "target": "85c6938b772aa4a3",
+      "target": "9ba781bae671921b",
       "label": "Help and examples for Read and change records in a local database",
       "role": "Button",
       "visible": false,
@@ -1208,7 +1208,7 @@
       }
     },
     {
-      "target": "69f1e174dbed4b90",
+      "target": "200bdf252a41349d",
       "label": "Help and examples for Save work to your library",
       "role": "Button",
       "visible": false,
@@ -1220,7 +1220,7 @@
       }
     },
     {
-      "target": "4da02d17f1515c6c",
+      "target": "be67c4f271f6b115",
       "label": "Help and examples for Read & explain attached files",
       "role": "Button",
       "visible": false,
@@ -1232,7 +1232,7 @@
       }
     },
     {
-      "target": "f9a0da4156527435",
+      "target": "cccc310fa834ded6",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -1244,625 +1244,13 @@
       }
     },
     {
-      "target": "d36c67eb1d18e770",
+      "target": "410583caa05f0935",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
         "y": 1213.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "42e894dcba514e87",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1213.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3e7f3057fe505e9f",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1282.5,
-        "width": 320.0,
-        "height": 556.0
-      }
-    },
-    {
-      "target": "c8d3e48527aee72d",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 1282.5,
-        "width": 320.0,
-        "height": 556.0
-      }
-    },
-    {
-      "target": "e1a7974315ae49ef",
-      "visible": false,
-      "bounds": {
-        "x": 944.0,
-        "y": 1282.5,
-        "width": 320.0,
-        "height": 556.0
-      }
-    },
-    {
-      "target": "7576919ed997f570",
-      "label": "Find answers in your folders\nAsk in your own words. Sovra reads the folders you connected and shows the sentence it found, without you naming a file. In a project chat, ask about linked documents to get file names and extracted line references. On Your folders, press Save this answer to keep that wording, the file, the lines, and the day that version was read. A later edit of the file does not replace what you saved.\nExample: “Find my CV, even if the file is called Resume or Profile”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1299.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "f027bcb75d2c1573",
-      "label": "Connect people & topics in your files\nFind connections between people, projects and dates in your files, with the original passages for you to check before saving.\nExample: “Connect the people and key dates across these project notes”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1299.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "0092baafc7de87c5",
-      "label": "Explore how things in your files connect\nBrowse the links Sovra saved in Knowledge → Map, follow people and projects, and read the original wording they come from.\nExample: “Who and what is connected to our greenhouse project?”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1299.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "acc85ea821f9e1a9",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1444.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "cfb56a65d3deb21c",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1444.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "dbdf0453e7e0fab0",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1633.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "1c58f6e690bd4cc6",
-      "label": "Try in chat: Find answers in your folders",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1697.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "80500a53226b1e95",
-      "label": "Try in chat: Connect people & topics in your files",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1697.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "c93b500630b9d80b",
-      "label": "Try in chat: Explore how things in your files connect",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1697.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0c1d5614912fe53d",
-      "label": "Help and examples for Find answers in your folders",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1741.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0f2992a8c37402d9",
-      "label": "Help and examples for Connect people & topics in your files",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1741.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3d9511b530505bba",
-      "label": "Help and examples for Explore how things in your files connect",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1741.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "47412085edcfa503",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1785.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3e5cefde6b34a2bf",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1785.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "729925ac049cd5c0",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1785.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3b7a6bcf448f3775",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 1854.5,
-        "width": 320.0,
-        "height": 409.0
-      }
-    },
-    {
-      "target": "8811d993b62c27d1",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 1854.5,
-        "width": 320.0,
-        "height": 409.0
-      }
-    },
-    {
-      "target": "b46f01a175bafbfa",
-      "visible": false,
-      "bounds": {
-        "x": 944.0,
-        "y": 1854.5,
-        "width": 320.0,
-        "height": 409.0
-      }
-    },
-    {
-      "target": "3dec90324b065efc",
-      "label": "See what's in your folders\nAsk what your connected folders hold: the kinds of files, the parts of life they cover, and the measurements, dates, tables and connections Sovra found in them, each with the line it came from.\nExample: “What measurements and dates are in my garden spreadsheets?”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 1871.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "6ab38d70cb0849d3",
-      "label": "List & count files in your folders\nList, count and filter files across your connected folders without needing exact capitalization.\nExample: “Show all PDFs and spreadsheets in my connected folders”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 1871.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "400cf5a9dc1e8e60",
-      "label": "See what changed in a file over time\nInspect recorded changes, extraction provenance and historical source passages.\nExample: “What changed in our budget notes recently?”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1871.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "c7801ad56ea91941",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 1995.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "d07f38abce212ff1",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2016.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "ab509590ea0ef13c",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2058.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "d7db18aee6535406",
-      "label": "Try in chat: See what's in your folders",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2122.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "e14401d33f6cc11c",
-      "label": "Try in chat: List & count files in your folders",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2122.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "61913d4c1368ab1d",
-      "label": "Try in chat: See what changed in a file over time",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2122.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "d04f173c80c34479",
-      "label": "Help and examples for See what's in your folders",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2166.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "34cfe64df7f60bbd",
-      "label": "Help and examples for List & count files in your folders",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2166.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "7fd8d9b9bb98dfc8",
-      "label": "Help and examples for See what changed in a file over time",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2166.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "907eb527ac4d6fb2",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2210.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "229769290d68c4d1",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2210.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "403078ab4c6844a3",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2210.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0de86bd90dd6ea89",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 2368.0,
-        "width": 320.0,
-        "height": 424.0
-      }
-    },
-    {
-      "target": "702b1c037ed37d81",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 2368.0,
-        "width": 320.0,
-        "height": 424.0
-      }
-    },
-    {
-      "target": "706ed1b9468ffe5d",
-      "visible": false,
-      "bounds": {
-        "x": 944.0,
-        "y": 2368.0,
-        "width": 320.0,
-        "height": 424.0
-      }
-    },
-    {
-      "target": "28a6aae85df7125e",
-      "label": "Build a screen of your own\nSomeone wants a live screen inside Sovra made for them, such as a dashboard, board, tracker or form over their connected services or their own entries.\nShow my open court cases as a board, with anything due this week at the top. Keep it, change it later by asking, or throw it away.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2385.0,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "6fa73b6812ab4716",
-      "label": "Run your website on this computer\nOpen saved web pages or build React, Vue and other frontend website projects on this computer. Keep source together in folders and favorites.\nExample: “Run the garden club website we just made”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2385.0,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "5cb3688183bf60da",
-      "label": "Do things on your computer for you\nA task needs commands run on this computer: checking disk space, running a project's tests, organising files or installing a tool. Sovra asks before anything that changes your computer.\nExample: “How much free space is left on my computer?”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2385.0,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "b4f0b895833f9609",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2551.0,
-        "width": 286.0,
-        "height": 80.0
-      }
-    },
-    {
-      "target": "e21d7ef658fa5112",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2551.0,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "0163a89bb51f8faa",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2572.0,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "62c8d615ae2893eb",
-      "label": "Try in chat: Build a screen of your own",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2651.0,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "b146454215dbb091",
-      "label": "Try in chat: Run your website on this computer",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2651.0,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "9e1f01626022c77b",
-      "label": "Try in chat: Do things on your computer for you",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2651.0,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "7e9e69d59f9764b9",
-      "label": "Help and examples for Build a screen of your own",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2695.0,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "f0d9a625bf2c4cc0",
-      "label": "Help and examples for Run your website on this computer",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2695.0,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "be67c4f271f6b115",
-      "label": "Help and examples for Do things on your computer for you",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 2695.0,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "0c9d89682e7effa8",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 2739.0,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "19772f1d93b8dccc",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 2739.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -1874,13 +1262,625 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
+        "y": 1213.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "18b3c2c8defdeeb6",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 1282.5,
+        "width": 320.0,
+        "height": 556.0
+      }
+    },
+    {
+      "target": "ed5a2fa9d8e1331c",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 1282.5,
+        "width": 320.0,
+        "height": 556.0
+      }
+    },
+    {
+      "target": "3e7f3057fe505e9f",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 1282.5,
+        "width": 320.0,
+        "height": 556.0
+      }
+    },
+    {
+      "target": "76a9f1d9e856d16d",
+      "label": "Find answers in your folders\nAsk in your own words. Sovra reads the folders you connected and shows the sentence it found, without you naming a file. In a project chat, ask about linked documents to get file names and extracted line references. On Your folders, press Save this answer to keep that wording, the file, the lines, and the day that version was read. A later edit of the file does not replace what you saved.\nExample: “Find my CV, even if the file is called Resume or Profile”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1299.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "d94d77532c2135d1",
+      "label": "Connect people & topics in your files\nFind connections between people, projects and dates in your files, with the original passages for you to check before saving.\nExample: “Connect the people and key dates across these project notes”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1299.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "7576919ed997f570",
+      "label": "Explore how things in your files connect\nBrowse the links Sovra saved in Knowledge → Map, follow people and projects, and read the original wording they come from.\nExample: “Who and what is connected to our greenhouse project?”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1299.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "0d73a2dd38ee90c0",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1444.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "dbdf0453e7e0fab0",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1444.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "b17be4a346315d31",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1633.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "bbb23b003ec1b048",
+      "label": "Try in chat: Find answers in your folders",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1697.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "58cc5398382ecc74",
+      "label": "Try in chat: Connect people & topics in your files",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1697.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "1c58f6e690bd4cc6",
+      "label": "Try in chat: Explore how things in your files connect",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1697.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "29903e8250ee7b69",
+      "label": "Help and examples for Find answers in your folders",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1741.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "4da02d17f1515c6c",
+      "label": "Help and examples for Connect people & topics in your files",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1741.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0c1d5614912fe53d",
+      "label": "Help and examples for Explore how things in your files connect",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1741.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "ee8f60ffbc3f3ae2",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1785.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "42e894dcba514e87",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1785.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "47412085edcfa503",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1785.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c8d3e48527aee72d",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 1854.5,
+        "width": 320.0,
+        "height": 409.0
+      }
+    },
+    {
+      "target": "e1a7974315ae49ef",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 1854.5,
+        "width": 320.0,
+        "height": 409.0
+      }
+    },
+    {
+      "target": "3b7a6bcf448f3775",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 1854.5,
+        "width": 320.0,
+        "height": 409.0
+      }
+    },
+    {
+      "target": "f027bcb75d2c1573",
+      "label": "See what's in your folders\nAsk what your connected folders hold: the kinds of files, the parts of life they cover, and the measurements, dates, tables and connections Sovra found in them, each with the line it came from.\nExample: “What measurements and dates are in my garden spreadsheets?”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 1871.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "0092baafc7de87c5",
+      "label": "List & count files in your folders\nList, count and filter files across your connected folders without needing exact capitalization.\nExample: “Show all PDFs and spreadsheets in my connected folders”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 1871.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "3dec90324b065efc",
+      "label": "See what changed in a file over time\nInspect recorded changes, extraction provenance and historical source passages.\nExample: “What changed in our budget notes recently?”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1871.5,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "ab509590ea0ef13c",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 1995.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "cfb56a65d3deb21c",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2016.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "acc85ea821f9e1a9",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2058.5,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "80500a53226b1e95",
+      "label": "Try in chat: See what's in your folders",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2122.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "c93b500630b9d80b",
+      "label": "Try in chat: List & count files in your folders",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2122.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d7db18aee6535406",
+      "label": "Try in chat: See what changed in a file over time",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2122.5,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0f2992a8c37402d9",
+      "label": "Help and examples for See what's in your folders",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2166.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3d9511b530505bba",
+      "label": "Help and examples for List & count files in your folders",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2166.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d04f173c80c34479",
+      "label": "Help and examples for See what changed in a file over time",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2166.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3e5cefde6b34a2bf",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2210.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "729925ac049cd5c0",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2210.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "907eb527ac4d6fb2",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2210.5,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "a01565f35ff21554",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 2368.0,
+        "width": 320.0,
+        "height": 424.0
+      }
+    },
+    {
+      "target": "676de65d2c72f096",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 2368.0,
+        "width": 320.0,
+        "height": 424.0
+      }
+    },
+    {
+      "target": "0de86bd90dd6ea89",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 2368.0,
+        "width": 320.0,
+        "height": 424.0
+      }
+    },
+    {
+      "target": "23cfd909890c6390",
+      "label": "Build a screen of your own\nSomeone wants a live screen inside Sovra made for them, such as a dashboard, board, tracker or form over their connected services or their own entries.\nShow my open court cases as a board, with anything due this week at the top. Keep it, change it later by asking, or throw it away.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2385.0,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "2774bd6244f3d275",
+      "label": "Run your website on this computer\nOpen saved web pages or build React, Vue and other frontend website projects on this computer. Keep source together in folders and favorites.\nExample: “Run the garden club website we just made”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2385.0,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "28a6aae85df7125e",
+      "label": "Do things on your computer for you\nA task needs commands run on this computer: checking disk space, running a project's tests, organising files or installing a tool. Sovra asks before anything that changes your computer.\nExample: “How much free space is left on my computer?”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2385.0,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "4eb433375a772a70",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2551.0,
+        "width": 286.0,
+        "height": 80.0
+      }
+    },
+    {
+      "target": "0bc15e88667c1a79",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2551.0,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "b4f0b895833f9609",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2572.0,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "55305eb29382a585",
+      "label": "Try in chat: Build a screen of your own",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2651.0,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "dc18d33ec8a2ee9b",
+      "label": "Try in chat: Run your website on this computer",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2651.0,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "62c8d615ae2893eb",
+      "label": "Try in chat: Do things on your computer for you",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2651.0,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "3b2522595b21cfc4",
+      "label": "Help and examples for Build a screen of your own",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 2695.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "69f1e174dbed4b90",
+      "label": "Help and examples for Run your website on this computer",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2695.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7e9e69d59f9764b9",
+      "label": "Help and examples for Do things on your computer for you",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2695.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "6e41dab0263bdfcb",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
         "y": 2739.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "f5c5da568487af4d",
+      "target": "d36c67eb1d18e770",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 2739.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0c9d89682e7effa8",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 2739.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "d05f6f1998f74679",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -1890,7 +1890,7 @@
       }
     },
     {
-      "target": "e732d9cbeb4b5564",
+      "target": "7a43920df4018b71",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -1900,7 +1900,7 @@
       }
     },
     {
-      "target": "413e1a43d03e94e8",
+      "target": "f5c5da568487af4d",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -1910,7 +1910,7 @@
       }
     },
     {
-      "target": "cb6dfe2cb61a40ec",
+      "target": "1bcc64618f3ec01e",
       "label": "Build a website or get help with code\nBuilding or changing a page, a small program, or a fix. Say what you want in everyday words. Sovra writes the files and saves them, so you can open a web page or keep the code.\nExample: “Build a website for our garden club with meeting times and upcoming events”",
       "role": "Note",
       "visible": false,
@@ -1922,7 +1922,7 @@
       }
     },
     {
-      "target": "6ce3fc58fbbe4ca8",
+      "target": "9885bb29d350f4fd",
       "label": "Research a question and save a sourced report\nBuilds a highlighted research plan first, pauses with a short countdown so you can choose your team size, research helpers, report length, or save your defaults, then tracks live sites and pages read before saving a sourced report.\nExample: “Compare heat pumps vs gas boilers for a small family home and save a detailed report”",
       "role": "Note",
       "visible": false,
@@ -1934,7 +1934,7 @@
       }
     },
     {
-      "target": "b13e0e119909fda0",
+      "target": "cb6dfe2cb61a40ec",
       "label": "Stock market & company helper\nShare prices, tickers, market data, and company financials.\nExample: “How did major technology companies perform this week?”",
       "role": "Note",
       "visible": false,
@@ -1946,7 +1946,7 @@
       }
     },
     {
-      "target": "e28a63aeee8613c3",
+      "target": "487d85cf3d1cc299",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -1956,7 +1956,7 @@
       }
     },
     {
-      "target": "487d85cf3d1cc299",
+      "target": "32f505969e432503",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -1966,7 +1966,7 @@
       }
     },
     {
-      "target": "968c5eabe2e24712",
+      "target": "e69ed223f91c612d",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -1976,7 +1976,7 @@
       }
     },
     {
-      "target": "d2a7309d70b812c3",
+      "target": "f35a8eb5351f34a9",
       "label": "Try in chat: Research a question and save a sourced report",
       "role": "Button",
       "visible": false,
@@ -1988,7 +1988,7 @@
       }
     },
     {
-      "target": "89f7d3d17f10ee12",
+      "target": "1eaf48d7660b801d",
       "label": "Try in chat: Stock market & company helper",
       "role": "Button",
       "visible": false,
@@ -2000,7 +2000,7 @@
       }
     },
     {
-      "target": "1eaf48d7660b801d",
+      "target": "9535a6db9153f0ea",
       "label": "Try in chat: Build a website or get help with code",
       "role": "Button",
       "visible": false,
@@ -2012,7 +2012,7 @@
       }
     },
     {
-      "target": "189df237f1ace844",
+      "target": "65a18f85c40519e5",
       "label": "Help and examples for Research a question and save a sourced report",
       "role": "Button",
       "visible": false,
@@ -2024,7 +2024,7 @@
       }
     },
     {
-      "target": "273abcb75d0e6185",
+      "target": "8724464fb662c389",
       "label": "Help and examples for Stock market & company helper",
       "role": "Button",
       "visible": false,
@@ -2036,7 +2036,7 @@
       }
     },
     {
-      "target": "8724464fb662c389",
+      "target": "4fa0f3a3ee0fea4d",
       "label": "Help and examples for Build a website or get help with code",
       "role": "Button",
       "visible": false,
@@ -2048,7 +2048,7 @@
       }
     },
     {
-      "target": "9b3faf2c1e319f4b",
+      "target": "b3fd3a12e2ddce01",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2060,7 +2060,7 @@
       }
     },
     {
-      "target": "a8bf2f1399c2d4e0",
+      "target": "6ae1dca71fe0ca4d",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2072,7 +2072,7 @@
       }
     },
     {
-      "target": "ab7df1c499df806a",
+      "target": "e732d9cbeb4b5564",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2082,7 +2082,7 @@
       }
     },
     {
-      "target": "16edf0ec4ebb89ec",
+      "target": "413e1a43d03e94e8",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2092,7 +2092,7 @@
       }
     },
     {
-      "target": "37267b8566172e20",
+      "target": "ab7df1c499df806a",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2102,7 +2102,7 @@
       }
     },
     {
-      "target": "c7a7c8e6ff5e4284",
+      "target": "6ce3fc58fbbe4ca8",
       "label": "Home buying & rental explorer\nRenting, buying, property listings, neighbourhoods, and housing prices.\nExample: “What should I check when viewing an older house?”",
       "role": "Note",
       "visible": false,
@@ -2114,7 +2114,7 @@
       }
     },
     {
-      "target": "dfdbccd537806fb6",
+      "target": "b13e0e119909fda0",
       "label": "Mortgage & home budget advisor\nAffordability scenarios, mortgage calculations, and relocation guidance.\nExample: “How does a 15-year vs 30-year mortgage compare on monthly cost?”",
       "role": "Note",
       "visible": false,
@@ -2126,7 +2126,7 @@
       }
     },
     {
-      "target": "24ca48086f9ac0ad",
+      "target": "c7a7c8e6ff5e4284",
       "label": "Science & medical paper explainer\nScientific literature, papers, citations, and methodology review.\nExample: “What does recent research say about daily walking and sleep quality?”",
       "role": "Note",
       "visible": false,
@@ -2138,7 +2138,7 @@
       }
     },
     {
-      "target": "e6433fc2de755999",
+      "target": "15027b103a2e8e02",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2148,7 +2148,7 @@
       }
     },
     {
-      "target": "15027b103a2e8e02",
+      "target": "968c5eabe2e24712",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2158,7 +2158,7 @@
       }
     },
     {
-      "target": "a1249b7721350f4e",
+      "target": "e28a63aeee8613c3",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2168,7 +2168,7 @@
       }
     },
     {
-      "target": "1bab1a423c24ac9f",
+      "target": "d2a7309d70b812c3",
       "label": "Try in chat: Home buying & rental explorer",
       "role": "Button",
       "visible": false,
@@ -2180,7 +2180,7 @@
       }
     },
     {
-      "target": "353b0b68325caa95",
+      "target": "89f7d3d17f10ee12",
       "label": "Try in chat: Mortgage & home budget advisor",
       "role": "Button",
       "visible": false,
@@ -2192,7 +2192,7 @@
       }
     },
     {
-      "target": "863083c4d8cdb6f2",
+      "target": "1bab1a423c24ac9f",
       "label": "Try in chat: Science & medical paper explainer",
       "role": "Button",
       "visible": false,
@@ -2204,7 +2204,7 @@
       }
     },
     {
-      "target": "81c4e0edeca96c7d",
+      "target": "189df237f1ace844",
       "label": "Help and examples for Home buying & rental explorer",
       "role": "Button",
       "visible": false,
@@ -2216,7 +2216,7 @@
       }
     },
     {
-      "target": "b5188da5624819cc",
+      "target": "273abcb75d0e6185",
       "label": "Help and examples for Mortgage & home budget advisor",
       "role": "Button",
       "visible": false,
@@ -2228,7 +2228,7 @@
       }
     },
     {
-      "target": "ff61803567c219fe",
+      "target": "81c4e0edeca96c7d",
       "label": "Help and examples for Science & medical paper explainer",
       "role": "Button",
       "visible": false,
@@ -2240,7 +2240,7 @@
       }
     },
     {
-      "target": "84649db019602082",
+      "target": "9b3faf2c1e319f4b",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2252,7 +2252,7 @@
       }
     },
     {
-      "target": "7b916ba41b9f4d41",
+      "target": "a8bf2f1399c2d4e0",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2264,7 +2264,7 @@
       }
     },
     {
-      "target": "b9419852bef70c9b",
+      "target": "84649db019602082",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2276,7 +2276,7 @@
       }
     },
     {
-      "target": "fb4ac108884f570e",
+      "target": "16edf0ec4ebb89ec",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2286,7 +2286,7 @@
       }
     },
     {
-      "target": "ffe60b307873ba9b",
+      "target": "37267b8566172e20",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2296,7 +2296,7 @@
       }
     },
     {
-      "target": "1647e10e44f515a6",
+      "target": "fb4ac108884f570e",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2306,7 +2306,7 @@
       }
     },
     {
-      "target": "a3dd1c6083cb4846",
+      "target": "dfdbccd537806fb6",
       "label": "Find reference pictures & photos\nFinding existing images, visual references, or photos on the web.\nExample: “Cozy sunlit Scandinavian living room ideas”",
       "role": "Note",
       "visible": false,
@@ -2318,7 +2318,7 @@
       }
     },
     {
-      "target": "7d3422bb0b018f7d",
+      "target": "24ca48086f9ac0ad",
       "label": "Create illustrations & pictures\nCreating or editing images, logos, and visual assets.\nExample: “A warm watercolor illustration of a cottage garden”",
       "role": "Note",
       "visible": false,
@@ -2330,7 +2330,7 @@
       }
     },
     {
-      "target": "6ecf6d0e44f7370f",
+      "target": "a3dd1c6083cb4846",
       "label": "Calculator & number cruncher\nRunning isolated scripts, calculations, and data transformations.\nExample: “Calculate compound interest on $5,000 over 10 years at 5%”",
       "role": "Note",
       "visible": false,
@@ -2342,7 +2342,7 @@
       }
     },
     {
-      "target": "aa72116cc9b993a4",
+      "target": "a1249b7721350f4e",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2352,7 +2352,7 @@
       }
     },
     {
-      "target": "b8294792a55b3ec1",
+      "target": "e6433fc2de755999",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2362,7 +2362,7 @@
       }
     },
     {
-      "target": "c9281be711a24da7",
+      "target": "aa72116cc9b993a4",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2372,7 +2372,7 @@
       }
     },
     {
-      "target": "7791d1ddff0dcf75",
+      "target": "353b0b68325caa95",
       "label": "Try in chat: Find reference pictures & photos",
       "role": "Button",
       "visible": false,
@@ -2384,7 +2384,7 @@
       }
     },
     {
-      "target": "c89c3a3ec7dfca6c",
+      "target": "863083c4d8cdb6f2",
       "label": "Try in chat: Create illustrations & pictures",
       "role": "Button",
       "visible": false,
@@ -2396,7 +2396,7 @@
       }
     },
     {
-      "target": "20797d7f45cdf092",
+      "target": "7791d1ddff0dcf75",
       "label": "Try in chat: Calculator & number cruncher",
       "role": "Button",
       "visible": false,
@@ -2408,7 +2408,7 @@
       }
     },
     {
-      "target": "ddf4a9409165cbff",
+      "target": "b5188da5624819cc",
       "label": "Help and examples for Find reference pictures & photos",
       "role": "Button",
       "visible": false,
@@ -2420,7 +2420,7 @@
       }
     },
     {
-      "target": "6a8afcb228c51ab5",
+      "target": "ff61803567c219fe",
       "label": "Help and examples for Create illustrations & pictures",
       "role": "Button",
       "visible": false,
@@ -2432,7 +2432,7 @@
       }
     },
     {
-      "target": "ecc77708c1d7ce30",
+      "target": "ddf4a9409165cbff",
       "label": "Help and examples for Calculator & number cruncher",
       "role": "Button",
       "visible": false,
@@ -2444,7 +2444,7 @@
       }
     },
     {
-      "target": "17f13fa6b743fd49",
+      "target": "7b916ba41b9f4d41",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2456,7 +2456,7 @@
       }
     },
     {
-      "target": "64e56f4c325afccb",
+      "target": "b9419852bef70c9b",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2468,7 +2468,7 @@
       }
     },
     {
-      "target": "0a72de3667b3b0a6",
+      "target": "17f13fa6b743fd49",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2480,7 +2480,7 @@
       }
     },
     {
-      "target": "2f9afaca2fbab6c1",
+      "target": "ffe60b307873ba9b",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2490,7 +2490,7 @@
       }
     },
     {
-      "target": "6121ffa1812b4577",
+      "target": "1647e10e44f515a6",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2500,7 +2500,7 @@
       }
     },
     {
-      "target": "f8e025edf077a0c1",
+      "target": "2f9afaca2fbab6c1",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2510,7 +2510,7 @@
       }
     },
     {
-      "target": "b9e598b38d398f2b",
+      "target": "7d3422bb0b018f7d",
       "label": "Clear how-to guide writer\nAPI references, architecture decision records, and developer guides.\nExample: “Write a simple step-by-step guide for guests using our home Wi-Fi”",
       "role": "Note",
       "visible": false,
@@ -2522,7 +2522,7 @@
       }
     },
     {
-      "target": "0eb033437c09e680",
+      "target": "6ecf6d0e44f7370f",
       "label": "Project & weekend task planner\nTracking deliverables, tasks, timelines, and project workspaces.\nExample: “Break our garage cleanout into 5 easy weekend steps”",
       "role": "Note",
       "visible": false,
@@ -2534,7 +2534,7 @@
       }
     },
     {
-      "target": "93cbb402b0b2f4c0",
+      "target": "b9e598b38d398f2b",
       "label": "Read & compare any document\nReads attached files of any kind (PDFs, Word, spreadsheets, slides, emails, ebooks, web pages, archives and more) cover to cover, several at once, and answers with file, section and line citations.\nExample: “Read these two contracts and list every difference in the cancellation rules”",
       "role": "Note",
       "visible": false,
@@ -2546,7 +2546,7 @@
       }
     },
     {
-      "target": "8f8fa4b56007da18",
+      "target": "c9281be711a24da7",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2556,7 +2556,7 @@
       }
     },
     {
-      "target": "a1dce748ef567f95",
+      "target": "b8294792a55b3ec1",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2566,7 +2566,7 @@
       }
     },
     {
-      "target": "c644c6420f1ba59a",
+      "target": "a1dce748ef567f95",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2576,7 +2576,7 @@
       }
     },
     {
-      "target": "64c360bc8424478f",
+      "target": "c89c3a3ec7dfca6c",
       "label": "Try in chat: Clear how-to guide writer",
       "role": "Button",
       "visible": false,
@@ -2588,7 +2588,7 @@
       }
     },
     {
-      "target": "59abe12d3350fc60",
+      "target": "20797d7f45cdf092",
       "label": "Try in chat: Project & weekend task planner",
       "role": "Button",
       "visible": false,
@@ -2600,7 +2600,7 @@
       }
     },
     {
-      "target": "631a6eda40d6d216",
+      "target": "64c360bc8424478f",
       "label": "Try in chat: Read & compare any document",
       "role": "Button",
       "visible": false,
@@ -2612,7 +2612,7 @@
       }
     },
     {
-      "target": "32d41588d13da844",
+      "target": "6a8afcb228c51ab5",
       "label": "Help and examples for Clear how-to guide writer",
       "role": "Button",
       "visible": false,
@@ -2624,7 +2624,7 @@
       }
     },
     {
-      "target": "d0bcc1cb73d0c807",
+      "target": "ecc77708c1d7ce30",
       "label": "Help and examples for Project & weekend task planner",
       "role": "Button",
       "visible": false,
@@ -2636,7 +2636,7 @@
       }
     },
     {
-      "target": "b4df72311b1b23c5",
+      "target": "32d41588d13da844",
       "label": "Help and examples for Read & compare any document",
       "role": "Button",
       "visible": false,
@@ -2648,7 +2648,7 @@
       }
     },
     {
-      "target": "c8a32a765ab2490c",
+      "target": "64e56f4c325afccb",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2660,7 +2660,7 @@
       }
     },
     {
-      "target": "f395d727ac4616b3",
+      "target": "0a72de3667b3b0a6",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2672,7 +2672,7 @@
       }
     },
     {
-      "target": "f90279524df189c8",
+      "target": "c8a32a765ab2490c",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2684,7 +2684,7 @@
       }
     },
     {
-      "target": "3b7c0c1ab6de9318",
+      "target": "6121ffa1812b4577",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2694,7 +2694,7 @@
       }
     },
     {
-      "target": "7a21d2a7bb07e957",
+      "target": "f8e025edf077a0c1",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2704,7 +2704,7 @@
       }
     },
     {
-      "target": "847a2118e332f2b9",
+      "target": "3b7c0c1ab6de9318",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2714,7 +2714,7 @@
       }
     },
     {
-      "target": "89918d6fd1b8b907",
+      "target": "0eb033437c09e680",
       "label": "Slide deck & talk outliner\nDesigning structured slide decks and executive briefings.\nExample: “Outline a friendly 5-slide family reunion presentation”",
       "role": "Note",
       "visible": false,
@@ -2726,7 +2726,7 @@
       }
     },
     {
-      "target": "1dc929b2da26f591",
+      "target": "93cbb402b0b2f4c0",
       "label": "Polite letter & report writer\nDrafting polished reports, memos, and long-form documents.\nExample: “Write a polite letter to our landlord about fixing a leaky tap”",
       "role": "Note",
       "visible": false,
@@ -2738,7 +2738,7 @@
       }
     },
     {
-      "target": "5ccc3b4b8c72ab76",
+      "target": "89918d6fd1b8b907",
       "label": "Household budget & table builder\nBuilding structured tables, formulas, and quantitative models.\nExample: “Create a simple monthly household budget table”",
       "role": "Note",
       "visible": false,
@@ -2750,7 +2750,7 @@
       }
     },
     {
-      "target": "6355ede8f61165cf",
+      "target": "8f8fa4b56007da18",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2760,7 +2760,7 @@
       }
     },
     {
-      "target": "471ff9445a91829a",
+      "target": "c644c6420f1ba59a",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2770,7 +2770,7 @@
       }
     },
     {
-      "target": "895131709442abca",
+      "target": "6355ede8f61165cf",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2780,7 +2780,7 @@
       }
     },
     {
-      "target": "e953884a2ad10155",
+      "target": "59abe12d3350fc60",
       "label": "Try in chat: Slide deck & talk outliner",
       "role": "Button",
       "visible": false,
@@ -2792,7 +2792,7 @@
       }
     },
     {
-      "target": "dc0b4077ac5fa1c4",
+      "target": "631a6eda40d6d216",
       "label": "Try in chat: Polite letter & report writer",
       "role": "Button",
       "visible": false,
@@ -2804,7 +2804,7 @@
       }
     },
     {
-      "target": "accef0cae3567bc1",
+      "target": "e953884a2ad10155",
       "label": "Try in chat: Household budget & table builder",
       "role": "Button",
       "visible": false,
@@ -2816,7 +2816,7 @@
       }
     },
     {
-      "target": "547f99200b325a4e",
+      "target": "d0bcc1cb73d0c807",
       "label": "Help and examples for Slide deck & talk outliner",
       "role": "Button",
       "visible": false,
@@ -2828,7 +2828,7 @@
       }
     },
     {
-      "target": "c2d93c6e493b6dd2",
+      "target": "b4df72311b1b23c5",
       "label": "Help and examples for Polite letter & report writer",
       "role": "Button",
       "visible": false,
@@ -2840,7 +2840,7 @@
       }
     },
     {
-      "target": "eb6cd94b3fbfa348",
+      "target": "547f99200b325a4e",
       "label": "Help and examples for Household budget & table builder",
       "role": "Button",
       "visible": false,
@@ -2852,7 +2852,7 @@
       }
     },
     {
-      "target": "22aa1f76936f46c2",
+      "target": "f395d727ac4616b3",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2864,7 +2864,7 @@
       }
     },
     {
-      "target": "0cf403c0672dc16b",
+      "target": "f90279524df189c8",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2876,7 +2876,7 @@
       }
     },
     {
-      "target": "974c1a6b0e875d61",
+      "target": "22aa1f76936f46c2",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -2888,7 +2888,7 @@
       }
     },
     {
-      "target": "7ed81ac0edef0dad",
+      "target": "7a21d2a7bb07e957",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -2898,7 +2898,7 @@
       }
     },
     {
-      "target": "d2f5a839d61e9842",
+      "target": "847a2118e332f2b9",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -2908,7 +2908,7 @@
       }
     },
     {
-      "target": "6b07a9ef1a41d166",
+      "target": "7ed81ac0edef0dad",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -2918,7 +2918,7 @@
       }
     },
     {
-      "target": "a9eb0b67a25a3335",
+      "target": "1dc929b2da26f591",
       "label": "Find people and send messages\nCheck connected messaging, look up a saved person or a WhatsApp group, and prepare a message to a person or a WhatsApp group for you to review and send now, even before that person has written first. After a message goes out you can let Sovra send to that chat without asking next time. Groups are never answered automatically. A confirmed timed text is set up with the scheduler so it goes out at the chosen time.\nExample: “Find Sam Rivera in my WhatsApp contacts and prepare a message saying I will arrive at 3.”",
       "role": "Note",
       "visible": false,
@@ -2930,7 +2930,7 @@
       }
     },
     {
-      "target": "25f9d6f0d4612608",
+      "target": "5ccc3b4b8c72ab76",
       "label": "Gmail, Calendar & Drive helper\nGmail, Google Calendar, Google Drive, and Google Docs integration.\nExample: “Draft a warm thank-you email reply after Sunday dinner”",
       "role": "Note",
       "visible": false,
@@ -2942,7 +2942,7 @@
       }
     },
     {
-      "target": "93d7767cf4df6961",
+      "target": "a9eb0b67a25a3335",
       "label": "Microsoft 365 email, files & tasks helper\nRead Outlook email and calendars, Word, Excel and PowerPoint files, Teams conversations, OneNote pages and Planner tasks; prepare Outlook drafts and add appointments or Microsoft To Do tasks when you ask.\nExample: “Find my latest project emails in Outlook and summarize the action items”",
       "role": "Note",
       "visible": false,
@@ -2954,7 +2954,7 @@
       }
     },
     {
-      "target": "393dc82706e7c61e",
+      "target": "895131709442abca",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -2964,7 +2964,7 @@
       }
     },
     {
-      "target": "54edb5439c39bcfe",
+      "target": "db18311b8ec57ed1",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -2974,7 +2974,7 @@
       }
     },
     {
-      "target": "db18311b8ec57ed1",
+      "target": "471ff9445a91829a",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -2984,7 +2984,7 @@
       }
     },
     {
-      "target": "dd6d6a10a6444253",
+      "target": "dc0b4077ac5fa1c4",
       "label": "Try in chat: Find people and send messages",
       "role": "Button",
       "visible": false,
@@ -2996,7 +2996,7 @@
       }
     },
     {
-      "target": "fc181495ea32f1f5",
+      "target": "accef0cae3567bc1",
       "label": "Try in chat: Gmail, Calendar & Drive helper",
       "role": "Button",
       "visible": false,
@@ -3008,7 +3008,7 @@
       }
     },
     {
-      "target": "4561c3d0a58035e5",
+      "target": "dd6d6a10a6444253",
       "label": "Try in chat: Microsoft 365 email, files & tasks helper",
       "role": "Button",
       "visible": false,
@@ -3020,7 +3020,7 @@
       }
     },
     {
-      "target": "96de416dfb2fac03",
+      "target": "c2d93c6e493b6dd2",
       "label": "Help and examples for Find people and send messages",
       "role": "Button",
       "visible": false,
@@ -3032,7 +3032,7 @@
       }
     },
     {
-      "target": "3ee9a7e18dc6dcf5",
+      "target": "eb6cd94b3fbfa348",
       "label": "Help and examples for Gmail, Calendar & Drive helper",
       "role": "Button",
       "visible": false,
@@ -3044,7 +3044,7 @@
       }
     },
     {
-      "target": "0bd4e9af00b7f905",
+      "target": "96de416dfb2fac03",
       "label": "Help and examples for Microsoft 365 email, files & tasks helper",
       "role": "Button",
       "visible": false,
@@ -3056,7 +3056,7 @@
       }
     },
     {
-      "target": "1ab238f0e24abdc8",
+      "target": "0cf403c0672dc16b",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3068,7 +3068,7 @@
       }
     },
     {
-      "target": "13ac88d8bf6e50e6",
+      "target": "974c1a6b0e875d61",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3080,7 +3080,7 @@
       }
     },
     {
-      "target": "f89a0150da0dda4e",
+      "target": "1ab238f0e24abdc8",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3092,7 +3092,7 @@
       }
     },
     {
-      "target": "bd0ffb9d12ab976a",
+      "target": "d2f5a839d61e9842",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3102,7 +3102,7 @@
       }
     },
     {
-      "target": "4a1323245c272e12",
+      "target": "6b07a9ef1a41d166",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -3112,7 +3112,7 @@
       }
     },
     {
-      "target": "19e787ce7dca5f35",
+      "target": "bd0ffb9d12ab976a",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -3122,7 +3122,7 @@
       }
     },
     {
-      "target": "c58b05fe06cca4dd",
+      "target": "25f9d6f0d4612608",
       "label": "Set a repeating task, a timed text, or a morning search note\nSet something to happen in 1 minute, just once, every morning, on weekdays, every few hours, or on a chosen day — including a WhatsApp or Telegram text that goes out at that time, a web search whose short note goes to one WhatsApp group, or one new looked-up note to a saved person each time it runs — then list, pause, resume, or run it now.\nExample: “Text my dad every 10 minutes for 1 hour, and each time look up a new iPhone Duo feature and send just that”",
       "role": "Note",
       "visible": false,
@@ -3134,7 +3134,7 @@
       }
     },
     {
-      "target": "7860264676177a38",
+      "target": "93d7767cf4df6961",
       "label": "Personal to-do list organizer\nAdding, listing, prioritizing, and completing personal action items.\nExample: “Organize my errands by priority for tomorrow morning”",
       "role": "Note",
       "visible": false,
@@ -3146,7 +3146,7 @@
       }
     },
     {
-      "target": "3f1bf35679d8d2d9",
+      "target": "c58b05fe06cca4dd",
       "label": "GitHub code & issue helper\nYour GitHub projects, once GitHub is connected in Connections: what needs you, code, issues, pull requests, reviews, branches, history, releases and whether the checks passed. Opens issues, comments, labels, branches and pull requests when you ask, and shows you an Allow button before it merges, changes a file or closes anything. It never deletes anything.\nExample: “What needs me on GitHub today? Then show me the pull requests waiting for my review.”",
       "role": "Note",
       "visible": false,
@@ -3158,7 +3158,7 @@
       }
     },
     {
-      "target": "7deb255916356427",
+      "target": "54edb5439c39bcfe",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -3168,7 +3168,7 @@
       }
     },
     {
-      "target": "f7639cc789546c5b",
+      "target": "0ded5e9d60668eab",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -3178,7 +3178,7 @@
       }
     },
     {
-      "target": "0ded5e9d60668eab",
+      "target": "393dc82706e7c61e",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3188,7 +3188,7 @@
       }
     },
     {
-      "target": "4255df25ef0977e6",
+      "target": "fc181495ea32f1f5",
       "label": "Try in chat: Set a repeating task, a timed text, or a morning search note",
       "role": "Button",
       "visible": false,
@@ -3200,7 +3200,7 @@
       }
     },
     {
-      "target": "754a0979920e9d93",
+      "target": "4561c3d0a58035e5",
       "label": "Try in chat: Personal to-do list organizer",
       "role": "Button",
       "visible": false,
@@ -3212,7 +3212,7 @@
       }
     },
     {
-      "target": "f380d80e511390d1",
+      "target": "4255df25ef0977e6",
       "label": "Try in chat: GitHub code & issue helper",
       "role": "Button",
       "visible": false,
@@ -3224,7 +3224,7 @@
       }
     },
     {
-      "target": "e219577953210ced",
+      "target": "3ee9a7e18dc6dcf5",
       "label": "Help and examples for Set a repeating task, a timed text, or a morning search note",
       "role": "Button",
       "visible": false,
@@ -3236,7 +3236,7 @@
       }
     },
     {
-      "target": "0d467a492d6d2350",
+      "target": "0bd4e9af00b7f905",
       "label": "Help and examples for Personal to-do list organizer",
       "role": "Button",
       "visible": false,
@@ -3248,7 +3248,7 @@
       }
     },
     {
-      "target": "864749b44acf502d",
+      "target": "e219577953210ced",
       "label": "Help and examples for GitHub code & issue helper",
       "role": "Button",
       "visible": false,
@@ -3260,7 +3260,7 @@
       }
     },
     {
-      "target": "d89eb94e4b4c0964",
+      "target": "13ac88d8bf6e50e6",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3272,7 +3272,7 @@
       }
     },
     {
-      "target": "e6ec026d0d7975ab",
+      "target": "f89a0150da0dda4e",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3284,7 +3284,7 @@
       }
     },
     {
-      "target": "7563589eb5d0a1fb",
+      "target": "d89eb94e4b4c0964",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3296,7 +3296,7 @@
       }
     },
     {
-      "target": "cffe7c7ee6bca6de",
+      "target": "4a1323245c272e12",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3306,8 +3306,18 @@
       }
     },
     {
-      "target": "e3aa630e3607e014",
-      "label": "Online storage & file server helper\nYour files in linked online storage, once a bucket or file server is added in Connections: Amazon S3, Cloudflare R2, Backblaze, Wasabi, Google Cloud Storage, MinIO, Azure Blob, Nextcloud, ownCloud or another WebDAV server. Finds and reads files and documents there, and saves a new file only when you ask and saving is allowed.\nExample: “Find last year's tax receipts in my storage bucket and add up the totals”",
+      "target": "19e787ce7dca5f35",
+      "visible": false,
+      "bounds": {
+        "x": 608.0,
+        "y": 6143.0,
+        "width": 320.0,
+        "height": 532.0
+      }
+    },
+    {
+      "target": "7860264676177a38",
+      "label": "NotebookLM research & source helper\nYour NotebookLM notebooks and sources, once connected in Connections: Personal Gemini Notebook API v1 (list, create, rename, inspect and add web, text or file sources) or Enterprise v1alpha (also delete, share, Drive/YouTube sources, audio overviews and Q&A across sources). Asks for your Allow before deleting or sharing anything.\nExample: “List my NotebookLM notebooks and add https://example.com/report to my Q4 Research notebook.”",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -3318,7 +3328,19 @@
       }
     },
     {
-      "target": "8d002816f2138b39",
+      "target": "3f1bf35679d8d2d9",
+      "label": "Online storage & file server helper\nYour files in linked online storage, once a bucket or file server is added in Connections: Amazon S3, Cloudflare R2, Backblaze, Wasabi, Google Cloud Storage, MinIO, Azure Blob, Nextcloud, ownCloud or another WebDAV server. Finds and reads files and documents there, and saves a new file only when you ask and saving is allowed.\nExample: “Find last year's tax receipts in my storage bucket and add up the totals”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 6160.0,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "7deb255916356427",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3328,8 +3350,18 @@
       }
     },
     {
-      "target": "5cbfca54c50cab58",
-      "label": "Try in chat: Online storage & file server helper",
+      "target": "f7639cc789546c5b",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 6452.0,
+        "width": 286.0,
+        "height": 62.0
+      }
+    },
+    {
+      "target": "754a0979920e9d93",
+      "label": "Try in chat: NotebookLM research & source helper",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -3340,8 +3372,20 @@
       }
     },
     {
-      "target": "a2aef9ab0a4b7d0d",
-      "label": "Help and examples for Online storage & file server helper",
+      "target": "f380d80e511390d1",
+      "label": "Try in chat: Online storage & file server helper",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 6534.0,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "0d467a492d6d2350",
+      "label": "Help and examples for NotebookLM research & source helper",
       "role": "Button",
       "visible": false,
       "bounds": {
@@ -3352,7 +3396,19 @@
       }
     },
     {
-      "target": "1ba74dca2ea7189b",
+      "target": "864749b44acf502d",
+      "label": "Help and examples for Online storage & file server helper",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 6578.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e6ec026d0d7975ab",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3364,7 +3420,19 @@
       }
     },
     {
-      "target": "39e64fdf3079fad6",
+      "target": "7563589eb5d0a1fb",
+      "label": "Try the example",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 6622.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "2bb50f35c5537f02",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3374,7 +3442,7 @@
       }
     },
     {
-      "target": "7c9ceed3d68bb161",
+      "target": "8a62f87dbc051732",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -3384,7 +3452,7 @@
       }
     },
     {
-      "target": "32886fd5cbcec9f4",
+      "target": "39e64fdf3079fad6",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -3394,7 +3462,7 @@
       }
     },
     {
-      "target": "a7c29c07be9470f2",
+      "target": "326a6031d3b30272",
       "label": "Summarize as a neat info card\nA concise interactive information card helps present the answer.\nExample: “Emergency contacts and hotel address for our trip”",
       "role": "Note",
       "visible": false,
@@ -3406,7 +3474,7 @@
       }
     },
     {
-      "target": "632068cb415a46c9",
+      "target": "da33d0193a11578c",
       "label": "Compare side-by-side in a table\nComparing structured records in a native table.\nExample: “Compare three easy-care indoor houseplants”",
       "role": "Note",
       "visible": false,
@@ -3418,7 +3486,7 @@
       }
     },
     {
-      "target": "1f7c17dc28756baf",
+      "target": "a7c29c07be9470f2",
       "label": "Show a clear yes/no choice card\nThe user needs a native confirmation or choice card.\nExample: “Should we send the warm friendly note or the formal letter?”",
       "role": "Note",
       "visible": false,
@@ -3430,7 +3498,7 @@
       }
     },
     {
-      "target": "d6e5a92b92f3a7d9",
+      "target": "e42ffcdaf8359bcd",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3440,7 +3508,7 @@
       }
     },
     {
-      "target": "e21cb5bd0587ac64",
+      "target": "af323e990d39d86c",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -3450,7 +3518,7 @@
       }
     },
     {
-      "target": "5892b9941b170a3b",
+      "target": "d6e5a92b92f3a7d9",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -3460,7 +3528,7 @@
       }
     },
     {
-      "target": "321646a3838d8f23",
+      "target": "d06cd34a9abeb203",
       "label": "Try in chat: Summarize as a neat info card",
       "role": "Button",
       "visible": false,
@@ -3472,7 +3540,7 @@
       }
     },
     {
-      "target": "50b6748490bc9227",
+      "target": "288fad9b88e38756",
       "label": "Try in chat: Compare side-by-side in a table",
       "role": "Button",
       "visible": false,
@@ -3484,7 +3552,7 @@
       }
     },
     {
-      "target": "8675c0d38f4455cc",
+      "target": "321646a3838d8f23",
       "label": "Try in chat: Show a clear yes/no choice card",
       "role": "Button",
       "visible": false,
@@ -3496,7 +3564,7 @@
       }
     },
     {
-      "target": "e995cb673695c2c2",
+      "target": "dd8efefcf971165b",
       "label": "Help and examples for Summarize as a neat info card",
       "role": "Button",
       "visible": false,
@@ -3508,7 +3576,7 @@
       }
     },
     {
-      "target": "5578d634780b4eed",
+      "target": "3ecd3d81299d68d6",
       "label": "Help and examples for Compare side-by-side in a table",
       "role": "Button",
       "visible": false,
@@ -3520,7 +3588,7 @@
       }
     },
     {
-      "target": "7321320032fc5d4c",
+      "target": "e995cb673695c2c2",
       "label": "Help and examples for Show a clear yes/no choice card",
       "role": "Button",
       "visible": false,
@@ -3532,7 +3600,7 @@
       }
     },
     {
-      "target": "b856e8e607b30b6d",
+      "target": "e2d0b9deb7ed9923",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3544,7 +3612,7 @@
       }
     },
     {
-      "target": "b65062eb3aa53d29",
+      "target": "305bdfea992cb6eb",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3556,7 +3624,7 @@
       }
     },
     {
-      "target": "3aa9c43026db6d4a",
+      "target": "b856e8e607b30b6d",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3568,7 +3636,7 @@
       }
     },
     {
-      "target": "382d0e80ccfc9d2d",
+      "target": "7c9ceed3d68bb161",
       "visible": false,
       "bounds": {
         "x": 272.0,
@@ -3578,7 +3646,7 @@
       }
     },
     {
-      "target": "d05f6f1998f74679",
+      "target": "32886fd5cbcec9f4",
       "visible": false,
       "bounds": {
         "x": 608.0,
@@ -3588,7 +3656,7 @@
       }
     },
     {
-      "target": "7a43920df4018b71",
+      "target": "382d0e80ccfc9d2d",
       "visible": false,
       "bounds": {
         "x": 944.0,
@@ -3598,7 +3666,7 @@
       }
     },
     {
-      "target": "c8dcd098f3fc4d4b",
+      "target": "632068cb415a46c9",
       "label": "Highlight an important reminder\nPresenting an actionable notice in a native alert.\nExample: “Reminder to check passport renewal dates”",
       "role": "Note",
       "visible": false,
@@ -3610,7 +3678,7 @@
       }
     },
     {
-      "target": "1bcc64618f3ec01e",
+      "target": "1f7c17dc28756baf",
       "label": "Show a step-by-step progress bar\nDisplaying measured progress from completed work.\nExample: “Show our 4-step moving checklist progress”",
       "role": "Note",
       "visible": false,
@@ -3622,7 +3690,7 @@
       }
     },
     {
-      "target": "9885bb29d350f4fd",
+      "target": "c8dcd098f3fc4d4b",
       "label": "See your computer pool at a glance\nUse while setting up, checking or running a job on a computer pool, to show the setup steps, each computer, or the job on one card.\nExample: “Show which of my computers are in the pool and what each one is doing”",
       "role": "Note",
       "visible": false,
@@ -3634,7 +3702,7 @@
       }
     },
     {
-      "target": "966572d11e145f1a",
+      "target": "e21cb5bd0587ac64",
       "visible": false,
       "bounds": {
         "x": 289.0,
@@ -3644,7 +3712,7 @@
       }
     },
     {
-      "target": "32f505969e432503",
+      "target": "5892b9941b170a3b",
       "visible": false,
       "bounds": {
         "x": 625.0,
@@ -3654,7 +3722,7 @@
       }
     },
     {
-      "target": "e69ed223f91c612d",
+      "target": "966572d11e145f1a",
       "visible": false,
       "bounds": {
         "x": 961.0,
@@ -3664,7 +3732,7 @@
       }
     },
     {
-      "target": "3b2a2b6abd55a9cc",
+      "target": "50b6748490bc9227",
       "label": "Try in chat: Highlight an important reminder",
       "role": "Button",
       "visible": false,
@@ -3676,7 +3744,7 @@
       }
     },
     {
-      "target": "9535a6db9153f0ea",
+      "target": "8675c0d38f4455cc",
       "label": "Try in chat: Show a step-by-step progress bar",
       "role": "Button",
       "visible": false,
@@ -3688,7 +3756,7 @@
       }
     },
     {
-      "target": "f35a8eb5351f34a9",
+      "target": "3b2a2b6abd55a9cc",
       "label": "Try in chat: See your computer pool at a glance",
       "role": "Button",
       "visible": false,
@@ -3700,7 +3768,7 @@
       }
     },
     {
-      "target": "575daaa53f447392",
+      "target": "5578d634780b4eed",
       "label": "Help and examples for Highlight an important reminder",
       "role": "Button",
       "visible": false,
@@ -3712,7 +3780,7 @@
       }
     },
     {
-      "target": "4fa0f3a3ee0fea4d",
+      "target": "7321320032fc5d4c",
       "label": "Help and examples for Show a step-by-step progress bar",
       "role": "Button",
       "visible": false,
@@ -3724,7 +3792,7 @@
       }
     },
     {
-      "target": "65a18f85c40519e5",
+      "target": "575daaa53f447392",
       "label": "Help and examples for See your computer pool at a glance",
       "role": "Button",
       "visible": false,
@@ -3736,7 +3804,7 @@
       }
     },
     {
-      "target": "766fab147f4b6c48",
+      "target": "b65062eb3aa53d29",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3748,7 +3816,7 @@
       }
     },
     {
-      "target": "48a04cde23a7a913",
+      "target": "3aa9c43026db6d4a",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -3760,7 +3828,7 @@
       }
     },
     {
-      "target": "b3fd3a12e2ddce01",
+      "target": "766fab147f4b6c48",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
@@ -5446,7 +5514,7 @@
         "x": 272.0,
         "y": 12603.0,
         "width": 320.0,
-        "height": 671.0
+        "height": 635.0
       }
     },
     {
@@ -5456,7 +5524,7 @@
         "x": 608.0,
         "y": 12603.0,
         "width": 320.0,
-        "height": 671.0
+        "height": 635.0
       }
     },
     {
@@ -5466,7 +5534,7 @@
         "x": 944.0,
         "y": 12603.0,
         "width": 320.0,
-        "height": 671.0
+        "height": 635.0
       }
     },
     {
@@ -5495,7 +5563,7 @@
     },
     {
       "target": "0198f687201c9866",
-      "label": "Teach your own AI model with your group\nTeach a small AI model from your own writing, on your own computers. Watch it learn live, let your group's computers help, and everyone in the group gets the finished model. Finished models can be added to Ollama on this computer and backed up to your own storage bucket by themselves. It writes in the style you taught it and does not replace your chat AI.\nOpen Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. In more than one group, you choose which one. Turn on Add finished models to Ollama to run it with ollama run.",
+      "label": "Teach your own AI model with your group\nTeach a small AI model from your own writing, on your own computers. Watch it learn live, let your group's computers help, and everyone in the group gets the finished model. Finished models can be added to Ollama on this computer and backed up to your own storage bucket by themselves. It writes in the style you taught it and does not replace your chat AI.\nOpen Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.",
       "role": "Note",
       "visible": false,
       "bounds": {
@@ -5532,7 +5600,7 @@
         "x": 961.0,
         "y": 12933.0,
         "width": 286.0,
-        "height": 224.0
+        "height": 188.0
       }
     },
     {
@@ -5542,7 +5610,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13177.0,
+        "y": 13141.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5554,7 +5622,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13177.0,
+        "y": 13141.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5566,7 +5634,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13177.0,
+        "y": 13141.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5578,7 +5646,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13221.0,
+        "y": 13185.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5590,7 +5658,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13221.0,
+        "y": 13185.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5602,7 +5670,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13221.0,
+        "y": 13185.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5612,7 +5680,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 13290.0,
+        "y": 13254.0,
         "width": 320.0,
         "height": 539.0
       }
@@ -5622,7 +5690,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 13290.0,
+        "y": 13254.0,
         "width": 320.0,
         "height": 539.0
       }
@@ -5632,7 +5700,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 13290.0,
+        "y": 13254.0,
         "width": 320.0,
         "height": 539.0
       }
@@ -5644,7 +5712,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13307.0,
+        "y": 13271.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -5656,7 +5724,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13307.0,
+        "y": 13271.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -5668,7 +5736,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13307.0,
+        "y": 13271.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -5678,7 +5746,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13494.0,
+        "y": 13458.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -5688,7 +5756,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13536.0,
+        "y": 13500.0,
         "width": 286.0,
         "height": 116.0
       }
@@ -5698,7 +5766,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13578.0,
+        "y": 13542.0,
         "width": 286.0,
         "height": 134.0
       }
@@ -5710,7 +5778,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13732.0,
+        "y": 13696.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5722,7 +5790,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13732.0,
+        "y": 13696.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5734,7 +5802,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13732.0,
+        "y": 13696.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5746,7 +5814,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13776.0,
+        "y": 13740.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5758,7 +5826,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13776.0,
+        "y": 13740.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5770,7 +5838,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13776.0,
+        "y": 13740.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5780,7 +5848,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 13845.0,
+        "y": 13809.0,
         "width": 320.0,
         "height": 514.0
       }
@@ -5790,7 +5858,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 13845.0,
+        "y": 13809.0,
         "width": 320.0,
         "height": 514.0
       }
@@ -5800,7 +5868,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 13845.0,
+        "y": 13809.0,
         "width": 320.0,
         "height": 514.0
       }
@@ -5812,7 +5880,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13862.0,
+        "y": 13826.0,
         "width": 286.0,
         "height": 40.0
       }
@@ -5824,7 +5892,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 13862.0,
+        "y": 13826.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -5836,7 +5904,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 13862.0,
+        "y": 13826.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -5846,7 +5914,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 13960.0,
+        "y": 13924.0,
         "width": 286.0,
         "height": 152.0
       }
@@ -5856,7 +5924,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14049.0,
+        "y": 14013.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -5866,7 +5934,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14154.0,
+        "y": 14118.0,
         "width": 286.0,
         "height": 44.0
       }
@@ -5878,7 +5946,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14218.0,
+        "y": 14182.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5890,7 +5958,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14262.0,
+        "y": 14226.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5902,7 +5970,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14262.0,
+        "y": 14226.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5914,7 +5982,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14262.0,
+        "y": 14226.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -5926,7 +5994,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14306.0,
+        "y": 14270.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5938,7 +6006,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14306.0,
+        "y": 14270.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5950,7 +6018,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14306.0,
+        "y": 14270.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -5960,7 +6028,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 14375.0,
+        "y": 14339.0,
         "width": 320.0,
         "height": 588.5
       }
@@ -5970,7 +6038,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 14375.0,
+        "y": 14339.0,
         "width": 320.0,
         "height": 588.5
       }
@@ -5980,7 +6048,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 14375.0,
+        "y": 14339.0,
         "width": 320.0,
         "height": 588.5
       }
@@ -5992,7 +6060,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14392.0,
+        "y": 14356.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -6004,7 +6072,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14392.0,
+        "y": 14356.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -6016,7 +6084,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14392.0,
+        "y": 14356.0,
         "width": 286.0,
         "height": 67.5
       }
@@ -6026,7 +6094,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14579.0,
+        "y": 14543.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -6036,7 +6104,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14579.0,
+        "y": 14543.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -6046,7 +6114,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14622.5,
+        "y": 14586.5,
         "width": 286.0,
         "height": 224.0
       }
@@ -6058,7 +6126,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14866.5,
+        "y": 14830.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6070,7 +6138,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14866.5,
+        "y": 14830.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6082,7 +6150,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14866.5,
+        "y": 14830.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6094,7 +6162,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14910.5,
+        "y": 14874.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6106,7 +6174,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14910.5,
+        "y": 14874.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6118,7 +6186,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14910.5,
+        "y": 14874.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6128,7 +6196,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 14979.5,
+        "y": 14943.5,
         "width": 320.0,
         "height": 716.0
       }
@@ -6138,7 +6206,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 14979.5,
+        "y": 14943.5,
         "width": 320.0,
         "height": 716.0
       }
@@ -6148,7 +6216,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 14979.5,
+        "y": 14943.5,
         "width": 320.0,
         "height": 716.0
       }
@@ -6160,7 +6228,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 14996.5,
+        "y": 14960.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6172,7 +6240,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 14996.5,
+        "y": 14960.5,
         "width": 286.0,
         "height": 67.5
       }
@@ -6184,7 +6252,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 14996.5,
+        "y": 14960.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6194,7 +6262,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 15136.5,
+        "y": 15100.5,
         "width": 286.0,
         "height": 44.0
       }
@@ -6204,7 +6272,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 15269.0,
+        "y": 15233.0,
         "width": 286.0,
         "height": 134.0
       }
@@ -6214,7 +6282,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 15472.5,
+        "y": 15436.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6226,7 +6294,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 15554.5,
+        "y": 15518.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6238,7 +6306,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 15598.5,
+        "y": 15562.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6250,7 +6318,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 15598.5,
+        "y": 15562.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6262,7 +6330,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 15598.5,
+        "y": 15562.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6274,7 +6342,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 15642.5,
+        "y": 15606.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6286,7 +6354,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 15642.5,
+        "y": 15606.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6298,7 +6366,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 15642.5,
+        "y": 15606.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6308,7 +6376,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 15711.5,
+        "y": 15675.5,
         "width": 320.0,
         "height": 404.0
       }
@@ -6318,7 +6386,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 15711.5,
+        "y": 15675.5,
         "width": 320.0,
         "height": 404.0
       }
@@ -6328,7 +6396,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 15711.5,
+        "y": 15675.5,
         "width": 320.0,
         "height": 404.0
       }
@@ -6340,7 +6408,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 15728.5,
+        "y": 15692.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6352,7 +6420,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 15728.5,
+        "y": 15692.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6364,7 +6432,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 15728.5,
+        "y": 15692.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6374,7 +6442,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 15868.5,
+        "y": 15832.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6384,7 +6452,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 15910.5,
+        "y": 15874.5,
         "width": 286.0,
         "height": 44.0
       }
@@ -6394,7 +6462,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 15936.5,
+        "y": 15900.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6406,7 +6474,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 15974.5,
+        "y": 15938.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6418,7 +6486,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16018.5,
+        "y": 15982.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6430,7 +6498,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16018.5,
+        "y": 15982.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6442,7 +6510,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16018.5,
+        "y": 15982.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6454,7 +6522,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16062.5,
+        "y": 16026.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6466,7 +6534,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16062.5,
+        "y": 16026.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6478,7 +6546,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16062.5,
+        "y": 16026.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6488,7 +6556,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 16131.5,
+        "y": 16095.5,
         "width": 320.0,
         "height": 362.0
       }
@@ -6498,7 +6566,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 16131.5,
+        "y": 16095.5,
         "width": 320.0,
         "height": 362.0
       }
@@ -6508,7 +6576,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 16131.5,
+        "y": 16095.5,
         "width": 320.0,
         "height": 362.0
       }
@@ -6520,7 +6588,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16148.5,
+        "y": 16112.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6532,7 +6600,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16148.5,
+        "y": 16112.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6544,7 +6612,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16148.5,
+        "y": 16112.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6554,7 +6622,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16251.5,
+        "y": 16215.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6564,7 +6632,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16288.5,
+        "y": 16252.5,
         "width": 286.0,
         "height": 44.0
       }
@@ -6574,7 +6642,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16335.5,
+        "y": 16299.5,
         "width": 286.0,
         "height": 26.0
       }
@@ -6586,7 +6654,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16352.5,
+        "y": 16316.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6598,7 +6666,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16396.5,
+        "y": 16360.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6610,7 +6678,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16396.5,
+        "y": 16360.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6622,7 +6690,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16396.5,
+        "y": 16360.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6634,7 +6702,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16440.5,
+        "y": 16404.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6646,7 +6714,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16440.5,
+        "y": 16404.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6658,7 +6726,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16440.5,
+        "y": 16404.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6668,7 +6736,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 16509.5,
+        "y": 16473.5,
         "width": 320.0,
         "height": 359.0
       }
@@ -6678,7 +6746,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 16509.5,
+        "y": 16473.5,
         "width": 320.0,
         "height": 359.0
       }
@@ -6688,7 +6756,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 16509.5,
+        "y": 16473.5,
         "width": 320.0,
         "height": 359.0
       }
@@ -6700,7 +6768,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16526.5,
+        "y": 16490.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6712,7 +6780,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16526.5,
+        "y": 16490.5,
         "width": 286.0,
         "height": 40.0
       }
@@ -6724,7 +6792,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16526.5,
+        "y": 16490.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6734,7 +6802,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16645.5,
+        "y": 16609.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6744,7 +6812,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16645.5,
+        "y": 16609.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6754,7 +6822,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16671.5,
+        "y": 16635.5,
         "width": 286.0,
         "height": 80.0
       }
@@ -6766,7 +6834,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16771.5,
+        "y": 16735.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6778,7 +6846,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16771.5,
+        "y": 16735.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6790,7 +6858,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16771.5,
+        "y": 16735.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6802,7 +6870,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16815.5,
+        "y": 16779.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6814,7 +6882,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16815.5,
+        "y": 16779.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6826,7 +6894,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16815.5,
+        "y": 16779.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6836,7 +6904,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 16884.5,
+        "y": 16848.5,
         "width": 320.0,
         "height": 523.0
       }
@@ -6846,7 +6914,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 16884.5,
+        "y": 16848.5,
         "width": 320.0,
         "height": 523.0
       }
@@ -6856,7 +6924,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 16884.5,
+        "y": 16848.5,
         "width": 320.0,
         "height": 523.0
       }
@@ -6868,7 +6936,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 16901.5,
+        "y": 16865.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6880,7 +6948,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 16901.5,
+        "y": 16865.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6892,7 +6960,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 16901.5,
+        "y": 16865.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -6902,7 +6970,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17004.5,
+        "y": 16968.5,
         "width": 286.0,
         "height": 80.0
       }
@@ -6912,7 +6980,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17046.5,
+        "y": 17010.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -6922,7 +6990,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17130.5,
+        "y": 17094.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -6934,7 +7002,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17266.5,
+        "y": 17230.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6946,7 +7014,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17310.5,
+        "y": 17274.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6958,7 +7026,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17310.5,
+        "y": 17274.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -6970,7 +7038,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17310.5,
+        "y": 17274.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6982,7 +7050,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17354.5,
+        "y": 17318.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -6994,7 +7062,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17354.5,
+        "y": 17318.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7006,7 +7074,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17354.5,
+        "y": 17318.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7016,7 +7084,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 17423.5,
+        "y": 17387.5,
         "width": 320.0,
         "height": 465.5
       }
@@ -7026,7 +7094,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 17423.5,
+        "y": 17387.5,
         "width": 320.0,
         "height": 465.5
       }
@@ -7036,7 +7104,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 17423.5,
+        "y": 17387.5,
         "width": 320.0,
         "height": 465.5
       }
@@ -7048,7 +7116,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17440.5,
+        "y": 17404.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7060,7 +7128,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17440.5,
+        "y": 17404.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7072,7 +7140,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17440.5,
+        "y": 17404.5,
         "width": 286.0,
         "height": 67.5
       }
@@ -7082,7 +7150,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17585.5,
+        "y": 17549.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -7092,7 +7160,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17606.5,
+        "y": 17570.5,
         "width": 286.0,
         "height": 80.0
       }
@@ -7102,7 +7170,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17692.0,
+        "y": 17656.0,
         "width": 286.0,
         "height": 80.0
       }
@@ -7114,7 +7182,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17792.0,
+        "y": 17756.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7126,7 +7194,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17792.0,
+        "y": 17756.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7138,7 +7206,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17792.0,
+        "y": 17756.0,
         "width": 143.0,
         "height": 36.0
       }
@@ -7150,7 +7218,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17836.0,
+        "y": 17800.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -7162,7 +7230,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17836.0,
+        "y": 17800.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -7174,7 +7242,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17836.0,
+        "y": 17800.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -7184,7 +7252,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 17905.0,
+        "y": 17869.0,
         "width": 320.0,
         "height": 468.5
       }
@@ -7194,7 +7262,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 17905.0,
+        "y": 17869.0,
         "width": 320.0,
         "height": 468.5
       }
@@ -7204,7 +7272,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 17905.0,
+        "y": 17869.0,
         "width": 320.0,
         "height": 468.5
       }
@@ -7216,7 +7284,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 17922.0,
+        "y": 17886.0,
         "width": 286.0,
         "height": 67.5
       }
@@ -7228,7 +7296,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 17922.0,
+        "y": 17886.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7240,7 +7308,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 17922.0,
+        "y": 17886.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -7250,7 +7318,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18109.0,
+        "y": 18073.0,
         "width": 286.0,
         "height": 62.0
       }
@@ -7260,7 +7328,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18151.0,
+        "y": 18115.0,
         "width": 286.0,
         "height": 80.0
       }
@@ -7270,7 +7338,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18194.5,
+        "y": 18158.5,
         "width": 286.0,
         "height": 62.0
       }
@@ -7282,7 +7350,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18276.5,
+        "y": 18240.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7294,7 +7362,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18276.5,
+        "y": 18240.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7306,7 +7374,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18276.5,
+        "y": 18240.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7318,7 +7386,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18320.5,
+        "y": 18284.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7330,7 +7398,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18320.5,
+        "y": 18284.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7342,7 +7410,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18320.5,
+        "y": 18284.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7352,7 +7420,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 18389.5,
+        "y": 18353.5,
         "width": 320.0,
         "height": 610.0
       }
@@ -7362,7 +7430,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 18389.5,
+        "y": 18353.5,
         "width": 320.0,
         "height": 610.0
       }
@@ -7372,7 +7440,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 18389.5,
+        "y": 18353.5,
         "width": 320.0,
         "height": 610.0
       }
@@ -7384,7 +7452,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18406.5,
+        "y": 18370.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7396,7 +7464,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18406.5,
+        "y": 18370.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7408,7 +7476,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18406.5,
+        "y": 18370.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7418,7 +7486,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18572.5,
+        "y": 18536.5,
         "width": 286.0,
         "height": 44.0
       }
@@ -7428,7 +7496,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18635.5,
+        "y": 18599.5,
         "width": 286.0,
         "height": 98.0
       }
@@ -7438,7 +7506,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18740.5,
+        "y": 18704.5,
         "width": 286.0,
         "height": 98.0
       }
@@ -7450,7 +7518,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18858.5,
+        "y": 18822.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7462,7 +7530,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18858.5,
+        "y": 18822.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7474,7 +7542,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18902.5,
+        "y": 18866.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7486,7 +7554,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18902.5,
+        "y": 18866.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7498,7 +7566,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18902.5,
+        "y": 18866.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7510,7 +7578,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 18946.5,
+        "y": 18910.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7522,7 +7590,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 18946.5,
+        "y": 18910.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7534,7 +7602,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 18946.5,
+        "y": 18910.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7544,7 +7612,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 19015.5,
+        "y": 18979.5,
         "width": 320.0,
         "height": 485.0
       }
@@ -7554,7 +7622,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 19015.5,
+        "y": 18979.5,
         "width": 320.0,
         "height": 485.0
       }
@@ -7564,7 +7632,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 19015.5,
+        "y": 18979.5,
         "width": 320.0,
         "height": 485.0
       }
@@ -7576,7 +7644,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19032.5,
+        "y": 18996.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7588,7 +7656,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19032.5,
+        "y": 18996.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7600,7 +7668,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19032.5,
+        "y": 18996.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7610,7 +7678,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19177.5,
+        "y": 19141.5,
         "width": 286.0,
         "height": 206.0
       }
@@ -7620,7 +7688,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19198.5,
+        "y": 19162.5,
         "width": 286.0,
         "height": 134.0
       }
@@ -7630,7 +7698,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19219.5,
+        "y": 19183.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -7642,7 +7710,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19359.5,
+        "y": 19323.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7654,7 +7722,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19403.5,
+        "y": 19367.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7666,7 +7734,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19403.5,
+        "y": 19367.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7678,7 +7746,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19403.5,
+        "y": 19367.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7690,7 +7758,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19447.5,
+        "y": 19411.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7702,7 +7770,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19447.5,
+        "y": 19411.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7714,7 +7782,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19447.5,
+        "y": 19411.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7724,7 +7792,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 19516.5,
+        "y": 19480.5,
         "width": 320.0,
         "height": 497.0
       }
@@ -7734,7 +7802,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 19516.5,
+        "y": 19480.5,
         "width": 320.0,
         "height": 497.0
       }
@@ -7744,7 +7812,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 19516.5,
+        "y": 19480.5,
         "width": 320.0,
         "height": 497.0
       }
@@ -7756,7 +7824,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19533.5,
+        "y": 19497.5,
         "width": 286.0,
         "height": 67.5
       }
@@ -7768,7 +7836,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19533.5,
+        "y": 19497.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7780,7 +7848,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19533.5,
+        "y": 19497.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7790,7 +7858,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19720.5,
+        "y": 19684.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -7800,7 +7868,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19743.0,
+        "y": 19707.0,
         "width": 286.0,
         "height": 134.0
       }
@@ -7810,7 +7878,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19762.5,
+        "y": 19726.5,
         "width": 286.0,
         "height": 134.0
       }
@@ -7822,7 +7890,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19916.5,
+        "y": 19880.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7834,7 +7902,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19916.5,
+        "y": 19880.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7846,7 +7914,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19916.5,
+        "y": 19880.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -7858,7 +7926,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 19960.5,
+        "y": 19924.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7870,7 +7938,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 19960.5,
+        "y": 19924.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7882,7 +7950,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 19960.5,
+        "y": 19924.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -7892,9 +7960,9 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 20029.5,
+        "y": 19993.5,
         "width": 320.0,
-        "height": 434.0
+        "height": 416.0
       }
     },
     {
@@ -7902,9 +7970,9 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 20029.5,
+        "y": 19993.5,
         "width": 320.0,
-        "height": 434.0
+        "height": 416.0
       }
     },
     {
@@ -7912,43 +7980,43 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 20029.5,
+        "y": 19993.5,
         "width": 320.0,
-        "height": 434.0
+        "height": 416.0
       }
     },
     {
       "target": "c9e73f416b14b415",
-      "label": "Share a helper with your group\nShare a helper you made with your group. Each person reads it and chooses to use their own copy; tools are never shared.\nOpens your team. On a helper you made, press Share…, and choose the group if you are in more than one. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.",
+      "label": "Share a helper with your group\nShare a helper you made with your group. Each person reads it and chooses to use their own copy; tools are never shared.\nOpens your team. On a helper you made, press Share with my group. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20046.5,
+        "y": 20010.5,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "e657dcd2a8bc8389",
-      "label": "Share a skill with your group\nShare a skill you made with your group. Each person reads its instructions and chooses whether to add their own copy; tools are never shared.\nOpens Skills. On a skill you made, press Share…, and choose the group if you are in more than one. Others read the instructions first and choose to add their own copy; tool permissions always stay local.",
+      "label": "Share a skill with your group\nShare a skill you made with your group. Each person reads its instructions and chooses whether to add their own copy; tools are never shared.\nOpens Skills. On a skill you made, press Share with my group. Others read the instructions first and choose to add their own copy; tool permissions always stay local.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20046.5,
+        "y": 20010.5,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "53ede579222f1cef",
-      "label": "Share a schedule with your group\nShare a schedule you made with your group. Each person reads it and chooses to add it to their own schedules; schedules only run on the computer that adds them.\nOpens Schedules. On a schedule you made, press Share…, and choose the group if you are in more than one. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.",
+      "label": "Share a schedule with your group\nShare a schedule you made with your group. Each person reads it and chooses to add it to their own schedules; schedules only run on the computer that adds them.\nOpens Schedules. On a schedule you made, press Share with my group. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20046.5,
+        "y": 20010.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -7958,9 +8026,9 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20191.5,
+        "y": 20155.5,
         "width": 286.0,
-        "height": 134.0
+        "height": 116.0
       }
     },
     {
@@ -7968,9 +8036,9 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20212.5,
+        "y": 20176.5,
         "width": 286.0,
-        "height": 116.0
+        "height": 98.0
       }
     },
     {
@@ -7978,9 +8046,9 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20212.5,
+        "y": 20176.5,
         "width": 286.0,
-        "height": 134.0
+        "height": 116.0
       }
     },
     {
@@ -7990,7 +8058,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20366.5,
+        "y": 20312.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8002,7 +8070,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20366.5,
+        "y": 20312.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8014,7 +8082,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20366.5,
+        "y": 20312.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8026,7 +8094,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20410.5,
+        "y": 20356.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8038,7 +8106,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20410.5,
+        "y": 20356.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8050,7 +8118,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20410.5,
+        "y": 20356.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8060,7 +8128,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 20479.5,
+        "y": 20425.5,
         "width": 320.0,
         "height": 533.0
       }
@@ -8070,7 +8138,7 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 20479.5,
+        "y": 20425.5,
         "width": 320.0,
         "height": 533.0
       }
@@ -8080,7 +8148,7 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 20479.5,
+        "y": 20425.5,
         "width": 320.0,
         "height": 533.0
       }
@@ -8092,7 +8160,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20496.5,
+        "y": 20442.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8104,7 +8172,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20496.5,
+        "y": 20442.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8116,7 +8184,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20496.5,
+        "y": 20442.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8126,7 +8194,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20662.5,
+        "y": 20608.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -8136,7 +8204,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20725.5,
+        "y": 20671.5,
         "width": 286.0,
         "height": 152.0
       }
@@ -8146,7 +8214,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20725.5,
+        "y": 20671.5,
         "width": 286.0,
         "height": 170.0
       }
@@ -8158,7 +8226,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20915.5,
+        "y": 20861.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8170,7 +8238,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20915.5,
+        "y": 20861.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8182,7 +8250,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20915.5,
+        "y": 20861.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8194,7 +8262,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 20959.5,
+        "y": 20905.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8206,7 +8274,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 20959.5,
+        "y": 20905.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8218,7 +8286,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 20959.5,
+        "y": 20905.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8228,9 +8296,9 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 21028.5,
+        "y": 20974.5,
         "width": 320.0,
-        "height": 488.0
+        "height": 458.0
       }
     },
     {
@@ -8238,9 +8306,9 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 21028.5,
+        "y": 20974.5,
         "width": 320.0,
-        "height": 488.0
+        "height": 458.0
       }
     },
     {
@@ -8248,9 +8316,9 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 21028.5,
+        "y": 20974.5,
         "width": 320.0,
-        "height": 488.0
+        "height": 458.0
       }
     },
     {
@@ -8260,7 +8328,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21045.5,
+        "y": 20991.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8272,19 +8340,19 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21045.5,
+        "y": 20991.5,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "c4b9701fa903ef83",
-      "label": "Ask your family or team's memories\nOpen Groups to ask the memories of your group's computers, choose whether your own computer answers them, and see every question you were asked.\nOpens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in the saved details their person ticked, and send back a short answer with who it came from. Your computer answers only if you turn on Answer questions from my group, and only with details you tick.",
+      "label": "Ask your family or team's memories\nOpen Groups to ask the memories of your group's computers, choose whether your own memory answers them, and see every question you were asked.\nOpens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in their own memory and send back a short answer with who it came from. Your memories stay on your computer unless you turn on Answer questions from my group.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21045.5,
+        "y": 20991.5,
         "width": 286.0,
         "height": 45.0
       }
@@ -8294,9 +8362,9 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21211.5,
+        "y": 21157.5,
         "width": 286.0,
-        "height": 188.0
+        "height": 152.0
       }
     },
     {
@@ -8304,7 +8372,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21253.5,
+        "y": 21199.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -8314,7 +8382,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21253.5,
+        "y": 21199.5,
         "width": 286.0,
         "height": 116.0
       }
@@ -8326,7 +8394,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21419.5,
+        "y": 21335.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8338,7 +8406,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21419.5,
+        "y": 21335.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8350,7 +8418,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21419.5,
+        "y": 21335.5,
         "width": 143.0,
         "height": 36.0
       }
@@ -8362,7 +8430,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21463.5,
+        "y": 21379.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8374,7 +8442,7 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21463.5,
+        "y": 21379.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8386,7 +8454,7 @@
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21463.5,
+        "y": 21379.5,
         "width": 159.0,
         "height": 36.0
       }
@@ -8396,9 +8464,9 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 21532.5,
+        "y": 21448.5,
         "width": 320.0,
-        "height": 499.0
+        "height": 399.5
       }
     },
     {
@@ -8406,9 +8474,9 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 21532.5,
+        "y": 21448.5,
         "width": 320.0,
-        "height": 499.0
+        "height": 399.5
       }
     },
     {
@@ -8416,55 +8484,45 @@
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 21532.5,
+        "y": 21448.5,
         "width": 320.0,
-        "height": 499.0
+        "height": 399.5
       }
     },
     {
       "target": "ca0fbc63d6de72a9",
-      "label": "Choose what your group may ask about\nOpen the list of your saved details and tick the ones Sovra may use when someone in your group asks this computer a question. Nothing is ticked at the start, and nothing else is ever said.\nOpens Groups → AI & Settings → What may Family ask about? Tick “Mum's dentist is Dr Patel” and Sovra can answer when Family asks who the dentist is. Anything you leave unticked is never said.",
+      "label": "Share something Sovra remembers with your group\nOpen what Sovra remembers, choose a saved detail and share it with your group so everyone's helpers can use it.\nOpens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21549.5,
+        "y": 21465.5,
         "width": 286.0,
-        "height": 45.0
+        "height": 67.5
       }
     },
     {
       "target": "b8d8f86fc0859e36",
-      "label": "Use what one of your groups shares in a chat\nChoose whether the open chat is Just me or uses what one of your groups shares. It uses one group at most, other chats stay as they are, and you can change it back at any time.\nA chat is Just me until you say otherwise. Choose Family, and this chat can use the notes and documents Family shares, and no other group's. Choose Just me to go back at any time. You can also press the choice above the message box.",
+      "label": "See your MCP servers and tools\nSee saved servers, their connection status and tools available in chat. Add a name to find a particular server.\nShow the servers and tools for my notes.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21549.5,
+        "y": 21465.5,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "1a372eb627f4919c",
-      "label": "Share something Sovra remembers with your group\nOpen what Sovra remembers, choose a saved detail and share it with your group so everyone's helpers can use it.\nOpens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.",
+      "label": "Add an MCP server (extra tools)\nGive Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.\nConnect my recipe box with the address from its instructions.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21549.5,
+        "y": 21465.5,
         "width": 286.0,
-        "height": 67.5
-      }
-    },
-    {
-      "target": "0e803318fb4b0fba",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 21717.0,
-        "width": 286.0,
-        "height": 98.0
+        "height": 45.0
       }
     },
     {
@@ -8472,9 +8530,19 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21736.5,
+        "y": 21610.5,
         "width": 286.0,
-        "height": 134.0
+        "height": 44.0
+      }
+    },
+    {
+      "target": "0e803318fb4b0fba",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 21631.5,
+        "width": 286.0,
+        "height": 44.0
       }
     },
     {
@@ -8482,67 +8550,79 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21757.5,
+        "y": 21633.0,
         "width": 286.0,
-        "height": 116.0
+        "height": 98.0
       }
     },
     {
       "target": "5152817655c21a37",
-      "label": "Try in chat: Use what one of your groups shares in a chat",
+      "label": "Try in chat: See your MCP servers and tools",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21890.5,
+        "y": 21707.0,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "95d1a940ec8afd36",
+      "label": "Try in chat: Add an MCP server (extra tools)",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 21707.0,
         "width": 143.0,
         "height": 36.0
       }
     },
     {
       "target": "f57e1ed71b3f971f",
-      "label": "Try in chat: Choose what your group may ask about",
+      "label": "Try in chat: Share something Sovra remembers with your group",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21934.5,
+        "y": 21751.0,
         "width": 143.0,
         "height": 36.0
       }
     },
     {
       "target": "11702163a495d3d8",
-      "label": "Help and examples for Use what one of your groups shares in a chat",
+      "label": "Help and examples for See your MCP servers and tools",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21934.5,
+        "y": 21751.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "95d1a940ec8afd36",
-      "label": "Try in chat: Share something Sovra remembers with your group",
+      "target": "3d0aba0ee909058d",
+      "label": "Help and examples for Add an MCP server (extra tools)",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21934.5,
-        "width": 143.0,
+        "y": 21751.0,
+        "width": 159.0,
         "height": 36.0
       }
     },
     {
       "target": "7a0e3a2ccf44d7cf",
-      "label": "Help and examples for Choose what your group may ask about",
+      "label": "Help and examples for Share something Sovra remembers with your group",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 21978.5,
+        "y": 21795.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8554,19 +8634,19 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 21978.5,
+        "y": 21795.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "3d0aba0ee909058d",
-      "label": "Help and examples for Share something Sovra remembers with your group",
+      "target": "a2bbcc00416b774f",
+      "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 21978.5,
+        "y": 21795.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8576,63 +8656,63 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 22047.5,
+        "y": 21864.0,
         "width": 320.0,
-        "height": 388.0
-      }
-    },
-    {
-      "target": "530b598a21891a46",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 22047.5,
-        "width": 320.0,
-        "height": 388.0
+        "height": 427.0
       }
     },
     {
       "target": "7d4dcabcf0092165",
       "visible": false,
       "bounds": {
-        "x": 944.0,
-        "y": 22047.5,
+        "x": 608.0,
+        "y": 21864.0,
         "width": 320.0,
-        "height": 388.0
+        "height": 427.0
+      }
+    },
+    {
+      "target": "34727442b65bbf61",
+      "visible": false,
+      "bounds": {
+        "x": 944.0,
+        "y": 21864.0,
+        "width": 320.0,
+        "height": 427.0
       }
     },
     {
       "target": "e6fccb1e8bf849a7",
-      "label": "See your MCP servers and tools\nSee saved servers, their connection status and tools available in chat. Add a name to find a particular server.\nShow the servers and tools for my notes.",
+      "label": "Set up and manage local databases\nSet up SQLite or MySQL in one click. Pause a database or turn its tools back on from the same screen.\nSet up a place on this computer for my favorite recipes.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22064.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "89b602778286f9aa",
-      "label": "Add an MCP server (extra tools)\nGive Sovra extra tools by adding an MCP server: paste its web address, the command from its instructions, or its setup. Try the built-in sample if you're new.\nConnect my recipe box with the address from its instructions.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22064.5,
+        "y": 21881.0,
         "width": 286.0,
         "height": 45.0
       }
     },
     {
       "target": "30c1e97b9e9215b0",
-      "label": "Set up and manage local databases\nSet up SQLite or MySQL in one click. Pause a database or turn its tools back on from the same screen.\nSet up a place on this computer for my favorite recipes.",
+      "label": "Start a database and sign-in on this computer\nStart the Supabase plugin in local Docker and connect Sovra automatically. Keep your app's database, sign-in and files on this computer. The first download takes a few minutes.\nStart Supabase here so my app can keep information and let people sign in.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 21881.0,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "1f6a9a7b464acf95",
+      "label": "Set up and use your Raspberry Pi\nChoose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.\nConnect my Raspberry Pi, show its pins, and help me build a project that runs on it.",
       "role": "Note",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22064.5,
+        "y": 21881.0,
         "width": 286.0,
         "height": 45.0
       }
@@ -8642,99 +8722,75 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22209.5,
+        "y": 22026.0,
         "width": 286.0,
         "height": 44.0
+      }
+    },
+    {
+      "target": "3d5ede0f58832b23",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 22026.0,
+        "width": 286.0,
+        "height": 62.0
       }
     },
     {
       "target": "2339e8632acaaffb",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22209.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "a354e99bdc5a2b9d",
-      "visible": false,
-      "bounds": {
         "x": 625.0,
-        "y": 22230.5,
+        "y": 22068.0,
         "width": 286.0,
-        "height": 44.0
+        "height": 62.0
       }
     },
     {
       "target": "2ed15ace755f8850",
-      "label": "Try in chat: See your MCP servers and tools",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 22294.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "c972b11782811efe",
-      "label": "Try in chat: Add an MCP server (extra tools)",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22294.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "6c50defdbe5315b5",
       "label": "Manage databases: Set up and manage local databases",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22294.5,
+        "x": 289.0,
+        "y": 22150.0,
         "width": 185.0,
         "height": 36.0
       }
     },
     {
-      "target": "dade3141f34ff538",
-      "label": "Help and examples for See your MCP servers and tools",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 22338.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "9ba781bae671921b",
-      "label": "Help and examples for Add an MCP server (extra tools)",
+      "target": "6c50defdbe5315b5",
+      "label": "Start Supabase: Start a database and sign-in on this computer",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22338.5,
+        "y": 22150.0,
+        "width": 168.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "dade3141f34ff538",
+      "label": "Help and examples for Set up and manage local databases",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 22194.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
       "target": "ec093b4f37b5adfc",
-      "label": "Help and examples for Set up and manage local databases",
+      "label": "Help and examples for Start a database and sign-in on this computer",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22338.5,
+        "x": 625.0,
+        "y": 22194.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8746,19 +8802,7 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22382.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "cccc310fa834ded6",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22382.5,
+        "y": 22238.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8769,8 +8813,32 @@
       "role": "Button",
       "visible": false,
       "bounds": {
+        "x": 625.0,
+        "y": 22238.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "515b90c8ec96d648",
+      "label": "Open now: Set up and use your Raspberry Pi",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
         "x": 961.0,
-        "y": 22382.5,
+        "y": 22238.0,
+        "width": 118.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "85c6938b772aa4a3",
+      "label": "Help and examples for Set up and use your Raspberry Pi",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 1087.0,
+        "y": 22238.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -8780,7 +8848,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 22451.5,
+        "y": 22307.0,
         "width": 320.0,
         "height": 506.0
       }
@@ -8790,55 +8858,65 @@
       "visible": false,
       "bounds": {
         "x": 608.0,
-        "y": 22451.5,
+        "y": 22307.0,
         "width": 320.0,
         "height": 506.0
       }
     },
     {
-      "target": "e79b2bdcf8639502",
+      "target": "8811d993b62c27d1",
       "visible": false,
       "bounds": {
         "x": 944.0,
-        "y": 22451.5,
+        "y": 22307.0,
         "width": 320.0,
         "height": 506.0
       }
     },
     {
       "target": "5783dc796b401016",
-      "label": "Start a database and sign-in on this computer\nStart the Supabase plugin in local Docker and connect Sovra automatically. Keep your app's database, sign-in and files on this computer. The first download takes a few minutes.\nStart Supabase here so my app can keep information and let people sign in.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 22468.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "0b3697064b0f11be",
-      "label": "Set up and use your Raspberry Pi\nChoose your Raspberry Pi on the Plugins page, type its password once, then build projects and put them on it with one click.\nConnect my Raspberry Pi, show its pins, and help me build a project that runs on it.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22468.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "62ce4d9d3b0f0eda",
       "label": "Look through a website\nOpens Google Chrome so Sovra can go to a site, type in a search box, follow links and read the pages while you watch. It will not type a password or a card number. Press Stop in Chrome to end it. If the Chrome plugin is not ready, install it from Plugins or with /install-chrome-plugin.\nExample: “Open en.wikipedia.org, search for Burj Khalifa, and tell me how tall it is.”",
       "role": "Note",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22468.5,
+        "x": 289.0,
+        "y": 22324.0,
         "width": 286.0,
         "height": 40.0
+      }
+    },
+    {
+      "target": "0b3697064b0f11be",
+      "label": "Install the Chrome plugin\nAdds Google Chrome if it is missing, loads Sovra's helper, and writes the connection. When it finishes, Chrome is ready. You do not choose a folder or turn anything on.\nExample: “Add Chrome and finish setup on this computer”",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 22324.0,
+        "width": 286.0,
+        "height": 45.0
+      }
+    },
+    {
+      "target": "6ab38d70cb0849d3",
+      "label": "Speak instead of typing\nUse your microphone to add words to a chat draft. Review them before sending. The optional Voice plugin works on your computer.\nAdd voice, then say: Please help me plan dinner.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 22324.0,
+        "width": 286.0,
+        "height": 40.0
+      }
+    },
+    {
+      "target": "d07f38abce212ff1",
+      "visible": false,
+      "bounds": {
+        "x": 961.0,
+        "y": 22485.0,
+        "width": 286.0,
+        "height": 44.0
       }
     },
     {
@@ -8846,9 +8924,9 @@
       "visible": false,
       "bounds": {
         "x": 625.0,
-        "y": 22613.5,
+        "y": 22511.0,
         "width": 286.0,
-        "height": 62.0
+        "height": 44.0
       }
     },
     {
@@ -8856,66 +8934,68 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22655.5,
-        "width": 286.0,
-        "height": 62.0
-      }
-    },
-    {
-      "target": "ea37cbad997ea6bc",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 22734.5,
+        "y": 22590.0,
         "width": 286.0,
         "height": 62.0
       }
     },
     {
       "target": "30987365772b9f3c",
-      "label": "Start Supabase: Start a database and sign-in on this computer",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 22816.5,
-        "width": 168.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "cfc1295816b27144",
       "label": "Try in chat: Look through a website",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22816.5,
+        "x": 289.0,
+        "y": 22672.0,
         "width": 143.0,
         "height": 36.0
       }
     },
     {
+      "target": "9664c3202b566bb2",
+      "label": "Install Chrome: Install the Chrome plugin",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 22672.0,
+        "width": 168.0,
+        "height": 36.0
+      }
+    },
+    {
       "target": "2eed91be45ef0800",
-      "label": "Help and examples for Start a database and sign-in on this computer",
+      "label": "Help and examples for Look through a website",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22860.5,
+        "y": 22716.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "200bdf252a41349d",
-      "label": "Help and examples for Look through a website",
+      "target": "a0bc450f2fc0d654",
+      "label": "Help and examples for Install the Chrome plugin",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 625.0,
+        "y": 22716.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "e14401d33f6cc11c",
+      "label": "Try in chat: Speak instead of typing",
       "role": "Button",
       "visible": false,
       "bounds": {
         "x": 961.0,
-        "y": 22860.5,
-        "width": 159.0,
+        "y": 22716.0,
+        "width": 143.0,
         "height": 36.0
       }
     },
@@ -8926,235 +9006,99 @@
       "visible": false,
       "bounds": {
         "x": 289.0,
-        "y": 22904.5,
+        "y": 22760.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "9664c3202b566bb2",
-      "label": "Open now: Set up and use your Raspberry Pi",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 22904.5,
-        "width": 118.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "a0bc450f2fc0d654",
-      "label": "Help and examples for Set up and use your Raspberry Pi",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 751.0,
-        "y": 22904.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "410583caa05f0935",
+      "target": "8f162dccc3921044",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 22904.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "a01565f35ff21554",
-      "visible": false,
-      "bounds": {
-        "x": 272.0,
-        "y": 22973.5,
-        "width": 320.0,
-        "height": 409.0
-      }
-    },
-    {
-      "target": "2bb50f35c5537f02",
-      "visible": false,
-      "bounds": {
-        "x": 608.0,
-        "y": 22973.5,
-        "width": 320.0,
-        "height": 409.0
-      }
-    },
-    {
-      "target": "8a62f87dbc051732",
-      "visible": false,
-      "bounds": {
-        "x": 944.0,
-        "y": 22973.5,
-        "width": 320.0,
-        "height": 409.0
-      }
-    },
-    {
-      "target": "23cfd909890c6390",
-      "label": "Install the Chrome plugin\nAdds Google Chrome if it is missing, loads Sovra's helper, and writes the connection. When it finishes, Chrome is ready. You do not choose a folder or turn anything on.\nExample: “Add Chrome and finish setup on this computer”",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 22990.5,
-        "width": 286.0,
-        "height": 45.0
-      }
-    },
-    {
-      "target": "326a6031d3b30272",
-      "label": "Speak instead of typing\nUse your microphone to add words to a chat draft. Review them before sending. The optional Voice plugin works on your computer.\nAdd voice, then say: Please help me plan dinner.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
         "x": 625.0,
-        "y": 22990.5,
-        "width": 286.0,
-        "height": 40.0
-      }
-    },
-    {
-      "target": "da33d0193a11578c",
-      "label": "Listen to a message\nHear a message through your speakers. Add words after /read-aloud, or use Read aloud beside any chat message. Requires the optional Voice plugin.\nRead my message aloud so I can listen while I cook.",
-      "role": "Note",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 22990.5,
-        "width": 286.0,
-        "height": 40.0
-      }
-    },
-    {
-      "target": "e42ffcdaf8359bcd",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 23151.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "af323e990d39d86c",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 23151.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "4eb433375a772a70",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 23177.5,
-        "width": 286.0,
-        "height": 44.0
-      }
-    },
-    {
-      "target": "55305eb29382a585",
-      "label": "Install Chrome: Install the Chrome plugin",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 23241.5,
-        "width": 168.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "288fad9b88e38756",
-      "label": "Try in chat: Listen to a message",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 23241.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3b2522595b21cfc4",
-      "label": "Help and examples for Install the Chrome plugin",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 23285.5,
+        "y": 22760.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "d06cd34a9abeb203",
-      "label": "Try in chat: Speak instead of typing",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 625.0,
-        "y": 23285.5,
-        "width": 143.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "3ecd3d81299d68d6",
-      "label": "Help and examples for Listen to a message",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 961.0,
-        "y": 23285.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "6e41dab0263bdfcb",
-      "label": "Try the example",
-      "role": "Button",
-      "visible": false,
-      "bounds": {
-        "x": 289.0,
-        "y": 23329.5,
-        "width": 159.0,
-        "height": 36.0
-      }
-    },
-    {
-      "target": "dd8efefcf971165b",
+      "target": "34cfe64df7f60bbd",
       "label": "Help and examples for Speak instead of typing",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 625.0,
-        "y": 23329.5,
+        "x": 961.0,
+        "y": 22760.0,
         "width": 159.0,
         "height": 36.0
       }
     },
     {
-      "target": "305bdfea992cb6eb",
+      "target": "b46f01a175bafbfa",
+      "visible": false,
+      "bounds": {
+        "x": 272.0,
+        "y": 22829.0,
+        "width": 320.0,
+        "height": 383.0
+      }
+    },
+    {
+      "target": "400cf5a9dc1e8e60",
+      "label": "Listen to a message\nHear a message through your speakers. Add words after /read-aloud, or use Read aloud beside any chat message. Requires the optional Voice plugin.\nRead my message aloud so I can listen while I cook.",
+      "role": "Note",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 22846.0,
+        "width": 286.0,
+        "height": 40.0
+      }
+    },
+    {
+      "target": "c7801ad56ea91941",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 23007.0,
+        "width": 286.0,
+        "height": 44.0
+      }
+    },
+    {
+      "target": "61913d4c1368ab1d",
+      "label": "Try in chat: Listen to a message",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 23071.0,
+        "width": 143.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "7fd8d9b9bb98dfc8",
+      "label": "Help and examples for Listen to a message",
+      "role": "Button",
+      "visible": false,
+      "bounds": {
+        "x": 289.0,
+        "y": 23115.0,
+        "width": 159.0,
+        "height": 36.0
+      }
+    },
+    {
+      "target": "403078ab4c6844a3",
       "label": "Try the example",
       "role": "Button",
       "visible": false,
       "bounds": {
-        "x": 961.0,
-        "y": 23329.5,
+        "x": 289.0,
+        "y": 23159.0,
         "width": 159.0,
         "height": 36.0
       }
@@ -9164,7 +9108,7 @@
       "visible": false,
       "bounds": {
         "x": 272.0,
-        "y": 23430.5,
+        "y": 23260.0,
         "width": 992.0,
         "height": 116.5
       }
@@ -9176,13 +9120,13 @@
       "visible": false,
       "bounds": {
         "x": 1082.0,
-        "y": 23470.5,
+        "y": 23300.0,
         "width": 157.0,
         "height": 36.0
       }
     }
   ],
-  "total": 815,
+  "total": 810,
   "truncated": false,
   "input_values": "omitted for privacy",
   "appearance": "dark",
@@ -9269,6 +9213,6 @@
     }
   ],
   "code_session": null,
-  "revision": "8e876119db545fe9",
-  "view": "a970e9d17723c835"
+  "revision": "57b0125c1f5fdd6b",
+  "view": "8dfb4b8d9b95f08c"
 }

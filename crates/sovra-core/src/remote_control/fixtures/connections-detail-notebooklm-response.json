@@ -1,0 +1,31 @@
+{
+  "computer_only_note": "Choosing Personal or Enterprise mode, entering your Google Cloud project ID, signing in, approving deletes or sharing, and disconnecting stay on your computer.",
+  "detail": {
+    "account_email": "sam@example.com",
+    "account_name": "Sam Lee",
+    "can_toggle_pause": true,
+    "capabilities": [
+      "List, create, inspect and delete notebooks (with Allow)",
+      "Add web, text, file, YouTube and Drive sources",
+      "Share notebooks and manage roles (with Allow)",
+      "Generate and delete Audio Overviews",
+      "Ask questions across notebook sources"
+    ],
+    "include_drive": false,
+    "location": "global",
+    "location_label": "Global",
+    "mode": "enterprise",
+    "mode_label": "Enterprise (Business)",
+    "paused": false,
+    "read_only": false,
+    "status": "connected",
+    "status_label": "Connected",
+    "type": "notebooklm"
+  },
+  "kind": "notebooklm",
+  "notice": null,
+  "phase": "linked",
+  "phase_label": "Linked",
+  "sentence": "Connect your Google notebooks to add sources, read notes and run research helpers.",
+  "title": "NotebookLM"
+}

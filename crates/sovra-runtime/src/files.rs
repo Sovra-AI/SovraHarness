@@ -159,6 +159,7 @@ pub(crate) struct FilePrompt {
     pub(crate) artifact_saver: Option<sovra_adk::ArtifactSaver>,
     pub(crate) google: Option<sovra_adk::GoogleTools>,
     pub(crate) github: Option<sovra_adk::GitHubTools>,
+    pub(crate) notebooklm: Option<sovra_adk::NotebookLmTools>,
     pub(crate) storage: Option<sovra_adk::StorageTools>,
     pub(crate) microsoft: Option<sovra_adk::MicrosoftTools>,
     /// Terminal access for private conversations; `None` when off or unavailable.
@@ -324,6 +325,7 @@ async fn run(
             .with_google(job.google.as_ref())?
             .with_microsoft(job.microsoft.as_ref())?
             .with_github(job.github.as_ref())?
+            .with_notebooklm(job.notebooklm.as_ref())?
             .with_storage(job.storage.as_ref())?;
         let harness = match job.terminal {
             Some(access) => harness.with_terminal(access)?,

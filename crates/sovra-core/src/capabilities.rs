@@ -36,6 +36,8 @@ pub enum Capability {
     Messaging,
     MicrosoftWorkspace,
     GitHub,
+    /// Google `NotebookLM` (Personal v1 or Enterprise v1alpha).
+    NotebookLm,
     /// Buckets and file servers linked on the Connections page.
     OnlineStorage,
 }
@@ -56,6 +58,7 @@ impl Capability {
             Self::GoogleWorkspace => "Google account access",
             Self::MicrosoftWorkspace => "Microsoft account access",
             Self::GitHub => "GitHub access",
+            Self::NotebookLm => "NotebookLM access",
             Self::OnlineStorage => "online storage",
         }
     }
@@ -80,6 +83,7 @@ pub fn required_capabilities(specialist_id: &str) -> &'static [Capability] {
         "GoogleWorkspace" => &[Capability::GoogleWorkspace],
         "MicrosoftWorkspace" => &[Capability::MicrosoftWorkspace],
         "GitHubAgent" => &[Capability::GitHub],
+        "NotebookLmAgent" => &[Capability::NotebookLm],
         "StorageAgent" => &[Capability::OnlineStorage],
         _ => &[],
     }
@@ -204,6 +208,7 @@ mod tests {
             Capability::Messaging,
             Capability::MicrosoftWorkspace,
             Capability::GitHub,
+            Capability::NotebookLm,
             Capability::OnlineStorage,
         ]
         .into();
@@ -232,6 +237,7 @@ mod tests {
             Capability::Messaging,
             Capability::MicrosoftWorkspace,
             Capability::GitHub,
+            Capability::NotebookLm,
             Capability::OnlineStorage,
         ]
         .into();

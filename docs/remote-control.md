@@ -12,8 +12,8 @@ the desktop protocol they implement.
 
 ## Install the phone app
 
-In Sovra on Windows, macOS or Linux, open **Connections → Sovra on your phone** and
-choose **Install on Android** or **Install on iPhone or iPad**. You can also open
+In Sovra on Windows, macOS or Linux, open **Connections** (scroll to **Sovra on your
+phone** at the bottom) and choose **Install on Android** or **Install on iPhone or iPad**. You can also open
 the matching skill or use `/install-android` or `/install-iphone`. Chat checks the
 latest stable public release and shows a code to scan with your phone's camera.
 If you can't scan it, choose **Copy install link** and open the link on your phone.
@@ -559,6 +559,10 @@ new phone is being paired. `query.kind` is one of:
 | `knowledge_item` | `part` (`about_you`, `folders` or `people`), `id` | One detail with its original wording, its earlier versions and the one that stands now, one folder with its problems, or one person. |
 | `knowledge_search` | `query` (1–200 characters) | `{query, items, note}`, up to 40 results, best first, in the order of the computer's own search box. |
 | `knowledge_change` | `change` | `{ok: true, message, id}`. What a phone may change is listed under [Knowledge](#knowledge). |
+| `connections` | none | The Connections page in short: summary counts, `needs_you`, `linked`, and `groups` (unlinked items + `upcoming` coming-soon items). See [Connections](#connections). |
+| `connections_search` | `query` (0–200 characters) | `{query, matches, upcoming}` matching everyday words, linked names, and known apps (`because_of`, `app`). |
+| `connection_detail` | `connection` (kind slug) | Secret-free detail view for one connection kind (`ai_providers`, `local_ai`, `whatsapp`, `telegram`, `google`, `microsoft`, `github`, `notebooklm`, `storage`, `mcp`), including `computer_only_note` and capability flags. |
+| `connection_change` | `change` | `{ok: true, message}`. What a phone may change is listed under [Connections](#connections). |
 | `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words, so `next` is "Waiting: web search is off" for a task that waits for that switch; `time_zone` |
 | `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, highlights, placeholder, examples, capabilities, connector, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. `highlights` lists concise plain-language capability bullets, and `placeholder` is an optional greyed-out example prompt without the leading shortcut (`null` for no-input actions). `capabilities` lists `{label, detail, draft}` sub-destinations when a skill has distinct pages (all nine pages for `groups`; `[]` for single-purpose skills). `connector` is `null` or a `ConnectorSetup` object showing live status and steps. New fields are optional for older computers. `examples` retains resolvable drafts including the shortcut for older clients. A desktop action runs on the computer when submitted. |
 | `groups` | none | `summary` is plain text with up to 20 group names or guidance when empty, loading or unavailable. Request only for Groups help on computers that supply the skill’s `help` field. |
@@ -674,6 +678,44 @@ The checked examples are the `knowledge-*.json` files in
 [`fixtures/`](../crates/sovra-core/src/remote_control/fixtures/), such as
 [the home page](../crates/sovra-core/src/remote_control/fixtures/knowledge-home-response.json)
 and [a detail that was corrected](../crates/sovra-core/src/remote_control/fixtures/knowledge-item-corrected-response.json).
+
+### Connections
+
+A paired phone sees Connections and toggles safe settings, also while Sovra's window on
+the computer is closed. The answers come from runtime events observed before they reach
+the window, never from what is drawn. While Sovra is locked or signed out on the
+computer, requests are refused like every other request.
+
+Replies carry no API keys, tokens, passwords, client IDs, OAuth URLs, pairing codes,
+raw local commands, or `device_jid` values.
+
+`connection_change` takes one of these in `change`:
+
+| `do` | Fields | What it does |
+| --- | --- | --- |
+| `check_links` | none | Probes every linked service and reloads online storage checks. |
+| `reconnect_channel` | `channel` (`whatsapp` or `telegram`) | Reconnects an already-linked messaging channel. |
+| `set_whats_app_setting` | `setting` (`only_self_chat` or `auto_reply_enabled`), `on` | Updates a WhatsApp reply switch on a linked account. |
+| `set_telegram_setting` | `setting` (`only_owner` or `auto_reply_enabled`), `on` | Updates a Telegram reply switch on a linked account. |
+| `set_google_service` | `service`, `on` | Toggles an **already-granted** Google service. Refuses ungranted services so a phone never starts browser OAuth. |
+| `set_microsoft_service` | `service`, `on` | Toggles an **already-granted** Microsoft 365 service. Refuses ungranted services so a phone never starts browser OAuth. |
+| `set_notebook_lm_paused` | `paused` | Pauses or resumes a connected NotebookLM account without disconnecting. Mode, project ID, OAuth sign-in, secrets, deletes and sharing stay on the computer. |
+| `check_storage_place` | `id` | Checks a saved online storage place that already has its sign-in saved. |
+| `set_mcp_enabled` | `id`, `enabled` | Pauses or resumes an approved MCP server or already-installed local database. Refuses services waiting for command approval (`needs_approval`). |
+| `reconnect_mcp` | `id` | Reconnects an enabled MCP server in `connected`, `failed`, or `saved` state. |
+| `set_mcp_tool_enabled` | `id`, `tool`, `enabled` | Switches one known tool of an MCP server on or off. |
+
+There is no request to enter secrets or URLs, scan or generate pairing codes, start
+OAuth consent, approve or add local commands, download MySQL, or disconnect/unlink/remove
+any connection. Those stay on the computer. An unknown change or extra field is refused
+with `invalid_request`. An older computer refuses `connections` the same way, so phones
+show an update prompt with a link to open Connections on the computer.
+
+The checked examples are the `connections-*.json` files in
+[`fixtures/`](../crates/sovra-core/src/remote_control/fixtures/), such as
+[the home page](../crates/sovra-core/src/remote_control/fixtures/connections-home-response.json),
+[Google details](../crates/sovra-core/src/remote_control/fixtures/connections-detail-google-response.json),
+and [NotebookLM details](../crates/sovra-core/src/remote_control/fixtures/connections-detail-notebooklm-response.json).
 
 <a id="coding-agents"></a>
 

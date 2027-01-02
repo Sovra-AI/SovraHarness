@@ -1,4 +1,5 @@
 //! Phone control actor: persistence, owned connection tasks and bounded UI dispatch.
+pub(crate) mod connections;
 pub(crate) mod connectors;
 mod folders;
 pub(crate) mod knowledge;
@@ -187,6 +188,8 @@ pub(crate) struct RemoteData {
     pub(crate) knowledge: Option<knowledge::PhoneKnowledge>,
     /// Main runtime command sender used for phone deep-research review actions.
     pub(crate) research: Option<Sender<sovra_core::Command>>,
+    /// Connections observed from runtime events, for paired phones even when closed.
+    pub(crate) connections: Option<connections::PhoneConnections>,
     /// Shared local-encryption cipher protecting `phones.json`.
     pub(crate) vault: sovra_core::SharedVaultCipher,
     /// Set to `true` whenever local encryption is locked or the user is signed out.
@@ -220,6 +223,7 @@ impl RemoteData {
             workflows: None,
             knowledge: None,
             research: None,
+            connections: None,
             vault: sovra_core::SharedVaultCipher::plaintext(),
             workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             live_attachments: crate::chat_media::LiveChatAttachments::default(),
@@ -235,6 +239,11 @@ impl RemoteData {
         }
         if let Some(knowledge) = &self.knowledge
             && let Some(answered) = knowledge.answer(&query).await
+        {
+            return answered;
+        }
+        if let Some(connections) = &self.connections
+            && let Some(answered) = connections.answer(&query).await
         {
             return answered;
         }
@@ -760,6 +769,16 @@ impl RemoteData {
                 return failure(
                     ErrorCode::StorageUnavailable,
                     "Knowledge is unavailable on this connection.",
+                );
+            }
+            // Answered above wherever Connections are observed.
+            DataQuery::Connections {}
+            | DataQuery::ConnectionsSearch { .. }
+            | DataQuery::ConnectionDetail { .. }
+            | DataQuery::ConnectionChange { .. } => {
+                return failure(
+                    ErrorCode::StorageUnavailable,
+                    "Connections are unavailable on this connection.",
                 );
             }
             // Answered above wherever there are workflows to read.
@@ -2159,6 +2178,8 @@ impl Actor {
         // A change goes on by itself when its answer comes too late.
         let too_late = if matches!(query, DataQuery::KnowledgeChange { .. }) {
             knowledge::CHANGE_UNKNOWN
+        } else if matches!(query, DataQuery::ConnectionChange { .. }) {
+            connections::CHANGE_UNKNOWN
         } else {
             "Reading took too long. Ask again."
         };

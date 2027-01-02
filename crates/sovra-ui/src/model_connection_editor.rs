@@ -505,69 +505,80 @@ impl ModelsView {
         } else {
             "Connect a service"
         };
-        let mut content = v_flex()
-            .id("model-connection-form")
-            .role(gpui_kit::Role::ScrollView)
-            .aria_label("Connection setup")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .gap(t.space.medium)
-            .max_w(t.layout.reading_width)
-            .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(div().sovra_text(TextRole::SectionTitle, cx).child(title))
-                    .child(back_button(cx)),
-            )
-            .child(caption(
-                "What are you connecting to? Pick one to fill in the details for you.",
-                cx,
-            ))
-            .child(
-                h_flex().flex_wrap().gap(t.space.compact).children(
-                    sovra_core::models::CONNECTION_PRESETS
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .map(|(index, preset)| {
-                            let sovra_core::models::ConnectionPreset {
-                                name,
-                                kind,
-                                url,
-                                authentication: auth,
-                                streaming,
-                                token_limit_field,
-                            } = preset;
-                            design::button(("connection-preset", index), name, cx)
-                                .small()
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.preset(name, kind, url, auth, window, cx);
-                                    if let Some(form) = &mut view.connection_form {
-                                        form.original.streaming = streaming;
-                                        form.original.token_limit_field = token_limit_field;
-                                    }
-                                }))
-                        }),
-                ),
-            )
-            .child(field(
-                "connection-name",
-                "Name",
-                &form.name,
-                "Anything that helps you recognise it, like “Home computer”.",
-                cx,
-            ))
-            .child(field("connection-url", "Address", &form.url, hint, cx))
-            .child(field(
-                "connection-key",
-                "Key (only if the service gave you one)",
-                &form.key,
-                credential_hint,
-                cx,
-            ));
+        let mut content = if self.connections_page {
+            v_flex()
+                .id("model-connection-form")
+                .aria_label("Connection setup")
+                .test_support()
+                .w_full()
+                .min_w_0()
+                .gap(t.space.medium)
+                .max_w(t.layout.reading_width)
+        } else {
+            v_flex()
+                .id("model-connection-form")
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("Connection setup")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .gap(t.space.medium)
+                .max_w(t.layout.reading_width)
+        }
+        .child(
+            h_flex()
+                .justify_between()
+                .items_center()
+                .child(div().sovra_text(TextRole::SectionTitle, cx).child(title))
+                .children((!self.connections_page).then(|| back_button(cx))),
+        )
+        .child(caption(
+            "What are you connecting to? Pick one to fill in the details for you.",
+            cx,
+        ))
+        .child(
+            h_flex().flex_wrap().gap(t.space.compact).children(
+                sovra_core::models::CONNECTION_PRESETS
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(index, preset)| {
+                        let sovra_core::models::ConnectionPreset {
+                            name,
+                            kind,
+                            url,
+                            authentication: auth,
+                            streaming,
+                            token_limit_field,
+                        } = preset;
+                        design::button(("connection-preset", index), name, cx)
+                            .small()
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.preset(name, kind, url, auth, window, cx);
+                                if let Some(form) = &mut view.connection_form {
+                                    form.original.streaming = streaming;
+                                    form.original.token_limit_field = token_limit_field;
+                                }
+                            }))
+                    }),
+            ),
+        )
+        .child(field(
+            "connection-name",
+            "Name",
+            &form.name,
+            "Anything that helps you recognise it, like “Home computer”.",
+            cx,
+        ))
+        .child(field("connection-url", "Address", &form.url, hint, cx))
+        .child(field(
+            "connection-key",
+            "Key (only if the service gave you one)",
+            &form.key,
+            credential_hint,
+            cx,
+        ));
         if form.original.has_credential {
             content = content.child(
                 Checkbox::new("connection-clear-key")

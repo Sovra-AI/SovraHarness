@@ -17,6 +17,7 @@ use crate::google::GoogleState;
 use crate::mcp::{McpPhase, McpService};
 use crate::microsoft::MicrosoftState;
 use crate::models::{Authentication, CatalogState, ModelConnection, ProviderKind};
+use crate::notebooklm::NotebookLmState;
 use crate::storage::{PlaceStatus, StorageBook};
 
 mod search;
@@ -42,12 +43,13 @@ pub enum CatalogueKind {
     Google,
     GitHub,
     Microsoft,
+    NotebookLm,
     Storage,
     WebAddress,
 }
 
 impl CatalogueKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::OnlineAi,
         Self::LocalAi,
         Self::CompatibleService,
@@ -56,6 +58,7 @@ impl CatalogueKind {
         Self::Google,
         Self::GitHub,
         Self::Microsoft,
+        Self::NotebookLm,
         Self::Storage,
         Self::WebAddress,
     ];
@@ -70,6 +73,7 @@ impl CatalogueKind {
             Self::Google => "google",
             Self::GitHub => "github",
             Self::Microsoft => "microsoft",
+            Self::NotebookLm => "notebooklm",
             Self::Storage => "storage",
             Self::WebAddress => "web-address",
         }
@@ -80,7 +84,9 @@ impl CatalogueKind {
         match self {
             Self::OnlineAi | Self::LocalAi | Self::CompatibleService => CatalogueGroup::Ai,
             Self::WhatsApp | Self::Telegram => CatalogueGroup::Chat,
-            Self::Google | Self::GitHub | Self::Microsoft => CatalogueGroup::Accounts,
+            Self::Google | Self::GitHub | Self::Microsoft | Self::NotebookLm => {
+                CatalogueGroup::Accounts
+            }
             Self::Storage => CatalogueGroup::Storage,
             Self::WebAddress => CatalogueGroup::Tools,
         }
@@ -175,7 +181,7 @@ pub struct KindCopy {
 }
 
 /// The closed list. Adding a kind means adding a row here and a variant above.
-pub const KINDS: [KindCopy; 10] = [
+pub const KINDS: [KindCopy; 11] = [
     KindCopy {
         kind: CatalogueKind::OnlineAi,
         title: "An online AI",
@@ -223,6 +229,12 @@ pub const KINDS: [KindCopy; 10] = [
         title: "Microsoft 365",
         sentence: "Connect your own Outlook, OneDrive and other Microsoft services with guided setup.",
         action: "Connect Microsoft 365",
+    },
+    KindCopy {
+        kind: CatalogueKind::NotebookLm,
+        title: "NotebookLM",
+        sentence: "Connect your Google notebooks to add sources, read notes and run research helpers.",
+        action: "Connect NotebookLM",
     },
     KindCopy {
         kind: CatalogueKind::Storage,
@@ -388,6 +400,7 @@ pub struct CatalogueSources<'a> {
     pub google: &'a GoogleState,
     pub github: &'a GitHubState,
     pub microsoft: &'a MicrosoftState,
+    pub notebooklm: &'a NotebookLmState,
     pub storage: &'a StorageBook,
     pub services: &'a [McpService],
     /// A probe result replaces only that kind's derived phase.
@@ -426,6 +439,10 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
         (CatalogueKind::Google, google_phase(sources.google)),
         (CatalogueKind::GitHub, github_phase(sources.github)),
         (CatalogueKind::Microsoft, microsoft_phase(sources.microsoft)),
+        (
+            CatalogueKind::NotebookLm,
+            notebooklm_phase(sources.notebooklm),
+        ),
         (CatalogueKind::Storage, combined_storage_phase(sources)),
         (CatalogueKind::WebAddress, web_phase(sources.services)),
     ];
@@ -440,7 +457,7 @@ pub fn catalogue_from(sources: &CatalogueSources<'_>) -> ConnectionCatalogue {
 }
 
 /// The names the person gave or sees for their own links, card by card.
-fn own_names(sources: &CatalogueSources<'_>) -> [(CatalogueKind, Vec<String>); 6] {
+fn own_names(sources: &CatalogueSources<'_>) -> [(CatalogueKind, Vec<String>); 7] {
     let connections = |of_kind: fn(ProviderKind) -> bool| {
         sources
             .connections
@@ -489,6 +506,15 @@ fn own_names(sources: &CatalogueSources<'_>) -> [(CatalogueKind, Vec<String>); 6
             CatalogueKind::Microsoft,
             sources
                 .microsoft
+                .account()
+                .map_or_else(Vec::new, |account_of| {
+                    account(&[&account_of.name, &account_of.email])
+                }),
+        ),
+        (
+            CatalogueKind::NotebookLm,
+            sources
+                .notebooklm
                 .account()
                 .map_or_else(Vec::new, |account_of| {
                     account(&[&account_of.name, &account_of.email])
@@ -608,6 +634,17 @@ pub fn github_phase(state: &GitHubState) -> LinkPhase {
         GitHubState::NeedsSignIn(_) => LinkPhase::NeedsYou,
         GitHubState::NotConnected => LinkPhase::NotLinked,
         GitHubState::Connected(_) => LinkPhase::Linked,
+    }
+}
+
+pub fn notebooklm_phase(state: &NotebookLmState) -> LinkPhase {
+    match state {
+        NotebookLmState::Loading | NotebookLmState::Connecting { .. } => LinkPhase::Working,
+        NotebookLmState::Unavailable { .. } | NotebookLmState::NeedsSignIn(_) => {
+            LinkPhase::NeedsYou
+        }
+        NotebookLmState::NotConnected => LinkPhase::NotLinked,
+        NotebookLmState::Connected(_) => LinkPhase::Linked,
     }
 }
 
@@ -799,6 +836,7 @@ mod tests {
             google,
             github: &GitHubState::NotConnected,
             microsoft: &MicrosoftState::NotConnected,
+            notebooklm: &NotebookLmState::NotConnected,
             storage: &NO_STORAGE,
             services,
             probed,
@@ -879,6 +917,7 @@ mod tests {
             google: &GoogleState::NotConnected,
             github: &github,
             microsoft: &MicrosoftState::NotConnected,
+            notebooklm: &NotebookLmState::NotConnected,
             storage: &storage,
             services: &[],
             probed: &BTreeMap::new(),
@@ -918,6 +957,7 @@ mod tests {
                 google: &GoogleState::NotConnected,
                 github: &state,
                 microsoft: &MicrosoftState::NotConnected,
+                notebooklm: &NotebookLmState::NotConnected,
                 storage: &StorageBook::default(),
                 services: &[],
                 probed: &BTreeMap::new(),
@@ -1214,6 +1254,7 @@ mod tests {
             google: &google,
             github: &GitHubState::NotConnected,
             microsoft: &MicrosoftState::NotConnected,
+            notebooklm: &NotebookLmState::NotConnected,
             storage: &StorageBook::default(),
             services: &services,
             probed: &BTreeMap::new(),

@@ -61,7 +61,7 @@ executable, on this computer's processor; only its files are downloaded, once.
    start other programs separately. See [local model setup](local-models.md).
 2. Choose its local connection in Models and remove unused remote connections,
    including the default OpenRouter connection if you do not want catalog requests.
-3. Turn off **Web search** under Settings → Memory & tools. That switch also covers Code and scheduled research: those tasks wait and send nothing while it is off.
+3. Turn off **Web search** under Settings → Memory & tools. That switch also covers Sovra's own helper in Code and scheduled research: those tasks wait and send nothing while it is off. Claude, Codex, Grok, OpenCode and Antigravity have [web tools of their own](code-tab.md#web-search-off-in-other-programs) and need their maker's service, so do not choose them for local operation.
 4. Leave Laya downloaded or use the quick rules; neither sends your messages anywhere.
 5. Leave unused cloud credentials and `SOVRA_SEARXNG_URL` unset.
 6. Disconnect messaging, Google, Microsoft, GitHub, online storage and remote MCP services. Review local

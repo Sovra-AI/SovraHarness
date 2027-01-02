@@ -143,6 +143,7 @@ pub(crate) fn is_provider_tool(name: &str) -> bool {
         || crate::google::TOOL_NAMES.contains(&name)
         || crate::microsoft::TOOL_NAMES.contains(&name)
         || crate::github::TOOL_NAMES.contains(&name)
+        || crate::notebooklm::TOOL_NAMES.contains(&name)
         || crate::storage::TOOL_NAMES.contains(&name)
         || crate::schedules::TOOL_NAMES.contains(&name)
 }
@@ -155,11 +156,12 @@ mod tests {
     /// the orchestrator as well as on the Microsoft specialist.
     #[test]
     fn every_connected_account_tool_belongs_to_a_provider() {
-        let sets: [&[&str]; 6] = [
+        let sets: [&[&str]; 7] = [
             &crate::communications::TOOL_NAMES,
             &crate::google::TOOL_NAMES,
             crate::microsoft::TOOL_NAMES,
             &crate::github::TOOL_NAMES,
+            &crate::notebooklm::TOOL_NAMES,
             &crate::storage::TOOL_NAMES,
             &crate::schedules::TOOL_NAMES,
         ];
