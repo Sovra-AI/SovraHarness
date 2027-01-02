@@ -180,3 +180,46 @@ fn the_start_pill_is_at_the_foot_of_the_calm_screen(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// More sessions than the room under the seats can list: the list scrolls in
+/// its own room and the line that starts a session stays at the foot of the
+/// page, as the drawing has it, with nothing scrolled to find it.
+#[gpui_kit::test]
+fn a_long_list_scrolls_over_the_start_pill(cx: &mut TestAppContext) {
+    let ids: Vec<String> = (1..=36).map(|n| format!("s{n}")).collect();
+    let sessions: Vec<CodeSessionSummary> = ids
+        .iter()
+        .zip(1..)
+        .map(|(id, n)| numbered(n, id, "Sort the seeds", Some("claude")))
+        .collect();
+    for at in [(1280., 820., 100), (2560., 1440., 100)] {
+        let (desk, _) = desk_and_shell(cx, at, &sessions);
+        for id in &ids {
+            desk.starts(id, cx);
+        }
+        desk.drain();
+        desk.draw(cx, |window, cx| {
+            open_cockpit(window, cx);
+            let t = design::tokens(cx);
+            let rem = window.rem_size();
+            let page = window.find("code-cockpit").bounds();
+            let room = window.find("code-cockpit-calm-room").bounds();
+            let list = window.find("code-cockpit-calm").bounds();
+            let pill = window.find("code-cockpit-start-box").bounds();
+            assert!(
+                list.size.height > room.size.height,
+                "the list is longer than its room at {at:?}: {list:?} in {room:?}"
+            );
+            assert!(
+                room.bottom() <= pill.top() + px(1.),
+                "the list ends over the pill at {at:?}: {room:?} and {pill:?}"
+            );
+            let foot = t.cockpit.band_pad.to_pixels(rem) + t.cockpit.gutter.to_pixels(rem);
+            assert!(
+                pill.bottom() <= page.bottom() && page.bottom() - pill.bottom() <= foot + px(1.),
+                "the pill stays at the foot at {at:?}: {pill:?} in {page:?}"
+            );
+        });
+        none_sent(&desk, &format!("looking at a long list at {at:?}"));
+    }
+}

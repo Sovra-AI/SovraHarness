@@ -182,15 +182,37 @@ impl CodeView {
             let calm = self.cockpit_keyed(v_flex().w_full().min_w_0().child(calm), true, cx);
             // The line that starts a session is the same pill as a session's
             // message box and stands where that one does: at the foot of the
-            // column. The calm screen takes the room over it; where it is
-            // taller than that room the page scrolls as one, pill last.
+            // column. The calm screen takes the room over it and scrolls
+            // there, as in the drawing, so the pill stays where it is however
+            // many sessions are listed. Only a low room is one scroll, pill
+            // last: pinned there, it would leave nothing of the list to read.
             let start = self.cockpit_start_box(&shown.seats, window, cx);
             let calm = column(v_flex().children(banners).child(calm)).pt(t.cockpit.gap);
             left = left
                 .child(if low {
-                    calm.flex_shrink_0()
+                    calm.flex_shrink_0().into_any_element()
                 } else {
-                    calm.flex_1()
+                    // The list stands in a layer over its room, as the rows
+                    // of a conversation do, so however long it is it never
+                    // makes the page taller.
+                    div()
+                        .relative()
+                        .w_full()
+                        .min_w_0()
+                        .flex_1()
+                        .min_h(t.cockpit.talk_min_height)
+                        .child(
+                            div()
+                                .id("code-cockpit-calm-room")
+                                .test_support()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .overflow_y_scroll()
+                                .child(calm),
+                        )
+                        .into_any_element()
                 })
                 .child(
                     column(v_flex().child(start))

@@ -364,8 +364,8 @@ pub struct CockpitTokens {
     pub title_height: Rems,
     /// The presence bar. It grows with the text size; this is its least.
     pub presence_height: Rems,
-    /// The widest a seat of the presence bar gets, and what it starts from before
-    /// the seats share a wide pane.
+    /// The widest a seat of the presence bar gets on a page of medium width. On a
+    /// wider one the seats share the bar evenly, as the drawing has them.
     pub seat_width: Rems,
     /// The least a seat with its words takes; past that the row scrolls sideways.
     pub seat_min_width: Rems,

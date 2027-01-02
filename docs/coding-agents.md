@@ -532,7 +532,7 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   before Sovra kept times come first, under **Earlier, time not recorded**, and get
   no time. **Everyone** and **Only #1**, at the right of the heading, switch between
   that chat and the session in front alone; Everyone is what a project starts with.
-  Under the rows, at the start of the row over the message box, **Next: #2 Codex**
+  At the start of the row over the message box, **Next: #2 Codex**
   with what it asks and how long it has waited shows that session when pressed, or
   the line says "After this, nothing else needs you." What a command printed is never shown,
   and the request on the card is not repeated. Scrolled up, you are left where you
@@ -548,7 +548,8 @@ session needs you**. The tab shows how many of the project's sessions wait for y
   for). Pressing one shows it. The moment a
   session asks, it comes in front. **All sessions** shows the same list
   while something waits, with **Back to what needs you**. At the foot of the page is
-  the same rounded box as a session's, with the chip **New session**: say what
+  the same rounded box as a session's, with the chip **New session**; a list longer
+  than the page scrolls over it, and the box stays where it is. Say what
   you want done and press Enter or the arrow, and a session starts in this project
   with the choices **New session** would make by itself for a fresh request, while
   the Cockpit stays: the helper that did the project's last session does the work

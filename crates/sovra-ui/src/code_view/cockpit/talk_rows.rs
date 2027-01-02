@@ -116,7 +116,7 @@ impl CodeView {
             .into_any_element()
     }
 
-    /// Who is next once the session in front is dealt with, under the rows:
+    /// Who is next once the session in front is dealt with, over the message box:
     /// "Next: #2 Codex  Asks to run npm test · waiting 1 min". Pressing it
     /// shows that session, as its seat does.
     pub(in crate::code_view::cockpit) fn cockpit_next(

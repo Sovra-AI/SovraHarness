@@ -176,7 +176,8 @@
   **Only #1** switch between that and the session in front alone. Rows are in time
   order and show a time where one was recorded; older saved rows stand first under
   "Earlier, time not recorded". A run of steps is a row on a rail that opens in
-  place, and under the rows one line names who is next and how long it has waited.
+  place, and over the message box one line names who is next and how long it has
+  waited.
 - **The Cockpit's band and card of the session in front look like the chosen
   drawing.** The name stands out and what it runs on is quieter after it. Previous,
   next and More are round buttons, and the place is a small chip with the branch in
@@ -195,7 +196,8 @@
   with a round **x** back to a plain message. The paperclip for files is a quiet
   sign inside the box. Messages the session has not read yet and **Draft kept for
   …** stand in one quiet row over the box, the drafts at its far end. With nothing
-  in front the same box, with the chip **New session**, is at the foot of the page.
+  in front the same box, with the chip **New session**, is at the foot of the page,
+  and a list of sessions longer than the page scrolls over it.
   The lines under the card say what was done in stronger words than the rest, with
   a round sign before them; **Cancel** and **Back to #1** show their key, Z; a
   request that arrived has its state's colour down its side; **Send now** is quiet
