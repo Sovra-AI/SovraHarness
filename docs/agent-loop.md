@@ -8,7 +8,7 @@ how the person sees each step while it happens.
 Start with `/deep-research` and a question, or say “Please do deep research on home batteries”.
 Turn on web search in Models. This runs a web report even in a chat with earlier attachments.
 For a report that uses your files, ask a separate question about the files.
-Choose a length on the computer. A paired phone defaults to a detailed report.
+Sovra uses the report length in **Settings → Deep research defaults**.
 Include “short overview” or “very detailed report” in the question to choose a different length.
 
 Open a step in **Deep research** to read its full question, current activity,
@@ -44,11 +44,19 @@ Links in a bibliography alone do not qualify.
 means some requested depth or evidence is missing. Look for the gaps listed
 in the report and ask a follow-up about those questions.
 
-Up to four steps work at once. Others wait their turn. The report can still be
-writing or saving after the searches finish. After 30 seconds of silence the
-step shows that it is waiting. A step can take hours as long as it continues
-to make progress. Press **Stop** to cancel. The steps and sources already
-shown stay in chat. Send the question again to start a fresh run.
+Up to four steps work at once by default (or up to six when you pick a larger team size). Others wait their turn.
+
+By default, **Plan review** gives you 10 seconds before searches begin. Choose
+**Pause** or **Customize** to stop the timer. Pick the length, team size and
+helpers, skip steps or add a focus note. **Start now** uses your choices with
+the questions shown. **Update plan** rewrites the questions for another review.
+Choose **Remember as my defaults** to reuse your settings. You can also set the
+timer to **Always pause** or **Start immediately** in Settings.
+
+A paired phone with research controls can review the same plan. Scheduled
+tasks and unattended messages skip the review pause.
+
+While researching, the card and the compact bar above the message box track live sites found, pages read, distinct domains, searches run, facts noted, and the sites being viewed right now. Switch between the highlighted **Plan** view and the three-lane **Board** view anytime. The report can still be writing or saving after the searches finish. After 30 seconds of silence the step shows that it is waiting. A step can take hours as long as it continues to make progress. Press **Stop** to cancel. The steps and sources already shown stay in chat. Send the question again to start a fresh run.
 
 The report appears in chat and Sovra saves a copy in **Artifacts**. If saving
 fails, read it in chat. If a helper returns no usable web links, fails, or goes

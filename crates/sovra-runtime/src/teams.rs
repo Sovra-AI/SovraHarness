@@ -141,6 +141,14 @@ impl TeamRuntime {
         members
     }
 
+    /// Returns a cloned snapshot of the current team roster (falls back to default helpers).
+    pub(crate) async fn snapshot(&self) -> Vec<TeamMember> {
+        self.load()
+            .await
+            .clone()
+            .unwrap_or_else(teams::default_team)
+    }
+
     /// Starts a team turn on `harness`. `timeout` bounds silent periods.
     pub(crate) fn spawn_run(
         &self,

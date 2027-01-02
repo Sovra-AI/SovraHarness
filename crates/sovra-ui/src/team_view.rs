@@ -1300,6 +1300,9 @@ pub(crate) fn composer_team_button(
 /// While a team turn runs, it becomes the live board instead: replies stream
 /// into the chat above, which scrolls the in-chat board out of view.
 pub(crate) fn composer_team_note(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    if let Some((board, _)) = crate::research_view::live_research_board(shell) {
+        return Some(crate::research_view::render_docked(board, cx).into_any_element());
+    }
     if let Some(activity) = live_team_activity(shell) {
         return Some(
             crate::agui_widgets::render_docked_team_board(activity, cx).into_any_element(),

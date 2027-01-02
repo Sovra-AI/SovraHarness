@@ -47,8 +47,14 @@ fn research_activity_renders_goals_at_minimum_wide_and_double_text(cx: &mut Test
             note: String::new(),
             sources: vec![ResearchSource {
                 title: "Comparing installation costs".into(),
-                url: "https://example.org/costs".into(), read: false,
+                url: "https://example.org/costs".into(),
+                read: false,
             }],
+            helper: None,
+            skipped: false,
+            active_site: None,
+            searches_run: 0,
+            facts_noted: 0,
         })
         .collect();
         events
@@ -110,6 +116,11 @@ fn stopped_research_keeps_its_sources_even_after_every_step_finished(cx: &mut Te
             url: "https://example.org/shared".into(),
             read: true,
         }],
+        helper: None,
+        skipped: false,
+        active_site: None,
+        searches_run: 0,
+        facts_noted: 0,
     });
     for n in 1..6 {
         board.goals[0].record_source(
@@ -172,4 +183,193 @@ fn stopped_research_keeps_its_sources_even_after_every_step_finished(cx: &mut Te
         cx.opened_url().as_deref(),
         Some("https://example.org/shared")
     );
+}
+
+#[gpui_kit::test]
+fn review_card_pauses_on_customize_and_sends_start_now_with_options(cx: &mut TestAppContext) {
+    use sovra_core::{
+        Command, ResearchCommand, ResearchCountdown, ResearchHelperBadge, ResearchHelperOrigin,
+        ResearchLaunchConfig,
+    };
+    let (client, commands, events) = Client::loopback();
+    cx.update(|cx| sovra_ui::init(client, cx));
+    let window = cx.open_window(size(px(1280.), px(1000.)), |window, cx| {
+        let shell = cx.new(|cx| Shell::new(0, window, cx));
+        Root::new(shell, window, cx)
+    });
+    let session_id = sovra_core::WorkspaceState::new(0).session_id;
+    let mut board = ResearchBoard::planning("Compare solar vs grid batteries");
+    board.run_id = "run-review-1".into();
+    board.available_helpers = vec![
+        ResearchHelperBadge {
+            id: "angle:fact_checker".into(),
+            name: "Fact-checker".into(),
+            icon: "🔎".into(),
+            role: "Primary sources & numbers".into(),
+            origin: ResearchHelperOrigin::ResearchAngle,
+        },
+        ResearchHelperBadge {
+            id: "priya".into(),
+            name: "Priya".into(),
+            icon: "🔬".into(),
+            role: "Researcher".into(),
+            origin: ResearchHelperOrigin::TeamHelper,
+        },
+    ];
+    let mut goal = ResearchGoal {
+        id: "goal-0".into(),
+        kind: ResearchGoalKind::Research,
+        text: "Compare payback times across northern Europe".into(),
+        state: ResearchGoalState::Waiting,
+        note: String::new(),
+        sources: Vec::new(),
+        helper: Some(board.available_helpers[0].clone()),
+        skipped: false,
+        active_site: None,
+        searches_run: 0,
+        facts_noted: 0,
+    };
+    goal.record_source("Energy", "https://energy.example/solar", true);
+    board.enter_review(
+        vec![goal],
+        ResearchCountdown {
+            remaining_secs: 9,
+            total_secs: 10,
+            paused: false,
+        },
+    );
+    events
+        .send_blocking(Event::AgUiSurface {
+            session_id,
+            widget: AgUiWidget::ResearchBoard(board),
+        })
+        .unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("research-dock").is_some());
+        window.click(("research-customize", 0usize), cx);
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find(("research-customize-drawer", 0usize))
+                .is_some()
+        );
+        window.click(("research-helper-pick", 0usize), cx);
+        window.render_frame(cx);
+        window.click("research-helper-0-priya", cx);
+        window.render_frame(cx);
+        window.click(("research-save-defaults", 0usize), cx);
+        window.render_frame(cx);
+        window.click(("research-start-now", 0usize), cx);
+    })
+    .unwrap();
+    let mut sent = Vec::new();
+    while let Ok(cmd) = commands.try_recv() {
+        sent.push(cmd);
+    }
+    assert!(sent.iter().any(|cmd| matches!(
+        cmd,
+        Command::Research(ResearchCommand::PauseCountdown { run_id, .. }) if run_id == "run-review-1"
+    )));
+    assert!(sent.iter().any(|cmd| matches!(
+        cmd,
+        Command::Research(ResearchCommand::StartNow {
+            run_id,
+            config: ResearchLaunchConfig {
+                save_as_default: true,
+                selected_helpers,
+                ..
+            },
+            ..
+        }) if run_id == "run-review-1" && selected_helpers.iter().any(|h| h == "priya")
+    )));
+}
+
+#[gpui_kit::test]
+fn live_telemetry_and_board_toggle_render_at_minimum_wide_and_double_text(cx: &mut TestAppContext) {
+    use sovra_core::{ResearchHelperBadge, ResearchHelperOrigin};
+    for (width, height, percent) in [(640., 420., 100), (2560., 1440., 100), (640., 420., 200)] {
+        let (client, _commands, events) = Client::loopback();
+        cx.update(|cx| {
+            sovra_ui::init(client, cx);
+            Theme::change(
+                if percent == 200 {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                },
+                None,
+                cx,
+            );
+            design::set_interface_scale(
+                sovra_core::models::InterfaceScale::from_percent(percent),
+                cx,
+            );
+        });
+        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
+            let shell = cx.new(|cx| Shell::new(0, window, cx));
+            Root::new(shell, window, cx)
+        });
+        let mut board = ResearchBoard::planning("Compare electric heat pumps");
+        board.run_id = "run-live-1".into();
+        board.goals = vec![ResearchGoal {
+            id: "goal-0".into(),
+            kind: ResearchGoalKind::Research,
+            text: "Check cold-weather efficiency".into(),
+            state: ResearchGoalState::Working,
+            note: "Viewing energy.gov…".into(),
+            sources: vec![ResearchSource {
+                title: "DOE Heat Pumps".into(),
+                url: "https://www.energy.gov/heat-pumps".into(),
+                read: true,
+            }],
+            helper: Some(ResearchHelperBadge {
+                id: "angle:fact_checker".into(),
+                name: "Fact-checker".into(),
+                icon: "🔎".into(),
+                role: "Primary sources".into(),
+                origin: ResearchHelperOrigin::ResearchAngle,
+            }),
+            skipped: false,
+            active_site: Some("energy.gov".into()),
+            searches_run: 3,
+            facts_noted: 7,
+        }];
+        board.phase = sovra_core::ResearchPhase::Researching;
+        board.recompute_telemetry();
+        events
+            .send_blocking(Event::AgUiSurface {
+                session_id: sovra_core::WorkspaceState::new(0).session_id,
+                widget: AgUiWidget::ResearchBoard(board),
+            })
+            .unwrap();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find(("research-sites-ribbon", 0usize)).is_some());
+            assert!(window.try_find(("research-telemetry", 0usize)).is_some());
+            let dock = window.find("research-dock").bounds();
+            assert!(dock.left() >= px(0.) && dock.right() <= px(width));
+            if height >= 720. && percent == 100 {
+                window.click(("research-view-board", 0usize), cx);
+                window.render_frame(cx);
+                assert!(window.try_find(("research-kanban", 0usize)).is_some());
+                let kanban = window.find(("research-kanban", 0usize)).bounds();
+                assert!(kanban.left() >= px(0.) && kanban.right() <= px(width));
+            } else {
+                // In a 420px-tall window with the live dock shown, chat follows
+                // the status footer; confirm the toggle is still rendered.
+                assert!(window.try_find(("research-view-board", 0usize)).is_some());
+            }
+        })
+        .unwrap();
+        cx.update(|cx| {
+            design::set_interface_scale(sovra_core::models::InterfaceScale::default(), cx);
+        });
+    }
 }

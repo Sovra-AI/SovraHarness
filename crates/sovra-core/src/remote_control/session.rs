@@ -153,6 +153,27 @@ impl SessionGuard {
         Ok((press, request))
     }
 
+    pub fn admit_research<'a>(
+        &mut self,
+        envelope: &'a RemoteRequest,
+    ) -> Result<&'a super::ResearchOperation, ErrorCode> {
+        if envelope.version != PROTOCOL_VERSION {
+            return Err(ErrorCode::UnsupportedVersion);
+        }
+        let RemoteOperation::Research {
+            generation,
+            session,
+            sequence,
+            request,
+        } = &envelope.operation
+        else {
+            return Err(ErrorCode::InvalidRequest);
+        };
+        self.take_sequence(*generation, *session, *sequence)?;
+        request.validate().map_err(|_| ErrorCode::InvalidRequest)?;
+        Ok(request)
+    }
+
     fn take_sequence(
         &mut self,
         generation: DeviceId,

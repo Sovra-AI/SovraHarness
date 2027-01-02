@@ -157,6 +157,12 @@ pub struct LayoutTokens {
     pub approval_card_share: f32,
     /// Thickness of one segment in the tour's progress bar.
     pub tour_progress: Rems,
+    /// Sleek thin progress / countdown track inside the deep-research card.
+    pub research_progress_height: Rems,
+    /// Circular step badge in the deep-research plan blueprint and phase stepper.
+    pub research_step_badge: Rems,
+    /// Compact live indicator dot for active sites viewing now.
+    pub research_live_dot: Rems,
     /// Side of a QR code shown for a phone to scan; large enough for a camera at arm's length.
     pub scan_code: Rems,
     pub card_max_width: Rems,
@@ -584,6 +590,9 @@ fn build_tokens(cx: &App) -> SovraTokens {
             tour_card_max_height: rem(380.),
             approval_card_share: 0.5,
             tour_progress: rem(4.),
+            research_progress_height: rem(5.),
+            research_step_badge: rem(22.),
+            research_live_dot: rem(7.),
             scan_code: rem(272.),
             card_max_width: rem(560.),
             pane_min_height: rem(320.),

@@ -63,7 +63,9 @@ pub use code_retry::{RetryHooks, RetryNotice, RetrySleep, TurnRecovery};
 pub use code_session::{
     CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeHistory, CodeHistoryMark, CodeTurn,
 };
-pub use deep_research::{DeepResearchTurn, new_research_run_id};
+pub use deep_research::{
+    DeepResearchTurn, ResearchReviewAction, SaveResearchPreferencesHook, new_research_run_id,
+};
 pub use github::GitHubTools;
 pub use google::GoogleTools;
 pub use group_work::{GroupLlm, HarnessWork, job_from_request};
