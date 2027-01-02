@@ -1169,6 +1169,20 @@ impl Host {
                 }
             }
             command => {
+                // With more than one group, the one on screen says nothing about which
+                // one this is for.
+                if command.needs_a_group() {
+                    let mut joined = 0;
+                    for groups in &state.groups {
+                        joined +=
+                            usize::from(groups.group().await.is_some() || groups.is_unreadable());
+                    }
+                    if joined > 1 {
+                        drop(state);
+                        self.say(which_group()).await;
+                        return;
+                    }
+                }
                 let shown = state.at(state.shown);
                 drop(state);
                 if let Some(groups) = shown {
@@ -1287,6 +1301,20 @@ impl Host {
 
 fn not_in_that_group() -> GroupProblem {
     GroupProblem::Other("This computer isn't in that group any more.".into())
+}
+
+fn which_group() -> GroupProblem {
+    GroupProblem::Other(
+        "This computer is in more than one group, so nothing was done. Choose the group and try again."
+            .into(),
+    )
+}
+
+/// Nobody can tell who something is for when what it is about is not here.
+fn not_shared_here() -> GroupProblem {
+    GroupProblem::Other(
+        "That is no longer shared with the same people, so nothing was sent or changed.".into(),
+    )
 }
 
 fn one_group_only() -> GroupProblem {
@@ -4413,7 +4441,7 @@ impl Groups {
             }
             GroupCommand::Share { text, about, with } => {
                 let space = self.space_with(with).await;
-                self.knowledge(
+                self.knowledge_in(
                     space,
                     KnowledgeBody::Share {
                         text,
@@ -4425,8 +4453,8 @@ impl Groups {
                 .await;
             }
             GroupCommand::Correct { details, text } => {
-                let space = self.space_of(details.first()).await;
-                self.knowledge(
+                let space = self.space_of(&details).await;
+                self.knowledge_in(
                     space,
                     KnowledgeBody::Share {
                         text,
@@ -4438,18 +4466,18 @@ impl Groups {
                 .await;
             }
             GroupCommand::Agree { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Corroborate { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Corroborate { detail })
                     .await;
             }
             GroupCommand::Withdraw { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Withdraw { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Withdraw { detail })
                     .await;
             }
             GroupCommand::Erase { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Redact { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Redact { detail })
                     .await;
             }
             GroupCommand::AskGroup { question } => {
@@ -4472,8 +4500,15 @@ impl Groups {
                 request_id,
             } => {
                 let space = match space {
-                    Some(space) => space,
+                    Some(space) => Ok(space),
                     None => self.space_with(with).await,
+                };
+                let space = match space {
+                    Ok(space) => space,
+                    Err(problem) => {
+                        self.report_share_problem(request_id, problem).await;
+                        return;
+                    }
                 };
                 if let Err(problem) = self
                     .save_knowledge_with_key(
@@ -4518,27 +4553,17 @@ impl Groups {
                 space,
                 request_id,
             } => {
-                // A new version stays in its original's space.
-                let (target_space, replaces) = match new_version_of {
-                    Some(original) => {
-                        let inner = self.inner.lock().await;
-                        match Self::space_holding(&inner, &original) {
-                            Some(found) => (
-                                found,
-                                Self::view_of(&inner, &found)
-                                    .map(|view| view.latest_versions_of(&original))
-                                    .unwrap_or_default(),
-                            ),
-                            None => (space.unwrap_or(Space::Group), Vec::new()),
-                        }
+                let target = match (new_version_of, space) {
+                    (Some(original), space) => self.place_of_version(&original, space).await,
+                    (None, Some(space)) => Ok((space, Vec::new())),
+                    (None, None) => (self.space_with(with).await).map(|space| (space, Vec::new())),
+                };
+                let (target_space, replaces) = match target {
+                    Ok(target) => target,
+                    Err(problem) => {
+                        self.report_share_problem(request_id, problem).await;
+                        return;
                     }
-                    None => (
-                        match space {
-                            Some(space) => space,
-                            None => self.space_with(with).await,
-                        },
-                        Vec::new(),
-                    ),
                 };
                 if let Err(problem) = self
                     .save_knowledge_with_key(
@@ -5311,24 +5336,51 @@ impl Groups {
     }
 
     /// The whole group, or the two-person space with `with`.
-    async fn space_with(&self, with: Option<PersonId>) -> Space {
+    async fn space_with(&self, with: Option<PersonId>) -> Result<Space, GroupProblem> {
+        let Some(other) = with else {
+            return Ok(Space::Group);
+        };
         let inner = self.inner.lock().await;
-        let me = inner
-            .roster
-            .as_ref()
+        // What is for one person never goes to everyone because that person is not known.
+        let me = (inner.roster.as_ref())
+            .filter(|roster| roster.people.contains_key(&other))
             .and_then(|roster| roster.owner_of(&self.me()))
             .map(|member| member.person);
-        match (with, me) {
-            (Some(other), Some(me)) if other != me => Space::pair(me, other),
-            _ => Space::Group,
+        match me {
+            Some(me) if me != other => Ok(Space::pair(me, other)),
+            _ => Err(GroupProblem::Other(
+                "That person isn't in this group, so nothing was sent.".into(),
+            )),
         }
     }
 
-    /// The space holding a shared detail or artifact (the whole group if unknown).
-    async fn space_of(&self, id: Option<&OpHash>) -> Space {
+    /// The people who have all of these shared details or artifacts. What is said about
+    /// them goes to those people, so it is refused when that is not clear.
+    async fn space_of(&self, ids: &[OpHash]) -> Result<Space, GroupProblem> {
         let inner = self.inner.lock().await;
-        id.and_then(|id| Self::space_holding(&inner, id))
-            .unwrap_or(Space::Group)
+        let mut spaces = ids.iter().map(|id| Self::space_holding(&inner, id));
+        let first = spaces.next().flatten().ok_or_else(not_shared_here)?;
+        spaces
+            .all(|space| space == Some(first))
+            .then_some(first)
+            .ok_or_else(not_shared_here)
+    }
+
+    /// Where a new version of `original` goes, and the versions it replaces: to the people
+    /// who have the original. `meant` is who the person was told would get it.
+    async fn place_of_version(
+        &self,
+        original: &OpHash,
+        meant: Option<Space>,
+    ) -> Result<(Space, Vec<OpHash>), GroupProblem> {
+        let inner = self.inner.lock().await;
+        let space = Self::space_holding(&inner, original)
+            .filter(|space| meant.is_none_or(|meant| meant == *space))
+            .ok_or_else(not_shared_here)?;
+        let before = Self::view_of(&inner, &space)
+            .map(|view| view.latest_versions_of(original))
+            .unwrap_or_default();
+        Ok((space, before))
     }
 
     async fn create(self: &Arc<Self>, name: String, your_name: String, computer_name: String) {
@@ -6066,6 +6118,18 @@ impl Groups {
             self.resync_wanted
                 .store(true, std::sync::atomic::Ordering::SeqCst);
             self.resync.notify_one();
+        }
+    }
+
+    /// As `knowledge`, for a place that may have been refused.
+    async fn knowledge_in(
+        self: &Arc<Self>,
+        space: Result<Space, GroupProblem>,
+        body: KnowledgeBody,
+    ) {
+        match space {
+            Ok(space) => self.knowledge(space, body).await,
+            Err(problem) => self.emit(GroupEvent::Problem(problem)).await,
         }
     }
 

@@ -556,11 +556,11 @@ impl GroupRuntime {
                 text,
             } => {
                 let target = find_group(&host, &group).await?;
-                let hashes: Vec<OpHash> = details
-                    .iter()
-                    .filter_map(|h| OpHash::from_hex(h).ok())
-                    .collect();
-                let space = target.space_of(hashes.first()).await;
+                let hashes = (details.iter())
+                    .map(|h| OpHash::from_hex(h))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "Invalid item id.".to_owned())?;
+                let space = (target.space_of(&hashes).await).map_err(|p| p.message().to_owned())?;
                 let op = target
                     .save_knowledge_returning_id(
                         space,
@@ -586,7 +586,7 @@ impl GroupRuntime {
             PhoneGroupAction::Agree { group, detail } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&detail).map_err(|_| "Invalid item id.".to_owned())?;
-                let space = target.space_of(Some(&hash)).await;
+                let space = (target.space_of(&[hash]).await).map_err(|p| p.message().to_owned())?;
                 target
                     .save_knowledge_returning_id(
                         space,
@@ -607,7 +607,7 @@ impl GroupRuntime {
             PhoneGroupAction::Withdraw { group, detail } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&detail).map_err(|_| "Invalid item id.".to_owned())?;
-                let space = target.space_of(Some(&hash)).await;
+                let space = (target.space_of(&[hash]).await).map_err(|p| p.message().to_owned())?;
                 target
                     .save_knowledge_returning_id(
                         space,
@@ -628,7 +628,7 @@ impl GroupRuntime {
             PhoneGroupAction::Erase { group, detail } => {
                 let target = find_group(&host, &group).await?;
                 let hash = OpHash::from_hex(&detail).map_err(|_| "Invalid item id.".to_owned())?;
-                let space = target.space_of(Some(&hash)).await;
+                let space = (target.space_of(&[hash]).await).map_err(|p| p.message().to_owned())?;
                 target
                     .save_knowledge_returning_id(
                         space,

@@ -3345,6 +3345,8 @@ mod training_together;
 
 mod training_two_groups;
 
+mod named_group;
+
 #[path = "groups/live_projects.rs"]
 mod live_projects;
 

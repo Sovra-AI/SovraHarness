@@ -18,27 +18,12 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, caption};
 use crate::remote_control_view::decline_phone_action;
 
-use super::{heading, send, sent, switch_row, value, words};
+use super::{heading, switch_row, value, words};
 
 /// A phone shows neither which group this list is for nor what a tick gives away.
 const ON_THE_COMPUTER: &str = "Choose what this group may ask about on the computer.";
 
 impl ModelsView {
-    /// Every request here names the group on screen, so that a choice made for one
-    /// group can never land in another that is shown a moment later.
-    fn for_this_group(&self, command: GroupCommand) -> Option<GroupCommand> {
-        Some(GroupCommand::In {
-            group: self.groups.group.as_ref()?.group,
-            command: Box::new(command),
-        })
-    }
-
-    fn send_to_this_group(&self, command: GroupCommand, cx: &mut Context<Self>) {
-        if let Some(command) = self.for_this_group(command) {
-            send(command, cx);
-        }
-    }
-
     pub(super) fn open_answer_details(&mut self, cx: &mut Context<Self>) {
         self.groups_form.tab = Some(GroupTab::AiSettings);
         self.groups_form.answers_open = true;
@@ -64,8 +49,8 @@ impl ModelsView {
             return;
         }
         let search = value(&self.groups_form.answers_search, cx);
-        let command = self.for_this_group(GroupCommand::ListAnswerChoices { search, after });
-        self.groups_form.answers_waiting = command.is_some_and(|command| sent(command, cx));
+        let list = GroupCommand::ListAnswerChoices { search, after };
+        self.groups_form.answers_waiting = self.sent_to_shown(list, cx);
         cx.notify();
     }
 
@@ -117,7 +102,7 @@ impl ModelsView {
             answer: on,
             ..self.groups.federated.clone()
         };
-        self.send_to_this_group(GroupCommand::SetFederated(settings), cx);
+        self.sent_to_shown(GroupCommand::SetFederated(settings), cx);
     }
 
     fn group_name(&self) -> String {
@@ -172,7 +157,7 @@ impl ModelsView {
                             )
                             .small()
                             .on_click(cx.listener(|view, _, _, cx| {
-                                view.send_to_this_group(GroupCommand::AnswerNoticeRead, cx);
+                                view.sent_to_shown(GroupCommand::AnswerNoticeRead, cx);
                                 view.open_answer_details(cx);
                             })),
                         )
@@ -181,7 +166,7 @@ impl ModelsView {
                                 .ghost()
                                 .small()
                                 .on_click(cx.listener(|view, _, _, cx| {
-                                    view.send_to_this_group(GroupCommand::AnswerNoticeRead, cx);
+                                    view.sent_to_shown(GroupCommand::AnswerNoticeRead, cx);
                                 })),
                         ),
                 )
@@ -345,7 +330,7 @@ impl ModelsView {
                         if decline_phone_action(ON_THE_COMPUTER, cx) {
                             return;
                         }
-                        view.send_to_this_group(
+                        view.sent_to_shown(
                             GroupCommand::SetAnswerDetail {
                                 id: id.clone(),
                                 on: *on,

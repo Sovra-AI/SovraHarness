@@ -731,11 +731,17 @@ impl ArtifactsView {
             return;
         };
         let space = if let Some(original) = version_of {
-            groups
-                .artifacts
-                .iter()
-                .find(|item| item.id == original)
-                .map_or(sovra_core::group::Space::Group, |item| item.space)
+            // Changes go to the people who have the version before, and to nobody else.
+            let Some(before) = (groups.artifacts.iter()).find(|item| item.id == original) else {
+                self.share_error = Some(format!(
+                    "The version you shared is no longer in {}, so nothing was sent. Choose Share… to say who gets this.",
+                    group.name
+                ));
+                self.share_notice = None;
+                cx.notify();
+                return;
+            };
+            before.space
         } else {
             match with {
                 Some((person, _)) => {
@@ -756,7 +762,7 @@ impl ArtifactsView {
             new_version_of: version_of,
             local_id: artifact.id.clone(),
             with: with.map(|(person, _)| *person),
-            space: None,
+            space: Some(space),
             request_id: None,
         };
         let sent = (cx.global::<RuntimeClient>().0).send(Command::Group(GroupCommand::In {
@@ -2463,6 +2469,8 @@ impl ArtifactsView {
         let copied = artifact.clone();
         let kept = artifact.clone();
         let id = artifact.id;
+        // The group that has it, as the page is drawn now.
+        let group = self.group_summary(cx).map(|group| group.id);
         let my_copy = self.my_copy_of(id, cx);
         let mut actions = h_flex()
             .id("shared-artifact-actions")
@@ -2513,10 +2521,15 @@ impl ArtifactsView {
                         return;
                     }
                     if view.confirm_withdraw {
-                        let sent = cx
-                            .global::<RuntimeClient>()
-                            .0
-                            .send(Command::Group(GroupCommand::Withdraw { detail: id }));
+                        let Some(group) = group else {
+                            return;
+                        };
+                        let sent = (cx.global::<RuntimeClient>().0).send(Command::Group(
+                            GroupCommand::In {
+                                group,
+                                command: Box::new(GroupCommand::Withdraw { detail: id }),
+                            },
+                        ));
                         view.confirm_withdraw = false;
                         view.share_notice = None;
                         if sent.is_ok() {

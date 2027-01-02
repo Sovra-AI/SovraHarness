@@ -140,6 +140,11 @@ locally. `Artifacts` and `Projects` show only a subtle hint pointing to
   with its group. Changes to something a group already has go back to that group, and the
   button names it. In the sheet, changes go out as a new version only to the same
   people as before. Anyone else you choose gets a copy of their own.
+- **A button is for the group on its page.** Invitations, roles, circles,
+  **Correct**, **Stop sharing**, **Erase**, the AI and training switches and
+  **Leave** name that group when you press them (`GroupCommand::In`), also when
+  another group is on its way to the screen. With more than one group, Sovra does
+  nothing with a command that names none and says so.
 - **Sidebar badges:** **Groups** displays total unread items across all
   memberships, and **Models** hides its **Setup** badge whenever any joined
   group can answer chat turns.
@@ -348,8 +353,9 @@ disk (`AuditEvent::Purged`).
   sharing fails, your draft stays available. Once confirmed, the composer
   clears automatically without erasing newer words typed in flight.
 - **Correct** under a note opens its words in place. **Save** shares the right
-  words as a correction (`GroupCommand::Correct`): everyone sees the new note
-  and helpers stop using the old one, which stays in history. The inline box
+  words as a correction (`GroupCommand::Correct`): the people who have the note
+  see the new one and helpers stop using the old one, which stays in history. If
+  the note is no longer there, nothing is sent and Sovra says so. The inline box
   stays open until the corrected note is seen saved. Anyone who can add may
   correct; a correction does not change the date a note is about (`valid_at`
   stays unset).
@@ -367,8 +373,9 @@ disk (`AuditEvent::Purged`).
   records in that circle, and newly added members receive historical lane keys.
 
 Sharing a newer version tells the group **Shared changes with the original
-audience. Their computers receive this version when they connect.** Offline
-computers receive changes on reconnect. **Stop sharing with everyone** on a
+audience. Their computers receive this version when they connect.** If the version
+before is no longer in the group, nothing is sent: choose who gets it with
+**Share…**. Offline computers receive changes on reconnect. **Stop sharing with everyone** on a
 note, and **Stop sharing** on a shared helper, take effect at once. Deleting a
 note asks first (**Delete for everyone…**, then **Yes, delete it from every
 computer**). **Stop sharing** on a shared artifact asks for a second click,
