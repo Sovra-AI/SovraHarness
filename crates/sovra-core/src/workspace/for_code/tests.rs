@@ -27,8 +27,17 @@ fn code() -> AgUiWidget {
     }
 }
 
+/// A message, whether the person typed it, whose its answer is, and that answer.
+type Said<'a> = (
+    &'a str,
+    bool,
+    Option<FromGroup>,
+    &'a str,
+    Option<AgUiWidget>,
+);
+
 /// A chat of messages, each with its answer and what the answer can hold.
-fn chat(said: &[(&str, bool, Option<FromGroup>, &str, Option<AgUiWidget>)]) -> WorkspaceState {
+fn chat(said: &[Said<'_>]) -> WorkspaceState {
     let mut state = WorkspaceState::new(1);
     for (at, (words, typed, from, answer, card)) in said.iter().enumerate() {
         let mut message = ChatMessage::user(format!("u{at}"), *words, "now");

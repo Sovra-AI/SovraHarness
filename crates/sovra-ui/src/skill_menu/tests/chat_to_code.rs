@@ -251,11 +251,11 @@ fn a_prepared_project_is_given_what_the_person_typed_and_no_answer_for_a_group(
                 notes: String::new(),
             },
         ] {
-            let asked = (desk.asked().into_iter()).filter_map(|command| match command {
+            let mut asked = (desk.asked().into_iter()).filter_map(|command| match command {
                 Command::PrepareProject(request) => Some(request.id),
                 _ => None,
             });
-            let id = asked.last().expect("a step is asked for");
+            let id = asked.next_back().expect("a step is asked for");
             let result = Ok(outcome);
             desk.deliver(Event::ProjectPrepared(Response { id, result }), cx);
         }
@@ -289,7 +289,9 @@ fn an_offer_from_an_answer_for_a_group_takes_only_the_persons_words(cx: &mut Tes
             if pressed {
                 desk.with(cx, |shell, _, cx| shell.select_tab(NavTab::Chat, cx));
                 desk.with(cx, |shell, _, cx| {
-                    shell.code_view.update(cx, |code, cx| code.start_empty(cx));
+                    shell
+                        .code_view
+                        .update(cx, crate::code_view::CodeView::start_empty);
                 });
                 desk.click(("code-offer-open", 10_usize), cx);
                 assert_eq!(desk.tab(cx), NavTab::Code);
@@ -387,7 +389,7 @@ fn what_the_box_holds_of_a_group_is_not_sent_to_code(cx: &mut TestAppContext) {
             // The AI can have written the shortcut, too.
             shell.put_not_typed(vec![if with_shortcut { held } else { words.clone() }]);
         });
-        desk.with(cx, |shell, window, cx| shell.submit_composer(window, cx));
+        desk.with(cx, Shell::submit_composer);
         let (tab, sent_on, held) = desk.with(cx, |shell, _, cx| {
             let last = shell
                 .state
