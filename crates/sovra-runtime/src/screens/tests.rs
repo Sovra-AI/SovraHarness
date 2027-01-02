@@ -468,7 +468,7 @@ async fn a_screen_written_with_a_groups_notes_is_read_only_for_that_group() {
     };
     let built = (runtime.maker(family).build("chat", draft()).await).expect("built");
     let kept = runtime.inner.artifacts.get(&built.id).await.expect("kept");
-    assert_eq!(kept.source.from_group, family);
+    assert_eq!(kept.source.from_group(), family);
     for turn in [work, None] {
         let other = runtime.maker(turn);
         for asked in ["My cases", built.id.as_str()] {
@@ -491,5 +491,5 @@ async fn a_screen_written_with_a_groups_notes_is_read_only_for_that_group() {
         .await)
         .expect("changed");
     let kept = runtime.inner.artifacts.get(&plain.id).await.expect("kept");
-    assert_eq!(kept.source.from_group, work);
+    assert_eq!(kept.source.from_group(), work);
 }

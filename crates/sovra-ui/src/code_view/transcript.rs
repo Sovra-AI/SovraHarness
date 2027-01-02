@@ -451,7 +451,7 @@ impl CodeView {
                                         &saved_text,
                                         sovra_core::artifacts::ArtifactSource {
                                             author: "Sovra".into(),
-                                            from_group,
+                                            from_group: from_group.map(Box::new),
                                             ..Default::default()
                                         },
                                         "Coding answer",

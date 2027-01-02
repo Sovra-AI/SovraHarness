@@ -88,7 +88,7 @@ impl WorkflowTalk {
             at,
         } = saying;
         if let Some(knows) = &self.knows
-            && let Some(from) = (knows.desk.from_group(&workflow).await)
+            && let Some(from) = (knows.desk.holds(&workflow).await)
                 .unwrap_or_else(|_| Some(FromGroup::unknown(workflow.as_str())))
         {
             line.mark_from(from);

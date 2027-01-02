@@ -128,10 +128,6 @@ pub enum SeenBy {
 }
 
 impl SeenBy {
-    #[expect(
-        clippy::trivially_copy_pass_by_ref,
-        reason = "serde gives a reference to what it may skip"
-    )]
     pub(crate) fn is_me(&self) -> bool {
         *self == Self::Me
     }

@@ -250,11 +250,11 @@ fn no_file<T>(relative: &str) -> Result<T, ProjectFileError> {
     Err(ProjectFileError::NotFound(relative.to_owned()))
 }
 
-fn nothing<T>() -> Result<Found<T>, ProjectFileError> {
-    Ok(Found {
+fn nothing<T>() -> Found<T> {
+    Found {
         items: Vec::new(),
         truncated: false,
-    })
+    }
 }
 
 impl ProjectFiles for NoFiles {
@@ -262,7 +262,7 @@ impl ProjectFiles for NoFiles {
         no_file(relative)
     }
     fn list(&self, _: &str, _: &str) -> Result<Found<FolderEntry>, ProjectFileError> {
-        nothing()
+        Ok(nothing())
     }
     fn glob(
         &self,
@@ -271,7 +271,7 @@ impl ProjectFiles for NoFiles {
         _: &[PathPattern],
         _: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Found<String>, ProjectFileError> {
-        nothing()
+        Ok(nothing())
     }
     fn grep(
         &self,
@@ -281,7 +281,7 @@ impl ProjectFiles for NoFiles {
         _: &[PathPattern],
         _: &(dyn Fn(&str) -> bool + Sync),
     ) -> Result<Found<GrepMatch>, ProjectFileError> {
-        nothing()
+        Ok(nothing())
     }
     fn write(&self, _: &str, relative: &str, _: &[u8]) -> Result<(), ProjectFileError> {
         no_file(relative)
@@ -310,6 +310,8 @@ struct Coding {
     /// Where Code keeps its sessions, and the folder the person codes in.
     kept: tempfile::TempDir,
     folder: tempfile::TempDir,
+    /// The models folder of each start.
+    models: Vec<ModelsFolder>,
 }
 
 impl Coding {
@@ -339,6 +341,7 @@ impl Coding {
             two: TwoGroups { server, ..two },
             kept,
             folder,
+            models: Vec::new(),
         };
         coding.restart().await;
         coding
@@ -373,7 +376,7 @@ impl Coding {
             ..services
         };
         two.dad = Computer::open_serving(&two.net, device, None, store, more, services);
-        two._models = models;
+        self.models.push(models);
         two.dad.groups(|groups| groups.len() == 2).await;
         choose_the_ai(&two.dad).await;
     }

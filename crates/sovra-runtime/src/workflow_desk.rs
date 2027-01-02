@@ -686,7 +686,7 @@ impl DeskReader {
 
     /// The group whose words this workflow can hold, and so what its runs write. An
     /// error says the desk cannot tell, as of one that was deleted while it ran.
-    pub(crate) async fn from_group(&self, id: &WorkflowId) -> Result<Option<FromGroup>, String> {
+    pub(crate) async fn holds(&self, id: &WorkflowId) -> Result<Option<FromGroup>, String> {
         let id = id.clone();
         self.asked(|reply| Message::FromGroup { id, reply }).await?
     }
@@ -1561,7 +1561,7 @@ impl Worker {
                 WorkflowId::new(artifact.id.clone()),
                 Entry {
                     row: unread_row(&artifact, &record, None),
-                    from_group: artifact.source.from_group,
+                    from_group: artifact.source.from_group(),
                     record,
                     history: EditHistory::default(),
                     proposals: Vec::new(),
@@ -1660,14 +1660,14 @@ impl Worker {
         let Asker::Turn(Some(turn)) = self.asker else {
             return Ok(artifact);
         };
-        let held = artifact.source.from_group;
+        let held = artifact.source.from_group();
         let mark = held.map_or(Some(turn), |held| held.and(turn));
         if mark == held {
             return Ok(artifact);
         }
         let artifact = self
             .change_artifact(id, &artifact.content, |artifact| {
-                artifact.source.from_group = mark;
+                artifact.source.mark_from(mark);
             })
             .await?;
         self.entry(id)?.from_group = mark;
@@ -2035,7 +2035,7 @@ impl Worker {
                             Proposer::Helper => "Sovra".into(),
                         },
                         from_group: match self.asker {
-                            Asker::Turn(turn) => turn,
+                            Asker::Turn(turn) => turn.map(Box::new),
                             Asker::Sovra => None,
                         },
                         ..ArtifactSource::default()
@@ -2052,7 +2052,7 @@ impl Worker {
                 id.clone(),
                 Entry {
                     row: unread_row(&artifact, &record, None),
-                    from_group: artifact.source.from_group,
+                    from_group: artifact.source.from_group(),
                     record,
                     history: EditHistory::default(),
                     proposals: Vec::new(),
@@ -3748,9 +3748,9 @@ mod tests {
             }
         };
         let id = make(family, "Zebra lantern").await;
-        assert_eq!(desk.from_group(&id).await, Ok(family));
+        assert_eq!(desk.holds(&id).await, Ok(family));
         let kept = fixture.artifacts.get(id.as_str()).await.expect("kept");
-        assert_eq!(kept.source.from_group, family);
+        assert_eq!(kept.source.from_group(), family);
 
         for turn in [work, None] {
             let other = desk.for_turn(turn);
@@ -3781,15 +3781,15 @@ mod tests {
 
         // One that holds nobody's words holds a group's once a chat for it changes it.
         let plain = make(None, "Say hello").await;
-        assert_eq!(desk.from_group(&plain).await, Ok(None));
+        assert_eq!(desk.holds(&plain).await, Ok(None));
         let for_work = desk.for_turn(work);
         let changed = for_work.ask(HelperRequest::ApplyEdits {
             id: plain.clone(),
             edits: vec![say("hello")],
         });
         assert!(matches!(changed.await, HelperAnswer::Changed { .. }));
-        assert_eq!(desk.from_group(&plain).await, Ok(work));
-        let gone = desk.from_group(&WorkflowId::from("art-0-0")).await;
+        assert_eq!(desk.holds(&plain).await, Ok(work));
+        let gone = desk.holds(&WorkflowId::from("art-0-0")).await;
         assert!(gone.is_err(), "nobody can say what a deleted one held");
     }
 
@@ -4032,7 +4032,7 @@ mod tests {
                 id.clone(),
                 Entry {
                     row: unread_row(&artifact, &record, None),
-                    from_group: artifact.source.from_group,
+                    from_group: artifact.source.from_group(),
                     record,
                     history,
                     proposals: Vec::new(),

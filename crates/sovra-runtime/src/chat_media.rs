@@ -644,7 +644,7 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
             let held = artifacts.library().await;
             if let Some(library) = held.as_ref() {
                 for item in library.values() {
-                    let allowed = may_read(self.turn, item.source.from_group)
+                    let allowed = may_read(self.turn, item.source.from_group())
                         && book
                             .as_deref()
                             .is_none_or(|b| b.may_read_artifact(session_id, item));
@@ -830,7 +830,7 @@ impl ChatMediaProvider for RuntimeChatMediaProvider {
                     .get(id)
                     .await
                     .ok_or("This artifact is no longer available.")?;
-                if !may_read(self.turn, item.source.from_group) {
+                if !may_read(self.turn, item.source.from_group()) {
                     return Err(LEFT_OUT.into());
                 }
                 if let Some(b) = book.as_deref()

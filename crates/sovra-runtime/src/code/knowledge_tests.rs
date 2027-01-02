@@ -325,7 +325,8 @@ async fn a_coding_session_gets_the_notes_of_its_projects_one_group_only() {
     let (events, _seen) = async_channel::unbounded::<sovra_core::Event>();
     let (reports, reported) = async_channel::unbounded();
     // Stands in for the sessions: each folder has one, named after it.
-    tokio::spawn(async move {
+    let mut sessions = tokio::task::JoinSet::new();
+    sessions.spawn(async move {
         let mut book = Book::default();
         while let Ok(report) = reported.recv().await {
             if let Report::NotesWanted {

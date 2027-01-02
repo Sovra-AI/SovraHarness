@@ -36,7 +36,7 @@ enum Message {
     Command {
         command: ScheduleCommand,
         /// The group whose words a task the AI makes here can hold.
-        from_group: Option<FromGroup>,
+        from_group: Option<Box<FromGroup>>,
         reply: Option<oneshot::Sender<Result<ScheduleReading, String>>>,
     },
     RunFinished {
@@ -462,7 +462,7 @@ impl SchedulesRuntime {
     }
 
     /// The group whose words the task behind this run can hold.
-    pub(crate) fn from_group(&self, session_id: &str) -> Option<FromGroup> {
+    pub(crate) fn task_holds(&self, session_id: &str) -> Option<FromGroup> {
         *(self.unattended.lock())
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(session_id)?
@@ -500,7 +500,7 @@ impl SchedulesRuntime {
                 messages
                     .send(Message::Command {
                         command,
-                        from_group: turn,
+                        from_group: turn.map(Box::new),
                         reply: Some(reply),
                     })
                     .await
@@ -825,7 +825,9 @@ impl Worker {
                     }
                     return;
                 }
-                let result = self.apply_command(command, from_group).await;
+                let result = self
+                    .apply_command(command, from_group.as_deref().copied())
+                    .await;
                 if let Some(reply) = reply {
                     let _ = reply.send(result.map(|book| ScheduleReading {
                         book,
@@ -2317,8 +2319,8 @@ mod tests {
             } else {
                 None
             };
-            assert_eq!(runtime.from_group(&session_id), held, "{prompt}");
+            assert_eq!(runtime.task_holds(&session_id), held, "{prompt}");
         }
-        assert_eq!(runtime.from_group("any"), None);
+        assert_eq!(runtime.task_holds("any"), None);
     }
 }

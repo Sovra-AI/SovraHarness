@@ -5116,7 +5116,7 @@ impl Actor {
                 source: sovra_core::artifacts::ArtifactSource {
                     session_id: session_id.into(),
                     author: "Sovra".into(),
-                    from_group: self.book.notes_from.get(session_id).copied(),
+                    from_group: (self.book.notes_from.get(session_id)).map(|from| Box::new(*from)),
                     ..Default::default()
                 },
             };

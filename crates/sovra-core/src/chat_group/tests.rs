@@ -30,11 +30,11 @@ fn in_both() -> ProjectBook {
     ProjectBook::new(vec![project])
 }
 
-fn all_of(group: GroupId) -> Option<FromGroup> {
-    Some(FromGroup {
+fn all_of(group: GroupId) -> FromGroup {
+    FromGroup {
         group,
         seen_by: SeenBy::Everyone,
-    })
+    }
 }
 
 fn department(n: u8) -> Space {
@@ -226,7 +226,7 @@ fn what_an_ai_wrote_is_read_only_by_a_turn_for_the_same_group() {
 fn every_answer_in_a_groups_project_is_marked_even_when_the_group_has_no_name() {
     let of = |book: &ProjectBook| FromGroup::of_project(book.get("p").unwrap());
     assert_eq!(of(&book(&[])), None);
-    assert_eq!(of(&book(&[FAMILY])), all_of(FAMILY));
+    assert_eq!(of(&book(&[FAMILY])), Some(all_of(FAMILY)));
     let mut used = book(&[]);
     used.set_for_group("p", FAMILY, Timestamp(3)).unwrap();
     assert_eq!(of(&used).map(|from| from.group), Some(FAMILY));
@@ -250,12 +250,12 @@ fn a_project_that_became_a_groups_is_closed_to_an_answer_begun_before() {
     assert!(!fits(me(FAMILY), &project), "it was not written down");
     project.set_for_group("p", FAMILY, Timestamp(3)).unwrap();
     assert!(!fits(None, &project));
-    assert!(!fits(all_of(WORK), &project));
-    assert!(fits(me(FAMILY), &project) && fits(all_of(FAMILY), &project));
+    assert!(!fits(Some(all_of(WORK)), &project));
+    assert!(fits(me(FAMILY), &project) && fits(Some(all_of(FAMILY)), &project));
     // Live with everyone, it takes nothing written with the notes of a few.
     (project.add_shared_place("p", place(FAMILY, "one"), Timestamp(4))).unwrap();
     assert!(!fits(me(FAMILY), &project));
-    assert!(fits(all_of(FAMILY), &project));
+    assert!(fits(Some(all_of(FAMILY)), &project));
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn a_coding_folder_has_a_group_only_when_every_project_agrees() {
     assert_eq!(group_of_folder(&book, "/code/site"), None);
     book.set_code_link("p", "/code/site", true, Timestamp(3))
         .unwrap();
-    assert_eq!(group_of_folder(&book, "/code/site"), all_of(FAMILY));
+    assert_eq!(group_of_folder(&book, "/code/site"), Some(all_of(FAMILY)));
     assert_eq!(group_of_folder(&book, "/code/other"), None);
     book.create("q", "Second", Timestamp(4)).unwrap();
     book.set_code_link("q", "/code/site", true, Timestamp(5))
@@ -274,12 +274,12 @@ fn a_coding_folder_has_a_group_only_when_every_project_agrees() {
     assert_eq!(group_of_folder(&book, "/code/site"), None, "it still is");
     let few = SharedPlace::new(FAMILY, department(7), "two");
     book.add_shared_place("q", few, Timestamp(6)).unwrap();
-    assert_eq!(group_of_folder(&book, "/code/site"), all_of(FAMILY));
+    assert_eq!(group_of_folder(&book, "/code/site"), Some(all_of(FAMILY)));
 
     // Neither project takes a second group, and a third project brings none in.
     let second = book.add_shared_place("q", place(WORK, "two"), Timestamp(7));
     assert!(second.is_err());
-    assert_eq!(group_of_folder(&book, "/code/site"), all_of(FAMILY));
+    assert_eq!(group_of_folder(&book, "/code/site"), Some(all_of(FAMILY)));
     book.create("r", "Third", Timestamp(8)).unwrap();
     book.set_code_link("r", "/code/site", true, Timestamp(9))
         .unwrap();
@@ -428,7 +428,7 @@ fn replies_made_with_one_group_stay_out_of_turns_for_anyone_else() {
     state.apply_event(&Event::ChatGroup(ChatGroupEvent::Using {
         session_id: session_id.clone(),
         message: Some(question),
-        from: all_of(FAMILY).unwrap(),
+        from: all_of(FAMILY),
     }));
     state.apply_event(&Event::AgentChunk {
         session_id,
@@ -444,10 +444,10 @@ fn replies_made_with_one_group_stay_out_of_turns_for_anyone_else() {
     };
     let everything = ["When is the boiler serviced?", "On 12 March."];
     assert_eq!(
-        words(&context.clone().only_with(all_of(FAMILY))),
+        words(&context.clone().only_with(Some(all_of(FAMILY)))),
         everything
     );
-    for other in [None, all_of(WORK)] {
+    for other in [None, Some(all_of(WORK))] {
         let kept = context.clone().only_with(other);
         assert_eq!(words(&kept), ["When is the boiler serviced?"]);
         assert!(kept.shortened(), "the AI is told that something is missing");

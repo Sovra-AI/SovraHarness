@@ -1741,7 +1741,7 @@ async fn serve(
                         context: Some(&context),
                         private_access,
                         unattended: schedules.is_unattended(&session_id),
-                        task_from: schedules.from_group(&session_id),
+                        task_from: schedules.task_holds(&session_id),
                         remembers: memory_control.enabled(),
                     })
                     .await;
@@ -1957,7 +1957,7 @@ async fn serve(
                         context: context.as_ref(),
                         private_access,
                         unattended: schedules.is_unattended(&session_id),
-                        task_from: schedules.from_group(&session_id),
+                        task_from: schedules.task_holds(&session_id),
                         remembers: memory_control.enabled(),
                     })
                     .await;
@@ -2179,7 +2179,7 @@ async fn serve(
                         context: context.as_ref(),
                         private_access,
                         unattended: schedules.is_unattended(&session_id),
-                        task_from: schedules.from_group(&session_id),
+                        task_from: schedules.task_holds(&session_id),
                         remembers: memory_control.enabled(),
                     })
                     .await;

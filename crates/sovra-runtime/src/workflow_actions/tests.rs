@@ -1223,6 +1223,35 @@ async fn a_workflow_chat_the_person_deleted_stays_deleted_until_the_workflow_spe
 
 // ---- note.save and note.remove ---------------------------------------------
 
+/// A workflow the AI wrote with a group's notes can hold them, and so can its note. Of
+/// one that was deleted while it ran nobody can say, so its note is for no AI to read.
+#[tokio::test]
+async fn a_note_keeps_the_group_whose_words_its_workflow_can_hold() {
+    let bench = Bench::new();
+    let family = FromGroup::for_chat_in(None, sovra_core::group::GroupId([1; 32]));
+    let kept = async |from: Option<FromGroup>| {
+        let mut draft = a_note_of_the_persons_own("Boiler");
+        draft.kind = ArtifactKind::Workflow;
+        draft.source.mark_from(from);
+        bench.notes.save(draft).await.expect("saved").id
+    };
+    let gone = "art-0-0".to_owned();
+    let unknown = Some(FromGroup::unknown(&gone));
+    for (number, workflow, from) in [
+        (1, kept(None).await, None),
+        (2, kept(Some(family)).await, Some(family)),
+        (3, gone, unknown),
+    ] {
+        let call = ActionCall {
+            workflow: WorkflowId::from(workflow.as_str()),
+            ..save_note(number, "Weekly summary", "Nothing new this week")
+        };
+        let id = note_of(&happened(bench.runner.carry_out(&call).await));
+        let note = bench.notes.get(&id).await.expect("it is there");
+        assert_eq!(note.source.from_group(), from, "{workflow}");
+    }
+}
+
 #[tokio::test]
 async fn a_note_is_saved_once_under_its_key_and_says_which_run_saved_it() {
     let bench = Bench::new();

@@ -138,7 +138,7 @@ impl ArtifactRuntime {
         let searching = self.clone();
         ArtifactSaver::from_fn(move |mut draft| {
             let runtime = runtime.clone();
-            draft.source.from_group = turn;
+            draft.source.mark_from(turn);
             async move {
                 if runtime.inner.store.is_none() {
                     return Err("Your saved-work library is unavailable. Keep the source from this chat and try saving again.".into());
@@ -176,7 +176,7 @@ impl ArtifactRuntime {
                 excerpts.retain(|r|{
                     let sovra_core::knowledge_analysis::Citation::Artifact{id,updated}=&r.citation else {return false};
                     let Some(found)=library.get(id).filter(|a|a.updated_at==*updated && book.may_read_artifact(&chat,a)) else {return false};
-                    let may=may_read(turn,found.source.from_group);
+                    let may=may_read(turn,found.source.from_group());
                     left_out|=!may;
                     may
                 });
@@ -1027,7 +1027,7 @@ fn not_a_workflow(draft: &ArtifactDraft) -> Result<(), String> {
 /// between two saves of one result, so that mark does not count here.
 fn same_maker(one: &ArtifactSource, other: &ArtifactSource) -> bool {
     *one == ArtifactSource {
-        from_group: one.from_group,
+        from_group: one.from_group.clone(),
         ..other.clone()
     }
 }

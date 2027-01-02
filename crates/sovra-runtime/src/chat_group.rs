@@ -138,8 +138,8 @@ impl ChatGroups {
             project: project.cloned(),
         });
         TurnGroup {
-            offer,
             lender,
+            offer,
             ..none
         }
     }

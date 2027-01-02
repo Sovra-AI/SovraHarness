@@ -94,7 +94,7 @@ impl ArtifactRuntime {
             })
             .collect();
         let all = items.len();
-        items.retain(|a| may_read(turn, a.source.from_group));
+        items.retain(|a| may_read(turn, a.source.from_group()));
         let left_out = items.len() < all;
         items.sort_unstable_by_key(|a| (std::cmp::Reverse(a.updated_at), &a.id));
         let items = items
@@ -127,7 +127,7 @@ impl ArtifactRuntime {
             .get(id)
             .filter(|a| project.includes_artifact(a))
             .ok_or("Choose saved work in this project.")?;
-        if !may_read(turn, item.source.from_group) {
+        if !may_read(turn, item.source.from_group()) {
             return Err(LEFT_OUT.into());
         }
         let text = &item.content;
