@@ -297,7 +297,7 @@ fn a_copy_from_nobody_knows_where_is_refused_for_every_group(cx: &mut TestAppCon
 fn a_project_in_two_groups_says_that_nothing_is_sent(cx: &mut TestAppContext) {
     let mut project = familys_garden();
     let place = SharedPlace::new(WORK, Space::Group, "garden");
-    project.shared_places.push(place.clone());
+    project.shared_places.push(place);
     let page = open(cx, 1280., 900., vec![project]);
     with_work(&page, cx);
     page.go(cx);
