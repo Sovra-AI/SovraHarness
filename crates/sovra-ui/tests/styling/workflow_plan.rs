@@ -255,10 +255,10 @@ pub(super) fn reveal(window: &mut Window, id: impl Into<ElementId>, cx: &mut App
 /// Whether the part is wholly in the conversation, and nothing lies over it.
 fn in_sight(window: &Window, id: impl Into<ElementId>) -> Result<(), String> {
     let (one, chat) = (window.find(id).bounds(), window.find(CHAT).bounds());
-    let over = window
-        .try_find("chat-jump-latest")
-        .map(|jump| jump.bounds())
-        .filter(|jump| jump.intersects(&one));
+    let over = ["chat-jump-latest", "chat-nav-pill"]
+        .into_iter()
+        .filter_map(|id| window.try_find(id).map(|control| control.bounds()))
+        .find(|bounds| bounds.intersects(&one));
     if one.top() < chat.top() - px(1.) || one.bottom() > chat.bottom() + px(1.) || over.is_some() {
         return Err(format!("{one:?} in {chat:?} under {over:?}"));
     }
@@ -422,7 +422,8 @@ fn what_a_card_offers_afterwards_is_in_sight_when_the_tab_key_comes_to_it(cx: &m
         });
         let mut found = Vec::new();
         for key in ["shift-tab", "tab"] {
-            for _ in 0..12 {
+            // Three message navigation controls also have a place in the Tab order.
+            for _ in 0..15 {
                 desk.with(cx, |window, cx| window.press(key, cx));
                 desk.with(cx, |window, _| {
                     for id in ["workflow-plan-carry-on", "workflow-plan-open"] {

@@ -144,14 +144,42 @@ Streamed reply events wait one frame (8 ms) and then apply together, up to 1024
 queued events, instead of redrawing once per token.
 
 The pinned GPUI `ListState` owns variable-height virtualization and `FollowMode::Tail`.
-A saved conversation opens on a recent page of messages and loads earlier pages as
-the reader scrolls toward the start, so only loaded assistant messages retain a
-`TextViewState` while older messages wait until scrolled into view. Prepending an
-earlier page splices rows at the start so the reader keeps their place.
+A saved conversation opens on a recent page of messages and proactively loads
+earlier pages when the reader scrolls within 4 rows of the top (while not
+following the tail and earlier messages remain), so only loaded assistant
+messages retain a `TextViewState` while older messages wait until scrolled near
+or jumped to. **Jump to top** loads all earlier messages immediately. Prepending
+an earlier page splices rows at the start so the reader keeps their place.
 It follows additions and Markdown remeasurement until the user scrolls up, keeps
 the reading position during further updates, and resumes at the bottom or via
-Jump to latest. Sending a new message also resumes following. This uses the
+**Jump to latest**. Sending a new message also resumes following. This uses the
 native list's layout/scroll state rather than estimated text heights or timers.
+
+Whenever the conversation scrolls, it shows an always-visible vertical scrollbar
+(`ScrollbarMode::Always`) using the list’s own viewport for pointer input
+and a floating glass navigation pill (`Role::Toolbar`,
+`chat-nav-pill`) anchored at the bottom-trailing edge (`t.space.small` from the
+bottom, reduced to `t.space.hair` in short windows, and `t.space.large` from
+the trailing edge). The pill holds **Jump to top**
+(`Alt+Home`), **Previous message** (`Alt+Up`), a `{cur} / {total}` position
+counter (hidden in short windows or when fewer than 2 messages exist), and
+**Next message** (`Alt+Down`). **Jump to latest** (`chat-jump-latest`) appears
+only while scrolled away from the tail, placed on the leading side of the pill
+inside the same bottom-trailing floating container so showing or hiding it never
+shifts the pill buttons. In a compact pane the button uses a labeled down arrow
+beside the other icons. The toolbar blocks clicks on the message behind it and
+lets the mouse wheel scroll the chat. The last row leaves room for the toolbar
+below the reply so its actions remain reachable at the end. A delivery review with no messages has
+no toolbar. When the conversation pane has less than two action buttons and
+a small gap of height, the scrollbar and keyboard shortcuts remain available
+and the floating controls hide to leave space for the message.
+
+In the Chat pane, `Alt+Up` (previous message), `Alt+Down` (next message),
+`Alt+Home` / `Alt+PageUp` (jump to top), `Alt+End` / `Alt+PageDown` (jump to
+latest), `Shift+PageUp` (page up), and `Shift+PageDown` (page down) stay active
+even while the composer has focus (unless skill help or the model picker is
+open). When focus is not in the composer text input, plain `PageUp`, `PageDown`,
+`Home`, and `End` perform the same page scrolling and top/latest jumps.
 
 Make every GPUI `List` with `design::list_state`. A list measures only the rows it
 draws, and its wheel cannot go past what is measured, so with nothing measured
@@ -685,7 +713,7 @@ Radii are pixels (GPUI buttons take `Pixels`) multiplied by the live root. Only
 | Container, not device | Only the shell (the window root) reads the window. Nested views use `design::width_probe`, a `canvas` that measures the parent's bounds in prepaint and notifies only when the class changes. This is Zed's centre-pane measurement pattern. | [Apple HIG: Layout](https://developer.apple.com/design/human-interface-guidelines/layout), [MDN: container queries](https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Containment/Container_queries) |
 | Pane order | What is open beside a list in Knowledge takes the list's place when that pane is below Expanded; the model detail pane undocks when the models pane itself is below Expanded. Below Expanded, the sidebar becomes an icon rail with an overlay. The user's explicit collapse still wins. | [Apple HIG: Sidebars](https://developer.apple.com/design/human-interface-guidelines/sidebars), [Material canonical layouts](https://developer.android.com/develop/ui/compose/layouts/adaptive/canonical-layouts), [Windows responsive techniques](https://learn.microsoft.com/en-us/windows/apps/design/layout/responsive-design) |
 | Large monitors | Chat prose is capped at `chat.column_width` (46rem, ≈80 characters of reading text) and centred. Forms use `reading_width` (48rem), card pages `page_width` (67.5rem). There are no full-bleed paragraphs. | [WCAG 1.4.8 Visual presentation](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html), [Practical Typography: line length](https://practicaltypography.com/line-length.html) |
-| Short windows | The minimum window at 200% text is only 13rem tall, and on macOS and Windows Sovra's own title bar takes another 34px. `design::is_short_window` (under 20rem, read by the shell) reduces the gap above the message box, tightens the message box's own padding, and keeps the model chip on one line, so the conversation keeps room. It also leaves out the keyboard tips below the message box once a conversation shows anything. A message waiting to be sent keeps Send, Cancel and Save on one row in that pane. An empty chat still shows how to get help, and notes about attached files stay. Pages whose lists keep a minimum height (the model catalog's `layout.catalog_min_height`) scroll as a whole rather than letting rows run under the status bar. | [Apple HIG: Accessibility (200% text)](https://developer.apple.com/design/human-interface-guidelines/accessibility) |
+| Short windows | The minimum window at 200% text is only 13rem tall, and on macOS and Windows Sovra's own title bar takes another 34px. `design::is_short_window` (under 20rem, read by the shell) reduces the gap above the message box, tightens the message box's own padding, keeps the model chip on one line, and hides the conversation navigation pill's position counter (`{cur} / {total}`), so the conversation keeps room. It also leaves out the keyboard tips below the message box once a conversation shows anything. A message waiting to be sent keeps Send, Cancel and Save on one row in that pane. An empty chat still shows how to get help, and notes about attached files stay. Pages whose lists keep a minimum height (the model catalog's `layout.catalog_min_height`) scroll as a whole rather than letting rows run under the status bar. | [Apple HIG: Accessibility (200% text)](https://developer.apple.com/design/human-interface-guidelines/accessibility) |
 | Window | First launch uses 1280×820, clamped to 90% of the display's visible area (dock and taskbar excluded) and centred. The minimum is 640×420. | [Apple: Designing for macOS](https://developer.apple.com/design/human-interface-guidelines/designing-for-macos) |
 
 ### Checking the whole workspace
@@ -815,7 +843,9 @@ div()
   `design::list_beside_others`, or it forgets what the controls beside it asked for.
 - Where something lies over the lower edge of a GPUI `List`, or the list keeps to its end, as in a
   conversation, `design::row_follows_keyboard` is the last child of each row instead. What lies
-  over the list tells it with `Covered::probe` how much it takes away. **Jump to latest** does.
+  over the list tells it with `Covered::probe` how much it takes away. The floating conversation
+  navigation controls (**Jump to latest** and the navigation pill) share that bottom overlay
+  container and probe it so Tab-focused row controls stay clear.
 - `design::in_sight` is for a button, and `design::group_in_sight` for whatever holds another kind
   of control. A text box needs neither: GPUI lets it ask by itself.
 - `design::label_in_sight` keeps the words over a field in sight with it, where both fit.
