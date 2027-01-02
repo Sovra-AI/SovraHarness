@@ -144,6 +144,11 @@
   nothing is **Idle** on its pill as on its card, and the note about a message to a
   session at work is one sentence everywhere: "If you send it a message, it reads it
   when its current step ends."
+- **A Cockpit seat is heard by the name it shows, and answers the pointer quietly.**
+  A screen reader and the tooltip now say the name of a seat's work with who does it
+  and where ("Show #1 Claude in project folder, named Fix the login page"); the name
+  was shown and not said. Under the pointer a seat takes the bar's soft ground, and
+  the seat in front keeps the page's colour.
 - **The Cockpit's title row and bar of sessions look like the chosen drawing.** What
   waits is counted in filled pills with a dot, a triangle or a tick before the words.
   **All sessions** and **New session** show their keys, E and N. The session in front

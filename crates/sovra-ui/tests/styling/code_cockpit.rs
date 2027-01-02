@@ -416,13 +416,13 @@ fn presence_lists_every_session_of_the_project_in_number_order(cx: &mut TestAppC
             assert!(in_front(window, "four"), "{at:?}");
             let one = label(window, seat("one"));
             assert!(
-                one.starts_with("Show #1 Claude in project folder."),
+                one.starts_with("Show #1 Claude in project folder, named Fix the login page."),
                 "{at:?}: {one}"
             );
             let four = label(window, seat("four"));
             assert_eq!(
                 four,
-                "Showing #4 Sovra in project folder. Needs you. Asks to run the tests: npm test",
+                "Showing #4 Sovra in project folder, named Update the guide. Needs you. Asks to run the tests: npm test",
                 "{at:?}"
             );
             // The row is the page's width and no seat is cut by its edge once

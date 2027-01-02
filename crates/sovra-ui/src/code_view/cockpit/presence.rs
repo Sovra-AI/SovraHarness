@@ -7,7 +7,15 @@ use super::*;
 /// stands and what it is doing.
 fn says(seat: &Seat) -> String {
     let verb = if seat.front { "Showing" } else { "Show" };
-    let mut words = format!("{verb} {} in {}. {}", seat.who, seat.place, seat.pill);
+    let mut words = format!("{verb} {} in {}", seat.who, seat.place);
+    // The seat's first line is the name of its work. Where that is not the
+    // place already said, it is said too: what is read is also what is heard.
+    if seat.title != seat.place {
+        words.push_str(", named ");
+        words.push_str(seat.title.trim());
+    }
+    words.push_str(". ");
+    words.push_str(seat.pill);
     if !seat.doing.trim().is_empty() {
         words.push_str(". ");
         words.push_str(seat.doing.trim());
@@ -220,8 +228,21 @@ impl CodeView {
         let id = seat.id.clone();
         // It is told by `toggled` and its name that this seat is the one showing;
         // the look of that is the tab round it, not the button's own chosen fill.
+        // Under the pointer a seat takes the drawing's subtle ground, and the one
+        // in front keeps the page's colour: the tab is its look at every moment.
+        let (hover, pressed) = if seat.front {
+            (design::unseen(), design::unseen())
+        } else {
+            (Surface::Subtle.ground(cx), Surface::Matte.ground(cx))
+        };
         let button = design::button(format!("code-cockpit-seat-{}", seat.id), "", cx)
-            .ghost()
+            .custom(
+                gpui_kit::component::button::ButtonCustomVariant::new(cx)
+                    .color(design::unseen())
+                    .foreground(cx.theme().foreground)
+                    .hover(hover)
+                    .active(pressed),
+            )
             .h_auto()
             .flex_1()
             .min_w_0()
@@ -271,5 +292,45 @@ impl CodeView {
         } else {
             tab.max_w(t.cockpit.seat_width).into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seat(title: &str, front: bool) -> Seat {
+        Seat {
+            id: "one".into(),
+            number: Some(1),
+            title: title.into(),
+            place: "project folder".into(),
+            who: "#1 Claude".into(),
+            name: "#1 Claude".into(),
+            model: None,
+            engine: Some("claude".into()),
+            doing: "Asks to run npm test".into(),
+            files: 0,
+            need: Some(Need::Request),
+            pill: "Needs you",
+            state: AgentState::NeedsYou,
+            front,
+        }
+    }
+
+    #[test]
+    fn a_seat_is_heard_by_the_name_it_shows() {
+        // The first line of a seat is the name of its work; a screen reader
+        // hears it with who does the work and where.
+        assert_eq!(
+            says(&seat("Fix the login form", false)),
+            "Show #1 Claude in project folder, named Fix the login form. Needs you. \
+             Asks to run npm test"
+        );
+        // A session that was never named shows its place, which is said once.
+        assert_eq!(
+            says(&seat("project folder", true)),
+            "Showing #1 Claude in project folder. Needs you. Asks to run npm test"
+        );
     }
 }
