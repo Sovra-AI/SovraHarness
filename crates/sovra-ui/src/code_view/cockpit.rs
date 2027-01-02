@@ -107,6 +107,8 @@ pub(super) struct View {
     /// Each session's conversation under the card: its rows, which runs of
     /// steps are open and where its reader is.
     talks: HashMap<String, talk::Talk>,
+    /// Whether the conversation shows every session or the one in front alone.
+    chosen: talk::Chosen,
     /// Where the page as a whole is scrolled to: in a short window it is one
     /// scroll.
     page: ScrollHandle,
@@ -260,6 +262,7 @@ impl View {
             brought_in: Vec::new(),
             arming: None,
             talks: HashMap::new(),
+            chosen: talk::Chosen::default(),
             page: ScrollHandle::new(),
             start_line: None,
             line_keyboard: LineKeyboard::default(),
@@ -318,6 +321,19 @@ impl CodeView {
             self.rail_open = None;
         }
         cx.notify();
+    }
+
+    /// Whether the Cockpit is the page. The window's status line then reports
+    /// [`Self::cockpit_reports`] and never the open session, which is often
+    /// another: its numbers do not belong under this page.
+    pub(crate) fn showing_cockpit(&self) -> bool {
+        self.page == Page::Cockpit
+    }
+
+    /// The session the window's status line may report while the Cockpit is the
+    /// page: the one in front, and none on the screen of all sessions.
+    pub(crate) fn cockpit_reports(&self) -> Option<String> {
+        self.cockpit_front().filter(|_| self.showing_cockpit())
     }
 
     /// Whether the Cockpit says for itself why typed words did not go: it
@@ -703,23 +719,6 @@ impl CodeView {
 /// The strong colour of a state, for its edge. A shape always says the same.
 fn tone(need: Option<Need>, state: AgentState, cx: &App) -> gpui_kit::Hsla {
     design::Standing::of(need, state).tone(cx).line
-}
-
-/// The mark of a state: a bell, a warning, a tick, a spinner or a plain dot.
-fn mark(need: Option<Need>, state: AgentState, cx: &App) -> AnyElement {
-    let shown = match need {
-        Some(Need::Request) => AgentState::NeedsYou,
-        Some(Need::Stuck | Need::CheckFailing) => AgentState::Stuck,
-        Some(Need::Ready) => AgentState::Finished,
-        // Answered here a moment ago: it does not wait, whatever the board says.
-        None => match state {
-            AgentState::Working => AgentState::Working,
-            AgentState::NeedsYou | AgentState::Stuck | AgentState::Finished | AgentState::Quiet => {
-                AgentState::Quiet
-            }
-        },
-    };
-    agents::state_icon(shown, cx)
 }
 
 #[cfg(test)]
