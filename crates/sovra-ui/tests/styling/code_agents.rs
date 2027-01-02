@@ -52,6 +52,10 @@ mod projects;
 #[path = "code_cockpit.rs"]
 mod cockpit;
 
+/// The panes and a private session in the look of the chosen drawing.
+#[path = "code_sessions_look.rs"]
+mod sessions_look;
+
 /// The next Code command, looking past what the page asks for on its own: the
 /// project's folder, the saved conversation of an agent whose pane shows, and which
 /// helpers are here when New agent opens.

@@ -1011,3 +1011,64 @@ fn enter_pressed_twice_on_an_answer_starts_nothing(cx: &mut TestAppContext) {
         });
     }
 }
+
+/// The request is written in the drawing's pill: its "New session" chip and
+/// the round arrow that starts it stay inside, level with the last line of a
+/// box that is three lines tall.
+#[gpui_kit::test]
+fn the_request_box_is_the_pill_with_its_chip_and_arrow_on_the_last_line(cx: &mut TestAppContext) {
+    for at in SIZES {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let desk = desk(cx, at);
+            cx.update(|cx| Theme::change(mode, None, cx));
+            open_new_agent(&desk, cx);
+            desk.drain();
+            desk.draw(cx, |window, cx| {
+                shown(window, "code-new-agent-prompt", cx);
+                let rem = window.rem_size();
+                let pill = window.find("code-new-agent-box").bounds();
+                let chip = window.find("code-new-agent-chip").bounds();
+                let field = window.find("code-new-agent-prompt").bounds();
+                let send = window.find("code-new-agent-send").bounds();
+                assert_eq!(label(window, "code-new-agent-chip"), "New session");
+                assert_eq!(label(window, "code-new-agent-send"), "Start");
+                for (name, part) in [("chip", chip), ("field", field), ("arrow", send)] {
+                    assert!(
+                        part.left() >= pill.left() - px(1.)
+                            && part.right() <= pill.right() + px(1.)
+                            && part.top() >= pill.top() - px(1.)
+                            && part.bottom() <= pill.bottom() + px(1.),
+                        "the {name} is inside the pill at {at:?}: {part:?} in {pill:?}"
+                    );
+                }
+                assert!(
+                    field.size.width >= rem * 5.,
+                    "there is room to type at {at:?}: {field:?}"
+                );
+                assert!(
+                    field.size.height > send.size.height,
+                    "the box is a few lines tall for a task at {at:?}: {field:?}"
+                );
+                assert!(
+                    pill.bottom() - send.bottom() < rem,
+                    "the arrow is on the last line at {at:?}: {send:?} in {pill:?}"
+                );
+                assert!(
+                    chip.bottom() <= send.bottom() + px(1.),
+                    "the chip is level with the arrow or over the words at {at:?}: {chip:?}"
+                );
+                assert_eq!(
+                    window.find("code-new-agent-send").disabled(),
+                    Some(true),
+                    "nothing to start yet at {at:?}"
+                );
+                // The labelled Start under the form is still the one the choices
+                // lead to.
+                assert!(
+                    window.try_find("code-new-agent-start").is_some(),
+                    "at {at:?}"
+                );
+            });
+        }
+    }
+}
