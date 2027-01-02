@@ -1048,6 +1048,7 @@ fn opened_helper(
                             let item = crate::group_share_sheet::ShareItem::Template {
                                 label: sheet_label.clone(),
                                 template: sheet_template.clone(),
+                                from: None,
                             };
                             shell.update(cx, |shell, cx| {
                                 shell.open_share_sheet(item, window, cx);

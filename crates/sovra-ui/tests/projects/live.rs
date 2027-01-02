@@ -152,7 +152,10 @@ fn the_sheet_says_what_goes_and_meetings_and_archived_tasks_start_unticked(
     assert_eq!(label(&page, cx, summary), "Will send: the name and 1 task.");
     assert_eq!(ticked(&page, cx, "share-sheet-live-meetings"), Some(false));
     assert_eq!(ticked(&page, cx, "share-sheet-live-archived"), Some(false));
-    assert!(page.shows(cx, "share-sheet-live-not-sent"));
+    assert_eq!(
+        label(&page, cx, "share-sheet-live-not-sent"),
+        "Not sent: notes, files, chats, saved work, code and reminders."
+    );
     assert!(!page.shows(cx, "share-sheet-live-details"));
     page.click(cx, "share-sheet-live-more");
     assert!(page.shows(cx, "share-sheet-live-details"));

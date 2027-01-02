@@ -5,11 +5,13 @@
 //! added to a project is inside it before its first message runs. Copying files
 //! and writing to the store happen after, in this runtime's own tasks.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
+use sovra_core::chat_group::{ShareTo, marks_in};
 use sovra_core::file_index::{FileIndex, IndexCommand, IndexEvent, IndexStatus};
 use sovra_core::group::{GroupId, MAX_SHARED_ARTIFACT_BYTES, Space};
 use sovra_core::projects::{
@@ -600,19 +602,8 @@ impl Shared {
 
     /// Reads the project's switched-on notes, and the saved work and chats the person
     /// ticked, into the text a group would receive.
-    async fn prepare_share(
-        self: Arc<Self>,
-        id: String,
-        person: String,
-        with_saved: bool,
-        chats: Vec<String>,
-        request: u64,
-        board: bool,
-    ) {
-        let result = self
-            .share_text(&id, &person, with_saved, &chats, board)
-            .await;
-        match result {
+    async fn prepare_share(self: Arc<Self>, id: String, request: u64, ticked: Ticked) {
+        match self.share_text(&id, &ticked).await {
             Ok(text) => {
                 self.say(ProjectEvent::ShareReady { id, request, text })
                     .await;
@@ -621,15 +612,11 @@ impl Shared {
         }
     }
 
-    async fn share_text(
-        &self,
-        id: &str,
-        person: &str,
-        with_saved: bool,
-        chats: &[String],
-        board: bool,
-    ) -> Result<String, String> {
+    async fn share_text(&self, id: &str, ticked: &Ticked) -> Result<String, String> {
         const UNREADABLE: &str = "Part of this project could not be read. Nothing was shared.";
+        const NOT_SEEN: &str = "A chat you ticked was written with what these people may not \
+            have seen. Nothing was shared. Look at the chats again and tick it if you still \
+            want to send it.";
         let book = self.gate.book().await?;
         let project = book
             .get(id)
@@ -664,7 +651,7 @@ impl Shared {
         }
         let (mut saved, mut spoken) = (Vec::new(), Vec::new());
         if let Some(store) = &self.services.store {
-            if with_saved {
+            if ticked.saved || !ticked.anyway.is_empty() {
                 // A personal link grants this project's chats read access only.
                 // Group snapshots may include work created in the project's chats.
                 saved = store
@@ -673,21 +660,34 @@ impl Shared {
                     .map_err(|_| UNREADABLE)?
                     .into_iter()
                     .filter(|artifact| project.chats.contains(&artifact.source.session_id))
+                    .filter(|artifact| {
+                        ticked.anyway.contains(&artifact.id)
+                            || (ticked.saved && ticked.to.have_seen(artifact.source.from_group()))
+                    })
                     .map(|artifact| SharedPiece {
                         title: artifact.title,
                         text: artifact.content,
                     })
                     .collect();
             }
-            for chat in chats.iter().filter(|chat| project.chats.contains(chat)) {
+            let more = (ticked.anyway.iter()).filter(|chat| !ticked.chats.contains(chat));
+            for chat in
+                (ticked.chats.iter().chain(more)).filter(|chat| project.chats.contains(chat))
+            {
                 let thread = store.chat_thread(chat).await.map_err(|_| UNREADABLE)?;
                 let thread = thread
                     .filter(sovra_core::ChatThread::is_active)
                     .ok_or(UNREADABLE)?;
-                spoken.push(chat_piece(&thread, person));
+                let seen = (marks_in(&thread.messages).into_iter())
+                    .all(|from| ticked.to.have_seen(Some(from)));
+                // It came to hold such words after the page showed it among the others.
+                if !seen && !ticked.anyway.contains(chat) {
+                    return Err(NOT_SEEN.into());
+                }
+                spoken.push(chat_piece(&thread, &ticked.person));
             }
         }
-        shared_text(project, board, &notes, &saved, &spoken).map_err(|error| error.0)
+        shared_text(project, ticked.board, &notes, &saved, &spoken).map_err(|error| error.0)
     }
 
     /// Keeps what a group shared as a note in a project of this computer's own.
@@ -888,6 +888,17 @@ impl Shared {
 enum Request {
     Paths(Vec<PathBuf>),
     Note { title: String, text: String },
+}
+
+/// What the person ticked for a one-time copy, and whom it is for.
+struct Ticked {
+    person: String,
+    to: ShareTo,
+    board: bool,
+    saved: bool,
+    chats: Vec<String>,
+    /// Chats and saved work that go although `to` may not have seen their words.
+    anyway: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -1325,13 +1336,21 @@ impl ProjectsRuntime {
                 request,
                 board,
                 person,
+                to,
                 saved,
                 chats,
+                anyway,
             } => {
-                self.jobs.spawn_on(
-                    shared.prepare_share(id, person, saved, chats, request, board),
-                    &self.handle,
-                );
+                let ticked = Ticked {
+                    person,
+                    to,
+                    board,
+                    saved,
+                    chats,
+                    anyway,
+                };
+                self.jobs
+                    .spawn_on(shared.prepare_share(id, request, ticked), &self.handle);
             }
             ProjectCommand::Join {
                 id,

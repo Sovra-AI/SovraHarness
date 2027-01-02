@@ -3,6 +3,7 @@
 mod board;
 mod chat;
 mod coding;
+mod copy_for_others;
 mod home;
 mod library;
 mod live;

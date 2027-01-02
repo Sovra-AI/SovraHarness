@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command,
+    chat_group::{FromGroup, ShareTo, Who},
     group::{GroupCommand, GroupEvent, GroupId, OpHash, PersonId, Space},
     projects::{
         NotFor, Project, ProjectAudience, ProjectCommand, ProjectGroup, ProjectPublication,
@@ -44,6 +45,32 @@ impl Target {
             || person.map_or(Space::Group, |id| Space::pair(self.group.person, id)),
             |(_, space)| space,
         )
+    }
+
+    /// The people who get the copy. `None` when the one it was for has left.
+    fn to(&self, with: Option<PersonId>) -> Option<ShareTo> {
+        let who = Who::of(self.recipient(with), &self.group.person)?;
+        Some(ShareTo {
+            group: self.group.id,
+            who,
+        })
+    }
+
+    /// Why the people who get the copy may not have seen what something with these marks
+    /// was written with.
+    fn have_not_seen(
+        &self,
+        with: Option<PersonId>,
+        marks: &[FromGroup],
+        groups: &[Self],
+    ) -> Option<String> {
+        let to = self.to(with)?;
+        let name = match to.who {
+            Who::Person(person) => self.member_label(person, self.group.person_name(person)?),
+            Who::Everyone | Who::Circle(_) => self.label.clone(),
+        };
+        let named = || groups.iter().map(|known| (known.group.id, &*known.label));
+        (marks.iter()).find_map(|from| to.have_not_seen(Some(*from), &name, named()))
     }
 
     fn member_label(&self, person: PersonId, name: &str) -> String {
@@ -88,6 +115,9 @@ pub(super) struct Draft {
     saved: bool,
     board: bool,
     chats: BTreeSet<String>,
+    /// Chats and saved work ticked although these people may not have seen what they
+    /// were written with. Others can have seen it, so choosing others unticks them.
+    anyway: BTreeSet<String>,
     revision: Option<u64>,
     page: usize,
 }
@@ -207,18 +237,27 @@ impl ProjectsView {
         let (Some(shell), Some(target)) = (self.shell.upgrade(), self.share.target.as_ref()) else {
             return;
         };
-        let state = &shell.read(cx).state.projects;
-        let Some(project) = state.opened() else {
+        let workspace = &shell.read(cx).state;
+        let state = &workspace.projects;
+        let (Some(project), Some(to)) = (state.opened(), target.to(self.share.with)) else {
             return;
         };
         self.share.revision = Some(project.revision);
+        // One ticked for other people can stand apart by now, without a tick.
+        let have_seen = |chat: &&String| {
+            (workspace.from_groups_in(chat).into_iter()).all(|from| to.have_seen(Some(from)))
+        };
         let command = ProjectCommand::PrepareShare {
             request: state.share_request,
             id: project.id.clone(),
             person: target.group.you.clone(),
+            to,
             saved: self.share.saved,
             board: self.share.board,
-            chats: self.share.chats.iter().cloned().collect(),
+            chats: (self.share.chats.iter().filter(have_seen))
+                .cloned()
+                .collect(),
+            anyway: self.share.anyway.clone(),
         };
         if cx
             .global::<RuntimeClient>()
@@ -230,6 +269,14 @@ impl ProjectsView {
         } else {
             shell.update(cx, |shell, _| shell.state.projects.preparing_share = true);
         }
+    }
+
+    fn copy_goes_to(&mut self, with: Option<PersonId>, cx: &mut Context<Self>) {
+        if self.share.with != with {
+            self.share.anyway.clear();
+        }
+        self.share.with = with;
+        self.forget_preview(cx);
     }
 
     fn publish(&mut self, stop: bool, cx: &mut Context<Self>) {
@@ -303,6 +350,103 @@ impl ProjectsView {
             self.say("Couldn't send the copy. Try again.".into(), cx);
         }
         cx.notify();
+    }
+
+    /// The ticks for saved work and chats, all off at first. What the chosen people may
+    /// not have seen the words of stands apart: the reason, and then a tick for each.
+    fn chats_and_saved(
+        &self,
+        shown: &Shown,
+        project: &Project,
+        target: &Target,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut apart: Vec<(String, Vec<(&str, String)>)> = Vec::new();
+        let mut stands_apart = |marks: &[FromGroup], id, label: String| {
+            let Some(why) = target.have_not_seen(self.share.with, marks, &shown.groups) else {
+                return false;
+            };
+            match apart.iter_mut().find(|(known, _)| *known == why) {
+                Some((_, things)) => things.push((id, label)),
+                None => apart.push((why, vec![(id, label)])),
+            }
+            true
+        };
+        let saved = (shown.saved.iter())
+            .filter(|saved| project.chats.contains(&saved.session_id))
+            .filter(|saved| {
+                let label = format!("Saved work: {}", saved.title);
+                !stands_apart(saved.from.as_slice(), &saved.id, label)
+            })
+            .count();
+        let chats: Vec<_> = (shown.chats_of(project).into_iter())
+            .filter(|chat| !stands_apart(&chat.from, &chat.id, format!("Chat: {}", chat.title)))
+            .collect();
+
+        let mut parts = Vec::new();
+        if saved > 0 {
+            parts.push(
+                Checkbox::new("project-share-saved")
+                    .cursor_pointer()
+                    .label(format!("Saved work ({saved})"))
+                    .checked(self.share.saved)
+                    .on_click(cx.listener(|view, on: &bool, _, cx| {
+                        view.share.saved = *on;
+                        view.forget_preview(cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if !chats.is_empty() {
+            parts.push(caption(
+                "project-share-chats-help",
+                "Choose any chats they may read.",
+                cx,
+            ));
+        }
+        for (index, chat) in chats.into_iter().enumerate() {
+            let session = chat.id.clone();
+            parts.push(
+                Checkbox::new(("project-share-chat", index))
+                    .cursor_pointer()
+                    .label(chat.title.clone())
+                    .checked(self.share.chats.contains(&chat.id))
+                    .on_click(cx.listener(move |view, on: &bool, _, cx| {
+                        if *on {
+                            view.share.chats.insert(session.clone());
+                        } else {
+                            view.share.chats.remove(&session);
+                        }
+                        view.forget_preview(cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        let mut ticks = 0_usize;
+        for (reason, (why, things)) in apart.into_iter().enumerate() {
+            let words = format!("These were {why} Tick the ones you want to send anyway.");
+            parts.push(caption(("project-share-not-seen", reason), words, cx));
+            for (id, label) in things {
+                let id = id.to_owned();
+                parts.push(
+                    Checkbox::new(("project-share-anyway", ticks))
+                        .cursor_pointer()
+                        .label(label)
+                        .checked(self.share.anyway.contains(&id))
+                        .on_click(cx.listener(move |view, on: &bool, _, cx| {
+                            if *on {
+                                view.share.anyway.insert(id.clone());
+                            } else {
+                                view.share.anyway.remove(&id);
+                            }
+                            view.forget_preview(cx);
+                        }))
+                        .into_any_element(),
+                );
+                ticks += 1;
+            }
+        }
+        parts
     }
 
     pub(super) fn share_panel(
@@ -504,8 +648,7 @@ impl ProjectsView {
                                 .selected(self.share.with.is_none())
                                 .toggled(self.share.with.is_none())
                                 .on_click(cx.listener(|view, _, _, cx| {
-                                    view.share.with = None;
-                                    view.forget_preview(cx);
+                                    view.copy_goes_to(None, cx);
                                 })),
                         ))
                         .children(group.others.iter().enumerate().map(
@@ -524,8 +667,7 @@ impl ProjectsView {
                                     .toggled(chosen)
                                     .on_click(cx.listener(
                                         move |view, _, _, cx| {
-                                            view.share.with = Some(person);
-                                            view.forget_preview(cx);
+                                            view.copy_goes_to(Some(person), cx);
                                         },
                                     )),
                                 )
@@ -551,47 +693,7 @@ impl ProjectsView {
                     })),
             );
         }
-        let saved = shown
-            .saved
-            .iter()
-            .filter(|saved| project.chats.contains(&saved.session_id))
-            .count();
-        if saved > 0 {
-            panel = panel.child(
-                Checkbox::new("project-share-saved")
-                    .cursor_pointer()
-                    .label(format!("Saved work ({saved})"))
-                    .checked(self.share.saved)
-                    .on_click(cx.listener(|view, on: &bool, _, cx| {
-                        view.share.saved = *on;
-                        view.forget_preview(cx);
-                    })),
-            );
-        }
-        let chats = shown.chats_of(project);
-        if !chats.is_empty() {
-            panel = panel
-                .child(caption(
-                    "project-share-chats-help",
-                    "Choose any chats they may read.",
-                    cx,
-                ))
-                .children(chats.into_iter().enumerate().map(|(index, chat)| {
-                    let session = chat.id.clone();
-                    Checkbox::new(("project-share-chat", index))
-                        .cursor_pointer()
-                        .label(chat.title.clone())
-                        .checked(self.share.chats.contains(&chat.id))
-                        .on_click(cx.listener(move |view, on: &bool, _, cx| {
-                            if *on {
-                                view.share.chats.insert(session.clone());
-                            } else {
-                                view.share.chats.remove(&session);
-                            }
-                            view.forget_preview(cx);
-                        }))
-                }));
-        }
+        panel = panel.children(self.chats_and_saved(shown, project, target, cx));
         panel
             .child(
                 h_flex()

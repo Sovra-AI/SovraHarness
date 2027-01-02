@@ -236,7 +236,11 @@ pub(crate) fn section_title(
 }
 
 /// A sentence that explains what stands beside it.
-pub(crate) fn caption(id: &'static str, text: impl Into<SharedString>, cx: &App) -> AnyElement {
+pub(crate) fn caption(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    cx: &App,
+) -> AnyElement {
     let text = text.into();
     div()
         .id(id)

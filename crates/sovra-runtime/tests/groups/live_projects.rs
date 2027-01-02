@@ -23,6 +23,9 @@ use sovra_core::{
 
 use super::*;
 
+#[path = "live_projects/whose_words.rs"]
+mod whose_words;
+
 const GARDEN: &str = "garden";
 
 /// A computer that can keep projects, which the other fixtures leave out.
@@ -1033,16 +1036,20 @@ async fn an_older_copy_goes_to_exactly_its_own_group() {
 
 /// Keeps saved rows and takes only the next revision, as the real store does.
 #[derive(Default)]
-struct Records(Mutex<BTreeMap<(String, String), (u64, String)>>);
+struct Records {
+    rows: Mutex<BTreeMap<(String, String), (u64, String)>>,
+    chats: Vec<sovra_core::ChatThread>,
+    artifacts: Vec<sovra_core::artifacts::Artifact>,
+}
 
 impl Records {
     fn keep(&self, row: RecordRow) {
-        let mut rows = self.0.lock().expect("not poisoned");
+        let mut rows = self.rows.lock().expect("not poisoned");
         rows.insert((row.kind, row.id), (row.revision, row.record_json));
     }
 
     fn project(&self, id: &str) -> Option<Project> {
-        let rows = self.0.lock().expect("not poisoned");
+        let rows = self.rows.lock().expect("not poisoned");
         let (_, json) = rows.get(&(PROJECT_RECORD.to_owned(), id.to_owned()))?;
         Project::from_row(json).ok()
     }
@@ -1113,6 +1120,15 @@ impl RecordStore for Records {
     async fn recall(&self, _: RecallQuery) -> Result<Vec<RecalledFact>, MemoryError> {
         Ok(Vec::new())
     }
+    async fn list_chat_threads(
+        &self,
+        _: usize,
+    ) -> Result<Vec<sovra_core::ChatThread>, MemoryError> {
+        Ok(self.chats.clone())
+    }
+    async fn list_artifacts(&self) -> Result<Vec<sovra_core::artifacts::Artifact>, MemoryError> {
+        Ok(self.artifacts.clone())
+    }
     async fn load_team(&self) -> Result<Option<Vec<TeamMember>>, MemoryError> {
         Ok(None)
     }
@@ -1120,7 +1136,7 @@ impl RecordStore for Records {
         Ok(())
     }
     async fn record(&self, kind: &str, id: &str) -> Result<Option<String>, MemoryError> {
-        let rows = self.0.lock().expect("not poisoned");
+        let rows = self.rows.lock().expect("not poisoned");
         Ok((rows.get(&(kind.to_owned(), id.to_owned()))).map(|(_, json)| json.clone()))
     }
     async fn list_records(
@@ -1129,7 +1145,7 @@ impl RecordStore for Records {
         offset: usize,
         limit: usize,
     ) -> Result<Vec<String>, MemoryError> {
-        let rows = self.0.lock().expect("not poisoned");
+        let rows = self.rows.lock().expect("not poisoned");
         Ok((rows.iter())
             .filter(|((known, _), _)| known == kind)
             .skip(offset)
@@ -1138,7 +1154,7 @@ impl RecordStore for Records {
             .collect())
     }
     async fn save_record(&self, row: &RecordRow, expected: u64) -> Result<(), MemoryError> {
-        let known = (self.0.lock().expect("not poisoned"))
+        let known = (self.rows.lock().expect("not poisoned"))
             .get(&(row.kind.clone(), row.id.clone()))
             .map_or(0, |(revision, _)| *revision);
         if known != expected || row.revision != expected + 1 {
