@@ -148,7 +148,17 @@ fn step_state(state: StepState) -> &'static str {
     }
 }
 
-fn research_step(goal: &crate::ResearchGoal) -> Value {
+fn helper_badge_json(badge: &crate::ResearchHelperBadge) -> Value {
+    json!({
+        "id": badge.id,
+        "name": label(&badge.name),
+        "icon": label(&badge.icon),
+        "role": label(&badge.role),
+        "origin": badge.origin,
+    })
+}
+
+fn research_step(goal: &crate::ResearchGoal, include_meta: bool) -> Value {
     let state = match goal.state {
         ResearchGoalState::Failed => "Couldn’t finish",
         other => other.lane_label(),
@@ -167,12 +177,34 @@ fn research_step(goal: &crate::ResearchGoal) -> Value {
             sources.push(link);
         }
     }
-    json!({
+    let mut step = json!({
         "title": bound_text(&goal.text, 500),
         "state": state,
         "detail": bound_text(&goal.note, 240),
         "sources": sources
-    })
+    });
+    if include_meta {
+        step["id"] = goal.id.clone().into();
+        step["kind"] = json!(goal.kind);
+        if let Some(helper) = &goal.helper {
+            step["helper"] = helper_badge_json(helper);
+        }
+        if goal.skipped {
+            step["skipped"] = true.into();
+        }
+        if let Some(site) = &goal.active_site
+            && !site.is_empty()
+        {
+            step["active_site"] = label(site).into();
+        }
+        if goal.searches_run > 0 {
+            step["searches_run"] = goal.searches_run.into();
+        }
+        if goal.facts_noted > 0 {
+            step["facts_noted"] = goal.facts_noted.into();
+        }
+    }
+    step
 }
 
 fn card(widget: &AgUiWidget) -> Option<Value> {
@@ -196,11 +228,19 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
                 })
                 .collect::<Vec<_>>(),
         ),
-        AgUiWidget::ResearchBoard(board) => (
-            board.title.as_str(),
-            board.status.as_str(),
-            board.goals.iter().take(MAX_ROWS).map(research_step).collect(),
-        ),
+        AgUiWidget::ResearchBoard(board) => {
+            let include_meta = !board.run_id.is_empty();
+            (
+                board.title.as_str(),
+                board.status.as_str(),
+                board
+                    .goals
+                    .iter()
+                    .take(MAX_ROWS)
+                    .map(|goal| research_step(goal, include_meta))
+                    .collect(),
+            )
+        }
         AgUiWidget::WorkLog(work) => (
             "What Sovra is doing",
             work.status.as_str(),
@@ -298,6 +338,59 @@ fn card(widget: &AgUiWidget) -> Option<Value> {
         card["kind"] = "research".into();
         card["phase"] = json!(board.phase);
         card["finished"] = board.finished.into();
+        if !board.run_id.is_empty() {
+            card["run_id"] = board.run_id.clone().into();
+            card["depth"] = json!(board.depth);
+            card["team_size"] = board.team_size.short_label().to_ascii_lowercase().into();
+            card["helper_mode"] = json!(board.helper_mode);
+            if !board.selected_helpers.is_empty() {
+                card["selected_helpers"] = json!(board.selected_helpers);
+            }
+            if !board.available_helpers.is_empty() {
+                let helpers: Vec<Value> = board
+                    .available_helpers
+                    .iter()
+                    .take(24)
+                    .map(helper_badge_json)
+                    .collect();
+                card["available_helpers"] = Value::Array(helpers);
+            }
+            if let Some(countdown) = &board.countdown {
+                card["countdown"] = json!({
+                    "remaining_secs": countdown.remaining_secs,
+                    "total_secs": countdown.total_secs,
+                    "paused": countdown.paused,
+                });
+            }
+            if !board.focus_note.is_empty() {
+                card["focus_note"] = bound_text(&board.focus_note, 240).into();
+            }
+            if !board.active_sites.is_empty() {
+                let sites: Vec<Value> = board
+                    .active_sites
+                    .iter()
+                    .take(8)
+                    .map(|site| label(site).into())
+                    .collect();
+                card["active_sites"] = Value::Array(sites);
+            }
+            let domains = board.distinct_domains();
+            if !domains.is_empty() {
+                let items: Vec<Value> = domains
+                    .into_iter()
+                    .take(12)
+                    .map(|(domain, read)| json!({ "domain": domain, "read": read }))
+                    .collect();
+                card["domains"] = Value::Array(items);
+            }
+            card["telemetry"] = json!({
+                "sites_found": board.sites_found,
+                "pages_read": board.pages_read,
+                "domains_count": board.domains_count,
+                "searches_run": board.searches_run,
+                "facts_count": board.facts_count,
+            });
+        }
     }
     Some(card)
 }
@@ -323,6 +416,56 @@ mod tests {
         board.goals[0].record_source("Field trials", "https://example.test/trials", false);
         let fixture: Value =
             serde_json::from_str(include_str!("fixtures/research-inspect.json")).unwrap();
+        assert_eq!(
+            card(&AgUiWidget::ResearchBoard(board)).unwrap(),
+            fixture["live_team"]["activity_cards"][0]
+        );
+    }
+
+    #[test]
+    fn research_review_card_matches_phone_fixture() {
+        use crate::{
+            ResearchCountdown, ResearchHelperBadge, ResearchHelperOrigin, ResearchTeamSize,
+        };
+        let mut board = crate::ResearchBoard::planning("Compare solar vs grid batteries");
+        board.run_id = "research-review-1".into();
+        board.team_size = ResearchTeamSize::Fixed(2);
+        let fact_checker = ResearchHelperBadge {
+            id: "angle:fact_checker".into(),
+            name: "Fact-checker".into(),
+            icon: "🔎".into(),
+            role: "Primary sources & numbers".into(),
+            origin: ResearchHelperOrigin::ResearchAngle,
+        };
+        let priya = ResearchHelperBadge {
+            id: "priya".into(),
+            name: "Priya".into(),
+            icon: "🔬".into(),
+            role: "Researcher".into(),
+            origin: ResearchHelperOrigin::TeamHelper,
+        };
+        board.available_helpers = vec![fact_checker.clone(), priya];
+        let mut goals: Vec<crate::ResearchGoal> =
+            crate::parse_research_plan("- [RESEARCH] Check payback times")
+                .into_iter()
+                .map(crate::ParsedResearchGoal::into_goal)
+                .collect();
+        goals[0].helper = Some(fact_checker);
+        goals[0].active_site = Some("energy.gov".into());
+        goals[0].searches_run = 2;
+        goals[0].facts_noted = 4;
+        goals[0].state = ResearchGoalState::Working;
+        goals[0].record_source("DOE Solar", "https://www.energy.gov/solar", true);
+        board.enter_review(
+            goals,
+            ResearchCountdown {
+                remaining_secs: 8,
+                total_secs: 10,
+                paused: false,
+            },
+        );
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/research-review-inspect.json")).unwrap();
         assert_eq!(
             card(&AgUiWidget::ResearchBoard(board)).unwrap(),
             fixture["live_team"]["activity_cards"][0]

@@ -361,7 +361,7 @@ impl Phone {
         else {
             panic!("ready: {ready:?}")
         };
-        assert_eq!(features, ["workflows"]);
+        assert_eq!(features, ["workflows", "research"]);
         self.generation = generation;
         self.session = session;
         self.sequence = 0;

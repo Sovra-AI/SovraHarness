@@ -143,6 +143,8 @@ pub(crate) struct ChatPresentation {
     pub(crate) work_open: HashMap<usize, bool>,
     /// Source page of each open disclosure by widget and step. None is all sources.
     pub(crate) research_pages: HashMap<(usize, Option<usize>), usize>,
+    /// Per-run UI state for deep-research cards (customize drawer, draft options, view mode).
+    pub(crate) research_ui: HashMap<String, crate::research_view::ResearchUiState>,
     /// Choices pressed on a screen's question form: widget, question, choice.
     pub(crate) screen_answers: HashSet<(usize, usize, usize)>,
     /// What the person changed on the plan for a workflow and has not answered
@@ -392,6 +394,7 @@ impl ChatPresentation {
             thinking_open: HashMap::new(),
             work_open: HashMap::new(),
             research_pages: HashMap::new(),
+            research_ui: HashMap::new(),
             screen_answers: HashSet::new(),
             plan_to_show: None,
             plan_edits: HashMap::new(),
@@ -467,6 +470,7 @@ impl ChatPresentation {
             self.thinking_open.clear();
             self.work_open.clear();
             self.research_pages.clear();
+            self.research_ui.clear();
             self.screen_answers.clear();
             self.terminal_scroll.clear();
             self.terminal_expanded.clear();

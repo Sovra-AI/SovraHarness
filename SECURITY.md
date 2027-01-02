@@ -391,6 +391,10 @@ and startup does not allow phone control until Sovra is unlocked and signed in
 locally. Use the computer to sign out of Sovra, unlock or manage encryption,
 change Development mode or copy its connection command.
 
+A paired phone with research controls can see the plan and progress, pause
+the timer, change the team and focus, request a new plan, start searches or
+cancel before starting. It can also save research defaults on the computer.
+
 A paired phone can read and change Knowledge while Sovra is unlocked and signed in,
 also while no window is open. It can read every saved detail, the corrected and removed
 ones too, the title of the chat it came from and which project that chat is in. Unless

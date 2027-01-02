@@ -38,8 +38,8 @@ pub use transport::{
     IncomingRequest, RelayHealth, RemoteConnection, RemoteEndpoint, RemoteHandshake, RemoteReply,
 };
 pub use wire::{
-    ErrorCode, ErrorDetail, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RemoteOperation,
-    RemoteRequest, RemoteResponse, WireError,
+    ErrorCode, ErrorDetail, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, PairingTicket, RESEARCH_FEATURE,
+    RemoteOperation, RemoteRequest, RemoteResponse, ResearchOperation, WireError,
 };
 pub use workflows::{Press, WORKFLOWS_FEATURE, WorkflowOperation};
 pub use workspace::WorkspaceOperation;

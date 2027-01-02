@@ -185,6 +185,8 @@ pub(crate) struct RemoteData {
     pub(crate) workflows: Option<workflows::PhoneWorkflows>,
     /// What Sovra knows: saved details, folders, people, and how they connect.
     pub(crate) knowledge: Option<knowledge::PhoneKnowledge>,
+    /// Main runtime command sender used for phone deep-research review actions.
+    pub(crate) research: Option<Sender<sovra_core::Command>>,
     /// Shared local-encryption cipher protecting `phones.json`.
     pub(crate) vault: sovra_core::SharedVaultCipher,
     /// Set to `true` whenever local encryption is locked or the user is signed out.
@@ -217,6 +219,7 @@ impl RemoteData {
             connectors: None,
             workflows: None,
             knowledge: None,
+            research: None,
             vault: sovra_core::SharedVaultCipher::plaintext(),
             workspace_locked_or_signed_out: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             live_attachments: crate::chat_media::LiveChatAttachments::default(),
@@ -1921,6 +1924,10 @@ impl Actor {
                 self.workflow(id, peer, &request, reply);
                 return;
             }
+            RemoteOperation::Research { .. } => {
+                self.research(id, peer, &request, reply);
+                return;
+            }
         };
         let _ = reply.send(response);
     }
@@ -2215,13 +2222,77 @@ impl Actor {
             max_request_bytes: MAX_REQUEST_BYTES,
             max_response_bytes: MAX_RESPONSE_BYTES,
             address: Self::current_address(endpoint.as_ref()),
-            features: self
-                .data
-                .workflows
-                .iter()
-                .map(|_| WORKFLOWS_FEATURE.to_owned())
-                .collect(),
+            features: {
+                let mut features: Vec<String> = self
+                    .data
+                    .workflows
+                    .iter()
+                    .map(|_| WORKFLOWS_FEATURE.to_owned())
+                    .collect();
+                if self.data.research.is_some() {
+                    features.push(sovra_core::remote_control::RESEARCH_FEATURE.to_owned());
+                }
+                features
+            },
         }
+    }
+
+    /// Deep research plan review controls from a paired phone (pause countdown,
+    /// start with custom team/helpers, regenerate plan, cancel).
+    fn research(
+        &mut self,
+        id: u64,
+        peer: DeviceId,
+        envelope: &RemoteRequest,
+        reply: oneshot::Sender<RemoteResponse>,
+    ) {
+        let RemoteOperation::Research { generation, .. } = &envelope.operation else {
+            let _ = reply.send(failure(
+                ErrorCode::InvalidRequest,
+                "Not a deep-research request.",
+            ));
+            return;
+        };
+        if let Err(error) = self.policy.authorize(envelope.version, peer, &generation.0) {
+            let _ = reply.send(access_failure(error));
+            return;
+        }
+        let Some(owner) = self
+            .controller
+            .as_mut()
+            .filter(|owner| owner.connection == id && owner.phone == peer)
+        else {
+            let _ = reply.send(failure(
+                ErrorCode::StaleSession,
+                "Connect with Hello before updating deep research.",
+            ));
+            return;
+        };
+        let request = match owner.guard.admit_research(envelope) {
+            Ok(request) => request.clone(),
+            Err(code) => {
+                let _ = reply.send(failure(code, "Refresh the chat, then try again."));
+                return;
+            }
+        };
+        let Some(commands) = self.data.research.clone() else {
+            let _ = reply.send(failure(
+                ErrorCode::StorageUnavailable,
+                "Deep research controls are unavailable on this connection.",
+            ));
+            return;
+        };
+        let command = sovra_core::Command::Research(request.into_command());
+        let response = match commands.try_send(command) {
+            Ok(()) => RemoteResponse::Result {
+                value: serde_json::json!({ "accepted": true }),
+            },
+            Err(_) => failure(
+                ErrorCode::Busy,
+                "The computer is busy. Try again in a moment.",
+            ),
+        };
+        let _ = reply.send(response);
     }
 
     /// Something a phone does with workflows: the same phone, session and sequence
