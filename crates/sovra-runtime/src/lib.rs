@@ -2520,6 +2520,9 @@ async fn serve(
                         research_save_hook: models
                             .as_ref()
                             .map(models::ModelsRuntime::save_research_hook),
+                        research_web_search: models
+                            .as_ref()
+                            .map(models::ModelsRuntime::web_search_allowed),
                         research_team: team.clone(),
                         research_gates: Arc::clone(&research_gates),
                     },
@@ -2784,6 +2787,8 @@ struct PromptJob {
     unattended: bool,
     research_preferences: sovra_core::ResearchPreferences,
     research_save_hook: Option<sovra_adk::SaveResearchPreferencesHook>,
+    /// Asked again when a plan that waited for the person is about to start.
+    research_web_search: Option<sovra_adk::WebSearchAllowed>,
     research_team: teams::TeamRuntime,
     research_gates: ResearchGates,
 }
@@ -2817,6 +2822,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
         unattended,
         research_preferences,
         research_save_hook,
+        research_web_search,
         research_team,
         research_gates,
     } = job;
@@ -3114,6 +3120,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 available_helpers,
                 review_actions: (!unattended).then_some(actions_rx),
                 on_save_preferences: research_save_hook,
+                web_search_allowed: research_web_search,
             };
             // A quiet helper must never discard another helper's completed work.
             let sleep: sovra_adk::RetrySleep = Arc::new(|delay| Box::pin(tokio::time::sleep(delay)));
