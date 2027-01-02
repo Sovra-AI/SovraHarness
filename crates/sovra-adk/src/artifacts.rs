@@ -32,6 +32,15 @@ pub struct ArtifactSaver {
     deploy: Option<DeployFn>,
 }
 
+/// What a search of the person's saved work found for one turn.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SavedWork {
+    pub excerpts: Vec<sovra_core::knowledge_analysis::Excerpt>,
+    /// Something that matched can hold words this turn may not read. What to tell the AI
+    /// about it.
+    pub left_out: Option<String>,
+}
+
 impl std::fmt::Debug for ArtifactSaver {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -58,9 +67,7 @@ impl ArtifactSaver {
     pub fn with_lookup<F, Fut>(mut self, lookup: F) -> Self
     where
         F: Fn(String, sovra_core::knowledge_analysis::Language) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Vec<sovra_core::knowledge_analysis::Excerpt>, String>>
-            + Send
-            + 'static,
+        Fut: Future<Output = Result<SavedWork, String>> + Send + 'static,
     {
         self.lookup = Some(Arc::new(move |query, lang| Box::pin(lookup(query, lang))));
         self
@@ -218,6 +225,7 @@ impl Tool for SaveArtifactTool {
                 message_id: String::new(),
                 author: self.author.clone(),
                 shared_from: String::new(),
+                from_group: None,
             },
         };
         match (self.saver.save)(draft).await {

@@ -30,6 +30,7 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole, WidthClass};
 use crate::models_view::{ModelsView, caption};
 
 mod ai_settings;
+mod answer_details;
 mod feed;
 mod invite_modal;
 mod onboarding;
@@ -140,13 +141,21 @@ pub(crate) struct GroupsForm {
     pub(super) feed_shown: usize,
     pub(super) share_toast: Option<String>,
     pub(super) imported_ops: BTreeSet<OpHash>,
-    pub(super) joined_projects: BTreeSet<String>,
+    /// What was added from here, and the last change the copy has.
+    pub(super) joined_projects: BTreeMap<(GroupId, Space, String), OpHash>,
     pub(super) pending_file_path: Option<String>,
     pub(super) file_caption: Option<String>,
     pub(super) start_or_join_modal: bool,
     pub(super) invite_modal: bool,
     pub(super) modal_focus: gpui_kit::FocusHandle,
     pub(super) advanced_open: bool,
+    /// **What may Family ask about?** is open instead of the tab.
+    pub(super) answers_open: bool,
+    pub(super) answers_search: Entity<InputState>,
+    /// A list was asked for and has not arrived.
+    pub(super) answers_waiting: bool,
+    /// Put the cursor in the search box of a list that has just opened.
+    pub(super) answers_focus: bool,
     pub(super) clear: Vec<(Entity<InputState>, String)>,
     pub(crate) setup: Setup,
     pub(crate) tab: Option<GroupTab>,
@@ -247,6 +256,7 @@ impl GroupsForm {
         let relay = input("https://relay.example.com", window, cx);
         let ask = input("Ask your group's memories…", window, cx);
         let department_name = input("Circle name (for example: Legal)", window, cx);
+        let answers_search = input("Search your saved details…", window, cx);
 
         let sub =
             |entity: &Entity<InputState>, window: &mut Window, cx: &mut Context<ModelsView>| {
@@ -337,6 +347,15 @@ impl GroupsForm {
                 ),
                 sub(&department_name, window, cx),
                 cx.subscribe_in(
+                    &answers_search,
+                    window,
+                    |view, _, event: &InputEvent, _, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            view.list_answer_details(None, cx);
+                        }
+                    },
+                ),
+                cx.subscribe_in(
                     &rename_input,
                     window,
                     |view, _, event: &InputEvent, _, cx| match event {
@@ -406,13 +425,17 @@ impl GroupsForm {
             feed_shown: 20,
             share_toast: None,
             imported_ops: BTreeSet::new(),
-            joined_projects: BTreeSet::new(),
+            joined_projects: BTreeMap::new(),
             pending_file_path: None,
             file_caption: None,
             start_or_join_modal: false,
             invite_modal: false,
             modal_focus: cx.focus_handle(),
             advanced_open: false,
+            answers_open: false,
+            answers_search,
+            answers_waiting: false,
+            answers_focus: false,
             clear: Vec::new(),
             setup: Setup::Choose,
             tab: None,
@@ -456,6 +479,9 @@ impl GroupsForm {
         self.pending_short_code_target = None;
         self.copied_code = None;
         self.feed_filter = FeedFilter::All;
+        self.answers_open = false;
+        self.answers_waiting = false;
+        self.answers_focus = false;
     }
 }
 
@@ -628,6 +654,13 @@ impl ModelsView {
                         .push((self.groups_form.ask.clone(), asked));
                 }
             }
+            GroupEvent::AnswerChoices(found) => {
+                // Typed further since: the list for those words is on its way.
+                if found.search != value(&self.groups_form.answers_search, cx) {
+                    return;
+                }
+                self.groups_form.answers_waiting = false;
+            }
             GroupEvent::InviteReady { link, .. } => {
                 self.groups_form.invite_target = self.groups_form.pending_invite_target.take();
                 if self.groups_form.copy_pending {
@@ -659,6 +692,7 @@ impl ModelsView {
                 }
             }
             GroupEvent::LeftGroup => {
+                self.groups_form.answers_open = false;
                 self.groups_form.setup = Setup::Choose;
                 self.groups_form.tab = None;
                 self.groups_form.confirm_leave = false;
@@ -702,6 +736,10 @@ impl ModelsView {
             if input == form.department_name {
                 form.department_members.clear();
             }
+        }
+        if std::mem::take(&mut form.answers_focus) {
+            form.answers_search
+                .update(cx, |input, cx| input.focus(window, cx));
         }
         let current = self.groups.group.as_ref().map(|g| g.group);
         if current == form.draft_group {
@@ -751,8 +789,13 @@ impl ModelsView {
             GroupPage::Invite => self.groups_form.invite_modal = true,
             GroupPage::History => self.groups_form.advanced_open = true,
             GroupPage::Departments => self.groups_form.circle_open = true,
+            GroupPage::Answers if self.groups.group.is_some() => {
+                self.open_answer_details(cx);
+                return;
+            }
             _ => {}
         }
+        self.groups_form.answers_open = false;
         cx.notify();
     }
 
@@ -763,7 +806,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         self.groups_form.pending_invite_target = Some(target);
-        self.groups_form.copy_pending = sent(command, cx);
+        self.groups_form.copy_pending = self.sent_to_shown(command, cx);
         if !self.groups_form.copy_pending {
             self.groups_form.pending_invite_target = None;
         }
@@ -778,7 +821,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         self.groups_form.pending_short_code_target = Some(target);
-        if !sent(command, cx) {
+        if !self.sent_to_shown(command, cx) {
             self.groups_form.pending_short_code_target = None;
         }
         self.groups_form.copied_code = None;
@@ -923,7 +966,7 @@ impl ModelsView {
     pub(super) fn submit_rename_group(&mut self, cx: &mut Context<Self>) {
         let next = value(&self.groups_form.rename_input, cx);
         if !next.is_empty() {
-            send(GroupCommand::Rename { name: next }, cx);
+            self.sent_to_shown(GroupCommand::Rename { name: next }, cx);
         }
         self.groups_form.editing_name = false;
         cx.notify();
@@ -935,14 +978,11 @@ impl ModelsView {
         };
         let text = value(&self.groups_form.correction, cx);
         if !text.is_empty() {
-            send(
-                GroupCommand::Correct {
-                    details: vec![id],
-                    text,
-                },
-                cx,
-            );
-            self.groups_form.correction_sent = Some(id);
+            let correct = GroupCommand::Correct {
+                details: vec![id],
+                text,
+            };
+            self.groups_form.correction_sent = self.sent_to_shown(correct, cx).then_some(id);
         }
         cx.notify();
     }
@@ -955,7 +995,7 @@ impl ModelsView {
         let cmd = GroupCommand::AskGroup {
             question: question.clone(),
         };
-        self.groups_form.asking = sent(cmd, cx).then_some(question);
+        self.groups_form.asking = self.sent_to_shown(cmd, cx).then_some(question);
         cx.notify();
     }
 
@@ -983,17 +1023,16 @@ impl ModelsView {
             .unwrap_or_else(|| self.groups.starting_page().tab())
     }
 
-    pub(super) fn current_space(&self) -> Space {
+    /// Who gets what is shared from this page. `None` when one person is chosen and Sovra
+    /// cannot tell who you are in the group, so that it never becomes everyone.
+    pub(super) fn current_space(&self) -> Option<Space> {
         match (
             self.groups_form.share_department,
             self.groups_form.share_with,
         ) {
-            (Some(id), _) => Space::Department { id },
-            (None, Some(person)) => self
-                .groups
-                .my_person()
-                .map_or(Space::Group, |me| Space::pair(me, person)),
-            (None, None) => Space::Group,
+            (Some(id), _) => Some(Space::Department { id }),
+            (None, Some(person)) => (self.groups.my_person()).map(|me| Space::pair(me, person)),
+            (None, None) => Some(Space::Group),
         }
     }
 
@@ -1076,6 +1115,9 @@ impl ModelsView {
                         view.groups_form.starting = None;
                         cx.stop_propagation();
                         cx.notify();
+                    } else if view.groups_form.answers_open {
+                        view.close_answer_details(cx);
+                        cx.stop_propagation();
                     }
                 }
             }))
@@ -1168,6 +1210,7 @@ impl ModelsView {
         let tab_content = match active_tab {
             GroupTab::Shared => self.render_shared_tab(cx),
             GroupTab::People => self.render_people_tab(cx),
+            GroupTab::AiSettings if self.groups_form.answers_open => self.render_answer_details(cx),
             GroupTab::AiSettings => self.render_ai_settings_tab(cx),
         };
         let unread = self
@@ -1197,6 +1240,7 @@ impl ModelsView {
             .when(!wide, |col| col.child(self.render_compact_switcher(cx)))
             .children(top_picture_check)
             .children(top_problem_banner)
+            .children(self.render_answer_notice(cx))
             .children(self.groups.notice.as_ref().map(|notice| {
                 h_flex()
                     .id("groups-notice")
@@ -1296,6 +1340,7 @@ impl ModelsView {
                             .accessibility_label(spoken)
                             .on_click(cx.listener(move |view, _, _, cx| {
                                 view.groups_form.tab = Some(tab);
+                                view.groups_form.answers_open = false;
                                 view.groups_form.role_dropdown_for = None;
                                 view.groups_form.audience_open = false;
                                 view.groups_form.share_toast = None;
@@ -1420,8 +1465,8 @@ impl ModelsView {
                         .ghost()
                         .disabled(self.groups.network.checking)
                         .accessibility_label("Sync with group computers now")
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            send(GroupCommand::CheckNow, cx);
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.sent_to_shown(GroupCommand::CheckNow, cx);
                         })),
                     )
                     .child(
@@ -1478,11 +1523,51 @@ pub(super) fn send(command: GroupCommand, cx: &mut Context<ModelsView>) {
     let _ = sent(command, cx);
 }
 
+/// Whether `command` went out. One that is about a group has to name it, with
+/// [`ModelsView::sent_to_shown`] or [`sent_in`]: the runtime may be showing another
+/// group by now than the page that was pressed.
 pub(super) fn sent(command: GroupCommand, cx: &mut Context<ModelsView>) -> bool {
+    if command.needs_a_group() {
+        tracing::error!("a group command without its group was not sent");
+        debug_assert!(false, "name the group of {command:?}");
+        return false;
+    }
     cx.global::<RuntimeClient>()
         .0
         .send(Command::Group(command))
         .is_ok()
+}
+
+/// Sends to the group that was on the page when it was drawn. Without one, nothing is sent.
+pub(super) fn sent_in(
+    drawn: Option<GroupId>,
+    command: GroupCommand,
+    cx: &mut Context<ModelsView>,
+) -> bool {
+    let command = Box::new(command);
+    drawn.is_some_and(|group| sent(GroupCommand::In { group, command }, cx))
+}
+
+impl ModelsView {
+    /// The group this page shows.
+    pub(super) fn shown_group(&self) -> Option<GroupId> {
+        self.groups.group.as_ref().map(|shown| shown.group)
+    }
+
+    /// Sends to the group this page shows. Another one may have been asked for since, and
+    /// what was written here is not for that one.
+    pub(super) fn sent_to_shown(&self, command: GroupCommand, cx: &mut Context<Self>) -> bool {
+        sent_in(self.shown_group(), command, cx)
+    }
+
+    /// Answers the check of the pictures, or stops joining. The computer that lets somebody
+    /// in does that for a group; the one that joins has none on its page yet.
+    pub(super) fn send_for_pairing(&self, command: GroupCommand, cx: &mut Context<Self>) {
+        match self.shown_group() {
+            Some(group) => sent_in(Some(group), command, cx),
+            None => sent(command, cx),
+        };
+    }
 }
 
 pub(super) fn value(input: &Entity<InputState>, cx: &Context<ModelsView>) -> String {
@@ -1523,7 +1608,7 @@ pub(super) fn status_dot(color: gpui_kit::Hsla, cx: &Context<ModelsView>) -> gpu
 
 pub(super) fn switch_row(
     title: &'static str,
-    description: &'static str,
+    description: impl Into<SharedString>,
     on: bool,
     control: impl IntoElement,
     cx: &Context<ModelsView>,

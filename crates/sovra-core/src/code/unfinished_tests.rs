@@ -337,6 +337,11 @@ fn a_record_survives_the_file_and_never_shows_its_words_in_a_log() {
     }];
     let text = serde_json::to_string(&record).unwrap();
     assert_eq!(serde_json::from_str::<Unfinished>(&text).unwrap(), record);
+    // As every earlier version wrote it, until the developer names a skill of theirs.
+    assert!(!text.contains("\"named\""), "{text}");
+    record.named = vec!["release".into()];
+    let text = serde_json::to_string(&record).unwrap();
+    assert_eq!(serde_json::from_str::<Unfinished>(&text).unwrap(), record);
     let logged = format!("{:?}", Interrupted::Known(Box::new(record)));
     assert!(
         !logged.contains("secret") && !logged.contains("Ship it"),

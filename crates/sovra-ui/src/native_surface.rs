@@ -14,6 +14,7 @@ use gpui_kit::{
     ObjectFit, ParentElement as _, ScrollDelta, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, TestSupportExt as _, canvas, div, img, relative,
 };
+use sovra_core::skills::without_shortcuts;
 use sovra_core::{ChartKind, ChartValue, MapPlace, PictureKind, UiComponent};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -203,11 +204,12 @@ fn render_component(
             }
             // What is sent as the person's message is exactly what the button
             // shows: a blank label must never send hidden words in their name.
-            let shown = if label.trim().is_empty() {
-                action_id.clone()
+            // The AI wrote it, so a `/name` in it is no shortcut on either.
+            let shown = without_shortcuts(if label.trim().is_empty() {
+                action_id
             } else {
-                label.clone()
-            };
+                label
+            });
             let prompt = shown.clone();
             design::button(
                 SharedString::from(format!("surface-action-{path}")),
@@ -216,7 +218,7 @@ fn render_component(
             )
             .disabled(*disabled)
             .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.send_prompt_text(&prompt, window, cx);
+                shell.send_ai_words(&prompt, window, cx);
             }))
             .map(design::in_sight)
             .into_any_element()
@@ -238,7 +240,8 @@ fn render_component(
 
 /// An interactive OpenStreetMap view of located places, followed by a card for
 /// every place by name (including unlocated ones). Choosing a place name sends
-/// only the name a person can read.
+/// only the name a person can read. The AI chose the names, so both buttons send
+/// them with [`Shell::send_ai_words`].
 fn render_places(
     places: &[MapPlace],
     path: &str,
@@ -616,7 +619,7 @@ fn render_places(
         let callout = selected_pin
             .and_then(|idx| places.get(idx).map(|place| (idx, place)))
             .map(|(idx, place)| {
-                let ask_name = place.name.clone();
+                let question = place.question();
                 let open_maps_url = place
                     .coordinates()
                     .map(|(lat, lon)| sovra_core::map::osm_place_url(lat, lon, 16));
@@ -628,7 +631,7 @@ fn render_places(
                     )
                     .small()
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.send_prompt_text(&ask_name, window, cx);
+                        shell.send_ai_words(&question, window, cx);
                     })),
                 );
                 if let Some(url) = open_maps_url {
@@ -730,7 +733,7 @@ fn render_places(
                     cx,
                 )
                 .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.send_prompt_text(&prompt, window, cx);
+                    shell.send_ai_words(&prompt, window, cx);
                 }))
                 .map(design::in_sight),
             );

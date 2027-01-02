@@ -188,6 +188,7 @@ pub(crate) fn tap(
                     | Event::Code(_)
                     | Event::Training(_)
                     | Event::Group(_)
+                    | Event::ChatGroup(_)
                     | Event::Vault(_)
                     | Event::FilePrepared(_)
                     | Event::KnowledgeMapped { .. }

@@ -14,7 +14,8 @@ use sovra_core::plugins::WorkspaceOutcome;
 use sovra_core::screens::{
     ScreenCommand, ScreenEvent, ScreenQuestion, ScreenSpec, UNKEPT_SCREEN_MESSAGE,
 };
-use sovra_core::{Command, NavTab};
+use sovra_core::skills::without_shortcuts;
+use sovra_core::{Command, NavTab, Pressed};
 
 use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
@@ -276,9 +277,13 @@ impl Shell {
             }
             ScreenEvent::Picked { session, part } if is_live(session) => {
                 open.showing = Showing::Screen;
-                words = Some(format!("On my screen, change {part}: "));
+                let part = without_shortcuts(part);
+                words = Some((format!("On my screen, change {part}: "), part));
             }
-            ScreenEvent::Draft { session, text } if is_live(session) => words = Some(text.clone()),
+            ScreenEvent::Draft { session, text } if is_live(session) => {
+                let text = without_shortcuts(text);
+                words = Some((text.clone(), text));
+            }
             ScreenEvent::Closed { session, reason } if is_live(session) => {
                 open.stage = Stage::Stopped(reason.clone());
             }
@@ -293,8 +298,14 @@ impl Shell {
             | ScreenEvent::Draft { .. }
             | ScreenEvent::Closed { .. } => {}
         }
-        if let Some(words) = words {
+        if let Some((words, theirs)) = words {
             self.add_to_composer(&words, cx);
+            let made_with = (self.screen.open.as_ref())
+                .and_then(|open| self.saved_screen(&open.id))
+                .and_then(|screen| screen.source.from_group());
+            self.state.put_in_the_box(&theirs, made_with);
+            // The AI wrote the screen, and so what it says here.
+            self.put_not_typed(vec![theirs]);
             self.uncover_chat();
         }
         cx.notify();
@@ -311,7 +322,7 @@ impl Shell {
 
     /// Adds words after anything already typed; the person still presses Send.
     fn add_to_composer(&mut self, words: &str, cx: &mut Context<Self>) {
-        let typed = self.composer_input.read(cx).value().trim_end().to_owned();
+        let typed = self.draft_in_the_box(cx).trim_end().to_owned();
         self.pending_composer_text = Some(if typed.is_empty() {
             words.to_owned()
         } else {
@@ -666,11 +677,16 @@ impl Shell {
             return None;
         }
         let t = design::tokens(cx);
+        // The screen wrote what it reports, and this is sent as the person's message.
         let request = format!(
             "{}{}",
             sovra_core::screens::FIX_REQUEST,
-            open.problems.join("; ")
+            without_shortcuts(&open.problems.join("; "))
         );
+        let screen = self.saved_screen(&open.id);
+        let of = screen.map_or_else(Pressed::default, |screen| {
+            Pressed::Of(screen.source.from_group())
+        });
         Some(
             h_flex()
                 .id("screen-problem")
@@ -693,7 +709,7 @@ impl Shell {
                 .child(
                     design::button("screen-fix", "Ask Sovra to fix it", cx).on_click(cx.listener(
                         move |shell, _, window, cx| {
-                            shell.send_prompt_text(&request, window, cx);
+                            shell.send_words_of(of, &request, window, cx);
                             shell.uncover_chat();
                         },
                     )),
@@ -801,4 +817,70 @@ fn line(id: &'static str, text: &str, cx: &gpui_kit::App) -> gpui_kit::AnyElemen
         .sovra_text(TextRole::Body, cx)
         .child(text.to_owned())
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::component::Root;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{TestAppContext, px, size};
+    use sovra_core::artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource};
+    use sovra_core::chat_group::{FromGroup, SeenBy};
+    use sovra_core::group::GroupId;
+
+    use super::*;
+
+    /// The page can show what the AI read for it, and so can what it says is wrong.
+    #[gpui_kit::test]
+    fn what_a_screen_reports_goes_only_where_the_screen_may_go(cx: &mut TestAppContext) {
+        let family = FromGroup {
+            group: GroupId([1; 32]),
+            seen_by: SeenBy::Everyone,
+        };
+        for mark in [Some(family), None] {
+            let (client, _commands, _events) = sovra_runtime::Client::loopback();
+            cx.update(|cx| crate::init(client, cx));
+            let mut held = None;
+            let window = cx.open_window(size(px(1500.), px(900.)), |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                held = Some(shell.clone());
+                Root::new(shell, window, cx)
+            });
+            let shell = held.expect("the shell was built");
+            let draft = ArtifactDraft {
+                title: "Boiler".into(),
+                kind: ArtifactKind::Screen,
+                language: String::new(),
+                content: String::new(),
+                source: ArtifactSource {
+                    from_group: mark.map(Box::new),
+                    ..ArtifactSource::default()
+                },
+            };
+            let screen = Artifact::from_draft("boiler".into(), draft, sovra_core::Timestamp(1));
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.state.artifacts.artifacts.push(screen);
+                    shell.screen.open = Some(OpenScreen {
+                        id: "boiler".into(),
+                        chat: shell.state.session_id.clone(),
+                        request: 1,
+                        stage: Stage::Stopped("It stopped.".into()),
+                        question: None,
+                        changing: None,
+                        problems: vec!["silver walnut is not defined".into()],
+                        showing: Showing::Screen,
+                        confirm_remove: false,
+                    });
+                    shell.select_tab(NavTab::Chat, cx);
+                });
+                window.render_frame(cx);
+                window.click("screen-fix", cx);
+                let message = shell.read(cx).state.messages.last().expect("it is sent");
+                assert!(message.text.contains("silver walnut"));
+                assert_eq!((message.words_from(), message.typed), (mark, false));
+            })
+            .expect("the window is open");
+        }
+    }
 }

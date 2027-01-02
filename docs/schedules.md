@@ -59,19 +59,54 @@ finished, or as **Didn't finish** with the reason, when they end.
 Skills that need you there (a file you attach, a Send button, an approval card)
 cannot finish unattended: the run is recorded as **Didn't finish** with the reason.
 
+A skill of yours with **Use it on its own when a request fits** off is only started by
+you. Add the task on this page yourself, or name the skill when you ask in chat: "every
+Friday at 9 run /pay-bills". The AI can ask you something first: Sovra looks at what you
+typed yourself in your last three messages of that chat, on the computer or on your
+paired phone. Words that a button or a task sent for you do not count, nor do words that a
+screen put in the message box unless you changed them, messages on WhatsApp or Telegram,
+or ones from before this was added. If you did not name the
+skill, the AI cannot put it in a task, and cannot start or resume a task that begins
+with it. It tells you to do that here. Tasks you already have keep running.
+
+### On a computer without an AI of its own
+
+Your chats can [borrow an AI from a group](groups.md#ask-the-group-or-borrow-an-ai). A
+task that runs by itself cannot, because it is not certain which group may read it, and
+nobody is there to say so. The run is recorded as **Didn't finish** and tells you that.
+Connect an AI in **Models**, and the task can run. The same goes for a message that
+somebody else sends you on WhatsApp or Telegram: Sovra does not hand it to a group, and
+**Connections** says why.
+
+### What the page shows
+
 The page shows active and paused tasks, how many are on, how many ran today,
 and how many finished in the last 30 days, plus recent results and a timeline
 for 24 hours, 7 days or 30 days. A prompt task has **Run in chat**, **Pause**
 or **Resume**, and **Delete**. **Run in chat** asks the AI in the open chat and
-does not send a message. On a one-time prompt it also pauses the task, so the
+does not send a message. When the open chat is for a group, or in a group's project, it
+opens a new chat instead. A task the AI wrote in a chat for a group always runs in a new
+chat for that group, or in a new **Just me** chat when this computer has left the group.
+The task says so above its buttons. What you typed in a chat and did not send stays in
+that chat. On a one-time prompt it also pauses the task, so the
 saved time does not run as well unless you resume it. A timed message or a
 search note has no **Run in chat**. **Delete** asks you to click again. When
-you are in a group, a prompt task can use **Share with my group**; a task that
-sends is not shared. Pause stops later starts and a waiting retry. It does not
+you are in a group, a prompt task has **Share…**, which sends the group a copy of
+the task. With more than one group you choose which one; Sovra does not guess it. A
+task that sends is not shared. Pause stops later starts and a waiting retry. It does not
 stop work already going out. One-shot tasks pause after they fire. One that
 already succeeded cannot be turned back on; make a new task. A delay you paused
 before it was due keeps that time when you resume it. A dated one-off resumed
 after its time runs soon.
+
+Nobody types what a task asks when it runs by itself, so Sovra does not remember those
+words as something you said. What you type in the chat of a run is remembered as usual.
+When the AI wrote the task in a chat for a group, the chat of its run is for that group
+too ([why](groups.md#use-a-group-in-a-chat)).
+A schedule you added from a group's **Shared** page is your own copy. Sovra does not
+remember which group it came from, so **Run in chat** treats it like a task you wrote
+yourself and can ask it in the chat that is open. Read it first when it is about something
+that only that group should see.
 
 If saving a change fails, the previously saved task stays in effect. A new task
 does not become active, and a requested run does not start, until the scheduler
@@ -95,6 +130,8 @@ not start because no AI is connected, that you stopped, or whose search failed i
 recorded as **Didn't finish** with its reason, never as a success. A scheduled
 web search runs beside the scheduler, so a slow search does not delay other tasks.
 A search that has not answered after two minutes is tried again.
+While **Web search** is off, no search is started at all; see
+[When web search is off](#when-web-search-is-off).
 
 Runs more than a week ahead show their date.
 The run history keeps at most 200 finished runs. A run that is still open is
@@ -203,6 +240,44 @@ run is recorded as **Didn't finish** ("Sovra was not open at the set time"), a
 repeating message waits for its next time, and a one-off is finished. Ordinary
 tasks are different: they catch up once when Sovra opens, however late, because
 only you see the result.
+
+### When web search is off
+
+**Web search** under **Settings → Memory & tools** also covers the tasks here that
+look something up and send it. While it is off, such a task looks nothing up and
+sends nothing. It stays in Schedules with "Waiting: web search is off" and a
+**Turn on web search** button. That button turns on the same setting, so chat and
+Code can search the web again too. A task you make while the switch is off is
+saved, waits in the same way, and the chat helper tells you so.
+
+Waiting is not a failure. A time that passes while the switch is off is treated
+like one that passed while Sovra was closed: within the hour the task runs once
+when you turn web search on, and after that it goes on with its next time. It
+never runs several times to catch up. The results then show one line, **Skipped**
+with "Web search was off.", however long the switch was off. A one-off whose time
+is more than an hour gone is finished; make a new task. A search already waiting
+to be tried again is kept or given up by the same hour.
+
+Tasks that ask the AI follow the switch too, and they do not wait. While it is off:
+
+- The AI gets no web search, no [Chrome helper](plugins.md#chrome) and no research
+  helper. Nobody is there to watch the browser window, so a task cannot use it to
+  look things up instead, also when its words name the browser or a web address.
+- A task that is a search or a page to open does not run. Examples are a task that
+  starts with `/web-search` or `/deep-research`, "Search the web for …" and "Open
+  bbc.co.uk and …". The run shows **Didn't finish** with "Web search is off, so this
+  task can’t look anything up. Turn it on in Settings under Memory & tools." It runs
+  again at its next time.
+- A task that may need something from the internet, such as the weather, runs without
+  it. Its answer starts with "Web search is off, so nothing was looked up on the
+  internet for this."
+- A [terminal command](terminal.md) that reads a web page, such as `curl`, asks each
+  time, also when you chose **Always allow** for it before. With nobody there to
+  answer, it does not run.
+
+The switch does not cover plugins and services you connected yourself, such as
+GitHub or Google. Each has its own switch, and a task can use them. It also does not
+cover what a program or script does by itself once you chose **Always allow** for it.
 
 ### When a message cannot go out
 

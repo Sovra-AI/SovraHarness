@@ -34,6 +34,8 @@ mod performance;
 mod projects;
 #[path = "memory_lifecycle/sources.rs"]
 mod sources;
+#[path = "memory_lifecycle/task_words.rs"]
+mod task_words;
 
 /// `Ready` is sent only after the on-disk store opens, and that open shares
 /// the disk with the rest of the suite. Catalog events can arrive first.
@@ -169,6 +171,13 @@ impl Fixture {
         &self,
         index: Option<Arc<dyn sovra_core::file_index::FileIndex>>,
     ) -> Driver {
+        self.start_with(index, None)
+    }
+    fn start_with(
+        &self,
+        index: Option<Arc<dyn sovra_core::file_index::FileIndex>>,
+        schedules: Option<Arc<dyn sovra_core::ScheduleStore>>,
+    ) -> Driver {
         let config = StoreConfig::on_disk(self.root.join("memory"));
         let client = sovra_runtime::start_with_services(
             "memory-composition-test",
@@ -190,6 +199,7 @@ impl Fixture {
                     providers: vec![Arc::new(CompatibleProvider)],
                 }),
                 index,
+                schedules,
                 projects: Some(self.root.join("projects")),
                 ..Default::default()
             },

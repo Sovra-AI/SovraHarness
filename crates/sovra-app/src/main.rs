@@ -523,6 +523,7 @@ fn main() -> anyhow::Result<ExitCode> {
             )),
             vault: Some(vault_config),
             schedule_search: None,
+            chrome_window: None,
             notifications: Some(data_dir.as_path().join("notifications")),
             recording_selector: if cfg!(target_os = "macos") {
                 std::env::var_os("SOVRA_SYSTEM_AUDIO_DEVICE").and_then(|v| v.into_string().ok())
@@ -1020,6 +1021,10 @@ fn group_services(
         // "Use my own relay", kept for this computer whichever groups it is in.
         network: Some(groups_dir.join("network.json")),
         blobs_dir: Some(groups_dir.join("blobs")),
+        downloads: directories::UserDirs::new().map(|dirs| {
+            dirs.download_dir()
+                .map_or_else(|| dirs.home_dir().join("Downloads"), Into::into)
+        }),
     }
 }
 

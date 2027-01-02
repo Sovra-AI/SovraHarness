@@ -27,7 +27,7 @@ use sovra_core::{
     group::DeviceId,
     training::{
         HardwareInfo, ModelId, ModelOutlets, TrainingCommand, TrainingEngine, TrainingEvent,
-        TrainingPhase, TrainingSession, TrainingState, tune::TuneEngine,
+        TrainingPhase, TrainingSession, TrainingState, WordsOf, tune::TuneEngine,
     },
 };
 use tokio::task::{JoinError, JoinHandle, JoinSet};
@@ -165,6 +165,8 @@ struct Actor {
     /// Progress changed since the page was last told.
     unpublished: bool,
     ending: Ending,
+    /// Which groups' words the run can hold, and so the model it makes.
+    words: WordsOf,
     /// The saved run could not be reopened at start. Do not retry on every Load.
     unreadable: bool,
     /// Whether the keychain holds the bucket's secret key, once it has been
@@ -263,6 +265,7 @@ impl Actor {
             published_ms: 0,
             unpublished: false,
             ending: Ending::default(),
+            words: WordsOf::default(),
             unreadable: false,
             bucket_key_known: None,
             waiting: VecDeque::new(),
@@ -537,6 +540,12 @@ impl Actor {
     }
 
     async fn tick(&mut self) {
+        if self.groups.changed() {
+            let before = (self.state.groups.clone(), self.state.group_missing);
+            self.refresh_groups().await;
+            self.unpublished |=
+                (&self.state.groups, self.state.group_missing) != (&before.0, before.1);
+        }
         self.sync_sharing().await;
         if self.session.is_some() {
             self.sweep_helpers().await;
@@ -627,13 +636,10 @@ impl Actor {
                 self.stop_helping();
                 Ok(())
             }
-            TrainingCommand::Help(device) => self.start_help(device).await,
+            TrainingCommand::Help { group, device } => self.start_help(group, device).await,
             TrainingCommand::Try { model, prompt } => self.try_model(model, prompt),
-            TrainingCommand::Share(model) => self.share(model).await,
-            TrainingCommand::StopSharing => {
-                self.drop_sharing();
-                Ok(())
-            }
+            TrainingCommand::Share { model, group } => self.share(model, group).await,
+            TrainingCommand::StopSharing => self.stop_sharing().await,
             TrainingCommand::SaveBucket { settings, secret } => {
                 self.save_bucket(settings, secret).await
             }
@@ -650,7 +656,6 @@ impl Actor {
 
     /// The page was opened: bring everything it shows up to date.
     async fn reload(&mut self) -> Result<(), String> {
-        self.refresh_group().await;
         self.probe_hardware();
         if self.session.is_none()
             && self.slice.is_none()
@@ -660,6 +665,8 @@ impl Actor {
             self.unreadable = true;
             self.fail(error);
         }
+        // After the saved run is open, because it can be with one of them.
+        self.refresh_groups().await;
         self.load_library().await?;
         self.load_outlets().await;
         self.load_tune().await;

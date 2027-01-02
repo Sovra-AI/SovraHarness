@@ -292,6 +292,29 @@ impl SurrealStore {
             .ok_or_else(|| MemoryError::NotFound(id.0.clone()))
     }
 
+    /// Reads the named records and nothing else: `FROM $facts` takes them by key.
+    pub(super) async fn exact_facts(&self, ids: &[FactId]) -> Result<Vec<Fact>, MemoryError> {
+        if ids.len() > sovra_core::MAX_RECALL_RESULTS {
+            return Err(MemoryError::InvalidInput("too many detail reads".into()));
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let facts = ids
+            .iter()
+            .map(|id| parse_id(&id.0, "fact"))
+            .collect::<Result<Vec<RecordId>, _>>()?;
+        let rows: Vec<FactRow> = self
+            .query(
+                &format!("SELECT {} FROM $facts;", facts::FIELDS),
+                ("facts", facts),
+            )
+            .await?
+            .take(0)
+            .map_err(|error| backend(&error))?;
+        Ok(rows.into_iter().map(FactRow::into_fact).collect())
+    }
+
     pub(super) async fn user_correction(
         &self,
         correction: MemoryCorrection,

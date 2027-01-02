@@ -27,6 +27,7 @@ pub(crate) mod unfinished;
 mod waiting;
 
 use sovra_core::code::engine::EngineInstall;
+use sovra_core::code::entry::NewProject;
 use sovra_core::code::held::{HeldChoices, HeldSetting};
 use sovra_core::code::more::{self, MoreSection, mode_hint, mode_slug};
 use sovra_core::code::panes::Pane;
@@ -332,6 +333,8 @@ struct Carried {
     device: Option<sovra_core::code::DeviceTarget>,
     /// A press on a phone put these words here, and nobody typed them.
     by_phone: bool,
+    /// Words stayed in the chat, because they can hold what a group shared.
+    left_out: bool,
 }
 
 struct Snapshot {
@@ -1264,6 +1267,7 @@ impl CodeView {
             send: false,
             device: None,
             by_phone,
+            left_out: false,
         });
         cx.notify();
     }
@@ -1272,25 +1276,25 @@ impl CodeView {
     /// could be saved. The request goes to the helper as soon as the person chooses:
     /// the suggested folder, another folder, or the project already open.
     pub(crate) fn carry_request(&mut self, prompt: String, cx: &mut Context<Self>) {
-        let name = sovra_core::project_folder_name(&prompt);
-        self.carry_project(prompt, None, name, cx);
+        self.carry_project(NewProject::new(Some(prompt), None), None, cx);
     }
 
-    /// [`Self::carry_request`] for new work chat understood more of: `request` may be
-    /// empty ("start a new project on it"), and `device` is the board it is for. The
+    /// [`Self::carry_request`] for new work chat understood more of: it may have no
+    /// request ("start a new project on it"), and `device` is the board it is for. The
     /// Start page still asks where to save it first.
     pub(crate) fn carry_project(
         &mut self,
-        request: String,
+        project: NewProject,
         device: Option<sovra_core::code::DeviceTarget>,
-        name: String,
         cx: &mut Context<Self>,
     ) {
+        let name = project.folder_name;
         self.carried = Some(Carried {
-            prompt: request,
+            prompt: project.request.unwrap_or_default(),
             send: true,
             device,
             by_phone: false,
+            left_out: project.left_out,
         });
         self.wanted_folder = Some(name.clone());
         // Not a session control: it never holds up the Start page's buttons.
@@ -1658,6 +1662,7 @@ impl CodeView {
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::SubagentCounts(_)
             | CodeEvent::ModelInUse { .. }
+            | CodeEvent::NotesFrom { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::EngineChanged { .. }
@@ -1708,12 +1713,15 @@ impl CodeView {
             | CodeEvent::Unfinished { .. }
             | CodeEvent::Leftovers { .. }
             | CodeEvent::BroughtIn { .. }
-            | CodeEvent::NotBroughtIn { .. }
             | CodeEvent::CopyBehind { .. }
             | CodeEvent::CopyWorkStarted { .. }
             | CodeEvent::ProjectChangesSaved { .. }
             | CodeEvent::CopyChanges { .. }
             | CodeEvent::Undone { .. } => {}
+            // Something else may stand in its way now: an open question was about the last.
+            CodeEvent::NotBroughtIn { session_id, .. } => {
+                self.confirm_save.take_if(|id| id == session_id);
+            }
             CodeEvent::AskedByPhone => self.live_asked_by_phone(),
             CodeEvent::OpenedByPhone { session_id } => {
                 self.phone_opened = Some(session_id.clone());
@@ -5091,6 +5099,20 @@ impl CodeView {
                     .text_center()
                     .sovra_text(TextRole::Caption, cx)
                     .child(short)
+            }))
+            .children((self.carried.as_ref()).filter(|one| one.left_out).map(|_| {
+                let line = readout::left_in_the_chat();
+                div()
+                    .id("code-carried-left-out")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(line.clone())
+                    .w_full()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .text_center()
+                    .sovra_text(TextRole::Caption, cx)
+                    .child(line)
             }))
             .children(
                 self.carried

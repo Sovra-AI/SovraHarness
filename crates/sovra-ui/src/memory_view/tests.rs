@@ -1655,6 +1655,7 @@ fn about_to_share(
     cx: &mut TestAppContext,
 ) -> Stand {
     let stand = Stand::shell(at, 100, cx);
+    group_says(&stand, in_groups(&["Family"]), cx);
     group_says(
         &stand,
         sovra_core::group::GroupEvent::Loaded {
@@ -1674,6 +1675,31 @@ fn about_to_share(
     stand.open(0, dentist, cx);
     stand.press("memory-share", cx);
     stand
+}
+
+/// Family is the first, and the one on screen.
+fn in_groups(names: &[&str]) -> sovra_core::group::GroupEvent {
+    use sovra_core::group::{GroupEvent, GroupId, GroupSummary, Role};
+    let summary = |(index, name): (usize, &&str)| GroupSummary {
+        group: if index == 0 {
+            mums_group().group
+        } else {
+            GroupId([7; 32])
+        },
+        name: (*name).into(),
+        people: 2,
+        you: "Mum".into(),
+        shown: index == 0,
+        new: 0,
+        role: Role::Admin,
+        can_share: true,
+        can_borrow_ai: false,
+        online_peers: 0,
+        total_peers: 1,
+        circles: Vec::new(),
+        others: Vec::new(),
+    };
+    GroupEvent::Memberships(names.iter().enumerate().map(summary).collect())
 }
 
 fn group_says(stand: &Stand, event: sovra_core::group::GroupEvent, cx: &mut TestAppContext) {
@@ -1706,10 +1732,16 @@ fn in_the_group(
 
 /// What went to the group since the last look.
 fn shares(stand: &Stand) -> Vec<(String, Vec<String>)> {
+    use sovra_core::group::GroupCommand;
     std::iter::from_fn(|| stand.commands.try_recv().ok())
         .filter_map(|command| match command {
-            Command::Group(sovra_core::group::GroupCommand::Share { text, about, .. }) => {
-                Some((text, about))
+            // By name, and never to whichever group is on screen.
+            Command::Group(GroupCommand::In { group, command }) => {
+                assert_eq!(group, mums_group().group);
+                match *command {
+                    GroupCommand::Share { text, about, .. } => Some((text, about)),
+                    other => panic!("{other:?}"),
+                }
             }
             _ => None,
         })
@@ -1775,6 +1807,33 @@ fn a_saved_detail_can_be_reworded_and_shared_with_the_group(cx: &mut TestAppCont
             assert!(said.bounds().top() >= detail.top());
         });
     }
+}
+
+/// Regression: **Share** was for the group that was looked at last.
+#[gpui_kit::test]
+fn with_two_groups_sharing_a_detail_asks_which_one(cx: &mut TestAppContext) {
+    let stand = about_to_share((1280., 900.), vec![], cx);
+    stand.press("memory-share-cancel", cx);
+    group_says(&stand, in_groups(&["Family", "Work"]), cx);
+    assert!(!stand.there("memory-share-sheet", cx), "one way is enough");
+    stand.press("memory-share", cx);
+    assert!(!stand.there("memory-share-confirm", cx));
+    assert!(stand.there("share-sheet-choose-group", cx));
+    assert!(!stand.there("share-sheet-details", cx));
+    let press = |id: ElementId, cx: &mut TestAppContext| {
+        stand.draw(cx, |window, cx| window.click(id, cx));
+    };
+    press("share-sheet-submit".into(), cx);
+    assert_eq!(shares(&stand), [] as [(String, Vec<String>); 0]);
+    press(("share-sheet-group", 0usize).into(), cx);
+    press("share-sheet-submit".into(), cx);
+    assert_eq!(
+        shares(&stand),
+        [(
+            FOR_THE_GROUP.to_owned(),
+            vec!["Mum".to_owned(), "Dr Patel".to_owned()]
+        )]
+    );
 }
 
 #[gpui_kit::test]

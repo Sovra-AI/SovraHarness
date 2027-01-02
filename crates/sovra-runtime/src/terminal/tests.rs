@@ -68,7 +68,9 @@ impl Fixture {
     }
 
     fn access(&self) -> Arc<dyn TerminalAccess> {
-        self.runtime.access().expect("terminal enabled")
+        self.runtime
+            .access("chat-1", false)
+            .expect("terminal enabled")
     }
 
     fn spawn(&self, command: &str, timeout_secs: u64) -> tokio::task::JoinHandle<TerminalOutcome> {
@@ -464,9 +466,62 @@ async fn switching_off_declines_waiting_cards_and_hides_the_tool() {
         outcome(task).await,
         TerminalOutcome::NotRun(CallStatus::Disabled)
     );
-    assert!(fixture.runtime.access().is_none());
+    assert!(fixture.runtime.access("chat-1", false).is_none());
     fixture.runtime.handle(TerminalCommand::SetEnabled(true));
-    assert!(fixture.runtime.access().is_some());
+    assert!(fixture.runtime.access("chat-1", false).is_some());
+}
+
+/// "Always allow" on `curl`, pressed once in a chat, was a way to the internet for every
+/// task that runs by itself. The address is this computer's own, where nothing listens.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_kept_offline_asks_before_curl_also_when_it_is_always_allowed() {
+    const COMMAND: &str = "curl --max-time 2 http://127.0.0.1:1/";
+    let fixture = fixture("offline").await;
+    let shared = fixture.runtime.shared.clone().expect("shared");
+    lock(&shared.policy).add_rules(&[AllowRule::new(vec!["curl".into()]).expect("rule")]);
+    let run = |access: Arc<dyn TerminalAccess>, session: &str| {
+        let request = TerminalRequest {
+            session_id: session.into(),
+            call_id: "call_0".into(),
+            command: COMMAND.into(),
+            description: "test".into(),
+            timeout_secs: 10,
+            working_dir: None,
+        };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "test drives the tool future directly"
+        )]
+        tokio::spawn(async move { access.run(request).await })
+    };
+    let in_the_task = (fixture.runtime.access("task", true)).expect("terminal enabled");
+    let builder = (fixture.runtime.project_access()).expect("terminal enabled");
+    // The task itself, a helper it asks, and a website it builds.
+    for (access, session) in [
+        (Arc::clone(&in_the_task), "task"),
+        (in_the_task, "a helper of the task"),
+        (Arc::clone(&builder), "task"),
+    ] {
+        let task = run(access, session);
+        let card = fixture.awaiting().await;
+        assert!(card.prompt.suggested_rules.is_empty(), "{session}");
+        fixture.decide(&card, TerminalDecision::Deny);
+        assert_eq!(
+            outcome(task).await,
+            TerminalOutcome::NotRun(CallStatus::Declined),
+            "{session}"
+        );
+        assert_eq!(fixture.next_call().await.status, CallStatus::Declined);
+    }
+    // The person goes on in that chat, or web search is on: the saved rule holds.
+    let chat = (fixture.runtime.access("task", false)).expect("terminal enabled");
+    for access in [chat, builder] {
+        assert!(matches!(
+            outcome(run(access, "task")).await,
+            TerminalOutcome::Ran { .. }
+        ));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -494,7 +549,7 @@ async fn a_missing_folder_is_reported_without_running() {
 async fn no_configuration_means_no_terminal() {
     let (events, _rx) = async_channel::unbounded();
     let runtime = TerminalRuntime::start(None, events, &tokio::runtime::Handle::current()).await;
-    assert!(runtime.access().is_none());
+    assert!(runtime.access("chat-1", false).is_none());
     runtime.handle(TerminalCommand::SetEnabled(true));
 }
 

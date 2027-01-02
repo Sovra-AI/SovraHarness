@@ -86,7 +86,11 @@ async fn locate_before_research_and_review_without_writing() {
 
     let earlier = "Please use large text";
     let (_, plan) = project_entry(PROMPT, &[earlier], true).unwrap();
-    let mut journey = Journey::new("chat".into(), PROMPT.into(), vec![earlier.into()], plan);
+    let said = sovra_core::EarlierWords {
+        messages: vec![earlier.into()],
+        left_out: false,
+    };
+    let mut journey = Journey::new("chat".into(), PROMPT.into(), said, plan);
     let located = ask(&client, journey.request(1)).await;
     assert!(journey.accept(&located));
     assert_eq!(journey.parent.as_deref(), parent.to_str());
@@ -139,7 +143,8 @@ async fn ambiguous_or_missing_locations_and_unknown_topics_never_reach_search() 
     let client = start(root, search, None);
     let prompt = "Find the Client Apps folder, research React and build a website";
     let (_, plan) = project_entry(prompt, &[], true).unwrap();
-    let mut journey = Journey::new("chat".into(), prompt.into(), vec![], plan);
+    let nothing = sovra_core::EarlierWords::default();
+    let mut journey = Journey::new("chat".into(), prompt.into(), nothing, plan);
     let located = ask(&client, journey.request(1)).await;
     assert!(!journey.accept(&located));
     assert!(matches!(journey.step, Step::Choose(ref paths) if paths.len() == 2));

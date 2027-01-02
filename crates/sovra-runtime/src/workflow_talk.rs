@@ -8,6 +8,7 @@
 //! written. This file knows the one thing neither can: whether other people
 //! may read a chat, because its project is shared with them.
 
+use sovra_core::chat_group::FromGroup;
 use sovra_core::workflows::WorkflowId;
 use sovra_core::{ChatMessage, Timestamp};
 
@@ -75,16 +76,23 @@ impl WorkflowTalk {
     }
 
     /// Hands the line to the owner of saved chats, which answers once it is
-    /// saved. `None` means chats have stopped and it was not taken in.
+    /// saved. `None` means chats have stopped and it was not taken in. The line is
+    /// marked with the group whose words the workflow can hold.
     pub(crate) async fn say(&self, saying: Saying) -> Option<HearsWritten> {
         let Saying {
             workflow,
             title,
             started_from,
-            line,
+            mut line,
             under,
             at,
         } = saying;
+        if let Some(knows) = &self.knows
+            && let Some(from) = (knows.desk.holds(&workflow).await)
+                .unwrap_or_else(|_| Some(FromGroup::unknown(workflow.as_str())))
+        {
+            line.mark_from(from);
+        }
         let (started_from, home) = match &self.knows {
             Some(knows) => knows.chats_for(&workflow, started_from).await,
             None => (None, None),
@@ -137,7 +145,9 @@ mod tests {
 
     use sovra_core::projects::{JoinedProject, Project, ProjectBook};
     use sovra_core::workflow_chat::{workflow_chat_id, workflow_chat_line};
-    use sovra_core::workflow_desk::{DeskCommand, DeskEvent, Proposer};
+    use sovra_core::workflow_desk::{
+        DeskCommand, DeskEvent, HelperAnswer, HelperRequest, Proposer,
+    };
     use sovra_core::workflows::builtin_actions;
     use sovra_core::{ChatThread, MemoryStore};
 
@@ -184,6 +194,7 @@ mod tests {
             &handle,
         );
         let projects = ProjectGate::default();
+        let reader = desk.reader();
         let talk = WorkflowTalk::new(
             chats.lines(),
             desk.reader(),
@@ -244,6 +255,38 @@ mod tests {
         let own = workflow_chat_id(&view.id);
         assert_eq!(lands_in(Some("chat-1")).await, own);
         assert_eq!(store.lines("chat-1").unwrap(), ["Hello"]);
+        assert_eq!(store.last_from("chat-1"), None);
+
+        // What a workflow made from a group's notes says can hold them, so its line is
+        // kept out of what the AI of a later message reads for anybody else. So is a
+        // line of one that was deleted while it ran: nobody can say what was in it.
+        let family = FromGroup::for_chat_in(None, sovra_core::group::GroupId([1; 32]));
+        let for_family = reader.for_turn(Some(family));
+        let made = for_family.ask(HelperRequest::CreateDraft {
+            request_id: 2,
+            title: "Boiler".into(),
+            description: String::new(),
+            chat: None,
+        });
+        let HelperAnswer::Created { view } = made.await else {
+            panic!("a draft is made");
+        };
+        let gone = WorkflowId::from("art-0-0");
+        let unknown = FromGroup::unknown(gone.as_str());
+        for (workflow, from) in [(view.id.clone(), family), (gone, unknown)] {
+            let line = workflow_chat_line(&workflow, "last".to_owned(), "Booked", Timestamp(6));
+            let saying = Saying {
+                workflow: workflow.clone(),
+                title: "Boiler".into(),
+                started_from: None,
+                line,
+                under: None,
+                at: Timestamp(6),
+            };
+            let heard = talk.say(saying).await.expect("it is taken in");
+            let chat = heard.await.expect("answered").expect("written").chat;
+            assert_eq!(store.last_from(&chat), Some(from), "{workflow:?}");
+        }
         chats.stop().await;
     }
 }

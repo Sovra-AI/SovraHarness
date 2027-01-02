@@ -16,6 +16,7 @@ pub use project::WebsiteProject;
 
 use serde::{Deserialize, Serialize};
 
+use crate::chat_group::FromGroup;
 use crate::memory::Timestamp;
 
 /// What sort of thing an artifact is; decides its preview, icon and file type.
@@ -291,6 +292,22 @@ pub struct ArtifactSource {
     /// an edit makes it that artifact's newest version. Empty for everything else.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub shared_from: String,
+    /// The group whose words it can hold, because an AI wrote it with that group's
+    /// notes. It stays on this computer: neither a group nor a phone is told, and an AI
+    /// finds it only for a chat that is for the same group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_group: Option<Box<FromGroup>>,
+}
+
+impl ArtifactSource {
+    /// The group whose words it can hold, to ask [`crate::chat_group::may_read`].
+    pub fn from_group(&self) -> Option<FromGroup> {
+        self.from_group.as_deref().copied()
+    }
+
+    pub fn mark_from(&mut self, from: Option<FromGroup>) {
+        self.from_group = from.map(Box::new);
+    }
 }
 
 /// Source message used by Code's live preview notice. Chat message IDs are

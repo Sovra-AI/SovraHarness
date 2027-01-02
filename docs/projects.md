@@ -34,8 +34,9 @@ and did not save stands in its part as **Not saved yet**; press it to go on.
 - **Share** sends a copy to a [group](groups.md).
 - The **•••** button has **Rename**, **Instructions**, **Helpers** and
   **Delete project**. Where the page stands beside a chat it also makes that side
-  wider or narrower, or fills the page with it. If a group can work on a copy with
-  you, **Share a live copy…** is here too.
+  wider or narrower, or fills the page with it. If you are in a group you can
+  add things to, **Share a live copy…** is here too. It also sends what you change
+  later; [see what goes and what stays](groups.md#share-a-project-live-or-snapshot).
 
 On a wide window the page stands beside the conversation. The button at the end of
 the top bar puts it away and brings it back. In a smaller window it covers the
@@ -367,6 +368,10 @@ add the folder separately. Unlinking keeps the folder and coding sessions.
 - You see everything on the **Knowledge** page, including what was said in
   projects. The rule is about what a chat may use.
 - Code and questions from a group count as other chats.
+- A chat in a project that is shared live with a group uses that group's notes. In a
+  project shared with nobody it uses no group until you choose one above the message
+  box. The project is then for that group, and its chats cannot use another one. See
+  [Use a group in a chat](groups.md#use-a-group-in-a-chat).
 - Until Sovra has read your projects after it starts, chats cannot look anything
   up. If the projects cannot be read, look-ups are refused rather than allowed.
 - Commands you approve in the terminal, plugins and connected services are not
@@ -384,12 +389,20 @@ looks up to the AI you chose, as any chat does.
   **Remove?** to take it out. Your own files and folders are never touched. A folder that only this project used is also
   disconnected from search.
 - Under **Chats → See all**, the cross beside a chat takes it out of the project
-  and keeps it. Your other chats can then use what was said in it.
+  and keeps it. Your other chats can then use what was said in it, except answers
+  written in a project that is for a group.
 - **•••**, then **Delete project**, asks once more, then puts the project and its chats away. Open
   **Recently deleted** on the Projects page and press **Restore** to bring
   everything back. Until then, what it held stays out of your other chats.
 
 ## Share it with a group
+
+This sends one copy, as it is now. To keep a group up to date with what you change
+later, use [a live copy](groups.md#share-a-project-live-or-snapshot) instead.
+
+A project is for one group at most once it is shared live or came from a group, because
+what that group writes becomes part of it and would go out with your next change. You
+can still send any group a one-time copy, since you read exactly what goes each time.
 
 1. Open the project and press **Share**. Choose a [group](groups.md) from the
    list. You can pick any group where you can add things, regardless of which
@@ -428,7 +441,9 @@ copy up to date. Any edits they made to the earlier note are kept as
 **My changed copy**. If the note was switched off, the new version and
 the edited copy both stay off. If the project has no room for both copies,
 free a space and press **Get it** again. Your edits stay where they are
-until the update succeeds. Choose another group to share a separate copy.
+until the update succeeds. Choose another group to share a separate copy. If the
+project is for one group and you send a copy to another, the page reminds you that
+people in the first one may have written parts of it.
 
 **Stop sharing** asks for confirmation. It withdraws that group's document.
 It cannot recall a copy someone has already kept. Helpers on computers that

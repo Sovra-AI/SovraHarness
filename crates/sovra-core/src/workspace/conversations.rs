@@ -221,7 +221,7 @@ impl WorkspaceState {
 
     /// The workflow the latest message is about: the one beside the open chat, with the
     /// mark for it on. A message that brought files is about the files.
-    fn open_workflow(&self) -> Option<&crate::workflows::WorkflowId> {
+    pub(super) fn open_workflow(&self) -> Option<&crate::workflows::WorkflowId> {
         let brought_files = self
             .messages
             .iter()
@@ -247,9 +247,7 @@ impl WorkspaceState {
         // A request for just the project's documents uses the scoped reader
         // for this turn even if a team or an earlier attachment is present.
         let linked = self.is_project_document_request(prompt);
-        let context = crate::ConversationContext::before_current_turn(&self.messages)
-            .in_project(self.chat_project())
-            .beside_workflow(self.open_workflow());
+        let context = self.turn_context();
         if team.is_some() && !linked && !self.is_local_project_request(prompt) {
             return Command::Teams(crate::teams::TeamCommand::Run {
                 session_id: self.session_id.clone(),

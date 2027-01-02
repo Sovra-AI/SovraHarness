@@ -3,8 +3,11 @@
 
 use super::*;
 use sovra_core::file_index::{FileIndex, IndexEvent, IndexStatus};
+use sovra_core::group::{GroupId, Space};
 use sovra_core::projects::{Project, ProjectCommand, ProjectEvent, SourceKind};
 
+/// Where a shared project came from: one group, and everyone in it.
+const FAMILY: (GroupId, Space) = (GroupId([3; 32]), Space::Group);
 const QUESTION: &str = "What do my files say about the marble worktop?";
 
 impl Fixture {
@@ -319,6 +322,7 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         id: "theirs".into(),
         name: "Kitchen".into(),
         by: "Ann".into(),
+        from: FAMILY,
         shared: "ab".repeat(32),
         text: text.clone(),
     });
@@ -339,6 +343,7 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         id: "theirs".into(),
         name: "Kitchen".into(),
         by: "Ann".into(),
+        from: FAMILY,
         shared: "cd".repeat(32),
         text: text.replace("NOTECODE", "NEWERCODE"),
     });
@@ -358,6 +363,7 @@ fn a_shared_project_carries_its_words_and_is_readable_where_it_lands() {
         id: "theirs".into(),
         name: "Kitchen".into(),
         by: "Ann".into(),
+        from: FAMILY,
         shared: "ef".repeat(32),
         text: "Third version.".into(),
     }));
@@ -396,6 +402,7 @@ fn a_full_project_keeps_local_edits_in_place_until_the_update_can_fit() {
         id: "theirs".into(),
         name: "Kitchen".into(),
         by: "Ann".into(),
+        from: FAMILY,
         shared: version.repeat(32),
         text: format!("Shared {version}"),
     };

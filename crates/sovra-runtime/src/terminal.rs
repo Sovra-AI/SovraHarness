@@ -9,7 +9,7 @@ mod process;
 pub(crate) use durable::{replace_file, set_file_aside};
 pub(crate) use process::{GroupGuard, end_owned_groups, own_group as own_process_group};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -70,6 +70,8 @@ struct Shared {
     unread: AtomicBool,
     /// Approval cards waiting for an answer, by call id.
     waiting: Mutex<HashMap<String, Waiting>>,
+    /// The tasks that run by themselves while web search is off, by their chat.
+    kept_offline: Mutex<HashSet<String>>,
     /// Stop buttons for running commands, by call id.
     running: Mutex<HashMap<String, oneshot::Sender<()>>>,
     events: Sender<Event>,
@@ -198,6 +200,7 @@ impl TerminalRuntime {
             policy: Mutex::new(policy.clone()),
             unread: AtomicBool::new(unread),
             waiting: Mutex::new(HashMap::new()),
+            kept_offline: Mutex::new(HashSet::new()),
             running: Mutex::new(HashMap::new()),
             events,
             login_env: if config.use_login_env {
@@ -233,20 +236,37 @@ impl TerminalRuntime {
         })
     }
 
-    /// The terminal for one conversation turn; `None` when unavailable or switched off.
-    pub(crate) fn access(&self) -> Option<Arc<dyn TerminalAccess>> {
+    /// The terminal for one turn in the chat `session_id`; `None` when unavailable or
+    /// switched off. `keep_offline` is for a task that runs by itself while web search is
+    /// off. It holds for every command of that chat, also one that builds a website.
+    pub(crate) fn access(
+        &self,
+        session_id: &str,
+        keep_offline: bool,
+    ) -> Option<Arc<dyn TerminalAccess>> {
         let shared = self.shared.as_ref()?;
+        if keep_offline {
+            lock(&shared.kept_offline).insert(session_id.to_owned());
+        } else {
+            lock(&shared.kept_offline).remove(session_id);
+        }
         if !lock(&shared.policy).enabled {
             return None;
         }
-        Some(Arc::new(Access(Arc::clone(shared))))
+        Some(Arc::new(Access {
+            shared: Arc::clone(shared),
+            keep_offline,
+        }))
     }
 
     /// Long-lived project builder access; every run still checks the current policy.
     pub(crate) fn project_access(&self) -> Option<Arc<dyn TerminalAccess>> {
-        self.shared
-            .as_ref()
-            .map(|shared| Arc::new(Access(Arc::clone(shared))) as Arc<dyn TerminalAccess>)
+        let shared = Arc::clone(self.shared.as_ref()?);
+        Some(Arc::new(Access {
+            shared,
+            // Each command looks its chat up in `kept_offline`.
+            keep_offline: false,
+        }))
     }
 
     /// A handle chat turns use to tell waiting for the person from the AI going quiet.
@@ -563,7 +583,11 @@ pub(crate) struct CommandRun<'a> {
 
 /// The per-turn handle given to the assistant's tool.
 #[derive(Debug)]
-struct Access(Arc<Shared>);
+struct Access {
+    shared: Arc<Shared>,
+    /// For the helpers of the turn as well, whose commands can carry another chat's id.
+    keep_offline: bool,
+}
 
 /// Marks an approval card expired if the owned waiter is dropped (app shutdown)
 /// while it waits. Dropping the *tool future* (model-response timeout) must not
@@ -634,11 +658,11 @@ struct OwnedCall {
 #[async_trait::async_trait]
 impl TerminalAccess for Access {
     fn host(&self) -> &HostSystem {
-        &self.0.host
+        &self.shared.host
     }
 
     async fn run(&self, request: TerminalRequest) -> TerminalOutcome {
-        let shared = &*self.0;
+        let shared = &*self.shared;
         // Model call ids repeat across turns ("call_0"), so make them unique.
         let serial = shared.next_call.fetch_add(1, Ordering::Relaxed);
         let call_id = if request.call_id.is_empty() {
@@ -669,7 +693,14 @@ impl TerminalAccess for Access {
             Err(message) => return settle(shared, call, CallStatus::FailedToStart { message }),
         };
 
-        let needs_approval = match policy.evaluate(&request.command, shared.host.os) {
+        let keep_offline =
+            self.keep_offline || lock(&shared.kept_offline).contains(&request.session_id);
+        let verdict = if keep_offline {
+            policy.evaluate_kept_offline(&request.command, shared.host.os)
+        } else {
+            policy.evaluate(&request.command, shared.host.os)
+        };
+        let needs_approval = match verdict {
             Verdict::Run(auto) => {
                 call.permission = Permission::Auto(auto);
                 false
@@ -685,7 +716,7 @@ impl TerminalAccess for Access {
         let (parent_alive, parent_dead) = oneshot::channel();
         let (outcome_tx, outcome_rx) = oneshot::channel();
         drop(shared.handle.spawn(run_owned(OwnedCall {
-            shared: Arc::clone(&self.0),
+            shared: Arc::clone(&self.shared),
             request,
             call,
             dir,

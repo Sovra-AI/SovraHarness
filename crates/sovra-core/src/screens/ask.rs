@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ScreenLook;
+use crate::skills::without_shortcuts;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskChoice {
@@ -95,7 +96,8 @@ impl ScreenQuestions {
     }
 
     /// The person's answers as the message their press sends. Questions left alone are
-    /// handed to the model to decide, so nobody has to answer everything.
+    /// handed to the model to decide, so nobody has to answer everything. The model wrote
+    /// the questions and the choices, so no shortcut in them counts as the person's.
     pub fn answer(&self, chosen: impl Fn(usize, usize) -> bool) -> String {
         let mut lines = vec!["/build-ui Here is what I would like:".to_owned()];
         let mut open = false;
@@ -110,13 +112,31 @@ impl ScreenQuestions {
             if picked.is_empty() {
                 open = true;
             } else {
-                lines.push(format!("- {} {}", question.question, picked.join(", ")));
+                lines.push(without_shortcuts(&format!(
+                    "- {} {}",
+                    question.question,
+                    picked.join(", ")
+                )));
             }
         }
         if open {
             lines.push("- You choose the rest.".into());
         }
         lines.join("\n")
+    }
+
+    /// Whether `words` are what a press of this form sends, whatever was chosen in it.
+    pub fn sends(&self, words: &str) -> bool {
+        let said = self.answer(|at, choice| {
+            let question = &self.questions[at];
+            let begins = without_shortcuts(&format!("- {} ", question.question));
+            // A label can have a comma of its own.
+            let label = without_shortcuts(&question.choices[choice].label);
+            (words.lines())
+                .filter_map(|line| line.strip_prefix(&begins))
+                .any(|picked| format!(", {picked}, ").contains(&format!(", {label}, ")))
+        });
+        said == words
     }
 }
 
@@ -173,6 +193,23 @@ mod tests {
         let pressed = form.answer(|question, choice| question == last && choice == 3);
         assert_eq!(chosen_look(&pressed), Some(ScreenLook::Technical));
         assert_eq!(chosen_look("make it bold"), None);
+        for picked in [vec![], vec![(0, 0), (0, 2), (last, 1)], vec![(last, 3)]] {
+            let words = form.answer(|question, choice| picked.contains(&(question, choice)));
+            assert!(form.sends(&words), "{words}");
+            assert!(!form.sends(&format!("{words} and more")));
+        }
+        assert!(!form.sends("Deadlines"));
         assert!(ScreenQuestions { questions: vec![] }.checked().is_err());
+    }
+
+    #[test]
+    fn a_choice_the_model_wrote_never_names_a_skill_in_the_persons_answer() {
+        let form = ScreenQuestions {
+            questions: vec![ask(&["/pay-bills", "Money in/out"])],
+        };
+        assert_eq!(
+            form.answer(|_, _| true),
+            "/build-ui Here is what I would like:\n- What matters\n most? pay-bills, Money in/out"
+        );
     }
 }

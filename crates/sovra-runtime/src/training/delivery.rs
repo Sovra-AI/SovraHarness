@@ -9,7 +9,7 @@
 //!
 //! - Bytes only ever arrive as the answer to this computer's own request. An
 //!   announcement or an offer is a hint and carries a card, never a model.
-//! - The sender is in this computer's current group, checked before and after
+//! - The sender is in the group the question goes to, checked before and after
 //!   every request, and the card names that same group.
 //! - The card is valid before anything is fetched: bounded names, a supported
 //!   shape, and exactly the size that shape implies.
@@ -29,8 +29,8 @@ use sovra_core::{
     group::{DeviceId, GroupId},
     training::{
         LibraryModel, MAX_MODEL_PART_BYTES, MAX_TRAINED_BY_CHARS, ModelAssembly, ModelCard,
-        ModelId, TrainingEngine, TrainingPeerRequest, TrainingPeerResponse, held, model_part,
-        offers, room_for_received,
+        ModelId, TrainingEngine, TrainingPeerRequest, TrainingPeerResponse, WordsOf, held,
+        model_part, offers, room_for_received,
     },
 };
 use tokio::task::JoinError;
@@ -222,7 +222,8 @@ impl Actor {
                 // What it already holds counts as delivered, so a lost
                 // "received" is made up for the next time it asks.
                 self.note_delivered(group, from, &have).await;
-                TrainingPeerResponse::Offered(offers(&self.state.models, group, &have))
+                let me = self.called_in(group).await;
+                TrainingPeerResponse::Offered(offers(&self.state.models, group, &me, &have))
             }
             TrainingPeerRequest::FetchModel { model, offset } => {
                 self.serve_part(group, from, model, offset).await
@@ -245,6 +246,11 @@ impl Actor {
             | TrainingPeerRequest::Submit(_)
             | TrainingPeerRequest::Status => TrainingPeerResponse::Unavailable,
         }
+    }
+
+    /// What this computer is called in `group`, for the cards that go there.
+    async fn called_in(&mut self, group: GroupId) -> String {
+        (self.groups.identity_in(group).await).unwrap_or_else(|| SOMEONE.to_owned())
     }
 
     /// Whether `model` was trained here and is shared with exactly `group`.
@@ -401,6 +407,7 @@ impl Actor {
         let now = self.now_ms();
         let mut to_send = Vec::new();
         for group in groups {
+            let me = self.called_in(group.id).await;
             let Some(entry) = self
                 .state
                 .model(model)
@@ -408,7 +415,7 @@ impl Actor {
             else {
                 continue;
             };
-            let card = entry.card.offered_to(group.id);
+            let card = entry.card.offered_to(group.id, &me);
             let waiting: Vec<DeviceId> = group
                 .peers
                 .iter()
@@ -491,7 +498,10 @@ impl Actor {
         let group = &groups[idx];
         let everyone = (round / len).is_multiple_of(POLL_ALL_EVERY);
         self.poll_round = self.poll_round.wrapping_add(1);
-        self.poll_after = now.saturating_add(POLL_EVERY_MS);
+        // Whoever opens the page hears from every group now, not only from the first.
+        if self.poll_round >= len {
+            self.poll_after = now.saturating_add(POLL_EVERY_MS);
+        }
         self.too_old.retain(|_, until| *until > now);
         let peers: Vec<DeviceId> = group
             .peers
@@ -502,7 +512,7 @@ impl Actor {
         if peers.is_empty() {
             return;
         }
-        let have = held(&self.state.models);
+        let have = held(&self.state.models, group.id);
         let groups = self.groups.clone();
         self.poll_task =
             Some(tokio::runtime::Handle::current().spawn(poll(groups, group.id, peers, have)));
@@ -555,9 +565,12 @@ impl Actor {
         let Offer { group, peer, card } = offer;
         let id = card.id;
         let now = self.now_ms();
-        if self.state.model(id).is_some() {
-            // Already here. Say so, in case the first "received" was lost.
-            self.chore(group, peer, TrainingPeerRequest::Received { model: id });
+        if let Some(held) = self.state.model(id) {
+            // Already here. Say so, in case the first "received" was lost. A group is not
+            // told that this computer has a model of its own or of another group.
+            if held.card.group == Some(group) {
+                self.chore(group, peer, TrainingPeerRequest::Received { model: id });
+            }
             return false;
         }
         if self
@@ -637,7 +650,7 @@ impl Actor {
             return;
         }
         let name = received.name.clone();
-        match self.store_model(received, file).await {
+        match self.store_model(received, file, WordsOf::default()).await {
             Ok(()) => {
                 self.declined.remove(&id);
                 self.state.notice = Some(format!("{name} from {who} is now in Your models."));

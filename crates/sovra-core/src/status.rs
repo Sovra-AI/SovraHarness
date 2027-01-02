@@ -63,6 +63,7 @@ impl RuntimeStatus {
             | Event::Plugins(_)
             | Event::Voice(_)
             | Event::Group(_)
+            | Event::ChatGroup(_)
             | Event::AgUi { .. }
             | Event::FilePrepared(_)
             | Event::ChatHistoryLoaded { .. }

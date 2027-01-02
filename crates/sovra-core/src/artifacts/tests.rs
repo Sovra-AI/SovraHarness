@@ -6,6 +6,7 @@ fn source() -> ArtifactSource {
         message_id: "m".into(),
         author: "Sovra".into(),
         shared_from: String::new(),
+        from_group: None,
     }
 }
 

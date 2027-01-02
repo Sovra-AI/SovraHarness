@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 use sovra_core::artifacts::{ArtifactCommand, ArtifactDraft, ArtifactSource};
 use sovra_core::group::{
-    DetailStatus, FeedFilter, GroupCommand, GroupFeedKind, OpHash, SharedArtifact, SharedDetail,
-    SharedFile, SharedTemplate, Space, check_share,
+    DetailStatus, FeedFilter, GroupCommand, GroupFeedKind, GroupProblem, OpHash, SharedArtifact,
+    SharedDetail, SharedFile, SharedTemplate, Space, check_share,
 };
 use sovra_core::projects::SHARED_PROJECT;
 use sovra_core::{Command, Timestamp, format_relative_time};
@@ -24,7 +24,7 @@ use crate::RuntimeClient;
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, caption};
 
-use super::{InviteMode, heading, now_millis, send, sent, shared_skill, value, words};
+use super::{InviteMode, heading, now_millis, sent, sent_in, shared_skill, value, words};
 
 fn format_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
@@ -356,8 +356,16 @@ impl ModelsView {
                             return;
                         }
                         let caption_or_text = value(&view.groups_form.share, cx);
-                        let space = view.current_space();
                         if let Some(path) = view.groups_form.pending_file_path.clone() {
+                            let Some(space) = view.current_space() else {
+                                view.groups.problem = Some(GroupProblem::Other(
+                                    "Sovra can’t tell who you are in this group, so \
+                                     nothing was sent. Choose who gets it again."
+                                        .into(),
+                                ));
+                                cx.notify();
+                                return;
+                            };
                             let file_name = std::path::Path::new(&path)
                                 .file_name()
                                 .and_then(|s| s.to_str())
@@ -372,7 +380,7 @@ impl ModelsView {
                                 space,
                                 request_id: Some(req),
                             };
-                            if sent(cmd, cx) {
+                            if view.sent_to_shown(cmd, cx) {
                                 view.groups_form.pending_share_request = Some(req);
                                 view.groups_form.share_toast = None;
                             }
@@ -394,7 +402,7 @@ impl ModelsView {
                                 with: view.groups_form.share_with,
                             },
                         };
-                        if sent(command, cx) {
+                        if view.sent_to_shown(command, cx) {
                             let existing = view
                                 .groups
                                 .knowledge
@@ -693,6 +701,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = detail.id;
         let my_person = self.groups.my_person();
         let mine = detail.person.is_some() && detail.person == my_person;
@@ -790,7 +799,7 @@ impl ModelsView {
                             .ghost()
                             .xsmall()
                             .on_click(cx.listener(move |_, _, _, cx| {
-                                send(GroupCommand::Agree { detail: id }, cx);
+                                sent_in(shown, GroupCommand::Agree { detail: id }, cx);
                             })),
                     );
                 }
@@ -818,7 +827,7 @@ impl ModelsView {
                                 .danger()
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.groups_form.confirm_erase = None;
-                                    send(GroupCommand::Erase { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Erase { detail: id }, cx);
                                     cx.notify();
                                 })),
                         )
@@ -838,7 +847,7 @@ impl ModelsView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::Withdraw { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Withdraw { detail: id }, cx);
                                 })),
                         )
                         .child(
@@ -865,6 +874,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = file.id;
         let progress = self.groups.file_progress.get(&id).copied();
         let redacted = matches!(file.status, DetailStatus::Redacted);
@@ -903,12 +913,26 @@ impl ModelsView {
             {
                 card = card.child(caption(format!("Downloading… {pct}%"), cx));
             }
+            if let Some(saved) = self.groups.saved_files.get(&id) {
+                let sentence = saved.sentence();
+                card = card.child(
+                    div()
+                        .id(("groups-file-saved", index))
+                        .role(gpui_kit::Role::Status)
+                        .aria_label(sentence.clone())
+                        .test_support()
+                        .w_full()
+                        .min_w_0()
+                        .child(caption(sentence, cx).w_full().min_w_0().whitespace_normal()),
+                );
+            }
             let mine = file.person.is_some() && file.person == self.groups.my_person();
             let mut actions = h_flex().flex_wrap().gap(t.space.compact).child(
                 design::primary_button(("groups-file-save", index), "Save to Computer…", cx)
                     .xsmall()
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        send(
+                        sent_in(
+                            shown,
                             GroupCommand::SaveFileLocally {
                                 id,
                                 target_path: None,
@@ -931,7 +955,7 @@ impl ModelsView {
                                 ))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     view.groups_form.confirm_erase = None;
-                                    send(GroupCommand::Erase { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Erase { detail: id }, cx);
                                     cx.notify();
                                 })),
                         )
@@ -971,6 +995,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = artifact.id;
         let saved = self.groups_form.imported_ops.contains(&id);
         let excerpt: String = artifact.content.chars().take(240).collect();
@@ -991,6 +1016,7 @@ impl ModelsView {
                 message_id: String::new(),
                 author: artifact.shared_by.clone(),
                 shared_from: artifact.id.to_hex(),
+                from_group: None,
             },
         };
         v_flex()
@@ -1040,7 +1066,7 @@ impl ModelsView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::Withdraw { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Withdraw { detail: id }, cx);
                                 })),
                         )
                     }),
@@ -1058,7 +1084,12 @@ impl ModelsView {
         let t = design::tokens(cx);
         let group_id = self.groups.group.as_ref().map(|g| g.group);
         let uid = live.project_uid.clone();
-        let joined = self.groups_form.joined_projects.contains(&uid);
+        // Another group, or other people in this one, can share the same project.
+        let space = live.space;
+        let key = group_id.map(|group| (group, space, uid.clone()));
+        let latest = live.latest_op;
+        let copy = (key.as_ref()).and_then(|key| self.groups_form.joined_projects.get(key));
+        let joined = copy == Some(&latest);
         let meta = format!(
             "Live project · {} · {} · {} cards, {} notes, {} files",
             live.shared_by,
@@ -1083,28 +1114,29 @@ impl ModelsView {
                 h_flex().gap(t.space.compact).child(
                     design::primary_button(
                         ("groups-project-join-live", index),
-                        if joined {
-                            "Joined ✓"
-                        } else {
-                            "Join Live Project"
+                        match copy {
+                            Some(_) if joined => "Joined ✓",
+                            Some(_) => "Update my copy",
+                            None => "Join Live Project",
                         },
                         cx,
                     )
                     .small()
                     .disabled(joined || group_id.is_none())
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        let Some(group) = group_id else { return };
-                        if view.groups_form.joined_projects.contains(&uid) {
+                        let Some(key) = key.clone() else { return };
+                        if view.groups_form.joined_projects.get(&key) == Some(&latest) {
                             return;
                         }
                         if sent(
                             GroupCommand::JoinLiveProject {
-                                group,
+                                group: key.0,
+                                space,
                                 project_uid: uid.clone(),
                             },
                             cx,
                         ) {
-                            view.groups_form.joined_projects.insert(uid.clone());
+                            view.groups_form.joined_projects.insert(key, latest);
                         }
                         cx.notify();
                     })),
@@ -1128,6 +1160,7 @@ impl ModelsView {
         let by = artifact.shared_by.clone();
         let text = artifact.content.to_string();
         let version = id.to_hex();
+        let from = (self.groups.group.as_ref()).map(|group| (group.group, artifact.space));
         v_flex()
             .id(("groups-snapshot-project", index))
             .test_support()
@@ -1155,8 +1188,9 @@ impl ModelsView {
                     cx,
                 )
                 .small()
-                .disabled(joined)
+                .disabled(joined || from.is_none())
                 .on_click(cx.listener(move |view, _, _, cx| {
+                    let Some(from) = from else { return };
                     if view.groups_form.imported_ops.contains(&id) {
                         return;
                     }
@@ -1164,6 +1198,7 @@ impl ModelsView {
                         id: local_id.clone(),
                         name: name.clone(),
                         by: by.clone(),
+                        from,
                         shared: version.clone(),
                         text: text.clone(),
                     });
@@ -1183,6 +1218,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = design::tokens(cx);
+        let shown = self.shown_group();
         let id = shared.id;
         let added = self.groups_form.imported_ops.contains(&id);
         let (title, kind, label, added_label) = match &shared.template {
@@ -1253,7 +1289,7 @@ impl ModelsView {
                                 .ghost()
                                 .xsmall()
                                 .on_click(cx.listener(move |_, _, _, cx| {
-                                    send(GroupCommand::Withdraw { detail: id }, cx);
+                                    sent_in(shown, GroupCommand::Withdraw { detail: id }, cx);
                                 })),
                         )
                     }),

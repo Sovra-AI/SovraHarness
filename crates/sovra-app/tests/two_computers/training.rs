@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use sovra_core::group::DeviceId;
+use sovra_core::group::{DeviceId, GroupId};
 use sovra_core::training::{
     BaseModel, HardwareInfo, HelpingPhase, LibraryModel, ModelId, ModelOrigin, SAMPLE_TEXT,
     TrainingBase, TrainingCommand, TrainingEngine as _, TrainingEvent, TrainingPhase, TrainingPlan,
@@ -121,7 +121,8 @@ impl Computer {
     }
 }
 
-async fn join(host: &Computer, helper: &Computer) {
+/// The group they are in afterwards.
+async fn join(host: &Computer, helper: &Computer) -> GroupId {
     host.send(GroupCommand::Create {
         name: "Training group".into(),
         your_name: "Host".into(),
@@ -151,12 +152,13 @@ async fn join(host: &Computer, helper: &Computer) {
         })
         .await;
     host.roster("host sees helper", |state| state.people.len() == 2)
-        .await;
+        .await
+        .group
 }
 
 /// The Quick try settings for `base` on the built-in sample, with `rounds`
 /// rounds and nothing that could end the run early.
-fn plan(name: &str, base: BaseModel, rounds: u32, with_group: bool) -> TrainingPlan {
+fn plan(name: &str, base: BaseModel, rounds: u32, group: Option<GroupId>) -> TrainingPlan {
     let mut settings = TrainingSettings::recommended(
         TrainingPreset::Quick,
         base.architecture(),
@@ -172,13 +174,13 @@ fn plan(name: &str, base: BaseModel, rounds: u32, with_group: bool) -> TrainingP
         source: TrainingSource::Sample,
         preset: None,
         settings,
-        with_group,
+        group,
     }
 }
 
 /// A Starter run long enough that it is still going when the test ends.
-fn long_run(with_group: bool) -> TrainingPlan {
-    plan("Long run", BaseModel::Starter, 100_000, with_group)
+fn long_run(group: Option<GroupId>) -> TrainingPlan {
+    plan("Long run", BaseModel::Starter, 100_000, group)
 }
 
 /// The round the saved run on disk has reached, read the way the app reads it.
@@ -214,7 +216,7 @@ fn device(key: u8) -> DeviceId {
 async fn a_group_trains_a_small_model_together_and_both_computers_get_it() {
     let host = Computer::configured("training-together-host", 97, &[], true, true);
     let helper = Computer::configured("training-together-helper", 98, &[], true, true);
-    join(&host, &helper).await;
+    let group = join(&host, &helper).await;
     // The helper's only part in this: it turned "Help the group train" on.
     helper.permit(true).await;
 
@@ -222,7 +224,7 @@ async fn a_group_trains_a_small_model_together_and_both_computers_get_it() {
         "Garden writer",
         BaseModel::Small,
         160,
-        true,
+        Some(group),
     ))));
     let started = host
         .training_state(|state| state.phase == TrainingPhase::Running && state.sharing.is_some())
@@ -356,12 +358,12 @@ async fn a_group_trains_a_small_model_together_and_both_computers_get_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
+async fn a_shared_run_gives_no_work_after_a_restart_until_it_is_resumed() {
     let host = Computer::configured("training-restart-host", 95, &[], true, true);
     let helper = Computer::configured("training-restart-helper", 96, &[], true, true);
-    join(&host, &helper).await;
+    let group = join(&host, &helper).await;
     helper.permit(true).await;
-    host.training(TrainingCommand::Start(Box::new(long_run(true))));
+    host.training(TrainingCommand::Start(Box::new(long_run(Some(group)))));
     let shared = host
         .training_state(|state| state.sharing.is_some() && state.helped_rounds >= 1)
         .await;
@@ -387,7 +389,7 @@ async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
         .await;
     assert!(
         restored.sharing.is_none(),
-        "sharing starts off after restart"
+        "sharing waits for Resume after a restart"
     );
     assert_eq!(restored.progress.rounds, durable_round);
 
@@ -402,8 +404,11 @@ async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
         })
         .await;
 
-    // Asking by hand gets nothing: a restart is not a new "train with my group".
-    helper.training(TrainingCommand::Help(device(95)));
+    // Asking by hand gets nothing: nobody has pressed Resume.
+    helper.training(TrainingCommand::Help {
+        group,
+        device: device(95),
+    });
     // A remembered route can take the production request's full 60 seconds to
     // expire after a restart. Let its result reach the actor before asserting it.
     let refused = helper
@@ -439,6 +444,14 @@ async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
     assert_eq!(after.helped_rounds, 0);
     assert_eq!(saved_round(&saved_at), durable_round);
 
+    // Resume goes on with the group the run was started with.
+    reopened.training(TrainingCommand::Resume);
+    let resumed = reopened
+        .training_within(LEARN, |state| state.helped_rounds >= 1)
+        .await
+        .expect("the group helps again");
+    assert_eq!(resumed.sharing, Some(group));
+
     let _reopened = reopened.shut_down().await;
     let _helper = helper.shut_down().await;
     drop(kept);
@@ -448,9 +461,9 @@ async fn restarting_a_shared_run_does_not_resume_sharing_or_accept_work() {
 async fn leaving_the_group_stops_helping_without_a_separate_stop_command() {
     let host = Computer::configured("training-leave-host", 93, &[], true, true);
     let helper = Computer::configured("training-leave-helper", 94, &[], true, true);
-    join(&host, &helper).await;
+    let group = join(&host, &helper).await;
     helper.permit(true).await;
-    host.training(TrainingCommand::Start(Box::new(long_run(true))));
+    host.training(TrainingCommand::Start(Box::new(long_run(Some(group)))));
     helper
         .training_state(|state| helping(state, |help| help.accepted_rounds >= 1))
         .await;
@@ -516,9 +529,9 @@ async fn leaving_the_group_stops_helping_without_a_separate_stop_command() {
 async fn sharing_and_helping_require_consent_save_before_ack_and_stop_on_request() {
     let host = Computer::configured("training-host", 91, &[], true, true);
     let helper = Computer::configured("training-helper", 92, &[], true, true);
-    join(&host, &helper).await;
+    let group = join(&host, &helper).await;
     let host_id = device(91);
-    helper.training(TrainingCommand::Start(Box::new(long_run(false))));
+    helper.training(TrainingCommand::Start(Box::new(long_run(None))));
     helper
         .training_state(|state| state.progress.rounds >= 1)
         .await;
@@ -529,7 +542,10 @@ async fn sharing_and_helping_require_consent_save_before_ack_and_stop_on_request
     let own_bytes = std::fs::read(own.saved_at.as_ref().unwrap()).unwrap();
 
     // Merely joining the group, or asking to help, starts no work on the host.
-    helper.training(TrainingCommand::Help(host_id));
+    helper.training(TrainingCommand::Help {
+        group,
+        device: host_id,
+    });
     let waiting = helper
         .training_state(|state| helping(state, |help| help.notice.is_some()))
         .await;
@@ -541,7 +557,7 @@ async fn sharing_and_helping_require_consent_save_before_ack_and_stop_on_request
 
     // A general group permission cannot silently expose a local-only run.
     host.permit(true).await;
-    host.training(TrainingCommand::Start(Box::new(long_run(false))));
+    host.training(TrainingCommand::Start(Box::new(long_run(None))));
     let private = host
         .training_state(|state| state.progress.rounds >= 3)
         .await;
@@ -562,12 +578,11 @@ async fn sharing_and_helping_require_consent_save_before_ack_and_stop_on_request
     assert_eq!(asked.helping.as_ref().unwrap().accepted_rounds, 0);
 
     // Only "train with my group" lets the helper in.
-    host.training(TrainingCommand::Start(Box::new(long_run(true))));
+    host.training(TrainingCommand::Start(Box::new(long_run(Some(group)))));
     let shared = host.training_state(|state| state.sharing.is_some()).await;
     assert!(
         shared
-            .group
-            .as_ref()
+            .group(group)
             .is_some_and(|group| group.peers.len() == 1)
     );
     let helped = helper

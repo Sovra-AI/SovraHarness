@@ -215,6 +215,11 @@ pub struct Unfinished {
     /// What the conversation shows instead, when that differs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shown: Option<String>,
+    /// The skills kept for the developer that they named in it themselves. The request
+    /// alone does not say who wrote which word. Empty in a record of an earlier
+    /// version: they name the skill once more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<String>,
     pub ended: Ended,
     pub history: History,
     /// This turn's steps, oldest first.
@@ -279,6 +284,7 @@ impl Unfinished {
             turn,
             request: cut_bytes(request, MAX_PROMPT_BYTES),
             shown: shown.map(|shown| cut_bytes(shown, MAX_PROMPT_BYTES)),
+            named: Vec::new(),
             ended: Ended::Unknown,
             history,
             steps: Vec::new(),

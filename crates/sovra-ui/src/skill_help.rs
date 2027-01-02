@@ -153,6 +153,7 @@ const fn primary_action_label(action: SkillAction) -> &'static str {
     match action {
         SkillAction::Groups(_) => "Open Groups",
         SkillAction::NewChat => "Start fresh chat",
+        SkillAction::ChatGroup => "Choose for this chat",
         SkillAction::Models => "Open Models",
         SkillAction::Connections | SkillAction::ConnectService => "Open Connections",
         SkillAction::Plugins | SkillAction::InstallPlugin => "Open Plugins",

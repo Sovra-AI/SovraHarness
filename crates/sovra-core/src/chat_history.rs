@@ -362,6 +362,12 @@ pub struct ChatThread {
     /// Who answers in this chat. Missing on older saved chats, which stay ordinary.
     #[serde(default)]
     pub room: crate::teams::TeamRoom,
+    /// Whose notes this chat may use. Missing on older saved chats, where nothing was chosen.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::chat_group::ChatFor::is_unchosen"
+    )]
+    pub chat_for: crate::chat_group::ChatFor,
 }
 
 impl ChatThread {
@@ -379,6 +385,7 @@ impl ChatThread {
             messages: Vec::new(),
             deleted_at: None,
             room: crate::teams::TeamRoom::ordinary(),
+            chat_for: crate::chat_group::ChatFor::Unchosen,
         }
     }
 
@@ -401,7 +408,15 @@ impl ChatThread {
             messages: Vec::new(),
             deleted_at: None,
             room: crate::teams::TeamRoom::ordinary(),
+            chat_for: crate::chat_group::ChatFor::Unchosen,
         }
+    }
+
+    /// Makes a chat that nothing was asked in the one where a task is run.
+    pub(crate) fn be_of_task(&mut self, schedule_id: &str, name: String) {
+        self.kind = ConversationKind::Scheduled;
+        self.schedule_id = Some(schedule_id.to_owned());
+        self.title = name;
     }
 
     /// True if this thread has not been soft-deleted.
@@ -415,6 +430,7 @@ impl ChatThread {
             && (self.title == NEW_CHAT_TITLE || self.title.trim().is_empty())
             && self.kind == ConversationKind::Chat
             && self.room.is_ordinary()
+            && self.chat_for.is_unchosen()
     }
 
     /// Returns true if the thread matches the active bucket (`Chats` vs `Scheduled`) and search query.

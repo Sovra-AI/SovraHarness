@@ -139,7 +139,9 @@ closes it too. Then, in this order:
   its next step"); only while it works does a line say so, with **Stop and switch**.
 - **Saving your work**: one line says **All saved** or how many files changed since the
   last save (click it to see which). **Save a checkpoint…** saves every change (a git
-  commit of the whole project) with a few words about it. **Try an idea on a new branch…**
+  commit of the whole project) with a few words about it. Unlike
+  [the saves Sovra makes for sessions' own copies](coding-agents.md#what-the-password-check-does-not-see),
+  it does not look for passwords in the files. **Try an idea on a new branch…**
   switches this folder to a new Git branch. Everyone working directly in the
   folder sees that branch. For a separate folder, give the session its own copy.
 - **Advanced**, closed until you press it: **Helper style** (OpenCode's agents such as
@@ -260,7 +262,14 @@ only when a task matches.
 
 To use a skill directly, write `@` and its folder name in your request
 (`@release ship 1.2`). A skill without a `description`, or with
-`disable-model-invocation: true`, is only used when you name it. When two folders
+`disable-model-invocation: true`, is only used in a request that names it: the helper
+can neither open it nor read its files otherwise. The same goes for a skill from the
+**Skills** page with **Use it on its own when a request fits** off. Only words you typed
+name such a skill: your message, your goal, or what you add after a command. An `@` in
+another session's message, in a command file, in Sovra's review of a goal or in a line
+that starts with `>` does not, and neither does one in words from Chat that a button, a
+task or the AI wrote. A skill you switched off on the **Skills** page is not
+used in Code. When two folders
 hold a skill with the same name, the project's `.opencode` copy wins. Files over
 256 KB are ignored, and a rule that denies `skill` for a name hides that skill.
 
@@ -283,6 +292,13 @@ The helper can also search what Sovra remembers about you and your work (the sam
 memory the chat uses) with its `search_knowledge` tool. It searches the way chat
 does, by meaning as well as by words, and finds nothing while remembering is
 switched off. It only reads; nothing is written to memory from the Code tab.
+Notes from a [group](groups.md#use-a-group-in-a-chat) are found only when every
+project linked to this coding project is shared live with the same one group, and
+then only that group's. Otherwise no group is used or asked. A session uses the notes
+of one group at most, also after a restart. If its projects are for another group later,
+the helper gets no group's notes and tells you that a new session can use them. Agents
+in one project hear of each other only when they were given the same group's notes, or
+none.
 Whoever does the coding has this search (see
 [Choose who does the coding](#choose-who-does-the-coding)).
 
@@ -784,7 +800,8 @@ project called System Monitoring.”
    Chat pauses. You can **Try again** or **Cancel** to edit your words.
 3. In **Review your project**, check the suggested subfolder, helper and
    editable request. The request includes recent chat context and any research
-   with its sources. Remove anything you don’t want to share before pressing
+   with its sources. Answers that used a group's notes are left out, and the
+   request says so. Remove anything you don’t want to share before pressing
    **Start**. Confirm making the new folder when asked. If you have another
    draft in Code, finish it first and use **Review in Code** from Chat.
 
@@ -807,7 +824,20 @@ Talk that only mentions code
 ("how do I start a project?") stays in chat. If the chat helper understands you want to
 make software in words Sovra did not catch, its reply has an **Open in Code** button
 that takes the same path. A Pi chat card's **Build a project** does the same, carrying
-whatever you have typed. The rules are in `sovra-core/src/code/entry.rs`. Click the model name at the bottom left to
+whatever you have typed.
+
+**What a group shared stays in the chat.** The folder you choose can be for other people,
+so Code is not given an answer that used a group's notes, nor a button in it. What you
+typed goes along. **Open in Code** under such an answer starts with your own question, and
+with the board that the button's card names. The Start page says when something was left
+out: tell the helper yourself what it needs from there. When the message box holds such
+words that you did not type, a Code shortcut does not send them and says why.
+
+**Only what you type can run something in Code.** In words that a button, a task or the AI
+wrote, `!command`, `/command` and `@skill` are passed on as plain words. Type them yourself
+to use them.
+
+The rules are in `sovra-core/src/code/entry.rs` and `sovra-core/src/workspace/for_code.rs`. Click the model name at the bottom left to
 change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.

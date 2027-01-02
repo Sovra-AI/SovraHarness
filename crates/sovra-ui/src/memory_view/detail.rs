@@ -3,11 +3,14 @@
 //! the place of the page otherwise.
 
 use super::*;
+use sovra_core::group::GroupCommand;
 use sovra_core::{EpisodeKind, MemoryConnectionReason, MemoryDetail, MemorySourceQuery};
 
 /// The group a detail can be shared with, and what this person is called there.
 struct ShareWith {
     group: String,
+    /// This computer is in no other group, so there is nothing to choose.
+    only: bool,
     your_name: String,
 }
 
@@ -829,6 +832,7 @@ impl MemoryView {
         match your_name {
             Some(your_name) if may => Ok(ShareWith {
                 group: group.name.clone(),
+                only: groups.memberships.len() == 1,
                 your_name,
             }),
             Some(_) | None => Err(NoShare::OnlyReads(group.name.clone())),
@@ -895,6 +899,27 @@ impl MemoryView {
             .cloned()
             .unwrap_or_else(|| worded.clone());
         let topics = sovra_core::group::shareable_topics(&detail.fact.entities, &with.your_name);
+        let choose = move |view: &mut Self, cx: &mut Context<Self>| {
+            let item = crate::group_share_sheet::ShareItem::Note {
+                label: "detail".into(),
+                text: worded.clone(),
+                about: topics.clone(),
+            };
+            view.models.update(cx, |_, cx| {
+                cx.emit(crate::models_view::OpenShareSheet(item));
+            });
+        };
+        // The group on screen is only the one that was looked at last.
+        if !with.only {
+            let share = design::resting(
+                design::calm_button("memory-share", "Share…", cx)
+                    .accessibility_label("Choose a group, circle or person to share with"),
+                self.changes.loading,
+                cx,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| choose(view, cx)));
+            return (Some(design::in_sight(share).into_any_element()), None);
+        }
         let share = design::resting(
             design::calm_button("memory-share", "Share", cx)
                 .accessibility_label(format!("Share with {}", with.group)),
@@ -914,16 +939,7 @@ impl MemoryView {
         }));
         let choose = Self::quiet_press("memory-share-sheet", "Share it somewhere else", cx)
             .accessibility_label("Choose a group, circle or person to share with")
-            .on_click(cx.listener(move |view, _, _, cx| {
-                let item = crate::group_share_sheet::ShareItem::Note {
-                    label: "detail".into(),
-                    text: worded.clone(),
-                    about: topics.clone(),
-                };
-                view.models.update(cx, |_, cx| {
-                    cx.emit(crate::models_view::OpenShareSheet(item));
-                });
-            }));
+            .on_click(cx.listener(move |view, _, _, cx| choose(view, cx)));
         (
             Some(design::in_sight(share).into_any_element()),
             Some(h_flex().child(design::in_sight(choose)).into_any_element()),
@@ -1085,13 +1101,15 @@ impl MemoryView {
         let Some(on_its_way) = self.on_its_way(&text, goes_to, cx) else {
             return;
         };
-        let sent = cx.global::<RuntimeClient>().0.send(Command::Group(
-            sovra_core::group::GroupCommand::Share {
-                text,
-                about: topics.to_vec(),
-                with,
-            },
-        ));
+        let share = GroupCommand::Share {
+            text,
+            about: topics.to_vec(),
+            with,
+        };
+        let sent = (cx.global::<RuntimeClient>().0).send(Command::Group(GroupCommand::In {
+            group: on_its_way.group,
+            command: Box::new(share),
+        }));
         match sent {
             Ok(()) => {
                 self.unsay(Spot::Detail, cx);

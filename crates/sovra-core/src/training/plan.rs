@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::swarm::learn::scavenger::GridSettings;
+use crate::{group::GroupId, swarm::learn::scavenger::GridSettings};
 
 use super::{
     Architecture, BaseModel, HardwareInfo, ModelId, TrainingEngineKind, TrainingError, sample,
@@ -725,9 +725,10 @@ pub struct TrainingPlan {
     /// `None` once any setting differs from a preset.
     pub preset: Option<TrainingPreset>,
     pub settings: TrainingSettings,
-    /// Let the group's computers help with this text, and give everyone in the
-    /// group the finished model. Only this explicit choice shares the text.
-    pub with_group: bool,
+    /// Let the computers of this group help with this text, and give everyone in the
+    /// group the finished model. Only this explicit choice shares the text, and only
+    /// with the group it names.
+    pub group: Option<GroupId>,
 }
 
 /// Checks a model name: 1 to 60 characters, no line breaks or control characters.
@@ -748,7 +749,7 @@ pub fn check_name(name: &str) -> Result<(), TrainingError> {
 impl TrainingPlan {
     /// What the page starts with: the sample, the model this computer is
     /// comfortable with, and Balanced. Pressing Start is all that is left to do.
-    pub fn recommended(hardware: &HardwareInfo, with_group: bool) -> Self {
+    pub fn recommended(hardware: &HardwareInfo, group: Option<GroupId>) -> Self {
         let model = hardware.recommended_model();
         let preset = TrainingPreset::Balanced;
         Self {
@@ -762,7 +763,7 @@ impl TrainingPlan {
                 SAMPLE_TEXT.len(),
                 hardware,
             ),
-            with_group: with_group && model.info().group_capable,
+            group: group.filter(|_| model.info().group_capable),
         }
     }
 
@@ -779,7 +780,7 @@ impl TrainingPlan {
         }
         self.source.validate()?;
         self.settings.validate(architecture)?;
-        if self.with_group && !architecture.group_capable() {
+        if self.group.is_some() && !architecture.group_capable() {
             return Err(TrainingError::InvalidSetting(
                 "This model is too large for the group's computers to help train. Turn off Train with my group, or choose a smaller model. Your group can still be given the finished model.".into(),
             ));
@@ -796,7 +797,7 @@ impl TrainingPlan {
             source: self.source.summary(text_len),
             preset: self.preset,
             settings: self.settings.clone(),
-            with_group: self.with_group,
+            with_group: self.group.is_some(),
         }
     }
 }
@@ -812,6 +813,8 @@ pub struct TrainingPlanSummary {
     pub source: SourceSummary,
     pub preset: Option<TrainingPreset>,
     pub settings: TrainingSettings,
+    /// Whether the run was started with a group. Which one stands beside the saved run,
+    /// as [`super::RunGroup`]: an older Sovra reads this shape.
     pub with_group: bool,
 }
 

@@ -670,6 +670,10 @@ fn no_shortcut_gives_back_words_that_were_taken(cx: &mut TestAppContext) {
                             "Add folders on the computer itself. From your phone you can look \
                              through the folders that are already here, and search in them.",
                         )
+                        | (
+                            "chat-group",
+                            "Choose which group this chat uses on the computer.",
+                        )
                 ) =>
             {
                 assert_eq!(holds(&desk, cx), before, "{text} took words");

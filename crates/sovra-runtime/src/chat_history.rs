@@ -786,6 +786,12 @@ pub(crate) mod tests {
             Some(messages.iter().map(|line| line.text.clone()).collect())
         }
 
+        /// The group whose words the last line of this chat can hold.
+        pub(crate) fn last_from(&self, chat: &str) -> Option<sovra_core::chat_group::FromGroup> {
+            let threads = self.threads.lock().unwrap();
+            threads.get(chat)?.messages.last()?.from_group()
+        }
+
         fn works(&self) -> Result<(), MemoryError> {
             if self.mended.load(std::sync::atomic::Ordering::SeqCst) {
                 Ok(())

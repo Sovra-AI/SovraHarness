@@ -440,3 +440,56 @@ async fn making_a_new_screen_never_rewrites_an_older_one() {
         .await
         .expect("changed");
 }
+
+/// The AI writes a screen's text from a group's notes. Another chat's AI that looks a
+/// screen up by name must not read them there, nor put a second group's into it.
+#[tokio::test]
+async fn a_screen_written_with_a_groups_notes_is_read_only_for_that_group() {
+    use sovra_core::chat_group::{FromGroup, LEFT_OUT, SeenBy};
+    use sovra_core::group::GroupId;
+    let from = |group: u8| {
+        Some(FromGroup {
+            group: GroupId([group; 32]),
+            seen_by: SeenBy::Everyone,
+        })
+    };
+    let (family, work) = (from(1), from(2));
+    let runtime = Desk::new().runtime;
+    for chat in ["office", "plain"] {
+        runtime.tried().note(&RemoteCall {
+            session_id: chat.into(),
+            ..looked()
+        });
+    }
+    let change = |screen: &str| ScreenChange {
+        screen: screen.into(),
+        title: Some("Changed".into()),
+        ..serde_json::from_value(json!({})).expect("empty change")
+    };
+    let built = (runtime.maker(family).build("chat", draft()).await).expect("built");
+    let kept = runtime.inner.artifacts.get(&built.id).await.expect("kept");
+    assert_eq!(kept.source.from_group(), family);
+    for turn in [work, None] {
+        let other = runtime.maker(turn);
+        for asked in ["My cases", built.id.as_str()] {
+            let refused = other.read("office", asked).await.expect_err("left out");
+            assert_eq!(refused, LEFT_OUT);
+            let refused = other.change("office", change(asked)).await;
+            assert_eq!(refused.expect_err("left out"), LEFT_OUT);
+        }
+        let none = other.read("office", "Shopping").await.expect_err("none");
+        assert!(!none.contains("My cases"), "{none}");
+    }
+    let family_reads = runtime.maker(family).read("home", &built.id).await;
+    assert!(family_reads.is_ok());
+
+    // One that holds nobody's words holds a group's once a chat for it changes it.
+    let plain = (runtime.maker(None).build("plain", draft()).await).expect("built");
+    (runtime
+        .maker(work)
+        .change("office", change(&plain.id))
+        .await)
+        .expect("changed");
+    let kept = runtime.inner.artifacts.get(&plain.id).await.expect("kept");
+    assert_eq!(kept.source.from_group(), work);
+}

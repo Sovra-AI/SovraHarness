@@ -56,6 +56,11 @@ twice) and often a tick box and a search box. What you add stays with that scree
 the screen says so and **Ask Sovra to fix it** appears. When you ask in the chat to change a screen
 that is open, Sovra changes it without asking its questions again.
 
+A button can also put words in the message box for you to send. Sovra's AI wrote them, so a
+shortcut such as `/pay-bills` arrives without its `/`. A message that still holds them does not
+count as typed by you, so it cannot name
+[a skill that only you start](skills-and-file-knowledge.md).
+
 When a button on a screen would change something in a service, Sovra shows what will be sent and
 waits for **Allow this once**. When the number of a record matches one record the service listed,
 the question gives its name too. After the change the screen loads its information again.

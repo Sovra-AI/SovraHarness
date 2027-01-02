@@ -275,3 +275,45 @@ async fn the_chats_that_were_written_are_found_by_their_index() {
     let plan = format!("{plan:?}");
     assert!(plan.contains("chat_thread_session"), "{plan}");
 }
+
+/// Which group a chat is for is read again after a restart, in the list of chats and in
+/// the one chat a phone opens.
+#[tokio::test]
+async fn the_group_a_chat_is_for_is_kept_with_it() {
+    use sovra_core::chat_group::ChatFor;
+    use sovra_core::group::GroupId;
+    let family = ChatFor::Group(GroupId([7; 32]));
+    let store = empty().await;
+    for (id, chat_for) in [
+        ("home", family),
+        ("mine", ChatFor::JustMe),
+        ("new", ChatFor::Unchosen),
+    ] {
+        let mut chat = chat(id, 1, 2);
+        chat.chat_for = chat_for;
+        store.save_chat_thread(&chat).await.unwrap();
+    }
+    let kept = async |id: &str| {
+        let listed = store.list_chat_threads(10).await.unwrap();
+        let listed = listed.iter().find(|chat| chat.id == id).unwrap().chat_for;
+        let opened = store.chat_thread(id).await.unwrap().unwrap().chat_for;
+        assert_eq!(listed, opened, "{id}");
+        opened
+    };
+    assert_eq!(kept("home").await, family);
+    assert_eq!(kept("mine").await, ChatFor::JustMe);
+    assert_eq!(kept("new").await, ChatFor::Unchosen);
+
+    // A chat saved before there was a choice has no such field, and one that cannot be
+    // read is for nobody's group.
+    let set = async |change: &str| {
+        let change = format!("UPDATE chat_thread {change} WHERE session_id = $chat_id;");
+        (store.query(&change, ("chat_id", "home".to_owned())))
+            .await
+            .unwrap();
+    };
+    set("UNSET chat_for").await;
+    assert_eq!(kept("home").await, ChatFor::Unchosen);
+    set("SET chat_for = 'no group at all'").await;
+    assert_eq!(kept("home").await, ChatFor::JustMe);
+}

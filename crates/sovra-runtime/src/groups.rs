@@ -14,12 +14,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::Sender;
+use sovra_core::chat_group::{FromGroup, Lender, SeenBy};
 use sovra_core::group::ContentHash;
 use sovra_core::group::GossipHandler;
 use sovra_core::group::check_template;
 use sovra_core::group::{
     AskLimiter, AskRecord, Bytes, GroupCipher, OpHash, SharedHit, Space, check_ask,
-    federated_items_filtered, fold_space_with_membership, log_ask, sealed_aad, spaces_of,
+    fold_space_with_membership, sealed_aad, spaces_of,
 };
 use sovra_core::group::{
     DeviceId, GroupCommand, GroupEvent, GroupGossip, GroupId, GroupNetwork, GroupProblem,
@@ -36,7 +37,9 @@ use sovra_core::group::{
     GroupNetworkSettings, SHORT_CODE_LIFETIME_MS, ShortCodeWindow, check_relay, code_hint,
     code_transcript, format_code, normalise_code, short_auth_string, short_code_secret,
 };
-use sovra_core::projects::{ProjectAudience, ProjectGroup, ProjectPublication, SHARED_PROJECT};
+use sovra_core::projects::{
+    ProjectAudience, ProjectBook, ProjectGroup, ProjectPublication, SHARED_PROJECT,
+};
 use sovra_core::swarm::audit;
 use sovra_core::swarm::ledger::{
     AuditEvent, AuditLedger, Cosignature, SignedCheckpoint, UnsignedEntry,
@@ -44,15 +47,20 @@ use sovra_core::swarm::ledger::{
 use sovra_core::{Event, Timestamp};
 use tokio::sync::{Mutex, RwLock};
 
+use crate::chat_group::Notes;
+
+mod answering;
 mod audit_fleet;
 mod blobs;
 mod files;
+pub(crate) mod live_projects;
 mod remote;
 mod training;
+pub(crate) use answering::AnswerMemory;
 use audit_fleet::GroupFleetAudit;
 use blobs::BlobStore;
 use remote::PendingUpload;
-pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK};
+pub(crate) use training::{BULKY, GroupTraining, PeerReply, QUICK, Standing};
 
 /// Builds the transport once the runtime's reactor is running (iroh needs it). Fails
 /// with what to tell the person: no keychain for the device key, or no network.
@@ -85,6 +93,9 @@ pub struct GroupServices {
     /// Where detached encrypted ciphertexts and file chunks are kept.
     /// `None` keeps them in memory for this session (tests).
     pub blobs_dir: Option<std::path::PathBuf>,
+    /// The person's Downloads folder, where shared files are saved.
+    /// `None` saves only to a place the person picks.
+    pub downloads: Option<std::path::PathBuf>,
 }
 
 impl std::fmt::Debug for GroupServices {
@@ -140,11 +151,6 @@ struct SharedNow {
     live_projects: Vec<sovra_core::group::LiveProjectState>,
 }
 
-/// Opens this computer's own recall when another computer asks (federated recall).
-/// A fresh reader each time, so pausing remembering takes effect at once.
-pub(crate) type LocalMemory =
-    Arc<dyn Fn() -> Option<Arc<dyn sovra_core::MemoryReader>> + Send + Sync>;
-
 /// This computer's currently selected AI, for answering group members' chat jobs
 /// (work handoff). Looked up per job so switching models takes effect at once.
 pub(crate) type LocalModel = Arc<
@@ -160,13 +166,12 @@ pub(crate) struct GroupKnowledge(
     /// For each group this computer is in (by its place in the host): one view
     /// per space its person is in, the whole group first. Helpers read them all.
     Arc<RwLock<std::collections::BTreeMap<u64, VisibleGroup>>>,
-    Arc<std::sync::RwLock<Option<LocalMemory>>>,
-    Arc<std::sync::RwLock<Option<std::sync::Weak<Groups>>>>,
+    Arc<std::sync::RwLock<Option<AnswerMemory>>>,
     Arc<std::sync::RwLock<Option<LocalModel>>>,
     Arc<std::sync::RwLock<Option<crate::training::PeerInbox>>>,
     Arc<std::sync::RwLock<std::collections::BTreeMap<GroupId, std::sync::Weak<Groups>>>>,
     Arc<std::sync::RwLock<Option<std::sync::Weak<Host>>>>,
-    /// Admitted devices per group slot, used to rebuild `8` whenever a roster changes.
+    /// Admitted devices per group slot, used to rebuild `7` whenever a roster changes.
     Arc<std::sync::RwLock<std::collections::BTreeMap<u64, BTreeSet<DeviceId>>>>,
     /// Flat cache of every device currently admitted to any group here (`Router::knows`).
     Arc<std::sync::RwLock<BTreeSet<DeviceId>>>,
@@ -200,22 +205,56 @@ fn space_group_label(
 
 mod knowledge_map;
 
+#[cfg(test)]
 impl GroupKnowledge {
-    fn local_reader(&self) -> Option<Arc<dyn sovra_core::MemoryReader>> {
-        let local = self
-            .1
+    /// One list in each of the named groups, as if it had been shared there.
+    pub(crate) async fn holding(lists: &[(GroupId, &str, &str)]) -> Self {
+        let knowledge = Self::default();
+        for (slot, (group, name, content)) in (0..).zip(lists) {
+            let mut view = KnowledgeView::default();
+            let id = OpHash(group.0);
+            view.artifacts.insert(
+                id,
+                SharedArtifact {
+                    id,
+                    title: format!("{name} list"),
+                    kind: sovra_core::artifacts::ArtifactKind::Checklist,
+                    language: String::new(),
+                    content: (*content).into(),
+                    author: DeviceId([1; 32]),
+                    person: None,
+                    shared_by: "Somebody".into(),
+                    computer: "Somewhere".into(),
+                    shared_at: Timestamp(1),
+                    replaces: Vec::new(),
+                    status: sovra_core::group::DetailStatus::Current,
+                    from_former_member: false,
+                    origin: String::new(),
+                    space: Space::Group,
+                },
+            );
+            knowledge.0.write().await.insert(
+                slot,
+                VisibleGroup {
+                    name: (*name).into(),
+                    id: group.to_hex(),
+                    views: vec![Arc::new(view)],
+                    members: std::collections::BTreeMap::new(),
+                    departments: std::collections::BTreeMap::new(),
+                },
+            );
+        }
+        knowledge
+    }
+}
+
+impl GroupKnowledge {
+    /// Where answers for a group come from: saved details by identity, no search.
+    fn answer_memory(&self) -> Option<AnswerMemory> {
+        self.1
             .read()
             .expect("local memory lock is never poisoned")
-            .clone();
-        local.and_then(|open| open())
-    }
-
-    fn groups(&self) -> Option<Arc<Groups>> {
-        self.2
-            .read()
-            .expect("groups handle lock is never poisoned")
-            .as_ref()
-            .and_then(std::sync::Weak::upgrade)
+            .clone()
     }
 
     /// Whether the project with this id is shared with a group from here.
@@ -232,7 +271,7 @@ impl GroupKnowledge {
     }
 
     fn group(&self, id: &GroupId) -> Option<Arc<Groups>> {
-        self.5
+        self.4
             .read()
             .expect("group registry lock is never poisoned")
             .get(id)
@@ -240,7 +279,7 @@ impl GroupKnowledge {
     }
 
     fn all_groups(&self) -> Vec<(GroupId, Arc<Groups>)> {
-        self.5
+        self.4
             .read()
             .expect("group registry lock is never poisoned")
             .iter()
@@ -249,7 +288,7 @@ impl GroupKnowledge {
     }
 
     fn host(&self) -> Option<Arc<Host>> {
-        self.6
+        self.5
             .read()
             .expect("group host lock is never poisoned")
             .as_ref()
@@ -258,7 +297,7 @@ impl GroupKnowledge {
 
     fn set_admitted(&self, slot: u64, devices: BTreeSet<DeviceId>) {
         let mut by_slot = self
-            .7
+            .6
             .write()
             .expect("admitted-by-slot lock is never poisoned");
         if devices.is_empty() {
@@ -272,91 +311,176 @@ impl GroupKnowledge {
             .collect();
         drop(by_slot);
         *self
-            .8
+            .7
             .write()
             .expect("admitted cache lock is never poisoned") = flat;
     }
 
     fn knows(&self, device: &DeviceId) -> bool {
-        self.8
+        self.7
             .read()
             .expect("admitted cache lock is never poisoned")
             .contains(device)
     }
-    /// Adds group knowledge to a turn that already reads personal memory. Turns
-    /// without a reader (untrusted senders, remembering paused) get none either.
+    /// Adds the notes of one group to a turn that already reads personal memory, and
+    /// of no other group. Turns without a reader (untrusted senders, remembering
+    /// paused) get none either. Every caller has to say which group it is for.
     pub(crate) fn wrap(
         &self,
         inner: Option<Arc<dyn sovra_core::MemoryReader>>,
+        notes: Option<Notes>,
     ) -> Option<Arc<dyn sovra_core::MemoryReader>> {
+        let Some(notes) = notes else {
+            return inner;
+        };
         inner.map(|inner| {
             Arc::new(GroupReader {
                 inner,
                 knowledge: self.clone(),
+                notes,
             }) as Arc<dyn sovra_core::MemoryReader>
         })
     }
 
-    async fn add_to(&self, context: &mut sovra_core::MemoryContext, question: &str) {
+    /// Whether this computer is in `group` now.
+    pub(crate) async fn is_in(&self, group: GroupId) -> bool {
+        match self.group(&group) {
+            Some(groups) => groups.group().await == Some(group),
+            None => false,
+        }
+    }
+
+    /// The groups this computer is in now.
+    pub(crate) async fn my_groups(&self) -> BTreeSet<GroupId> {
+        let all = self.0.read().await;
+        (all.values())
+            .filter_map(|visible| GroupId::from_hex(&visible.id).ok())
+            .collect()
+    }
+
+    /// Who has seen all the notes of `group` that ever were on this computer: everyone
+    /// in it when none was shared with only a part of it. A note that was taken back
+    /// counts too: earlier work can hold its words.
+    pub(crate) async fn notes_seen_by(&self, group: GroupId) -> SeenBy {
+        let id = group.to_hex();
+        let all = self.0.read().await;
+        let mut views = (all.values())
+            .filter(|visible| visible.id == id)
+            .flat_map(|visible| &visible.views)
+            .peekable();
+        if views.peek().is_none() {
+            return SeenBy::Me;
+        }
+        let is_empty = |view: &KnowledgeView| {
+            view.details.is_empty() && view.artifacts.is_empty() && view.unreadable.is_empty()
+        };
+        views
+            .filter(|view| !is_empty(view))
+            .fold(SeenBy::Everyone, |all, view| {
+                all.and(SeenBy::only(view.space))
+            })
+    }
+
+    /// The mark of an answer that may be made from `reads`. Where others see what is
+    /// written it is what they all see. Anywhere else it names those who have seen all
+    /// that came from the group to this computer: its notes, and what others wrote in
+    /// its projects. An AI can have put any of it into the work it reads here.
+    pub(crate) async fn mark_of(&self, reads: FromGroup, book: Option<&ProjectBook>) -> FromGroup {
+        if reads.seen_by != SeenBy::Me {
+            return reads;
+        }
+        let projects = book.map_or(SeenBy::Me, |book| book.others_seen_by(reads.group));
+        FromGroup {
+            seen_by: self.notes_seen_by(reads.group).await.and(projects),
+            ..reads
+        }
+    }
+
+    /// Whether **Ask this group from my chats** is on.
+    pub(crate) async fn asks_its_computers(&self, group: GroupId) -> bool {
+        match self.group(&group) {
+            Some(groups) => groups.inner.lock().await.record.federated.ask,
+            None => false,
+        }
+    }
+
+    /// The groups, of those `allowed`, whose notes on this computer are clearly about
+    /// `question`, best first. It looks only at what is already here: no other
+    /// computer is asked, and nothing but the groups' ids comes back.
+    pub(crate) async fn clearly_about(
+        &self,
+        question: &str,
+        allowed: impl Fn(GroupId, Space) -> bool,
+    ) -> Vec<GroupId> {
+        let mut found: Vec<(usize, GroupId)> = {
+            let views = self.0.read().await;
+            views
+                .values()
+                .filter_map(|group| {
+                    let id = GroupId::from_hex(&group.id).ok()?;
+                    let words = (group.views.iter())
+                        .filter(|view| allowed(id, view.space))
+                        .filter_map(|view| view.clearly_about(question))
+                        .max()?;
+                    Some((words, id))
+                })
+                .collect()
+        };
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, group)| group).collect()
+    }
+
+    /// Searches one group here, and asks its computers when its own switch says so.
+    /// What they answer with was ticked for the whole group, and only a question that the
+    /// whole group may have is sent to them.
+    async fn add_to(&self, context: &mut sovra_core::MemoryContext, question: &str, notes: &Notes) {
+        let id = notes.reads.group.to_hex();
         let (details, artifacts) = {
             let views = self.0.read().await;
-            let mut hits: Vec<(String, String, SharedHit)> = views
-                .values()
-                .flat_map(|g| {
-                    g.views.iter().flat_map(move |view| {
-                        let gid = g.id.clone();
-                        let label = space_group_label(&g.name, view.space, &g.departments);
+            let mut hits: Vec<(String, SharedHit)> = Vec::new();
+            let mut artifact_hits: Vec<(String, sovra_core::group::SharedArtifactHit)> = Vec::new();
+            for g in views.values().filter(|g| g.id == id) {
+                for view in g.views.iter().filter(|view| notes.reads.reads(view.space)) {
+                    let label = space_group_label(&g.name, view.space, &g.departments);
+                    hits.extend(
                         view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS)
                             .into_iter()
-                            .map(move |hit| (gid.clone(), label.clone(), hit))
-                    })
-                })
-                .collect();
-            hits.sort_by(|a, b| b.2.score.total_cmp(&a.2.score));
-            let mut artifact_hits: Vec<(String, String, sovra_core::group::SharedArtifactHit)> =
-                views
-                    .values()
-                    .flat_map(|g| {
-                        g.views.iter().flat_map(move |view| {
-                            let gid = g.id.clone();
-                            let label = space_group_label(&g.name, view.space, &g.departments);
-                            view.search_artifacts_scored(question, ARTIFACT_EVIDENCE_ITEMS)
-                                .into_iter()
-                                .map(move |hit| (gid.clone(), label.clone(), hit))
-                        })
-                    })
-                    .collect();
-            artifact_hits.sort_by(|a, b| b.2.score.total_cmp(&a.2.score));
+                            .map(|hit| (label.clone(), hit)),
+                    );
+                    artifact_hits.extend(
+                        view.search_artifacts_scored(question, ARTIFACT_EVIDENCE_ITEMS)
+                            .into_iter()
+                            .map(|hit| (label.clone(), hit)),
+                    );
+                }
+            }
+            hits.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
+            artifact_hits.sort_by(|a, b| b.1.score.total_cmp(&a.1.score));
             (
                 hits.iter()
-                    .map(|(gid, gname, hit)| evidence(&hit.detail, Some(gid), Some(gname)))
+                    .map(|(name, hit)| evidence(&hit.detail, Some(&id), Some(name)))
                     .collect::<Vec<_>>(),
                 artifact_hits
-                    .into_iter()
+                    .iter()
                     .take(ARTIFACT_EVIDENCE_ITEMS)
-                    .map(|(gid, gname, hit)| {
-                        artifact_evidence(&hit.artifact, Some(&gid), Some(&gname))
-                    })
+                    .map(|(name, hit)| artifact_evidence(&hit.artifact, Some(&id), Some(name)))
                     .collect::<Vec<_>>(),
             )
         };
-        // Query every opted-in group concurrently, not just whichever group happens to be on screen.
-        let all = self.all_groups();
-        let asked: Vec<sovra_core::GroupEvidence> = if all.is_empty() {
-            if let Some(groups) = self.groups() {
-                groups.ask_group(question).await
-            } else {
+        let asked = match self.group(&notes.reads.group) {
+            Some(groups) if notes.may_ask(question) => groups.ask_group(question).await,
+            Some(_) => {
+                if self.asks_its_computers(notes.reads.group).await {
+                    notes.was_not_asked(question);
+                    let before = context
+                        .notice
+                        .take()
+                        .map_or_else(String::new, |it| it + " ");
+                    context.notice = Some(before + NOT_ASKED);
+                }
                 Vec::new()
             }
-        } else {
-            futures::future::join_all(
-                all.into_iter()
-                    .map(|(_, groups)| async move { groups.ask_group(question).await }),
-            )
-            .await
-            .into_iter()
-            .flatten()
-            .collect()
+            None => Vec::new(),
         };
         // Shared details lead; each other kind keeps a place before the rest fills in.
         let mut details = details.into_iter();
@@ -372,6 +496,11 @@ impl GroupKnowledge {
         }
     }
 }
+
+/// What the AI is told when the group's computers were not asked.
+const NOT_ASKED: &str = "The other computers of the group were not asked: this search can \
+hold what only some people there have seen. What they shared with this computer was \
+searched. Say so when the answer may be incomplete because of it.";
 
 /// Shared details that come before anything else in group recall.
 const DETAILS_FIRST: usize = 3;
@@ -445,10 +574,11 @@ fn evidence(
     }
 }
 
-/// Personal recall plus the group's shared details for the same question.
+/// Personal recall plus one group's shared details for the same question.
 struct GroupReader {
     inner: Arc<dyn sovra_core::MemoryReader>,
     knowledge: GroupKnowledge,
+    notes: Notes,
 }
 
 #[async_trait::async_trait]
@@ -459,7 +589,9 @@ impl sovra_core::MemoryReader for GroupReader {
     ) -> Result<sovra_core::MemoryContext, sovra_core::MemoryError> {
         let question = query.text.clone();
         let mut context = self.inner.search(query).await?;
-        self.knowledge.add_to(&mut context, &question).await;
+        self.knowledge
+            .add_to(&mut context, &question, &self.notes)
+            .await;
         Ok(context)
     }
 
@@ -470,7 +602,7 @@ impl sovra_core::MemoryReader for GroupReader {
         let questions: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
         let mut contexts = self.inner.search_batch(queries).await?;
         for (context, question) in contexts.iter_mut().zip(&questions) {
-            self.knowledge.add_to(context, question).await;
+            self.knowledge.add_to(context, question, &self.notes).await;
         }
         Ok(contexts)
     }
@@ -479,12 +611,66 @@ impl sovra_core::MemoryReader for GroupReader {
 #[derive(Clone)]
 pub(crate) struct GroupRuntime {
     pub(crate) summary: tokio::sync::watch::Receiver<String>,
+    now: tokio::sync::watch::Receiver<live_projects::GroupsNow>,
     commands: Sender<GroupCommand>,
     pub(crate) knowledge: GroupKnowledge,
     /// Told once the network of groups is closed; see [`Self::stop`].
     closed: async_channel::Receiver<()>,
     /// Owns every group task; dropping the runtime cancels them all.
-    _tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
+    tasks: Arc<std::sync::Mutex<tokio::task::JoinSet<()>>>,
+}
+
+/// Why no other computer's AI answers a chat turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoLender {
+    /// Borrowing is off in every group.
+    SwitchedOff,
+    /// It is not clear whose computer this chat may go to.
+    NotCertain,
+    /// It is on, and not in the group the chat is for.
+    NotThisGroup,
+    /// It is on in several groups, and the chat is for none of them.
+    Several,
+    /// The message can hold what not everyone in the group has seen.
+    Withheld,
+}
+
+/// Who asked for a turn that no other computer's AI answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AskedBy {
+    /// The person, in a chat of their own.
+    Person,
+    /// A task that runs by itself.
+    Task,
+    /// Somebody who wrote to the person on a linked service.
+    SomebodyElse,
+}
+
+impl NoLender {
+    /// What the person can do about it, when it is about their groups.
+    pub(crate) fn hint(self, asked: AskedBy) -> Option<&'static str> {
+        match self {
+            Self::SwitchedOff => None,
+            Self::NotCertain => match asked {
+                AskedBy::Person => None,
+                AskedBy::Task => Some(
+                    "A scheduled task can't borrow an AI from your groups, because it is not certain which group may read it. Connect an AI in Models, and the task can run.",
+                ),
+                AskedBy::SomebodyElse => Some(
+                    "A message from somebody else can't borrow an AI from your groups, because it is not certain which group may read it. Connect an AI in Models, and Sovra can answer it.",
+                ),
+            },
+            Self::NotThisGroup => Some(
+                "The group this chat is for does not lend you an AI. Connect an AI in Models, or turn on “Borrow an AI when I don't have one” for that group.",
+            ),
+            Self::Several => Some(
+                "More than one of your groups can lend you an AI. Choose the group this chat is for, above the message box, and ask again.",
+            ),
+            Self::Withheld => Some(
+                "No other computer was asked to answer this, because your message can hold what not everyone in your groups may see. Connect an AI in Models, and Sovra can answer it here.",
+            ),
+        }
+    }
 }
 
 /// How long the other computers of a group are given to hear that this one is
@@ -515,6 +701,8 @@ fn spawner(
 /// and decides which group the Groups page is showing.
 struct Host {
     summary: tokio::sync::watch::Sender<String>,
+    /// Told after every change of who is in which group.
+    now: tokio::sync::watch::Sender<live_projects::GroupsNow>,
     shared: Shared,
     /// Where the network choices are saved, and what they are now.
     network_file: Option<std::path::PathBuf>,
@@ -549,7 +737,7 @@ impl Host {
         *self
             .shared
             .knowledge
-            .6
+            .5
             .write()
             .expect("group host lock is never poisoned") = Some(Arc::downgrade(self));
         let mut stores = vec![first];
@@ -594,7 +782,7 @@ impl Host {
         if let Some(id) = groups.group().await {
             self.shared
                 .knowledge
-                .5
+                .4
                 .write()
                 .expect("group registry lock is never poisoned")
                 .insert(id, Arc::downgrade(&groups));
@@ -648,25 +836,6 @@ impl Host {
                 .shown
                 .store(groups.slot == slot, std::sync::atomic::Ordering::SeqCst);
         }
-        // Helpers, training and handed-off work use the group on screen, or the
-        // first one while its person is busy starting another.
-        let mut used = state.at(slot);
-        if let Some(shown) = &used
-            && shown.group().await.is_none()
-        {
-            for groups in &state.groups {
-                if groups.group().await.is_some() {
-                    used = Some(groups.clone());
-                    break;
-                }
-            }
-        }
-        *self
-            .shared
-            .knowledge
-            .2
-            .write()
-            .expect("groups handle lock is never poisoned") = used.as_ref().map(Arc::downgrade);
         self.memberships(state).await;
         if let Some(groups) = state.at(slot) {
             // Remembered across restarts: the app opens on this group again.
@@ -861,7 +1030,7 @@ impl Host {
             self.shared.knowledge.0.write().await.remove(&groups.slot);
             self.shared
                 .knowledge
-                .5
+                .4
                 .write()
                 .expect("group registry lock is never poisoned")
                 .retain(|_, weak| {
@@ -874,6 +1043,8 @@ impl Host {
             state.groups.retain(|kept| kept.slot != groups.slot);
         }
         self.memberships(&state).await;
+        drop(state);
+        self.now.send_modify(live_projects::GroupsNow::changed);
     }
 
     /// The empty place for starting or joining one more group, made if needed.
@@ -1042,6 +1213,20 @@ impl Host {
                 }
             }
             command => {
+                // With more than one group, the one on screen says nothing about which
+                // one this is for.
+                if command.needs_a_group() {
+                    let mut joined = 0;
+                    for groups in &state.groups {
+                        joined +=
+                            usize::from(groups.group().await.is_some() || groups.is_unreadable());
+                    }
+                    if joined > 1 {
+                        drop(state);
+                        self.say(which_group()).await;
+                        return;
+                    }
+                }
                 let shown = state.at(state.shown);
                 drop(state);
                 if let Some(groups) = shown {
@@ -1162,6 +1347,20 @@ fn not_in_that_group() -> GroupProblem {
     GroupProblem::Other("This computer isn't in that group any more.".into())
 }
 
+fn which_group() -> GroupProblem {
+    GroupProblem::Other(
+        "This computer is in more than one group, so nothing was done. Choose the group and try again."
+            .into(),
+    )
+}
+
+/// Nobody can tell who something is for when what it is about is not here.
+fn not_shared_here() -> GroupProblem {
+    GroupProblem::Other(
+        "That is no longer shared with the same people, so nothing was sent or changed.".into(),
+    )
+}
+
 fn one_group_only() -> GroupProblem {
     GroupProblem::Other("This computer can only be in one group. Leave it first.".into())
 }
@@ -1198,6 +1397,7 @@ impl GroupRuntime {
         let (summary_tx, summary) = tokio::sync::watch::channel(
             "Checking this computer’s Sovra groups… Try again in a moment.".to_owned(),
         );
+        let (now_tx, now_rx) = tokio::sync::watch::channel(live_projects::GroupsNow::Starting);
         let knowledge = GroupKnowledge::default();
         if let Some(model) = services
             .as_ref()
@@ -1208,7 +1408,7 @@ impl GroupRuntime {
                 Box::pin(async move { Some(model) })
             });
             *knowledge
-                .3
+                .2
                 .write()
                 .expect("local model lock is never poisoned") = Some(open);
         }
@@ -1223,6 +1423,7 @@ impl GroupRuntime {
             let unavailable_summary = "I couldn’t check this computer’s groups. Open Groups on the computer to try again.";
             let Some(services) = services else {
                 summary_tx.send_replace(unavailable_summary.into());
+                now_tx.send_replace(live_projects::GroupsNow::Unavailable);
                 while let Ok(command) = receiver.recv().await {
                     if matches!(command, GroupCommand::Load) {
                         // Say so instead of leaving "Getting your group ready…".
@@ -1247,6 +1448,7 @@ impl GroupRuntime {
                     Ok(transport) => break transport,
                     Err(why) => {
                         summary_tx.send_replace(unavailable_summary.into());
+                        now_tx.send_replace(live_projects::GroupsNow::Unavailable);
                         tracing::warn!(problem = why.message(), "groups could not start");
                         // Loads that queued while starting were answered by this try;
                         // anything else is told why it can't be done.
@@ -1275,6 +1477,7 @@ impl GroupRuntime {
             let uploads = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
             let host = Arc::new(Host {
                 summary: summary_tx,
+                now: now_tx,
                 network_file: services.network.clone(),
                 network: Mutex::new(network),
                 shared: Shared {
@@ -1285,6 +1488,7 @@ impl GroupRuntime {
                     spawn: spawn.clone(),
                     changed,
                     blobs,
+                    downloads: services.downloads.map(Arc::from),
                     active_pairing,
                     uploads,
                 },
@@ -1331,10 +1535,11 @@ impl GroupRuntime {
         }));
         Self {
             summary,
+            now: now_rx,
             commands,
             knowledge,
             closed,
-            _tasks: tasks,
+            tasks,
         }
     }
 
@@ -1356,7 +1561,7 @@ impl GroupRuntime {
     pub(crate) fn attach_model_unless_given(&self, open: LocalModel) {
         let mut slot = self
             .knowledge
-            .3
+            .2
             .write()
             .expect("local model lock is never poisoned");
         if slot.is_none() {
@@ -1364,45 +1569,61 @@ impl GroupRuntime {
         }
     }
 
-    /// A way to hand a chat turn to a free computer in any group where this
-    /// computer's owner turned that on, preferring one with recently seen peers.
-    pub(crate) async fn work_peer(&self) -> Option<Arc<dyn sovra_core::group::WorkPeer>> {
-        let mut candidates = self.knowledge.all_groups();
-        if candidates.is_empty()
-            && let Some(groups) = self.knowledge.groups()
-            && let Some(id) = groups.group().await
-        {
-            candidates.push((id, groups));
-        }
-        let mut fallback: Option<Arc<Groups>> = None;
-        for (_, groups) in candidates {
+    /// A way to hand a chat turn to a free computer, when this computer's owner turned
+    /// that on. A chat for a group goes to that group's computers only. One that is
+    /// Just me goes to the one group it was turned on for; with several nobody can say
+    /// which was meant, so it goes to none. Where borrowing is off in every group, groups
+    /// have nothing to do with it, and the answer does not speak of them.
+    pub(crate) async fn work_peer(
+        &self,
+        lender: Lender,
+    ) -> Result<Arc<dyn sovra_core::group::WorkPeer>, NoLender> {
+        let mut lenders = Vec::new();
+        for (id, groups) in self.knowledge.all_groups() {
             let inner = groups.inner.lock().await;
-            if inner.record.work.use_group && inner.roster.is_some() {
-                let has_online = !inner.last_seen.is_empty();
-                drop(inner);
-                if has_online {
-                    return Some(
-                        Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>
-                    );
-                }
-                if fallback.is_none() {
-                    fallback = Some(groups);
-                }
+            let lends = inner.record.work.use_group && inner.roster.is_some();
+            drop(inner);
+            if lends {
+                lenders.push((id, groups));
             }
         }
-        if fallback.is_none() {
-            tracing::debug!("work handoff unavailable: no group has borrowed AI enabled");
+        if lenders.is_empty() {
+            return Err(NoLender::SwitchedOff);
         }
-        fallback.map(|groups| Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
+        match lender {
+            Lender::Nobody => return Err(NoLender::NotCertain),
+            Lender::Withheld => return Err(NoLender::Withheld),
+            Lender::Group(group) => lenders.retain(|(id, _)| *id == group),
+            Lender::OnlyOne => {}
+        }
+        match lenders.len() {
+            0 => Err(NoLender::NotThisGroup),
+            1 => {
+                let (_, groups) = lenders.remove(0);
+                Ok(Arc::new(GroupWork(groups)) as Arc<dyn sovra_core::group::WorkPeer>)
+            }
+            _ => Err(NoLender::Several),
+        }
     }
 
-    /// Lets other computers' helpers ask this computer's memory (when the owner allows).
-    pub(crate) fn attach_memory(&self, open: LocalMemory) {
+    /// Lets other computers' helpers ask about details ticked for their group (when
+    /// the owner allows). A correction, removal or pause made meanwhile is told to the
+    /// screen, so the number of details it shows is the number that would be used.
+    pub(crate) fn attach_memory(&self, memory: AnswerMemory, handle: &tokio::runtime::Handle) {
+        let mut changes = memory.changes();
         *self
             .knowledge
             .1
             .write()
-            .expect("local memory lock is never poisoned") = Some(open);
+            .expect("local memory lock is never poisoned") = Some(memory);
+        let knowledge = self.knowledge.clone();
+        spawner(&self.tasks, handle)(Box::pin(async move {
+            while changes.next().await {
+                for (_, groups) in knowledge.all_groups() {
+                    groups.publish_answer_ready().await;
+                }
+            }
+        }));
     }
 
     pub(crate) fn send(&self, command: GroupCommand) -> Result<(), Box<GroupEvent>> {
@@ -1414,63 +1635,6 @@ impl GroupRuntime {
                 ),
             )
         })
-    }
-
-    /// Reads the folded [`sovra_core::group::LiveProjectState`] for `project_uid` in `group`.
-    pub(crate) async fn live_project(
-        &self,
-        group: GroupId,
-        project_uid: &str,
-    ) -> Option<(sovra_core::group::LiveProjectState, Space)> {
-        let groups = self.knowledge.group(&group)?;
-        let inner = groups.inner.lock().await;
-        std::iter::once(&inner.view)
-            .chain(inner.pairs.values())
-            .find_map(|view| {
-                view.live_projects
-                    .get(project_uid)
-                    .cloned()
-                    .map(|live| (live, view.space))
-            })
-    }
-
-    /// Finds whichever group holds a live shared project with `project_uid`.
-    pub(crate) async fn find_live_project_space(
-        &self,
-        project_uid: &str,
-    ) -> Option<(GroupId, Space)> {
-        for (group_id, groups) in self.knowledge.all_groups() {
-            let inner = groups.inner.lock().await;
-            if let Some(space) = std::iter::once(&inner.view)
-                .chain(inner.pairs.values())
-                .find_map(|view| {
-                    view.live_projects
-                        .contains_key(project_uid)
-                        .then_some(view.space)
-                })
-            {
-                return Some((group_id, space));
-            }
-        }
-        None
-    }
-
-    /// Publishes live collaborative project sync operations to `group` (or the shown group).
-    pub(crate) async fn publish_live_project(
-        &self,
-        group: Option<GroupId>,
-        space: Space,
-        ops: Vec<sovra_core::group::ProjectSyncBody>,
-        request_id: Option<ShareRequestId>,
-    ) -> Result<(), GroupProblem> {
-        let target = match group {
-            Some(id) => self.knowledge.group(&id),
-            None => self.knowledge.groups(),
-        }
-        .ok_or_else(|| GroupProblem::Other("This computer isn't in that group.".into()))?;
-        target
-            .publish_live_project_ops(space, ops, request_id)
-            .await
     }
 }
 
@@ -2106,6 +2270,7 @@ struct Groups {
     events: Sender<Event>,
     knowledge: GroupKnowledge,
     spawn: Spawn,
+    downloads: Option<Arc<std::path::Path>>,
     active_pairing: Arc<std::sync::Mutex<Option<u64>>>,
     inner: Mutex<Inner>,
     /// This group's place among the groups this computer is in.
@@ -2141,6 +2306,7 @@ struct Shared {
     spawn: Spawn,
     changed: Sender<()>,
     blobs: BlobStore,
+    downloads: Option<Arc<std::path::Path>>,
     active_pairing: Arc<std::sync::Mutex<Option<u64>>>,
     uploads: Arc<Mutex<std::collections::BTreeMap<(GroupId, String), PendingUpload>>>,
 }
@@ -2155,6 +2321,7 @@ impl Groups {
             spawn,
             changed,
             blobs,
+            downloads,
             active_pairing,
             uploads: _,
         } = shared;
@@ -2180,6 +2347,7 @@ impl Groups {
             events,
             knowledge,
             spawn,
+            downloads,
             active_pairing,
             slot,
             shown: std::sync::atomic::AtomicBool::new(false),
@@ -3196,6 +3364,7 @@ impl Groups {
         .await;
         self.publish_shared(shared).await;
         self.emit(GroupEvent::Federated { settings, recent }).await;
+        self.publish_answer_ready().await;
         self.emit(GroupEvent::TrainingHelp(training_help)).await;
         self.publish_work().await;
         self.publish_audit().await;
@@ -3276,7 +3445,7 @@ impl Groups {
         }
         let open = self
             .knowledge
-            .3
+            .2
             .read()
             .expect("local model lock is never poisoned")
             .clone();
@@ -3732,6 +3901,22 @@ impl Groups {
         // Invites to a group this computer is no longer in admit nobody.
         record.invites.clear();
         inner.invites = InviteBook::default();
+        Self::start_switched_off(inner);
+    }
+
+    /// What was allowed for one group says nothing about the next: a group that is
+    /// made or joined starts with answering, asking, lending, borrowing and training
+    /// help off, and with nothing ticked.
+    fn start_switched_off(inner: &mut Inner) {
+        let record = &mut inner.record;
+        record.federated = sovra_core::group::FederatedSettings::default();
+        record.work = sovra_core::group::WorkSettings::default();
+        record.help_train = false;
+        record.training_help = false;
+        // Who asked what belonged to the group that was left.
+        record.asks.clear();
+        inner.asks.clear();
+        inner.work_log.clear();
     }
 
     /// Asks every other computer what this one missed, and sends what they missed.
@@ -4301,7 +4486,7 @@ impl Groups {
             }
             GroupCommand::Share { text, about, with } => {
                 let space = self.space_with(with).await;
-                self.knowledge(
+                self.knowledge_in(
                     space,
                     KnowledgeBody::Share {
                         text,
@@ -4313,8 +4498,8 @@ impl Groups {
                 .await;
             }
             GroupCommand::Correct { details, text } => {
-                let space = self.space_of(details.first()).await;
-                self.knowledge(
+                let space = self.space_of(&details).await;
+                self.knowledge_in(
                     space,
                     KnowledgeBody::Share {
                         text,
@@ -4326,18 +4511,18 @@ impl Groups {
                 .await;
             }
             GroupCommand::Agree { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Corroborate { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Corroborate { detail })
                     .await;
             }
             GroupCommand::Withdraw { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Withdraw { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Withdraw { detail })
                     .await;
             }
             GroupCommand::Erase { detail } => {
-                let space = self.space_of(Some(&detail)).await;
-                self.knowledge(space, KnowledgeBody::Redact { detail })
+                let space = self.space_of(&[detail]).await;
+                self.knowledge_in(space, KnowledgeBody::Redact { detail })
                     .await;
             }
             GroupCommand::AskGroup { question } => {
@@ -4360,8 +4545,15 @@ impl Groups {
                 request_id,
             } => {
                 let space = match space {
-                    Some(space) => space,
+                    Some(space) => Ok(space),
                     None => self.space_with(with).await,
+                };
+                let space = match space {
+                    Ok(space) => space,
+                    Err(problem) => {
+                        self.report_share_problem(request_id, problem).await;
+                        return;
+                    }
                 };
                 if let Err(problem) = self
                     .save_knowledge_with_key(
@@ -4388,15 +4580,12 @@ impl Groups {
                 self.publish_work().await;
                 let _ = self.changed.try_send(());
             }
-            GroupCommand::SetFederated(settings) => {
-                let recent = {
-                    let mut inner = self.inner.lock().await;
-                    inner.record.federated = settings.clone();
-                    self.persist(&inner).await;
-                    inner.asks.clone()
-                };
-                self.emit(GroupEvent::Federated { settings, recent }).await;
+            GroupCommand::SetFederated(settings) => self.set_federated(settings).await,
+            GroupCommand::ListAnswerChoices { search, after } => {
+                self.list_answer_choices(search, after).await;
             }
+            GroupCommand::SetAnswerDetail { id, on } => self.set_answer_detail(id, on).await,
+            GroupCommand::AnswerNoticeRead => self.answer_notice_read().await,
             GroupCommand::SetTrainingHelp(on) => self.set_training_help(on).await,
             GroupCommand::ShareArtifact {
                 title,
@@ -4409,27 +4598,17 @@ impl Groups {
                 space,
                 request_id,
             } => {
-                // A new version stays in its original's space.
-                let (target_space, replaces) = match new_version_of {
-                    Some(original) => {
-                        let inner = self.inner.lock().await;
-                        match Self::space_holding(&inner, &original) {
-                            Some(found) => (
-                                found,
-                                Self::view_of(&inner, &found)
-                                    .map(|view| view.latest_versions_of(&original))
-                                    .unwrap_or_default(),
-                            ),
-                            None => (space.unwrap_or(Space::Group), Vec::new()),
-                        }
+                let target = match (new_version_of, space) {
+                    (Some(original), space) => self.place_of_version(&original, space).await,
+                    (None, Some(space)) => Ok((space, Vec::new())),
+                    (None, None) => (self.space_with(with).await).map(|space| (space, Vec::new())),
+                };
+                let (target_space, replaces) = match target {
+                    Ok(target) => target,
+                    Err(problem) => {
+                        self.report_share_problem(request_id, problem).await;
+                        return;
                     }
-                    None => (
-                        match space {
-                            Some(space) => space,
-                            None => self.space_with(with).await,
-                        },
-                        Vec::new(),
-                    ),
                 };
                 if let Err(problem) = self
                     .save_knowledge_with_key(
@@ -4479,36 +4658,18 @@ impl Groups {
             GroupCommand::SaveFileLocally { id, target_path } => {
                 let groups = self.clone();
                 (self.spawn)(Box::pin(async move {
-                    groups.save_file_locally(id, target_path).await;
+                    // Both outcomes are said on screen where they happen.
+                    let _ = groups.save_file_locally(id, target_path).await;
                 }));
             }
-            GroupCommand::ShareProjectLive {
-                project_id,
-                name,
-                about,
-                space,
-                request_id,
-            } => {
-                let change = sovra_core::group::ProjectSyncBody::CreateOrUpdateMeta {
-                    project_uid: project_id.clone(),
-                    name,
-                    about,
-                };
-                if let Err(problem) = self
-                    .save_knowledge_with_key(
-                        space,
-                        KnowledgeBody::ProjectOp {
-                            project_uid: project_id,
-                            change,
-                        },
-                        None,
-                        request_id,
-                        None,
-                    )
-                    .await
-                {
-                    self.report_share_problem(request_id, problem).await;
-                }
+            // The runtime answers this before it gets here. A group has no projects to
+            // read, and must not send words that nobody checked against one.
+            GroupCommand::ShareProjectLive { request_id, .. } => {
+                self.report_share_problem(
+                    request_id,
+                    GroupProblem::Other("Open the project on this computer to share it.".into()),
+                )
+                .await;
             }
         }
     }
@@ -5220,24 +5381,51 @@ impl Groups {
     }
 
     /// The whole group, or the two-person space with `with`.
-    async fn space_with(&self, with: Option<PersonId>) -> Space {
+    async fn space_with(&self, with: Option<PersonId>) -> Result<Space, GroupProblem> {
+        let Some(other) = with else {
+            return Ok(Space::Group);
+        };
         let inner = self.inner.lock().await;
-        let me = inner
-            .roster
-            .as_ref()
+        // What is for one person never goes to everyone because that person is not known.
+        let me = (inner.roster.as_ref())
+            .filter(|roster| roster.people.contains_key(&other))
             .and_then(|roster| roster.owner_of(&self.me()))
             .map(|member| member.person);
-        match (with, me) {
-            (Some(other), Some(me)) if other != me => Space::pair(me, other),
-            _ => Space::Group,
+        match me {
+            Some(me) if me != other => Ok(Space::pair(me, other)),
+            _ => Err(GroupProblem::Other(
+                "That person isn't in this group, so nothing was sent.".into(),
+            )),
         }
     }
 
-    /// The space holding a shared detail or artifact (the whole group if unknown).
-    async fn space_of(&self, id: Option<&OpHash>) -> Space {
+    /// The people who have all of these shared details or artifacts. What is said about
+    /// them goes to those people, so it is refused when that is not clear.
+    async fn space_of(&self, ids: &[OpHash]) -> Result<Space, GroupProblem> {
         let inner = self.inner.lock().await;
-        id.and_then(|id| Self::space_holding(&inner, id))
-            .unwrap_or(Space::Group)
+        let mut spaces = ids.iter().map(|id| Self::space_holding(&inner, id));
+        let first = spaces.next().flatten().ok_or_else(not_shared_here)?;
+        spaces
+            .all(|space| space == Some(first))
+            .then_some(first)
+            .ok_or_else(not_shared_here)
+    }
+
+    /// Where a new version of `original` goes, and the versions it replaces: to the people
+    /// who have the original. `meant` is who the person was told would get it.
+    async fn place_of_version(
+        &self,
+        original: &OpHash,
+        meant: Option<Space>,
+    ) -> Result<(Space, Vec<OpHash>), GroupProblem> {
+        let inner = self.inner.lock().await;
+        let space = Self::space_holding(&inner, original)
+            .filter(|space| meant.is_none_or(|meant| meant == *space))
+            .ok_or_else(not_shared_here)?;
+        let before = Self::view_of(&inner, &space)
+            .map(|view| view.latest_versions_of(original))
+            .unwrap_or_default();
+        Ok((space, before))
     }
 
     async fn create(self: &Arc<Self>, name: String, your_name: String, computer_name: String) {
@@ -5286,6 +5474,7 @@ impl Groups {
                 .await;
             return;
         }
+        Self::start_switched_off(&mut inner);
         inner.record = GroupRecord {
             person: Some(person),
             person_name: your_name,
@@ -5297,12 +5486,12 @@ impl Groups {
             shown_at: Some(now()),
             // A new group starts with no invites out.
             invites: Vec::new(),
-            federated: inner.record.federated.clone(),
+            // Everything off and nothing ticked, whatever an earlier group had.
+            federated: sovra_core::group::FederatedSettings::default(),
             asks: Vec::new(),
-            work: inner.record.work,
-            // Read by nothing; kept so an older record's value is not lost.
-            training_help: inner.record.training_help,
-            help_train: inner.record.help_train,
+            work: sovra_core::group::WorkSettings::default(),
+            training_help: false,
+            help_train: false,
             // History outlives any one group.
             audit: std::mem::take(&mut inner.record.audit),
             peer_audit: std::mem::take(&mut inner.record.peer_audit),
@@ -5317,7 +5506,7 @@ impl Groups {
         self.persist(&inner).await;
         drop(inner);
         self.knowledge
-            .5
+            .4
             .write()
             .expect("group registry lock is never poisoned")
             .insert(group, Arc::downgrade(self));
@@ -5572,6 +5761,8 @@ impl Groups {
     ) {
         let me = self.me();
         let mut inner = self.inner.lock().await;
+        // Also covers a record an older Sovra left with the switches of another group.
+        Self::start_switched_off(&mut inner);
         inner.record.group = Some(group);
         inner.record.membership = membership;
         inner.record.knowledge = knowledge;
@@ -5604,7 +5795,7 @@ impl Groups {
         self.persist(&inner).await;
         drop(inner);
         self.knowledge
-            .5
+            .4
             .write()
             .expect("group registry lock is never poisoned")
             .insert(group, Arc::downgrade(self));
@@ -5975,6 +6166,18 @@ impl Groups {
         }
     }
 
+    /// As `knowledge`, for a place that may have been refused.
+    async fn knowledge_in(
+        self: &Arc<Self>,
+        space: Result<Space, GroupProblem>,
+        body: KnowledgeBody,
+    ) {
+        match space {
+            Ok(space) => self.knowledge(space, body).await,
+            Err(problem) => self.emit(GroupEvent::Problem(problem)).await,
+        }
+    }
+
     /// Signs a knowledge change, keeps it only if the rules accept it, and sends it.
     async fn knowledge(self: &Arc<Self>, space: Space, body: KnowledgeBody) {
         if let Err(problem) = self.save_knowledge(space, body, None).await {
@@ -6024,16 +6227,13 @@ impl Groups {
     }
 
     /// Publishes a batch of live collaborative project sync operations in `space`
-    /// with a single persist, refold, and broadcast.
+    /// with a single persist, refold, and broadcast. All of them are kept, or none.
     pub(super) async fn publish_live_project_ops(
         self: &Arc<Self>,
         space: Space,
         ops: Vec<sovra_core::group::ProjectSyncBody>,
         request_id: Option<ShareRequestId>,
     ) -> Result<(), GroupProblem> {
-        if ops.is_empty() {
-            return Ok(());
-        }
         for change in &ops {
             change.validate().map_err(|error| {
                 GroupProblem::Other(format!("That project update can't be shared: {error}."))
@@ -6043,10 +6243,24 @@ impl Groups {
         let Some(roster) = inner.roster.clone() else {
             return Err(GroupProblem::Other("Create or join a group first.".into()));
         };
+        live_projects::may_add(&roster, &self.me(), &space)?;
         if Self::view_of(&inner, &space).is_none() {
             return Err(GroupProblem::Other(
                 "That person isn't in your group.".into(),
             ));
+        }
+        if ops.is_empty() {
+            // Only the choice of what to share changed: there is nothing to send.
+            drop(inner);
+            if request_id.is_some() {
+                self.tell(GroupEvent::Shared {
+                    group: roster.group,
+                    group_name: roster.name.clone(),
+                    request_id,
+                })
+                .await;
+            }
+            return Ok(());
         }
         let saved_knowledge_len = inner.record.knowledge.len();
         let saved_audit_len = inner.record.audit.len();
@@ -6081,6 +6295,7 @@ impl Groups {
         };
         let mut added_audit = false;
         let mut last_hash = None;
+        let mut made = Vec::new();
         for change in ops {
             let project_uid = change.project_uid().to_owned();
             let body = KnowledgeBody::ProjectOp {
@@ -6123,6 +6338,7 @@ impl Groups {
                 .clone()
                 .sign(self.transport.sign(&unsigned.signing_bytes()));
             let op_hash = op.hash();
+            made.push(op_hash);
             inner.opened.insert(op_hash, body);
             inner.record.knowledge.push(op.clone());
             new_ops.push(op);
@@ -6152,6 +6368,23 @@ impl Groups {
             .filter(|entry| entry.unsigned().lane == lane)
             .count() as u64;
         self.refold(&mut inner).await;
+        // What the group's own rules refuse here, every other computer refuses too.
+        let refused = Self::view_of(&inner, &space).and_then(|view| {
+            made.iter()
+                .find_map(|hash| view.rejected.get(hash).copied())
+        });
+        if let Some(refused) = refused {
+            let unsaved = inner.record.knowledge.split_off(saved_knowledge_len);
+            for op in unsaved {
+                inner.opened.remove(&op.hash());
+            }
+            inner.lane_keys.retain(|id, _| saved_keys.contains(id));
+            inner.record.audit.truncate(saved_audit_len);
+            inner.audit = saved_audit;
+            inner.dirty_lanes.insert(lane);
+            self.refold(&mut inner).await;
+            return Err(knowledge_problem(refused));
+        }
         let snapshot = Self::snapshot_record(&mut inner);
         let roster_now = inner.roster.clone();
         let shared = Self::shared(&inner);
@@ -6176,12 +6409,16 @@ impl Groups {
             self.announce_heads(roster.group, lane, lane_count, last_hash)
                 .await;
         }
-        self.tell(GroupEvent::Shared {
-            group: roster.group,
-            group_name: roster.name.clone(),
-            request_id,
-        })
-        .await;
+        // A change that follows by itself answers nobody: a page that waits for its own
+        // share must not take this for it.
+        if request_id.is_some() {
+            self.tell(GroupEvent::Shared {
+                group: roster.group,
+                group_name: roster.name.clone(),
+                request_id,
+            })
+            .await;
+        }
         self.publish_changed(roster_now, shared).await;
         if added_audit {
             self.publish_audit().await;
@@ -6981,109 +7218,6 @@ impl Groups {
         }
     }
 
-    /// Federated recall, answering side: searches this computer's own memory for a
-    /// member's question, if the owner turned answering on, and logs what was asked.
-    async fn answer(&self, from: DeviceId, question: &str) -> PeerResponse {
-        let refused = PeerResponse::Refused {
-            reason: Refusal::NotAnswering,
-        };
-        let Some(question) = check_ask(question) else {
-            return PeerResponse::Refused {
-                reason: Refusal::Malformed,
-            };
-        };
-        let (owner, asked_by, computer, asker, lane, federated_settings) = {
-            let mut inner = self.inner.lock().await;
-            let Some(roster) = inner.roster.clone() else {
-                return refused;
-            };
-            let asker = roster.owner_of(&from).map(|member| member.person);
-            let lane = Space::Group.lane(&roster.group);
-            let reads = roster
-                .role_of(&from)
-                .is_some_and(sovra_core::group::Role::reads);
-            if !inner.record.federated.answer || !reads || !inner.limiter.allow(from, now()) {
-                return refused;
-            }
-            let me = self.me();
-            let name_of = |device: &DeviceId| roster.owner_of(device).map(|m| m.name.clone());
-            let computer = roster
-                .owner_of(&from)
-                .and_then(|member| member.devices.get(&from))
-                .map(|entry| entry.name.clone())
-                .unwrap_or_default();
-            (
-                name_of(&me).unwrap_or_default(),
-                name_of(&from).unwrap_or_default(),
-                computer,
-                asker,
-                lane,
-                inner.record.federated.clone(),
-            )
-        };
-        let found = match self.knowledge.local_reader() {
-            Some(reader) => {
-                let search = reader.search(sovra_core::MemorySearch {
-                    text: question.clone(),
-                    entity: None,
-                    valid_at: None,
-                    known_at: None,
-                });
-                match tokio::time::timeout(ASK_TIMEOUT, search).await {
-                    Ok(Ok(context)) => context
-                        .memories
-                        .into_iter()
-                        .map(|memory| (memory.statement, memory.learned_at))
-                        .collect(),
-                    Ok(Err(error)) => {
-                        tracing::debug!(%error, "federated recall search failed");
-                        Vec::new()
-                    }
-                    Err(_) => Vec::new(),
-                }
-            }
-            // Remembering is paused or there is no memory: nothing to share.
-            None => Vec::new(),
-        };
-        let items = federated_items_filtered(found, &owner, &federated_settings);
-        let (settings, recent) = {
-            let mut inner = self.inner.lock().await;
-            // Every memory that leaves for someone else's helpers is on the record.
-            if let Some(asker) = asker {
-                for item in &items {
-                    self.record_audit(
-                        &mut inner,
-                        AuditEvent::Read {
-                            item: ContentHash::of(item.statement.as_bytes()),
-                            department: audit::lane_department(&lane),
-                            person: asker,
-                            helper: Some(format!("{asked_by}'s helpers")),
-                        },
-                    );
-                }
-            }
-            log_ask(
-                &mut inner.asks,
-                AskRecord {
-                    asked_by,
-                    computer,
-                    question,
-                    answered: items.len(),
-                    at: now(),
-                },
-            );
-            let asks_snapshot = inner.asks.clone();
-            inner.record.asks = asks_snapshot;
-            self.persist(&inner).await;
-            (inner.record.federated.clone(), inner.asks.clone())
-        };
-        self.emit(GroupEvent::Federated { settings, recent }).await;
-        if !items.is_empty() && asker.is_some() {
-            self.publish_audit().await;
-        }
-        PeerResponse::Answered { items }
-    }
-
     /// Federated recall, asking side: sends `question` to every other computer in the
     /// group at once and turns their answers into attributed evidence. Computers that
     /// do not answer are skipped for a while so recall never keeps waiting on them.
@@ -7288,10 +7422,11 @@ mod tests {
         let (commands, receiver) = async_channel::bounded(1);
         let worker = GroupRuntime {
             summary: tokio::sync::watch::channel(String::new()).1,
+            now: tokio::sync::watch::channel(live_projects::GroupsNow::Starting).1,
             commands,
             knowledge: GroupKnowledge::default(),
             closed: async_channel::bounded(1).1,
-            _tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),
+            tasks: Arc::new(std::sync::Mutex::new(tokio::task::JoinSet::new())),
         };
         assert!(worker.send(GroupCommand::Load).is_ok());
         assert!(worker.send(GroupCommand::Load).is_err());
@@ -7509,19 +7644,24 @@ mod tests {
 
     #[tokio::test]
     async fn a_helpers_recall_carries_shared_group_details_with_who_shared_them() {
+        let family = GroupId([1; 32]);
+        let notes_of = |group: GroupId| {
+            let reads = FromGroup::for_chat_in(None, group);
+            Some(Notes::asked_by_an_ai(reads, reads))
+        };
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
             0,
             VisibleGroup {
                 name: "Family".into(),
-                id: "group".into(),
+                id: family.to_hex(),
                 views: vec![Arc::new(view_with_dads_detail())],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::new(),
             },
         );
         let reader = knowledge
-            .wrap(Some(Arc::new(Empty)))
+            .wrap(Some(Arc::new(Empty)), notes_of(family))
             .expect("wraps an existing reader");
         let context = reader
             .search(sovra_core::MemorySearch {
@@ -7559,9 +7699,23 @@ mod tests {
         assert!(list.statement.contains("Shopping list") && list.statement.contains("oat milk"));
 
         assert!(
-            knowledge.wrap(None).is_none(),
+            knowledge.wrap(None, notes_of(family)).is_none(),
             "no personal reader (untrusted sender, remembering paused) means no group reader"
         );
+        for group in [None, notes_of(GroupId([2; 32]))] {
+            let reader = knowledge
+                .wrap(Some(Arc::new(Empty)), group.clone())
+                .expect("the personal reader stays");
+            let context = reader
+                .search(sovra_core::MemorySearch {
+                    text: "when is the boiler serviced".into(),
+                    ..sovra_core::MemorySearch::default()
+                })
+                .await
+                .expect("searches");
+            let group = group.map(|notes| notes.reads);
+            assert!(context.group.is_empty(), "{group:?} is not Family");
+        }
     }
 
     #[test]
@@ -7599,7 +7753,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cross_group_recall_labels_group_and_department_spaces() {
+    async fn recall_labels_the_spaces_of_the_one_group_it_reads() {
         let dept_id = OpHash([9; 32]);
         let dept_space = Space::Department { id: dept_id };
         let pair_space = Space::pair(PersonId([1; 32]), PersonId([2; 32]));
@@ -7628,13 +7782,18 @@ mod tests {
         pair_detail.text = "Direct boiler reminder for Tuesday".into();
         pair_view.details.insert(pair_detail.id, pair_detail);
 
+        // Nothing was ever shared with only one person of Family.
+        let mut unused = KnowledgeView::default();
+        unused.space = pair_space;
+
+        let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
             0,
             VisibleGroup {
                 name: "Family".into(),
-                id: "family-id".into(),
-                views: vec![Arc::new(view_with_dads_detail())],
+                id: family.to_hex(),
+                views: vec![Arc::new(view_with_dads_detail()), Arc::new(unused)],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::new(),
             },
@@ -7643,22 +7802,61 @@ mod tests {
             1,
             VisibleGroup {
                 name: "Work".into(),
-                id: "work-id".into(),
+                id: work.to_hex(),
                 views: vec![Arc::new(dept_view), Arc::new(pair_view)],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::from([(dept_id, "Legal".into())]),
             },
         );
 
-        let mut context = sovra_core::MemoryContext::default();
-        knowledge.add_to(&mut context, "boiler").await;
-        let labels: Vec<&str> = context
-            .group
-            .iter()
-            .filter_map(|item| item.group_name.as_deref())
-            .collect();
-        assert!(labels.contains(&"Family"), "labels: {labels:?}");
-        assert!(labels.contains(&"Work · Legal"), "labels: {labels:?}");
-        assert!(labels.contains(&"Work · Direct"), "labels: {labels:?}");
+        let seen_by = async |group: GroupId, seen_by: SeenBy| {
+            let mut context = sovra_core::MemoryContext::default();
+            let reads = FromGroup { group, seen_by };
+            let notes = Notes::asked_by_an_ai(reads, reads);
+            knowledge.add_to(&mut context, "boiler", &notes).await;
+            let mut labels: Vec<String> = (context.group.into_iter())
+                .filter_map(|item| item.group_name)
+                .collect();
+            labels.sort();
+            labels.dedup();
+            labels
+        };
+        let labels = async |group: GroupId| seen_by(group, SeenBy::Me).await;
+        assert_eq!(labels(family).await, ["Family"]);
+        assert_eq!(labels(work).await, ["Work · Direct", "Work · Legal"]);
+        assert_eq!(labels(GroupId([3; 32])).await, [] as [String; 0]);
+
+        // All of Family's notes are for everyone in it. Work has others.
+        for (group, all) in [(family, SeenBy::Everyone), (work, SeenBy::Me)] {
+            assert_eq!(knowledge.notes_seen_by(group).await, all);
+        }
+
+        // What goes out to everyone by itself is written only from what everyone sees,
+        // and what goes to one part of the group from that part's notes at most.
+        let none = [] as [String; 0];
+        assert_eq!(seen_by(family, SeenBy::Everyone).await, ["Family"]);
+        assert_eq!(seen_by(work, SeenBy::Everyone).await, none);
+        assert_eq!(
+            seen_by(work, SeenBy::Only(dept_space)).await,
+            ["Work · Legal"]
+        );
+        assert_eq!(
+            seen_by(work, SeenBy::Only(pair_space)).await,
+            ["Work · Direct"]
+        );
+
+        // Which of them has something is known without asking anyone.
+        let mut found = knowledge.clearly_about("the boiler", |_, _| true).await;
+        found.sort();
+        assert_eq!(found, [family, work]);
+        let found = knowledge
+            .clearly_about("the boiler", |id, _| id == work)
+            .await;
+        assert_eq!(found, [work]);
+        let whole = |_, space| space == Space::Group;
+        let found = knowledge.clearly_about("the boiler", whole).await;
+        assert_eq!(found, [family], "Work has only notes of a part of it");
+        let found = knowledge.clearly_about("a poem about the sea", |_, _| true);
+        assert_eq!(found.await, Vec::<GroupId>::new());
     }
 }

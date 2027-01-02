@@ -180,6 +180,16 @@ impl GroupId {
         hasher.update(nonce);
         Self(hasher.finalize().into())
     }
+
+    /// Stands for the group that `thing`, a project or a workflow of this computer, came
+    /// from when nothing says which. No group has this id, so nothing for it reaches a
+    /// group.
+    pub(crate) fn unknown_of(thing: &str) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(b"sovra-unknown-group-v1");
+        hasher.update(thing.as_bytes());
+        Self(hasher.finalize().into())
+    }
 }
 
 /// Checks a detached signature. Implemented by the adapter that owns Ed25519; tests

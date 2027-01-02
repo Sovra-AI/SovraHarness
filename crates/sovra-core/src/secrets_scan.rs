@@ -63,6 +63,15 @@ pub fn redact_secrets(text: &str) -> SecretScanResult {
     }
 }
 
+/// The pieces of `text` that look like a secret, in order: for comparing two versions
+/// of a file. They are secrets, so never show, log or keep them.
+pub fn secrets_in(text: &str) -> Vec<&str> {
+    find_secret_ranges(text)
+        .into_iter()
+        .map(|(start, end)| &text[start..end])
+        .collect()
+}
+
 struct SecretSink<'a> {
     ranges: Option<&'a mut Vec<(usize, usize)>>,
     found: bool,
@@ -389,6 +398,25 @@ fn assignment_labels_for(first: u8) -> &'static [&'static str] {
     }
 }
 
+/// The label that starts at `at`, and where it ends.
+fn label_at(bytes: &[u8], at: usize) -> Option<(&'static str, usize)> {
+    assignment_labels_for(bytes[at]).iter().find_map(|&label| {
+        let after = at + label.len();
+        (starts_with_ci(&bytes[at..], label.as_bytes())
+            && bytes.get(after).is_none_or(|b| !b.is_ascii_alphanumeric()))
+        .then_some((label, after))
+    })
+}
+
+/// The label a longer name ends with, as in `DB_PASSWORD`. "Bearer" is a word before a
+/// key and not the name of one, so it is never part of a longer name.
+fn label_ending(bytes: &[u8], start: usize, end: usize) -> Option<(&'static str, usize)> {
+    (start + 1..end)
+        .filter(|&at| matches!(bytes[at - 1], b'_' | b'-'))
+        .filter_map(|at| label_at(bytes, at))
+        .find(|&(label, after)| after == end && label != "bearer")
+}
+
 fn scan_assignments(text: &str, sink: &mut SecretSink<'_>) {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -400,28 +428,16 @@ fn scan_assignments(text: &str, sink: &mut SecretSink<'_>) {
             break;
         }
         let start = i;
-        let labels = assignment_labels_for(bytes[start]);
-        let mut matched_label = None;
-        for &label in labels {
-            let len = label.len();
-            if start + len <= bytes.len()
-                && bytes[start..start + len].eq_ignore_ascii_case(label.as_bytes())
-            {
-                let after = start + len;
-                if after == bytes.len() || !bytes[after].is_ascii_alphanumeric() {
-                    matched_label = Some((label, after));
-                    break;
-                }
-            }
-        }
-        let Some((label, mut pos)) = matched_label else {
+        let whole = label_at(bytes, start);
+        let Some((label, mut pos)) = whole.or_else(|| {
+            let end = scan_token_end(bytes, start, is_token_char);
+            i = end;
+            label_ending(bytes, start, end)
+        }) else {
             // Interior positions of a token run never satisfy `is_boundary_before`.
-            i += 1;
-            while i < bytes.len() && is_token_char(bytes[i]) {
-                i += 1;
-            }
             continue;
         };
+        let longer_name = whole.is_none();
         // Skip optional closing quote on JSON keys like `"api_key": "..."`.
         if pos < bytes.len() && matches!(bytes[pos], b'"' | b'\'') {
             pos += 1;
@@ -479,7 +495,13 @@ fn scan_assignments(text: &str, sink: &mut SecretSink<'_>) {
         }
         if trimmed_end - val_start >= MIN_ENTROPY_TOKEN_LEN {
             let value = &text[val_start..trimmed_end];
-            if !looks_like_placeholder(value) && shannon_entropy(value) >= MIN_SHANNON_ENTROPY {
+            // Code is full of `db_password = settings.database.password`. What people
+            // really use as a key has a digit in it.
+            let like_code = longer_name && !value.bytes().any(|b| b.is_ascii_digit());
+            if !like_code
+                && !looks_like_placeholder(value)
+                && shannon_entropy(value) >= MIN_SHANNON_ENTROPY
+            {
                 if sink.record(val_start, trimmed_end) {
                     return;
                 }
@@ -640,6 +662,41 @@ mod tests {
             let res = redact_secrets(text);
             assert_eq!(res.count, 0);
             assert_eq!(res.redacted, text);
+        }
+    }
+
+    #[test]
+    fn finds_a_password_under_a_longer_name_and_leaves_code_alone() {
+        // Put together here so that no scanner takes this file for one that holds a key.
+        let value = ["rT9xkL2mN5p", "Q8vX1zB4wY7"].concat();
+        for name in [
+            "DB_PASSWORD",
+            "POSTGRES_PASSWORD",
+            "MY_APP_API_KEY",
+            "stripe-secret_key",
+            "django_secret_key",
+        ] {
+            for text in [
+                format!("{name}={value}"),
+                format!("{name}: \"{value}\""),
+                format!("{{\"{name}\": \"{value}\"}}"),
+                format!("export {name}='{value}'\n"),
+            ] {
+                assert!(contains_secret(&text), "missed under {name}");
+                assert_eq!(redact_secrets(&text).count, 1);
+                assert!(!redact_secrets(&text).redacted.contains(&value));
+            }
+        }
+        for text in [
+            "let db_password = settings.database.connection_password;",
+            "user_password: Option<SecretStringOfTheAccount>,",
+            "new_access_token = self.credentials.access_token.clone()",
+            "DB_PASSWORD_FILE=/run/secrets/rT9xkL2mN5pQ8vX1zB4wY7",
+            "DB_PASSWORD=changeme-1234567890-abcdefg",
+            "DB_PASSWORD=short1",
+            "xpassword=rT9xkL2mN5pQ8vX1zB4wY7",
+        ] {
+            assert!(!contains_secret(text), "unexpected secret in: {text}");
         }
     }
 

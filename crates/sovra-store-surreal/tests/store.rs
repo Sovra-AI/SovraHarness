@@ -301,6 +301,50 @@ async fn failed_fact_write_leaves_no_partial_fact() {
 }
 
 #[tokio::test]
+async fn several_named_details_are_read_and_no_others() {
+    use sovra_core::{FactId, MAX_RECALL_RESULTS, MemoryCorrection};
+    let store = open_store().await;
+    let mut ids = Vec::new();
+    for text in ["Tea at four", "Dentist on Monday", "Nobody asked for this"] {
+        ids.push(store.save_fact(fact(text, &[], None)).await.unwrap());
+    }
+    let corrected = store
+        .correct_memory(MemoryCorrection {
+            target: ids[1].clone(),
+            text: "Dentist on Tuesday".into(),
+        })
+        .await
+        .unwrap();
+    let wanted = [
+        ids[0].clone(),
+        ids[1].clone(),
+        FactId("fact:missing".into()),
+    ];
+    let mut found = store.memory_facts(&wanted).await.unwrap();
+    found.sort_by(|a, b| a.content.cmp(&b.content));
+    assert_eq!(
+        found.iter().map(|f| f.content.as_str()).collect::<Vec<_>>(),
+        ["Dentist on Monday", "Tea at four"],
+        "what is missing is left out, and the new words are not put in its place"
+    );
+    assert!(
+        !found[0].is_current(),
+        "the caller sees that it was corrected"
+    );
+    assert!(found.iter().all(|fact| fact.id != corrected));
+    assert_eq!(store.memory_facts(&[]).await.unwrap(), Vec::new());
+    assert!(
+        store
+            .memory_facts(&[FactId("episode:1".into())])
+            .await
+            .is_err(),
+        "only details can be read this way"
+    );
+    let many = vec![ids[0].clone(); MAX_RECALL_RESULTS + 1];
+    assert!(store.memory_facts(&many).await.is_err());
+}
+
+#[tokio::test]
 async fn correction_requires_a_current_existing_fact() {
     let store = open_store().await;
     let original = store

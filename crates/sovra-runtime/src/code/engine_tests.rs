@@ -392,6 +392,7 @@ async fn an_allowed_step_is_noted_as_running_before_the_engine_hears_of_it() {
         serial: &serial,
         request: "Publish it",
         shown: None,
+        named: &[],
         notices: &[],
         history: History::WithEngine,
         automatic: false,
@@ -931,7 +932,7 @@ async fn live_engine_searches_knowledge_and_writes_a_file() {
     )
     .await
     .expect("the knowledge server");
-    let servers = [server.tool_for("live").expect("a secret")];
+    let servers = [server.tool_for("live", "/code/site").expect("a secret")];
     let (session, _options) = EngineSession::start(Start {
         engine,
         folder: &root,

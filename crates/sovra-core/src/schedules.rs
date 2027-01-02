@@ -278,6 +278,10 @@ pub struct ScheduleItem {
     /// dated one-off tasks. Delays and "every N hours" are instants and have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_local: Option<LocalTime>,
+    /// The group whose notes the AI had when it made this, whose words it can hold.
+    /// `None` for what the person made, and in a book saved before Sovra kept this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_group: Option<crate::chat_group::FromGroup>,
 }
 
 impl ScheduleItem {
@@ -338,6 +342,7 @@ impl ScheduleItem {
         };
         if run.finished_at.is_none() {
             return match (run.retry_at, run.error.as_deref()) {
+                (Some(_), Some(web::WEB_SEARCH_WAS_OFF)) => "Waiting for web search".to_owned(),
                 (Some(_), Some(reason)) => format!("Trying again soon · {reason}"),
                 (Some(_), None) => "Trying again soon".to_owned(),
                 (None, _) => "Running now".to_owned(),
@@ -360,7 +365,10 @@ impl ScheduleItem {
                 Some(reason) => format!("Didn't finish · {stamp} · {reason}"),
                 None => format!("Didn't finish · {stamp}"),
             },
-            Some(RunOutcome::Skipped) => format!("Skipped · {stamp}"),
+            Some(RunOutcome::Skipped) => match run.error.as_deref() {
+                Some(reason) => format!("Skipped · {stamp} · {reason}"),
+                None => format!("Skipped · {stamp}"),
+            },
             None => "Running now".to_owned(),
         }
     }
@@ -384,7 +392,8 @@ pub struct ScheduleRun {
     pub started_at: Timestamp,
     pub finished_at: Option<Timestamp>,
     pub outcome: Option<RunOutcome>,
-    /// Why a failed run didn't finish, or why a waiting one is trying again.
+    /// Why a failed run didn't finish, why a skipped one was left out, or why a
+    /// waiting one is trying again.
     /// Absent on older saved books.
     #[serde(default)]
     pub error: Option<String>,
@@ -622,6 +631,8 @@ pub struct TickEffect {
     pub timed_out: Vec<String>,
     /// Ids of message tasks whose time passed too long ago to send now.
     pub too_late: Vec<String>,
+    /// Ids of look-up tasks that let a time pass because web search is off.
+    pub web_off: Vec<String>,
 }
 
 impl TickEffect {
@@ -631,7 +642,8 @@ impl TickEffect {
             && self.skipped.is_empty()
             && self.postponed.is_empty()
             && self.timed_out.is_empty()
-            && self.too_late.is_empty())
+            && self.too_late.is_empty()
+            && self.web_off.is_empty())
     }
 }
 
@@ -909,7 +921,13 @@ fn plan_next(item: &mut ScheduleItem, zone: &LocalZone, now: Timestamp, ran_on: 
 }
 
 /// Fires due **Active** jobs, skips overlapping in-flight work, ignores **Paused**.
-pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
+/// A task that looks something up fires only while `web` allows it.
+pub fn tick(
+    book: &mut ScheduleBook,
+    now: Timestamp,
+    zone: &LocalZone,
+    web: WebLookups,
+) -> TickEffect {
     let mut effect = TickEffect {
         timed_out: close_overdue_runs(book, now),
         ..TickEffect::default()
@@ -921,6 +939,16 @@ pub fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEf
         .map(|item| item.id.clone())
         .collect();
     for id in due {
+        let looks_up = book
+            .schedules
+            .iter()
+            .any(|item| item.id == id && item.research.is_some());
+        if looks_up && !web.allowed() {
+            if web == WebLookups::Off {
+                wait_for_switch(book, &id, now, zone, &mut effect);
+            }
+            continue;
+        }
         if let Some(item) = book.schedules.iter().find(|item| item.id == id)
             && !bounded_repeat_open(item, now)
         {
@@ -1071,6 +1099,66 @@ pub fn check_helper_may_resume(book: &ScheduleBook, id: &str) -> Result<(), Sche
     Ok(())
 }
 
+/// Refuses a helper that would start a skill only its person starts
+/// ([`crate::skills::Skill::only_when_picked`]) by way of a task. A task runs its words
+/// as if the person had typed them, so a helper may not write one that names such a
+/// skill, nor start or switch on a saved one that begins with it. `asked` is what the
+/// person typed lately, one message each
+/// ([`crate::ConversationContext::typed_lately`]): a skill they named there is theirs to
+/// have started.
+///
+/// Only for helpers. What the person does on the Schedules page, and tasks that come
+/// due, are never asked this.
+pub fn check_helper_may_start_skill(
+    book: &ScheduleBook,
+    catalog: &crate::skills::SkillCatalog,
+    command: &ScheduleCommand,
+    asked: &[String],
+) -> Result<(), ScheduleError> {
+    // Each message by itself: the end of one and the start of the next name nothing.
+    let unnamed =
+        |skill: &&crate::skills::Skill| !asked.iter().any(|words| catalog.names(words, skill));
+    let skill = match command {
+        ScheduleCommand::Create { prompt, send, .. } => {
+            // A message to the person's own chat can come back as their words on another
+            // computer of theirs, so it may not begin with one either.
+            let messages = send
+                .iter()
+                .flat_map(|send| std::iter::once(&send.text).chain(&send.alternatives))
+                .filter_map(|text| catalog.picked_skill_started_by(text));
+            catalog
+                .picked_skills_in(prompt)
+                .chain(messages)
+                .find(unnamed)
+        }
+        ScheduleCommand::CreateResearch { prompt, .. } => {
+            catalog.picked_skills_in(prompt).find(unnamed)
+        }
+        ScheduleCommand::Resume { id } | ScheduleCommand::RunNow { id, .. } => book
+            .schedules
+            .iter()
+            .find(|item| item.id == *id)
+            .and_then(|item| catalog.picked_skill_started_by(&item.prompt))
+            .filter(unnamed),
+        // Nothing starts: an unknown id is reported by the command itself.
+        ScheduleCommand::Load
+        | ScheduleCommand::Pause { .. }
+        | ScheduleCommand::Delete { .. }
+        | ScheduleCommand::Tick { .. }
+        | ScheduleCommand::FinishRun { .. } => None,
+    };
+    match skill {
+        None => Ok(()),
+        Some(skill) => Err(ScheduleError(format!(
+            "/{name} is a skill that only the person starts, so you cannot put it in a task or \
+             start a task that uses it. Nothing was changed. Ask them to add that task, or to \
+             press Run now on it, on the Schedules page. Or they can type /{name} in their next \
+             message to you in Sovra.",
+            name = skill.name
+        ))),
+    }
+}
+
 /// Adds a schedule. Empty name or prompt is rejected. A timed send must name
 /// a recipient and have sendable text.
 pub fn create_in_book(
@@ -1112,6 +1200,7 @@ pub fn create_in_book(
         next_run_at: now,
         tz_offset_minutes: 0,
         due_local: None,
+        from_group: None,
     };
     plan_opening(&mut item, zone, now);
     book.schedules.push(item.clone());
@@ -1175,6 +1264,7 @@ pub fn create_research_in_book(
         next_run_at: now,
         tz_offset_minutes: 0,
         due_local: None,
+        from_group: None,
     };
     plan_opening(&mut item, zone, now);
     book.schedules.push(item.clone());
@@ -1849,6 +1939,7 @@ pub fn compute_stats_for(
     let month_ago = Timestamp(now.0.saturating_sub(30 * DAY_MS));
     let runs_today = u32::try_from(
         runs.iter()
+            .filter(|run| run.outcome != Some(RunOutcome::Skipped))
             .filter(|run| zone.local(run.started_at).days == today)
             .count(),
     )
@@ -2607,21 +2698,34 @@ fn next_local(
 mod retry;
 pub use retry::{
     AttemptOutcome, AttemptVerdict, FailureKind, PendingDelivery, due_retries, finish_attempt,
-    next_retry_at, pin_run_text, recover_runs,
+    hold_for_web_search, next_retry_at, pin_run_text, recover_runs,
 };
+mod web;
 #[cfg(test)]
 use retry::{RETRY_CAP_MS, RETRY_WINDOW_MS};
+use web::wait_for_switch;
+pub use web::{
+    MADE_WHILE_WEB_SEARCH_IS_OFF, NOTHING_WAS_LOOKED_UP, TASK_NEEDS_WEB_SEARCH, TaskNeedsWeb,
+    WAITING_FOR_WEB_SEARCH, WebLookups, check_may_look_up, next_look_at,
+};
 
 #[cfg(test)]
 mod retry_tests;
 #[cfg(test)]
 mod rotation_tests;
+#[cfg(test)]
+mod web_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const NINE: i64 = 9 * HOUR_MS;
+
+    /// These tests are about time; the web search switch has its own.
+    fn tick(book: &mut ScheduleBook, now: Timestamp, zone: &LocalZone) -> TickEffect {
+        super::tick(book, now, zone, WebLookups::On)
+    }
 
     fn feature_hit(text: &str) -> RankedSearch {
         RankedSearch {
@@ -3581,6 +3685,7 @@ mod tests {
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         });
         let effect = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(effect.fire, Vec::new());
@@ -3601,6 +3706,7 @@ mod tests {
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         });
         let first = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(first.fire.len(), 1);
@@ -3633,6 +3739,7 @@ mod tests {
             next_run_at: Timestamp(NINE + DAY_MS),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         });
         book.runs = vec![
             ScheduleRun {
@@ -3902,6 +4009,7 @@ mod tests {
             next_run_at: Timestamp(7 * HOUR_MS + 30 * MINUTE_MS + DAY_MS),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         };
         assert_eq!(item.cadence_label(), "Every day at 7:30");
         assert_eq!(
@@ -4296,6 +4404,122 @@ mod tests {
             .expect_err("empty")
             .0;
         assert!(empty.contains("Say what your team should do"), "{empty}");
+    }
+
+    /// The person's `/pay-bills` beside the built-in skills, and a book with one task of
+    /// theirs that begins with it.
+    fn bills() -> (crate::skills::SkillCatalog, ScheduleBook, String) {
+        let mut skills = crate::skills::builtin_skills();
+        let mut pay = skills
+            .iter()
+            .find(|skill| skill.name == "table")
+            .expect("a built-in procedure")
+            .clone();
+        "pay-bills".clone_into(&mut pay.name);
+        "Pay the bills".clone_into(&mut pay.title);
+        pay.aliases = vec!["bills".into()];
+        pay.builtin = false;
+        pay.auto_apply = false;
+        skills.push(pay);
+        let mut book = ScheduleBook::default();
+        let task = create_in_book(
+            &mut book,
+            "Bills",
+            "every hour",
+            "/pay-bills now",
+            None,
+            Timestamp(0),
+            &utc(),
+        )
+        .expect("create");
+        let catalog = crate::skills::SkillCatalog::new(skills).expect("skills");
+        (catalog, book, task.id)
+    }
+
+    #[test]
+    fn a_helper_may_not_write_or_start_a_task_with_a_skill_only_the_person_starts() {
+        let (catalog, book, id) = bills();
+        let task = |prompt: &str| ScheduleCommand::Create {
+            name: "Bills".into(),
+            cadence: "every day at 9".into(),
+            prompt: prompt.into(),
+            send: None,
+        };
+        let message = |text: &str, alternatives: &[&str]| ScheduleCommand::Create {
+            name: "Note".into(),
+            cadence: "every day at 9".into(),
+            prompt: "Send a note".into(),
+            send: Some(ScheduledSend {
+                channel: ChannelKind::WhatsApp,
+                recipient: "me".into(),
+                text: text.into(),
+                alternatives: alternatives.iter().map(|text| (*text).into()).collect(),
+                stop_after_last: false,
+            }),
+        };
+        let look_up = |prompt: &str| ScheduleCommand::CreateResearch {
+            name: "News".into(),
+            cadence: "every day at 9".into(),
+            prompt: prompt.into(),
+            request: ResearchRequest {
+                channel: ChannelKind::WhatsApp,
+                recipient: "Family".into(),
+                query: "news".into(),
+            },
+        };
+        let run = ScheduleCommand::RunNow {
+            id: id.clone(),
+            session_id: None,
+        };
+        let resume = ScheduleCommand::Resume { id: id.clone() };
+        let may = |command: &ScheduleCommand, asked: &[&str]| {
+            let asked: Vec<String> = asked.iter().map(ToString::to_string).collect();
+            check_helper_may_start_skill(&book, &catalog, command, &asked)
+        };
+        for command in [
+            task("/pay-bills now"),
+            task("  /PAY-BILLS"),
+            task("/bills for May"),
+            task("/team /pay-bills now"),
+            task("When the person asks, schedule /pay-bills"),
+            message("/pay-bills now", &[]),
+            message("Good morning", &["/bills"]),
+            look_up("/pay-bills"),
+            run,
+            resume,
+        ] {
+            let refused = may(&command, &["Sort out the boiler bill"])
+                .expect_err("not without the person")
+                .0;
+            assert!(refused.contains("/pay-bills"), "{refused}");
+            assert!(refused.contains("Schedules page"), "{refused}");
+            // The person asked for that very skill.
+            assert_eq!(may(&command, &["Use /pay-bills at nine"]), Ok(()));
+            assert_eq!(may(&command, &["Run my pay bills skill at nine"]), Ok(()));
+            // And was asked for the time before that.
+            assert_eq!(
+                may(&command, &["Every Friday run /pay-bills", "At 9"]),
+                Ok(())
+            );
+            // No message of theirs, and two that only name it when read as one.
+            assert!(may(&command, &[]).is_err());
+            assert!(may(&command, &["Add a skill", "Pay bills are late"]).is_err());
+        }
+        for fine in [
+            task("Remind me to pay the bills"),
+            task("/web-search today's headlines"),
+            message("Did you pay the bills with /pay-bills?", &[]),
+            look_up("News"),
+            ScheduleCommand::Load,
+            // Stopping it starts nothing.
+            ScheduleCommand::Pause { id },
+        ] {
+            assert_eq!(
+                may(&fine, &["Sort out the boiler bill"]),
+                Ok(()),
+                "{fine:?}"
+            );
+        }
     }
 
     /// A message reaches someone else, so it is not sent long after its time.

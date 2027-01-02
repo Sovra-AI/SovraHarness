@@ -1325,6 +1325,8 @@ pub struct WorkflowView {
     pub id: WorkflowId,
     /// The working copy.
     pub definition: Definition,
+    /// The group whose words that can hold, when an AI wrote it for one.
+    pub from_group: Option<crate::chat_group::FromGroup>,
     pub hash: DefinitionHash,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -1480,6 +1482,7 @@ pub fn view(parts: &ViewParts<'_>, catalogue: &ActionCatalogue, zone: &LocalZone
     let mut seen = WorkflowView {
         id: definition.id.clone(),
         definition: definition.clone(),
+        from_group: None,
         hash,
         created_at: parts.created_at,
         updated_at: parts.updated_at,

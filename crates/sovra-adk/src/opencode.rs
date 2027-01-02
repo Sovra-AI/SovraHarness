@@ -243,6 +243,7 @@ impl CodeRun<'_> {
                 message_id: self.activity_id.clone(),
                 author: "Sovra".into(),
                 shared_from: String::new(),
+                from_group: None,
             },
         };
         let title = piece.title.clone();

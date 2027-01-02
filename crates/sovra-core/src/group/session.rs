@@ -2,7 +2,7 @@
 //! screens render. Copy here is plain words (Skills-page rule): "computer", not
 //! "device"; "group", not "mesh".
 
-use super::federated::{AskRecord, FederatedSettings, GroupAnswer};
+use super::federated::{AnswerChoices, AnswerReady, AskRecord, FederatedSettings, GroupAnswer};
 use super::files_and_projects::{LiveProjectState, SharedFile};
 use super::fold::GroupState;
 use super::keys::{ContentHash, DeviceId, GroupId, OpHash, PersonId};
@@ -135,8 +135,22 @@ pub enum GroupCommand {
         detail: OpHash,
     },
     /// Turn federated recall on or off for this computer: answering others' helpers
-    /// from this memory, and asking the group's computers when recalling.
+    /// from this memory, and asking the group's computers when recalling. Only the
+    /// switches are taken; ticks change through [`Self::SetAnswerDetail`] alone.
     SetFederated(FederatedSettings),
+    /// "What may Family ask about?": list saved details, those with every word of
+    /// `search` in them, going on from `after`.
+    ListAnswerChoices {
+        search: String,
+        after: Option<crate::MemoryCursor>,
+    },
+    /// Tick one saved detail, so this group may ask about it, or untick it.
+    SetAnswerDetail {
+        id: crate::FactId,
+        on: bool,
+    },
+    /// The person has read that answering now waits for them to tick something.
+    AnswerNoticeRead,
     /// Turn work handoff on or off for this computer.
     SetWork(super::work::WorkSettings),
     /// "Help the group train": let this computer help, on its own, with training
@@ -180,7 +194,10 @@ pub enum GroupCommand {
         space: Space,
         request_id: Option<ShareRequestId>,
     },
-    /// Decrypt and save a shared file locally (to `target_path` or the default downloads dir).
+    /// Decrypt and save a shared file locally. With a `target_path`, the exact place the
+    /// person picked in the system's save dialog, which already asked about a file
+    /// there, that file is replaced. Without one it goes to Downloads and never
+    /// replaces a file: a name that is taken gets the next free one.
     SaveFileLocally {
         id: OpHash,
         target_path: Option<String>,
@@ -189,17 +206,23 @@ pub enum GroupCommand {
     FetchFile {
         id: OpHash,
     },
-    /// Publish a project as a live causal LWW shared project in `space`.
+    /// Share a project live with `space`, and keep sharing what changes in it. What goes
+    /// is the saved project itself, never words given here.
     ShareProjectLive {
         project_id: String,
-        name: String,
-        about: String,
         space: Space,
+        /// What was ticked. The default sends neither meetings nor archived tasks.
+        choice: crate::projects::LiveChoice,
+        /// The version of the project the person read through. Nothing is sent when it
+        /// has changed since.
+        reviewed: Option<u64>,
         request_id: Option<ShareRequestId>,
     },
-    /// Subscribe/copy a live shared project from `group` into local projects.
+    /// Copy a live shared project into this computer's projects, or bring the copy up to
+    /// date. A group can hold the same project for different people, so `space` says which.
     JoinLiveProject {
         group: GroupId,
+        space: Space,
         project_uid: String,
     },
     /// Fetch a shared trained model announced in `group`.
@@ -212,6 +235,62 @@ pub enum GroupCommand {
     SetRelay {
         relay: String,
     },
+}
+
+impl GroupCommand {
+    /// Whether this is about one group and does not say which. Whoever sends it names the
+    /// group with [`Self::In`]: a computer can be in several, and the one on screen can
+    /// have changed since a button was pressed.
+    pub const fn needs_a_group(&self) -> bool {
+        match self {
+            Self::InviteComputer
+            | Self::InvitePerson { .. }
+            | Self::ShowShortCode { .. }
+            | Self::ShowInvite { .. }
+            | Self::CancelInvite { .. }
+            | Self::CheckNow
+            | Self::Rename { .. }
+            | Self::ChangeRole { .. }
+            | Self::RemoveComputer { .. }
+            | Self::RemovePerson { .. }
+            | Self::Leave
+            | Self::Share { .. }
+            | Self::ShareInDepartment { .. }
+            | Self::SetDepartment { .. }
+            | Self::Correct { .. }
+            | Self::Agree { .. }
+            | Self::Withdraw { .. }
+            | Self::Erase { .. }
+            | Self::SetFederated(_)
+            | Self::ListAnswerChoices { .. }
+            | Self::SetAnswerDetail { .. }
+            | Self::AnswerNoticeRead
+            | Self::SetWork(_)
+            | Self::SetTrainingHelp(_)
+            | Self::AskGroup { .. }
+            | Self::ShareTemplate { .. }
+            | Self::ShareArtifact { .. }
+            | Self::ShareFile { .. }
+            | Self::SaveFileLocally { .. }
+            | Self::FetchFile { .. }
+            | Self::ShareProjectLive { .. } => true,
+            // These say which group, are about this computer, or start a group.
+            Self::In { .. }
+            | Self::Switch { .. }
+            | Self::Project(_)
+            | Self::JoinLiveProject { .. }
+            | Self::DownloadModel { .. }
+            | Self::Load
+            | Self::SetRelay { .. }
+            | Self::StartAnother
+            | Self::Create { .. }
+            | Self::Join { .. }
+            | Self::JoinWithCode { .. }
+            // A computer that is joining has no group yet.
+            | Self::ConfirmCode { .. }
+            | Self::CancelPairing => false,
+        }
+    }
 }
 
 /// Something went wrong, in words a person can act on.
@@ -299,11 +378,23 @@ pub enum GroupEvent {
         id: OpHash,
         percent: u8,
     },
+    /// A shared file was saved on this computer, and where.
+    FileSaved {
+        id: OpHash,
+        saved: super::saved_file::SavedFile,
+    },
     /// This computer's federated recall choices and the questions it answered lately.
     Federated {
         settings: FederatedSettings,
         recent: Vec<AskRecord>,
     },
+    /// How many ticked details `group` could be answered with right now.
+    AnswerReady {
+        group: GroupId,
+        ready: AnswerReady,
+    },
+    /// Saved details to tick, for the list that asked.
+    AnswerChoices(Box<AnswerChoices>),
     /// When this computer last heard from each other computer in the group.
     Presence(std::collections::BTreeMap<DeviceId, Timestamp>),
     /// This computer's work-handoff choices and the jobs it ran for others lately.
@@ -378,6 +469,17 @@ pub struct GroupSummary {
     pub circles: Vec<(OpHash, String)>,
     /// Other people in the group, sorted by name, for "Just <Name>" sharing.
     pub others: Vec<(PersonId, String)>,
+}
+
+/// How something the person made can be shared from its own page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareOffer {
+    /// In no group, or in none this person may add to.
+    Nothing,
+    /// There is one group, so one press is enough.
+    OnePress(GroupId),
+    /// There are more. Which one is never guessed.
+    Choose,
 }
 
 /// Kind of item shown in the unified Shared feed.
@@ -695,9 +797,15 @@ pub struct GroupsView {
     pub live_projects: Vec<LiveProjectState>,
     /// Download/upload progress (0..=100) per shared file id.
     pub file_progress: std::collections::BTreeMap<OpHash, u8>,
+    /// Where each shared file was last saved on this computer, since Sovra started.
+    pub saved_files: std::collections::BTreeMap<OpHash, super::saved_file::SavedFile>,
     pub federated: FederatedSettings,
     /// Questions other helpers asked this computer, newest first.
     pub recent_asks: Vec<AskRecord>,
+    /// What the group could be answered with; `None` until this computer has looked.
+    pub answer_ready: Option<AnswerReady>,
+    /// The list of saved details to tick, once it has been opened.
+    pub answer_choices: Option<AnswerChoices>,
     /// The last "Ask my group" question and what came back.
     pub answers: Option<(String, Vec<GroupAnswer>)>,
     /// When this computer last heard from each other computer.
@@ -744,8 +852,11 @@ impl Default for GroupsView {
             files: Vec::new(),
             live_projects: Vec::new(),
             file_progress: std::collections::BTreeMap::new(),
+            saved_files: std::collections::BTreeMap::new(),
             federated: FederatedSettings::default(),
             recent_asks: Vec::new(),
+            answer_ready: None,
+            answer_choices: None,
             answers: None,
             last_seen: std::collections::BTreeMap::new(),
             work: super::work::WorkSettings::default(),
@@ -843,10 +954,28 @@ impl GroupsView {
             GroupEvent::LiveProjects(projects) => self.live_projects = projects,
             GroupEvent::FileProgress { id, percent } => {
                 self.file_progress.insert(id, percent.min(100));
+                if percent < 100 {
+                    // It is being saved again: what was said about the last time goes.
+                    self.saved_files.remove(&id);
+                }
+            }
+            GroupEvent::FileSaved { id, saved } => {
+                self.saved_files.insert(id, saved);
             }
             GroupEvent::Federated { settings, recent } => {
                 self.federated = settings;
                 self.recent_asks = recent;
+            }
+            // Both name their group: what belongs to another one is never shown here.
+            GroupEvent::AnswerReady { group, ready } => {
+                if self.shows(&group) {
+                    self.answer_ready = Some(ready);
+                }
+            }
+            GroupEvent::AnswerChoices(found) => {
+                if self.shows(&found.group) {
+                    self.list_answer_choices(*found);
+                }
             }
             GroupEvent::Answers { question, answers } => self.answers = Some((question, answers)),
             GroupEvent::Presence(last_seen) => self.last_seen = last_seen,
@@ -874,6 +1003,8 @@ impl GroupsView {
                     self.pending_invites.clear();
                     self.join_waiting = None;
                     self.answers = None;
+                    self.answer_ready = None;
+                    self.answer_choices = None;
                     self.problem = None;
                     self.notice = None;
                     self.last_seen.clear();
@@ -920,6 +1051,74 @@ impl GroupsView {
         }
     }
 
+    fn shows(&self, group: &GroupId) -> bool {
+        self.group
+            .as_ref()
+            .is_some_and(|shown| shown.group == *group)
+    }
+
+    fn list_answer_choices(&mut self, found: AnswerChoices) {
+        match &mut self.answer_choices {
+            Some(listed) if found.further && listed.search == found.search => {
+                for choice in found.choices {
+                    if !listed.choices.iter().any(|known| known.id == choice.id) {
+                        listed.choices.push(choice);
+                    }
+                }
+                listed.next = found.next;
+                listed.failed = found.failed;
+            }
+            // More of a list that has been replaced since: not wanted any more.
+            _ if found.further => {}
+            listed => *listed = Some(found),
+        }
+    }
+
+    /// What the group may be answered with, for the line under **Answer questions
+    /// from my group**.
+    pub fn answer_line(&self) -> String {
+        let name = self
+            .group
+            .as_ref()
+            .map_or("your group", |group| group.name.as_str());
+        let on = self.federated.answer;
+        match self.answer_ready {
+            None => format!("{name} can only ask about saved details you tick."),
+            Some(AnswerReady { paused: true, .. }) if on => {
+                "Nothing is answered while remembering is off.".to_owned()
+            }
+            Some(AnswerReady { details: 0, .. }) if on => {
+                format!("Sovra has nothing to answer with yet. Choose what {name} may ask about.")
+            }
+            Some(AnswerReady { details: 0, .. }) => {
+                format!("{name} can only ask about saved details you tick. None are ticked.")
+            }
+            Some(AnswerReady { details, .. }) => {
+                let count = if details == 1 {
+                    "1 detail".to_owned()
+                } else {
+                    format!("{details} details")
+                };
+                if on {
+                    format!("{name} can ask about {count} you ticked.")
+                } else {
+                    format!("{count} ticked for {name}. Nothing is answered while this is off.")
+                }
+            }
+        }
+    }
+
+    /// Said once to someone who had answering on when it still used everything.
+    pub fn answer_notice(&self) -> Option<String> {
+        let group = self.group.as_ref()?;
+        self.federated.waits_for_ticks().then(|| {
+            format!(
+                "Sovra has stopped answering questions from {} until you choose what it may say. It used to answer from everything it remembers about you. Now it only uses saved details you tick.",
+                group.name
+            )
+        })
+    }
+
     fn leave(&mut self) {
         if let Some(group) = self.group.take() {
             self.project_groups
@@ -931,7 +1130,14 @@ impl GroupsView {
         self.files.clear();
         self.live_projects.clear();
         self.file_progress.clear();
+        self.saved_files.clear();
         self.recent_asks.clear();
+        // The choices belonged to that group; the next one starts with its own.
+        self.federated = FederatedSettings::default();
+        self.work = super::work::WorkSettings::default();
+        self.training_help = false;
+        self.answer_ready = None;
+        self.answer_choices = None;
         self.answers = None;
         self.last_seen.clear();
         self.recent_work.clear();
@@ -1245,6 +1451,31 @@ impl GroupsView {
         let mut groups = self.memberships.clone();
         groups.sort_by_key(|group| (!group.can_share, !group.shown));
         groups
+    }
+
+    /// The group something goes to when nobody has chosen one: the one it is for already,
+    /// or the only one there is. `None` when somebody has to choose first. The group on
+    /// screen is no reason, because it is only the one that was looked at last.
+    pub fn certain_group(&self, its_own: Option<GroupId>) -> Option<GroupId> {
+        match (its_own, self.memberships.as_slice()) {
+            (Some(own), all) => (all
+                .iter()
+                .any(|group| group.group == own && group.can_share))
+            .then_some(own),
+            (None, [only]) => Some(only.group),
+            (None, _) => None,
+        }
+    }
+
+    /// What a page can offer beside something the person made.
+    pub fn share_offer(&self) -> ShareOffer {
+        match self.memberships.as_slice() {
+            [only] if only.can_share => ShareOffer::OnePress(only.group),
+            [_, _, ..] if self.memberships.iter().any(|group| group.can_share) => {
+                ShareOffer::Choose
+            }
+            _ => ShareOffer::Nothing,
+        }
     }
 
     /// Unified reverse-chronological feed of notes, files, documents, live projects,

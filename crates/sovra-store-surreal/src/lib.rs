@@ -1180,6 +1180,10 @@ impl MemoryStore for SurrealStore {
         self.exact_fact(id).await
     }
 
+    async fn memory_facts(&self, ids: &[FactId]) -> Result<Vec<Fact>, MemoryError> {
+        self.exact_facts(ids).await
+    }
+
     async fn correct_memory(
         &self,
         correction: sovra_core::MemoryCorrection,
@@ -1219,6 +1223,7 @@ impl MemoryStore for SurrealStore {
             messages_json,
             deleted_at: thread.deleted_at.map(Timestamp::millis),
             room_json,
+            chat_for: thread.chat_for.saved(),
         };
         let write = self.query(
             "UPSERT $record CONTENT $data;",
@@ -1239,7 +1244,7 @@ impl MemoryStore for SurrealStore {
 
     async fn chat_thread(&self, session: &str) -> Result<Option<ChatThread>, MemoryError> {
         let mut found = self.query(
-            "SELECT session_id, title, kind, schedule_id, pinned, created_at, updated_at, last_message_preview, messages_json, deleted_at, room_json FROM chat_thread WHERE session_id = $chat_id AND deleted_at IS NONE LIMIT 1;",
+            "SELECT session_id, title, kind, schedule_id, pinned, created_at, updated_at, last_message_preview, messages_json, deleted_at, room_json, chat_for FROM chat_thread WHERE session_id = $chat_id AND deleted_at IS NONE LIMIT 1;",
             ("chat_id", session.to_owned()),
         ).await?;
         let rows: Vec<ChatThreadRow> = found.take(0).map_err(|e| backend(&e))?;
@@ -1515,11 +1520,13 @@ struct ChatThreadRow {
     messages_json: String,
     deleted_at: Option<i64>,
     room_json: Option<String>,
+    /// Missing on chats saved before a chat could be for a group.
+    chat_for: Option<String>,
 }
 
 impl ChatThreadRow {
     const FIELDS: &str = "session_id, title, kind, schedule_id, pinned, created_at, updated_at, \
-         last_message_preview, messages_json, deleted_at, room_json";
+         last_message_preview, messages_json, deleted_at, room_json, chat_for";
 
     fn into_thread(self) -> Result<ChatThread, MemoryError> {
         #[cfg(test)]
@@ -1542,6 +1549,7 @@ impl ChatThreadRow {
             messages,
             deleted_at: self.deleted_at.map(Timestamp),
             room: sovra_core::teams::room_from_json(self.room_json.as_deref()),
+            chat_for: sovra_core::chat_group::ChatFor::from_saved(self.chat_for.as_deref()),
         };
         thread.restore_legacy_team_title();
         thread.name_after_its_workflow();

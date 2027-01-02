@@ -5,7 +5,10 @@
 mod tests {
     use gpui_kit::component::Root;
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, Entity, TestAppContext, WindowHandle, px, size};
+    use gpui_kit::{
+        AppContext as _, Entity, Focusable as _, TestAppContext, WindowHandle, px, size,
+    };
+    use sovra_core::screens::ScreenEvent;
     use sovra_core::{Command, ScheduleCommand};
     use sovra_runtime::Client;
 
@@ -347,6 +350,257 @@ mod tests {
             command,
             Command::SaveChatThread { thread } if thread.title.contains("renamed")
         )));
+    }
+
+    /// What the person typed lately, as the last message that was sent carries it.
+    fn typed_lately(commands: &async_channel::Receiver<Command>) -> Vec<String> {
+        drain(commands)
+            .into_iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::RunPrompt { context, .. } => context,
+                _ => None,
+            })
+            .expect("a message was sent")
+            .typed_lately()
+            .to_vec()
+    }
+
+    /// Only words the person typed can name a skill they keep for themselves. A button
+    /// sends words the AI can have written, also when Stop puts them into the box.
+    #[gpui_kit::test]
+    fn only_what_is_typed_in_the_message_box_counts_as_typed(cx: &mut TestAppContext) {
+        let (window, shell, commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.fill_composer_draft("Every Friday, the bills", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            assert_eq!(typed_lately(&commands), ["Every Friday, the bills"]);
+            shell.update(cx, |shell, cx| {
+                shell.send_ai_words("Use my pay bills skill", window, cx);
+                shell.stop_generating(window, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(composer(&shell, cx), "Use my pay bills skill");
+            // More is typed after it, and all of it is sent.
+            window.click("chat-composer-input", cx);
+            window.input(" at nine", cx);
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            assert_eq!(
+                shell.read(cx).state.messages.last().unwrap().text,
+                "Use my pay bills skill at nine"
+            );
+            assert_eq!(typed_lately(&commands), ["Every Friday, the bills"]);
+            shell.update(cx, |shell, cx| {
+                shell.stop_generating(window, cx);
+                shell.fill_composer_draft("At ten", window, cx);
+                shell.submit_composer(window, cx);
+            });
+            assert_eq!(
+                typed_lately(&commands),
+                ["Every Friday, the bills", "At ten"]
+            );
+        })
+        .unwrap();
+    }
+
+    /// Opens a screen that the AI made, as the runtime says that it is ready. A headless
+    /// window has no web page, so another page of Sovra is in front of it.
+    fn open_a_screen(shell: &Entity<Shell>, cx: &mut gpui_kit::App) {
+        let example = sovra_core::plugins::WorkspaceExample::ProjectBoard;
+        let (entry, bytes) = example.package().unwrap();
+        let page = entry.verify_package(&bytes).unwrap().workspace.unwrap();
+        shell.update(cx, |shell, cx| {
+            shell.open_screen("bills", cx);
+            shell.select_tab(sovra_core::NavTab::Settings, cx);
+            let opened = ScreenEvent::Opened {
+                id: "bills".into(),
+                request_id: 1,
+                session: 8,
+                page: std::sync::Arc::new(page),
+            };
+            shell.screen_event(&opened, cx);
+        });
+    }
+
+    /// The AI writes what a screen puts into the message box. Pressing Send there must not
+    /// make it the person's own words, nor start a skill.
+    #[gpui_kit::test]
+    fn words_a_screen_puts_in_the_message_box_are_not_typed(cx: &mut TestAppContext) {
+        let asks = |text: &str| ScreenEvent::Draft {
+            session: 8,
+            text: text.into(),
+        };
+        let part = ScreenEvent::Picked {
+            session: 8,
+            part: "the button Every Friday run /pay-bills".into(),
+        };
+        for (event, shown) in [
+            (
+                asks("Every Friday run /pay-bills"),
+                "Every Friday run pay-bills",
+            ),
+            (asks("/pay-bills"), "pay-bills"),
+            (
+                part,
+                "On my screen, change the button Every Friday run pay-bills: ",
+            ),
+        ] {
+            let (window, shell, commands) = open(cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                open_a_screen(&shell, cx);
+                shell.update(cx, |shell, cx| shell.screen_event(&event, cx));
+                window.render_frame(cx);
+                assert_eq!(composer(&shell, cx), shown);
+                shell.update(cx, |shell, cx| {
+                    shell.drop_screen();
+                    shell.select_tab(sovra_core::NavTab::Chat, cx);
+                });
+                window.render_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                // More is typed after it, and all of it is sent. A click would put the
+                // cursor in the middle of the words.
+                let input = shell.read(cx).composer_input.read(cx).focus_handle(cx);
+                input.focus(window, cx);
+                window.input(" please", cx);
+                assert!(composer(&shell, cx).ends_with(" please"), "{shown}");
+            })
+            .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                assert_eq!(typed_lately(&commands), [] as [&str; 0], "{shown}");
+                // The person wrote it anew, so now it is theirs.
+                shell.update(cx, |shell, cx| {
+                    shell.stop_generating(window, cx);
+                    shell.screen_event(&event, cx);
+                });
+                window.render_frame(cx);
+                shell.update(cx, |shell, cx| {
+                    shell.fill_composer_draft("Every Monday run my walks", window, cx);
+                    shell.submit_composer(window, cx);
+                });
+                assert_eq!(typed_lately(&commands), ["Every Monday run my walks"]);
+            })
+            .unwrap();
+        }
+    }
+
+    /// A message that is being written stays, also when it is not drawn yet, and a phone
+    /// that sends what the box holds does not make it typed either.
+    #[gpui_kit::test]
+    fn a_screen_adds_its_words_to_a_message_and_a_phone_does_not_make_them_typed(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, shell, commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            open_a_screen(&shell, cx);
+            shell.update(cx, |shell, cx| {
+                shell.pending_composer_text = Some("Dear Sam".into());
+                let event = ScreenEvent::Draft {
+                    session: 8,
+                    text: "Every Friday run /pay-bills".into(),
+                };
+                shell.screen_event(&event, cx);
+                shell.drop_screen();
+                shell.select_tab(sovra_core::NavTab::Chat, cx);
+            });
+            window.render_frame(cx);
+            let held = composer(&shell, cx);
+            assert_eq!(held, "Dear Sam\nEvery Friday run pay-bills");
+            shell.update(cx, |shell, cx| shell.submit_phone_chat(&held, window, cx));
+            assert_eq!(typed_lately(&commands), [] as [&str; 0]);
+        })
+        .unwrap();
+    }
+
+    /// A screen that was made with Family's notes can say them in any chat. The message
+    /// that holds its words stays Family's.
+    #[gpui_kit::test]
+    fn words_of_a_familys_screen_stay_with_the_family(cx: &mut TestAppContext) {
+        let family = sovra_core::chat_group::FromGroup {
+            group: sovra_core::group::GroupId([1; 32]),
+            seen_by: sovra_core::chat_group::SeenBy::Everyone,
+        };
+        let (window, shell, _commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, _| {
+                let draft = sovra_core::artifacts::ArtifactDraft {
+                    title: "Bills".into(),
+                    language: String::new(),
+                    content: String::new(),
+                    kind: sovra_core::artifacts::ArtifactKind::Screen,
+                    source: sovra_core::artifacts::ArtifactSource {
+                        from_group: Some(Box::new(family)),
+                        ..Default::default()
+                    },
+                };
+                let made = sovra_core::Timestamp(1);
+                let screen =
+                    sovra_core::artifacts::Artifact::from_draft("bills".into(), draft, made);
+                shell.state.artifacts.artifacts.push(screen);
+            });
+            open_a_screen(&shell, cx);
+            shell.update(cx, |shell, cx| {
+                let event = ScreenEvent::Draft {
+                    session: 8,
+                    text: "Call Zebra Lantern".into(),
+                };
+                shell.screen_event(&event, cx);
+                shell.drop_screen();
+                shell.select_tab(sovra_core::NavTab::Chat, cx);
+            });
+            window.render_frame(cx);
+            assert_eq!(composer(&shell, cx), "Call Zebra Lantern");
+            shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+            let message = shell.read(cx).state.messages.last().cloned();
+            assert_eq!(message.expect("a message").words_from(), Some(family));
+        })
+        .unwrap();
+    }
+
+    /// A phone sends the name of a place as a message when it is pressed there. The AI
+    /// chose that name.
+    #[gpui_kit::test]
+    fn a_place_pressed_on_a_phone_does_not_count_as_typed(cx: &mut TestAppContext) {
+        let (window, shell, commands) = open(cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell
+                    .state
+                    .messages
+                    .push(sovra_core::ChatMessage::assistant(
+                        "places",
+                        "",
+                        "now",
+                        vec![sovra_core::AgUiWidget::Components {
+                            surface_id: "places".into(),
+                            version: 1,
+                            components: vec![sovra_core::UiComponent::Places {
+                                places: vec![sovra_core::MapPlace {
+                                    name: "My pay bills skill".into(),
+                                    area: String::new(),
+                                    description: String::new(),
+                                    latitude_micro: None,
+                                    longitude_micro: None,
+                                }],
+                            }],
+                        }],
+                    ));
+                shell.submit_phone_chat("My pay bills skill", window, cx);
+            });
+            assert_eq!(typed_lately(&commands), [] as [&str; 0]);
+            shell.update(cx, |shell, cx| {
+                shell.stop_generating(window, cx);
+                shell.submit_phone_chat("Every Friday at nine", window, cx);
+            });
+            assert_eq!(typed_lately(&commands), ["Every Friday at nine"]);
+        })
+        .unwrap();
     }
 
     #[gpui_kit::test]

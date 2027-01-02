@@ -1706,6 +1706,7 @@ Do not write the report yet. Return a search request. Use two different 2–4 wo
                 message_id: self.activity_id.clone(),
                 author: "Research".into(),
                 shared_from: String::new(),
+                from_group: None,
             },
         };
         match saver.save(draft).await {

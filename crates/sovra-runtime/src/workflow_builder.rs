@@ -44,6 +44,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_channel::Sender;
 use async_trait::async_trait;
 use serde_json::Value as Json;
+use sovra_core::chat_group::FromGroup;
 use sovra_core::mcp::McpService;
 use sovra_core::skills::{SkillAction, SkillCatalog, SkillKind};
 use sovra_core::workflow_builder::{
@@ -69,6 +70,7 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
+use crate::chat_group::TurnMark;
 use crate::mcp::ServicesNow;
 use crate::workflow_desk::DeskReader;
 
@@ -109,6 +111,8 @@ struct Shared {
     count: AtomicU64,
     /// Where each chat stands on the way to a new workflow.
     plans: Mutex<BTreeMap<String, Planning>>,
+    /// The group whose words the plan of a chat can hold, for the plans that can.
+    plans_from: Mutex<BTreeMap<String, FromGroup>>,
     /// The chats whose helper was sent to ask whether a step is to be there twice.
     twice: Mutex<BTreeMap<String, AskTwice>>,
     /// Drafts that are being made. They end by themselves, and
@@ -145,6 +149,10 @@ impl Shared {
 
     fn plans(&self) -> MutexGuard<'_, BTreeMap<String, Planning>> {
         self.plans.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn plans_from(&self) -> MutexGuard<'_, BTreeMap<String, FromGroup>> {
+        (self.plans_from.lock()).unwrap_or_else(PoisonError::into_inner)
     }
 
     fn next(&self) -> u64 {
@@ -260,8 +268,12 @@ impl Shared {
     }
 
     /// One workflow as it is now. No screen is told that it was read.
-    async fn read(&self, workflow: &WorkflowId) -> Result<Box<WorkflowView>, BuilderAnswer> {
-        match self.desk.read(workflow).await {
+    async fn read(
+        &self,
+        desk: &DeskReader,
+        workflow: &WorkflowId,
+    ) -> Result<Box<WorkflowView>, BuilderAnswer> {
+        match desk.read(workflow).await {
             HelperAnswer::Opened { view } => Ok(view),
             // The desk says in its own words why it cannot be read.
             other @ (HelperAnswer::Listed { .. }
@@ -283,7 +295,7 @@ impl Shared {
         name: String,
         description: String,
     ) -> BuilderAnswer {
-        let answer = self
+        let answer = turn
             .desk
             .ask(HelperRequest::CreateDraft {
                 // Sent, and announced, under the helper's mark
@@ -355,7 +367,7 @@ impl Shared {
         let mut made = None;
         let mut why_not = None;
         for title in names {
-            let answer = self
+            let answer = turn
                 .desk
                 .ask(HelperRequest::CreateDraft {
                     request_id: self.next(),
@@ -412,7 +424,7 @@ impl Shared {
         // As for a plan's workflow: the screens have heard of it by then.
         let _ = self.desk.list().await;
         self.tell_where_it_stands(session, plan, standing).await;
-        let answer = self
+        let answer = turn
             .desk
             .ask(HelperRequest::ApplyEdits {
                 id: id.clone(),
@@ -476,6 +488,7 @@ impl ChatBuilders {
                 events,
                 count: AtomicU64::new(0),
                 plans: Mutex::new(BTreeMap::new()),
+                plans_from: Mutex::default(),
                 twice: Mutex::new(BTreeMap::new()),
                 making: Mutex::new(JoinSet::new()),
                 telling: tokio::sync::Mutex::new(()),
@@ -508,6 +521,38 @@ impl ChatBuilders {
         unattended: bool,
         prompt: &str,
         context: Option<&ConversationContext>,
+        mark: impl Into<TurnMark>,
+    ) -> Option<WorkflowTurn> {
+        let mark = mark.into();
+        self.forget_a_plan_of_another_group(session_id, &mark);
+        self.turn_of(session_id, skills, unattended, prompt, context, mark)
+    }
+
+    /// The person chose another group for this chat, or none, since its plan was made.
+    /// The plan can hold words of the group from before, so the helper does not get it.
+    fn forget_a_plan_of_another_group(&self, session_id: &str, mark: &TurnMark) {
+        let from = self.shared.plans_from().get(session_id).copied();
+        if mark.may_read(from) {
+            return;
+        }
+        self.shared.plans_from().remove(session_id);
+        let planning = self.shared.plans().remove(session_id);
+        if let Some((plan, now)) = planning.and_then(|planning| planning.forgotten()) {
+            let (told, session) = (Arc::clone(&self.shared), session_id.to_owned());
+            self.shared.on_the_side(async move {
+                told.tell_where_it_stands(&session, plan, now).await;
+            });
+        }
+    }
+
+    fn turn_of(
+        &self,
+        session_id: &str,
+        skills: &SkillCatalog,
+        unattended: bool,
+        prompt: &str,
+        context: Option<&ConversationContext>,
+        mark: TurnMark,
     ) -> Option<WorkflowTurn> {
         offered(session_id, skills, unattended).then(|| {
             // An answer on the way to a plan is one more message of that turn.
@@ -548,7 +593,7 @@ impl ChatBuilders {
                 may_make,
             };
             WorkflowTurn {
-                builder: Arc::new(self.port(session_id, message)),
+                builder: Arc::new(self.port(session_id, message, mark)),
                 words: asked_for(skills, prompt),
                 plans,
                 before,
@@ -605,7 +650,8 @@ impl ChatBuilders {
         prompt: &str,
         context: Option<&ConversationContext>,
     ) -> bool {
-        self.for_turn(session_id, skills, unattended, prompt, context)
+        let mark = TurnMark::default();
+        self.turn_of(session_id, skills, unattended, prompt, context, mark)
             .is_some_and(|turn| turn.builds() || turn.builder.turn.message.about_it)
     }
 
@@ -680,6 +726,7 @@ impl ChatBuilders {
     /// that is being built there is on screen beside other chats too, so the
     /// screens hear that nobody will say any more when that is over.
     pub(crate) fn forget(&self, session_id: &str) {
+        self.shared.plans_from().remove(session_id);
         let planning = self.shared.plans().remove(session_id);
         if let Some((plan, now @ PlanStanding::Built { .. })) =
             planning.and_then(|planning| planning.forgotten())
@@ -691,12 +738,14 @@ impl ChatBuilders {
         }
     }
 
-    fn port(&self, session_id: &str, message: Message) -> ChatPort {
+    fn port(&self, session_id: &str, message: Message, mark: TurnMark) -> ChatPort {
         ChatPort {
             shared: Arc::clone(&self.shared),
             session: session_id.to_owned(),
             turn: Arc::new(Turn {
                 number: self.shared.next(),
+                desk: self.shared.desk.for_turn(mark.clone()),
+                mark,
                 over: AtomicBool::new(false),
                 gave_way: AtomicBool::new(false),
                 goes_on: message.said.trim() == BUILD_IT,
@@ -750,6 +799,9 @@ struct Message {
 struct Turn {
     /// Later for a later turn.
     number: u64,
+    /// What it may read and what its answer can hold, and the desk as it may read it.
+    mark: TurnMark,
+    desk: DeskReader,
     /// Whether its reply is over. Set and read while the plans are held.
     over: AtomicBool,
     /// Whether a workflow was tried and cannot do what the message asks for
@@ -1033,12 +1085,12 @@ impl WorkflowTurn {
         };
         if build_now
             && let Some(workflow) = &made
-            && let Ok(view) = shared.read(workflow).await
+            && let Ok(view) = self.builder.read(workflow).await
         {
             facts.to_fill = Some(easy(&view));
         }
         let known = |workflow: Option<WorkflowId>| async {
-            let view = shared.read(&workflow?).await.ok()?;
+            let view = self.builder.read(&workflow?).await.ok()?;
             Some(NamedWorkflow {
                 is: Some(easy(&view)),
                 title: view.definition.title.clone(),
@@ -1077,7 +1129,7 @@ impl WorkflowTurn {
             about.extend(Needs::services_named(&self.message, &services));
             for known in [&facts.belongs_to, &facts.open, &facts.made_here] {
                 if let Some(workflow) = known
-                    && let Ok(view) = shared.read(&workflow.id).await
+                    && let Ok(view) = self.builder.read(&workflow.id).await
                 {
                     about.extend(apps_used(&view));
                 }
@@ -1230,12 +1282,17 @@ impl ChatPort {
         })
     }
 
+    /// One workflow as it is now, if this turn may read it.
+    async fn read(&self, workflow: &WorkflowId) -> Result<Box<WorkflowView>, BuilderAnswer> {
+        self.shared.read(&self.turn.desk, workflow).await
+    }
+
     /// The workflow whose own chat this is.
     async fn own_workflow(&self) -> Option<WorkflowId> {
         if !is_workflow_chat(&self.session) {
             return None;
         }
-        let HelperAnswer::Listed { workflows } = self.shared.desk.list().await else {
+        let HelperAnswer::Listed { workflows } = self.turn.desk.list().await else {
             return None;
         };
         workflows
@@ -1325,16 +1382,16 @@ impl ChatPort {
             }
         }
         if let Some(named) = named {
-            let read = self.shared.read(&named).await;
+            let read = self.read(&named).await;
             // This turn is there for one workflow, and no other has the name that
             // was given: an id is long, and easily copied wrong.
             return match meant.as_slice() {
-                [one] if read.is_err() && has_one => self.shared.read(one).await,
+                [one] if read.is_err() && has_one => self.read(one).await,
                 _ => read,
             };
         }
         match meant.as_slice() {
-            [one] => self.shared.read(one).await,
+            [one] => self.read(one).await,
             several => {
                 let reason = if several.is_empty() {
                     "This chat has no workflow of its own, and the call does not say which one \
@@ -1388,7 +1445,7 @@ impl ChatPort {
                 .iter()
                 .all(|part| !says_something(part));
         let is_there = if let Some(named) = named {
-            self.shared.read(named).await.is_ok()
+            self.read(named).await.is_ok()
         } else {
             // The one "it" can mean in this chat, unless this has a name of its own and the
             // person asks for something regular.
@@ -1419,7 +1476,7 @@ impl ChatPort {
     async fn make_as_asked(&self, named: Option<WorkflowId>, asked: &ChangeAsked) -> BuilderAnswer {
         // A name that is no workflow's is one the helper made up for the new one.
         if let Some(named) = named
-            && self.shared.read(&named).await.is_ok()
+            && self.read(&named).await.is_ok()
         {
             return BuilderAnswer::Refused(
                 Refused::plain(
@@ -1536,7 +1593,7 @@ impl ChatPort {
                 ),
             );
         }
-        let desk = &self.shared.desk;
+        let desk = &self.turn.desk;
         // The list of actions the desk will decide this change with.
         let catalogue = desk.catalogue();
         let zone = crate::local_zone().unwrap_or_else(LocalZone::utc);
@@ -1864,7 +1921,7 @@ impl ChatPort {
 #[async_trait]
 impl WorkflowBuilder for ChatPort {
     async fn ask(&self, request: BuilderRequest) -> BuilderAnswer {
-        let desk = &self.shared.desk;
+        let desk = &self.turn.desk;
         let listed = || (desk.catalogue(), pickable_actions());
         match request {
             // Both read quietly: the screens are told nothing, so what the
@@ -1900,6 +1957,10 @@ impl WorkflowBuilder for ChatPort {
                 if self.needs_no_plan(&plan, &apps) {
                     return BuilderAnswer::Refused(no_plan_first());
                 }
+                match self.turn.mark.holds() {
+                    Some(from) => (self.shared.plans_from()).insert(self.session.clone(), from),
+                    None => self.shared.plans_from().remove(&self.session),
+                };
                 self.shared.note(&self.session, plan, apps).await
             }
             BuilderRequest::Create { name, description } => self.create(name, description).await,

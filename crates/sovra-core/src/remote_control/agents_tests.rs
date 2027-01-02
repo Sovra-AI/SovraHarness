@@ -124,6 +124,7 @@ fn board() -> AgentBoard {
             session_id: "cart".into(),
             blocked: Blocked::Unsaved {
                 files: vec!["notes.txt".into(), "src/cart.js".into()],
+                secret: Vec::new(),
             },
         },
         CodeEvent::CopyWorkStarted {
@@ -716,6 +717,7 @@ fn bringing_work_in_from_a_phone_matches_the_published_fixtures() {
         fixture_act(include_str!("fixtures/agent-bring-in-request.json")).command(&board),
         Ok(CodeCommand::BringIn {
             session_id: "header".into(),
+            include: Vec::new(),
         })
     );
     assert_eq!(
@@ -732,6 +734,7 @@ fn bringing_work_in_from_a_phone_matches_the_published_fixtures() {
         Ok(CodeCommand::SaveProjectChanges {
             session_id: "cart".into(),
             files: vec!["notes.txt".into(), "src/cart.js".into()],
+            secret: Vec::new(),
         })
     );
 }
@@ -853,6 +856,7 @@ fn a_phone_saves_only_the_project_changes_it_showed_and_had_confirmed() {
             session_id: "cart".into(),
             blocked: Blocked::Unsaved {
                 files: vec!["notes.txt".into(), "a\u{202e}txt.exe".into()],
+                secret: Vec::new(),
             },
         },
         Timestamp(1_765_341_000_000),
@@ -871,6 +875,63 @@ fn a_phone_saves_only_the_project_changes_it_showed_and_had_confirmed() {
         save(&busy, &["notes.txt", "src/cart.js"]),
         Err(bring_in::WORKING_IN_PROJECT)
     );
+}
+
+#[test]
+fn a_phone_never_lets_a_password_into_a_projects_history() {
+    let at = Timestamp(1_765_341_000_000);
+    let stopped = |blocked: Blocked| {
+        let mut board = board();
+        board.apply(
+            &CodeEvent::NotBroughtIn {
+                session_id: "cart".into(),
+                blocked,
+            },
+            at,
+        );
+        board
+    };
+    // Unsaved changes with a password in them are saved at the computer.
+    let files = vec!["notes.txt".to_owned(), "config.js".to_owned()];
+    let unsaved = stopped(Blocked::Unsaved {
+        files: files.clone(),
+        secret: vec!["config.js".into()],
+    });
+    let blocked = &row(&unsaved, "cart")["blocked"];
+    assert_eq!(blocked["kind"], "unsaved");
+    assert!(blocked.get("question").is_none(), "{blocked}");
+    assert_eq!(
+        AgentOperation::SaveProjectChanges {
+            agent: "cart".into(),
+            files,
+        }
+        .command(&unsaved),
+        Err(bring_in::CHANGED)
+    );
+    // Work with a password in it: the phone says why, in the row and in the note that
+    // released apps show, and bringing it in agrees to nothing.
+    let secret = stopped(Blocked::Secret {
+        files: vec!["config.js".into()],
+    });
+    let cart = row(&secret, "cart");
+    assert_eq!(cart["blocked"]["kind"], "secret");
+    assert_eq!(cart["blocked"]["files"], json!(["config.js"]));
+    assert!(cart["blocked"].get("question").is_none());
+    assert_eq!(cart["copy_note"]["text"], cart["blocked"]["words"]);
+    assert_eq!(cart["copy_note"]["ok"], false);
+    if let Ok(command) = (AgentOperation::BringIn {
+        agent: "cart".into(),
+    })
+    .command(&secret)
+    {
+        assert_eq!(
+            command,
+            CodeCommand::BringIn {
+                session_id: "cart".into(),
+                include: Vec::new(),
+            }
+        );
+    }
 }
 
 #[test]
@@ -894,7 +955,11 @@ fn rows_say_why_work_was_not_brought_in_and_how_the_last_try_went() {
     assert_eq!(cart["blocked"]["agents"], json!([]));
     assert_eq!(
         cart["blocked"]["question"],
-        bring_in::save_question("/home/me/shop", &["notes.txt".into(), "src/cart.js".into()])
+        bring_in::save_question(
+            "/home/me/shop",
+            &["notes.txt".into(), "src/cart.js".into()],
+            &[]
+        )
     );
     assert_eq!(
         cart["copy_note"],

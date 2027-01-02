@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use super::*;
 use sovra_core::{
     AgentConfig, Command,
-    group::ContentHash,
+    group::{ContentHash, GroupId},
     training::{
         Architecture, BaseModel, MetricPoint, ModelFacts, ModelHeader, ModelOrigin, SAMPLE_TEXT,
         SourceKind, TrainingBase, TrainingEngineKind, TrainingError, TrainingPlan,
@@ -269,7 +269,7 @@ fn plan(rounds: u32) -> TrainingPlan {
         source: TrainingSource::Sample,
         preset: None,
         settings,
-        with_group: false,
+        group: None,
     }
 }
 
@@ -594,7 +594,8 @@ async fn a_finished_run_lands_in_the_library_and_can_be_tried_and_continued() {
     assert_eq!(std::fs::read(&done.models[0].saved_at).unwrap(), file);
 
     // Sharing needs a group; nothing changes without one.
-    send(&second, TrainingCommand::Share(id));
+    let group = GroupId([7; 32]);
+    send(&second, TrainingCommand::Share { model: id, group });
     let refused = state(&second, |s| s.error.is_some()).await;
     assert!(refused.error.unwrap().contains("group"));
     assert_eq!(refused.models, continued.models);
@@ -815,10 +816,10 @@ async fn a_second_start_while_training_changes_nothing_and_says_why() {
     send(&client, TrainingCommand::Pause);
     state(&client, |s| s.phase == TrainingPhase::Paused).await;
     let mut shared = plan(50_000);
-    shared.with_group = true;
+    shared.group = Some(GroupId([7; 32]));
     start(&client, shared);
     let refused = state(&client, |s| s.error.is_some()).await;
-    assert!(refused.error.unwrap().contains("join a group"));
+    assert!(refused.error.unwrap().contains("could not open that group"));
     assert_eq!(refused.phase, TrainingPhase::Paused);
     assert_eq!(refused.saved_at, running.saved_at);
     assert_eq!(created.load(Ordering::SeqCst), 1);
@@ -869,6 +870,7 @@ fn the_library_lists_only_whole_models_and_never_trusts_a_card_alone() {
             card: card.clone(),
             saved_at: "/somewhere/else".into(),
             delivery: Vec::new(),
+            words_of: WordsOf::default(),
         })
         .unwrap()
     };

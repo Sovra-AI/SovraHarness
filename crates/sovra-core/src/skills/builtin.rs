@@ -89,6 +89,8 @@ impl Skill {
             "share-artifact" => "Share a document or list with your group",
             "share-memory" => "Share something Sovra remembers with your group",
             "ask-group" => "Ask your family or team's memories",
+            "group-answers" => "Choose what your group may ask about",
+            "chat-group" => "Use what one of your groups shares in a chat",
             "share-privately" => "Share something with just one person",
             "group-roles" => "Choose what each person in your group can do",
             "correct-note" => "Fix a note your group shared",
@@ -190,7 +192,7 @@ impl Skill {
             "code-save" => ("Save the conversation about my garden club website so I can carry on with it on my other computer.".into(), "/code-save".into()),
             "coding-helper" => ("Let Claude do the coding in the project I have open.".into(), "/coding-helper Claude".into()),
             "code" => ("Make the opening times on my garden club website easier to read and show me the result on my paired phone.".into(), "/code Make the opening times on my garden club website easier to read.".into()),
-            "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
+            "training" => ("Open Training and press Start training to try the garden sample, or paste your family's recipes or choose a text file first. Watch the chart as it learns, then press Try it to see what it writes. Leave Train with my group on and everyone in your group gets the finished model. In more than one group, you choose which one. Turn on Add finished models to Ollama to run it with ollama run.".to_owned(), "/training".to_owned()),
             "train-on-marked" => ("In Knowledge, switch on OK to train on for your Recipes folder. Then open Training, choose Use what I marked and press Start training. Or press Make ready for a computer pool and ask Sovra to train on your pool.".to_owned(), "/train-on-marked".to_owned()),
             "teach-real-model" => ("Open Training, paste your grandmother's recipes, then press Download and teach on Small and quick. When it finishes, press Talk to it and ask how to make her apple pie, with the original AI model's answer shown beside it.".to_owned(), "/teach-real-model".to_owned()),
             "files" => (
@@ -376,15 +378,15 @@ impl Skill {
                 "/share-history ".to_owned(),
             ),
             "share-helper" => (
-                "Opens your team. On a helper you made, press Share with my group. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
+                "Opens your team. On a helper you made, press Share…, and choose the group if you are in more than one. Others read the words first and press Use this helper to get their own copy. Shared helpers never bring tools with them.".to_owned(),
                 "/share-helper ".to_owned(),
             ),
             "share-skill" => (
-                "Opens Skills. On a skill you made, press Share with my group. Others read the instructions first and choose to add their own copy; tool permissions always stay local.".to_owned(),
+                "Opens Skills. On a skill you made, press Share…, and choose the group if you are in more than one. Others read the instructions first and choose to add their own copy; tool permissions always stay local.".to_owned(),
                 "/share-skill ".to_owned(),
             ),
             "share-schedule" => (
-                "Opens Schedules. On a schedule you made, press Share with my group. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.".to_owned(),
+                "Opens Schedules. On a schedule you made, press Share…, and choose the group if you are in more than one. Others read it first and choose Add to my schedules; shared schedules only run on the computer that adds them.".to_owned(),
                 "/share-schedule ".to_owned(),
             ),
             "add-computer" => (
@@ -408,8 +410,16 @@ impl Skill {
                 "/own-relay ".to_owned(),
             ),
             "ask-group" => (
-                "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in their own memory and send back a short answer with who it came from. Your memories stay on your computer unless you turn on Answer questions from my group.".to_owned(),
+                "Opens Groups → Ask the group. Ask a question like “Who is our dentist?” and the computers in your group that allow it look in the saved details their person ticked, and send back a short answer with who it came from. Your computer answers only if you turn on Answer questions from my group, and only with details you tick.".to_owned(),
                 "/ask-group ".to_owned(),
+            ),
+            "group-answers" => (
+                "Opens Groups → AI & Settings → What may Family ask about? Tick “Mum's dentist is Dr Patel” and Sovra can answer when Family asks who the dentist is. Anything you leave unticked is never said.".to_owned(),
+                "/group-answers ".to_owned(),
+            ),
+            "chat-group" => (
+                "A chat is Just me until you say otherwise. Choose Family, and this chat can use the notes and documents Family shares, and no other group's. Choose Just me to go back at any time. You can also press the choice above the message box.".to_owned(),
+                "/chat-group Family".to_owned(),
             ),
             "share-memory" => (
                 "Opens what Sovra remembers. Open a detail, like “Mum's dentist is Dr Patel”, press Share, check the words, and everyone's helpers in your group can use it.".to_owned(),
@@ -1177,9 +1187,23 @@ pub fn builtin_skills() -> Vec<Skill> {
         action(
             "ask-group",
             "Ask my group",
-            "Open Groups to ask the memories of your group's computers, choose whether your own memory answers them, and see every question you were asked.",
+            "Open Groups to ask the memories of your group's computers, choose whether your own computer answers them, and see every question you were asked.",
             SkillAction::Groups(GroupPage::Ask),
             &["federated", "ask-family"],
+        ),
+        action(
+            "group-answers",
+            "Choose what my group may ask about",
+            "Open the list of your saved details and tick the ones Sovra may use when someone in your group asks this computer a question. Nothing is ticked at the start, and nothing else is ever said.",
+            SkillAction::Groups(GroupPage::Answers),
+            &["answer-group", "answer-questions"],
+        ),
+        action(
+            "chat-group",
+            "Choose the group a chat uses",
+            "Choose whether the open chat is Just me or uses what one of your groups shares. It uses one group at most, other chats stay as they are, and you can change it back at any time.",
+            SkillAction::ChatGroup,
+            &["use-group", "group-for-chat"],
         ),
         action(
             "share-memory",
@@ -1593,6 +1617,7 @@ fn action(
         "dictate" => "Optional starting words for your draft",
         "read-aloud" => "Words to read, or leave blank for the latest message",
         "connections" => "Optional words to find, like email or photos",
+        "chat-group" => "A group's name, or just me (blank to choose from a list)",
         "find-patterns" => "Optional words, like research",
         "install-plugin" => "A GitHub address (https or SSH) or a folder's full path",
         "tell-sessions" => "What the sessions should know",

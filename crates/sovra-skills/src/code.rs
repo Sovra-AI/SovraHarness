@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use sovra_core::code::skills::{
     CodeSkill, MAX_CODE_SKILL_BYTES, MAX_CODE_SKILLS, MAX_SKILL_DEPTH, MAX_SKILL_FILES_SHOWN,
-    SkillFiles, autoinvoke, skill_id,
+    SkillFiles, autoinvoke, skill_id, switched_off,
 };
 
 /// Folder names never searched, as `OpenCode`.
@@ -42,8 +42,11 @@ impl SkillFiles for LocalSkillFiles {
                 let Some(content) = read_bounded(&file) else {
                     continue;
                 };
-                if let Some(skill) = parse(&resolved, &file, &content) {
-                    found.push(skill);
+                match parse(&resolved, &file, &content) {
+                    Some(Parsed::Skill(skill)) => found.push(skill),
+                    // It would have taken the place of one found earlier with its id.
+                    Some(Parsed::SwitchedOff { id }) => found.retain(|skill| skill.id != id),
+                    None => {}
                 }
             }
         }
@@ -175,8 +178,16 @@ struct Frontmatter {
     disable_model_invocation: Option<Value>,
 }
 
+enum Parsed {
+    Skill(CodeSkill),
+    /// The person switched it off on the Skills page.
+    SwitchedOff {
+        id: String,
+    },
+}
+
 /// One skill file, or `None` when its frontmatter can't be read at all.
-fn parse(root: &Path, file: &Path, content: &str) -> Option<CodeSkill> {
+fn parse(root: &Path, file: &Path, content: &str) -> Option<Parsed> {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let (front, body) = match split_frontmatter(content) {
         Some((header, body)) => (read_frontmatter(header)?, body),
@@ -186,7 +197,10 @@ fn parse(root: &Path, file: &Path, content: &str) -> Option<CodeSkill> {
     if id.is_empty() {
         return None;
     }
-    Some(CodeSkill {
+    if switched_off(front.metadata.as_ref()) {
+        return Some(Parsed::SwitchedOff { id });
+    }
+    Some(Parsed::Skill(CodeSkill {
         name: front
             .name
             .map(|name| name.trim().to_owned())
@@ -202,7 +216,7 @@ fn parse(root: &Path, file: &Path, content: &str) -> Option<CodeSkill> {
         path: file.to_string_lossy().into_owned(),
         content: body.to_owned(),
         id,
-    })
+    }))
 }
 
 /// `(header, body)` when the file starts with a `---` block.

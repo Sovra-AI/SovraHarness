@@ -201,6 +201,7 @@ pub(crate) fn render(
                         message_id: message.id.clone(),
                         author: "Sovra".into(),
                         shared_from: String::new(),
+                        from_group: shell.state.from_group_in(&message.session_id).map(Box::new),
                     },
                     "Saved message",
                 );

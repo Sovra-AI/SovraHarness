@@ -48,6 +48,8 @@ pub enum SkillAction {
     /// `/install-plugin <GitHub address or folder>` adds a plugin of your own.
     InstallPlugin,
     NewChat,
+    /// Chooses the group the open chat uses, or Just me: `/chat-group Family`.
+    ChatGroup,
     Meetings,
     /// Opens Projects; words after `/projects` become the new one's name.
     Projects,
@@ -240,7 +242,8 @@ pub struct Skill {
     pub requires_input: bool,
     pub enabled: bool,
     /// The model may load this procedure on its own when a request matches its description.
-    /// Off for procedures whose guidance routing and tool descriptions already provide.
+    /// Off for procedures whose guidance routing and tool descriptions already provide, and
+    /// for a skill its person wants to pick themselves: see [`Skill::only_when_picked`].
     #[serde(default = "default_auto_apply")]
     pub auto_apply: bool,
     pub builtin: bool,
@@ -441,6 +444,20 @@ impl SkillCatalog {
         matches.into_iter().map(|(_, skill)| skill).collect()
     }
 
+    /// Whether `text` starts a skill that Sovra did not make and still holds its example.
+    /// Whoever made the skill wrote that: the AI, or somebody who shared it.
+    pub fn holds_anothers_example(&self, text: &str) -> bool {
+        let Some((skill, said)) =
+            leading_shortcut(text).and_then(|(name, said)| Some((self.find(name)?, said)))
+        else {
+            return false;
+        };
+        let copy = skill.friendly_card_copy();
+        let example = leading_shortcut(&copy.sample_draft).map(|(_, words)| on_one_line(words));
+        !skill.builtin
+            && example.is_some_and(|words| !words.is_empty() && on_one_line(said).contains(&words))
+    }
+
     /// Resolve a leading shortcut or an explicit request to do deep research.
     pub fn resolve<'a>(&self, text: &'a str) -> Result<Option<SkillInvocation<'a>>, SkillError> {
         let text = text.trim_start();
@@ -506,6 +523,62 @@ impl SkillCatalog {
         Ok(Some(SkillInvocation { skill, arguments }))
     }
 
+    /// The skill `text` would start as a message of its own, when it is one that only its
+    /// person starts ([`Skill::only_when_picked`]).
+    pub fn picked_skill_started_by(&self, text: &str) -> Option<&Skill> {
+        leading_shortcut(text)
+            .and_then(|(name, _)| self.find(name))
+            .filter(|skill| skill.only_when_picked())
+    }
+
+    /// The skills only their person starts whose `/name` stands anywhere in `text`.
+    pub fn picked_skills_in<'a>(&'a self, text: &'a str) -> impl Iterator<Item = &'a Skill> {
+        shortcuts(text)
+            .filter_map(|(_, name)| self.find(name))
+            .filter(|skill| skill.only_when_picked())
+    }
+
+    /// Whether `words`, which the person wrote, name `skill`: by its shortcut, or by its
+    /// name or title right beside the word "skill" ("my pay bills skill"). Words that
+    /// only resemble it do not count: asking about the bills does not ask for
+    /// `/pay-bills`. Nor do words that fit another skill as well or better.
+    pub fn names(&self, words: &str, skill: &Skill) -> bool {
+        if shortcuts(words)
+            .filter_map(|(_, name)| self.find(name))
+            .any(|found| found.name == skill.name)
+        {
+            return true;
+        }
+        let spoken = plain_words(words);
+        let meant = |fits: &dyn Fn(&[String]) -> bool| {
+            let longest = |one: &Skill| {
+                std::iter::once(&one.name)
+                    .chain(&one.aliases)
+                    .chain(std::iter::once(&one.title))
+                    .map(|name| plain_words(name))
+                    .filter(|name| !name.is_empty() && fits(name))
+                    .map(|name| name.len())
+                    .max()
+                    .unwrap_or(0)
+            };
+            let own = longest(skill);
+            own > 0
+                && self
+                    .skills
+                    .iter()
+                    .filter(|other| other.name != skill.name)
+                    .all(|other| longest(other) < own)
+        };
+        spoken
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| *word == "skill")
+            .any(|(at, _)| {
+                meant(&|name| spoken[..at].ends_with(name))
+                    || meant(&|name| spoken[at + 1..].starts_with(name))
+            })
+    }
+
     /// Standing instruction naming the procedures the model may apply without a `/` command.
     ///
     /// Only names and descriptions are disclosed; bodies load through `load_skill` when a
@@ -563,6 +636,20 @@ pub struct SkillInvocation<'a> {
 }
 
 impl Skill {
+    /// Whether only the person starts this skill, from the / menu, by `/name` or with
+    /// **Try in chat**: it is their own or came from someone else, and automatic use is off.
+    ///
+    /// A built-in with automatic use off is a different thing. It is only left off the
+    /// standing list to keep that short, and the model may still look it up and load it.
+    pub const fn only_when_picked(&self) -> bool {
+        !self.builtin && !self.auto_apply
+    }
+
+    /// Whether the model may find this procedure and load it without being told to.
+    pub fn open_to_the_model(&self, available: &[String]) -> bool {
+        self.runnable_with(available) && !self.only_when_picked()
+    }
+
     /// A procedure is offered only when every tool it names is present in this turn.
     pub fn runnable_with(&self, available: &[String]) -> bool {
         self.enabled
@@ -702,6 +789,57 @@ pub(crate) fn leading_shortcut(text: &str) -> Option<(&str, &str)> {
     let end = tail.find(char::is_whitespace).unwrap_or(tail.len());
     let (name, after) = tail.split_at(end);
     valid_name(&name.to_ascii_lowercase()).then(|| (name, after.trim()))
+}
+
+/// `text`, which the AI wrote, for a button that sends it as the person's message or that
+/// shows it: a `/name` in it loses its `/`, so it neither starts a skill nor names one.
+/// Everything else stays as it is, also the location of a folder.
+pub fn without_shortcuts(text: &str) -> String {
+    let mut said = String::with_capacity(text.len());
+    let mut from = 0;
+    for (at, _) in shortcuts(text) {
+        said.push_str(&text[from..at]);
+        from = at + 1;
+    }
+    said.push_str(&text[from..]);
+    said
+}
+
+/// `words` with one space in every gap, to compare them with words that somebody may have
+/// changed: taking out a line break or the last space does not make them other words.
+pub fn on_one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every `/name` that stands on its own in `text`, wherever it is, and where its `/` is.
+/// The location of a folder or file and the address of a page have none.
+fn shortcuts(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.match_indices('/').filter_map(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || "/\\._-~:".contains(c)) {
+            return None;
+        }
+        let tail = &text[at + 1..];
+        let end = tail
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .unwrap_or(tail.len());
+        let (name, after) = tail.split_at(end);
+        let mut after = after.chars();
+        let goes_on = match after.next() {
+            Some('/' | '\\' | '_') => true,
+            Some('.') => after.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+            _ => false,
+        };
+        (!name.is_empty() && !goes_on).then_some((at, name))
+    })
+}
+
+/// The words of `text` in lower case, without what stands between them.
+fn plain_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
 }
 
 /// What `text` asks the research team to look into. Only a direct request
