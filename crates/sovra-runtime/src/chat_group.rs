@@ -7,13 +7,13 @@
 use std::sync::Arc;
 
 use async_channel::Sender;
-use sovra_core::chat_group::{ChatFor, ChatGroupEvent, may_use};
+use sovra_core::chat_group::{ChatFor, ChatGroupEvent, FromGroup, Lender};
 use sovra_core::group::GroupId;
 use sovra_core::projects::Project;
 use sovra_core::{ConversationContext, Event};
 
 use crate::groups::GroupKnowledge;
-use crate::projects::ProjectGate;
+use crate::projects::{Meetings, ProjectSession};
 
 /// One message that is about to be answered.
 pub(crate) struct Asked<'a> {
@@ -24,6 +24,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) private_access: bool,
     /// A task that runs by itself: nobody sees the choice, or an offer.
     pub(crate) unattended: bool,
+    /// The group whose words that task can hold. It reads no group's notes.
+    pub(crate) task_from: Option<FromGroup>,
     /// Whether this turn reads saved details at all.
     pub(crate) remembers: bool,
 }
@@ -31,8 +33,28 @@ pub(crate) struct Asked<'a> {
 /// What was decided for one turn.
 #[derive(Default)]
 pub(crate) struct TurnGroup {
-    pub(crate) group: Option<GroupId>,
+    /// The notes it may read: one group's, and which of them.
+    pub(crate) notes: Option<FromGroup>,
+    /// What its answer, and all it saves, can hold: those notes, or what is in its
+    /// project. It reads of earlier work only what this allows.
+    pub(crate) holds: Option<FromGroup>,
+    /// Who may answer it when this computer has no AI.
+    pub(crate) lender: Lender,
+    /// The chat is set to another group than its project is for.
+    kept_from_project: bool,
     offer: Option<Offer>,
+}
+
+impl TurnGroup {
+    /// The project as the AI of this turn may use it, if it may.
+    pub(crate) fn project(
+        &self,
+        project: Option<Arc<ProjectSession>>,
+    ) -> Option<Arc<ProjectSession>> {
+        project
+            .filter(|_| !self.kept_from_project)
+            .map(|project| project.for_turn(self.holds))
+    }
 }
 
 /// A question that no group was used for, to look at beside the answer.
@@ -46,58 +68,141 @@ struct Offer {
 #[derive(Clone)]
 pub(crate) struct ChatGroups {
     pub(crate) knowledge: GroupKnowledge,
-    pub(crate) projects: ProjectGate,
+    pub(crate) projects: Meetings,
     pub(crate) events: Sender<Event>,
 }
 
 impl ChatGroups {
-    /// Decides the group of this turn and tells the window when there is one, so the
-    /// answer is known as made with that group's notes.
+    /// Decides the group of this turn. A project is written down as that group's before
+    /// any note is read. The window is told what the answer can hold, so that it is
+    /// kept with the question.
     pub(crate) async fn decide(&self, asked: Asked<'_>) -> TurnGroup {
         if !asked.private_access {
             return TurnGroup::default();
         }
+        let mut turn = if asked.task_from.is_some() {
+            TurnGroup::default()
+        } else {
+            self.choose(&asked).await
+        };
+        turn.holds = match asked.task_from.or(turn.notes) {
+            Some(holds) => Some(holds),
+            None if turn.kept_from_project => None,
+            None => self.project_holds(asked.session_id).await,
+        };
+        self.tell(asked.session_id, asked.context, turn.holds).await;
+        turn
+    }
+
+    async fn choose(&self, asked: &Asked<'_>) -> TurnGroup {
+        let none = TurnGroup::default();
         let Ok(book) = self.projects.book().await else {
-            return TurnGroup::default();
+            return none;
         };
         let project = book.of_chat(asked.session_id);
         let expected = (asked.context).and_then(ConversationContext::expected_project);
         if expected.is_some() && expected != project.map(|project| project.id.as_str()) {
-            return TurnGroup::default();
+            return none;
+        }
+        let linked = sovra_core::channel_of_session(asked.session_id).is_some();
+        let lender = match asked.context {
+            // An earlier version or the AI can have written a task's words from notes.
+            _ if asked.unattended => Lender::Nobody,
+            Some(context) => context.chosen_for().lender(project),
+            // No group can be chosen for a linked chat.
+            None if linked => ChatFor::Unchosen.lender(project),
+            // Nobody can say what was chosen in the window.
+            None => Lender::Nobody,
+        };
+        if (asked.context).is_some_and(|context| context.chosen_for().is_kept_from(project)) {
+            return TurnGroup {
+                kept_from_project: true,
+                ..none
+            };
         }
         let chosen = (asked.context).map_or(ChatFor::Unchosen, ConversationContext::chat_for);
         // The choice is made, and can be seen, only in a chat on this computer.
-        let here = !asked.unattended && sovra_core::channel_of_session(asked.session_id).is_none();
+        let here = !asked.unattended && !linked;
         let chosen = if here { chosen } else { chosen.unseen() };
-        let message = (asked.context)
-            .and_then(ConversationContext::current)
-            .map(|input| input.id.clone());
-        let session_id = asked.session_id.to_owned();
         if let Some(group) = chosen.group(project) {
-            if !self.knowledge.is_in(group).await {
-                return TurnGroup::default();
-            }
-            if asked.remembers {
-                let using = ChatGroupEvent::Using {
-                    session_id,
-                    message,
-                    group,
-                };
-                let _ = self.events.send(Event::ChatGroup(using)).await;
-            }
             return TurnGroup {
-                group: Some(group),
-                offer: None,
+                notes: self.notes_of(group, asked.session_id, project).await,
+                lender,
+                ..none
             };
         }
+        let offer = (here && asked.remembers && chosen.is_unchosen()).then(|| Offer {
+            session_id: asked.session_id.to_owned(),
+            message: answered(asked.context),
+            question: asked.prompt.to_owned(),
+            project: project.cloned(),
+        });
         TurnGroup {
-            group: None,
-            offer: (here && asked.remembers && chosen.is_unchosen()).then(|| Offer {
-                session_id,
-                message,
-                question: asked.prompt.to_owned(),
-                project: project.cloned(),
-            }),
+            offer,
+            lender,
+            ..none
+        }
+    }
+
+    /// The notes of `group` that a chat may read. A chat in a project gets none until
+    /// it is saved that the project is this group's: without it, a chat for another
+    /// group could read there what this one writes.
+    async fn notes_of(
+        &self,
+        group: GroupId,
+        session_id: &str,
+        project: Option<&Project>,
+    ) -> Option<FromGroup> {
+        if !self.knowledge.is_in(group).await {
+            return None;
+        }
+        let Some(project) = project else {
+            let notes = FromGroup::for_chat_in(None, group);
+            return Some(self.knowledge.seen_by_everyone(notes).await);
+        };
+        if let Err(error) = (self.projects)
+            .set_for_group(project.id.clone(), group)
+            .await
+        {
+            tracing::warn!(%error, "a project chat answers without its group's notes");
+            return None;
+        }
+        // Whom it is shared with can have changed while it was saved.
+        let holds = self.project_holds(session_id).await?;
+        (holds.group == group).then_some(holds)
+    }
+
+    /// What any answer in the project of this chat can hold.
+    async fn project_holds(&self, session_id: &str) -> Option<FromGroup> {
+        let book = self.projects.book().await.ok()?;
+        let holds = FromGroup::of_project(book.of_chat(session_id)?)?;
+        Some(self.knowledge.seen_by_everyone(holds).await)
+    }
+
+    /// An answer Sovra gives from the project itself, without an AI: what it lists can
+    /// have come from the project's group too.
+    pub(crate) async fn project_answers(
+        &self,
+        session_id: &str,
+        context: Option<&ConversationContext>,
+    ) {
+        let holds = self.project_holds(session_id).await;
+        self.tell(session_id, context, holds).await;
+    }
+
+    async fn tell(
+        &self,
+        session_id: &str,
+        context: Option<&ConversationContext>,
+        holds: Option<FromGroup>,
+    ) {
+        if let Some(from) = holds {
+            let using = ChatGroupEvent::Using {
+                session_id: session_id.to_owned(),
+                message: answered(context),
+                from,
+            };
+            let _ = self.events.send(Event::ChatGroup(using)).await;
         }
     }
 
@@ -113,7 +218,10 @@ impl ChatGroups {
             let project = offer.project.as_ref();
             let groups = this
                 .knowledge
-                .clearly_about(&offer.question, |group| may_use(project, group))
+                .clearly_about(&offer.question, |group, space| {
+                    project.is_none_or(|project| project.may_be_for(group))
+                        && FromGroup::for_chat_in(project, group).reads(space)
+                })
                 .await;
             if groups.is_empty() {
                 return;
@@ -126,6 +234,13 @@ impl ChatGroups {
             let _ = this.events.send(Event::ChatGroup(found)).await;
         });
     }
+}
+
+/// The person's message that is being answered.
+fn answered(context: Option<&ConversationContext>) -> Option<String> {
+    context
+        .and_then(ConversationContext::current)
+        .map(|input| input.id.clone())
 }
 
 /// The one way a chat reads saved details: the person's own, and one group's.
@@ -142,7 +257,7 @@ impl ChatMemory<'_> {
         &self,
         session_id: &str,
         private_access: bool,
-        group: Option<GroupId>,
+        notes: Option<FromGroup>,
     ) -> Option<Arc<dyn sovra_core::MemoryReader>> {
         if !private_access {
             return None;
@@ -153,6 +268,6 @@ impl ChatMemory<'_> {
             self.semantics.clone(),
             crate::projects::Viewer::Chat(session_id.to_owned()),
         );
-        self.knowledge.wrap(own, group)
+        self.knowledge.wrap(own, notes)
     }
 }

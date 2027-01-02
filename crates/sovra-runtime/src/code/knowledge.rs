@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use serde_json::{Value, json};
+use sovra_core::chat_group::{FromGroup, group_of_folder};
 use sovra_core::code::acp::ToolServer;
 use sovra_core::code::agent_talk::{LIST_TOOL, MESSAGE_TOOL};
 use sovra_core::code::{DEFAULT_KNOWLEDGE_LIMIT, MAX_KNOWLEDGE_LIMIT};
@@ -131,23 +132,38 @@ impl Knowledge {
         self
     }
 
-    /// As the coding project in `folder` may search it.
-    pub(crate) fn for_project(&self, folder: impl Into<String>) -> ProjectKnowledge {
+    /// As the session `talk` speaks for may search it, in the coding project in `folder`.
+    pub(super) fn for_session(&self, folder: impl Into<String>, talk: Talk) -> ProjectKnowledge {
         ProjectKnowledge {
             all: self.clone(),
             folder: folder.into(),
+            talk,
         }
+    }
+
+    /// The group whose notes a session in `folder` may be given now.
+    pub(super) async fn group_of(&self, folder: &str) -> Option<FromGroup> {
+        self.groups.as_ref()?;
+        let book = self.control.projects().book().await.ok()?;
+        group_of_folder(&book, folder)
     }
 }
 
-/// [`Knowledge`] for one coding project: what the person saved, and the notes of the
-/// one group that every project linked to this folder is shared with. There is no
-/// other way to search, so nothing can forget to say who is asking.
-#[derive(Clone, Debug)]
-pub(crate) struct ProjectKnowledge {
+/// Said to the coding agent when its session holds another group's notes.
+const NEEDS_A_NEW_SESSION: &str = "This project's group has notes too, but they are left out: \
+this session has already used the notes of another group, and one session uses one group's \
+notes at most. Tell the person that a new session in this project can use them.";
+
+/// [`Knowledge`] for one coding session: what the person saved, and the notes of the
+/// one group that every project linked to its folder is shared with, unless the session
+/// holds another group's. There is no other way to search, so nothing can forget to say
+/// who is asking.
+#[derive(Clone)]
+pub(super) struct ProjectKnowledge {
     all: Knowledge,
     /// The coding project's main folder, as projects link to it.
     folder: String,
+    talk: Talk,
 }
 
 impl ProjectKnowledge {
@@ -166,11 +182,15 @@ impl ProjectKnowledge {
             all.semantics.clone(),
             crate::projects::Viewer::Outside,
         );
+        let mut refused = false;
         let reader = match &all.groups {
             Some(groups) => {
-                let projects = all.control.projects().book().await;
-                let group = (projects.ok())
-                    .and_then(|book| sovra_core::chat_group::group_of_folder(&book, &self.folder));
+                let mut group = all.group_of(&self.folder).await;
+                if let Some(from) = group
+                    && !self.talk.takes_notes(from).await
+                {
+                    (group, refused) = (None, true);
+                }
                 groups.wrap(reader, group)
             }
             None => reader,
@@ -187,7 +207,12 @@ impl ProjectKnowledge {
             })
             .await
             .map_err(|error| format!("Couldn't search what Sovra remembers: {error}"))?;
-        Ok(format_found(query, found, limit))
+        let found = format_found(query, found, limit);
+        Ok(if refused {
+            format!("{found}\n{NEEDS_A_NEW_SESSION}")
+        } else {
+            found
+        })
     }
 }
 
@@ -626,7 +651,10 @@ async fn serve(mut stream: TcpStream, address: SocketAddr, offers: &Offers) -> s
         Asked::Nothing => respond(&mut stream, "202 Accepted", None).await,
         Asked::Search { id, query, limit } => {
             let found = match &offers.knowledge {
-                Some(knowledge) => knowledge.for_project(folder).search(&query, limit).await,
+                Some(knowledge) => {
+                    let asker = knowledge.for_session(folder, offers.talk(session_id));
+                    asker.search(&query, limit).await
+                }
                 None => Err("Sovra remembers nothing on this computer.".into()),
             };
             respond(&mut stream, "200 OK", Some(&tool_answer(&id, found))).await

@@ -291,6 +291,11 @@ pub struct ArtifactSource {
     /// an edit makes it that artifact's newest version. Empty for everything else.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub shared_from: String,
+    /// The group whose words it can hold, because an AI wrote it with that group's
+    /// notes. It stays on this computer: neither a group nor a phone is told, and an AI
+    /// finds it only for a chat that is for the same group.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_group: Option<crate::chat_group::FromGroup>,
 }
 
 /// Source message used by Code's live preview notice. Chat message IDs are

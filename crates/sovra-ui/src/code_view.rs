@@ -1643,6 +1643,7 @@ impl CodeView {
             | CodeEvent::ModelChanged { .. }
             | CodeEvent::SubagentCounts(_)
             | CodeEvent::ModelInUse { .. }
+            | CodeEvent::NotesFrom { .. }
             | CodeEvent::LanguageChanged { .. }
             | CodeEvent::ThinkingChanged { .. }
             | CodeEvent::EngineChanged { .. }

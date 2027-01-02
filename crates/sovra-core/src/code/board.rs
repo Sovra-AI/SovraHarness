@@ -318,6 +318,8 @@ pub struct AgentCard {
     moved: Option<Timestamp>,
     /// Steps running now, so `doing` falls back to the right one.
     running: BTreeMap<String, String>,
+    /// The group whose notes it was given, or may have read from another agent.
+    pub notes_from: Option<crate::chat_group::FromGroup>,
     /// The files each step of the turn that is running changes or asks to change,
     /// by step. Empty outside a turn: see [`Self::changing`].
     claimed: BTreeMap<String, BTreeSet<String>>,
@@ -968,6 +970,12 @@ impl AgentBoard {
         })
     }
 
+    /// The group whose notes this agent was given, or may have read from another one.
+    /// What it writes can hold them.
+    pub fn notes_from(&self, id: &str) -> Option<crate::chat_group::FromGroup> {
+        self.cards.get(id)?.notes_from
+    }
+
     /// Whether an unarchived agent already works in this project's own folder.
     pub fn folder_in_use(&self, folder: &str) -> bool {
         self.cards.values().any(|card| {
@@ -1433,6 +1441,10 @@ impl AgentBoard {
                 let card = self.card(session_id)?;
                 card.ran_on = Some(on.clone());
                 card.rechosen = false;
+                Some(session_id)
+            }
+            CodeEvent::NotesFrom { session_id, from } => {
+                self.card(session_id)?.notes_from = Some(*from);
                 Some(session_id)
             }
             CodeEvent::ThinkingChanged { session_id, level } => {

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::*;
 use crate::http::{Reply, Request, Server};
 use serde_json::json;
-use sovra_core::chat_group::{ChatFor, ChatGroupEvent};
+use sovra_core::chat_group::{ChatFor, ChatGroupEvent, FromGroup, SeenBy};
 use sovra_core::group::{GroupId, Space};
 use sovra_core::models::{
     Authentication, ModelCommand, ModelConnection, ModelError, ModelEvent, ModelKey,
@@ -24,6 +24,8 @@ use sovra_runtime::ModelsConfig;
 
 #[path = "chats/two_places.rs"]
 mod two_places;
+#[path = "chats/written_down.rs"]
+mod written_down;
 
 /// Words that only Mum's note in Family has, and only the boss's in Work.
 const FAMILY_SAYS: &str = "zebra lantern";
@@ -47,7 +49,11 @@ impl CredentialStore for NoKeys {
 /// What Dad's computer remembers by itself: nothing, with remembering on.
 #[derive(Default)]
 struct Diary {
+    /// The disk is full: nothing about a project can be saved.
+    full: std::sync::atomic::AtomicBool,
     projects: Vec<sovra_core::projects::Project>,
+    /// Projects that were saved since, by their id.
+    saved: Mutex<BTreeMap<String, String>>,
     chats: Mutex<BTreeMap<String, ChatThread>>,
     admitted: Mutex<Vec<MemorySourceAdmission>>,
 }
@@ -87,8 +93,12 @@ impl sovra_core::MemoryStore for Diary {
         limit: usize,
     ) -> Result<Vec<String>, MemoryError> {
         let of_kind = self.projects.iter().filter(|_| kind == PROJECT_RECORD);
+        let saved = self.saved.lock().expect("not poisoned");
         (of_kind.skip(offset).take(limit))
             .map(|project| {
+                if let Some(saved) = saved.get(&project.id) {
+                    return Ok(saved.clone());
+                }
                 let row = project.row();
                 row.map(|row| row.record_json)
                     .map_err(|error| MemoryError::Backend(error.0))
@@ -97,9 +107,16 @@ impl sovra_core::MemoryStore for Diary {
     }
     async fn save_record(
         &self,
-        _: &sovra_core::records::RecordRow,
+        row: &sovra_core::records::RecordRow,
         _: u64,
     ) -> Result<(), MemoryError> {
+        if self.full.load(Ordering::SeqCst) {
+            return Err(MemoryError::Backend("the disk is full".into()));
+        }
+        if row.kind == PROJECT_RECORD {
+            let mut saved = self.saved.lock().expect("not poisoned");
+            saved.insert(row.id.clone(), row.record_json.clone());
+        }
         Ok(())
     }
     async fn health(&self) -> Result<(), MemoryError> {
@@ -562,43 +579,45 @@ async fn a_chat_for_one_group_uses_that_group_and_asks_only_its_computers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_project_chat_follows_the_one_group_it_is_shared_with() {
+    const IN_HOME: &str = "Ask about the teal kettle";
     let two = TwoGroups::with_projects(207, |family, work| {
         let mut book = ProjectBook::default();
         let at = sovra_core::Timestamp(1);
-        for (id, groups) in [
-            ("home", vec![family]),
-            ("both", vec![family, work]),
-            ("own", Vec::new()),
-        ] {
+        for (id, group) in [("home", Some(family)), ("own", None)] {
             book.create(id, id, at).expect("created");
             book.add_chat(id, &format!("{id}-chat"), at).expect("added");
-            for group in groups {
+            if let Some(group) = group {
                 let place = SharedPlace::new(group, Space::Group, id);
                 book.add_shared_place(id, place, at).expect("shared");
             }
         }
+        // The second group is refused, and the project stays the first one's.
+        let second = SharedPlace::new(work, Space::Group, "home");
+        assert!(book.add_shared_place("home", second, at).is_err());
+        book.set_about("home", IN_HOME, at).expect("saved");
         book
     })
     .await;
     let (heard, asked) = two.chat("home-chat", ChatFor::Unchosen).await;
     assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
+    assert!(heard.contains(IN_HOME));
     assert!(!asked.is_empty() && asked.iter().all(|to| *to == two.mum.device));
 
-    // Shared with two, with none, chosen against, or for a group it is not shared with.
-    for (session, chat_for) in [
-        ("both-chat", ChatFor::Unchosen),
-        ("own-chat", ChatFor::Unchosen),
-        ("home-chat", ChatFor::JustMe),
-        ("home-chat", ChatFor::Group(two.work)),
+    // Shared with none, chosen against, or for a group it is not shared with. A Just me
+    // chat still reads what is in its project. A chat that is set to another group than
+    // its project is for reads neither, because its answer would be for both.
+    for (session, chat_for, reads_the_project) in [
+        ("own-chat", ChatFor::Unchosen, false),
+        ("home-chat", ChatFor::JustMe, true),
+        ("home-chat", ChatFor::Group(two.work), false),
     ] {
         let (heard, asked) = two.chat(session, chat_for).await;
         for words in [FAMILY_SAYS, WORK_SAYS] {
             assert!(!heard.contains(words), "{session} {chat_for:?}: {heard}");
         }
+        assert_eq!(heard.contains(IN_HOME), reads_the_project, "{chat_for:?}");
         assert_eq!(asked, [], "{session} {chat_for:?}");
     }
-    let (heard, _) = two.chat("both-chat", ChatFor::Group(two.work)).await;
-    assert!(heard.contains(WORK_SAYS) && !heard.contains(FAMILY_SAYS));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -786,7 +805,10 @@ async fn a_group_that_has_something_is_mentioned_without_asking_anyone() {
         [ChatGroupEvent::Using {
             session_id: "plain".into(),
             message: Some("question".into()),
-            group: two.family,
+            from: FromGroup {
+                group: two.family,
+                seen_by: SeenBy::Everyone,
+            },
         }]
     );
 }
@@ -826,7 +848,10 @@ async fn an_answer_made_with_a_group_is_not_remembered_for_other_chats() {
 async fn earlier_answers_from_a_group_stay_out_once_the_chat_is_for_someone_else() {
     let two = TwoGroups::start(222).await;
     let mut question = ChatMessage::user("one", "Who looks after the heating?", "now");
-    question.group = Some(two.family);
+    question.mark_from(FromGroup {
+        group: two.family,
+        seen_by: SeenBy::Everyone,
+    });
     let history = [
         question,
         ChatMessage::assistant("two", "Mum wrote: purple anchor", "now", Vec::new()),
@@ -841,7 +866,7 @@ async fn earlier_answers_from_a_group_stay_out_once_the_chat_is_for_someone_else
     };
     let (heard, _) = ask(ChatFor::Group(two.family)).await;
     assert!(heard.contains("purple anchor"));
-    for chat_for in [ChatFor::JustMe, ChatFor::Group(two.work)] {
+    for chat_for in [ChatFor::Unchosen, ChatFor::JustMe, ChatFor::Group(two.work)] {
         let (heard, _) = ask(chat_for).await;
         assert!(!heard.contains("purple anchor"), "{chat_for:?}: {heard}");
         assert!(heard.contains("Who looks after the heating?"));

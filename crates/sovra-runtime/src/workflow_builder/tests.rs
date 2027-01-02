@@ -64,7 +64,7 @@ impl Fixture {
 
     /// The port of a chat, as every message in it gets one.
     fn port(&self, chat: &str) -> Arc<dyn WorkflowBuilder> {
-        Arc::new(self.builders.port(chat, Message::default()))
+        Arc::new(self.builders.port(chat, Message::default(), None))
     }
 
     /// The person sends a message in the chat.
@@ -80,6 +80,7 @@ impl Fixture {
                 plans: true,
                 ..Message::default()
             },
+            None,
         ))
     }
 
@@ -397,8 +398,48 @@ async fn after_a_newer_plan_the_earlier_yes_builds_nothing() {
 fn turn(fixture: &Fixture, prompt: &str) -> WorkflowTurn {
     fixture
         .builders
-        .for_turn(CHAT, &SkillCatalog::default(), false, prompt, None)
+        .for_turn(CHAT, &SkillCatalog::default(), false, prompt, None, None)
         .expect("the person's own chat has the tools")
+}
+
+/// A plan is written from a group's notes. Once the chat is for another group, or for
+/// nobody, its helper does not get that plan any more.
+#[tokio::test]
+async fn a_plan_written_with_a_groups_notes_is_forgotten_when_the_chat_changes_group() {
+    let from = |group: u8| {
+        let group = sovra_core::group::GroupId([group; 32]);
+        Some(FromGroup::for_chat_in(None, group))
+    };
+    let (family, work) = (from(1), from(2));
+    let writes = |fixture: &Fixture, holds: Option<FromGroup>| {
+        let turn = fixture.builders.for_turn(
+            CHAT,
+            &SkillCatalog::default(),
+            false,
+            "Make a workflow",
+            None,
+            holds,
+        );
+        turn.expect("the person's own chat has the tools")
+    };
+    for (next, forgotten) in [(family, false), (work, true), (None, true)] {
+        let fixture = Fixture::new();
+        let noted = writes(&fixture, family).builder.ask(plan()).await;
+        assert!(
+            matches!(noted, BuilderAnswer::PlanNoted { .. }),
+            "{noted:?}"
+        );
+        let _ = fixture.plans_told();
+        let _next = writes(&fixture, next);
+        assert_eq!(
+            fixture.builders.shared.plans().contains_key(CHAT),
+            !forgotten,
+            "{next:?}"
+        );
+        if forgotten {
+            assert_eq!(told_next(&fixture).await, PlanStanding::Forgotten);
+        }
+    }
 }
 
 /// Where the screens are told next that a plan stands.
@@ -797,7 +838,7 @@ async fn a_reply_that_only_asks_something_leaves_nothing_behind() {
     let skills = SkillCatalog::default();
     let answers = fixture
         .builders
-        .for_turn(CHAT, &skills, false, "~/Invoices", Some(&context))
+        .for_turn(CHAT, &skills, false, "~/Invoices", Some(&context), None)
         .unwrap();
     let _writing = answers.writing().await;
     assert_eq!(
@@ -934,7 +975,7 @@ async fn what_came_from_somewhere_else_makes_no_workflow() {
             let context = ConversationContext::before_current_turn(&chat);
             let reply = fixture
                 .builders
-                .for_turn(CHAT, &skills, false, &prompt, Some(&context))
+                .for_turn(CHAT, &skills, false, &prompt, Some(&context), None)
                 .unwrap();
             let _writing = reply.writing().await;
             assert_eq!(reply.facts().await, TurnFacts::default(), "{prompt}");
@@ -1030,7 +1071,7 @@ async fn a_change_without_a_name_is_for_the_one_workflow_it_can_mean() {
         let context = ConversationContext::default().beside_workflow(beside);
         fixture
             .builders
-            .for_turn(chat, &skills, false, "add a step", Some(&context))
+            .for_turn(chat, &skills, false, "add a step", Some(&context), None)
             .unwrap()
     };
     let own = workflow_chat_id(&view.id);
@@ -1184,7 +1225,7 @@ async fn a_step_that_is_there_is_added_again_only_after_the_person_was_asked() {
     let turn = |words: &str| {
         fixture
             .builders
-            .for_turn(CHAT, &skills, false, words, Some(&context))
+            .for_turn(CHAT, &skills, false, words, Some(&context), None)
             .unwrap()
     };
     let again = json!({
@@ -1259,6 +1300,7 @@ async fn what_a_call_leaves_out_of_the_persons_words_is_told_once_in_a_turn() {
                 about_it: true,
                 ..Message::default()
             },
+            None,
         ))
     };
     let list = json!({ "steps": [
@@ -1584,7 +1626,7 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
     let turn = |chat: &str, prompt: &str| {
         fixture
             .builders
-            .for_turn(chat, &skills, false, prompt, None)
+            .for_turn(chat, &skills, false, prompt, None, None)
             .expect("the person's own chat has the tools")
     };
 
@@ -1650,7 +1692,7 @@ async fn a_message_is_known_for_what_it_is_about_and_the_helper_is_told() {
     let said = |chat: &str, prompt: &str| {
         fixture
             .builders
-            .for_turn(chat, &skills, false, prompt, Some(&context))
+            .for_turn(chat, &skills, false, prompt, Some(&context), None)
             .unwrap()
     };
     let answer = said("chat-2", "~/Invoices");

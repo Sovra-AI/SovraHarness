@@ -22,6 +22,27 @@ fn book(places: &[GroupId]) -> ProjectBook {
     book
 }
 
+/// A project from before the rule that a project is for one group.
+fn in_both() -> ProjectBook {
+    let mut project = book(&[FAMILY]).all()[0].clone();
+    project.for_group = None;
+    project.shared_places.push(place(WORK, "two"));
+    ProjectBook::new(vec![project])
+}
+
+fn all_of(group: GroupId) -> Option<FromGroup> {
+    Some(FromGroup {
+        group,
+        seen_by: SeenBy::Everyone,
+    })
+}
+
+fn department(n: u8) -> Space {
+    Space::Department {
+        id: crate::group::OpHash([n; 32]),
+    }
+}
+
 fn mine() -> Vec<NamedGroup> {
     vec![
         NamedGroup {
@@ -69,7 +90,7 @@ fn sent(state: &WorkspaceState, prompt: &str) -> ConversationContext {
 fn a_chat_is_for_one_group_at_most_and_never_for_a_guess() {
     let private = book(&[]);
     let family = book(&[FAMILY]);
-    let both = book(&[FAMILY, WORK]);
+    let both = in_both();
     let project = |book: &ProjectBook| book.get("p").unwrap().clone();
 
     // An ordinary chat is Just me until the person chooses.
@@ -83,19 +104,36 @@ fn a_chat_is_for_one_group_at_most_and_never_for_a_guess() {
         ChatFor::Unchosen.group(Some(&project(&family))),
         Some(FAMILY)
     );
-    assert_eq!(ChatFor::Unchosen.group(Some(&project(&both))), None);
     assert_eq!(ChatFor::JustMe.group(Some(&project(&family))), None);
 
-    // What a shared project's chats write can reach its groups, so no other fits.
+    // A project is for one group, and no chat in it is for another.
     assert_eq!(ChatFor::Group(WORK).group(Some(&project(&family))), None);
-    assert_eq!(
-        ChatFor::Group(WORK).group(Some(&project(&both))),
-        Some(WORK)
-    );
     assert_eq!(
         ChatFor::Group(WORK).group(Some(&project(&private))),
         Some(WORK)
     );
+    // A chat in it used Family's notes: that is enough, and it stays after sharing ends.
+    let mut used = book(&[]);
+    used.set_for_group("p", FAMILY, Timestamp(3)).unwrap();
+    assert_eq!(ChatFor::Group(WORK).group(Some(&project(&used))), None);
+    assert_eq!(
+        ChatFor::Group(FAMILY).group(Some(&project(&used))),
+        Some(FAMILY)
+    );
+    assert_eq!(ChatFor::Unchosen.group(Some(&project(&used))), None);
+    let mut ended = family.clone();
+    ended
+        .forget_shared_group("p", FAMILY, Timestamp(3))
+        .unwrap();
+    assert_eq!(ChatFor::Group(WORK).group(Some(&project(&ended))), None);
+    // One that an older Sovra shared with two groups is for neither.
+    for choice in [
+        ChatFor::Unchosen,
+        ChatFor::Group(FAMILY),
+        ChatFor::Group(WORK),
+    ] {
+        assert_eq!(choice.group(Some(&project(&both))), None, "{choice:?}");
+    }
 
     // It came from a group, and nothing says which.
     let mut joined = project(&private);
@@ -106,6 +144,7 @@ fn a_chat_is_for_one_group_at_most_and_never_for_a_guess() {
         written: String::new(),
     });
     assert_eq!(ChatFor::Group(WORK).group(Some(&joined)), None);
+    assert!(FromGroup::of_project(&joined).is_some());
 
     // A project in the bin gives its chats nothing by itself.
     let mut binned = project(&family);
@@ -114,21 +153,137 @@ fn a_chat_is_for_one_group_at_most_and_never_for_a_guess() {
 }
 
 #[test]
+fn a_chat_is_handed_only_to_the_computer_its_choice_names() {
+    let family = book(&[FAMILY]);
+    assert_eq!(ChatFor::Group(WORK).lender(None), Lender::Group(WORK));
+    assert_eq!(ChatFor::JustMe.lender(None), Lender::OnlyOne);
+    assert_eq!(ChatFor::Unchosen.lender(None), Lender::OnlyOne);
+    for choice in [ChatFor::Unchosen, ChatFor::JustMe, ChatFor::Group(WORK)] {
+        assert_eq!(choice.lender(family.get("p")), Lender::Nobody);
+    }
+    // A phone does not show the choice, so its notes are not used. It is still the
+    // chat's, and decides who may be handed the chat.
+    let context = ConversationContext::default()
+        .for_chat(ChatFor::Group(WORK))
+        .from_where_it_is_not_seen(true);
+    assert_eq!(context.chat_for(), ChatFor::Unchosen);
+    assert_eq!(context.chosen_for(), ChatFor::Group(WORK));
+}
+
+#[test]
+fn a_live_projects_chats_read_only_what_everyone_it_is_shared_with_sees() {
+    let (legal, sales) = (department(7), department(8));
+    let reads = |spaces: &[Space]| {
+        let mut book = book(&[]);
+        for (n, space) in spaces.iter().enumerate() {
+            let place = SharedPlace::new(WORK, *space, n.to_string());
+            book.add_shared_place("p", place, Timestamp(2)).unwrap();
+        }
+        let project = book.get("p").unwrap();
+        let turn = FromGroup::for_chat_in(Some(project), WORK);
+        assert_eq!(
+            FromGroup::of_project(project),
+            (!spaces.is_empty()).then_some(turn)
+        );
+        [Space::Group, legal, sales].map(|space| turn.reads(space))
+    };
+    // What its chats write goes nowhere, so they read all that its person sees.
+    assert_eq!(reads(&[]), [true, true, true]);
+    assert_eq!(reads(&[Space::Group]), [true, false, false]);
+    assert_eq!(reads(&[legal]), [true, true, false]);
+    assert_eq!(reads(&[legal, sales]), [true, false, false]);
+    assert_eq!(reads(&[Space::Group, legal]), [true, false, false]);
+}
+
+#[test]
+fn what_an_ai_wrote_is_read_only_by_a_turn_for_the_same_group() {
+    let from = |group, seen_by| Some(FromGroup { group, seen_by });
+    let mine = from(WORK, SeenBy::Me);
+    let everyone = from(WORK, SeenBy::Everyone);
+    let only = from(WORK, SeenBy::Only(department(7)));
+    for turn in [None, mine, everyone, only, from(FAMILY, SeenBy::Me)] {
+        assert!(may_read(turn, None), "nobody's words: {turn:?}");
+    }
+    for mark in [mine, everyone, only] {
+        assert!(!may_read(None, mark));
+        assert!(!may_read(from(FAMILY, SeenBy::Me), mark));
+        assert!(may_read(mine, mark));
+    }
+    // What others read is not written from an answer that used the notes of a few.
+    assert!(may_read(everyone, everyone) && may_read(only, everyone) && may_read(only, only));
+    assert!(!may_read(everyone, mine) && !may_read(everyone, only) && !may_read(only, mine));
+    assert!(!may_read(from(WORK, SeenBy::Only(department(8))), only));
+
+    for mark in [mine, everyone, only].into_iter().flatten() {
+        let json = serde_json::to_string(&mark).unwrap();
+        assert_eq!(serde_json::from_str::<FromGroup>(&json).unwrap(), mark);
+        // Saved without saying who saw the notes, it is read by the fewest.
+        assert_eq!(json.contains("seen_by"), mark.seen_by != SeenBy::Me);
+    }
+}
+
+#[test]
+fn every_answer_in_a_groups_project_is_marked_even_when_the_group_has_no_name() {
+    let of = |book: &ProjectBook| FromGroup::of_project(book.get("p").unwrap());
+    assert_eq!(of(&book(&[])), None);
+    assert_eq!(of(&book(&[FAMILY])), all_of(FAMILY));
+    let mut used = book(&[]);
+    used.set_for_group("p", FAMILY, Timestamp(3)).unwrap();
+    assert_eq!(of(&used).map(|from| from.group), Some(FAMILY));
+    // Nobody knows which of two it is: the mark fits no group's turn, only its own.
+    let unknown = of(&in_both()).unwrap();
+    assert!(![FAMILY, WORK].contains(&unknown.group));
+    assert!(may_read(Some(unknown), Some(unknown)));
+}
+
+#[test]
+fn a_project_that_became_a_groups_is_closed_to_an_answer_begun_before() {
+    let me = |group| {
+        Some(FromGroup {
+            group,
+            seen_by: SeenBy::Me,
+        })
+    };
+    let fits = |turn, book: &ProjectBook| fits_project(turn, book.get("p").unwrap());
+    let mut project = book(&[]);
+    assert!(fits(None, &project));
+    assert!(!fits(me(FAMILY), &project), "it was not written down");
+    project.set_for_group("p", FAMILY, Timestamp(3)).unwrap();
+    assert!(!fits(None, &project));
+    assert!(!fits(all_of(WORK), &project));
+    assert!(fits(me(FAMILY), &project) && fits(all_of(FAMILY), &project));
+    // Live with everyone, it takes nothing written with the notes of a few.
+    (project.add_shared_place("p", place(FAMILY, "one"), Timestamp(4))).unwrap();
+    assert!(!fits(me(FAMILY), &project));
+    assert!(fits(all_of(FAMILY), &project));
+}
+
+#[test]
 fn a_coding_folder_has_a_group_only_when_every_project_agrees() {
     let mut book = book(&[FAMILY]);
     assert_eq!(group_of_folder(&book, "/code/site"), None);
     book.set_code_link("p", "/code/site", true, Timestamp(3))
         .unwrap();
-    assert_eq!(group_of_folder(&book, "/code/site"), Some(FAMILY));
+    assert_eq!(group_of_folder(&book, "/code/site"), all_of(FAMILY));
     assert_eq!(group_of_folder(&book, "/code/other"), None);
     book.create("q", "Second", Timestamp(4)).unwrap();
     book.set_code_link("q", "/code/site", true, Timestamp(5))
         .unwrap();
     assert_eq!(group_of_folder(&book, "/code/site"), None, "one is private");
-    book.add_shared_place("q", place(FAMILY, "two"), Timestamp(6))
+    book.set_for_group("q", FAMILY, Timestamp(5)).unwrap();
+    assert_eq!(group_of_folder(&book, "/code/site"), None, "it still is");
+    let few = SharedPlace::new(FAMILY, department(7), "two");
+    book.add_shared_place("q", few, Timestamp(6)).unwrap();
+    assert_eq!(group_of_folder(&book, "/code/site"), all_of(FAMILY));
+
+    // Neither project takes a second group, and a third project brings none in.
+    let second = book.add_shared_place("q", place(WORK, "two"), Timestamp(7));
+    assert!(second.is_err());
+    assert_eq!(group_of_folder(&book, "/code/site"), all_of(FAMILY));
+    book.create("r", "Third", Timestamp(8)).unwrap();
+    book.set_code_link("r", "/code/site", true, Timestamp(9))
         .unwrap();
-    assert_eq!(group_of_folder(&book, "/code/site"), Some(FAMILY));
-    book.add_shared_place("q", place(WORK, "two"), Timestamp(7))
+    book.add_shared_place("r", place(WORK, "three"), Timestamp(10))
         .unwrap();
     assert_eq!(group_of_folder(&book, "/code/site"), None);
 }
@@ -207,8 +362,29 @@ fn a_project_chat_follows_its_group_and_offers_no_other() {
         .collect();
     assert_eq!(names, ["Family"]);
     assert!(!state.choose_chat_group(Some(WORK)));
+    assert_eq!(state.chat_project_is_for(), Some("Family"));
     assert!(state.choose_chat_group(None));
     assert_eq!(state.chat_group(), None);
+}
+
+#[test]
+fn a_chat_moved_into_another_groups_project_is_for_neither() {
+    let (mut state, _) = asked("Hello");
+    assert!(state.choose_chat_group(Some(WORK)));
+    let chat = state.session_id.clone();
+    let mut with_chat = |groups: &[GroupId]| {
+        let mut book = book(groups);
+        book.add_chat("p", &chat, Timestamp(9)).unwrap();
+        state.projects.book = book;
+        (
+            state.chat_group().map(|group| group.name.clone()),
+            state.chat_project_is_for().map(str::to_owned),
+            state.chat_group_choices().count(),
+        )
+    };
+    assert_eq!(with_chat(&[FAMILY]), (None, Some("Family".into()), 1));
+    // Nothing is kept out of a project that is for nobody yet.
+    assert_eq!(with_chat(&[]), (Some("Work".into()), None, 2));
 }
 
 #[test]
@@ -252,7 +428,7 @@ fn replies_made_with_one_group_stay_out_of_turns_for_anyone_else() {
     state.apply_event(&Event::ChatGroup(ChatGroupEvent::Using {
         session_id: session_id.clone(),
         message: Some(question),
-        group: FAMILY,
+        from: all_of(FAMILY).unwrap(),
     }));
     state.apply_event(&Event::AgentChunk {
         session_id,
@@ -267,8 +443,11 @@ fn replies_made_with_one_group_stay_out_of_turns_for_anyone_else() {
             .collect()
     };
     let everything = ["When is the boiler serviced?", "On 12 March."];
-    assert_eq!(words(&context.clone().only_with(Some(FAMILY))), everything);
-    for other in [None, Some(WORK)] {
+    assert_eq!(
+        words(&context.clone().only_with(all_of(FAMILY))),
+        everything
+    );
+    for other in [None, all_of(WORK)] {
         let kept = context.clone().only_with(other);
         assert_eq!(words(&kept), ["When is the boiler serviced?"]);
         assert!(kept.shortened(), "the AI is told that something is missing");

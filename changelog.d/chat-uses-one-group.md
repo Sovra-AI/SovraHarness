@@ -2,10 +2,22 @@
   groups share reaches the AI, and no question is sent to a group. Before, every chat
   could use the notes of every group this computer is in. Choose a group for a chat
   above the message box, or with `/chat-group`. The choice is kept with the chat, and
-  a chat in a project shared with one group uses that group by itself. Coding
+  a chat in a project shared with a group uses that group by itself. Coding
   sessions, scheduled tasks, linked messaging chats and messages from a phone use
   their project's one group or none. Existing chats start as **Just me**.
   See [Use a group in a chat](docs/groups.md#use-a-group-in-a-chat).
+- **A project belongs to one group.** Once a chat in a project uses a group's notes, the
+  project is for that group and its other chats cannot use another one, because all of
+  them read what the AI writes there. The choice above the message box says so. In a
+  project that is shared live, a chat reads only the notes that everyone it is shared
+  with can see.
+- **What the AI makes from a group's notes stays with that group.** Documents, screens,
+  scheduled tasks and workflows that it writes in a chat for Family are left out of what
+  the AI reads in any other chat, which then tells you that something was left out. You
+  still see and open all of them yourself.
+- **A coding session uses one group's notes at most**, also after a restart. When its
+  project is for another group later, the helper tells you that a new session can use
+  that group's notes.
 - **Sovra says when a group has something.** When a **Just me** chat asks about
   something a group already shared with this computer, Sovra offers it above the
   message box. It asks nobody to find out. **Use it** sets the chat to that group, and
@@ -17,4 +29,8 @@
   from other chats, and are left out when their chat is set to another group or to
   **Just me**.
 - **A borrowed AI belongs to the chat's group.** A chat that uses a group is only handed
-  to that group's computers. When several groups can lend an AI, Sovra asks which one.
+  to that group's computers, also when you write to it from your phone. When several
+  groups can lend an AI, Sovra asks which one. Scheduled tasks and messages from other
+  people are no longer handed to a group's computers.
+- **What a group may ask about is ticked on the computer only.** A phone that controls
+  the window is told so when it presses a tick.

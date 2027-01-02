@@ -338,9 +338,8 @@ Private chat history and files are not automatically copied to **Groups → Shar
 
 ## Use a group in a chat
 
-A chat uses what one group shares at most, and a question goes to that group at
-most. An ordinary chat is **Just me**: nothing from any group reaches the AI, and
-no group is asked.
+A chat uses one group at most, and a question goes to that group at most. An
+ordinary chat is **Just me**: no group's notes reach the AI, and no group is asked.
 
 - **See and change it.** While this computer is in a group, the choice stands
   above the message box: **Just me**, or **Uses Family**. Press it to choose
@@ -348,10 +347,30 @@ no group is asked.
   same, and **Skills** has it as **Use what one of your groups shares in a chat**.
   The choice belongs to that one chat and is kept after a restart. Leaving the
   group makes its chats **Just me** again.
-- **Chats in a project.** A project shared live with one group uses that group by
-  itself. Shared with several, or with none, its chats are **Just me** until you
-  choose. A chat in a shared project can only be for a group that project is
-  shared with, because what is said there can reach that group.
+- **Chats in a project.** A project shared live with a group uses that group by
+  itself. In a project shared with nobody, its chats are **Just me** until you choose
+  a group.
+- **A project is for one group at most.** What the AI writes into a project is read by
+  every chat in it. So before a chat in a project reads a group's notes, Sovra saves
+  that the project is for that group. If that cannot be saved, or another chat was
+  first with another group, the message is answered without any group's notes. From
+  then on the choice above the message box offers only that group and **Just me**, and
+  says **This project is for Family**. This stays after you stop sharing the project.
+  To use another group, start a chat outside the project.
+- **Just me in such a project** reads none of the group's notes and asks nobody in it.
+  It still reads what is in the project itself: its files, tasks, meetings, saved work
+  and instructions, and they can hold what the group wrote. Its answers count as that
+  group's for this reason.
+- **Moving a chat.** A chat you set to Work that you then add to a project for Family
+  uses neither group and reads nothing from that project. The button above the message
+  box then says **Choose Family or Just me**. A chat you take out of a project keeps its messages. The
+  answers it got there stay on your screen, and are left out of what the AI is sent
+  unless the chat is for that same group.
+- **Only what everyone there can see.** What the AI writes on a board that is shared
+  live goes out by itself. A chat in that project therefore reads only the notes that
+  everyone it is shared with can see: those for the whole group, and, when it is shared
+  with one circle or one person only, the notes of that circle or person too. A note
+  for Legal does not reach a board that is shared with all of Work.
 - **"Family has something about this."** When a **Just me** chat asks something and
   a group's notes or documents already on this computer are clearly about it, Sovra
   says so above the message box. It looks only on this computer: nobody is asked,
@@ -362,14 +381,27 @@ no group is asked.
   and stops the offers in it.
 - **After a change.** Answers written with one group's notes are left out of what
   the AI is sent once the chat is for another group or **Just me**. You still see
-  them in the chat. Other chats do not look them up either. This starts with
-  answers written since this was added: Sovra cannot tell which older answers used
-  a group's notes.
-- **Everywhere else.** Messages from a paired phone, scheduled tasks, your own
-  linked WhatsApp and Telegram chats and coding sessions show no choice, so they
-  use the one group their project is shared with, or none. Other people who write
-  to you on a messaging service get nothing. A workflow's own steps do not look up
-  group notes.
+  them in the chat. Other chats do not look them up either.
+- **What the AI saves stays with the group too.** A document, a screen, a scheduled
+  task or a workflow that the AI makes or changes in a chat that uses Family remembers
+  that it was for Family. So does a reply you save yourself, and what a workflow or a
+  scheduled task made there writes later. You see and open all of it as before. The AI
+  of any other chat leaves it out, and tells you that something was left out and that a
+  chat for that group can use it. What is remembered here stays on this computer and is
+  not sent to the group or to your phone.
+- **Code.** A coding session uses the one group that every project linked to its
+  folder is shared with. It uses one group's notes at most, also when the folder's
+  projects change later: start a new session to use the other group's. Agents that were
+  given the notes of different groups do not write to each other.
+- **Everywhere else.** Messages from a paired phone, scheduled tasks, and your own
+  linked WhatsApp and Telegram chats show no choice, so they use the one group their
+  project is shared with, or none. Other people who write to you on a messaging service
+  get nothing. A scheduled task that the AI wrote in a chat for a group reads no group's
+  notes when it runs. A workflow's own steps do not look up group notes.
+
+Sovra started to keep this with answers, documents, screens, tasks, workflows and coding
+sessions when this was added. It cannot tell which older ones were written with a
+group's notes.
 
 Before this, every chat could use the notes of every group this computer is in, and
 **Use group memories in my chats** sent questions to each group that had it on. Your
@@ -418,7 +450,8 @@ a button to the list.
 - **Your ticks stay on this computer.** They are saved in the group's record
   here, which is encrypted when local encryption is on, and are never sent to
   another computer. A paired phone can turn answering on and off. Ticks are
-  changed on the computer.
+  changed on the computer: a phone that controls the window and presses one is told
+  so, and nothing changes.
 
 If you turn answering on with nothing ticked, the page says **Sovra has nothing
 to answer with yet** and **Choose details** takes you to the list.
@@ -448,10 +481,12 @@ open this computer's files or memories. **Borrow an AI when I don't have one**
 hands a text-only chat turn to a lending computer (tools disabled, personal
 memories, `about_you`, indexed files, and other groups' notes excluded) when
 this computer has neither a selected model nor a Gemini key. A chat that uses a
-group is only handed to that group's computers. Borrowing is a choice of its own, so
-a **Just me** chat is handed to the one group where you turned this on, and the
-choice above the message box says so; when you turned it on for several, Sovra asks
-you to choose the group first. Lending computers
+group is only handed to that group's computers, also when you write to it from your
+phone. Borrowing is a choice of its own, so a **Just me** chat is handed to the one
+group where you turned this on, and the choice above the message box says so; when you
+turned it on for several, Sovra asks you to choose the group first. Chats in a project,
+other people's messages and tasks that run by themselves are handed to nobody, because
+it is not certain which group may read them. Lending computers
 enforce a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`). Embedding and
 indexing jobs are not handed off. Both computers must be online. A job is at
 most 256 KiB of text and 64 turns; one computer may send another at most 6

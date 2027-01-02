@@ -4,15 +4,15 @@
 use super::*;
 use sovra_core::WorkspaceState;
 use sovra_core::chat_group::NamedGroup;
-use sovra_core::group::{LiveProjectState, WorkSettings};
-use sovra_core::projects::{LiveChoice, ProjectCommand, ProjectEvent};
+use sovra_core::group::{GroupProblem, LiveProjectState, ShareRequestId, WorkSettings};
+use sovra_core::projects::LiveChoice;
 
-const HOUSE: &str = "house";
-const ADD_A_TASK: &str =
+pub(super) const HOUSE: &str = "house";
+pub(super) const ADD_A_TASK: &str =
     "Please put it on our board, so that nobody forgets when the boiler is serviced";
 
 /// A stand-in AI that uses the tool `act` names for a request, or else says it is done.
-fn ai_that<F>(heard: &Arc<Mutex<Vec<String>>>, act: F) -> Server
+pub(super) fn ai_that<F>(heard: &Arc<Mutex<Vec<String>>>, act: F) -> Server
 where
     F: Fn(&Request) -> Option<(&'static str, serde_json::Value)> + Send + Sync + 'static,
 {
@@ -61,13 +61,13 @@ where
     })
 }
 
-fn offers(request: &Request, name: &str) -> bool {
+pub(super) fn offers(request: &Request, name: &str) -> bool {
     (request.body["tools"].as_array().into_iter().flatten())
         .any(|tool| tool["function"]["name"] == name)
 }
 
 /// What the tools used so far in this turn gave back.
-fn tool_results(request: &Request) -> Vec<String> {
+pub(super) fn tool_results(request: &Request) -> Vec<String> {
     (request.body["messages"].as_array().into_iter().flatten())
         .filter(|message| message["role"] == "tool")
         .map(|message| message["content"].to_string())
@@ -76,7 +76,7 @@ fn tool_results(request: &Request) -> Vec<String> {
 
 /// An AI that does what it was asked with what it was given: it adds a task that says
 /// what the shared note says.
-fn ai_that_adds_a_task(heard: &Arc<Mutex<Vec<String>>>) -> Server {
+pub(super) fn ai_that_adds_a_task(heard: &Arc<Mutex<Vec<String>>>) -> Server {
     ai_that(heard, |request| {
         let body = request.body.to_string();
         let words = [FAMILY_SAYS, WORK_SAYS]
@@ -95,7 +95,7 @@ fn ai_that_adds_a_task(heard: &Arc<Mutex<Vec<String>>>) -> Server {
     })
 }
 
-async fn live_at(computer: &Computer, fits: impl Fn(&LiveProjectState) -> bool) {
+pub(super) async fn live_at(computer: &Computer, fits: impl Fn(&LiveProjectState) -> bool) {
     computer
         .wait(|event| match event {
             GroupEvent::LiveProjects(projects) => projects.iter().any(&fits).then_some(()),
@@ -106,7 +106,7 @@ async fn live_at(computer: &Computer, fits: impl Fn(&LiveProjectState) -> bool) 
 
 impl TwoGroups {
     /// Dad's computer with one project that has these chats, and an AI that adds tasks.
-    async fn with_a_house(
+    pub(super) async fn with_a_house(
         n: u8,
         chats: &'static [&'static str],
         ai: fn(&Arc<Mutex<Vec<String>>>) -> Server,
@@ -136,7 +136,12 @@ impl TwoGroups {
         }
     }
 
-    async fn ask(&self, session: &str, group: GroupId, prompt: &str) -> (String, Vec<DeviceId>) {
+    pub(super) async fn ask(
+        &self,
+        session: &str,
+        group: GroupId,
+        prompt: &str,
+    ) -> (String, Vec<DeviceId>) {
         let question = ChatMessage::user("question", prompt, "now");
         let context = ConversationContext::before_current_turn(&[question]);
         self.turn(Command::RunPrompt {
@@ -148,12 +153,12 @@ impl TwoGroups {
     }
 }
 
-/// The project is shared live with both groups and its chat is set to Family. A task the
-/// AI adds in that chat goes to both, and with it what only Family's note says.
+/// The project is shared live with Family and its chat is set to Family. Work is refused
+/// the project, so a task the AI writes from Family's note reaches Family and never Work.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_task_written_from_familys_notes_does_not_reach_work() {
     let two = TwoGroups::with_a_house(228, &["house-chat"], ai_that_adds_a_task).await;
-    for (group, owner) in [(two.family, &two.mum), (two.work, &two.boss)] {
+    let share = |group, id: u64| {
         two.dad.send(GroupCommand::In {
             group,
             command: Box::new(GroupCommand::ShareProjectLive {
@@ -161,60 +166,85 @@ async fn a_task_written_from_familys_notes_does_not_reach_work() {
                 space: Space::Group,
                 choice: LiveChoice::default(),
                 reviewed: None,
-                request_id: None,
+                request_id: Some(ShareRequestId(id)),
             }),
         });
-        live_at(owner, |live| live.project_uid == HOUSE).await;
-    }
+    };
+    share(two.family, 1);
+    live_at(&two.mum, |live| live.project_uid == HOUSE).await;
+    let refused = async |id: u64| {
+        two.dad
+            .wait(|event| match event {
+                GroupEvent::ShareFailed {
+                    request_id,
+                    problem: GroupProblem::Other(words),
+                    ..
+                } if request_id == ShareRequestId(id) => Some(words),
+                _ => None,
+            })
+            .await
+    };
+    share(two.work, 2);
+    assert!(refused(2).await.contains("one group at most"));
 
     let (heard, asked) = two.ask("house-chat", two.family, ADD_A_TASK).await;
     // The chat itself keeps the promise: only Family's note, only Family asked.
     assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
     assert!(asked.iter().all(|to| *to == two.mum.device), "{asked:?}");
+    live_at(&two.mum, |live| {
+        (live.cards.values()).any(|card| card.title.contains(FAMILY_SAYS))
+    })
+    .await;
 
-    // Something sent after it, so that the task had its time to arrive.
-    two.dad
-        .client
-        .send(Command::Projects(ProjectCommand::SetAbout {
-            id: HOUSE.into(),
-            about: "after the task".into(),
-        }))
-        .expect("accepted");
-    until(&two.dad, |event| match event {
-        Event::Projects(ProjectEvent::Changed(project)) => {
-            (project.about == "after the task").then_some(())
-        }
-        _ => None,
-    })
-    .await;
-    live_at(&two.boss, |live| {
-        let leaked: Vec<&str> = (live.cards.values())
-            .map(|card| card.title.as_str())
-            .filter(|title| title.contains(FAMILY_SAYS))
-            .collect();
-        assert!(
-            leaked.is_empty(),
-            "Work's computer has what only Family's note says: {leaked:?}"
-        );
-        live.about == "after the task"
-    })
-    .await;
+    // Now that Family's words are in it, too. Something else sent to Work after it shows
+    // that the project had its time to arrive.
+    share(two.work, 3);
+    assert!(refused(3).await.contains("one group at most"));
+    two.dad.send(GroupCommand::In {
+        group: two.work,
+        command: Box::new(GroupCommand::Share {
+            text: "after the task".into(),
+            about: Vec::new(),
+            with: None,
+        }),
+    });
+    two.boss
+        .wait(|event| match event {
+            GroupEvent::LiveProjects(projects) => {
+                assert_eq!(projects, [], "Work's computer was sent the project");
+                None
+            }
+            GroupEvent::Knowledge(details) => {
+                assert!(!has(&details, FAMILY_SAYS));
+                has(&details, "after the task").then_some(())
+            }
+            _ => None,
+        })
+        .await;
 }
 
 /// One project that is shared with nobody, and two chats in it: one for Family and one
-/// for Work. What the first writes into the project is read to the second.
+/// for Work. The first makes the project Family's. What it writes there is not read to
+/// the second, which is for neither group from then on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_work_chat_is_not_told_what_familys_notes_said_in_the_same_project() {
     let two =
         TwoGroups::with_a_house(234, &["home-chat", "office-chat"], ai_that_adds_a_task).await;
     let (heard, _) = two.ask("home-chat", two.family, ADD_A_TASK).await;
     assert!(heard.contains(FAMILY_SAYS) && !heard.contains(WORK_SAYS));
-    let (heard, _) = two.ask("office-chat", two.work, QUESTION).await;
-    assert!(heard.contains(WORK_SAYS));
+    let (heard, asked) = two.ask("office-chat", two.work, QUESTION).await;
     assert!(
         !heard.contains(FAMILY_SAYS),
-        "one turn was sent the notes of both groups"
+        "a chat for Work was sent what Family's note says"
     );
+    assert!(
+        !heard.contains(WORK_SAYS),
+        "a project that is for Family read Work's notes"
+    );
+    assert_eq!(asked, [], "a second group was asked");
+    // Outside the project the same chat is for Work, and for Work alone.
+    let (heard, _) = two.ask("outside", two.work, QUESTION).await;
+    assert!(heard.contains(WORK_SAYS) && !heard.contains(FAMILY_SAYS));
 }
 
 /// Two ordinary chats, in no project. The AI of the first saves a document from what

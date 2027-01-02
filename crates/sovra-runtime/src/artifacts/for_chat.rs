@@ -4,6 +4,7 @@ use super::{ArtifactRuntime, COULD_NOT_OPEN};
 use serde_json::{Value, json};
 use sovra_core::{
     Timestamp,
+    chat_group::{FromGroup, LEFT_OUT, may_read},
     projects::{Project, ProjectBook, ProjectError},
 };
 use std::collections::HashSet;
@@ -69,15 +70,18 @@ impl ArtifactRuntime {
         Self::set_project_link_in(library, book, project, id, linked, expected, now)
     }
 
+    /// The saved work of `project` that an answer which can hold `turn` may read, and
+    /// whether some was left out because it can hold another group's words.
     pub(crate) async fn project_items(
         &self,
         project: &Project,
+        turn: Option<FromGroup>,
         offset: usize,
         limit: usize,
         excerpt: usize,
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<(Vec<Value>, bool), String> {
         if !project.is_active() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
         let chats: HashSet<_> = project.chats.iter().map(String::as_str).collect();
         let linked: HashSet<_> = project.artifact_ids.iter().map(String::as_str).collect();
@@ -89,8 +93,11 @@ impl ArtifactRuntime {
                 chats.contains(a.source.session_id.as_str()) || linked.contains(a.id.as_str())
             })
             .collect();
+        let all = items.len();
+        items.retain(|a| may_read(turn, a.source.from_group));
+        let left_out = items.len() < all;
         items.sort_unstable_by_key(|a| (std::cmp::Reverse(a.updated_at), &a.id));
-        Ok(items
+        let items = items
             .into_iter()
             .skip(offset)
             .take(limit)
@@ -103,11 +110,13 @@ impl ArtifactRuntime {
                 }
                 entry
             })
-            .collect())
+            .collect();
+        Ok((items, left_out))
     }
     pub(crate) async fn project_text(
         &self,
         project: &Project,
+        turn: Option<FromGroup>,
         id: &str,
         offset: usize,
     ) -> Result<Value, String> {
@@ -118,6 +127,9 @@ impl ArtifactRuntime {
             .get(id)
             .filter(|a| project.includes_artifact(a))
             .ok_or("Choose saved work in this project.")?;
+        if !may_read(turn, item.source.from_group) {
+            return Err(LEFT_OUT.into());
+        }
         let text = &item.content;
         if !text.is_char_boundary(offset) {
             return Err("Use the next offset from the previous page.".into());
@@ -158,23 +170,36 @@ mod tests {
             .unwrap();
         let mut book = ProjectBook::default();
         let initial = book.create("p", "Review", Timestamp(1)).unwrap();
-        assert!(library.project_text(&initial, &item.id, 0).await.is_err());
+        assert!(
+            library
+                .project_text(&initial, None, &item.id, 0)
+                .await
+                .is_err()
+        );
         let linked = library
             .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(2))
             .unwrap();
-        let page = library.project_text(&linked, &item.id, 0).await.unwrap();
+        let page = library
+            .project_text(&linked, None, &item.id, 0)
+            .await
+            .unwrap();
         assert_eq!(page["text"], item.content);
         let removed = library
             .set_project_link(&mut book, "p", &item.id, false, None, Timestamp(3))
             .unwrap();
-        assert!(library.project_text(&removed, &item.id, 0).await.is_err());
+        assert!(
+            library
+                .project_text(&removed, None, &item.id, 0)
+                .await
+                .is_err()
+        );
 
         library
             .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(4))
             .unwrap();
         book.add_chat("p", "original", Timestamp(5)).unwrap();
         let both = book.get("p").unwrap();
-        let rows = library.project_items(both, 0, 10, 0).await.unwrap();
+        let (rows, _) = library.project_items(both, None, 0, 10, 0).await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], item.id);
         library
@@ -187,10 +212,8 @@ mod tests {
         );
         let both = book.get("p").unwrap();
         library.delete(&item.id).await;
-        assert!(library.project_text(both, &item.id, 0).await.is_err());
-        assert_eq!(
-            library.project_items(both, 0, 10, 0).await.unwrap().len(),
-            0
-        );
+        assert!(library.project_text(both, None, &item.id, 0).await.is_err());
+        let (rows, _) = library.project_items(both, None, 0, 10, 0).await.unwrap();
+        assert_eq!(rows.len(), 0);
     }
 }

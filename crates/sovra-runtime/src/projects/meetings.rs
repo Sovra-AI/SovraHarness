@@ -4,6 +4,7 @@ use super::{
     CHANGED_ELSEWHERE, NOT_OPEN, Project, ProjectBook, ProjectEvent, ProjectsRuntime, Saved,
     Shared, open, save,
 };
+use sovra_core::group::GroupId;
 use sovra_core::projects::{MeetingDraft, NoteRequest};
 use std::sync::{Arc, Weak};
 use tokio::sync::{OwnedMutexGuard, oneshot};
@@ -42,7 +43,16 @@ enum Edit {
         request: NoteRequest,
         reply: oneshot::Sender<Result<String, String>>,
     },
+    /// The project is this group's from now on.
+    ForGroup {
+        group: GroupId,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
 }
+
+/// How long a message waits for its project to be written down as its group's. It is
+/// answered without the group's notes when that takes longer.
+const FOR_GROUP: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl ProjectsRuntime {
     pub(crate) fn meetings(&self) -> Meetings {
@@ -151,6 +161,20 @@ impl Meetings {
             .await
     }
 
+    /// Writes down that `project` is for `group`, and comes back once that is saved. It
+    /// goes through the one queue of changes, so of two groups at once the first is
+    /// kept and the second refused.
+    pub(crate) async fn set_for_group(
+        &self,
+        project: String,
+        group: GroupId,
+    ) -> Result<(), String> {
+        let saving = (self.0).enqueue(project, |reply| Edit::ForGroup { group, reply });
+        tokio::time::timeout(FOR_GROUP, saving)
+            .await
+            .map_err(|_| "The project could not be saved in time.".to_owned())?
+    }
+
     pub(crate) async fn mutate_board(
         &self,
         project: String,
@@ -231,6 +255,20 @@ impl Pending {
                     .await;
                 let _ = reply.send(result);
             }
+            Edit::ForGroup { group, reply } => {
+                let _ = reply.send(Self::persist_group(shared, &self.project, group).await);
+            }
+        }
+    }
+
+    async fn persist_group(shared: &Shared, id: &str, group: GroupId) -> Result<(), String> {
+        let current = shared.gate.book().await?;
+        let mut next = (*current).clone();
+        match next.set_for_group(id, group, crate::now()) {
+            // It was known, and every earlier change in this queue is saved.
+            Ok(None) => Ok(()),
+            Ok(Some(saved)) => Self::publish(shared, next, &saved).await,
+            Err(error) => Err(error.0),
         }
     }
 

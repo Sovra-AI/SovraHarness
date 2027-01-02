@@ -320,6 +320,7 @@ fn schedule(id: &str, name: &str) -> ScheduleItem {
         next_run_at: Timestamp(0),
         tz_offset_minutes: 0,
         due_local: None,
+        from_group: None,
     }
 }
 

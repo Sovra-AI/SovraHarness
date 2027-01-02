@@ -16,8 +16,12 @@ use sovra_core::group::{AnswerChoice, FederatedSettings, GroupCommand, GroupTab}
 
 use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::models_view::{ModelsView, caption};
+use crate::remote_control_view::decline_phone_action;
 
 use super::{heading, send, sent, switch_row, value, words};
+
+/// A phone shows neither which group this list is for nor what a tick gives away.
+const ON_THE_COMPUTER: &str = "Choose what this group may ask about on the computer.";
 
 impl ModelsView {
     /// Every request here names the group on screen, so that a choice made for one
@@ -338,6 +342,9 @@ impl ModelsView {
                     // A tick can always be taken back.
                     .disabled(choice.held_back.is_some() && !ticked)
                     .on_click(cx.listener(move |view, on: &bool, _, cx| {
+                        if decline_phone_action(ON_THE_COMPUTER, cx) {
+                            return;
+                        }
                         view.send_to_this_group(
                             GroupCommand::SetAnswerDetail {
                                 id: id.clone(),

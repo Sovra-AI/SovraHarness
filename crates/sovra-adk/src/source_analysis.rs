@@ -3,14 +3,17 @@
 use adk_core::{Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sovra_core::chat_group::LEFT_OUT;
 use sovra_core::knowledge_analysis::{
-    AnalysisOptions, Citation, Excerpt, Language, MAX_ANALYSIS_BYTES, SourceAnalysis,
+    AnalysisOptions, Citation, Language, MAX_ANALYSIS_BYTES, SourceAnalysis,
 };
+
+use crate::artifacts::SavedWork;
 use std::{future::Future, pin::Pin, sync::Arc};
 pub(super) const ANALYZE: &str = "analyze_source_wording";
 pub(super) const SEARCH: &str = "search_saved_artifacts";
 pub(super) type Lookup = Arc<
-    dyn Fn(String, Language) -> Pin<Box<dyn Future<Output = Result<Vec<Excerpt>, String>> + Send>>
+    dyn Fn(String, Language) -> Pin<Box<dyn Future<Output = Result<SavedWork, String>> + Send>>
         + Send
         + Sync,
 >;
@@ -99,8 +102,8 @@ impl Tool for Search {
             return Ok(json!({"error":"Enter up to 2,048 bytes of search terms."}));
         }
         Ok(match (self.0)(query.query.clone(), query.language).await {
-            Ok(items) => {
-                let matches: Vec<_> = items.into_iter().filter_map(|item| {
+            Ok(found) => {
+                let matches: Vec<_> = found.excerpts.into_iter().filter_map(|item| {
                     let Citation::Artifact { id, updated } = item.citation else { return None };
                     let range = query.language.excerpt_range(&item.wording, &query.query, 2048);
                     let skipped_lines = item.wording[..range.start].bytes().filter(|b| *b == b'\n').count();
@@ -110,7 +113,11 @@ impl Tool for Search {
                         "excerpt_shortened": range.len() < item.wording.len(), "excerpt": &item.wording[range]
                     }))
                 }).collect();
-                json!({"artifacts":matches})
+                let mut result = json!({"artifacts":matches});
+                if found.left_out {
+                    result["left_out"] = json!(LEFT_OUT);
+                }
+                result
             }
             Err(message) => json!({"error":message}),
         })

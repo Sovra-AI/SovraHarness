@@ -1733,6 +1733,7 @@ mod tests {
             thinking_ms: None,
             speaker: None,
             group: None,
+            group_seen_by: crate::chat_group::SeenBy::default(),
             from_phone: false,
         });
         let thread = ChatThread {

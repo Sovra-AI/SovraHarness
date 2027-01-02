@@ -25,6 +25,7 @@ mod recording;
 pub(crate) use meetings::Meetings;
 use meetings::Write;
 mod chat;
+pub(crate) use chat::Session as ProjectSession;
 mod files;
 pub(crate) mod live;
 pub(crate) mod phone;

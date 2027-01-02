@@ -3,8 +3,10 @@
 //! back into the project. What is allowed is decided in `sovra_core::code::agent_talk`
 //! and `sovra_core::code::board`; this does the git, the sessions and the delivery.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use sovra_core::chat_group::FromGroup;
 use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
@@ -47,9 +49,91 @@ impl Talk {
             .map_err(|_| gone())?;
         answer.await.map_err(|_| gone())?
     }
+
+    /// Keeps that this session is given the notes of `from`, before any is read.
+    /// `false` when it already holds another group's, or that could not be saved.
+    pub(super) async fn takes_notes(&self, from: FromGroup) -> bool {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let asked = Report::NotesWanted {
+            session_id: self.session_id.clone(),
+            from,
+            reply,
+        };
+        self.reports.send(asked).await.is_ok() && answer.await.unwrap_or(false)
+    }
+}
+
+/// Marks `session_id` in `book` as holding the notes of `from`. `false` when it holds
+/// another group's. The open agents of its project read what it writes, so each of
+/// them that holds no other group's notes is marked too.
+pub(super) fn mark(book: &mut store::Book, session_id: &str, from: FromGroup) -> bool {
+    let Some(session) = book.sessions.iter().find(|one| one.id == session_id) else {
+        return false;
+    };
+    let held = book.notes_from.get(session_id).copied();
+    let Some(mine) = held.map_or(Some(from), |held| held.and(from)) else {
+        return false;
+    };
+    let project = board::project_of(session);
+    let others: Vec<(String, FromGroup)> = (book.sessions.iter())
+        .filter(|one| !one.archived && one.id != session_id && board::project_of(one) == project)
+        .filter_map(|one| {
+            let held = book.notes_from.get(&one.id).copied();
+            let both = held.map_or(Some(mine), |held| held.and(mine))?;
+            Some((one.id.clone(), both))
+        })
+        .collect();
+    book.notes_from.insert(session_id.to_owned(), mine);
+    book.notes_from.extend(others);
+    true
 }
 
 impl Actor {
+    /// Whether `session_id` may be given the notes of `from`: one conversation holds the
+    /// notes of one group at most, also after a restart.
+    pub(super) async fn takes_notes(&mut self, session_id: &str, from: FromGroup) -> bool {
+        let mut next = self.book.clone();
+        if !mark(&mut next, session_id, from) {
+            return false;
+        }
+        self.keep_marks(next).await
+    }
+
+    /// The group a session is for from its start: its copied conversation's, or else
+    /// the one its project folder is for.
+    pub(super) async fn group_at_start(&self, session: &CodeSessionSummary) -> Option<FromGroup> {
+        let knowledge = self.services.knowledge.as_ref()?;
+        knowledge.group_of(&board::project_of(session)).await
+    }
+
+    /// Saves `next` when it marks a session anew, and tells the board. Nothing is told
+    /// of what could not be saved.
+    pub(super) async fn keep_marks(&mut self, next: store::Book) -> bool {
+        let before = self.book.notes_from.clone();
+        if next.notes_from == before {
+            return true;
+        }
+        if let Err(message) = self.save(next).await {
+            tracing::warn!(%message, "whose notes a session was given could not be saved");
+            return false;
+        }
+        self.tell_marks(&before).await;
+        true
+    }
+
+    /// Tells the board every mark that is not in `before`.
+    pub(super) async fn tell_marks(&self, before: &BTreeMap<String, FromGroup>) {
+        for (session_id, from) in &self.book.notes_from {
+            if before.get(session_id) != Some(from) {
+                self.emit(CodeEvent::NotesFrom {
+                    session_id: session_id.clone(),
+                    from: *from,
+                })
+                .await;
+            }
+        }
+    }
+
     /// Starts a new agent on a task. Making a copy of the project is slow, so it runs
     /// in a task and [`Self::agent_copy_made`] carries on.
     /// `alike` gives it the model, thinking and language of the agent it was asked

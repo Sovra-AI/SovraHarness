@@ -807,6 +807,7 @@ impl ArtifactsView {
                 message_id: String::new(),
                 author: artifact.shared_by.clone(),
                 shared_from: artifact.id.to_hex(),
+                from_group: None,
             },
         };
         let sent = cx

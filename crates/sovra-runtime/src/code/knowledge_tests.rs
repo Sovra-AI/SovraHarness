@@ -10,8 +10,14 @@ use sovra_core::{
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use super::{Asked, Knowledge, Server, route};
+use super::{Asked, Knowledge, Server, Talk, route};
+use crate::code::Report;
+use crate::code::agents::mark;
+use crate::code::store::Book;
 use crate::remembering::MemoryControl;
+use sovra_core::chat_group::{FromGroup, SeenBy};
+use sovra_core::code::PermissionMode;
+use sovra_core::group::GroupId;
 
 fn unused<T>() -> Result<T, MemoryError> {
     Err(MemoryError::Backend("not used by this test".into()))
@@ -214,41 +220,93 @@ fn messages_are_routed_without_guessing() {
 
 #[tokio::test]
 async fn a_search_with_remembering_off_says_so_instead_of_failing() {
-    assert!(
-        knowledge()
-            .for_project("/code/site")
-            .search("my editor", 5)
-            .await
-            .is_ok_and(|text| text.contains("switched off"))
+    let (events, _seen) = async_channel::unbounded::<sovra_core::Event>();
+    let (reports, _reported) = async_channel::unbounded();
+    let talk = Talk {
+        session_id: "one".into(),
+        events: events.into(),
+        reports,
+    };
+    let asker = knowledge().for_session("/code/site", talk);
+    assert!((asker.search("my editor", 5).await).is_ok_and(|text| text.contains("switched off")));
+    assert!(asker.search("   ", 5).await.is_err());
+}
+
+fn session(id: &str, folder: &str) -> sovra_core::code::CodeSessionSummary {
+    serde_json::from_value(json!({
+        "id": id, "title": id, "folder": folder, "mode": PermissionMode::Manual,
+        "archived": false,
+    }))
+    .expect("a session")
+}
+
+/// Agents that work on one project read what each other write, so they hold one group's
+/// notes together. One that holds another group's is left as it is.
+#[test]
+fn a_session_holds_one_groups_notes_and_so_do_those_it_writes_to() {
+    let from = |group: u8, seen_by: SeenBy| FromGroup {
+        group: GroupId([group; 32]),
+        seen_by,
+    };
+    let (family, work) = (from(1, SeenBy::Everyone), from(2, SeenBy::Everyone));
+    let legal = from(1, SeenBy::Me);
+    let mut book = Book::default();
+    book.sessions = vec![
+        session("one", "/code/site"),
+        session("two", "/code/site"),
+        session("other", "/code/home"),
+    ];
+    assert!(!mark(&mut book, "gone", family));
+    assert!(mark(&mut book, "one", family));
+    let marks = |book: &Book| {
+        (book.notes_from.iter())
+            .map(|(id, from)| (id.clone(), *from))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        marks(&book),
+        [("one".into(), family), ("two".into(), family)]
     );
-    assert!(
-        knowledge()
-            .for_project("/code/site")
-            .search("   ", 5)
-            .await
-            .is_err()
-    );
+    // The other group is refused for both, and nothing changes.
+    assert!(!mark(&mut book, "two", work));
+    assert_eq!(marks(&book).len(), 2);
+    // Notes that fewer people can read: what holds both is for those few.
+    assert!(mark(&mut book, "two", legal));
+    assert_eq!(marks(&book), [("one".into(), legal), ("two".into(), legal)]);
+    // A new session is clean, and does not take over what the first two hold.
+    book.sessions.push(session("new", "/code/site"));
+    assert!(mark(&mut book, "new", work));
+    assert_eq!(book.notes_from["new"], work);
+    assert_eq!(book.notes_from["one"], legal);
+    assert!(!book.notes_from.contains_key("other"));
+    // Kept on disk, and a book from before this loads.
+    let saved = serde_json::to_string(&book).expect("json");
+    let read: Book = serde_json::from_str(&saved).expect("a book");
+    assert_eq!(read.notes_from, book.notes_from);
+    assert!(!serde_json::to_string(&Book::default()).is_ok_and(|json| json.contains("notes_from")));
 }
 
 /// A coding session works in a folder, and the folder is what says which group it is
 /// for. The coding agent asks over the local server, so this is asked there too.
 #[tokio::test]
 async fn a_coding_session_gets_the_notes_of_its_projects_one_group_only() {
-    use sovra_core::group::{GroupId, Space};
+    use sovra_core::group::Space;
     use sovra_core::projects::{ProjectBook, SharedPlace};
     let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
     let mut book = ProjectBook::default();
-    for (id, folder, groups) in [
-        ("home", "/code/home", vec![family]),
-        ("site", "/code/site", vec![work]),
-        ("both", "/code/both", vec![family, work]),
-        ("own", "/code/own", Vec::new()),
-        // A folder that a shared and a private project are both about.
-        ("mixed", "/code/mixed", vec![family]),
-        ("mixed-own", "/code/mixed", Vec::new()),
+    for (id, folder, group) in [
+        ("home", "/code/home", Some(family)),
+        ("site", "/code/site", Some(work)),
+        // A folder that projects of two groups are both about.
+        ("both-home", "/code/both", Some(family)),
+        ("both-site", "/code/both", Some(work)),
+        ("own", "/code/own", None),
+        // One that a shared and a private project are both about.
+        ("mixed", "/code/mixed", Some(family)),
+        ("mixed-own", "/code/mixed", None),
     ] {
         book.create(id, id, Timestamp(1)).expect("created");
-        for group in groups {
+        if let Some(group) = group {
             let place = SharedPlace::new(group, Space::Group, id);
             (book.add_shared_place(id, place, Timestamp(1))).expect("shared");
         }
@@ -265,7 +323,22 @@ async fn a_coding_session_gets_the_notes_of_its_projects_one_group_only() {
     ])
     .await;
     let (events, _seen) = async_channel::unbounded::<sovra_core::Event>();
-    let (reports, _reported) = async_channel::unbounded();
+    let (reports, reported) = async_channel::unbounded();
+    // Stands in for the sessions: each folder has one, named after it.
+    tokio::spawn(async move {
+        let mut book = Book::default();
+        while let Ok(report) = reported.recv().await {
+            if let Report::NotesWanted {
+                session_id,
+                from,
+                reply,
+            } = report
+            {
+                book.sessions.push(session(&session_id, &session_id));
+                let _ = reply.send(mark(&mut book, &session_id, from));
+            }
+        }
+    });
     let server = Server::start(
         Some(Knowledge::new(Arc::new(Empty), control, None).with_groups(groups)),
         events.into(),

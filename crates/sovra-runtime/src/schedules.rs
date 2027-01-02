@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_channel::{Receiver, Sender};
 use serde_json::json;
 use sovra_adk::{ScheduleTools, SearchClient};
+use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
 use sovra_core::connections::{ConnectionCommand, SyncedGroup};
 use sovra_core::people::PeopleBook;
 
@@ -34,6 +35,8 @@ const SEARCH_TOO_SLOW: &str = "The search took too long to answer.";
 enum Message {
     Command {
         command: ScheduleCommand,
+        /// The group whose words a task the AI makes here can hold.
+        from_group: Option<FromGroup>,
         reply: Option<oneshot::Sender<Result<ScheduleReading, String>>>,
     },
     RunFinished {
@@ -335,7 +338,7 @@ pub(crate) struct SchedulesRuntime {
     tap: tokio::task::JoinHandle<()>,
     /// Runs the worker started by itself and that have not ended. Nobody is
     /// watching those, so their helper may read the tasks but not change them.
-    unattended: OpenSessions,
+    unattended: RunsByThemselves,
 }
 
 impl SchedulesRuntime {
@@ -360,7 +363,7 @@ impl SchedulesRuntime {
         let (results, outcomes) = async_channel::unbounded();
         let (tapped_tx, tapped_rx) = async_channel::unbounded();
         let open_sessions = OpenSessions::default();
-        let unattended = OpenSessions::default();
+        let unattended = RunsByThemselves::default();
         let worker = Worker {
             open_sessions: open_sessions.clone(),
             unattended: unattended.clone(),
@@ -416,6 +419,7 @@ impl SchedulesRuntime {
         if matches!(command, ScheduleCommand::FinishRun { .. }) {
             let _ = self.results.try_send(Message::Command {
                 command,
+                from_group: None,
                 reply: None,
             });
             return;
@@ -424,6 +428,7 @@ impl SchedulesRuntime {
             .messages
             .try_send(Message::Command {
                 command,
+                from_group: None,
                 reply: None,
             })
             .is_err()
@@ -439,23 +444,28 @@ impl SchedulesRuntime {
         self.unattended
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(session_id)
+            .contains_key(session_id)
     }
 
     /// The schedule tools for the turn in `session_id`. A run a task started by
     /// itself may only read the list: it cannot add, start, pause or resume
     /// tasks, so one task can never grow into many while nobody is looking.
-    pub(crate) fn tools_for(&self, session_id: &str) -> ScheduleTools {
-        let unattended = self
-            .unattended
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(session_id);
-        if unattended {
-            self.tools().listing_only()
+    ///
+    /// What the answer can hold, `turn`, is kept with a task it makes, and a task that
+    /// was made with another group's notes is left out of the list.
+    pub(crate) fn tools_for(&self, session_id: &str, turn: Option<FromGroup>) -> ScheduleTools {
+        if self.is_unattended(session_id) {
+            self.tools(turn).listing_only()
         } else {
-            self.tools()
+            self.tools(turn)
         }
+    }
+
+    /// The group whose words the task behind this run can hold.
+    pub(crate) fn from_group(&self, session_id: &str) -> Option<FromGroup> {
+        *(self.unattended.lock())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)?
     }
 
     /// The current book and the person's zone, for a paired phone's Schedules list.
@@ -469,6 +479,7 @@ impl SchedulesRuntime {
                 messages
                     .send(Message::Command {
                         command: ScheduleCommand::Load,
+                        from_group: None,
                         reply: Some(reply),
                     })
                     .await
@@ -479,7 +490,7 @@ impl SchedulesRuntime {
         })
     }
 
-    pub(crate) fn tools(&self) -> ScheduleTools {
+    fn tools(&self, turn: Option<FromGroup>) -> ScheduleTools {
         let messages = self.messages.clone();
         ScheduleTools::from_fn(move |command| {
             let messages = messages.clone();
@@ -489,6 +500,7 @@ impl SchedulesRuntime {
                 messages
                     .send(Message::Command {
                         command,
+                        from_group: turn,
                         reply: Some(reply),
                     })
                     .await
@@ -497,11 +509,13 @@ impl SchedulesRuntime {
                     .await
                     .map_err(|_| "The schedule helper stopped unexpectedly.".to_owned())??;
                 let at = now();
+                let (readable, left_out): (Vec<_>, Vec<_>) =
+                    (book.schedules.iter()).partition(|item| may_read(turn, item.from_group));
                 let mut answer = json!({
                     "ok": true,
                     // Times below are on this clock, so "tomorrow" means the person's tomorrow.
                     "time_zone": zone.label(at),
-                    "schedules": book.schedules.iter().map(|item| json!({
+                    "schedules": readable.iter().map(|item| json!({
                         "id": item.id,
                         "name": item.name,
                         "cadence": item.cadence_label(),
@@ -524,6 +538,9 @@ impl SchedulesRuntime {
                         })),
                     })).collect::<Vec<_>>(),
                 });
+                if !left_out.is_empty() {
+                    answer["left_out"] = json!(LEFT_OUT);
+                }
                 if makes_look_up && web == WebLookups::Off {
                     answer["tell_the_person"] = json!(MADE_WHILE_WEB_SEARCH_IS_OFF);
                 }
@@ -544,6 +561,9 @@ impl Drop for SchedulesRuntime {
 /// event of every chat passes the tap below; this lets an ordinary chat's
 /// ending go straight through instead of waiting on the worker's queue.
 type OpenSessions = Arc<std::sync::Mutex<std::collections::HashSet<String>>>;
+
+/// The runs nobody is watching, each with the group whose words its task can hold.
+type RunsByThemselves = Arc<std::sync::Mutex<std::collections::HashMap<String, Option<FromGroup>>>>;
 
 async fn tap_agent_lifecycle(
     incoming: Receiver<Event>,
@@ -630,7 +650,7 @@ struct Worker {
     open_sessions: OpenSessions,
     /// Shared with [`SchedulesRuntime::tools_for`]: runs this worker started
     /// that ask the AI and have not ended.
-    unattended: OpenSessions,
+    unattended: RunsByThemselves,
 }
 
 impl Worker {
@@ -783,7 +803,11 @@ impl Worker {
                     Found::SwitchedOff => self.wait_for_switch(&fire.session_id).await,
                 }
             }
-            Message::Command { command, reply } => {
+            Message::Command {
+                command,
+                from_group,
+                reply,
+            } => {
                 // Only the helper tools wait for a reply; the page does not.
                 // A helper may not switch a paused message task back on.
                 let refused = match (&reply, &command) {
@@ -801,7 +825,7 @@ impl Worker {
                     }
                     return;
                 }
-                let result = self.apply_command(command).await;
+                let result = self.apply_command(command, from_group).await;
                 if let Some(reply) = reply {
                     let _ = reply.send(result.map(|book| ScheduleReading {
                         book,
@@ -813,7 +837,11 @@ impl Worker {
         }
     }
 
-    async fn apply_command(&mut self, command: ScheduleCommand) -> Result<ScheduleBook, String> {
+    async fn apply_command(
+        &mut self,
+        command: ScheduleCommand,
+        from_group: Option<FromGroup>,
+    ) -> Result<ScheduleBook, String> {
         if !self.loaded {
             self.load().await;
         }
@@ -821,7 +849,7 @@ impl Worker {
         // even when the disk refuses the save, so the run is not left open.
         let is_result = matches!(command, ScheduleCommand::FinishRun { .. });
         let previous = self.book.clone();
-        let result = self.apply_command_inner(command).await;
+        let result = self.apply_command_inner(command, from_group).await;
         if let Err(error) = &result {
             if !is_result {
                 self.book = previous;
@@ -835,6 +863,7 @@ impl Worker {
     async fn apply_command_inner(
         &mut self,
         command: ScheduleCommand,
+        from_group: Option<FromGroup>,
     ) -> Result<ScheduleBook, String> {
         let at = now();
         let zone = self.zone();
@@ -953,6 +982,13 @@ impl Worker {
                 if !self.finish_run(&session_id, outcome, at).await {
                     return Ok(self.book.clone());
                 }
+            }
+        }
+        if let (Some(made), Some(from)) = (&mut created, from_group) {
+            made.from_group = Some(from);
+            let kept = self.book.schedules.iter_mut();
+            for item in kept.filter(|item| item.id == made.id) {
+                item.from_group = Some(from);
             }
         }
         self.persist_and_snapshot().await?;
@@ -1149,11 +1185,14 @@ impl Worker {
             return;
         }
         if fire.send.is_none() {
+            let from_group = (self.book.schedules.iter())
+                .find(|item| item.id == fire.schedule_id)
+                .and_then(|item| item.from_group);
             // Marked before the run is started, so its first tool list is already the short one.
             self.unattended
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(fire.session_id.clone());
+                .insert(fire.session_id.clone(), from_group);
         }
         let command = match fire.send {
             Some(send) => Command::Connections(ConnectionCommand::SendScheduled {
@@ -2179,7 +2218,7 @@ mod tests {
             &tokio::runtime::Handle::current(),
             surroundings(Arc::new(|| Some(LocalZone::utc())), search),
         );
-        assert!(!runtime.tools_for("a-chat").is_listing_only());
+        assert!(!runtime.tools_for("a-chat", None).is_listing_only());
 
         runtime.send(ScheduleCommand::Tick {
             now: Timestamp(HOUR),
@@ -2192,13 +2231,13 @@ mod tests {
             panic!("{dispatched:?}");
         };
         assert!(
-            runtime.tools_for(&session_id).is_listing_only(),
+            runtime.tools_for(&session_id, None).is_listing_only(),
             "a run nobody is watching may only read the list"
         );
-        assert!(!runtime.tools_for("a-chat").is_listing_only());
+        assert!(!runtime.tools_for("a-chat", None).is_listing_only());
 
         let refused = runtime
-            .tools()
+            .tools(None)
             .call(ScheduleCommand::Resume {
                 id: send.id.clone(),
             })
@@ -2209,5 +2248,77 @@ mod tests {
             store.load().expect("book").schedules[1].status,
             sovra_core::ScheduleStatus::Paused
         );
+    }
+
+    /// The AI writes a task's words from a group's notes. Another chat that reads the
+    /// list, and the run itself, must not carry them to a second group.
+    #[tokio::test]
+    async fn a_task_written_with_a_groups_notes_is_left_out_for_any_other_turn() {
+        use sovra_core::chat_group::SeenBy;
+        use sovra_core::group::GroupId;
+        let from = |group: u8| {
+            Some(FromGroup {
+                group: GroupId([group; 32]),
+                seen_by: SeenBy::Everyone,
+            })
+        };
+        let (family, work) = (from(1), from(2));
+        let store = Arc::new(MemoryScheduleStore::default());
+        let (events_tx, _events) = async_channel::unbounded();
+        let (commands_tx, commands) = async_channel::unbounded();
+        let search = SearchClient::from_fn(|_| std::future::pending());
+        let (runtime, _tapped) = SchedulesRuntime::start(
+            Some(store.clone()),
+            events_tx,
+            commands_tx,
+            &tokio::runtime::Handle::current(),
+            surroundings(Arc::new(|| Some(LocalZone::utc())), search),
+        );
+        let make = |prompt: &str| ScheduleCommand::Create {
+            name: prompt.into(),
+            cadence: "every hour".into(),
+            prompt: prompt.into(),
+            send: None,
+        };
+        let for_family = runtime.tools_for("home", family);
+        let made = for_family.call(make("zebra lantern")).await;
+        assert!(made.expect("made").to_string().contains("zebra lantern"));
+        let for_nobody = runtime.tools_for("plain", None);
+        for_nobody.call(make("water plants")).await.expect("made");
+        let kept = store.load().expect("book").schedules;
+        assert_eq!(kept[0].from_group, family);
+        assert_eq!(kept[1].from_group, None);
+
+        for (turn, reads_it) in [(family, true), (work, false), (None, false)] {
+            let tools = runtime.tools_for("any", turn);
+            let listed = tools.call(ScheduleCommand::Load).await.expect("listed");
+            let listed = listed.to_string();
+            assert!(listed.contains("water plants"), "{listed}");
+            assert_eq!(listed.contains("zebra lantern"), reads_it, "{listed}");
+            assert_eq!(listed.contains(LEFT_OUT), !reads_it, "{listed}");
+        }
+
+        runtime.send(ScheduleCommand::Tick {
+            now: Timestamp(now_ms() + 2 * 3_600_000),
+        });
+        for _ in 0..2 {
+            let run = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+                .await
+                .expect("both are due")
+                .expect("command");
+            let Command::RunPrompt {
+                session_id, prompt, ..
+            } = run
+            else {
+                panic!("{run:?}");
+            };
+            let held = if prompt.contains("zebra") {
+                family
+            } else {
+                None
+            };
+            assert_eq!(runtime.from_group(&session_id), held, "{prompt}");
+        }
+        assert_eq!(runtime.from_group("any"), None);
     }
 }

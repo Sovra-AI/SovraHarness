@@ -278,6 +278,10 @@ pub struct ScheduleItem {
     /// dated one-off tasks. Delays and "every N hours" are instants and have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_local: Option<LocalTime>,
+    /// The group whose notes the AI had when it made this, whose words it can hold.
+    /// `None` for what the person made, and in a book saved before Sovra kept this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_group: Option<crate::chat_group::FromGroup>,
 }
 
 impl ScheduleItem {
@@ -1136,6 +1140,7 @@ pub fn create_in_book(
         next_run_at: now,
         tz_offset_minutes: 0,
         due_local: None,
+        from_group: None,
     };
     plan_opening(&mut item, zone, now);
     book.schedules.push(item.clone());
@@ -1199,6 +1204,7 @@ pub fn create_research_in_book(
         next_run_at: now,
         tz_offset_minutes: 0,
         due_local: None,
+        from_group: None,
     };
     plan_opening(&mut item, zone, now);
     book.schedules.push(item.clone());
@@ -3619,6 +3625,7 @@ mod tests {
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         });
         let effect = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(effect.fire, Vec::new());
@@ -3639,6 +3646,7 @@ mod tests {
             next_run_at: Timestamp(NINE),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         });
         let first = tick(&mut book, Timestamp(NINE), &utc());
         assert_eq!(first.fire.len(), 1);
@@ -3671,6 +3679,7 @@ mod tests {
             next_run_at: Timestamp(NINE + DAY_MS),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         });
         book.runs = vec![
             ScheduleRun {
@@ -3940,6 +3949,7 @@ mod tests {
             next_run_at: Timestamp(7 * HOUR_MS + 30 * MINUTE_MS + DAY_MS),
             tz_offset_minutes: 0,
             due_local: None,
+            from_group: None,
         };
         assert_eq!(item.cadence_label(), "Every day at 7:30");
         assert_eq!(

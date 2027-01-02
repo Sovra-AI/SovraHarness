@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_channel::Sender;
+use sovra_core::chat_group::{FromGroup, Lender, SeenBy};
 use sovra_core::group::ContentHash;
 use sovra_core::group::GossipHandler;
 use sovra_core::group::check_template;
@@ -326,22 +327,22 @@ impl GroupKnowledge {
             .expect("admitted cache lock is never poisoned")
             .contains(device)
     }
-    /// Adds the notes of `group` to a turn that already reads personal memory, and
+    /// Adds the notes of one group to a turn that already reads personal memory, and
     /// of no other group. Turns without a reader (untrusted senders, remembering
     /// paused) get none either. Every caller has to say which group it is for.
     pub(crate) fn wrap(
         &self,
         inner: Option<Arc<dyn sovra_core::MemoryReader>>,
-        group: Option<GroupId>,
+        notes: Option<FromGroup>,
     ) -> Option<Arc<dyn sovra_core::MemoryReader>> {
-        let Some(group) = group else {
+        let Some(notes) = notes else {
             return inner;
         };
         inner.map(|inner| {
             Arc::new(GroupReader {
                 inner,
                 knowledge: self.clone(),
-                group,
+                notes,
             }) as Arc<dyn sovra_core::MemoryReader>
         })
     }
@@ -354,13 +355,40 @@ impl GroupKnowledge {
         }
     }
 
+    /// `from`, known to hold nothing but what everyone in the group sees when nothing
+    /// was ever shared with only a part of the group here. A note that was taken back
+    /// counts too: earlier work can hold its words. Sharing a project later then
+    /// leaves out no answers that could have stayed.
+    pub(crate) async fn seen_by_everyone(&self, from: FromGroup) -> FromGroup {
+        let id = from.group.to_hex();
+        let all = self.0.read().await;
+        let mut views = (all.values())
+            .filter(|visible| visible.id == id)
+            .flat_map(|visible| &visible.views)
+            .peekable();
+        let known = views.peek().is_some();
+        let for_everyone = |view: &Arc<KnowledgeView>| {
+            view.space == Space::Group
+                || (view.details.is_empty()
+                    && view.artifacts.is_empty()
+                    && view.unreadable.is_empty())
+        };
+        if from.seen_by == SeenBy::Me && known && views.all(for_everyone) {
+            return FromGroup {
+                seen_by: SeenBy::Everyone,
+                ..from
+            };
+        }
+        from
+    }
+
     /// The groups, of those `allowed`, whose notes on this computer are clearly about
     /// `question`, best first. It looks only at what is already here: no other
     /// computer is asked, and nothing but the groups' ids comes back.
     pub(crate) async fn clearly_about(
         &self,
         question: &str,
-        allowed: impl Fn(GroupId) -> bool,
+        allowed: impl Fn(GroupId, Space) -> bool,
     ) -> Vec<GroupId> {
         let mut found: Vec<(usize, GroupId)> = {
             let views = self.0.read().await;
@@ -369,7 +397,7 @@ impl GroupKnowledge {
                 .filter_map(|group| {
                     let id = GroupId::from_hex(&group.id).ok()?;
                     let words = (group.views.iter())
-                        .filter(|_| allowed(id))
+                        .filter(|view| allowed(id, view.space))
                         .filter_map(|view| view.clearly_about(question))
                         .max()?;
                     Some((words, id))
@@ -380,20 +408,21 @@ impl GroupKnowledge {
         found.into_iter().map(|(_, group)| group).collect()
     }
 
-    /// Searches `group` here, and asks its computers when its own switch says so.
+    /// Searches one group here, and asks its computers when its own switch says so.
+    /// What they answer with was ticked for the whole group.
     async fn add_to(
         &self,
         context: &mut sovra_core::MemoryContext,
         question: &str,
-        group: GroupId,
+        notes: FromGroup,
     ) {
-        let id = group.to_hex();
+        let id = notes.group.to_hex();
         let (details, artifacts) = {
             let views = self.0.read().await;
             let mut hits: Vec<(String, SharedHit)> = Vec::new();
             let mut artifact_hits: Vec<(String, sovra_core::group::SharedArtifactHit)> = Vec::new();
             for g in views.values().filter(|g| g.id == id) {
-                for view in &g.views {
+                for view in g.views.iter().filter(|view| notes.reads(view.space)) {
                     let label = space_group_label(&g.name, view.space, &g.departments);
                     hits.extend(
                         view.search(question, sovra_core::MAX_GROUP_EVIDENCE_ITEMS)
@@ -420,7 +449,7 @@ impl GroupKnowledge {
                     .collect::<Vec<_>>(),
             )
         };
-        let asked = match self.group(&group) {
+        let asked = match self.group(&notes.group) {
             Some(groups) => groups.ask_group(question).await,
             None => Vec::new(),
         };
@@ -515,7 +544,7 @@ fn evidence(
 struct GroupReader {
     inner: Arc<dyn sovra_core::MemoryReader>,
     knowledge: GroupKnowledge,
-    group: GroupId,
+    notes: FromGroup,
 }
 
 #[async_trait::async_trait]
@@ -527,7 +556,7 @@ impl sovra_core::MemoryReader for GroupReader {
         let question = query.text.clone();
         let mut context = self.inner.search(query).await?;
         self.knowledge
-            .add_to(&mut context, &question, self.group)
+            .add_to(&mut context, &question, self.notes)
             .await;
         Ok(context)
     }
@@ -539,7 +568,7 @@ impl sovra_core::MemoryReader for GroupReader {
         let questions: Vec<String> = queries.iter().map(|query| query.text.clone()).collect();
         let mut contexts = self.inner.search_batch(queries).await?;
         for (context, question) in contexts.iter_mut().zip(&questions) {
-            self.knowledge.add_to(context, question, self.group).await;
+            self.knowledge.add_to(context, question, self.notes).await;
         }
         Ok(contexts)
     }
@@ -562,6 +591,8 @@ pub(crate) struct GroupRuntime {
 pub(crate) enum NoLender {
     /// Borrowing is off in every group.
     SwitchedOff,
+    /// It is not clear whose computer this chat may go to.
+    NotCertain,
     /// It is on, and not in the group the chat is for.
     NotThisGroup,
     /// It is on in several groups, and the chat is for none of them.
@@ -572,7 +603,7 @@ impl NoLender {
     /// What the person can do about it, when it is about their groups.
     pub(crate) fn hint(self) -> Option<&'static str> {
         match self {
-            Self::SwitchedOff => None,
+            Self::SwitchedOff | Self::NotCertain => None,
             Self::NotThisGroup => Some(
                 "The group this chat is for does not lend you an AI. Connect an AI in Models, or turn on “Borrow an AI when I don't have one” for that group.",
             ),
@@ -1476,8 +1507,13 @@ impl GroupRuntime {
     /// which was meant, so it goes to none.
     pub(crate) async fn work_peer(
         &self,
-        group: Option<GroupId>,
+        lender: Lender,
     ) -> Result<Arc<dyn sovra_core::group::WorkPeer>, NoLender> {
+        let group = match lender {
+            Lender::Nobody => return Err(NoLender::NotCertain),
+            Lender::Group(group) => Some(group),
+            Lender::OnlyOne => None,
+        };
         let mut lenders = Vec::new();
         for (id, groups) in self.knowledge.all_groups() {
             let inner = groups.inner.lock().await;
@@ -7507,6 +7543,7 @@ mod tests {
     #[tokio::test]
     async fn a_helpers_recall_carries_shared_group_details_with_who_shared_them() {
         let family = GroupId([1; 32]);
+        let notes_of = |group: GroupId| Some(FromGroup::for_chat_in(None, group));
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
             0,
@@ -7519,7 +7556,7 @@ mod tests {
             },
         );
         let reader = knowledge
-            .wrap(Some(Arc::new(Empty)), Some(family))
+            .wrap(Some(Arc::new(Empty)), notes_of(family))
             .expect("wraps an existing reader");
         let context = reader
             .search(sovra_core::MemorySearch {
@@ -7557,10 +7594,10 @@ mod tests {
         assert!(list.statement.contains("Shopping list") && list.statement.contains("oat milk"));
 
         assert!(
-            knowledge.wrap(None, Some(family)).is_none(),
+            knowledge.wrap(None, notes_of(family)).is_none(),
             "no personal reader (untrusted sender, remembering paused) means no group reader"
         );
-        for group in [None, Some(GroupId([2; 32]))] {
+        for group in [None, notes_of(GroupId([2; 32]))] {
             let reader = knowledge
                 .wrap(Some(Arc::new(Empty)), group)
                 .expect("the personal reader stays");
@@ -7639,6 +7676,10 @@ mod tests {
         pair_detail.text = "Direct boiler reminder for Tuesday".into();
         pair_view.details.insert(pair_detail.id, pair_detail);
 
+        // Nothing was ever shared with only one person of Family.
+        let mut unused = KnowledgeView::default();
+        unused.space = pair_space;
+
         let (family, work) = (GroupId([1; 32]), GroupId([2; 32]));
         let knowledge = GroupKnowledge::default();
         knowledge.0.write().await.insert(
@@ -7646,7 +7687,7 @@ mod tests {
             VisibleGroup {
                 name: "Family".into(),
                 id: family.to_hex(),
-                views: vec![Arc::new(view_with_dads_detail())],
+                views: vec![Arc::new(view_with_dads_detail()), Arc::new(unused)],
                 members: std::collections::BTreeMap::new(),
                 departments: std::collections::BTreeMap::new(),
             },
@@ -7662,9 +7703,10 @@ mod tests {
             },
         );
 
-        let labels = async |group: GroupId| {
+        let seen_by = async |group: GroupId, seen_by: SeenBy| {
             let mut context = sovra_core::MemoryContext::default();
-            knowledge.add_to(&mut context, "boiler", group).await;
+            let notes = FromGroup { group, seen_by };
+            knowledge.add_to(&mut context, "boiler", notes).await;
             let mut labels: Vec<String> = (context.group.into_iter())
                 .filter_map(|item| item.group_name)
                 .collect();
@@ -7672,17 +7714,43 @@ mod tests {
             labels.dedup();
             labels
         };
+        let labels = async |group: GroupId| seen_by(group, SeenBy::Me).await;
         assert_eq!(labels(family).await, ["Family"]);
         assert_eq!(labels(work).await, ["Work · Direct", "Work · Legal"]);
         assert_eq!(labels(GroupId([3; 32])).await, [] as [String; 0]);
 
+        // All of Family's notes are for everyone in it. Work has others.
+        for (group, all) in [(family, SeenBy::Everyone), (work, SeenBy::Me)] {
+            let notes = FromGroup::for_chat_in(None, group);
+            assert_eq!(knowledge.seen_by_everyone(notes).await.seen_by, all);
+        }
+
+        // What goes out to everyone by itself is written only from what everyone sees,
+        // and what goes to one part of the group from that part's notes at most.
+        let none = [] as [String; 0];
+        assert_eq!(seen_by(family, SeenBy::Everyone).await, ["Family"]);
+        assert_eq!(seen_by(work, SeenBy::Everyone).await, none);
+        assert_eq!(
+            seen_by(work, SeenBy::Only(dept_space)).await,
+            ["Work · Legal"]
+        );
+        assert_eq!(
+            seen_by(work, SeenBy::Only(pair_space)).await,
+            ["Work · Direct"]
+        );
+
         // Which of them has something is known without asking anyone.
-        let mut found = knowledge.clearly_about("the boiler", |_| true).await;
+        let mut found = knowledge.clearly_about("the boiler", |_, _| true).await;
         found.sort();
         assert_eq!(found, [family, work]);
-        let found = knowledge.clearly_about("the boiler", |id| id == work).await;
+        let found = knowledge
+            .clearly_about("the boiler", |id, _| id == work)
+            .await;
         assert_eq!(found, [work]);
-        let found = knowledge.clearly_about("a poem about the sea", |_| true);
+        let whole = |_, space| space == Space::Group;
+        let found = knowledge.clearly_about("the boiler", whole).await;
+        assert_eq!(found, [family], "Work has only notes of a part of it");
+        let found = knowledge.clearly_about("a poem about the sea", |_, _| true);
         assert_eq!(found.await, Vec::<GroupId>::new());
     }
 }

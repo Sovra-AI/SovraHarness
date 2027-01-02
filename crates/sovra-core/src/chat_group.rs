@@ -4,12 +4,15 @@
 //! group at most. An ordinary chat is **Just me**. A chat in a project follows the
 //! one group the project is shared with. The person can choose for each chat. When
 //! it is not clear which group something is for, the answer here is none.
+//!
+//! What an AI writes in such a turn can hold the group's words, so it carries a
+//! [`FromGroup`] mark, and a later turn reads it only when it is for that group too.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::group::GroupId;
+use crate::group::{GroupId, Space};
 use crate::projects::{Project, ProjectBook};
 
 /// What nobody's group is called wherever a chat shows its choice.
@@ -38,7 +41,30 @@ impl ChatFor {
         match self {
             Self::JustMe => None,
             Self::Unchosen => project.filter(|project| project.is_active())?.only_group(),
-            Self::Group(group) => may_use(project, group).then_some(group),
+            Self::Group(group) => {
+                (project.is_none_or(|project| project.may_be_for(group))).then_some(group)
+            }
+        }
+    }
+
+    /// The chat is set to one group and its project is for another: it was moved there,
+    /// or another chat there was first. It uses neither group, and nothing of the
+    /// project, until the person chooses again.
+    pub fn is_kept_from(self, project: Option<&Project>) -> bool {
+        let Self::Group(group) = self else {
+            return false;
+        };
+        project.is_some_and(|project| !project.may_be_for(group))
+    }
+
+    /// Whose computer may answer a chat with this choice when this one has no AI. It
+    /// takes the choice as the person made it, also when the message came from where
+    /// they cannot see it: the whole chat goes to the computer that answers.
+    pub fn lender(self, project: Option<&Project>) -> Lender {
+        match (self, project) {
+            (_, Some(_)) => Lender::Nobody,
+            (Self::Group(group), None) => Lender::Group(group),
+            (Self::Unchosen | Self::JustMe, None) => Lender::OnlyOne,
         }
     }
 
@@ -69,25 +95,173 @@ impl ChatFor {
     }
 }
 
-/// Whether a chat in `project` may be for `group`. What a shared project's chats
-/// write can reach the groups it is shared with, so no other group belongs there.
-/// A project that came from a group Sovra cannot name is for none.
-pub fn may_use(project: Option<&Project>, group: GroupId) -> bool {
-    match project {
-        None => true,
-        Some(project) if project.shared_places.is_empty() => project.joined.is_none(),
-        Some(project) => (project.shared_places.iter()).any(|place| place.group == group),
+/// What an AI is told when saved work it asked for can hold another group's words.
+/// It names neither the work nor the group.
+pub const LEFT_OUT: &str = "Something that fits was written with the notes of a group this \
+chat does not use, so it is left out. Do not guess what it says or which group it is. \
+Tell the person that it is in Sovra, where they can open it, and that a chat for that \
+group can use it: the group is chosen above the message box.";
+
+/// Whose computer may answer for this one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Lender {
+    /// Nobody's: it is in a project, or not certain whose it may be.
+    #[default]
+    Nobody,
+    Group(GroupId),
+    /// The chat is for no group: the one group that lends an AI, if only one does.
+    OnlyOne,
+}
+
+/// Who sees the notes of a group that a turn may read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeenBy {
+    /// The person of this computer, and maybe not everyone in the group: the notes can
+    /// be of a department or between two people.
+    #[default]
+    Me,
+    /// Everyone in the group.
+    Everyone,
+    /// Everyone in this part of the group.
+    Only(Space),
+}
+
+impl SeenBy {
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde gives a reference to what it may skip"
+    )]
+    pub(crate) fn is_me(&self) -> bool {
+        *self == Self::Me
+    }
+
+    /// Who reads what an AI writes in `project` without being sent it: everyone the
+    /// project is shared live with. Shared with more than one part of a group, only
+    /// what the whole group sees is seen by all of them.
+    fn of(project: Option<&Project>) -> Self {
+        let mut spaces = (project.iter())
+            .flat_map(|project| &project.shared_places)
+            .map(|place| place.space);
+        match spaces.next() {
+            None => Self::Me,
+            Some(first) if first != Space::Group && spaces.all(|space| space == first) => {
+                Self::Only(first)
+            }
+            Some(_) => Self::Everyone,
+        }
     }
 }
 
+/// The one group a turn may use, and which of its notes. What the AI writes in that
+/// turn keeps it as a mark, because it can hold the words of those notes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FromGroup {
+    pub group: GroupId,
+    /// A mark that does not say is read by the fewest.
+    #[serde(default, skip_serializing_if = "SeenBy::is_me")]
+    pub seen_by: SeenBy,
+}
+
+impl FromGroup {
+    /// For a chat in `project`, where what it writes can go out by itself.
+    pub fn for_chat_in(project: Option<&Project>, group: GroupId) -> Self {
+        Self {
+            group,
+            seen_by: SeenBy::of(project),
+        }
+    }
+
+    /// What every answer in `project` may hold, also when no note was read for it: what
+    /// is in the project came from its group too. A group Sovra cannot name gets a mark
+    /// of its own, which no group's turn fits.
+    pub fn of_project(project: &Project) -> Option<Self> {
+        let unknown = GroupId::unknown_of(&project.id);
+        // What could still become any group's holds nothing of one.
+        if project.may_be_for(unknown) {
+            return None;
+        }
+        let place = (project.shared_places.first()).map(|place| place.group);
+        let group = (project.for_group.or(place))
+            .filter(|group| project.may_be_for(*group))
+            .unwrap_or(unknown);
+        Some(Self::for_chat_in(Some(project), group))
+    }
+
+    /// For what was written by something Sovra can no longer look up, by its id. The
+    /// person sees it, and no AI reads it in another chat.
+    pub fn unknown(id: &str) -> Self {
+        Self {
+            group: GroupId::unknown_of(id),
+            seen_by: SeenBy::Me,
+        }
+    }
+
+    /// Whether this turn may read a note that is shared with `space`.
+    pub fn reads(self, space: Space) -> bool {
+        match self.seen_by {
+            SeenBy::Me => true,
+            SeenBy::Everyone => space == Space::Group,
+            SeenBy::Only(only) => space == Space::Group || space == only,
+        }
+    }
+
+    /// The mark of a history that holds both. `None` when they are of two groups, which
+    /// one history never holds.
+    #[must_use]
+    pub fn and(self, other: Self) -> Option<Self> {
+        let seen_by = match (self.seen_by, other.seen_by) {
+            (SeenBy::Everyone, one) | (one, SeenBy::Everyone) => one,
+            (one, same) if one == same => one,
+            _ => SeenBy::Me,
+        };
+        (self.group == other.group).then_some(Self { seen_by, ..self })
+    }
+
+    /// Whether this turn may read what was written in a turn with the mark `other`.
+    fn reads_what_is(self, other: Self) -> bool {
+        self.group == other.group
+            && match (self.seen_by, other.seen_by) {
+                (SeenBy::Me, _) | (_, SeenBy::Everyone) => true,
+                (mine, theirs) => mine == theirs,
+            }
+    }
+}
+
+/// Whether an AI whose answers can hold `turn` may read and write in `project`. A
+/// project can become a group's, or be shared with more people, while an answer is
+/// still being written.
+pub fn fits_project(turn: Option<FromGroup>, project: &Project) -> bool {
+    let project = FromGroup::of_project(project);
+    project.map(|project| project.group) == turn.map(|turn| turn.group) && may_read(project, turn)
+}
+
+/// Whether a turn for `turn` may read what an AI wrote with `mark`. What has no mark
+/// holds no group's words.
+pub fn may_read(turn: Option<FromGroup>, mark: Option<FromGroup>) -> bool {
+    mark.is_none_or(|mark| turn.is_some_and(|turn| turn.reads_what_is(mark)))
+}
+
 /// The group a coding folder is for: the one that every project linked to it is
-/// shared with. One project that is private, or shared elsewhere, makes it none.
-pub fn group_of_folder(book: &ProjectBook, folder: &str) -> Option<GroupId> {
+/// shared with. One project that is private, or shared elsewhere, makes it none. Of
+/// the group's notes it is those that everyone those projects are shared with sees.
+pub fn group_of_folder(book: &ProjectBook, folder: &str) -> Option<FromGroup> {
     let mut linked = (book.active().into_iter())
         .filter(|project| project.code_projects.iter().any(|linked| linked == folder))
-        .map(Project::only_group);
+        .map(|project| {
+            let group = project.only_group()?;
+            Some(FromGroup::for_chat_in(Some(project), group))
+        });
     let first = linked.next()??;
-    linked.all(|group| group == Some(first)).then_some(first)
+    linked.try_fold(first, |all, one| {
+        let one = one.filter(|one| one.group == all.group)?;
+        let seen_by = if one.seen_by == all.seen_by {
+            all.seen_by
+        } else {
+            SeenBy::Everyone
+        };
+        Some(FromGroup { seen_by, ..all })
+    })
 }
 
 /// A group this computer is in, by the name its people gave it.
@@ -101,11 +275,11 @@ pub struct NamedGroup {
 /// never goes to an AI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatGroupEvent {
-    /// The turn that answers `message` may use the notes of `group`.
+    /// What answers `message` may hold the words of this group.
     Using {
         session_id: String,
         message: Option<String>,
-        group: GroupId,
+        from: FromGroup,
     },
     /// Nobody's group was used, and these have something about it, best first.
     Found {

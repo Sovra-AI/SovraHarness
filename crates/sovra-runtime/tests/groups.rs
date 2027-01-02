@@ -456,6 +456,10 @@ impl Computer {
     /// Switches the computer off, and waits until it is. Before that it may still save,
     /// over what a test writes into its record or what it saves when switched on again.
     async fn switch_off(self) {
+        self.stop().await;
+    }
+
+    async fn stop(&self) {
         let stopped = self.client.stopped();
         self.client
             .send(Command::Shutdown)
@@ -2031,7 +2035,7 @@ async fn a_computer_without_ai_gets_its_answer_from_a_free_computer_in_the_group
     // Mum has not offered to help yet: Dad is told nobody is free.
     dad.client
         .send(Command::RunPrompt {
-            context: None,
+            context: Some(sovra_core::ConversationContext::default()),
             session_id: "before".into(),
             prompt: "What's for dinner?".into(),
         })
@@ -2049,7 +2053,7 @@ async fn a_computer_without_ai_gets_its_answer_from_a_free_computer_in_the_group
     .await;
     dad.client
         .send(Command::RunPrompt {
-            context: None,
+            context: Some(sovra_core::ConversationContext::default()),
             session_id: "after".into(),
             prompt: "What's for dinner?".into(),
         })
@@ -2142,7 +2146,7 @@ async fn stopping_a_handed_off_chat_stops_the_helping_computer_within_a_second()
 
     dad.client
         .send(Command::RunPrompt {
-            context: None,
+            context: Some(sovra_core::ConversationContext::default()),
             session_id: "story".into(),
             prompt: "Tell me a long story".into(),
         })

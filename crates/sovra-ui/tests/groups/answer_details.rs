@@ -2,7 +2,9 @@
 //! empty states, the one-time note, and doing it all with the keyboard.
 
 use sovra_core::FactId;
+use sovra_core::development::UiRequest;
 use sovra_core::group::{AnswerChoice, AnswerChoices, AnswerReady, HeldBack};
+use sovra_core::remote_control::{PairedPhone, RemoteCommand, RemoteEvent, RemoteState};
 
 use super::*;
 
@@ -497,4 +499,98 @@ fn the_list_fits_the_smallest_window_a_wide_one_and_double_text(cx: &mut TestApp
         })
         .expect("window open");
     }
+}
+
+/// A phone that works this window does not say what a group may ask about: it is told
+/// where to, and nothing is ticked. The person at the computer ticks as before.
+#[gpui_kit::test]
+fn a_phone_ticks_nothing_and_is_told_to_do_it_on_the_computer(cx: &mut TestAppContext) {
+    const PHONE: DeviceId = DeviceId([9; 32]);
+    let (window, _shell, commands, events) = in_family(cx, 1280., 1600.);
+    let remote = |event: RemoteEvent, cx: &mut TestAppContext| {
+        let event = Event::RemoteControl(Box::new(event));
+        events.send_blocking(event).expect("the shell listens");
+        settle(cx);
+    };
+    let paired = RemoteState {
+        generation: Some(PHONE),
+        connected_phone: Some(PHONE),
+        session: Some(PHONE),
+        phones: vec![PairedPhone {
+            device: PHONE,
+            name: "Test phone".into(),
+        }],
+        ..RemoteState::default()
+    };
+    remote(RemoteEvent::State(paired), cx);
+    settings(&events, true, &[]);
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        page(window, cx, "ask");
+        press(window, cx, "groups-answer-choose");
+    })
+    .expect("window open");
+    shown(
+        &events,
+        list("", vec![choice(1, "The boiler is serviced in March")]),
+    );
+    settle(cx);
+    drain(&commands);
+
+    let phone = |revision: Option<String>, request: UiRequest, cx: &mut TestAppContext| {
+        let asked = RemoteEvent::UiRequest {
+            generation: PHONE,
+            phone: PHONE,
+            session: PHONE,
+            request_id: 1,
+            revision,
+            request,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(30),
+        };
+        remote(asked, cx);
+        let (mut reply, mut sent) = (None, Vec::new());
+        for command in drain(&commands) {
+            match command {
+                Command::RemoteControl(RemoteCommand::UiReply { result, .. }) => {
+                    reply = Some(result);
+                }
+                Command::Group(command) => sent.push(command),
+                _ => {}
+            }
+        }
+        (reply.expect("the phone is answered"), sent)
+    };
+    let seen = phone(None, UiRequest::Inspect {}, cx).0.expect("it looks");
+    let tick = (seen["elements"].as_array().into_iter().flatten())
+        .find(|element| {
+            element["role"] == "CheckBox" && element["label"] == "The boiler is serviced in March"
+        })
+        .and_then(|element| element["target"].as_str())
+        .unwrap_or_else(|| panic!("the tick is there: {}", seen["elements"]));
+    let (reply, sent) = phone(
+        seen["revision"].as_str().map(str::to_owned),
+        UiRequest::Click {
+            target: tick.to_owned(),
+        },
+        cx,
+    );
+    assert_eq!(
+        reply.expect_err("it is not done").message,
+        "Choose what this group may ask about on the computer."
+    );
+    assert_eq!(sent, [], "nothing is ticked");
+
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        press(window, cx, ("groups-answer-tick", 0_usize));
+    })
+    .expect("window open");
+    assert_eq!(
+        asked(&commands),
+        [GroupCommand::SetAnswerDetail {
+            id: FactId("fact:1".into()),
+            on: true
+        }]
+    );
 }

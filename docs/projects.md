@@ -368,9 +368,10 @@ add the folder separately. Unlinking keeps the folder and coding sessions.
 - You see everything on the **Knowledge** page, including what was said in
   projects. The rule is about what a chat may use.
 - Code and questions from a group count as other chats.
-- A chat in a project that is shared live with one group uses what that group
-  shares. With several groups, or none, it uses no group until you choose one above
-  the message box. See [Use a group in a chat](groups.md#use-a-group-in-a-chat).
+- A chat in a project that is shared live with a group uses that group's notes. In a
+  project shared with nobody it uses no group until you choose one above the message
+  box. The project is then for that group, and its chats cannot use another one. See
+  [Use a group in a chat](groups.md#use-a-group-in-a-chat).
 - Until Sovra has read your projects after it starts, chats cannot look anything
   up. If the projects cannot be read, look-ups are refused rather than allowed.
 - Commands you approve in the terminal, plugins and connected services are not
@@ -388,7 +389,8 @@ looks up to the AI you chose, as any chat does.
   **Remove?** to take it out. Your own files and folders are never touched. A folder that only this project used is also
   disconnected from search.
 - Under **Chats → See all**, the cross beside a chat takes it out of the project
-  and keeps it. Your other chats can then use what was said in it.
+  and keeps it. Your other chats can then use what was said in it, except answers
+  written in a project that is for a group.
 - **•••**, then **Delete project**, asks once more, then puts the project and its chats away. Open
   **Recently deleted** on the Projects page and press **Restore** to bring
   everything back. Until then, what it held stays out of your other chats.

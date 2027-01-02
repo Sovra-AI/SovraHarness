@@ -2,7 +2,7 @@
 //! chat, and the groups and the offers live only as long as the window.
 
 use super::WorkspaceState;
-use crate::chat_group::{ChatFor, ChatGroupEvent, GroupOffer, NamedGroup, may_use, meant};
+use crate::chat_group::{ChatFor, ChatGroupEvent, FromGroup, GroupOffer, NamedGroup, meant};
 use crate::group::GroupId;
 use crate::{ConversationContext, MessageRole};
 
@@ -32,11 +32,30 @@ impl WorkspaceState {
         self.chat_groups.named(group)
     }
 
-    /// The groups the open chat can be for. Empty for a project that came from a
-    /// group Sovra cannot name.
+    /// The groups the open chat can be for. In a project that is for one group, only
+    /// that one. Empty for a project that came from a group Sovra cannot name.
     pub fn chat_group_choices(&self) -> impl Iterator<Item = &NamedGroup> {
         let project = self.chat_project();
-        (self.chat_groups.mine().iter()).filter(move |mine| may_use(project, mine.group))
+        (self.chat_groups.mine().iter())
+            .filter(move |mine| project.is_none_or(|project| project.may_be_for(mine.group)))
+    }
+
+    /// The name of the group the open chat's project is for, when that is why the
+    /// chat cannot be for another of this computer's groups.
+    pub fn chat_project_is_for(&self) -> Option<&str> {
+        let project = self.chat_project()?;
+        let mut kept_out = self.chat_groups.mine().iter();
+        if !kept_out.any(|mine| !project.may_be_for(mine.group)) {
+            return None;
+        }
+        let only = self.chat_group_choices().next()?;
+        Some(&only.name)
+    }
+
+    /// The open chat is set to another group than its project is for, so it uses neither
+    /// and nothing of the project.
+    pub fn chat_is_kept_from_its_project(&self) -> bool {
+        self.chat_for().is_kept_from(self.chat_project())
     }
 
     /// The choice that `words` after the shortcut name, of those this chat has.
@@ -65,6 +84,36 @@ impl WorkspaceState {
             }
         }
         true
+    }
+
+    /// What the message at `index` of the open chat can hold of a group, for whatever
+    /// the person saves from it.
+    pub fn from_group_at(&self, index: usize) -> Option<FromGroup> {
+        let message = self.messages.get(index)?;
+        if message.role == MessageRole::User {
+            return None;
+        }
+        // A line of a workflow has a mark of its own.
+        message.from_group().or_else(|| {
+            (self.messages[..index].iter())
+                .rfind(|message| message.role == MessageRole::User)?
+                .from_group()
+        })
+    }
+
+    /// The same for something an AI wrote in a chat beside its answers, such as a
+    /// message to send: whatever its latest answer for a group can hold.
+    pub fn from_group_in(&self, chat: &str) -> Option<FromGroup> {
+        let messages = if chat == self.session_id {
+            &self.messages
+        } else {
+            &self
+                .threads
+                .iter()
+                .find(|thread| thread.id == chat)?
+                .messages
+        };
+        (messages.iter().rev()).find_map(|message| message.from_group())
     }
 
     /// What a group has about the latest question in the open chat, while it waits.
@@ -104,11 +153,8 @@ impl WorkspaceState {
         ConversationContext::before_current_turn(&self.messages)
             .in_project(self.chat_project())
             .beside_workflow(self.open_workflow())
-            .for_chat(if from_phone {
-                chat_for.unseen()
-            } else {
-                chat_for
-            })
+            .for_chat(chat_for)
+            .from_where_it_is_not_seen(from_phone)
     }
 
     pub(super) fn fold_chat_group(&mut self, event: &ChatGroupEvent) {
@@ -117,11 +163,11 @@ impl WorkspaceState {
             None => (state.messages.iter()).rposition(|one| one.role == MessageRole::User),
         };
         match event {
-            ChatGroupEvent::Using { message, group, .. } => {
+            ChatGroupEvent::Using { message, from, .. } => {
                 if let Some(at) = asked(self, message)
-                    && self.messages[at].group != Some(*group)
+                    && self.messages[at].from_group() != Some(*from)
                 {
-                    self.messages[at].group = Some(*group);
+                    self.messages[at].mark_from(*from);
                     self.sync_active_thread();
                 }
             }
@@ -139,7 +185,7 @@ impl WorkspaceState {
                 let groups: Vec<GroupId> = groups
                     .iter()
                     .copied()
-                    .filter(|group| may_use(project, *group))
+                    .filter(|group| project.is_none_or(|project| project.may_be_for(*group)))
                     .collect();
                 let (session, question) = (self.session_id.clone(), self.messages[at].id.clone());
                 self.chat_groups.found(&session, question, &groups);

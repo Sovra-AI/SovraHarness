@@ -2,8 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::chat_group::ChatFor;
-use crate::group::GroupId;
+use crate::chat_group::{ChatFor, FromGroup, may_read};
 use crate::workflow_builder::{OpenAsk, PlanAsk, agrees, offered, still_planning};
 use crate::workflow_chat::{WORKFLOW_WRITER, is_workflow_line};
 use crate::workflows::WorkflowId;
@@ -111,8 +110,8 @@ pub struct ContextMessage {
     /// a reader gets them from [`Self::text`], which marks a workflow's.
     said: String,
     pub source: Option<crate::EpisodeId>,
-    /// The group whose notes a helper could use when it wrote this.
-    with_group: Option<GroupId>,
+    /// The group whose words it can hold, when a helper wrote it.
+    from: Option<FromGroup>,
 }
 
 impl ContextMessage {
@@ -131,12 +130,12 @@ pub struct ConversationInput {
 }
 
 /// A message before it is cut to size: who wrote it, its words, where it is saved,
-/// and the group whose notes it could use.
+/// and the group whose words it can hold.
 type Line<'a> = (
     SaidBy,
     &'a str,
     Option<&'a crate::EpisodeId>,
-    Option<GroupId>,
+    Option<FromGroup>,
 );
 
 /// Constructed from saved visible messages, never tools, widgets, attachments or thinking.
@@ -149,6 +148,7 @@ pub struct ConversationContext {
     open_ask: Option<OpenAsk>,
     open_workflow: Option<WorkflowId>,
     chat_for: ChatFor,
+    unseen: bool,
 }
 impl ConversationContext {
     /// The latest user message is the new request and is sent separately.
@@ -191,40 +191,56 @@ impl ConversationContext {
         self.chat_for = chat_for;
         self
     }
+    /// The message came from where the choice cannot be seen, such as a phone.
+    #[must_use]
+    pub fn from_where_it_is_not_seen(mut self, unseen: bool) -> Self {
+        self.unseen = unseen;
+        self
+    }
+    /// The choice as it stands for the notes this turn may read. A group that the
+    /// person cannot see is not used for a message they send.
     pub fn chat_for(&self) -> ChatFor {
+        if self.unseen {
+            self.chat_for.unseen()
+        } else {
+            self.chat_for
+        }
+    }
+    /// The choice as it was made, for whoever may be handed this chat.
+    pub fn chosen_for(&self) -> ChatFor {
         self.chat_for
     }
-    /// Leaves out the replies that could use the notes of another group than
-    /// `group`, so they do not reach a turn that is for nobody or for others. What
+    /// Leaves out the replies that can hold words of a group which a turn for `turn`
+    /// may not read, so they do not reach a turn that is for nobody or for others. What
     /// the person wrote stays.
     #[must_use]
-    pub fn only_with(mut self, group: Option<GroupId>) -> Self {
+    pub fn only_with(mut self, turn: Option<FromGroup>) -> Self {
         let before = self.messages.len();
-        self.messages
-            .retain(|message| message.with_group.is_none() || message.with_group == group);
+        self.messages.retain(|message| may_read(turn, message.from));
         self.shortened |= self.messages.len() < before;
         self
     }
 
     pub fn from_messages(messages: &[ChatMessage]) -> Self {
-        let mut with_group = None;
+        let mut answers = None;
         let said: Vec<_> = messages
             .iter()
             .map(|message| {
                 let speaker = SaidBy::of(message);
-                let group = match speaker {
+                let from = match speaker {
                     SaidBy::Person => {
-                        with_group = message.group;
+                        answers = message.from_group();
                         None
                     }
-                    SaidBy::Helper(_) => with_group,
-                    SaidBy::Workflow => None,
+                    SaidBy::Helper(_) => answers,
+                    // A line of a workflow answers nothing, so it has a mark of its own.
+                    SaidBy::Workflow => message.from_group(),
                 };
                 (
                     speaker,
                     message.text.as_str(),
                     message.source.as_ref(),
-                    group,
+                    from,
                 )
             })
             .collect();
@@ -245,7 +261,7 @@ impl ConversationContext {
         let total = said.clone().count();
         let mut result = Self::default();
         let mut bytes = 0;
-        for (speaker, text, source, with_group) in said.rev() {
+        for (speaker, text, source, from) in said.rev() {
             // Measured as it is sent: quoting makes a workflow's words longer.
             let whole = speaker.as_sent(text).len();
             // A message is cut at its own limit, never to fill the last of the space:
@@ -270,7 +286,7 @@ impl ConversationContext {
                 speaker: speaker.with_a_short_name(),
                 said,
                 source: source.cloned(),
-                with_group,
+                from,
             });
         }
         result.messages.reverse();

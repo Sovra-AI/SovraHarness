@@ -15,7 +15,7 @@ use gpui_kit::{
     TestSupportExt as _, Window, div,
 };
 use sovra_core::WorkspaceState;
-use sovra_core::chat_group::{ChatFor, JUST_ME, NamedGroup};
+use sovra_core::chat_group::{ChatFor, FromGroup, JUST_ME, NamedGroup};
 use sovra_core::group::{GroupId, GroupSummary};
 
 use crate::design::{self, SovraStyled as _, TextRole};
@@ -25,13 +25,18 @@ use crate::shell::Shell;
 /// A phone does not show which group a chat uses, so it does not change it either.
 const ON_THE_COMPUTER: &str = "Choose which group this chat uses on the computer.";
 const NO_GROUP: &str = "This computer isn't in a group yet. Open Groups to start one or join one.";
+/// The chat was moved into the project, or another chat there was first.
+const KEPT_FROM_PROJECT: &str = "This chat was set to another group than its project is for. Until you choose, it uses neither group and nothing from the project.";
 /// How many groups an offer names on buttons. The list has the rest.
 const OFFERED: usize = 3;
 
 /// What Just me means here. Borrowing an AI is a choice of its own, made in Groups, and
 /// a computer that has none hands the chat to the computer that lends one.
 fn just_me_means(state: &WorkspaceState) -> &'static str {
-    if state.group_can_answer && !state.has_active_llm {
+    let project = state.chat_project();
+    if project.and_then(FromGroup::of_project).is_some() {
+        "No group's notes are used and no group is asked. What is in this project is still read."
+    } else if project.is_none() && state.group_can_answer && !state.has_active_llm {
         "Nothing your groups share is used. This computer has no AI, so the group that lends you one sees your words and answers."
     } else {
         "Nothing your groups share is used, and no group is asked."
@@ -53,24 +58,29 @@ impl ChatGroupPicker {
         let t = design::tokens(cx);
         let state = &shell.state;
         let current = state.chat_group().map(|group| group.group);
+        let chosen = !state.chat_is_kept_from_its_project();
         let choices: Vec<NamedGroup> = state.chat_group_choices().cloned().collect();
         let status = "Whose notes can this chat use?";
-        let note = match state.chat_project() {
-            Some(project) if choices.is_empty() => Some(format!(
-                "Sovra can't tell which group {} came from, so its chats stay {JUST_ME}.",
-                project.name
+        let note = match (state.chat_project(), state.chat_project_is_for()) {
+            (_, Some(group)) => Some(format!(
+                "This project is for {group}, so its chats can't use another group. To ask another group, start a chat outside this project."
             )),
-            Some(project) if !project.shared_places.is_empty() => Some(format!(
-                "{} is shared, so its chats can only use a group it is shared with.",
-                project.name
+            (Some(_), None) if choices.is_empty() => Some(format!(
+                "The chats of this project stay {JUST_ME}: it came from a group that Sovra can't name or that this computer has left, or it was shared with two groups."
             )),
+            (Some(project), None)
+                if project.for_group.is_none() && project.shared_places.is_empty() =>
+            Some(
+                "A project is for one group at most. Once a chat here uses a group's notes, the project is for that group."
+                    .to_owned(),
+            ),
             _ => None,
         };
         let just_me = row(
             None,
             JUST_ME,
             just_me_means(state).to_owned(),
-            current.is_none(),
+            chosen && current.is_none(),
             cx,
         );
         let groups: Vec<AnyElement> = choices
@@ -234,21 +244,30 @@ pub(crate) fn chip(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement>
         return None;
     }
     let t = design::tokens(cx);
-    let group = shell.state.chat_group().map(|group| group.name.clone());
-    let (icon, shown, spoken) = match &group {
-        Some(name) => (
+    let state = &shell.state;
+    let (icon, shown, spoken) = if let Some(group) = state.chat_group() {
+        let name = &group.name;
+        (
             IconName::Users,
             format!("Uses {name}"),
             format!("{} Press to change", means(name)),
-        ),
-        None => (
+        )
+    } else if state.chat_is_kept_from_its_project() {
+        let choose = match state.chat_project_is_for() {
+            Some(group) => format!("Choose {group} or {JUST_ME}"),
+            None => format!("Choose {JUST_ME}"),
+        };
+        let spoken = format!("{choose}. {KEPT_FROM_PROJECT}");
+        (IconName::Users, choose, spoken)
+    } else {
+        (
             IconName::User,
             JUST_ME.to_owned(),
             format!(
                 "{JUST_ME}. {} Press to choose a group",
-                just_me_means(&shell.state)
+                just_me_means(state)
             ),
-        ),
+        )
     };
     Some(
         design::button("chat-group-chip", shown, cx)
@@ -719,6 +738,58 @@ mod tests {
         assert_eq!(desk.sent().1, [ChatFor::Unchosen]);
         desk.tell(in_groups(&[]), cx);
         assert_eq!(desk.label("chat-group-chip", cx), None);
+    }
+
+    /// A project is for one group at most. The choice says so, offers only that group,
+    /// and says what a chat that was set to another one reads.
+    #[gpui_kit::test]
+    fn the_chats_of_a_project_offer_only_its_group_and_say_why(cx: &mut TestAppContext) {
+        let desk = Desk::in_two_groups(1280., 820., cx);
+        desk.send(QUESTION, cx);
+        desk.answered(cx);
+        let chat = desk.act(cx, |_, cx| desk.shell.read(cx).state.session_id.clone());
+        let at = sovra_core::Timestamp(1);
+        let mut book = sovra_core::projects::ProjectBook::default();
+        book.create("house", "House", at).expect("created");
+        book.add_chat("house", &chat, at).expect("added");
+        let projects = |book: &sovra_core::projects::ProjectBook, cx: &mut TestAppContext| {
+            desk.act(cx, |_, cx| {
+                desk.shell.update(cx, |shell, cx| {
+                    shell.state.projects.book = book.clone();
+                    cx.notify();
+                });
+            });
+        };
+        let note = |cx: &mut TestAppContext| {
+            desk.click("chat-group-chip", cx);
+            let note = desk.label("chat-group-note", cx).unwrap_or_default();
+            let rows = ["chat-group-0", "chat-group-1"].map(|id| desk.label(id, cx));
+            desk.act(cx, |window, cx| window.press("escape", cx));
+            (note, rows.map(|row| row.is_some()))
+        };
+        let chip = |cx: &mut TestAppContext| desk.label("chat-group-chip", cx).unwrap_or_default();
+
+        projects(&book, cx);
+        let (said, offered) = note(cx);
+        assert!(said.contains("one group at most"), "{said}");
+        assert_eq!(offered, [true, true]);
+
+        // The chat is set to Work, and another chat made the project Family's.
+        desk.click("chat-group-chip", cx);
+        desk.click("chat-group-1", cx);
+        assert!(chip(cx).contains("Work"), "{}", chip(cx));
+        (book.set_for_group("house", FAMILY, at)).expect("Family's");
+        projects(&book, cx);
+        let choose = chip(cx);
+        assert!(choose.starts_with("Choose Family or Just me."), "{choose}");
+        assert!(choose.contains("nothing from the project"), "{choose}");
+        let (said, offered) = note(cx);
+        assert!(said.starts_with("This project is for Family"), "{said}");
+        assert_eq!(offered, [true, false], "only Family is offered");
+
+        desk.click("chat-group-chip", cx);
+        desk.click("chat-group-just-me", cx);
+        assert!(chip(cx).contains("What is in this project is still read"));
     }
 
     #[gpui_kit::test]

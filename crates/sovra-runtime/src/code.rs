@@ -37,7 +37,7 @@ mod turn;
 mod unfinished;
 mod unsent;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -303,6 +303,12 @@ enum Report {
         to: String,
         message: String,
         reply: tokio::sync::oneshot::Sender<Result<String, String>>,
+    },
+    /// A session is about to be given a group's notes; the answer says whether it may.
+    NotesWanted {
+        session_id: String,
+        from: sovra_core::chat_group::FromGroup,
+        reply: tokio::sync::oneshot::Sender<bool>,
     },
     WorktreeRemoved {
         session_id: String,
@@ -1302,6 +1308,13 @@ impl Actor {
             } => {
                 let _ = reply.send(self.agent_message(&from, &to, &message).await);
             }
+            Report::NotesWanted {
+                session_id,
+                from,
+                reply,
+            } => {
+                let _ = reply.send(self.takes_notes(&session_id, from).await);
+            }
             Report::WorktreeRemoved { session_id, result } => {
                 let outcome = match result {
                     Ok(()) => self.archive(session_id).await,
@@ -1538,6 +1551,7 @@ impl Actor {
             })
             .await;
         }
+        self.tell_marks(&BTreeMap::new()).await;
         for session in self.book.sessions.iter().filter(|known| !known.archived) {
             self.tell_unfinished(&session.id).await;
         }
@@ -3721,6 +3735,11 @@ impl Actor {
             if let Some(output) = &output {
                 output.clean_up().await;
             }
+            let talk = agents::Talk {
+                session_id: session.id.clone(),
+                events: self.events.clone(),
+                reports: self.reports.clone(),
+            };
             let access = Arc::new(turn::Access {
                 shared: Arc::clone(&shared),
                 files,
@@ -3747,13 +3766,10 @@ impl Actor {
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
                 knowledge: (self.services.knowledge.as_ref()).map(|knowledge| {
-                    knowledge.for_project(sovra_core::code::board::project_of(session))
+                    let folder = sovra_core::code::board::project_of(session);
+                    knowledge.for_session(folder, talk.clone())
                 }),
-                talk: Some(agents::Talk {
-                    session_id: session.id.clone(),
-                    events: self.events.clone(),
-                    reports: self.reports.clone(),
-                }),
+                talk: Some(talk),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(HashSet::new()),
                 agent: None,
@@ -5100,6 +5116,7 @@ impl Actor {
                 source: sovra_core::artifacts::ArtifactSource {
                     session_id: session_id.into(),
                     author: "Sovra".into(),
+                    from_group: self.book.notes_from.get(session_id).copied(),
                     ..Default::default()
                 },
             };
@@ -5800,7 +5817,13 @@ impl Actor {
         fresh.draft = draft.clone().unwrap_or_default();
         let mut next = self.book.clone();
         next.sessions[0] = fresh.clone();
+        let before = next.notes_from.clone();
+        // The copy holds what the conversation holds, whatever its project is for now.
+        if let Some(held) = before.get(&session.id) {
+            next.notes_from.insert(fresh.id.clone(), *held);
+        }
         self.save(next).await?;
+        self.tell_marks(&before).await;
         self.save_copy(&fresh, copy).await?;
         if let Some(draft) = draft {
             self.emit(CodeEvent::DraftSaved {
@@ -7040,12 +7063,18 @@ impl Actor {
             session.engine = like.engine;
             session.feature = like.feature;
         }
+        let group = self.group_at_start(&session).await;
+        let before = self.book.notes_from.clone();
         let mut next = self.book.clone();
         next.sessions.insert(0, session);
         sovra_core::code::board::number_sessions(&mut next.sessions);
         let session = next.sessions[0].clone();
+        if let Some(group) = group {
+            agents::mark(&mut next, &session.id, group);
+        }
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.tell_marks(&before).await;
         self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: session.id.clone(),
@@ -7166,14 +7195,24 @@ impl Actor {
         }
         session.archived = false;
         session.mode = session.mode.effective(false);
+        let before = self.book.notes_from.clone();
+        // Back among the open agents of its project, which read what it writes.
+        let group = match before.get(id) {
+            Some(held) => Some(*held),
+            None => self.group_at_start(&session).await,
+        };
         let mut next = self.book.clone();
         next.sessions.remove(index);
         next.sessions.insert(0, session);
         // One that was archived gave its number up and takes the lowest free one.
         sovra_core::code::board::number_sessions(&mut next.sessions);
         let session = next.sessions[0].clone();
+        if let Some(group) = group {
+            agents::mark(&mut next, id, group);
+        }
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.tell_marks(&before).await;
         self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: id.to_owned(),

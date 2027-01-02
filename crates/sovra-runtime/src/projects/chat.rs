@@ -7,6 +7,7 @@ use crate::{ActiveRun, artifacts::ArtifactRuntime};
 use serde_json::{Value, json};
 use sovra_core::{
     Event,
+    chat_group::{FromGroup, LEFT_OUT, fits_project},
     file_index::{CatalogQuery, IndexStatus, IndexedFiles, IndexedRoot},
     projects::{
         BoardAction, BoardCard, ChatProject, Project, ProjectBook, ProjectEdit, ProjectError,
@@ -18,6 +19,7 @@ use std::sync::Arc;
 const CHANGED: &str = "This chat’s project changed. Open the project and ask again.";
 const PAGE: usize = 20;
 
+#[derive(Clone)]
 pub(crate) struct Session {
     shared: Arc<Shared>,
     chat_id: String,
@@ -26,6 +28,9 @@ pub(crate) struct Session {
     artifacts: ArtifactRuntime,
     /// What its boards and open tasks were called when the person wrote.
     names: Vec<String>,
+    /// What the answer can hold of a group. It reads no saved work that can hold the
+    /// words of another one, and writes nothing into a project those words may not be in.
+    holds: Option<FromGroup>,
 }
 
 impl ProjectsRuntime {
@@ -51,6 +56,7 @@ impl ProjectsRuntime {
             project_id: project.id.clone(),
             index: gate.scoped(reader, Some(session)),
             artifacts: artifacts.clone(),
+            holds: FromGroup::of_project(project),
             names: project
                 .boards()
                 .map(|board| board.name.clone())
@@ -176,9 +182,17 @@ impl Files {
 }
 
 impl Session {
+    /// The same chat, for the AI that answers this turn.
+    pub(crate) fn for_turn(&self, holds: Option<FromGroup>) -> Arc<Self> {
+        Arc::new(Self {
+            holds,
+            ..self.clone()
+        })
+    }
+
     fn project<'a>(&self, book: &'a ProjectBook) -> Result<&'a Project, String> {
         book.of_chat(&self.chat_id)
-            .filter(|p| p.id == self.project_id && p.is_active())
+            .filter(|p| p.id == self.project_id && p.is_active() && fits_project(self.holds, p))
             .ok_or_else(|| CHANGED.to_owned())
     }
     async fn current(&self) -> Result<Project, String> {
@@ -383,8 +397,13 @@ impl Session {
             ProjectRequest::Artifacts | ProjectRequest::Overview
         ) {
             lines.push("\n**Saved work**".into());
-            let items = self.artifacts.project_items(&p, 0, 201, 0).await?;
-            if items.is_empty() {
+            let (items, left_out) = self
+                .artifacts
+                .project_items(&p, self.holds, 0, 201, 0)
+                .await?;
+            if left_out {
+                lines.push("Some saved work here can hold the words of another of your groups, so it is not listed in this chat. Open the project to see it.".into());
+            } else if items.is_empty() {
                 lines.push(
                     "Nothing saved here yet. Save a reply or link an item from Artifacts.".into(),
                 );
@@ -506,7 +525,9 @@ impl ChatProject for Session {
                 now: format!("The project's enabled sources and sample file names:\n{inventory}"),
             }).await;
         }
-        let saved = self.artifacts.project_items(p, 0, 9, 384).await;
+        let saved = self.artifacts.project_items(p, self.holds, 0, 9, 384).await;
+        let left_out = saved.as_ref().is_ok_and(|(_, left_out)| *left_out);
+        let saved = saved.map(|(items, _)| items);
         let cards: Vec<_> = p.all_cards().filter(|(_, c)| !c.archived).collect();
         let left: usize = p
             .boards()
@@ -532,6 +553,7 @@ impl ChatProject for Session {
             "cards":cards.iter().take(12).map(|(b,c)|json!({"id":c.id,"board_id":b.id,"board_name":b.name,"title":c.title,"column":c.column,"reminder":c.reminder,"details_excerpt":clip(&c.details,180)})).collect::<Vec<_>>(),
             "saved_work":saved.as_ref().ok().map(|v|v.iter().take(8).collect::<Vec<_>>()),
             "saved_work_unavailable":saved.is_err(),"more_saved_work":saved.is_ok_and(|v|v.len()>8),
+            "saved_work_left_out":left_out.then_some(LEFT_OUT),
             "meeting_count":p.meetings.len(),
             "recent_meetings":p.meetings.iter().take(4).map(|m|json!({"title":m.title,"notes_excerpt":clip(&m.notes,360),"id":m.id})).collect::<Vec<_>>(),
             "linked_coding_projects":p.coding_names()
@@ -579,13 +601,13 @@ impl ChatProject for Session {
                 rows
             }
             ProjectSection::Artifacts => {
-                let mut result = self
+                let (mut result, left_out) = self
                     .artifacts
-                    .project_items(&p, offset, PAGE + 1, 0)
+                    .project_items(&p, self.holds, offset, PAGE + 1, 0)
                     .await?;
                 let next = (result.len() > PAGE).then(|| offset + PAGE);
                 result.truncate(PAGE);
-                json!({"items":result,"next_offset":next})
+                json!({"items":result,"next_offset":next,"left_out":left_out.then_some(LEFT_OUT)})
             }
         };
         result["board_revision"] = json!(p.board.revision);
@@ -594,7 +616,10 @@ impl ChatProject for Session {
 
     async fn artifact(&self, id: &str, offset: usize) -> Result<Value, String> {
         let p = self.current().await?;
-        let result = self.artifacts.project_text(&p, id, offset).await?;
+        let result = self
+            .artifacts
+            .project_text(&p, self.holds, id, offset)
+            .await?;
         self.checked(&p, result).await
     }
 

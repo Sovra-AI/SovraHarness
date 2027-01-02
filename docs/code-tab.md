@@ -288,7 +288,11 @@ does, by meaning as well as by words, and finds nothing while remembering is
 switched off. It only reads; nothing is written to memory from the Code tab.
 Notes from a [group](groups.md#use-a-group-in-a-chat) are found only when every
 project linked to this coding project is shared live with the same one group, and
-then only that group's. Otherwise no group is used or asked.
+then only that group's. Otherwise no group is used or asked. A session uses the notes
+of one group at most, also after a restart. If its projects are for another group later,
+the helper gets no group's notes and tells you that a new session can use them. Agents
+in one project hear of each other only when they were given the same group's notes, or
+none.
 Whoever does the coding has this search (see
 [Choose who does the coding](#choose-who-does-the-coding)).
 

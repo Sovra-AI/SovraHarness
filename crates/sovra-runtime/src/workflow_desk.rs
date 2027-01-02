@@ -29,6 +29,7 @@ use sovra_core::artifacts::{
     Artifact, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource, ArtifactVersion,
     clean_title,
 };
+use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
 use sovra_core::workflow_desk::{
     Asked, CHANGED_WHILE_READING, ChangeKind, DESK_RECORD, Decision, Deleted, DeskCommand,
     DeskEvent, DeskFailure, DeskRecord, DeskRefusal, GONE, HelperAnswer, HelperRequest, InUse,
@@ -92,6 +93,18 @@ const SIGN_IN_WAIT: Duration = Duration::from_secs(10);
 /// How many versions of workflows the definition source keeps at hand.
 const VERSIONS_AT_HAND: usize = 64;
 
+/// Who inside Sovra asks the desk.
+#[derive(Clone, Copy, Default)]
+enum Asker {
+    /// Sovra itself, for the person. It reads every workflow.
+    #[default]
+    Sovra,
+    /// The helper in one turn of a chat, and the group whose words that turn can hold.
+    /// What it writes is marked with it, and a workflow that can hold another group's
+    /// words is not there for it.
+    Turn(Option<FromGroup>),
+}
+
 enum Message {
     Command(DeskCommand),
     /// A command from inside Sovra. Whoever sent it is handed the event that
@@ -102,6 +115,7 @@ enum Message {
     Asked {
         command: DeskCommand,
         quiet: bool,
+        asker: Asker,
         reply: oneshot::Sender<DeskEvent>,
     },
     /// Where a workflow stands for whoever wants to run it.
@@ -119,6 +133,11 @@ enum Message {
     HomeChat {
         id: WorkflowId,
         reply: oneshot::Sender<Option<String>>,
+    },
+    /// The group whose words a workflow can hold.
+    FromGroup {
+        id: WorkflowId,
+        reply: oneshot::Sender<Result<Option<FromGroup>, String>>,
     },
     /// Which of these workflows a person turned off.
     OffAmong {
@@ -427,6 +446,7 @@ impl WorkflowDesk {
             entries: None,
             asked: Mutex::new(None),
             quiet: false,
+            asker: Asker::Sovra,
             folders: folders.clone(),
             settling: BTreeMap::new(),
             shortcuts,
@@ -490,6 +510,7 @@ impl WorkflowDesk {
             titles: self.titles.clone(),
             deleted: Arc::clone(&self.deleted),
             turned: Arc::clone(&self.turned),
+            asker: Asker::Sovra,
         }
     }
 
@@ -535,9 +556,18 @@ pub(crate) struct DeskReader {
     titles: WorkflowTitles,
     deleted: Arc<Notify>,
     turned: Arc<TurnedOnOrOff>,
+    asker: Asker,
 }
 
 impl DeskReader {
+    /// The same desk for the helper in a turn whose answer can hold the words of `turn`.
+    pub(crate) fn for_turn(&self, turn: Option<FromGroup>) -> Self {
+        Self {
+            asker: Asker::Turn(turn),
+            ..self.clone()
+        }
+    }
+
     /// What to call the workflow `id`, whose title is or was `title`: as the list does,
     /// where the second of a name has a number.
     pub(crate) fn called(&self, id: &WorkflowId, title: &str) -> String {
@@ -586,6 +616,7 @@ impl DeskReader {
         let asked = self.asked(|reply| Message::Asked {
             command,
             quiet,
+            asker: self.asker,
             reply,
         });
         match asked.await {
@@ -651,6 +682,13 @@ impl DeskReader {
             .await
             .ok()
             .flatten()
+    }
+
+    /// The group whose words this workflow can hold, and so what its runs write. An
+    /// error says the desk cannot tell, as of one that was deleted while it ran.
+    pub(crate) async fn from_group(&self, id: &WorkflowId) -> Result<Option<FromGroup>, String> {
+        let id = id.clone();
+        self.asked(|reply| Message::FromGroup { id, reply }).await?
     }
 
     /// Which of these workflows a person turned off, where and when. One that
@@ -730,6 +768,7 @@ impl PersonDesk {
         let asked = self.reader.asked(|reply| Message::Asked {
             command,
             quiet: false,
+            asker: Asker::Sovra,
             reply,
         });
         asked.await.unwrap_or_else(|message| DeskEvent::Failed {
@@ -926,6 +965,8 @@ struct Entry {
     /// The waiting suggestions, worked out against the workflow as it is.
     proposals: Vec<Proposal>,
     row: WorkflowRow,
+    /// The group whose words it can hold, as its saved artifact says.
+    from_group: Option<FromGroup>,
     /// A step of it used a connected app, at some time since Sovra started. What
     /// that app offers can change under it, and under a way back.
     uses_an_app: bool,
@@ -1043,6 +1084,8 @@ struct Worker {
     /// Whether the command being answered is a quiet read, whose answer the
     /// screens are not told.
     quiet: bool,
+    /// Who asked for the command being answered.
+    asker: Asker,
     folders: Folders,
     /// The workflows that are on and were changed with nothing new to the
     /// person in it, and when each goes live if nobody changes it any more.
@@ -1116,6 +1159,7 @@ impl Worker {
             Message::Asked {
                 command,
                 quiet,
+                asker,
                 reply,
             } => {
                 *self.asked.lock().unwrap_or_else(PoisonError::into_inner) = Some(reply);
@@ -1124,8 +1168,9 @@ impl Worker {
                 // longer so.
                 self.quiet =
                     quiet && matches!(command, DeskCommand::List | DeskCommand::Open { .. });
+                self.asker = asker;
                 self.answer(command).await;
-                self.quiet = false;
+                (self.quiet, self.asker) = (false, Asker::Sovra);
                 // A command that sent nothing leaves its asker to hear
                 // that the desk had no answer, not to wait for the next
                 // command's.
@@ -1147,6 +1192,15 @@ impl Worker {
                     Err(_) => None,
                 };
                 let _ = reply.send(home.and_then(|entry| entry.record.home_chat.clone()));
+            }
+            Message::FromGroup { id, reply } => {
+                let from = match self.load().await {
+                    Ok(()) => {
+                        (self.entry(&id).map(|entry| entry.from_group)).map_err(|_| GONE.to_owned())
+                    }
+                    Err(_) => Err(COULD_NOT_OPEN.to_owned()),
+                };
+                let _ = reply.send(from);
             }
             Message::Pressed { press, reply } => {
                 let _ = reply.send(self.pressed(press).await);
@@ -1385,12 +1439,14 @@ impl Worker {
         self.load().await?;
         match command {
             DeskCommand::List => {
-                let workflows = self.rows();
+                let mut workflows = self.rows();
+                workflows.retain(|row| self.may_be_read(&row.id));
                 self.emit(DeskEvent::Listed { workflows }).await;
                 Ok(())
             }
             DeskCommand::Open { id } => {
                 let (artifact, working) = self.working(&id).await?;
+                self.check_may_be_read(&id)?;
                 let view = self.view(&artifact, &working)?;
                 self.emit(DeskEvent::Opened { view }).await;
                 Ok(())
@@ -1505,6 +1561,7 @@ impl Worker {
                 WorkflowId::new(artifact.id.clone()),
                 Entry {
                     row: unread_row(&artifact, &record, None),
+                    from_group: artifact.source.from_group,
                     record,
                     history: EditHistory::default(),
                     proposals: Vec::new(),
@@ -1577,6 +1634,44 @@ impl Worker {
     /// deleted: that can give another one its number.
     fn name_all(&self) {
         self.titles.take(self.rows());
+    }
+
+    /// Whether whoever asks may read this workflow.
+    fn may_be_read(&self, id: &WorkflowId) -> bool {
+        let Asker::Turn(turn) = self.asker else {
+            return true;
+        };
+        let entry = (self.entries.as_ref()).and_then(|entries| entries.get(id));
+        entry.is_none_or(|entry| may_read(turn, entry.from_group))
+    }
+
+    fn check_may_be_read(&self, id: &WorkflowId) -> Result<(), Stop> {
+        if self.may_be_read(id) {
+            return Ok(());
+        }
+        let left_out = DeskRefusal::plain(Asked::Edit, Proposer::Helper, LEFT_OUT);
+        Err(Stop::no(left_out))
+    }
+
+    /// Saves, before the helper's change of a workflow, which group's words it can hold
+    /// from then on.
+    async fn marked(&mut self, id: &WorkflowId, artifact: Artifact) -> Result<Artifact, Stop> {
+        self.check_may_be_read(id)?;
+        let Asker::Turn(Some(turn)) = self.asker else {
+            return Ok(artifact);
+        };
+        let held = artifact.source.from_group;
+        let mark = held.map_or(Some(turn), |held| held.and(turn));
+        if mark == held {
+            return Ok(artifact);
+        }
+        let artifact = self
+            .change_artifact(id, &artifact.content, |artifact| {
+                artifact.source.from_group = mark;
+            })
+            .await?;
+        self.entry(id)?.from_group = mark;
+        Ok(artifact)
     }
 
     /// The saved artifact of a workflow and its working copy, read now.
@@ -1939,6 +2034,10 @@ impl Worker {
                             Proposer::Person => String::new(),
                             Proposer::Helper => "Sovra".into(),
                         },
+                        from_group: match self.asker {
+                            Asker::Turn(turn) => turn,
+                            Asker::Sovra => None,
+                        },
                         ..ArtifactSource::default()
                     },
                 },
@@ -1953,6 +2052,7 @@ impl Worker {
                 id.clone(),
                 Entry {
                     row: unread_row(&artifact, &record, None),
+                    from_group: artifact.source.from_group,
                     record,
                     history: EditHistory::default(),
                     proposals: Vec::new(),
@@ -1980,6 +2080,7 @@ impl Worker {
         from: &PersonAt,
     ) -> Result<(), Stop> {
         let (artifact, working) = self.working(id).await?;
+        self.check_may_be_read(id)?;
         let entry = self.entry(id)?;
         let (on, waiting) = (entry.record.on, entry.proposals.len());
         match decide(&working, &edits, by, on, waiting, &self.catalogue) {
@@ -1998,6 +2099,7 @@ impl Worker {
                         self.write_record(id, record).await?;
                     }
                 }
+                let artifact = self.marked(id, artifact).await?;
                 let artifact = self.keep_before(id, artifact, &working, by).await?;
                 let done = self
                     .commit(id, &artifact, *applied, (by, from), Some(edits), None)
@@ -2007,6 +2109,7 @@ impl Worker {
             // Nothing is changed. The edits are kept for the person to say
             // yes or no to.
             Decision::Wait(_) => {
+                let artifact = self.marked(id, artifact).await?;
                 let mut record = self.entry(id)?.record.clone();
                 let proposal = record.add_proposal(edits, crate::now());
                 self.write_record(id, record).await?;
@@ -3615,6 +3718,81 @@ mod tests {
         );
     }
 
+    /// The helper writes a workflow's words from a group's notes, in a chat for that
+    /// group. The helper of any other chat does not read or change it, and the person
+    /// sees it as before.
+    #[tokio::test]
+    async fn a_workflow_written_with_a_groups_notes_is_there_only_for_that_group() {
+        use sovra_core::chat_group::SeenBy;
+        use sovra_core::group::GroupId;
+        let from = |group: u8| {
+            Some(FromGroup {
+                group: GroupId([group; 32]),
+                seen_by: SeenBy::Everyone,
+            })
+        };
+        let (family, work) = (from(1), from(2));
+        let fixture = Fixture::new();
+        let desk = fixture.desk.reader();
+        let make = async |turn: Option<FromGroup>, title: &str| {
+            let helper = desk.for_turn(turn);
+            let made = helper.ask(HelperRequest::CreateDraft {
+                request_id: 4,
+                title: title.into(),
+                description: String::new(),
+                chat: None,
+            });
+            match made.await {
+                HelperAnswer::Created { view } => view.id,
+                other => panic!("a draft is made: {other:?}"),
+            }
+        };
+        let id = make(family, "Zebra lantern").await;
+        assert_eq!(desk.from_group(&id).await, Ok(family));
+        let kept = fixture.artifacts.get(id.as_str()).await.expect("kept");
+        assert_eq!(kept.source.from_group, family);
+
+        for turn in [work, None] {
+            let other = desk.for_turn(turn);
+            for request in [
+                HelperRequest::Open { id: id.clone() },
+                HelperRequest::ApplyEdits {
+                    id: id.clone(),
+                    edits: vec![say("hello")],
+                },
+            ] {
+                let HelperAnswer::Refused(refusal) = other.ask(request).await else {
+                    panic!("another group's workflow is not there");
+                };
+                assert_eq!(refusal.reasons, [LEFT_OUT]);
+            }
+            let HelperAnswer::Listed { workflows } = other.ask(HelperRequest::List).await else {
+                panic!("listed");
+            };
+            assert_eq!(workflows, [], "its name can hold the words too");
+        }
+        let for_family = desk.for_turn(family);
+        let opened = for_family.ask(HelperRequest::Open { id: id.clone() });
+        assert!(matches!(opened.await, HelperAnswer::Opened { .. }));
+        let HelperAnswer::Listed { workflows } = desk.ask(HelperRequest::List).await else {
+            panic!("listed");
+        };
+        assert_eq!(workflows.len(), 1, "Sovra itself and the person see it");
+
+        // One that holds nobody's words holds a group's once a chat for it changes it.
+        let plain = make(None, "Say hello").await;
+        assert_eq!(desk.from_group(&plain).await, Ok(None));
+        let for_work = desk.for_turn(work);
+        let changed = for_work.ask(HelperRequest::ApplyEdits {
+            id: plain.clone(),
+            edits: vec![say("hello")],
+        });
+        assert!(matches!(changed.await, HelperAnswer::Changed { .. }));
+        assert_eq!(desk.from_group(&plain).await, Ok(work));
+        let gone = desk.from_group(&WorkflowId::from("art-0-0")).await;
+        assert!(gone.is_err(), "nobody can say what a deleted one held");
+    }
+
     #[tokio::test]
     async fn what_runs_is_the_version_that_was_turned_on() {
         let fixture = Fixture::new();
@@ -3835,6 +4013,7 @@ mod tests {
             titles: WorkflowTitles::default(),
             shown_catalogue: DeskCatalogue::new(Arc::default()),
             quiet: false,
+            asker: Asker::Sovra,
             folders: Folders {
                 files: None,
                 events,
@@ -3853,6 +4032,7 @@ mod tests {
                 id.clone(),
                 Entry {
                     row: unread_row(&artifact, &record, None),
+                    from_group: artifact.source.from_group,
                     record,
                     history,
                     proposals: Vec::new(),
@@ -3924,6 +4104,7 @@ mod tests {
             titles: WorkflowTitles::default(),
             shown_catalogue: DeskCatalogue::new(shared_builtin_actions()),
             quiet: false,
+            asker: Asker::Sovra,
             folders: Folders {
                 files: None,
                 events,

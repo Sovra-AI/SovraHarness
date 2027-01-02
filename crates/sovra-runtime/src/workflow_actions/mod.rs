@@ -445,6 +445,8 @@ impl BuiltinActionRunner {
         spec: &ActionSpec,
         time_left: Duration,
     ) -> ActionOutcome {
+        // What the workflow can hold of a group's notes, its note can hold too.
+        let workflow = self.notes.get(call.workflow.as_str()).await;
         let draft = ArtifactDraft {
             title: text(call, "title").to_owned(),
             kind: ArtifactKind::Note,
@@ -456,6 +458,7 @@ impl BuiltinActionRunner {
                 message_id: saved_by(&call.run),
                 author: WORKFLOW_WRITER.to_owned(),
                 shared_from: String::new(),
+                from_group: workflow.and_then(|workflow| workflow.source.from_group),
             },
         };
         let id = note_id(&call.key);

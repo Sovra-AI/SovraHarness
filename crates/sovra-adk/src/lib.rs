@@ -58,7 +58,7 @@ mod work_log;
 mod workflows;
 mod working_context;
 
-pub use artifacts::ArtifactSaver;
+pub use artifacts::{ArtifactSaver, SavedWork};
 pub use code_retry::{RetryHooks, RetryNotice, RetrySleep, TurnRecovery};
 pub use code_session::{
     CODE_MAX_STEPS, CodeDelta, CodeHelper, CodeHistory, CodeHistoryMark, CodeTurn,

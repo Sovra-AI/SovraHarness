@@ -437,17 +437,21 @@ impl CodeView {
                                         .scrollable(false),
                                 ),
                         );
-                        let saved_text = text.clone();
+                        let (saved_text, session) = (text.clone(), session_id.to_owned());
                         reply = reply.child(
                             design::button(("code-save-reply", index), "Save", cx)
                                 .ghost()
                                 .icon(IconName::Bookmark)
                                 .accessibility_label("Save this answer to Saved work")
                                 .on_click(cx.listener(move |view, _, _, cx| {
+                                    let from_group = view.shell.upgrade().and_then(|shell| {
+                                        shell.read(cx).state.code.board.notes_from(&session)
+                                    });
                                     let draft = sovra_core::artifacts::draft_from_reply(
                                         &saved_text,
                                         sovra_core::artifacts::ArtifactSource {
                                             author: "Sovra".into(),
+                                            from_group,
                                             ..Default::default()
                                         },
                                         "Coding answer",

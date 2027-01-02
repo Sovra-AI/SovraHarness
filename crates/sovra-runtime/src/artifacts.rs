@@ -14,11 +14,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_channel::Sender;
-use sovra_adk::ArtifactSaver;
+use sovra_adk::{ArtifactSaver, SavedWork};
 use sovra_core::artifacts::{
-    Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, artifact_id,
-    browser_page,
+    Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind, ArtifactSource,
+    artifact_id, browser_page,
 };
+use sovra_core::chat_group::{FromGroup, may_read};
 use sovra_core::{Event, MemoryStore};
 use tokio::sync::Mutex;
 
@@ -121,11 +122,13 @@ impl ArtifactRuntime {
         tools.note_saved_material(run_id, title, outcome);
     }
 
-    /// The `save_artifact` tool's persistence, for agents.
+    /// The `save_artifact` tool's persistence, for agents. What the answer can hold of a
+    /// group, `turn`, stays with what it saves, and decides what it may look up.
     pub(crate) fn saver(
         &self,
         session: &str,
         gate: &crate::projects::ProjectGate,
+        turn: Option<FromGroup>,
     ) -> ArtifactSaver {
         let session = session.to_owned();
         let chat_gate = gate.clone();
@@ -133,14 +136,16 @@ impl ArtifactRuntime {
         let runtime = self.clone();
         let hosting = self.clone();
         let searching = self.clone();
-        ArtifactSaver::from_fn(move |draft| {
+        ArtifactSaver::from_fn(move |mut draft| {
             let runtime = runtime.clone();
+            draft.source.from_group = turn;
             async move {
                 if runtime.inner.store.is_none() {
                     return Err("Your saved-work library is unavailable. Keep the source from this chat and try saving again.".into());
                 }
                 let existing = runtime.library().await.as_ref().and_then(|library| {
                     library.values().find(|artifact| artifact.source.session_id == draft.source.session_id
+                        && artifact.source.from_group == draft.source.from_group
                         && artifact.kind == draft.kind && artifact.content == draft.content).cloned()
                 });
                 if let Some(existing) = existing {
@@ -163,15 +168,19 @@ impl ArtifactRuntime {
             let chat=session.clone();
             let gate=chat_gate.clone();
             async move{
-                let mut results=runtime.excerpts(query,lang).await?;
+                let mut excerpts=runtime.excerpts(query,lang).await?;
                 let library=runtime.library().await;
                 let library=library.as_ref().ok_or(COULD_NOT_OPEN)?;
                 let book=gate.book().await?;
-                results.retain(|r|{
+                let mut left_out=false;
+                excerpts.retain(|r|{
                     let sovra_core::knowledge_analysis::Citation::Artifact{id,updated}=&r.citation else {return false};
-                    library.get(id).is_some_and(|a|a.updated_at==*updated && book.may_read_artifact(&chat,a))
+                    let Some(found)=library.get(id).filter(|a|a.updated_at==*updated && book.may_read_artifact(&chat,a)) else {return false};
+                    let may=may_read(turn,found.source.from_group);
+                    left_out|=!may;
+                    may
                 });
-                Ok(results)
+                Ok(SavedWork{excerpts,left_out})
             }
         })
         .with_deployer(move |id, session| {
@@ -503,7 +512,7 @@ impl ArtifactRuntime {
             library
                 .values()
                 .filter(|saved| {
-                    saved.source == draft.source
+                    same_maker(&saved.source, &draft.source)
                         && saved.kind == draft.kind
                         && saved.title
                             == sovra_core::artifacts::clean_title(&draft.title, draft.kind)
@@ -519,6 +528,7 @@ impl ArtifactRuntime {
             return Ok(());
         }
         next.language = draft.language;
+        next.source.from_group = draft.source.from_group.or(next.source.from_group);
         let at = crate::now().max(sovra_core::Timestamp(next.updated_at.0.saturating_add(1)));
         let title = next.title.clone();
         next.edit(&title, &draft.content, at);
@@ -547,12 +557,16 @@ impl ArtifactRuntime {
         let reuse = held.as_ref().and_then(|library| match previous {
             Some((id, version)) => library
                 .get(id)
-                .filter(|saved| saved.updated_at == *version && saved.source == draft.source)
+                .filter(|saved| {
+                    saved.updated_at == *version && same_maker(&saved.source, &draft.source)
+                })
                 .cloned(),
             // A new request from the same agent picks up its last untouched preview.
             None => library
                 .values()
-                .filter(|saved| saved.source == draft.source && saved.versions.is_empty())
+                .filter(|saved| {
+                    same_maker(&saved.source, &draft.source) && saved.versions.is_empty()
+                })
                 .max_by_key(|saved| saved.updated_at)
                 .cloned(),
         });
@@ -563,6 +577,7 @@ impl ArtifactRuntime {
             next.title = draft.title;
             next.kind = draft.kind;
             next.language = draft.language;
+            next.source.from_group = draft.source.from_group.or(next.source.from_group);
             next.content = draft.content;
             next.updated_at =
                 crate::now().max(sovra_core::Timestamp(next.updated_at.0.saturating_add(1)));
@@ -1006,6 +1021,15 @@ fn not_a_workflow(draft: &ArtifactDraft) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Whether both come from the same place. An agent can be given a group's notes
+/// between two saves of one result, so that mark does not count here.
+fn same_maker(one: &ArtifactSource, other: &ArtifactSource) -> bool {
+    *one == ArtifactSource {
+        from_group: one.from_group,
+        ..other.clone()
+    }
 }
 
 fn missing() -> ArtifactEvent {

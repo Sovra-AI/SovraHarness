@@ -14,6 +14,7 @@ use async_channel::Sender;
 use serde_json::{Value, json};
 use sovra_core::Event;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+use sovra_core::chat_group::{FromGroup, LEFT_OUT, may_read};
 use sovra_core::mcp::{RemoteCall, RemoteToolCaller, TOOL_FAILED_TEXT, ToolAccess, ToolOffer};
 use sovra_core::plugins::{PluginStore, WorkspaceOutcome, WorkspaceReply};
 use sovra_core::screens::{
@@ -71,6 +72,8 @@ impl TriedTools {
 #[derive(Clone)]
 pub(crate) struct ScreenRuntime {
     inner: Arc<Inner>,
+    /// For the AI of one turn: the group whose words what it writes can hold.
+    turn: Option<FromGroup>,
 }
 
 struct Inner {
@@ -150,6 +153,7 @@ impl ScreenRuntime {
                 state: Mutex::default(),
                 tasks: Mutex::default(),
             }),
+            turn: None,
         }
     }
 
@@ -157,8 +161,13 @@ impl ScreenRuntime {
         self.inner.tried.clone()
     }
 
-    pub(crate) fn maker(&self) -> Arc<dyn ScreenMaker> {
-        Arc::new(self.clone())
+    /// For the AI of a turn whose answer can hold `turn`. It reads and changes no screen
+    /// that can hold another group's words.
+    pub(crate) fn maker(&self, turn: Option<FromGroup>) -> Arc<dyn ScreenMaker> {
+        Arc::new(Self {
+            turn,
+            ..self.clone()
+        })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -718,9 +727,14 @@ impl ScreenRuntime {
                 .iter()
                 .find(|screen| screen.source.session_id == chat),
         };
+        let may = |screen: &Artifact| may_read(self.turn, screen.source.from_group);
+        if found.is_some_and(|screen| !may(screen)) {
+            return Err(LEFT_OUT.to_owned());
+        }
         found.cloned().ok_or_else(|| {
             let names: Vec<_> = screens
                 .iter()
+                .filter(|screen| may(screen))
                 .take(20)
                 .map(|screen| format!("“{}”", screen.title))
                 .collect();
@@ -830,6 +844,7 @@ impl ScreenMaker for ScreenRuntime {
                     message_id: UNKEPT_SCREEN_MESSAGE.into(),
                     author: "Sovra".into(),
                     shared_from: String::new(),
+                    from_group: self.turn,
                 },
             })
             .await?;
@@ -890,7 +905,7 @@ impl ScreenMaker for ScreenRuntime {
         self.inner.packages.load(&next.packages).await?;
         let title = change.title.unwrap_or_else(|| screen.title.clone());
         let content = next.to_content();
-        let was = screen.content;
+        let (was, turn) = (screen.content, self.turn);
         let changed = self
             .inner
             .artifacts
@@ -898,6 +913,13 @@ impl ScreenMaker for ScreenRuntime {
                 if saved.content != was {
                     return Err("The screen changed meanwhile. Read it again first.".into());
                 }
+                // It was read for this turn, so a mark it has is of the same group.
+                saved.source.from_group = match (saved.source.from_group, turn) {
+                    (Some(held), Some(turn)) => {
+                        Some(held.and(turn).ok_or_else(|| LEFT_OUT.to_owned())?)
+                    }
+                    (held, turn) => held.or(turn),
+                };
                 saved.edit(&title, &content, crate::now());
                 Ok(())
             })

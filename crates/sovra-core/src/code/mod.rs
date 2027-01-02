@@ -1088,6 +1088,12 @@ pub enum CodeEvent {
         session_id: String,
         on: RanOn,
     },
+    /// The agent was given this group's notes, or may have read them from another
+    /// agent of its project. Also told for each agent when Code opens.
+    NotesFrom {
+        session_id: String,
+        from: crate::chat_group::FromGroup,
+    },
     AgentChanged {
         session_id: String,
         agent: Option<String>,
@@ -1980,8 +1986,9 @@ impl CodeState {
             | CodeEvent::CopyBehind { .. }
             | CodeEvent::Seen { .. }
             | CodeEvent::Unfinished { .. }
-            // Only the board keeps what a request runs on.
+            // Only the board keeps what a request runs on, and whose notes it had.
             | CodeEvent::ModelInUse { .. }
+            | CodeEvent::NotesFrom { .. }
             | CodeEvent::Leftovers { .. } => {}
             CodeEvent::Inbox {
                 session_id,

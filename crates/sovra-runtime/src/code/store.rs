@@ -47,6 +47,9 @@ pub(super) struct Book {
     /// Counts only. Loading Sessions shouldn't read all the conversation files.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) subagents: BTreeMap<String, usize>,
+    /// The group whose notes each session's conversation can hold.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) notes_from: BTreeMap<String, sovra_core::chat_group::FromGroup>,
 }
 
 impl Default for Book {
@@ -58,6 +61,7 @@ impl Default for Book {
             goal_serial: 0,
             ran_on: BTreeMap::new(),
             subagents: BTreeMap::new(),
+            notes_from: BTreeMap::new(),
         }
     }
 }

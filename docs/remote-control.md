@@ -857,7 +857,11 @@ with `Just me.`, or `This chat can use the notes and documents <group> shares.` 
 phone that presses it, or a button of the offer under it, is told `Choose which group
 this chat uses on the computer.` Nothing changes then. A message sent from a phone
 does not use a group chosen on the computer. It uses the one group its project is
-shared with, or none.
+shared with, or none. When this computer borrows an AI, such a message still goes only
+to the group the chat is set to, or to nobody.
+
+On **What may <group> ask about?**, a phone that presses the tick of a detail is told
+`Choose what this group may ask about on the computer.` Nothing changes then.
 
 Under More, while phone control is on, `Change the Code model` opens a `RadioGroup` named
 `Code session models`. Each choice is a `Button` named with the name a person would
