@@ -2732,7 +2732,7 @@ impl Shell {
         }
         self.open_regular_chat(window, cx);
         if let Some(room) = &ask.room {
-            self.state.open_distinct_room(room.clone());
+            self.take_the_box_to(room.clone(), cx);
         } else if let Some(id) = &ask.member {
             // What is typed already is for them, too, unless it is for somebody else.
             let typed = self.draft_in_the_box(cx);
@@ -2742,8 +2742,7 @@ impl Shell {
             self.offer_words(&format!("@{id} {typed}"), window, cx);
         } else {
             // A new helper chat. The conversation already open keeps its transcript.
-            self.state
-                .open_distinct_room(sovra_core::teams::TeamRoom::all_helpers());
+            self.take_the_box_to(sovra_core::teams::TeamRoom::all_helpers(), cx);
         }
         self.return_to_message_box(window, cx);
         self.refresh(cx);
@@ -3422,6 +3421,8 @@ impl Shell {
             return;
         }
         let mut text = self.composer_input.read(cx).value().to_string();
+        // Of the whole message: what is left of it below may stand nowhere by itself.
+        let from = self.state.mark_of_sent(&text);
         if let Some(reference) = self.project_reference(&text) {
             let (id, question) = match reference {
                 Ok(found) => found,
@@ -3453,11 +3454,14 @@ impl Shell {
             }
             let free = self.free_for_a_phone(cx);
             if self.state.chat_project().is_none_or(|p| p.id != id) {
+                if !question.is_empty() && !self.may_go_to_project(&id, from, window, cx) {
+                    return;
+                }
                 self.clear_composer(window, cx);
                 self.start_project_chat(&id, window, cx);
                 if self.state.chat_project().is_none_or(|p| p.id != id) {
                     self.put_words(&text, free, window, cx);
-                    self.note_put_back(&text);
+                    self.note_put_back(&text, from);
                     self.skill_menu.notice = Some(
                         "I couldn’t open that project. Your message hasn’t been sent. Open Projects and choose it there.".into(),
                     );
@@ -3468,7 +3472,7 @@ impl Shell {
                 if !draft.is_empty() && !question.is_empty() {
                     let free = free && self.nobody_typed_the_draft(cx);
                     self.put_words(&format!("{draft}\n{question}"), free, window, cx);
-                    self.note_put_back(question);
+                    self.note_put_back(question, from);
                     self.project_draft_notice(
                         "This project already had a draft. Review both parts before sending.",
                         window,
@@ -3481,7 +3485,7 @@ impl Shell {
                 }
             }
             self.put_words(question, free, window, cx);
-            self.note_put_back(question);
+            self.note_put_back(question, from);
             text = question.into();
         }
         if self.project_navigation(&text, window, cx) {
@@ -3574,7 +3578,7 @@ impl Shell {
                     return;
                 }
                 if let sovra_core::skills::SkillKind::Action(action) = invocation.skill.kind {
-                    self.note_put_back(invocation.arguments);
+                    self.note_put_back(invocation.arguments, from);
                     self.run_skill_action(action, invocation.arguments, window, cx);
                     return;
                 }

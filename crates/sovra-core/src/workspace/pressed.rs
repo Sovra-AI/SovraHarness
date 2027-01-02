@@ -45,8 +45,9 @@ impl WorkspaceState {
         self.queued_pressed.retain(|waiting, _| !here(waiting));
     }
 
-    /// Notes that something with the mark `from`, such as a screen, put `words` into the
-    /// open chat's message box. A message that still holds them has that mark too.
+    /// Notes that words with the mark `from` were put into the open chat's message box, by
+    /// a screen or from the box of another chat. A message that still holds them has that
+    /// mark too.
     pub fn put_in_the_box(&mut self, words: &str, from: Option<FromGroup>) {
         let Some(from) = from else { return };
         let here = (self.session_id.clone(), words.to_owned());
@@ -56,6 +57,23 @@ impl WorkspaceState {
         };
         let of_both = of_both.unwrap_or_else(|| FromGroup::unknown(&self.session_id));
         self.stopped_pressed.insert(here, of_both);
+    }
+
+    /// The mark of `words` that are on their way out of the open chat's message box, for
+    /// [`Self::put_in_the_box`] in the chat they go to. What the person types has none.
+    pub fn mark_of_sent(&self, words: &str) -> Option<FromGroup> {
+        match self.pressed {
+            Pressed::Of(from) => from,
+            Pressed::InTheChat if self.person_types => None,
+            Pressed::InTheChat => self.words_pressed_here(words),
+        }
+    }
+
+    /// Whether words with the mark `from` may go to a chat of the project `id`. What one
+    /// group shared never goes to a project that is for another.
+    pub fn project_takes_words_of(&self, id: &str, from: Option<FromGroup>) -> bool {
+        let project = self.projects.book.get(id).and_then(FromGroup::of_project);
+        project.is_none_or(|project| from.is_none_or(|from| from.group == project.group))
     }
 
     /// Where the words come from of the message that begins a turn.
