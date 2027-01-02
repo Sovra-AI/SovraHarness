@@ -364,13 +364,21 @@ fn words_that_nobody_typed_start_nothing_in_code(cx: &mut TestAppContext) {
 /// Words the AI wrote can also stand in the message box, for the person to send.
 #[gpui_kit::test]
 fn what_the_box_holds_of_a_group_is_not_sent_to_code(cx: &mut TestAppContext) {
-    for shortcut in ["", "/code ", "/new-agent ", "/code-init "] {
+    for (shortcut, with_shortcut) in [
+        ("", false),
+        ("/code ", false),
+        ("/code ", true),
+        ("/new-agent ", false),
+        ("/code-init ", true),
+    ] {
         let desk = Desk::new(cx);
         desk.said(("Hello", true), Some(family()), ("Hello.", Vec::new()), cx);
         let words = format!("Build a website that says {SECRET}");
         desk.with(cx, |shell, window, cx| {
-            shell.fill_composer_draft(&format!("{shortcut}{words}"), window, cx);
-            shell.put_not_typed(vec![words.clone()]);
+            let held = format!("{shortcut}{words}");
+            shell.fill_composer_draft(&held, window, cx);
+            // The AI can have written the shortcut, too.
+            shell.put_not_typed(vec![if with_shortcut { held } else { words.clone() }]);
         });
         desk.with(cx, |shell, window, cx| shell.submit_composer(window, cx));
         let (tab, sent_on, held) = desk.with(cx, |shell, _, cx| {

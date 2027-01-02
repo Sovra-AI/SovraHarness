@@ -1,7 +1,11 @@
 //! The choices for a run: the starting point, how thorough to be, the group,
 //! the name and the one Start button.
 
-use super::{TrainingView, facts, parts, words};
+use super::{
+    TrainingView, facts,
+    form::{GroupChoice, SourceChoice},
+    parts, words,
+};
 use crate::design::{self, FitsPane as _, SovraStyled as _, Surface, TextRole};
 use gpui_kit::component::{
     Disableable as _, Selectable as _, Sizable as _, button::ButtonVariants as _, h_flex,
@@ -10,8 +14,12 @@ use gpui_kit::component::{
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
+    prelude::FluentBuilder as _,
 };
-use sovra_core::training::{BASE_MODELS, BaseModel, ModelOrigin, TrainingBase, TrainingPreset};
+use sovra_core::{
+    group::GroupId,
+    training::{BASE_MODELS, BaseModel, ModelOrigin, TrainingBase, TrainingPreset},
+};
 
 /// Continue-from rows shown before "Show all".
 const CONTINUE_PREVIEW: usize = 3;
@@ -186,7 +194,7 @@ impl TrainingView {
         let t = design::tokens(cx);
         let locked = self.locked();
         let facts = facts(&self.state, &self.unknown_hardware, self.pasted);
-        let with_group = self.form.with_group(facts);
+        let helpers = self.form.group(facts).map(|group| self.called(group));
         let architecture = self.form.architecture(&self.state.models);
         let mut options = h_flex()
             .w_full()
@@ -205,10 +213,11 @@ impl TrainingView {
                     let time = capitalised(&words::duration(
                         hardware.rough_duration_ms(architecture, &settings),
                     ));
-                    if with_group {
-                        format!("{time} on this computer, less with your group helping.")
-                    } else {
-                        format!("{time} on this computer.")
+                    match &helpers {
+                        Some(group) => {
+                            format!("{time} on this computer, less with {group} helping.")
+                        }
+                        None => format!("{time} on this computer."),
                     }
                 }
                 _ => "The time appears once this computer has been checked.".to_owned(),
@@ -258,44 +267,97 @@ impl TrainingView {
     fn group_section(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let mut section = v_flex().w_full().min_w_0().gap(t.space.small);
-        let Some(group) = &self.state.group else {
+        let groups = &self.state.groups;
+        if groups.is_empty() {
             return section.child(parts::caption(
                 "Create or join a group in Groups to train together and give everyone the finished model.",
                 cx,
             ));
-        };
+        }
+        let several = self.state.several_groups();
+        let facts = facts(&self.state, &self.unknown_hardware, self.pasted);
         let capable = self.form.group_capable(&self.state.models);
-        let on = self
-            .form
-            .with_group(facts(&self.state, &self.unknown_hardware, self.pasted));
+        let chosen = self.form.group(facts);
+        let asks_which = self.form.asks_which(facts);
+        let on = chosen.is_some() || asks_which;
+        let label = match chosen {
+            _ if !several => "Train with my group".to_owned(),
+            Some(group) => format!("Train with {}", group.name),
+            None => "Train with one of my groups".to_owned(),
+        };
+        let may_switch = !self.locked() && capable;
+        // The words stand beside the switch, so that a long name of a group wraps.
         section = section.child(
-            h_flex().min_w_0().flex_wrap().child(
-                Switch::new("training-group-switch")
-                    .checked(on)
-                    .label("Train with my group")
-                    .accessibility_label(if on {
-                        "Train with my group: on"
-                    } else {
-                        "Train with my group: off"
-                    })
-                    .disabled(self.locked() || !capable)
-                    .on_click(cx.listener(|view, checked: &bool, _, cx| {
-                        view.form.group_choice = Some(*checked);
-                        cx.notify();
-                    })),
-            ),
-        );
-        section = section.child(parts::body(
-            if capable {
-                format!(
-                    "Computers in {} that have turned on Help the group train will join in automatically, and everyone in the group gets the finished model. To help, they are sent pieces of the text you chose.",
-                    group.name
+            h_flex()
+                .w_full()
+                .min_w_0()
+                .items_start()
+                .gap(t.space.compact)
+                .child(
+                    Switch::new("training-group-switch")
+                        .flex_shrink_0()
+                        .checked(on)
+                        .accessibility_label(format!("{label}: {}", if on { "on" } else { "off" }))
+                        .disabled(!may_switch)
+                        .on_click(cx.listener(|view, checked: &bool, _, cx| {
+                            view.switch_group(*checked, cx);
+                        })),
                 )
-            } else {
-                "This model is too large for other computers to help train, so it trains on this computer. When it is done, press Share with my group in Your models to give it to everyone.".to_owned()
+                .child(
+                    div()
+                        .id("training-group-switch-words")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(parts::body(label, cx))
+                        .when(may_switch, |words| {
+                            words.cursor_pointer().on_click(
+                                cx.listener(move |view, _, _, cx| view.switch_group(!on, cx)),
+                            )
+                        }),
+                ),
+        );
+        if on && (several || asks_which) {
+            section = section.child(self.which_group(chosen.map(|group| group.id), cx));
+        }
+        let only = if several { None } else { groups.first() };
+        section = section.child(parts::body(
+            match chosen.or(only) {
+                _ if !capable => format!(
+                    "This model is too large for other computers to help train, so it trains on this computer. When it is done, press {} in Your models to give it to everyone.",
+                    if several {
+                        "Share with a group"
+                    } else {
+                        "Share with my group"
+                    }
+                ),
+                Some(group) => format!(
+                    "Computers in {} that have turned on Help the group train will join in automatically, and everyone in the group gets the finished model. To help, they are sent pieces of the text you chose.{}",
+                    group.name,
+                    if several {
+                        " Nothing goes to your other groups."
+                    } else {
+                        ""
+                    }
+                ),
+                None if asks_which => {
+                    "Only the group you choose is sent pieces of your text, and only it gets the finished model.".to_owned()
+                }
+                None => "Off: this computer trains alone and nothing is sent. Turn it on to choose the group that helps and gets the finished model.".to_owned(),
             },
             cx,
         ));
+        if several && chosen.is_some() && self.form.source == SourceChoice::Knowledge {
+            section = section.child(parts::status(
+                "training-group-words",
+                "What you marked that can hold words from another group is left out.",
+                cx,
+            ));
+        }
+        let Some(group) = chosen.or(only) else {
+            return section;
+        };
         let mut members = v_flex()
             .w_full()
             .min_w_0()
@@ -344,11 +406,68 @@ impl TrainingView {
         )
     }
 
+    /// The names of the groups, to choose one of them.
+    fn which_group(
+        &self,
+        chosen: Option<GroupId>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
+        let locked = self.locked();
+        let mut names = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+        for (index, group) in self.state.groups.iter().enumerate() {
+            let (id, is_chosen) = (group.id, chosen == Some(group.id));
+            names = names.child(
+                design::button(("training-group-choice", index), group.name.clone(), cx)
+                    .accessibility_label(if is_chosen {
+                        format!("Train with {}: chosen", group.name)
+                    } else {
+                        format!("Train with {}", group.name)
+                    })
+                    .selected(is_chosen)
+                    .toggled(is_chosen)
+                    .disabled(locked)
+                    .on_click(cx.listener(move |view, _, _, cx| {
+                        view.form.group_choice = GroupChoice::With(id);
+                        cx.notify();
+                    })),
+            );
+        }
+        v_flex()
+            .id("training-group-which")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Which group?")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(parts::caption("Which group?", cx))
+            .child(names)
+    }
+
+    fn switch_group(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.form
+            .switch_group(on, facts(&self.state, &self.unknown_hardware, self.pasted));
+        cx.notify();
+    }
+
     pub(super) fn start_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let t = design::tokens(cx);
         let locked = self.locked();
         let problem = self.problem();
-        let has_run = self.state.plan.is_some();
+        let start = if self.state.plan.is_some() {
+            "Start new training"
+        } else {
+            "Start training"
+        };
+        let group = self
+            .form
+            .group(facts(&self.state, &self.unknown_hardware, self.pasted))
+            .filter(|_| self.state.several_groups());
+        let start = match group {
+            Some(group) => format!("{start} with {}", group.name),
+            None => start.to_owned(),
+        };
         let mut card = parts::card(self.compact(), cx)
             .child(parts::heading("training-start-title", "Start", cx))
             .child(self.group_section(cx))
@@ -373,18 +492,10 @@ impl TrainingView {
         }
         card.child(
             h_flex().min_w_0().flex_wrap().gap(t.space.small).child(
-                design::button(
-                    "training-start",
-                    if has_run {
-                        "Start new training"
-                    } else {
-                        "Start training"
-                    },
-                    cx,
-                )
-                .primary()
-                .disabled(locked || problem.is_some())
-                .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
+                design::button("training-start", start, cx)
+                    .primary()
+                    .disabled(locked || problem.is_some())
+                    .on_click(cx.listener(|view, _, _, cx| view.start(cx))),
             ),
         )
         .child(parts::caption(

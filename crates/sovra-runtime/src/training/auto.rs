@@ -5,7 +5,7 @@
 //! computer's processor to it. All of these must hold, and are looked at again
 //! on every tick:
 //!
-//! - the permission is on;
+//! - the permission is on in the group of that run;
 //! - this computer is not training its own run (nor holding a paused one it
 //!   shares with the group), not already helping, not writing a model trial,
 //!   and no chat turn is active;
@@ -125,8 +125,8 @@ impl Actor {
             && !self.state.busy()
             // Teaching a real model uses every core; help waits for it.
             && !self.tune_working()
-            // A paused run that is shared with the group keeps that choice;
-            // helping someone else would end it.
+            // A paused run that its group may help with again at any moment; helping
+            // someone else would end that.
             && self.state.sharing.is_none()
             && self.slice.is_none()
             && self.help_task.is_none()
@@ -158,16 +158,22 @@ impl Actor {
         }
         let permitted = !opted_in.is_empty();
         self.auto.permitted = permitted;
-        if !permitted {
-            if !self.helping_automatically() {
-                return false;
-            }
+        // One group's permission does not stand for another's.
+        let helped = (self.state.helping.as_ref())
+            .filter(|_| self.helping_automatically())
+            .map(|help| help.group);
+        if let Some(helped) = helped
+            && !opted_in.iter().any(|group| group.id == helped)
+        {
             self.stop_help();
             if let Some(help) = &mut self.state.helping {
                 help.notice =
                     Some("Helping stopped because Help the group train was turned off.".into());
             }
             return true;
+        }
+        if !permitted {
+            return false;
         }
         let now = self.now_ms();
         if !idle || !self.free_to_help() || self.scout_task.is_some() || now < self.scout_after {

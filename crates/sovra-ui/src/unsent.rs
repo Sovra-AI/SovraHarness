@@ -14,6 +14,7 @@ use gpui_kit::{
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     TestSupportExt as _, Window, div, prelude::FluentBuilder as _,
 };
+use sovra_core::skills::on_one_line;
 
 /// What a phone is told when a button would need an answer that only the box shows.
 pub(crate) const FINISH_YOURS_FIRST: &str =
@@ -126,29 +127,39 @@ impl Shell {
     /// Notes that somebody else or the AI wrote `words`, which Sovra just put into the
     /// open chat's message box: a message that still holds them was not typed.
     pub(crate) fn put_not_typed(&mut self, words: Vec<String>) {
-        if !words.is_empty() {
-            self.not_typed
-                .entry(self.state.session_id.clone())
-                .or_default()
-                .extend(words);
+        let words =
+            (words.into_iter().map(|words| on_one_line(&words))).filter(|words| !words.is_empty());
+        self.not_typed
+            .entry(self.state.session_id.clone())
+            .or_default()
+            .extend(words);
+    }
+
+    /// Notes that `words` of the message that is being sent were just put back into the
+    /// box, or into the box of the chat they are for. They are typed when the message is.
+    pub(crate) fn note_put_back(&mut self, words: &str) {
+        if !self.state.person_types() {
+            self.put_not_typed(vec![words.to_owned()]);
         }
     }
 
     /// The box of the open chat holds `now`: words that are gone from it are forgotten.
     pub(crate) fn keep_not_typed(&mut self, now: &str) {
         if let Some(words) = self.not_typed.get_mut(&self.state.session_id) {
+            let now = on_one_line(now);
             words.retain(|words| now.contains(words.as_str()));
         }
     }
 
     /// Whether the person wrote all that the message box holds. What they put there by
-    /// choosing a skill or an example counts: they see it, and send it themselves.
+    /// choosing a skill or an example of Sovra counts: they see it, and send it themselves.
     pub(crate) fn the_box_is_typed(&self, cx: &App) -> bool {
         self.is_typed(&self.composer_input.read(cx).value())
     }
 
     /// The same for `held`, which was taken out of the box.
     pub(crate) fn is_typed(&self, held: &str) -> bool {
+        let held = on_one_line(held);
         (self.not_typed.get(&self.state.session_id))
             .is_none_or(|words| !words.iter().any(|words| held.contains(words.as_str())))
     }
@@ -255,7 +266,14 @@ impl Shell {
         if !self.nobody_typed_the_draft(cx) && would_lose(&draft, arguments) {
             self.draft_stays = Some(self.state.session_id.clone());
         }
+        // The button says that it looks through a website, and its words are Sovra's own
+        // example. So to press it is to ask for Chrome as much as to type the shortcut.
+        let browses = matches!(action, sovra_core::skills::SkillAction::BrowseWeb);
+        let before = browses.then(|| self.state.typing(true));
         self.run_skill_action(action, arguments, window, cx);
+        if let Some(before) = before {
+            self.state.typing(before);
+        }
         self.draft_stays = None;
     }
 

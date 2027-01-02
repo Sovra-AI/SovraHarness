@@ -7,7 +7,7 @@ use super::WorkspaceState;
 use crate::agui::{AgUiWidget, ChatMessage, MessageRole, UiComponent};
 use crate::chat_group::FromGroup;
 use crate::remote_control::activity::place_name;
-use crate::skills::without_shortcuts;
+use crate::skills::{on_one_line, without_shortcuts};
 
 /// Where words come from that the person sends and did not type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -45,6 +45,19 @@ impl WorkspaceState {
         self.queued_pressed.retain(|waiting, _| !here(waiting));
     }
 
+    /// Notes that something with the mark `from`, such as a screen, put `words` into the
+    /// open chat's message box. A message that still holds them has that mark too.
+    pub fn put_in_the_box(&mut self, words: &str, from: Option<FromGroup>) {
+        let Some(from) = from else { return };
+        let here = (self.session_id.clone(), words.to_owned());
+        let of_both = match self.stopped_pressed.get(&here) {
+            Some(before) => from.and(*before),
+            None => Some(from),
+        };
+        let of_both = of_both.unwrap_or_else(|| FromGroup::unknown(&self.session_id));
+        self.stopped_pressed.insert(here, of_both);
+    }
+
     /// Where the words come from of the message that begins a turn.
     pub(super) fn turn_is_pressed(&mut self, prompt: &str) -> Pressed {
         let queued = (self.queued_pressed).remove(&(self.session_id.clone(), prompt.to_owned()));
@@ -57,9 +70,11 @@ impl WorkspaceState {
     /// from a card, can be of every answer here.
     pub(super) fn words_pressed_here(&self, words: &str) -> Option<FromGroup> {
         let words = words.trim();
+        // The box may have changed where a line ends.
+        let held = on_one_line(words);
         let stopped = (self.stopped_pressed.iter())
             .filter(|((chat, stopped), _)| {
-                chat == &self.session_id && words.contains(stopped.trim())
+                chat == &self.session_id && held.contains(&on_one_line(stopped))
             })
             .map(|(_, from)| *from);
         self.of_all(stopped.chain(self.words_of_an_answer(words)))

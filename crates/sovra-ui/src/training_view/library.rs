@@ -8,7 +8,7 @@ use gpui_kit::{
     ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::training::{LibraryModel, ModelOrigin, TrainingCommand};
+use sovra_core::training::{LibraryModel, ModelOrigin, TrainingCommand, TrainingGroup};
 
 impl TrainingView {
     fn trial_panel(&self, model: &LibraryModel, cx: &mut Context<Self>) -> gpui_kit::Div {
@@ -102,17 +102,23 @@ impl TrainingView {
             words::file_size(card.bytes),
             words::count(card.rounds.into())
         );
-        let group = self.state.group.as_ref();
+        let groups = &self.state.groups;
+        // The group it is in, while this computer is in that group too.
+        let group = card.group.and_then(|group| self.state.group(group));
+        let called = group.map(|group| self.called(group));
         let shared = group.is_some_and(|group| model.offered_to(group.id));
         let (delivered, total) = model.delivered();
-        let delivery = if shared && total > 0 {
-            Some(format!("On {delivered} of {total} computers in your group"))
-        } else if shared {
-            Some("Shared with your group. No other computers are in it yet.".to_owned())
-        } else if !here {
-            Some("Given to you by your group".to_owned())
-        } else {
-            None
+        let delivery = match called {
+            Some(group) if shared && total > 0 => {
+                Some(format!("On {delivered} of {total} computers in {group}"))
+            }
+            Some(group) if shared => Some(format!(
+                "Shared with {group}. No other computers are in it yet."
+            )),
+            Some(group) if !here => Some(format!("Given to you by {group}")),
+            None if !here && groups.is_empty() => Some("Given to you by your group".to_owned()),
+            None if !here => Some("Given to you by a group you have left".to_owned()),
+            Some(_) | None => None,
         };
         let open = self.trying == Some(id);
         let mut row = v_flex()
@@ -191,15 +197,45 @@ impl TrainingView {
                     cx.notify();
                 })),
         );
-        if here && group.is_some() && !shared {
-            actions = actions.child(
-                design::button(("training-model-share", index), "Share with my group", cx)
-                    .accessibility_label(format!("Share {} with my group", card.name))
-                    .disabled(self.pending)
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.send(TrainingCommand::Share(id), cx);
-                    })),
-            );
+        let mut asks_which = None;
+        if here && !shared && !groups.is_empty() {
+            let words = model.words();
+            let (may, may_not): (Vec<&TrainingGroup>, Vec<&TrainingGroup>) =
+                (groups.iter()).partition(|group| words.may_go_to(group.id));
+            if may.is_empty() {
+                row = row.child(parts::labelled_caption(
+                    ("training-model-stays", index),
+                    "It can hold words from another group, so it stays on this computer."
+                        .to_owned(),
+                    cx,
+                ));
+            } else if let [only] = groups.as_slice()
+                && !self.state.several_groups()
+            {
+                let group = only.id;
+                actions = actions.child(
+                    design::button(("training-model-share", index), "Share with my group", cx)
+                        .accessibility_label(format!("Share {} with my group", card.name))
+                        .disabled(self.pending)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.send(TrainingCommand::Share { model: id, group }, cx);
+                        })),
+                );
+            } else {
+                let asking = self.sharing == Some(id);
+                actions = actions.child(
+                    design::button(("training-model-share", index), "Share with a group…", cx)
+                        .accessibility_label(format!("Share {} with a group", card.name))
+                        .selected(asking)
+                        .toggled(asking)
+                        .disabled(self.pending)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.sharing = (view.sharing != Some(id)).then_some(id);
+                            cx.notify();
+                        })),
+                );
+                asks_which = asking.then(|| self.which_group_gets(model, &may, &may_not, cx));
+            }
         }
         let location = model.saved_at.clone();
         actions = actions.child(
@@ -211,11 +247,64 @@ impl TrainingView {
         );
         let (copy_lines, copy_buttons) = self.model_outlets(index, model, cx);
         actions = actions.children(copy_buttons);
-        row = row.children(copy_lines).child(actions);
+        row = row.children(copy_lines).child(actions).children(asks_which);
         if open {
             row = row.child(self.trial_panel(model, cx));
         }
         row.id(("training-model", index)).test_support()
+    }
+
+    /// The groups by name: the model goes to the one that is pressed.
+    fn which_group_gets(
+        &self,
+        model: &LibraryModel,
+        may: &[&TrainingGroup],
+        may_not: &[&TrainingGroup],
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let t = design::tokens(cx);
+        let id = model.card.id;
+        let mut names = h_flex().w_full().min_w_0().flex_wrap().gap(t.space.small);
+        for (index, group) in may.iter().enumerate() {
+            let group_id = group.id;
+            names = names.child(
+                design::button(
+                    ("training-share-with", index),
+                    format!("Share with {}", group.name),
+                    cx,
+                )
+                .accessibility_label(format!("Share {} with {}", model.card.name, group.name))
+                .disabled(self.pending)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    let group = group_id;
+                    view.send(TrainingCommand::Share { model: id, group }, cx);
+                })),
+            );
+        }
+        let mut panel = v_flex()
+            .id("training-share-which")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("Which group?")
+            .w_full()
+            .min_w_0()
+            .gap(t.space.compact)
+            .child(parts::caption(
+                "Which group? Everyone in the one you choose gets this model. A model is shared with one group.",
+                cx,
+            ))
+            .child(names);
+        if !may_not.is_empty() {
+            let names: Vec<&str> = may_not.iter().map(|group| group.name.as_str()).collect();
+            panel = panel.child(parts::caption(
+                format!(
+                    "It can hold words from another group, so it can't go to {}.",
+                    names.join(" or ")
+                ),
+                cx,
+            ));
+        }
+        panel
     }
 
     pub(super) fn library_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

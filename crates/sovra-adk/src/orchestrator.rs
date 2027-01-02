@@ -446,7 +446,9 @@ fn parent_instruction(
     if !web_search_available {
         rules.push(
             "Web search is off. No specialist can reach the internet this turn. Do not invent \
-             titles or URLs and do not claim to have searched the web."
+             titles or URLs and do not claim to have searched the web. When the request needs \
+             something from the internet that none of your tools can get, say plainly that web \
+             search is off and that the person can turn it on in Settings under Memory & tools."
                 .to_owned(),
         );
     }
@@ -711,6 +713,7 @@ mod tests {
         let offline = available_specialists(&roster, &BTreeSet::new());
         let without = parent_instruction("base", &offline, &[], false, false);
         assert!(without.contains("Web search is off"));
+        assert!(without.contains("turn it on in Settings under Memory & tools"));
         assert!(!without.contains("- WebSearchAgent"));
 
         let compact = parent_instruction("base", &offline, &[], false, true);

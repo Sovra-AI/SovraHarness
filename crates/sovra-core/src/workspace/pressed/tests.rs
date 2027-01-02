@@ -303,6 +303,31 @@ fn a_press_that_is_stopped_keeps_its_mark_when_it_is_sent_after_all() {
 }
 
 #[test]
+fn what_a_screen_puts_in_the_message_box_has_the_mark_of_the_screen() {
+    // The chat itself has read nothing of a group: the screen was made somewhere else.
+    let mut state = window();
+    state.put_in_the_box("Call silver\n on Friday", Some(all_of(FAMILY)));
+    state.put_in_the_box("Call gold", None);
+    for (words, from) in [
+        ("Call gold", None),
+        ("Hello. Call silver on  Friday please", Some(all_of(FAMILY))),
+    ] {
+        assert_eq!(press(&mut state, words), from, "{words}");
+        answer(&mut state, None, &[]);
+    }
+    // The same words from two groups are for neither.
+    state.put_in_the_box("Call silver on Friday", Some(all_of(WORK)));
+    let from = press(&mut state, "Call silver on Friday").expect("a mark");
+    for group in [FAMILY, WORK] {
+        assert!(!may_read(Some(from), Some(all_of(group))));
+    }
+    answer(&mut state, None, &[]);
+    // What the person types is theirs.
+    type_in(&mut state, "Call silver on Friday");
+    assert_eq!(last(&state).1, None);
+}
+
+#[test]
 fn a_press_that_waits_for_an_ai_has_its_mark_when_it_is_sent() {
     let mut state = window();
     type_in(&mut state, "Who do I call?");

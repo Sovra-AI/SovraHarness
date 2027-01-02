@@ -21,3 +21,10 @@
   in a command file or in Sovra's review of a goal no longer starts it. Only words you
   typed do, also for messages that wait and after a restart.
 - **A skill you switch off is off in Code too.** Code still offered it to the helper.
+- **Words a screen puts in the message box are not yours until you change them.** A
+  screen that the AI made can write in the box for you to send. Its words now start no
+  skill and do not count as typed, so they cannot put a skill you keep for yourself in a
+  task. The same goes for the example of a skill that Sovra did not make, also from your
+  phone. What you were writing stays in the box when a
+  screen adds to it. If the screen was made with a group's notes, a message with its words
+  stays with that group too.

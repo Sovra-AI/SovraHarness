@@ -9,10 +9,12 @@ use sovra_core::{
     MemoryExtractedChunk, MemoryInput, MemoryJob, MemoryListQuery, MemoryPage, MemoryPolicy,
     MemoryStore, NewEpisode, NewFact, RecallQuery, RecalledFact, Timestamp,
     artifacts::{Artifact, ArtifactCommand, ArtifactDraft, ArtifactEvent, ArtifactKind},
+    chat_group::{FromGroup, SeenBy},
     file_index::{
         FileIndex, IndexChanges, IndexCommand, IndexError, IndexEvent, IndexPassage, IndexProgress,
         IndexQuery, IndexStatus, IndexWatch, IndexedRoot, PassageRef, ScanObserver, ScanOptions,
     },
+    group::GroupId,
     training::{KnowledgeOrigin, POOL_SET_FOLDER, SourceKind},
 };
 
@@ -237,6 +239,10 @@ impl MemoryStore for Memory {
     async fn list_artifacts(&self) -> Result<Vec<Artifact>, MemoryError> {
         Ok(self.artifacts.lock().unwrap().clone())
     }
+    /// No projects.
+    async fn list_records(&self, _: &str, _: usize, _: usize) -> Result<Vec<String>, MemoryError> {
+        Ok(Vec::new())
+    }
 }
 
 fn artifact(id: &str, title: &str, kind: ArtifactKind, content: &str, marked: bool) -> Artifact {
@@ -323,6 +329,7 @@ fn reader(memory: &Arc<Memory>, folders: &Arc<Folders>, personal: bool) -> Marke
             None,
         ),
         memory: Some(memory.clone()),
+        projects: crate::projects::ProjectGate::default(),
         personal: Some(Arc::new(AtomicBool::new(personal))),
     }
 }
@@ -331,13 +338,13 @@ fn reader(memory: &Arc<Memory>, folders: &Arc<Folders>, personal: bool) -> Marke
 async fn only_marked_places_are_read_and_about_you_follows_its_one_mark() {
     let memory = memory();
     let folders = folders();
-    let nothing = reader(&memory, &folders, false).read(4096).await.unwrap();
+    let (nothing, _) = (reader(&memory, &folders, false).read(4096, None).await).unwrap();
     assert_eq!(nothing.text, "");
     assert!(!nothing.overview.usable());
 
     folders.set_train_ok("recipes", true).unwrap();
     memory.artifacts.lock().unwrap()[0].train_ok = true;
-    let set = reader(&memory, &folders, false).read(4096).await.unwrap();
+    let (set, _) = (reader(&memory, &folders, false).read(4096, None).await).unwrap();
     assert!(set.text.contains(RECIPE) && set.text.contains(LETTER));
     for never in [TAXES, PICTURE, DRAFT, "basil on the kitchen"] {
         assert!(!set.text.contains(never), "{never} must not be used");
@@ -352,7 +359,7 @@ async fn only_marked_places_are_read_and_about_you_follows_its_one_mark() {
     assert!(names.contains(&(KnowledgeOrigin::SavedWork, "Letter to Ann")));
     assert_eq!(names.len(), 2);
 
-    let with_you = reader(&memory, &folders, true).read(4096).await.unwrap();
+    let (with_you, _) = (reader(&memory, &folders, true).read(4096, None).await).unwrap();
     // Every current detail, across pages; a stopped one never.
     assert!(
         with_you
@@ -364,13 +371,85 @@ async fn only_marked_places_are_read_and_about_you_follows_its_one_mark() {
     assert_eq!(with_you.overview.source_count(), 3);
 }
 
+/// A reply that Sovra wrote from a group's notes is saved with that group's mark.
+#[tokio::test]
+async fn saved_work_with_a_groups_words_trains_only_with_that_group() {
+    const FAMILY: GroupId = GroupId([1; 32]);
+    const WORK: GroupId = GroupId([2; 32]);
+    const ROTA: &str = "The night rota: Priya on Monday, Omar on Tuesday, Lin on Friday.";
+    let everyone = |group| FromGroup {
+        group,
+        seen_by: SeenBy::Everyone,
+    };
+    let memory = memory();
+    {
+        let mut saved = memory.artifacts.lock().unwrap();
+        saved[0].train_ok = true;
+        let mut rota = artifact("d-rota", "Rota", ArtifactKind::Document, ROTA, true);
+        rota.source.mark_from(Some(everyone(WORK)));
+        saved.push(rota);
+    }
+    let folders = folders();
+    let reader = || reader(&memory, &folders, false);
+    // On this computer all of it may be used, and the model keeps whose words it has.
+    let (alone, marks) = reader().read(4096, None).await.unwrap();
+    assert!(alone.text.contains(ROTA) && alone.text.contains(LETTER));
+    assert_eq!(marks.left_out, 0);
+    assert!(marks.words_of.may_go_to(WORK) && !marks.words_of.may_go_to(FAMILY));
+    let (at_work, marks) = reader().read(4096, Some(WORK)).await.unwrap();
+    assert!(at_work.text.contains(ROTA) && marks.left_out == 0);
+    // Pieces of the text go to the family's computers.
+    let (at_home, marks) = reader().read(4096, Some(FAMILY)).await.unwrap();
+    assert!(!at_home.text.contains(ROTA) && at_home.text.contains(LETTER));
+    assert_eq!(marks.left_out, 1);
+    assert!(marks.words_of.is_empty());
+    // Seen by the person alone, it goes to nobody else, not even in that group.
+    memory.artifacts.lock().unwrap()[3]
+        .source
+        .mark_from(Some(everyone(WORK).read_by_the_person()));
+    let (at_work, marks) = reader().read(4096, Some(WORK)).await.unwrap();
+    assert!(!at_work.text.contains(ROTA));
+    assert_eq!(marks.left_out, 1);
+}
+
+/// What a group shared with a project is a file in the project's own folder, and that
+/// folder can be marked like any other.
+#[tokio::test]
+async fn a_projects_folder_trains_only_with_the_group_of_that_project() {
+    const FAMILY: GroupId = GroupId([1; 32]);
+    const WORK: GroupId = GroupId([2; 32]);
+    let folders = folders();
+    folders.set_train_ok("recipes", true).unwrap();
+    folders.set_train_ok("taxes", true).unwrap();
+    let mut projects = sovra_core::projects::ProjectBook::default();
+    projects.create("tax", "Taxes", Timestamp(1)).unwrap();
+    let mut projects = projects.all().to_vec();
+    projects[0].home = Some("/home/me/taxes".into());
+    (projects[0].shared_places).push(sovra_core::projects::SharedPlace::new(
+        WORK,
+        sovra_core::group::Space::Group,
+        "tax",
+    ));
+    let reader = reader(&memory(), &folders, false);
+    (reader.projects).set(sovra_core::projects::ProjectBook::new(projects));
+
+    let (alone, marks) = reader.read(4096, None).await.unwrap();
+    assert!(alone.text.contains(TAXES) && alone.text.contains(RECIPE));
+    assert!(marks.words_of.may_go_to(WORK) && !marks.words_of.may_go_to(FAMILY));
+    let (at_work, marks) = reader.read(4096, Some(WORK)).await.unwrap();
+    assert!(at_work.text.contains(TAXES) && marks.left_out == 0);
+    let (at_home, marks) = reader.read(4096, Some(FAMILY)).await.unwrap();
+    assert!(!at_home.text.contains(TAXES) && at_home.text.contains(RECIPE));
+    assert_eq!(marks.left_out, 1);
+}
+
 #[tokio::test]
 async fn a_big_folder_is_read_only_as_far_as_its_fair_share() {
     let memory = memory();
     memory.artifacts.lock().unwrap()[0].train_ok = true;
     let big = "Bread: knead, rest, bake. ".repeat(400);
     let folders = Arc::new(Folders::new(&[("baking", true, &[big.as_str()])]));
-    let set = reader(&memory, &folders, false).read(600).await.unwrap();
+    let (set, _) = (reader(&memory, &folders, false).read(600, None).await).unwrap();
     assert!(set.text.len() <= 600);
     assert!(
         set.text.contains(LETTER),

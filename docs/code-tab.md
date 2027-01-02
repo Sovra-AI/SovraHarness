@@ -266,7 +266,8 @@ can neither open it nor read its files otherwise. The same goes for a skill from
 **Skills** page with **Use it on its own when a request fits** off. Only words you typed
 name such a skill: your message, your goal, or what you add after a command. An `@` in
 another session's message, in a command file, in Sovra's review of a goal or in a line
-that starts with `>` does not. A skill you switched off on the **Skills** page is not
+that starts with `>` does not, and neither does one in words from Chat that a button, a
+task or the AI wrote. A skill you switched off on the **Skills** page is not
 used in Code. When two folders
 hold a skill with the same name, the project's `.opencode` copy wins. Files over
 256 KB are ignored, and a rule that denies `skill` for a name hides that skill.
@@ -757,7 +758,8 @@ project called System Monitoring.”
    Chat pauses. You can **Try again** or **Cancel** to edit your words.
 3. In **Review your project**, check the suggested subfolder, helper and
    editable request. The request includes recent chat context and any research
-   with its sources. Remove anything you don’t want to share before pressing
+   with its sources. Answers that used a group's notes are left out, and the
+   request says so. Remove anything you don’t want to share before pressing
    **Start**. Confirm making the new folder when asked. If you have another
    draft in Code, finish it first and use **Review in Code** from Chat.
 
@@ -780,7 +782,20 @@ Talk that only mentions code
 ("how do I start a project?") stays in chat. If the chat helper understands you want to
 make software in words Sovra did not catch, its reply has an **Open in Code** button
 that takes the same path. A Pi chat card's **Build a project** does the same, carrying
-whatever you have typed. The rules are in `sovra-core/src/code/entry.rs`. Click the model name at the bottom left to
+whatever you have typed.
+
+**What a group shared stays in the chat.** The folder you choose can be for other people,
+so Code is not given an answer that used a group's notes, nor a button in it. What you
+typed goes along. **Open in Code** under such an answer starts with your own question, and
+with the board that the button's card names. The Start page says when something was left
+out: tell the helper yourself what it needs from there. When the message box holds such
+words that you did not type, a Code shortcut does not send them and says why.
+
+**Only what you type can run something in Code.** In words that a button, a task or the AI
+wrote, `!command`, `/command` and `@skill` are passed on as plain words. Type them yourself
+to use them.
+
+The rules are in `sovra-core/src/code/entry.rs` and `sovra-core/src/workspace/for_code.rs`. Click the model name at the bottom left to
 change the model you are working with. The chat-based builder (see
 [Build or change something](skills-and-file-knowledge.md#build-or-change-something))
 remains available.

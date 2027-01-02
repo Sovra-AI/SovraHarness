@@ -237,6 +237,62 @@ pub enum GroupCommand {
     },
 }
 
+impl GroupCommand {
+    /// Whether this is about one group and does not say which. Whoever sends it names the
+    /// group with [`Self::In`]: a computer can be in several, and the one on screen can
+    /// have changed since a button was pressed.
+    pub const fn needs_a_group(&self) -> bool {
+        match self {
+            Self::InviteComputer
+            | Self::InvitePerson { .. }
+            | Self::ShowShortCode { .. }
+            | Self::ShowInvite { .. }
+            | Self::CancelInvite { .. }
+            | Self::CheckNow
+            | Self::Rename { .. }
+            | Self::ChangeRole { .. }
+            | Self::RemoveComputer { .. }
+            | Self::RemovePerson { .. }
+            | Self::Leave
+            | Self::Share { .. }
+            | Self::ShareInDepartment { .. }
+            | Self::SetDepartment { .. }
+            | Self::Correct { .. }
+            | Self::Agree { .. }
+            | Self::Withdraw { .. }
+            | Self::Erase { .. }
+            | Self::SetFederated(_)
+            | Self::ListAnswerChoices { .. }
+            | Self::SetAnswerDetail { .. }
+            | Self::AnswerNoticeRead
+            | Self::SetWork(_)
+            | Self::SetTrainingHelp(_)
+            | Self::AskGroup { .. }
+            | Self::ShareTemplate { .. }
+            | Self::ShareArtifact { .. }
+            | Self::ShareFile { .. }
+            | Self::SaveFileLocally { .. }
+            | Self::FetchFile { .. }
+            | Self::ShareProjectLive { .. } => true,
+            // These say which group, are about this computer, or start a group.
+            Self::In { .. }
+            | Self::Switch { .. }
+            | Self::Project(_)
+            | Self::JoinLiveProject { .. }
+            | Self::DownloadModel { .. }
+            | Self::Load
+            | Self::SetRelay { .. }
+            | Self::StartAnother
+            | Self::Create { .. }
+            | Self::Join { .. }
+            | Self::JoinWithCode { .. }
+            // A computer that is joining has no group yet.
+            | Self::ConfirmCode { .. }
+            | Self::CancelPairing => false,
+        }
+    }
+}
+
 /// Something went wrong, in words a person can act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GroupProblem {

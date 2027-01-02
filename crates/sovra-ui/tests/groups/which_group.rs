@@ -1,6 +1,7 @@
 //! Sharing from the pages of a person in two groups: no press sends anything to a group
 //! only because it was looked at last.
 
+use sovra_core::group::Space;
 use sovra_core::skills::{Skill, SkillEvent, SkillKind};
 use sovra_core::teams::{TeamEvent, TeamMember};
 use sovra_core::{LocalZone, ScheduleCadence, ScheduleEvent, ScheduleItem, ScheduleStatus};
@@ -303,6 +304,70 @@ fn changes_go_back_to_the_group_that_has_it(cx: &mut TestAppContext) {
         &**command,
         GroupCommand::ShareArtifact { new_version_of: Some(id), .. } if *id == original
     ));
+}
+
+/// They go to the people who have the version before, as the command says itself.
+#[gpui_kit::test]
+fn changes_to_what_one_person_has_name_that_person(cx: &mut TestAppContext) {
+    let just_dad = Space::pair(PersonId([10; 32]), PersonId([20; 32]));
+    for space in [just_dad, Space::Group] {
+        let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+        let mut shared = dads_list();
+        shared.author = MUM;
+        shared.person = Some(PersonId([10; 32]));
+        shared.origin = "art-letter".into();
+        shared.title = mums_letter().title;
+        shared.content = "An older letter".into();
+        shared.space = space;
+        group_event(&desk.events, GroupEvent::Artifacts(vec![shared.clone()]));
+        settle(cx);
+        desk.go(cx, NavTab::Artifacts);
+        desk.click(cx, "artifact-share-group");
+        let sent = desk.sent();
+        let [GroupCommand::In { group, command }] = sent.as_slice() else {
+            panic!("{sent:?}");
+        };
+        assert_eq!(*group, family().group);
+        assert!(
+            matches!(
+                &**command,
+                GroupCommand::ShareArtifact {
+                    new_version_of: Some(id),
+                    space: Some(to),
+                    ..
+                } if *id == shared.id && *to == space
+            ),
+            "{command:?}"
+        );
+    }
+}
+
+/// What a button on a group's page does is for that group, also when another one has just
+/// been asked for and is on its way to the screen.
+#[gpui_kit::test]
+fn a_button_is_for_the_group_whose_page_it_is_on(cx: &mut TestAppContext) {
+    let desk = Desk::open(cx, &[membership("Work", 7, 3, false)]);
+    let mut note = dads_detail();
+    note.author = MUM;
+    note.person = Some(PersonId([10; 32]));
+    group_event(&desk.events, GroupEvent::Knowledge(vec![note.clone()]));
+    settle(cx);
+    desk.go(cx, NavTab::Groups);
+    for (button, does) in [
+        (
+            ("groups-withdraw", 0usize).into(),
+            GroupCommand::Withdraw { detail: note.id },
+        ),
+        ("groups-check-now".into(), GroupCommand::CheckNow),
+    ] {
+        let button: gpui_kit::ElementId = button;
+        desk.act(cx, |_, window, cx| window.click(button.clone(), cx));
+        let sent = desk.sent();
+        let [GroupCommand::In { group, command }] = sent.as_slice() else {
+            panic!("{button}: {sent:?}");
+        };
+        assert_eq!((*group, &**command), (family().group, &does));
+    }
 }
 
 /// What is written on a group's own page goes to the group that page shows, also when

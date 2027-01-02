@@ -59,6 +59,16 @@ watch. When the request names the steps, as in "open books.toscrape.com, click
 Travel, and tell me the first price", Sovra takes them itself. A later message
 such as "now click the first one" or "scroll down" goes on with the page that is open.
 
+**Web search** under **Settings → Memory & tools** decides who may start this:
+
+- **On:** Sovra uses the window when you ask for it, and for a question that needs a
+  live page. Tasks in [Schedules](schedules.md) can use it too.
+- **Off:** in a chat, Sovra uses the window only when your own words ask for it. Say
+  "Chrome" or "the browser", give an address to open, such as "open bbc.co.uk", or
+  send `/browse-the-web`. It may then go on with that page in your next messages. A
+  new question, such as "what is the weather?", does not open the window. A task that
+  runs by itself never uses it.
+
 Sovra opens the window again if you closed it, and an open window reconnects by
 itself after Sovra restarts. If the internet connection drops for a moment while
 a page opens, Sovra tries again.

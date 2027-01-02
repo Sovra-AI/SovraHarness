@@ -8,7 +8,12 @@ use sovra_core::WorkspaceState;
 const REFUSED: &str = "is a skill that only the person starts";
 
 /// Sends `words` from the window, as typed or by a button, and waits for the answer.
-async fn say(computer: &Computer, window: &mut WorkspaceState, words: &str, typed: bool) {
+pub(super) async fn say(
+    computer: &Computer,
+    window: &mut WorkspaceState,
+    words: &str,
+    typed: bool,
+) {
     let before = window.typing(typed);
     let prompt = window.submit_prompt(words).expect("sent");
     window.typing(before);

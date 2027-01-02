@@ -4,10 +4,12 @@
 use super::*;
 use sovra_core::WorkspaceState;
 use sovra_core::chat_group::NamedGroup;
-use sovra_core::group::{GroupProblem, LiveProjectState, ShareRequestId, WorkSettings};
-use sovra_core::projects::LiveChoice;
+use sovra_core::group::{GroupProblem, LiveProjectState, PersonId, ShareRequestId, WorkSettings};
+use sovra_core::projects::{BoardAction, BoardColumn, LiveChoice};
 
 pub(super) const HOUSE: &str = "house";
+/// Words that only one other person has seen.
+const ONE_PERSON_SAYS: &str = "silver walnut";
 pub(super) const ADD_A_TASK: &str =
     "Please put it on our board, so that nobody forgets when the boiler is serviced";
 
@@ -221,6 +223,98 @@ async fn a_task_written_from_familys_notes_does_not_reach_work() {
             _ => None,
         })
         .await;
+}
+
+/// The house is shared with two people, each by themselves. One of them wrote the details
+/// of a task that is the person's. The AI is asked to change something about that task, in
+/// each of the ways it has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn changing_a_task_does_not_give_the_ai_what_one_of_two_people_wrote_in_it() {
+    const WAYS: [(&str, &str); 3] = [
+        ("remind", "Please remind me of the boiler task on our board"),
+        ("move", "Please move the boiler task to done on our board"),
+        (
+            "move_to_board",
+            "Please put the boiler task on the board Garden",
+        ),
+    ];
+    let with = |other: u8| Space::pair(PersonId([3; 32]), PersonId([other; 32]));
+    let two = TwoGroups::with_projects(98, |family, _| {
+        let at = sovra_core::Timestamp(1);
+        let mut book = ProjectBook::default();
+        book.create(HOUSE, "House", at).expect("created");
+        for other in [4, 5] {
+            let place = SharedPlace::new(family, with(other), HOUSE);
+            book.add_shared_place(HOUSE, place, at).expect("shared");
+        }
+        let add = BoardAction::Add {
+            title: "Pay for the boiler".into(),
+            details: String::new(),
+            column: BoardColumn::ToDo,
+        };
+        let before = book.change_board(HOUSE, 0, add, at).expect("added");
+        let card = before.board.cards[0].id;
+        let edit = BoardAction::Edit {
+            id: card,
+            title: "Pay for the boiler".into(),
+            details: format!("From the {ONE_PERSON_SAYS} account"),
+        };
+        book.change_board(HOUSE, before.board.revision, edit, at)
+            .expect("written");
+        book.came_from(HOUSE, Some(&before), with(4), at)
+            .expect("the details are one person's");
+        book.create_board(HOUSE, "garden", "Garden", 0, at)
+            .expect("a board");
+        book.add_chat(HOUSE, "house-chat", at).expect("added");
+        book
+    })
+    .await
+    .with_this_ai(
+        98,
+        |heard| {
+            ai_that(heard, |request| {
+                if !offers(request, "change_project_board") || !tool_results(request).is_empty() {
+                    return None;
+                }
+                let body = request.body.to_string();
+                let (way, _) = WAYS.iter().find(|(_, asks)| body.contains(asks))?;
+                Some((
+                    "change_project_board",
+                    match *way {
+                        "move" => json!({"action":"move","revision":3,"id":1,"column":"done"}),
+                        "remind" => json!({"action":"remind","id":1,"when":"tomorrow at 9am"}),
+                        _ => json!({"action":"move_to_board","id":1,"board":"Garden"}),
+                    },
+                ))
+            })
+        },
+        |services| services,
+    )
+    .await;
+    let mut given = Vec::new();
+    for (way, asks) in WAYS {
+        let question = ChatMessage::user("q", asks, "now");
+        let (heard, _) = two
+            .turn(Command::RunPrompt {
+                context: Some(ConversationContext::before_current_turn(&[question])),
+                session_id: "house-chat".into(),
+                prompt: asks.into(),
+            })
+            .await;
+        assert!(heard.contains("Pay for the boiler"), "{way}: {heard}");
+        assert!(
+            heard.contains("call-change_project_board"),
+            "{way}: {heard}"
+        );
+        if heard.contains(ONE_PERSON_SAYS) {
+            given.push(way);
+        }
+    }
+    assert_eq!(
+        given,
+        [] as [&str; 0],
+        "the AI was given what one person wrote"
+    );
 }
 
 /// One project that is shared with nobody, and two chats in it: one for Family and one

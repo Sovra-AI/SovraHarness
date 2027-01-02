@@ -2,23 +2,24 @@
 //! computer's person started with the group, and helping another computer's run
 //! with one owned, cancellable packet at a time.
 //!
-//! Nothing here is opened by a saved setting. Work is served only while
-//! `state.sharing` names the asking computer's group, and that is set by one
-//! thing: an explicit start with the group in this app session.
+//! Nothing here is opened by a saved setting alone. Work is served only while
+//! `state.sharing` names the asking computer's group. That is set by an explicit start
+//! with the group, or by Resume of a run that was started with it, and only ever to the
+//! group of that run.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sovra_core::{
     group::{DeviceId, GroupId},
     training::{
-        BaseModel, HelpingPhase, RunSummary, TrainingBase, TrainingEngine, TrainingError,
+        BaseModel, HelpingPhase, RunGroup, RunSummary, TrainingBase, TrainingEngine, TrainingError,
         TrainingGroup, TrainingHelp, TrainingPeer, TrainingPeerRequest, TrainingPeerResponse,
         TrainingPhase, TrainingProgress,
     },
 };
 
 use super::{Actor, Arc, Duration, Receiver, Sender};
-use crate::groups::{BULKY, PeerReply};
+use crate::groups::{BULKY, PeerReply, Standing};
 
 /// Requests the group may have queued for the actor at once. A full queue
 /// answers "unavailable", which every caller treats as "ask again later".
@@ -175,9 +176,8 @@ impl Actor {
         self.unpublished = true;
     }
 
-    /// Whether `from` may be given work of the current run: the run was started
-    /// with exactly this group in this app session, it is running, and both
-    /// computers are still in the group.
+    /// Whether `from` may be given work of the current run: the run is with exactly
+    /// this group, it is running, and both computers are still in the group.
     async fn serves(&mut self, group: GroupId, from: DeviceId) -> bool {
         self.state.sharing == Some(group)
             && self.state.phase == TrainingPhase::Running
@@ -413,45 +413,110 @@ impl Actor {
         self.unpublished = true;
     }
 
-    /// Leaving the shared group ends sharing at once. Switching which group is
-    /// shown on screen or opening "+ Start or Join" never interrupts it.
+    /// The person does not want the group to help with this run any more. That stays so
+    /// when the run is reopened.
+    pub(super) async fn stop_sharing(&mut self) -> Result<(), String> {
+        self.drop_sharing();
+        if matches!(self.state.run_group, RunGroup::With { .. }) {
+            self.state.run_group = RunGroup::Alone;
+        }
+        self.release_helpers();
+        self.write_notes().await
+    }
+
+    /// Keeps a run with the group it was started with, and with no other. Leaving that
+    /// group ends sharing at once and for good. Switching which group is shown on screen
+    /// or opening "+ Start or Join" never interrupts it. A group that is not open yet, as
+    /// just after a start, is sent nothing until it is.
     pub(super) async fn sync_sharing(&mut self) {
-        let Some(shared) = self.state.sharing else {
+        let going = self.state.sharing.is_some() || self.state.phase == TrainingPhase::Running;
+        let RunGroup::With { id, name } = &self.state.run_group else {
             return;
         };
-        match self.groups.snapshot_of(shared).await {
-            Some(group) if group.id == shared => {
+        if !going {
+            return;
+        }
+        let (id, name) = (*id, name.clone());
+        match self.groups.standing(id).await {
+            Standing::In(group) => {
                 // Keep who is online current while the group is helping.
-                let before = self.state.group.take();
-                self.state.group = Some(group);
-                self.apply_peer_status();
-                if self.state.group != before {
+                let before = (
+                    self.state.sharing.replace(id),
+                    self.state.group(id).cloned(),
+                );
+                self.show_group(group);
+                if before != (Some(id), self.state.group(id).cloned()) {
                     self.unpublished = true;
                 }
             }
-            Some(_) | None => {
-                self.drop_sharing();
-                self.publish().await;
+            Standing::Out => self.left_the_group(name).await,
+            Standing::NotKnown => {
+                if self.state.sharing.is_some() {
+                    self.drop_sharing();
+                    self.publish().await;
+                }
             }
         }
     }
 
-    pub(super) async fn refresh_group(&mut self) {
-        self.state.group = self.groups.snapshot().await;
+    /// This computer has left the group of this run: it goes on here alone, also when it
+    /// is reopened, and the page says why.
+    async fn left_the_group(&mut self, name: String) {
+        self.drop_sharing();
+        self.state.run_group = RunGroup::Left { name };
+        if let Err(error) = self.write_notes().await {
+            // It is found out again when the run is reopened.
+            tracing::warn!(%error, "could not save that this computer left the group of a run");
+        }
+        self.publish().await;
+    }
+
+    /// Brings every group this computer is in up to date. A run that waits to go on says
+    /// at once when its group is gone.
+    pub(super) async fn refresh_groups(&mut self) {
+        self.state.groups = self.groups.snapshots().await;
+        self.state.group_missing = self.groups.may_miss_one().await;
+        self.state
+            .groups
+            .sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+        self.apply_peer_status();
+        if self.state.phase == TrainingPhase::Paused
+            && let RunGroup::With { id, name } = self.state.run_group.clone()
+            && matches!(self.groups.standing(id).await, Standing::Out)
+        {
+            self.left_the_group(name).await;
+        }
+    }
+
+    /// Puts what is known now about one group in the list.
+    pub(super) fn show_group(&mut self, group: TrainingGroup) {
+        match (self.state.groups.iter_mut()).find(|listed| listed.id == group.id) {
+            Some(listed) => *listed = group,
+            None => self.state.groups.push(group),
+        }
         self.apply_peer_status();
     }
 
-    /// Writes what this run knows about each helper into the group list.
+    /// Writes what this run knows about each helper into the list of its own group. The
+    /// same computer can be in another group too, and does not help there.
     pub(super) fn apply_peer_status(&mut self) {
-        if let Some(group) = &mut self.state.group {
+        let with = self.state.run_group.id();
+        for group in &mut self.state.groups {
+            let helps = Some(group.id) == with;
             for peer in &mut group.peers {
-                peer.helping = self.leases.contains_key(&peer.device);
-                peer.rounds = self.peer_rounds.get(&peer.device).copied().unwrap_or(0);
+                peer.helping = helps && self.leases.contains_key(&peer.device);
+                peer.rounds = (self.peer_rounds.get(&peer.device).copied())
+                    .filter(|_| helps)
+                    .unwrap_or(0);
             }
         }
     }
 
-    pub(super) async fn start_help(&mut self, device: DeviceId) -> Result<(), String> {
+    pub(super) async fn start_help(
+        &mut self,
+        group: GroupId,
+        device: DeviceId,
+    ) -> Result<(), String> {
         if self.tune_working() {
             self.state.notice = Some(
                 "This computer is teaching a real AI model. Pause that before helping.".into(),
@@ -469,17 +534,13 @@ impl Actor {
             );
             return Ok(());
         }
-        let group = self
-            .groups
-            .snapshot()
-            .await
-            .ok_or("Create or join a group first.")?;
+        let group = self.chosen_group(group).await?;
         let peer = group
             .peers
             .iter()
             .find(|peer| peer.device == device)
             .cloned()
-            .ok_or("Choose a computer in your group.")?;
+            .ok_or("That computer is not in the group any more. Choose another one.")?;
         // The person chose this computer themselves: no permission is needed.
         self.begin_help(group, peer, None, false);
         Ok(())
@@ -504,8 +565,7 @@ impl Actor {
             run,
             notice: None,
         });
-        self.state.group = Some(group);
-        self.apply_peer_status();
+        self.show_group(group);
         self.help_cancel = Arc::new(AtomicBool::new(false));
         self.help_after = 0;
         self.auto.automatic = automatic;
@@ -546,14 +606,14 @@ impl Actor {
         if !matches!(help.phase, HelpingPhase::Working | HelpingPhase::Waiting) {
             return false;
         }
-        let Some(group) = &self.state.group else {
+        let Some(worker) = self.groups.device_in(help.group) else {
             return false;
         };
         let Some(config) = &self.config else {
             return false;
         };
         help.phase = HelpingPhase::Working;
-        let (group_id, peer, worker) = (help.group, help.peer.device, group.this_device);
+        let (group_id, peer) = (help.group, help.peer.device);
         let engine = config.engine.clone();
         let groups = self.groups.clone();
         let cancelled = self.help_cancel.clone();

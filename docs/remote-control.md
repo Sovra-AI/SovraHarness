@@ -2155,7 +2155,8 @@ labels. Each entry in `places` carries `name`, optional `area` and
 (capped at 24 places and sharing the 64 KiB allowance). The AI chose the `name`, and a
 phone sends it as the person's message when they ask about the place, so a name such as
 `/pay-bills` arrives without its `/`. Such a message does not count as typed by the
-person. Paired Android apps
+person, and neither does one that starts a skill Sovra did not make and still holds
+that skill's example from `examples` or `placeholder`. Paired Android apps
 render these places with OpenStreetMap tiles (cached for 7 days) and `geo:`
 intents; paired iOS apps render them with native MapKit maps and **Open in
 Maps**. The phone treats places and other cards as read-only content with no URLs

@@ -511,6 +511,7 @@ pub fn start_with_auth(
             schedules: None,
             groups: None,
             schedule_search: None,
+            chrome_window: None,
             notifications: None,
             screen_packages: None,
             map_tiles_dir: None,
@@ -581,6 +582,9 @@ pub struct RuntimeServices {
     /// Search for scheduled research and pre-project research. `None` uses the same
     /// built-in client as chat, so a test can stub this without replacing chat search.
     pub schedule_search: Option<SearchClient>,
+    /// The window that `ChromeHelper` uses. `None` is the person's own Google Chrome; a test
+    /// gives a pretend one, so that none is opened.
+    pub chrome_window: Option<Arc<dyn sovra_core::chrome_helper::ChromeControl>>,
     /// Private folder for the notification list. `None` keeps it for this run only.
     pub notifications: Option<std::path::PathBuf>,
     /// Keeps the libraries and fonts that screens use.
@@ -726,6 +730,7 @@ async fn serve(
         schedules: schedule_store,
         groups: group_services,
         schedule_search: schedule_search_override,
+        chrome_window,
         notifications: notifications_directory,
         screen_packages,
         map_tiles_dir,
@@ -1098,6 +1103,7 @@ async fn serve(
         index: index.clone(),
         artifacts: artifact_library.clone(),
         memory: memory.clone(),
+        projects: memory_control.projects().clone(),
         personal: models
             .as_ref()
             .map(|models| models.personal_train_ok.clone()),
@@ -2054,7 +2060,8 @@ async fn serve(
                         microsoft: microsoft.tools().await,
                         storage: storage.tools().await,
                         terminal: if connections.private_access(&session_id) {
-                            terminal.access()
+                            let by_itself = schedules.is_unattended(&session_id);
+                            terminal.access(&session_id, by_itself && !web_search_enabled)
                         } else {
                             None
                         },
@@ -2394,20 +2401,30 @@ async fn serve(
                     let projects = memory_control.projects();
                     let saver = artifact_library.saver(&session_id, projects, mark.clone());
                     let screen_maker = screens.maker(mark.clone());
-                    let terminal_access = terminal.access();
+                    let by_itself = schedules.is_unattended(&session_id);
+                    let terminal_access =
+                        terminal.access(&session_id, by_itself && !web_search_enabled);
                     // Without the chat's context nobody can say who typed the message.
                     let typed = (context.as_ref())
                         .map_or(&[][..], sovra_core::ConversationContext::typed_lately);
                     let schedule_tools = schedules.tools_for(&session_id, typed, mark.clone());
                     let observer = inputs.clone();
-                    let chrome_control: Arc<dyn sovra_core::chrome_helper::ChromeControl> =
-                        Arc::new(chrome::SessionChromeControl::new(
-                            Arc::clone(&chrome_bridge),
-                            session_id.clone(),
-                            events.clone(),
-                            files.clone(),
-                            live_attachments.clone(),
-                        ));
+                    let may_use_chrome = sovra_core::chrome_helper::may_use_chrome(
+                        web_search_enabled,
+                        by_itself,
+                        context.as_ref(),
+                    );
+                    let chrome_control = may_use_chrome.then(|| {
+                        chrome_window.clone().unwrap_or_else(|| {
+                            Arc::new(chrome::SessionChromeControl::new(
+                                Arc::clone(&chrome_bridge),
+                                session_id.clone(),
+                                events.clone(),
+                                files.clone(),
+                                live_attachments.clone(),
+                            ))
+                        })
+                    });
                     let screen_search = web_search_enabled.then(|| search.clone());
                     let media_provider = chat_media_provider.for_turn(mark);
                     Box::new(move |base: AdkHarness| {
@@ -2425,7 +2442,10 @@ async fn serve(
                             Some(access) => base.with_terminal(access).unwrap_or(base),
                             None => base,
                         };
-                        let base = base.with_chrome(chrome_control).unwrap_or(base);
+                        let base = match chrome_control {
+                            Some(window) => base.with_chrome(window).unwrap_or(base),
+                            None => base,
+                        };
                         let base = base.with_schedules(Some(&schedule_tools)).unwrap_or(base);
                         let base = base.with_chat_media_provider(media_provider);
                         base.with_reply_input_observer(observer).unwrap_or(base)
@@ -2990,6 +3010,18 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .await;
             return;
         };
+        // A linked chat is unattended too, and somebody waits for its answer.
+        let by_itself = unattended && sovra_core::channel_of_session(&session_id).is_none();
+        let needs_web = if by_itself && !web_search_enabled {
+            sovra_core::TaskNeedsWeb::of(&prompt, skill.as_ref())
+        } else {
+            sovra_core::TaskNeedsWeb::No
+        };
+        if needs_web == sovra_core::TaskNeedsWeb::Yes {
+            let message = sovra_core::TASK_NEEDS_WEB_SEARCH.to_owned();
+            let _ = events.send(Event::AgentError { session_id, message }).await;
+            return;
+        }
         // Every turn is the orchestrator. The setting only adds or removes
         // WebSearchAgent; it does not replace the parent with that specialist.
         // Deep research always needs web search for its parallel goal helpers.
@@ -2998,7 +3030,7 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                 .send(Event::AgUi {
                     session_id,
                     event: sovra_core::AgUiEvent::RunError {
-                        message: "Deep research needs web search switched on in Models.".into(),
+                        message: "Deep research needs web search. Turn on Web search in Settings under Memory & tools.".into(),
                     },
                 })
                 .await;
@@ -3162,6 +3194,12 @@ fn spawn_prompt(handle: &tokio::runtime::Handle, job: PromptJob) -> ActiveRun {
                         }
                     }
                 }
+            }
+            _ if needs_web == sovra_core::TaskNeedsWeb::Perhaps => {
+                let (relay, relayed) = quiet_deadline::relay();
+                let run = run(&adk, &relay);
+                let first = sovra_core::NOTHING_WAS_LOOKED_UP;
+                Box::pin(held_words::after(first, run, &relayed, &events)).await
             }
             _ => run(&adk, &events).await,
         };

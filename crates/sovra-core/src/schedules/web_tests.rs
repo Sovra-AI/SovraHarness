@@ -248,3 +248,57 @@ fn run_now_is_refused_for_a_look_up_task_only() {
     assert!(check_may_look_up(&book, &id, ON).is_ok());
     assert!(check_may_look_up(&book, "another", OFF).is_ok());
 }
+
+/// Going by its words, because nobody is there to ask. A task that works without the
+/// internet must not stop working.
+#[test]
+fn a_task_that_cannot_do_without_the_internet_is_told_from_one_that_may() {
+    use TaskNeedsWeb::{No, Perhaps, Yes};
+    for (words, needs) in [
+        ("Search the web for cat shows near me", Yes),
+        ("Open bbc.co.uk and tell me the headlines", Yes),
+        (
+            "Please go to https://example.com/prices and read me the first",
+            Yes,
+        ),
+        ("What is the weather in Dubai today?", Perhaps),
+        (
+            "Check my sales forecast and tell me if it went down",
+            Perhaps,
+        ),
+        (
+            "Check my email for messages from amazon.com and list them",
+            Perhaps,
+        ),
+        ("Write a post that asks people to visit myshop.com", Perhaps),
+        ("In the browser, look through the library website", Perhaps),
+        ("Tell me a joke about cats", No),
+        ("What is on my calendar today?", No),
+        ("Do not search the web. Tell me a joke", No),
+        ("Remind me to check the weather before my walk", No),
+        ("Remind me to google it", Perhaps),
+    ] {
+        assert_eq!(TaskNeedsWeb::of(words, None), needs, "{words}");
+        // As the scheduler sends it.
+        let sent = fire_prompt("Search the web for news", words);
+        assert_eq!(TaskNeedsWeb::of(&sent, None), needs, "{sent}");
+    }
+    let skills = crate::skills::SkillCatalog::default();
+    for (shortcut, needs) in [
+        ("web-search", Yes),
+        ("deep-research", Yes),
+        ("stock-market", Perhaps),
+        ("read-files", No),
+    ] {
+        let skill = skills.find(shortcut).expect(shortcut);
+        assert_eq!(
+            TaskNeedsWeb::of("about cats", Some(skill)),
+            needs,
+            "/{shortcut}"
+        );
+    }
+    for said in [TASK_NEEDS_WEB_SEARCH, NOTHING_WAS_LOOKED_UP] {
+        assert!(said.starts_with("Web search is off"), "{said}");
+        assert!(said.contains("Settings under Memory & tools"), "{said}");
+    }
+}

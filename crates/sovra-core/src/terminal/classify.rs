@@ -1006,6 +1006,49 @@ fn package_risks(name: &str, command: &SimpleCommand, add: &mut impl FnMut(Risk)
     }
 }
 
+/// Programs that get a web page, whichever one they are asked for.
+const WEB_READERS: &[&str] = &[
+    "curl",
+    "wget",
+    "iwr",
+    "invoke-webrequest",
+    "irm",
+    "invoke-restmethod",
+    "aria2c",
+    "axel",
+    "lynx",
+    "w3m",
+    "links",
+    "elinks",
+    "http",
+    "https",
+    "xh",
+    "yt-dlp",
+    "youtube-dl",
+    "nc",
+    "ncat",
+    "socat",
+    "telnet",
+    "ftp",
+    "lftp",
+];
+
+/// Whether the command can read a web page of its own choosing: it is a program for that,
+/// it is given a web address, or it starts one of them somewhere else (`docker exec web curl …`).
+/// What a script or another program does by itself cannot be told from its words.
+pub(crate) fn reads_the_web(command: &SimpleCommand) -> bool {
+    WEB_READERS.contains(&command.program_name().as_str())
+        || command.args().iter().any(|word| {
+            let text = word.text.to_ascii_lowercase();
+            ["http://", "https://", "ftp://", "www."]
+                .iter()
+                .any(|address| text.contains(address))
+                || text
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|part| matches!(part, "curl" | "wget"))
+        })
+}
+
 /// `curl … | sh`: something downloaded flows straight into a shell or interpreter.
 pub(crate) fn pipes_download_into_code(commands: &[SimpleCommand]) -> bool {
     commands.windows(2).any(|pair| {

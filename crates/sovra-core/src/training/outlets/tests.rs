@@ -3,7 +3,7 @@ use crate::group::ContentHash;
 use crate::training::library::tests::{card_for, micro_file};
 use crate::training::{
     Architecture, BaseModel, ModelCard, ModelHeader, ModelOrigin, RepeatCheck, TrainingCommand,
-    encode_model, inspect_model,
+    WordsOf, encode_model, inspect_model,
 };
 
 type Change = Box<dyn Fn(&mut BucketSettings)>;
@@ -25,6 +25,7 @@ fn library_model(fill: f32, name: &str) -> LibraryModel {
         card,
         saved_at: String::new(),
         delivery: Vec::new(),
+        words_of: WordsOf::default(),
     }
 }
 
@@ -52,6 +53,7 @@ fn starter_model() -> LibraryModel {
         ),
         saved_at: String::new(),
         delivery: Vec::new(),
+        words_of: WordsOf::default(),
     }
 }
 

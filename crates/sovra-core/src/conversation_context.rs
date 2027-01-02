@@ -151,6 +151,7 @@ pub struct ConversationContext {
     expected_project: Option<String>,
     current: Option<ConversationInput>,
     typed: Vec<String>,
+    asked_for_chrome: bool,
     open_ask: Option<OpenAsk>,
     /// The groups whose words that can hold, because a task asked for the plan.
     open_ask_from: Vec<FromGroup>,
@@ -196,6 +197,10 @@ impl ConversationContext {
                     .map(|message| message.text.clone())
                     .collect();
                 context.typed.reverse();
+                let said = (messages[..=end].iter().rev())
+                    .filter(|message| message.role == MessageRole::User)
+                    .map(|message| (message.text.as_str(), message.typed));
+                context.asked_for_chrome = crate::chrome_helper::asked_for_chrome(said);
                 context
             })
     }
@@ -349,6 +354,11 @@ impl ConversationContext {
     /// the three and is left out: its words can be the AI's or somebody else's.
     pub fn typed_lately(&self) -> &[String] {
         &self.typed
+    }
+    /// Whether the person asked for the browser in their own words, and the current message
+    /// goes with that. It is the only way to the Chrome window while web search is off.
+    pub fn asked_for_chrome(&self) -> bool {
+        self.asked_for_chrome
     }
     /// The plan for a workflow this chat was still to have when the current
     /// message was sent, or the workflow the helper offered and that message

@@ -517,8 +517,8 @@ pub struct WorkspaceState {
     person_types: bool,
     /// As [`Self::queued_from_phone`], for words of something with a mark of its own.
     queued_pressed: std::collections::BTreeMap<(String, String), Option<FromGroup>>,
-    /// Such words that were stopped before they were sent. They go back into the message
-    /// box, and can be sent from there.
+    /// Such words that are in the message box, and can be sent from there: they were stopped
+    /// before they were sent, or a screen put them there.
     stopped_pressed: std::collections::BTreeMap<(String, String), FromGroup>,
     /// Where the words come from that are sent now, when nobody types them.
     pressed: Pressed,

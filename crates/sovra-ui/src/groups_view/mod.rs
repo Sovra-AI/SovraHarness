@@ -806,7 +806,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         self.groups_form.pending_invite_target = Some(target);
-        self.groups_form.copy_pending = sent(command, cx);
+        self.groups_form.copy_pending = self.sent_to_shown(command, cx);
         if !self.groups_form.copy_pending {
             self.groups_form.pending_invite_target = None;
         }
@@ -821,7 +821,7 @@ impl ModelsView {
         cx: &mut Context<Self>,
     ) {
         self.groups_form.pending_short_code_target = Some(target);
-        if !sent(command, cx) {
+        if !self.sent_to_shown(command, cx) {
             self.groups_form.pending_short_code_target = None;
         }
         self.groups_form.copied_code = None;
@@ -966,7 +966,7 @@ impl ModelsView {
     pub(super) fn submit_rename_group(&mut self, cx: &mut Context<Self>) {
         let next = value(&self.groups_form.rename_input, cx);
         if !next.is_empty() {
-            send(GroupCommand::Rename { name: next }, cx);
+            self.sent_to_shown(GroupCommand::Rename { name: next }, cx);
         }
         self.groups_form.editing_name = false;
         cx.notify();
@@ -978,14 +978,11 @@ impl ModelsView {
         };
         let text = value(&self.groups_form.correction, cx);
         if !text.is_empty() {
-            send(
-                GroupCommand::Correct {
-                    details: vec![id],
-                    text,
-                },
-                cx,
-            );
-            self.groups_form.correction_sent = Some(id);
+            let correct = GroupCommand::Correct {
+                details: vec![id],
+                text,
+            };
+            self.groups_form.correction_sent = self.sent_to_shown(correct, cx).then_some(id);
         }
         cx.notify();
     }
@@ -1026,17 +1023,16 @@ impl ModelsView {
             .unwrap_or_else(|| self.groups.starting_page().tab())
     }
 
-    pub(super) fn current_space(&self) -> Space {
+    /// Who gets what is shared from this page. `None` when one person is chosen and Sovra
+    /// cannot tell who you are in the group, so that it never becomes everyone.
+    pub(super) fn current_space(&self) -> Option<Space> {
         match (
             self.groups_form.share_department,
             self.groups_form.share_with,
         ) {
-            (Some(id), _) => Space::Department { id },
-            (None, Some(person)) => self
-                .groups
-                .my_person()
-                .map_or(Space::Group, |me| Space::pair(me, person)),
-            (None, None) => Space::Group,
+            (Some(id), _) => Some(Space::Department { id }),
+            (None, Some(person)) => (self.groups.my_person()).map(|me| Space::pair(me, person)),
+            (None, None) => Some(Space::Group),
         }
     }
 
@@ -1469,8 +1465,8 @@ impl ModelsView {
                         .ghost()
                         .disabled(self.groups.network.checking)
                         .accessibility_label("Sync with group computers now")
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            send(GroupCommand::CheckNow, cx);
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.sent_to_shown(GroupCommand::CheckNow, cx);
                         })),
                     )
                     .child(
@@ -1527,23 +1523,50 @@ pub(super) fn send(command: GroupCommand, cx: &mut Context<ModelsView>) {
     let _ = sent(command, cx);
 }
 
+/// Whether `command` went out. One that is about a group has to name it, with
+/// [`ModelsView::sent_to_shown`] or [`sent_in`]: the runtime may be showing another
+/// group by now than the page that was pressed.
 pub(super) fn sent(command: GroupCommand, cx: &mut Context<ModelsView>) -> bool {
+    if command.needs_a_group() {
+        tracing::error!("a group command without its group was not sent");
+        debug_assert!(false, "name the group of {command:?}");
+        return false;
+    }
     cx.global::<RuntimeClient>()
         .0
         .send(Command::Group(command))
         .is_ok()
 }
 
+/// Sends to the group that was on the page when it was drawn. Without one, nothing is sent.
+pub(super) fn sent_in(
+    drawn: Option<GroupId>,
+    command: GroupCommand,
+    cx: &mut Context<ModelsView>,
+) -> bool {
+    let command = Box::new(command);
+    drawn.is_some_and(|group| sent(GroupCommand::In { group, command }, cx))
+}
+
 impl ModelsView {
+    /// The group this page shows.
+    pub(super) fn shown_group(&self) -> Option<GroupId> {
+        self.groups.group.as_ref().map(|shown| shown.group)
+    }
+
     /// Sends to the group this page shows. Another one may have been asked for since, and
     /// what was written here is not for that one.
     pub(super) fn sent_to_shown(&self, command: GroupCommand, cx: &mut Context<Self>) -> bool {
-        let Some(shown) = &self.groups.group else {
-            return false;
+        sent_in(self.shown_group(), command, cx)
+    }
+
+    /// Answers the check of the pictures, or stops joining. The computer that lets somebody
+    /// in does that for a group; the one that joins has none on its page yet.
+    pub(super) fn send_for_pairing(&self, command: GroupCommand, cx: &mut Context<Self>) {
+        match self.shown_group() {
+            Some(group) => sent_in(Some(group), command, cx),
+            None => sent(command, cx),
         };
-        let group = shown.group;
-        let command = Box::new(command);
-        sent(GroupCommand::In { group, command }, cx)
     }
 }
 

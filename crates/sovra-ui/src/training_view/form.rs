@@ -6,10 +6,13 @@
 
 use std::path::PathBuf;
 
-use sovra_core::training::{
-    Architecture, HardwareInfo, KnowledgeOverview, LibraryModel, LocalOptimizer, LrSchedule,
-    MAX_NAME_CHARS, MAX_TEXT_BYTES, MIN_TEXT_BYTES, SAMPLE_TEXT, TrainingBase, TrainingError,
-    TrainingPlan, TrainingPreset, TrainingSettings, TrainingSource, check_name,
+use sovra_core::{
+    group::GroupId,
+    training::{
+        Architecture, HardwareInfo, KnowledgeOverview, LibraryModel, LocalOptimizer, LrSchedule,
+        MAX_NAME_CHARS, MAX_TEXT_BYTES, MIN_TEXT_BYTES, SAMPLE_TEXT, TrainingBase, TrainingError,
+        TrainingGroup, TrainingPlan, TrainingPreset, TrainingSettings, TrainingSource, check_name,
+    },
 };
 
 use super::knobs::read_settings;
@@ -27,6 +30,18 @@ pub(super) enum SourceChoice {
     Knowledge,
 }
 
+/// The person's answer to Train with my group.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum GroupChoice {
+    /// Nothing pressed yet: with the group this computer is in, when it is in one.
+    #[default]
+    NotAsked,
+    Off,
+    /// Switched on, and not said yet with which of several groups.
+    Which,
+    With(GroupId),
+}
+
 /// The facts a choice is weighed against: this computer, the library, and how
 /// much text has been pasted.
 #[derive(Clone, Copy)]
@@ -35,7 +50,10 @@ pub(super) struct Facts<'a> {
     pub models: &'a [LibraryModel],
     pub pasted_bytes: usize,
     pub pasted_blank: bool,
-    pub in_group: bool,
+    /// Every group this computer is in.
+    pub groups: &'a [TrainingGroup],
+    /// "My group" can mean more than one, so the person has to say which.
+    pub several: bool,
     /// What is marked OK to train on, once the runtime has read it.
     pub knowledge: Option<&'a KnowledgeOverview>,
 }
@@ -52,8 +70,7 @@ pub(super) struct Form {
     pub settings: TrainingSettings,
     /// Why the typed expert fields cannot be used, when they cannot.
     pub settings_error: Option<String>,
-    /// The person's own answer to Train with my group; `None` follows the default.
-    pub group_choice: Option<bool>,
+    pub group_choice: GroupChoice,
     /// Set by the first deliberate choice, after which a late hardware report no
     /// longer changes the starting point.
     pub customised: bool,
@@ -62,7 +79,7 @@ pub(super) struct Form {
 impl Form {
     /// The sample, the model this computer is comfortable with, and Balanced.
     pub(super) fn new(hardware: &HardwareInfo) -> Self {
-        let plan = TrainingPlan::recommended(hardware, false);
+        let plan = TrainingPlan::recommended(hardware, None);
         let preset = plan.preset.unwrap_or(TrainingPreset::Balanced);
         Self {
             source: SourceChoice::Sample,
@@ -72,7 +89,7 @@ impl Form {
             last_preset: preset,
             settings: plan.settings,
             settings_error: None,
-            group_choice: None,
+            group_choice: GroupChoice::NotAsked,
             customised: false,
         }
     }
@@ -232,10 +249,49 @@ impl Form {
             .is_some_and(|architecture| architecture.group_capable())
     }
 
-    /// Train with my group: on by default for anyone in a group, and never for a
-    /// model too large for the group's computers.
-    pub(super) fn with_group(&self, facts: Facts<'_>) -> bool {
-        facts.in_group && self.group_choice.unwrap_or(true) && self.group_capable(facts.models)
+    /// The group the run would be with: the only one, unless the person switched it off,
+    /// or the one they chose by name. Never one of several that they did not choose, and
+    /// none for a model too large for a group's computers.
+    pub(super) fn group<'a>(&self, facts: Facts<'a>) -> Option<&'a TrainingGroup> {
+        if !self.group_capable(facts.models) {
+            return None;
+        }
+        match self.group_choice {
+            GroupChoice::NotAsked if facts.several => None,
+            GroupChoice::NotAsked => facts.groups.first(),
+            GroupChoice::Off | GroupChoice::Which => None,
+            GroupChoice::With(id) => facts.groups.iter().find(|group| group.id == id),
+        }
+    }
+
+    /// Whether the person still has to say which group they mean.
+    pub(super) fn asks_which(&self, facts: Facts<'_>) -> bool {
+        self.group_choice == GroupChoice::Which
+            && !facts.groups.is_empty()
+            && self.group_capable(facts.models)
+    }
+
+    /// The switch. Only one group: that one. More: the person is asked which.
+    pub(super) fn switch_group(&mut self, on: bool, facts: Facts<'_>) {
+        self.group_choice = match facts.groups {
+            [only] if on && !facts.several => GroupChoice::With(only.id),
+            _ if on => GroupChoice::Which,
+            _ => GroupChoice::Off,
+        };
+    }
+
+    /// Keeps the answer true while groups come and go. It falls back to off, and never to
+    /// another group.
+    pub(super) fn follow_groups(&mut self, groups: &[TrainingGroup], several: bool) {
+        let gone = match self.group_choice {
+            GroupChoice::NotAsked => several,
+            GroupChoice::Which => groups.is_empty(),
+            GroupChoice::With(id) => groups.iter().all(|group| group.id != id),
+            GroupChoice::Off => false,
+        };
+        if gone {
+            self.group_choice = GroupChoice::Off;
+        }
     }
 
     fn name(&self, typed: &str, models: &[LibraryModel]) -> String {
@@ -314,10 +370,11 @@ impl Form {
         if let Err(error) = check_name(&self.name(typed_name, facts.models)) {
             return Some(error.to_string());
         }
-        self.settings
-            .validate(architecture)
-            .err()
-            .map(|error| error.to_string())
+        if let Err(error) = self.settings.validate(architecture) {
+            return Some(error.to_string());
+        }
+        (self.asks_which(facts))
+            .then(|| "Choose which group to train with, or switch it off.".to_owned())
     }
 
     /// The plan Start sends. `pasted` is only called when pasted text is the
@@ -341,7 +398,7 @@ impl Form {
             source,
             preset: self.preset,
             settings: self.settings.clone(),
-            with_group: self.with_group(facts),
+            group: self.group(facts).map(|group| group.id),
         };
         plan.validate(architecture)
             .map_err(|error| error.to_string())?;

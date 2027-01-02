@@ -1,6 +1,6 @@
 //! Runs driven through the core ports, as the runtime drives them.
 
-use sovra_core::group::Bytes;
+use sovra_core::group::{Bytes, GroupId};
 use sovra_core::swarm::learn::scavenger::{GridCheckpoint, GridSettings};
 use sovra_core::training::{
     Architecture, LocalOptimizer, LrSchedule, REPEAT_PROBES, SAMPLE_TEXT, SourceKind,
@@ -66,7 +66,7 @@ fn plan(base: TrainingBase, settings: TrainingSettings) -> TrainingPlan {
         source: TrainingSource::Sample,
         preset: None,
         settings,
-        with_group: false,
+        group: None,
     }
 }
 
@@ -915,7 +915,7 @@ fn a_model_too_large_for_one_message_trains_here_only() {
     assert_eq!(session.progress().rounds, 0);
     // Asking to train it with the group is refused when the run is created.
     let mut shared = plan(TrainingBase::Fresh(BaseModel::Large), settings);
-    shared.with_group = true;
+    shared.group = Some(GroupId([1; 32]));
     assert!(
         engine()
             .create(&shared, &text, None, ContentHash::of(b"large shared"))

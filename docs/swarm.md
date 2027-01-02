@@ -129,7 +129,10 @@ uploads the model file, the GGUF and a short description to a saved bucket.
 
 `TrainingPlan` holds the name, `TrainingBase` (`Fresh(BaseModel)` or
 `Continue(ModelId)`), `TrainingSource` (`Sample`, `Text`, `File(PathBuf)`,
-`Knowledge`), an optional preset, `TrainingSettings` and `with_group`.
+`Knowledge`), an optional preset, `TrainingSettings` and `group`, the id of the one
+group the person chose. The plan summary inside the saved run keeps only whether there
+was one (`with_group`), so that its shape stays the same; the group itself stands
+beside it.
 Settings are whole numbers (thousandths or millionths) so plans compare
 exactly. `TrainingSettings::validate(architecture)` bounds every field and
 names the first one out of range; `TrainingSettings::recommended(preset,
@@ -274,17 +277,24 @@ Authorisation has three layers:
    both computers are in the group before the request and again after the
    reply.
 2. **Owner grant.** `TrainingState.sharing = Some(group)` is set only by
-   `Start(plan)` with `plan.with_group`, in memory. It is cleared by
-   `StopSharing`, finishing, a failed run, a change of group, or starting to
-   help another computer's run, and it is never saved or restored. A paused
-   run that is still shared blocks automatic helping, because helping would
-   clear that grant. `Status`, `Work` and `Submit` are served only while
+   `Start(plan)` with `plan.group`, or by `Resume` of a run that was started with
+   that group, in memory. It is cleared by `StopSharing`, finishing, a failed run,
+   leaving the group, or starting to help another computer's run. `RunGroup` beside
+   the saved run (`run-<id>.notes.json`) says which group that is: `With` its id
+   and name, `Alone`, `Left` once this computer is out of it, or `Unknown` for a run
+   of an earlier version whose plan says "with a group" and nothing else. Only
+   `With` can set the grant again, and only while `GroupTraining::standing` answers
+   that this computer is in that very group. The group on screen is never asked.
+   A paused run that is still shared blocks automatic helping. `Status`, `Work`
+   and `Submit` are served only while
    `sharing == Some(group)`, the phase is `Running` and both computers are
    still members; the check is repeated after the save and before an
    assignment leaves. The owner never runs work a peer supplies.
 3. **Helper permission.** `GroupRecord.help_train` (**Help the group train**)
    is persisted and changed only by `GroupCommand::SetTrainingHelp`. It is read
-   only by the helper's own scout, never on the serving side. The 0.5.0 field
+   for each group on its own, and only by the helper's own side: the scout asks the
+   computers of groups where it is on, and help that is going on stops when it is
+   turned off for that group. The 0.5.0 field
    `training_help` is kept in the record and read by nothing.
 
 A `TrainingTask` carries a recipe (`ByteBigramV1`, or `ByteModelV2` with the
@@ -318,11 +328,15 @@ group. The scout sends `Status` to group computers, four at a time, every
 3 seconds for computers seen online and every tenth look to all of them, and
 stops at the first `Running`. Conditions are checked again before the first
 packet. A peer that cannot decode the request (0.5.0 answers `Malformed`) is
-skipped for 10 minutes. `Help(device)` remains an explicit manual choice that
+skipped for 10 minutes. `Help { group, device }` remains an explicit manual choice that
 needs no permission.
 
 **Delivery.** A model is offered to a group when it was trained here and its
-card names that group. After export or `Share(id)` the owner sends `Announce`
+card names that group. `Share { model, group }` names the group the person chose;
+`LibraryModel::words` says whose words the model can hold, and it goes to no group
+that has not seen them. The `have` list of an `Offers` question names only models of
+the group that is asked, and `Received` is said only for those. After export or a
+share the owner sends `Announce`
 to each computer that has not got it, four at a time. Every member polls
 `Offers` at start, on `Load`, and every 30 seconds for computers seen online.
 A receiver builds a `ModelAssembly` from the card (valid card, its own group,
@@ -348,7 +362,8 @@ the ignored `reference_trainer` test measure real runs; see
 [Training: Measuring it](training.md#measuring-it). Runtime tests drive full runtimes through `Client`
 over an in-process group transport that also asserts every message fits the
 wire limit: consent and refusals, forged, replayed and stale results, a dropped
-helper, restart without sharing, automatic helping and its latch, delivery to
+helper, a restart that sends nothing before **Resume**, two groups on one computer
+(a run, its helpers, its model and its words stay in the chosen one), automatic helping and its latch, delivery to
 present and absent members, and refusal of a changed, oversized or wrong-group
 model. Separate-machine networks, large groups and group speed-up are not
 measured.

@@ -2390,8 +2390,22 @@ impl TrainingEngine for CountingEngine {
         Err(TrainingError::InvalidModel)
     }
 
-    fn restore(&self, _: &[u8]) -> Result<Box<dyn TrainingSession>, TrainingError> {
-        Err(TrainingError::InvalidCheckpoint)
+    /// Goes on with the saved rounds. What the helpers were still working on is given out
+    /// again.
+    fn restore(&self, checkpoint: &[u8]) -> Result<Box<dyn TrainingSession>, TrainingError> {
+        let saved: serde_json::Value =
+            serde_json::from_slice(checkpoint).map_err(|_| TrainingError::InvalidCheckpoint)?;
+        let plan = serde_json::from_value(saved["plan"].clone())
+            .map_err(|_| TrainingError::InvalidCheckpoint)?;
+        let mut session = LeaseSession::start(
+            plan,
+            saved["text"].as_str().unwrap_or_default(),
+            ContentHash::of(b"a run that was reopened"),
+            self.assignments.clone(),
+            self.slow_assign.clone(),
+        )?;
+        session.rounds_before = saved["rounds"].as_u64().unwrap_or_default();
+        Ok(Box::new(session))
     }
 
     fn work(&self, task: TrainingTask, worker: DeviceId) -> Result<TrainingResult, TrainingError> {
@@ -2416,6 +2430,8 @@ struct LeaseSession {
     plan: TrainingPlanSummary,
     text: String,
     cursor: usize,
+    /// Rounds from before the run was reopened.
+    rounds_before: u64,
     grid: GridSyncer,
     pending: BTreeMap<u64, LeaseBatch>,
     assignments: Arc<std::sync::atomic::AtomicU64>,
@@ -2443,6 +2459,7 @@ impl LeaseSession {
             plan,
             text: text.to_owned(),
             cursor: 0,
+            rounds_before: 0,
             grid,
             pending: BTreeMap::new(),
             assignments,
@@ -2495,7 +2512,7 @@ impl TrainingSession for LeaseSession {
 
     fn progress(&self) -> TrainingProgress {
         TrainingProgress {
-            rounds: u32::try_from(self.grid.round()).unwrap_or(u32::MAX),
+            rounds: u32::try_from(self.rounds_before + self.grid.round()).unwrap_or(u32::MAX),
             total_rounds: 10_000,
             tokens: self.grid.tokens(),
             loss_milli: None,
@@ -2504,8 +2521,10 @@ impl TrainingSession for LeaseSession {
 
     fn checkpoint(&self) -> Result<Vec<u8>, TrainingError> {
         serde_json::to_vec(&serde_json::json!({
-            "rounds": self.grid.round(),
+            "rounds": self.rounds_before + self.grid.round(),
             "next_lease": self.grid.next_lease(),
+            "plan": self.plan,
+            "text": self.text,
         }))
         .map_err(|_| TrainingError::Step)
     }
@@ -2718,7 +2737,7 @@ impl TrainedFamily {
         let outsider = Computer::start(&net, n + 2);
         mum.client
             .send(Command::Training(TrainingCommand::Start(Box::new(
-                training_plan(false),
+                training_plan(None),
             ))))
             .expect("start");
         mum.training(|state| state.phase == TrainingPhase::Running)
@@ -2755,7 +2774,7 @@ impl TrainedFamily {
         self.mum
             .client
             .send(Command::Training(TrainingCommand::Start(Box::new(
-                training_plan(true),
+                training_plan(Some(self.group)),
             ))))
             .expect("share selected text");
         self.paused = self
@@ -2778,10 +2797,10 @@ impl TrainedFamily {
     }
 }
 
-/// The Starter model on the built-in sample; `with_group` is the one explicit
-/// choice that lets the group's computers be given pieces of the text.
-fn training_plan(with_group: bool) -> TrainingPlan {
-    let mut plan = TrainingPlan::recommended(&HardwareInfo::default(), with_group);
+/// The Starter model on the built-in sample; `group` is the one explicit
+/// choice that lets that group's computers be given pieces of the text.
+fn training_plan(group: Option<sovra_core::group::GroupId>) -> TrainingPlan {
+    let mut plan = TrainingPlan::recommended(&HardwareInfo::default(), group);
     plan.base = sovra_core::training::TrainingBase::Fresh(BaseModel::Starter);
     plan.settings = sovra_core::training::TrainingSettings::recommended(
         sovra_core::training::TrainingPreset::Balanced,
@@ -2789,7 +2808,7 @@ fn training_plan(with_group: bool) -> TrainingPlan {
         sovra_core::training::SAMPLE_TEXT.len(),
         &HardwareInfo::default(),
     );
-    plan.with_group = with_group;
+    plan.group = group;
     plan
 }
 
@@ -2969,7 +2988,7 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
         panic!("expected the shared run's summary, got {status:?}");
     };
     assert_eq!(summary.base, BaseModel::Starter);
-    assert_eq!(summary.name, training_plan(true).name);
+    assert_eq!(summary.name, training_plan(None).name);
     assert_eq!(
         refusal(
             family
@@ -3058,8 +3077,7 @@ async fn group_training_help_starts_off_and_only_a_matching_update_is_saved() {
     // The owner's page shows who helped and how much.
     let helped = family.mum.training(|state| state.helped_rounds == 1).await;
     let dad = helped
-        .group
-        .as_ref()
+        .group(family.group)
         .expect("group")
         .peers
         .iter()
@@ -3129,10 +3147,10 @@ async fn a_packet_nobody_waited_for_is_taken_back() {
         .client
         .send(Command::Training(TrainingCommand::Load))
         .expect("load");
-    family.mum.training(|state| state.group.is_some()).await;
+    family.mum.training(|state| !state.groups.is_empty()).await;
     let holds_a_packet = |state: &TrainingState| {
         state
-            .group
+            .groups
             .iter()
             .flat_map(|group| &group.peers)
             .any(|peer| peer.helping)
@@ -3169,7 +3187,7 @@ async fn a_packet_nobody_waited_for_is_taken_back() {
             .expect("load");
         family
             .mum
-            .training(|state| state.group.is_some() && !holds_a_packet(state))
+            .training(|state| !state.groups.is_empty() && !holds_a_packet(state))
             .await;
     }
     slow.store(0, std::sync::atomic::Ordering::SeqCst);
@@ -3181,10 +3199,10 @@ async fn a_packet_nobody_waited_for_is_taken_back() {
         .client
         .send(Command::Training(TrainingCommand::Load))
         .expect("load");
-    let state = family.mum.training(|state| state.group.is_some()).await;
+    let state = family.mum.training(|state| !state.groups.is_empty()).await;
     assert!(
         state
-            .group
+            .groups
             .iter()
             .flat_map(|group| &group.peers)
             .all(|peer| !peer.helping),
@@ -3325,6 +3343,10 @@ async fn a_dropped_training_helper_does_not_change_the_saved_run() {
 #[path = "groups/training_together.rs"]
 mod training_together;
 
+mod training_two_groups;
+
+mod named_group;
+
 #[path = "groups/live_projects.rs"]
 mod live_projects;
 
@@ -3354,6 +3376,14 @@ impl Computer {
             _ => None,
         })
         .await
+    }
+}
+
+/// What the page sends: the command, with the group it is for.
+fn in_group(group: sovra_core::group::GroupId, command: GroupCommand) -> GroupCommand {
+    GroupCommand::In {
+        group,
+        command: Box::new(command),
     }
 }
 
@@ -3959,11 +3989,14 @@ async fn a_computer_can_be_in_several_groups_and_keeps_them_apart() {
     );
 
     // A note for the family, and one for work sent without leaving the page.
-    dad.send(GroupCommand::Share {
-        text: "Football practice moved to Thursday".into(),
-        about: Vec::new(),
-        with: None,
-    });
+    dad.send(in_group(
+        family,
+        GroupCommand::Share {
+            text: "Football practice moved to Thursday".into(),
+            about: Vec::new(),
+            with: None,
+        },
+    ));
     mum.knowledge(|details| has(details, "Football practice moved to Thursday"))
         .await;
     dad.send(GroupCommand::In {
@@ -4039,7 +4072,7 @@ async fn a_computer_can_be_in_several_groups_and_keeps_them_apart() {
     // Leaving one group leaves the other untouched and puts it on screen.
     dad.send(GroupCommand::Switch { group: work });
     dad.roster(|state| state.name == "Work").await;
-    dad.send(GroupCommand::Leave);
+    dad.send(in_group(work, GroupCommand::Leave));
     assert_eq!(
         names(&dad.groups(|groups| groups.len() == 1).await),
         [("Family", true)]
@@ -5099,11 +5132,14 @@ async fn live_group_audit_does_not_fork_across_two_groups() {
         computer_name: "Laptop".into(),
     });
     let work = mum.roster(|r| r.name == "Work").await;
-    mum.send(GroupCommand::Share {
-        text: "Work note".into(),
-        about: Vec::new(),
-        with: None,
-    });
+    mum.send(in_group(
+        work.group,
+        GroupCommand::Share {
+            text: "Work note".into(),
+            about: Vec::new(),
+            with: None,
+        },
+    ));
     mum.knowledge(|d| has(d, "Work note")).await;
     let summary = mum
         .wait(|event| match event {

@@ -5,7 +5,7 @@
 //!   owner.lock                 one Sovra window owns training
 //!   latest.json                the name of the current run's file
 //!   run-<64 hex>.train         a run: model, optimizer state and its text
-//!   run-<64 hex>.notes.json    that run's chart history and whether it finished
+//!   run-<64 hex>.notes.json    that run's chart history, its group and whether it finished
 //!   models/<64 hex>.model      a finished model, named by its content
 //!   models/<64 hex>.json       that model's card
 //! ```
@@ -22,7 +22,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sovra_core::training::{
     LibraryModel, MAX_DELIVERIES, MAX_LIBRARY_MODELS, MAX_MODEL_BYTES, MAX_TEXT_BYTES, ModelId,
-    TrainingError, TrainingMetrics, text_from_file_bytes,
+    RunGroup, TrainingError, TrainingMetrics, WordsOf, text_from_file_bytes,
 };
 
 use crate::private_storage::{private_directory, private_file};
@@ -47,6 +47,12 @@ pub(super) struct RunNotes {
     /// The library model this run was saved as.
     #[serde(default)]
     pub exported: Option<ModelId>,
+    /// The group the run is with. Nothing stands here beside a run of an earlier Sovra.
+    #[serde(default)]
+    pub group: Option<RunGroup>,
+    /// Which groups' words the run can hold, from what it learns from.
+    #[serde(default, skip_serializing_if = "WordsOf::is_empty")]
+    pub words_of: WordsOf,
 }
 
 pub(super) fn run_filename(run: &str) -> String {
