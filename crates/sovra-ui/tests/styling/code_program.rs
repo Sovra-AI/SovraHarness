@@ -589,7 +589,7 @@ fn web_search(desk: &Desk, on: bool, cx: &mut TestAppContext) {
             connections: Vec::new(),
             preferences,
         }))
-        .unwrap();
+        .expect("the window listens");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(16));
     cx.run_until_parked();
