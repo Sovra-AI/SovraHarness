@@ -21,6 +21,8 @@ use sovra_ui::{Shell, design};
 
 #[path = "groups/answer_details.rs"]
 mod answer_details;
+#[path = "groups/which_group.rs"]
+mod which_group;
 
 /// Rosters are folded for real; only signature checking is waived in this UI test.
 struct AcceptAll;
