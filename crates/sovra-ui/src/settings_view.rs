@@ -35,17 +35,6 @@ const CONTEXT_STARTERS: [(&str, &str); 3] = [
     ),
 ];
 
-pub(crate) fn connection_section(
-    id: &'static str,
-    title: &'static str,
-    description: &'static str,
-    cx: &App,
-) -> impl gpui_kit::ParentElement + IntoElement + use<> {
-    settings_section(id, title, description, cx)
-        .p(design::tokens(cx).space.medium)
-        .sovra_surface(Surface::Matte, cx)
-}
-
 pub(crate) fn settings_section(
     id: &'static str,
     title: &'static str,
@@ -1265,7 +1254,7 @@ impl ModelsView {
                         })),
                 )
                 .child(caption(
-                    "Lets compatible models search the internet when you ask about today's news, weather, or recent events.",
+                    "Lets Sovra search the internet for you in chat, in Code and in scheduled tasks, for things like today's news or the weather. While this is off, scheduled tasks that look something up wait and send nothing, and a task that runs by itself never opens Chrome. In a chat, Sovra opens Chrome only when you ask for the browser or give a web address to open. Plugins and services you connected keep working.",
                     cx,
                 )),
         )
@@ -1343,16 +1332,33 @@ impl ModelsView {
                     cx,
                 ));
         }
-        v_flex()
-            .id(if router { "settings-key-form" } else { "provider-key-form" })
-            .test_support()
-            .role(gpui_kit::Role::ScrollView)
-            .aria_label("API key setup")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .max_w(t.layout.reading_width)
-            .gap(t.space.medium)
+        let form_id = if router {
+            "settings-key-form"
+        } else {
+            "provider-key-form"
+        };
+        let form_root = if self.connections_page {
+            v_flex()
+                .id(form_id)
+                .test_support()
+                .aria_label("API key setup")
+                .w_full()
+                .min_w_0()
+                .max_w(t.layout.reading_width)
+                .gap(t.space.medium)
+        } else {
+            v_flex()
+                .id(form_id)
+                .test_support()
+                .role(gpui_kit::Role::ScrollView)
+                .aria_label("API key setup")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .max_w(t.layout.reading_width)
+                .gap(t.space.medium)
+        };
+        form_root
             .child(
                 div()
                     .sovra_text(TextRole::SectionTitle, cx)
@@ -1459,7 +1465,7 @@ impl ModelsView {
                             view.open_model_home(cx);
                         }))
                     })
-                    .child(back_button(cx)),
+                    .children((!self.connections_page).then(|| back_button(cx))),
             )
             .child(steps)
             .child(caption(

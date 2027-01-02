@@ -12,8 +12,8 @@ the desktop protocol they implement.
 
 ## Install the phone app
 
-In Sovra on Windows, macOS or Linux, open **Connections → Sovra on your phone** and
-choose **Install on Android** or **Install on iPhone or iPad**. You can also open
+In Sovra on Windows, macOS or Linux, open **Connections** (scroll to **Sovra on your
+phone** at the bottom) and choose **Install on Android** or **Install on iPhone or iPad**. You can also open
 the matching skill or use `/install-android` or `/install-iphone`. Chat checks the
 latest stable public release and shows a code to scan with your phone's camera.
 If you can't scan it, choose **Copy install link** and open the link on your phone.
@@ -559,17 +559,21 @@ new phone is being paired. `query.kind` is one of:
 | `knowledge_item` | `part` (`about_you`, `folders` or `people`), `id` | One detail with its original wording, its earlier versions and the one that stands now, one folder with its problems, or one person. |
 | `knowledge_search` | `query` (1–200 characters) | `{query, items, note}`, up to 40 results, best first, in the order of the computer's own search box. |
 | `knowledge_change` | `change` | `{ok: true, message, id}`. What a phone may change is listed under [Knowledge](#knowledge). |
-| `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words; `time_zone` |
-| `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, highlights, placeholder, examples, capabilities, connector, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. `highlights` lists concise plain-language capability bullets, and `placeholder` is an optional greyed-out example prompt without the leading shortcut (`null` for no-input actions). `capabilities` lists `{label, detail, draft}` sub-destinations when a skill has distinct pages (all eight pages for `groups`; `[]` for single-purpose skills). `connector` is `null` or a `ConnectorSetup` object showing live status and steps. New fields are optional for older computers. `examples` retains resolvable drafts including the shortcut for older clients. A desktop action runs on the computer when submitted. |
+| `connections` | none | The Connections page in short: summary counts, `needs_you`, `linked`, and `groups` (unlinked items + `upcoming` coming-soon items). See [Connections](#connections). |
+| `connections_search` | `query` (0–200 characters) | `{query, matches, upcoming}` matching everyday words, linked names, and known apps (`because_of`, `app`). |
+| `connection_detail` | `connection` (kind slug) | Secret-free detail view for one connection kind (`ai_providers`, `local_ai`, `whatsapp`, `telegram`, `google`, `microsoft`, `github`, `notebooklm`, `storage`, `mcp`), including `computer_only_note` and capability flags. |
+| `connection_change` | `change` | `{ok: true, message}`. What a phone may change is listed under [Connections](#connections). |
+| `schedules` | none | `schedules`: `[{id, name, cadence, next, status: "active"\|"paused", last}]` in the Schedules page's own words, so `next` is "Waiting: web search is off" for a task that waits for that switch; `time_zone` |
+| `skills` | none | `skills`: `[{name, title, description, argument_hint, workspace, aliases, help, highlights, placeholder, examples, capabilities, connector, desktop_action}]`, enabled ones only. `workspace` is the plugin id or `null`. `highlights` lists concise plain-language capability bullets, and `placeholder` is an optional greyed-out example prompt without the leading shortcut (`null` for no-input actions). `capabilities` lists `{label, detail, draft}` sub-destinations when a skill has distinct pages (all nine pages for `groups`; `[]` for single-purpose skills). `connector` is `null` or a `ConnectorSetup` object showing live status and steps. New fields are optional for older computers. `examples` retains resolvable drafts including the shortcut for older clients. A desktop action runs on the computer when submitted. |
 | `groups` | none | `summary` is plain text with up to 20 group names or guidance when empty, loading or unavailable. Request only for Groups help on computers that supply the skill’s `help` field. |
 | `connector_status` | `connector`, `skill` | `connector`: a `ConnectorSetup` object (`id`, `skill`, `title`, `kind`, `phase`, `ready`, `can_install_in_chat`, `summary`, `action_label`, `fallback_tab`, `fallback_label`, `percent`, `error`, `steps`). Read-only. Rejects unknown connectors or invalid skill slugs. Voice reflects the computer’s built-in Voice readiness. The database and Raspberry Pi cards require the matching official GitHub source. If another plugin uses the same ID, the card shows `needs_setup` and directs the person to Plugins with `can_install_in_chat` set to false. |
 | `install_connector` | `connector`, `skill` | Starts installing or connecting an allowlisted built-in connector (`chrome`, `google`, `microsoft`, `github`, `supabase`, `raspberry-pi`) and returns the updated `connector` object. A second request during setup returns progress for the requested skill. Never accepts URLs, commands, or credentials. If a reply is lost, read `connector_status` and never replay installation automatically. |
 | `groups_overview` | none | Window-independent summary of all groups (`id`, `name`, `role`, `can_share`, `can_borrow_ai`, `online_peers`, `total_peers`, `unread`, `circles`, `others`), reachability, and pending pairing state. See [groups-overview.json](../crates/sovra-core/src/remote_control/fixtures/groups-overview.json). |
 | `group_detail` | `group` (hex `GroupId`), optional `filter` (`all`\|`notes`\|`files`\|`projects`\|`helpers`), `limit`, `before` | Paginated unified `Shared` feed items, member roster with device presence, circles, pending invites, and AI/federated switches for one group, even when the desktop window is closed. See [group-detail.json](../crates/sovra-core/src/remote_control/fixtures/group-detail.json). |
-| `group_mutate` | `action` (`PhoneGroupAction`) | Validated mutations against `GroupRuntime`: create, join by link or code, confirm SAS, create/cancel invite (returning `sovra://join/…` directly to the phone), share note/chat/file chunk, correct, agree, withdraw, erase, save item locally, change role, edit circle, remove member, toggle AI settings, ask group, and mark seen. See [group-mutate.json](../crates/sovra-core/src/remote_control/fixtures/group-mutate.json). |
+| `group_mutate` | `action` (`PhoneGroupAction`) | Validated mutations against `GroupRuntime`: create, join by link or code, confirm SAS, create/cancel invite (returning `sovra://join/…` directly to the phone; without a `group` it is for the only group this computer is in, and is refused with more than one), share note/chat/file chunk, correct, agree, withdraw, erase, save item locally, change role, edit circle, remove member, toggle AI settings, ask group, and mark seen. See [group-mutate.json](../crates/sovra-core/src/remote_control/fixtures/group-mutate.json). |
 | `group_file_chunk` | `group` (hex `GroupId`), `op` (hex `OpHash`), `offset` | Streams one decrypted chunk of a shared group file to the paired phone with bounds validation. |
 | `notifications` | `limit` (1–200, default 50) | `notifications`: `[{key, kind: "update"\|"schedule"\|"general"\|"agent", priority: "low"\|"normal"\|"high", title, body, at_ms, read, count, action: {label, detail}\|null}]` newest first; `unread` (the bell's count: unread normal and high items); `total`; `update`: `{current, status, summary}` or null |
-| `agents` | `limit` (1–200, default 50) | `agents`: one card per session started through Sovra, the ones that need the person first: `id`, `number` (the session's number on the Sessions page, or null), `title`, `project` (display name), `project_folder` (the matching project folder, including for shared names), `worktree` (Git worktree folder when known, also for manually opened worktrees. Only `own_copy` enables actions on a Sovra copy), `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `changing_now` (how many files it is changing in the request that is running; 0 when none runs), `shared_files`, `waiting` (messages for it that go out by themselves: steered ones at its next step, queued ones when its turn ends), `held` (messages held for the person to pass on: from other agents, or kept from a turn that was stopped), `next` (the message `send_waiting` sends, or null: `{id, held, text}`, where `text` is its full words made safe to show; a very long one ends with a sentence saying how many characters are not shown), `last_words` (the start of its last reply, always a string, possibly empty; for a `stuck` agent these are its words from before it got stuck, and `doing` says what went wrong, such as the model sending nothing for a while, so show `doing` first), `model` (the id of the model it uses, or null when it follows the project's), `thinking` (how much it thinks, in words such as `Think hard`), `asks` and, only for an agent started under an overall goal it shares with others, `feature` (`{id, goal}`: agents with the same `id` belong together, and `goal` is the goal in the person's words). Only an agent in its own copy (`own_copy` true) also has `to_bring_in` (its copy may hold work the project does not have: offer `bring_in`), `behind` (the project has work its copy was made before: offer `fit_to_project` as **Update this copy from the project**), `blocked` and `copy_note`. `blocked` is null, or why its work was not brought in the last time: `{kind, words, files, agents, question}`, where `kind` is `clash` (the project changed the same lines; offer `fit_to_project` as **Ask it to fit its work to the project**) or `unsaved` (the project folder has unsaved changes in files this work changes too), `words` is the sentence the window shows, `files` names up to 200 files, `agents` names up to 3 agents whose work caused a clash (empty for `unsaved`), and `question`, only for `unsaved`, is what to ask before `save_project_changes`. `question` is left out when a file cannot be shown exactly as it would be saved; then say the changes are saved at the computer. `copy_note` is null, or `{text, ok}`: how the last bring-in, save or request to update the copy went, in the window's words, with `ok` false when it did not work (such as a bring-in that stopped part way and was undone, so it can be tried again). Acts are answered before that work ends, so read the list again for it; a new try or other work clears it. An app that does not know `changing_now`, `waiting`, `held`, `next`, `model`, `thinking`, `feature` or the own-copy keys ignores them. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy, can_copy}`; `can_copy` is optional: true when an agent can be given its own copy of that project now, false when the folder has no starting point saved yet, and left out while the computer does not know), `helpers` (`{id, name}`, where a null id is Sovra's own; only helpers an agent can be started with now), `helpers_to_set_up` (optional; `{id, name, state, label}` for each helper that is not ready, with `state` `needs_sign_in` or `not_installed` and `label` the words to show; never offer these as a choice) and `loading`, true while the computer still reads its sessions |
+| `agents` | `limit` (1–200, default 50) | `agents`: one card per session started through Sovra, the ones that need the person first: `id`, `number` (the session's number on the Sessions page, or null), `title`, `project` (display name), `project_folder` (the matching project folder, including for shared names), `worktree` (Git worktree folder when known, also for manually opened worktrees. Only `own_copy` enables actions on a Sovra copy), `branch`, `helper`, `own_copy`, `state` (`needs_you`, `stuck`, `finished`, `working` or `quiet`), `label` (the word to show), `since_ms` (when it entered that state), `last_active_ms` (when the agent itself last did something, or null when the computer does not know), `doing`, `steps`, `plan` (`{done, total}` or null), `files_changed`, `changing_now` (how many files it is changing in the request that is running; 0 when none runs), `shared_files`, `waiting` (messages for it that go out by themselves: steered ones at its next step, queued ones when its turn ends), `held` (messages held for the person to pass on: from other agents, or kept from a turn that was stopped), `next` (the message `send_waiting` sends, or null: `{id, held, text}`, where `text` is its full words made safe to show; a very long one ends with a sentence saying how many characters are not shown), `last_words` (the start of its last reply, always a string, possibly empty; for a `stuck` agent these are its words from before it got stuck, and `doing` says what went wrong, such as the model sending nothing for a while, so show `doing` first), `model` (the id of the model it uses, or null when it follows the project's), `thinking` (how much it thinks, in words such as `Think hard`), `asks` and, only for an agent started under an overall goal it shares with others, `feature` (`{id, goal}`: agents with the same `id` belong together, and `goal` is the goal in the person's words). Only an agent in its own copy (`own_copy` true) also has `to_bring_in` (its copy may hold work the project does not have: offer `bring_in`), `behind` (the project has work its copy was made before: offer `fit_to_project` as **Update this copy from the project**), `blocked` and `copy_note`. `blocked` is null, or why its work was not brought in the last time: `{kind, words, files, agents, question}`, where `kind` is `clash` (the project changed the same lines; offer `fit_to_project` as **Ask it to fit its work to the project**), `unsaved` (the project folder has unsaved changes in files this work changes too) or `secret` (the work holds something that looks like a password or key in `files`; offer nothing but `bring_in` again, since bringing it in anyway is chosen at the computer; treat a kind you do not know like this one and show `words`), `words` is the sentence the window shows, `files` names up to 200 files, `agents` names up to 3 agents whose work caused a clash (empty otherwise), and `question`, only for `unsaved`, is what to ask before `save_project_changes`. `question` is left out when a file cannot be shown exactly as it would be saved, or holds something that looks like a password or key; then say the changes are saved at the computer. `copy_note` is null, or `{text, ok}`: how the last bring-in, save or request to update the copy went, in the window's words, with `ok` false when it did not work (such as a bring-in that stopped part way and was undone, so it can be tried again). Acts are answered before that work ends, so read the list again for it; a new try or other work clears it. An app that does not know `changing_now`, `waiting`, `held`, `next`, `model`, `thinking`, `feature` or the own-copy keys ignores them. Also `total`, `needs_you`, `working`, `projects` (`{folder, name, busy, can_copy}`; `can_copy` is optional: true when an agent can be given its own copy of that project now, false when the folder has no starting point saved yet, and left out while the computer does not know), `helpers` (`{id, name}`, where a null id is Sovra's own; only helpers an agent can be started with now), `helpers_to_set_up` (optional; `{id, name, state, label}` for each helper that is not ready, with `state` `needs_sign_in` or `not_installed` and `label` the words to show; never offer these as a choice) and `loading`, true while the computer still reads its sessions |
 | `folders` | `path` (optional; the person's own folder when left out) | The folders inside `path`, to choose where a project is or goes: `path`, `name`, `parent` (null at the top), `repository`, `folders` (`{path, name, repository}`, at most 500, by name, hidden ones left out), `more` when the list was cut, and `places` (`{path, name}`): the person's folder, where their projects are, other disks. Never files. A folder that cannot be opened is `invalid_request` with words for the person, or `storage_unavailable` when `path` was left out |
 | `outputs` | `chat` (chat or Code session id) | `outputs`, up to 200 saved results, newest first. Each has an id, title, kind, suggested file name and version timestamp. |
 | `output` | `chat`, `id`, `updated_at_ms`, `offset` | Up to 64 KiB of exported UTF-8 text. The reply echoes id, version and byte offset. Use `next` as the following offset until it is null. A missing item, wrong session, changed version or invalid offset is refused. A `static_website` result carries a JSON object with text files keyed by relative path and an `index.html` entry point. |
@@ -675,6 +679,44 @@ The checked examples are the `knowledge-*.json` files in
 [the home page](../crates/sovra-core/src/remote_control/fixtures/knowledge-home-response.json)
 and [a detail that was corrected](../crates/sovra-core/src/remote_control/fixtures/knowledge-item-corrected-response.json).
 
+### Connections
+
+A paired phone sees Connections and toggles safe settings, also while Sovra's window on
+the computer is closed. The answers come from runtime events observed before they reach
+the window, never from what is drawn. While Sovra is locked or signed out on the
+computer, requests are refused like every other request.
+
+Replies carry no API keys, tokens, passwords, client IDs, OAuth URLs, pairing codes,
+raw local commands, or `device_jid` values.
+
+`connection_change` takes one of these in `change`:
+
+| `do` | Fields | What it does |
+| --- | --- | --- |
+| `check_links` | none | Probes every linked service and reloads online storage checks. |
+| `reconnect_channel` | `channel` (`whatsapp` or `telegram`) | Reconnects an already-linked messaging channel. |
+| `set_whats_app_setting` | `setting` (`only_self_chat` or `auto_reply_enabled`), `on` | Updates a WhatsApp reply switch on a linked account. |
+| `set_telegram_setting` | `setting` (`only_owner` or `auto_reply_enabled`), `on` | Updates a Telegram reply switch on a linked account. |
+| `set_google_service` | `service`, `on` | Toggles an **already-granted** Google service. Refuses ungranted services so a phone never starts browser OAuth. |
+| `set_microsoft_service` | `service`, `on` | Toggles an **already-granted** Microsoft 365 service. Refuses ungranted services so a phone never starts browser OAuth. |
+| `set_notebook_lm_paused` | `paused` | Pauses or resumes a connected NotebookLM account without disconnecting. Mode, project ID, OAuth sign-in, secrets, deletes and sharing stay on the computer. |
+| `check_storage_place` | `id` | Checks a saved online storage place that already has its sign-in saved. |
+| `set_mcp_enabled` | `id`, `enabled` | Pauses or resumes an approved MCP server or already-installed local database. Refuses services waiting for command approval (`needs_approval`). |
+| `reconnect_mcp` | `id` | Reconnects an enabled MCP server in `connected`, `failed`, or `saved` state. |
+| `set_mcp_tool_enabled` | `id`, `tool`, `enabled` | Switches one known tool of an MCP server on or off. |
+
+There is no request to enter secrets or URLs, scan or generate pairing codes, start
+OAuth consent, approve or add local commands, download MySQL, or disconnect/unlink/remove
+any connection. Those stay on the computer. An unknown change or extra field is refused
+with `invalid_request`. An older computer refuses `connections` the same way, so phones
+show an update prompt with a link to open Connections on the computer.
+
+The checked examples are the `connections-*.json` files in
+[`fixtures/`](../crates/sovra-core/src/remote_control/fixtures/), such as
+[the home page](../crates/sovra-core/src/remote_control/fixtures/connections-home-response.json),
+[Google details](../crates/sovra-core/src/remote_control/fixtures/connections-detail-google-response.json),
+and [NotebookLM details](../crates/sovra-core/src/remote_control/fixtures/connections-detail-notebooklm-response.json).
+
 <a id="coding-agents"></a>
 
 ### Coding sessions
@@ -724,7 +766,7 @@ the steps first. See [Git on a project](coding-agents.md#how-projects-and-git-fi
 | `git` | `project`, `request` (new ID), `action` and review fields below | Reviews or updates a known project. Watch `agents.git` for progress and the outcome. |
 | `bring_in` | `agent` | **Bring into project** for a session in its own copy whose row has `to_bring_in` true. Nothing in the project changes when the work does not fit: `blocked` and `copy_note` then say why. There is no confirmation, as on the computer. Refused in plain words while it works or waits for the person, when it works in the project itself, and when there is nothing new to bring in. An older computer answers `invalid_request`; only offer it when the row has `to_bring_in` |
 | `fit_to_project` | `agent` | Sends the agent Sovra's own request to fit its work to the project (when `blocked.kind` is `clash`) or to update its copy from it (when `behind` is true), as the window's button does. Refused in plain words otherwise, and while it works. The conversation and `copy_note` show one plain line for the request |
-| `save_project_changes` | `agent`, `files` (exactly `blocked.files`) | **Save these changes** for a row whose `blocked.kind` is `unsaved` and that has a `question`. Show `question` (every file it saves, let it scroll) and send only after the person confirms it. The computer refuses any list other than the one it showed, any file it could not show as it is, and any time an agent works in the project folder itself; files the project keeps only on this computer are never listed. `copy_note` then says the changes are saved, and `bring_in` can be pressed again |
+| `save_project_changes` | `agent`, `files` (exactly `blocked.files`) | **Save these changes** for a row whose `blocked.kind` is `unsaved` and that has a `question`. Show `question` (every file it saves, let it scroll) and send only after the person confirms it. The computer refuses any list other than the one it showed, any file it could not show as it is or in which it saw a password or key, and any time an agent works in the project folder itself; files the project keeps only on this computer are never listed. `copy_note` then says the changes are saved, and `bring_in` can be pressed again |
 | `start` | `project`, `new_folder` (optional), `text`, `helper` (optional), `own_copy` | Starts a new one in `project`, any folder of the computer, or in a new folder of that name made inside it (then `own_copy` is false). With `own_copy` in a project whose `can_copy` is false the request is refused in plain words: only the person at the computer can agree to save a starting point. A `helper` listed in `helpers_to_set_up` is refused too |
 | `open_project` | `folder`, `new_folder` (optional) | Opens a folder, or a new one made inside it, as a project without a task |
 
@@ -842,6 +884,14 @@ The settings scroll on their own: beside the conversation in a wide window, abov
 narrower one or while a file is open. Above it, both are reported as tall as their content,
 so below the settings' window the two overlap on paper.
 
+Letting a file in that looks like it holds a password or key takes the person at the
+computer. A phone that presses **Bring in anyway…**, its yes, **Save these changes** when
+the question names such a file, or an `Include <path> anyway` box gets `invalid_request`
+with `Something in these files looks like a password or key. Look at them and finish this
+on the computer.` **Save a starting point** is answered `Saving a starting point puts this
+folder's files into the project's history. Answer this on the computer.` Nothing is sent
+or saved, and a question that was open stays open on the computer.
+
 The chat model and the Code project's model are named choices, the same way the
 permission list is. On the chat message box, a button named `<name>. Change the chat model`
 (`No chat model yet. Change the chat model` when none is in use) opens a `RadioGroup`
@@ -854,6 +904,18 @@ query resets the scroll position and page. An empty search result shows the
 Scroll the named view to reveal an offscreen choice before pressing it.
 Selecting **Chat** again keeps the picker open so a phone can return to the
 same search. **New chat** closes the picker and opens a fresh conversation.
+
+Beside it, while the computer is in a group, stands the
+[group this chat uses](groups.md#use-a-group-in-a-chat): a button whose name starts
+with `Just me.`, or `This chat can use the notes and documents <group> shares.` A
+phone that presses it, or a button of the offer under it, is told `Choose which group
+this chat uses on the computer.` Nothing changes then. A message sent from a phone
+does not use a group chosen on the computer. It uses the one group its project is
+shared with, or none. When this computer borrows an AI, such a message still goes only
+to the group the chat is set to, or to nobody.
+
+On **What may <group> ask about?**, a phone that presses the tick of a detail is told
+`Choose what this group may ask about on the computer.` Nothing changes then.
 
 Under More, while phone control is on, `Change the Code model` opens a `RadioGroup` named
 `Code session models`. Each choice is a `Button` named with the name a person would
@@ -2136,7 +2198,11 @@ trigger the computer's speakers, media players, or desktop browser.
 desktop window. Cards contain a title, status and bounded rows of visible
 labels. Each entry in `places` carries `name`, optional `area` and
 `description`, and optional valid `latitude`/`longitude` degree pairs
-(capped at 24 places and sharing the 64 KiB allowance). Paired Android apps
+(capped at 24 places and sharing the 64 KiB allowance). The AI chose the `name`, and a
+phone sends it as the person's message when they ask about the place, so a name such as
+`/pay-bills` arrives without its `/`. Such a message does not count as typed by the
+person, and neither does one that starts a skill Sovra did not make and still holds
+that skill's example from `examples` or `placeholder`. Paired Android apps
 render these places with OpenStreetMap tiles (cached for 7 days) and `geo:`
 intents; paired iOS apps render them with native MapKit maps and **Open in
 Maps**. The phone treats places and other cards as read-only content with no URLs

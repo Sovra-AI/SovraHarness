@@ -8,16 +8,17 @@ use gpui_kit::{
 };
 use sovra_core::{
     Command, Event, NavTab,
+    chat_group::{FromGroup, SeenBy},
     group::{ContentHash, DeviceId, GroupId},
     models::InterfaceScale,
     training::{
         BaseModel, BucketSettings, CopyState, Delivery, HardwareInfo, HelpingPhase,
         KnowledgeOrigin, KnowledgeOverview, LibraryModel, LrSchedule, MarkedSource, MetricPoint,
         ModelCard, ModelFacts, ModelHeader, ModelOrigin, ModelOutletState, Outlet, PoolSet,
-        RepeatCheck, RunSummary, SAMPLE_TEXT, TrainingBase, TrainingCommand, TrainingEngineKind,
-        TrainingEvent, TrainingGroup, TrainingHelp, TrainingMetrics, TrainingPeer, TrainingPhase,
-        TrainingPlan, TrainingPreset, TrainingProgress, TrainingSettings, TrainingSource,
-        TrainingState, Trial,
+        RepeatCheck, RunGroup, RunSummary, SAMPLE_TEXT, TrainingBase, TrainingCommand,
+        TrainingEngineKind, TrainingEvent, TrainingGroup, TrainingHelp, TrainingMetrics,
+        TrainingPeer, TrainingPhase, TrainingPlan, TrainingPreset, TrainingProgress,
+        TrainingSettings, TrainingSource, TrainingState, Trial, WordsOf,
     },
 };
 use sovra_runtime::Client;
@@ -30,6 +31,8 @@ const GIB: u64 = 1024 * 1024 * 1024;
 const GROUP: GroupId = GroupId([1; 32]);
 const HELPER: DeviceId = DeviceId([2; 32]);
 const AWAY: DeviceId = DeviceId([3; 32]);
+const WORK: GroupId = GroupId([4; 32]);
+const COLLEAGUE: DeviceId = DeviceId([5; 32]);
 
 fn reveal(window: &mut gpui_kit::Window, id: impl Into<ElementId>, cx: &mut gpui_kit::App) {
     let id = id.into();
@@ -178,6 +181,28 @@ fn group() -> TrainingGroup {
     }
 }
 
+fn work() -> TrainingGroup {
+    TrainingGroup {
+        id: WORK,
+        name: "Work".into(),
+        this_device: DeviceId([1; 32]),
+        peers: vec![TrainingPeer {
+            device: COLLEAGUE,
+            name: "Priya · Office PC".into(),
+            online: true,
+            helping: false,
+            rounds: 0,
+        }],
+    }
+}
+
+fn with_family() -> RunGroup {
+    RunGroup::With {
+        id: GROUP,
+        name: group().name,
+    }
+}
+
 fn model(tag: u8, base: BaseModel, name: &str, origin: ModelOrigin) -> LibraryModel {
     let header = ModelHeader {
         rounds: 300,
@@ -205,6 +230,7 @@ fn model(tag: u8, base: BaseModel, name: &str, origin: ModelOrigin) -> LibraryMo
         ),
         saved_at: format!("/test/training/models/{}/{tag}.model", "a".repeat(120)),
         delivery: Vec::new(),
+        words_of: WordsOf::default(),
     }
 }
 
@@ -442,12 +468,13 @@ fn every_part_of_the_training_page_fits_each_layout(cx: &mut TestAppContext) {
             })
             .expect("window open");
             let plan = started(&commands);
-            assert_eq!(plan, TrainingPlan::recommended(&hardware(), false));
+            assert_eq!(plan, TrainingPlan::recommended(&hardware(), None));
             nothing(&commands, "a pending start must not submit twice");
 
             state = TrainingState {
-                group: Some(group()),
+                groups: vec![group()],
                 sharing: Some(GROUP),
+                run_group: with_family(),
                 helped_rounds: 3,
                 models: library(),
                 outlets: copies(),
@@ -571,7 +598,7 @@ fn every_part_of_the_training_page_fits_each_layout(cx: &mut TestAppContext) {
 fn preset_starting_point_and_group_switch_change_the_plan(cx: &mut TestAppContext) {
     let (window, commands, events) = open(cx, DESK, ThemeMode::Light);
     let state = TrainingState {
-        group: Some(group()),
+        groups: vec![group()],
         models: library(),
         ..ready()
     };
@@ -593,7 +620,7 @@ fn preset_starting_point_and_group_switch_change_the_plan(cx: &mut TestAppContex
     .expect("window open");
     assert_eq!(
         started(&commands),
-        TrainingPlan::recommended(&hardware(), true)
+        TrainingPlan::recommended(&hardware(), Some(GROUP))
     );
 
     publish(&events, &state, cx);
@@ -622,7 +649,7 @@ fn preset_starting_point_and_group_switch_change_the_plan(cx: &mut TestAppContex
                 SAMPLE_TEXT.len(),
                 &hardware(),
             ),
-            with_group: false,
+            group: None,
         }
     );
 
@@ -638,7 +665,7 @@ fn preset_starting_point_and_group_switch_change_the_plan(cx: &mut TestAppContex
     let plan = started(&commands);
     assert_eq!(plan.base, TrainingBase::Continue(ContentHash([7; 32])));
     assert_eq!(plan.name, "Family stories, continued");
-    assert!(plan.with_group);
+    assert_eq!(plan.group, Some(GROUP));
     assert_eq!(
         plan.settings,
         TrainingSettings::recommended(
@@ -664,7 +691,155 @@ fn preset_starting_point_and_group_switch_change_the_plan(cx: &mut TestAppContex
     let plan = started(&commands);
     assert_eq!(plan.base, TrainingBase::Fresh(BaseModel::Large));
     assert_eq!(plan.name, "Big one");
-    assert!(!plan.with_group);
+    assert_eq!(plan.group, None);
+}
+
+#[gpui_kit::test]
+fn with_two_groups_training_goes_to_the_one_that_was_chosen_by_name(cx: &mut TestAppContext) {
+    for layout in SIZES {
+        let (window, commands, events) = open(cx, layout, ThemeMode::Light);
+        let state = TrainingState {
+            groups: vec![group(), work()],
+            models: library(),
+            ..ready()
+        };
+        publish(&events, &state, cx);
+        // Nobody is chosen for the person: one press trains on this computer alone.
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "training-group-switch", cx);
+            assert_eq!(
+                label(window, "training-group-switch"),
+                "Train with one of my groups: off"
+            );
+            assert!(window.try_find("training-group-which").is_none());
+            assert!(window.try_find("training-group-members").is_none());
+            assert_eq!(label(window, "training-start"), "Start training");
+            click(window, "training-start", cx);
+        })
+        .expect("window open");
+        assert_eq!(started(&commands).group, None);
+
+        // Switched on, it waits for a name.
+        publish(&events, &state, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            click(window, "training-group-switch", cx);
+            assert_eq!(
+                label(window, "training-group-switch"),
+                "Train with one of my groups: on"
+            );
+            reveal(window, "training-plan-problem", cx);
+            assert_eq!(
+                label(window, "training-plan-problem"),
+                "Choose which group to train with, or switch it off."
+            );
+            assert_eq!(window.find("training-start").disabled(), Some(true));
+            click(window, "training-start", cx);
+            for index in 0..2usize {
+                reveal(window, ("training-group-choice", index), cx);
+            }
+            assert_eq!(
+                label(window, ("training-group-choice", 1usize)),
+                "Train with Work"
+            );
+            click(window, ("training-group-choice", 1usize), cx);
+            assert_eq!(
+                label(window, ("training-group-choice", 1usize)),
+                "Train with Work: chosen"
+            );
+            assert_eq!(
+                label(window, "training-group-switch"),
+                "Train with Work: on"
+            );
+            assert!(window.try_find("training-plan-problem").is_none());
+            reveal(window, "training-group-members", cx);
+            assert!(label(window, "training-group-members").contains("in Work"));
+        })
+        .expect("window open");
+        nothing(&commands, "nothing starts before a group is chosen");
+
+        // The Groups page changes meanwhile: it is still Work, and the button says so.
+        let mut later = state.clone();
+        later.groups.reverse();
+        publish(&events, &later, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "training-start", cx);
+            assert_eq!(label(window, "training-start"), "Start training with Work");
+            click(window, "training-start", cx);
+        })
+        .expect("window open");
+        assert_eq!(started(&commands).group, Some(WORK));
+
+        // This computer leaves Work. The group that remains was not chosen.
+        later.groups = vec![group()];
+        publish(&events, &later, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, "training-group-switch", cx);
+            assert_eq!(
+                label(window, "training-group-switch"),
+                "Train with my group: off"
+            );
+            click(window, "training-start", cx);
+        })
+        .expect("window open");
+        assert_eq!(started(&commands).group, None);
+    }
+}
+
+/// A name as long as a group can have stays on the page, and its words switch too.
+#[gpui_kit::test]
+fn the_longest_name_of_a_group_fits_on_the_page(cx: &mut TestAppContext) {
+    for layout in SIZES {
+        let (window, _commands, events) = open(cx, layout, ThemeMode::Dark);
+        let mut long = work();
+        long.name = "The neighbours ".repeat(6)[..80].to_owned();
+        let state = TrainingState {
+            groups: vec![group(), long.clone()],
+            models: library(),
+            ..ready()
+        };
+        publish(&events, &state, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            click(window, "training-group-switch-words", cx);
+            click(window, ("training-group-choice", 1usize), cx);
+            reveal(window, "training-group-switch-words", cx);
+            reveal(window, "training-start", cx);
+            assert_eq!(
+                label(window, "training-start"),
+                format!("Start training with {}", long.name)
+            );
+            click(window, ("training-model-share", 1usize), cx);
+            reveal(window, ("training-share-with", 1usize), cx);
+            click(window, "training-group-switch-words", cx);
+            assert_eq!(label(window, "training-start"), "Start training");
+        })
+        .expect("window open");
+    }
+}
+
+/// Two groups, and one of them could not be opened today.
+#[gpui_kit::test]
+fn a_group_is_named_when_another_one_could_not_be_opened(cx: &mut TestAppContext) {
+    let (window, commands, events) = open(cx, DESK, ThemeMode::Dark);
+    let state = TrainingState {
+        groups: vec![work()],
+        group_missing: true,
+        ..ready()
+    };
+    publish(&events, &state, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        reveal(window, "training-group-switch", cx);
+        assert_eq!(
+            label(window, "training-group-switch"),
+            "Train with one of my groups: off"
+        );
+        click(window, "training-group-switch", cx);
+        assert_eq!(window.find("training-start").disabled(), Some(true));
+        click(window, ("training-group-choice", 0usize), cx);
+        assert_eq!(label(window, "training-start"), "Start training with Work");
+        click(window, "training-start", cx);
+    })
+    .expect("window open");
+    assert_eq!(started(&commands).group, Some(WORK));
 }
 
 #[gpui_kit::test]
@@ -672,7 +847,7 @@ fn advanced_edits_reach_the_plan_and_a_wrong_value_blocks_start(cx: &mut TestApp
     let (window, commands, events) = open(cx, DESK, ThemeMode::Dark);
     let state = ready();
     publish(&events, &state, cx);
-    let recommended = TrainingPlan::recommended(&hardware(), false);
+    let recommended = TrainingPlan::recommended(&hardware(), None);
     cx.update_window(window.into(), |_, window, cx| {
         assert!(window.try_find("training-setting-rounds").is_none());
         click(window, "training-advanced-toggle", cx);
@@ -926,10 +1101,11 @@ fn pasted_text_and_a_chosen_file_become_the_plans_source(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn live_metrics_and_run_controls_follow_the_runtime(cx: &mut TestAppContext) {
     let (window, commands, events) = open(cx, DESK, ThemeMode::Dark);
-    let plan = TrainingPlan::recommended(&hardware(), true);
+    let plan = TrainingPlan::recommended(&hardware(), Some(GROUP));
     let mut state = TrainingState {
-        group: Some(group()),
+        groups: vec![group()],
         sharing: Some(GROUP),
+        run_group: with_family(),
         helped_rounds: 3,
         ..running(&plan)
     };
@@ -974,6 +1150,7 @@ fn live_metrics_and_run_controls_follow_the_runtime(cx: &mut TestAppContext) {
     nothing(&commands, "a running run has nothing to resume");
 
     state.sharing = None;
+    state.run_group = RunGroup::Alone;
     publish(&events, &state, cx);
     cx.update_window(window.into(), |_, window, cx| {
         assert!(window.try_find("training-stop-sharing").is_none());
@@ -1044,11 +1221,171 @@ fn live_metrics_and_run_controls_follow_the_runtime(cx: &mut TestAppContext) {
     .expect("window open");
 }
 
+/// The page always says with whom a run is, and why it is with nobody.
+#[gpui_kit::test]
+fn a_run_says_which_group_it_is_with_and_why_it_goes_on_alone(cx: &mut TestAppContext) {
+    for layout in SIZES {
+        let (window, commands, events) = open(cx, layout, ThemeMode::Light);
+        let plan = TrainingPlan::recommended(&hardware(), Some(WORK));
+        let with_work = RunGroup::With {
+            id: WORK,
+            name: "Work".into(),
+        };
+        let run = |phase, sharing, run_group: &RunGroup| TrainingState {
+            phase,
+            groups: vec![group(), work()],
+            sharing,
+            run_group: run_group.clone(),
+            ..running(&plan)
+        };
+        let words = |state: &TrainingState, cx: &mut TestAppContext| {
+            publish(&events, state, cx);
+            cx.update_window(window.into(), |_, window, cx| {
+                reveal(window, "training-sharing-status", cx);
+                label(window, "training-sharing-status")
+            })
+            .expect("window open")
+        };
+
+        let helped = run(TrainingPhase::Running, Some(WORK), &with_work);
+        assert_eq!(
+            words(&helped, cx),
+            "Work can help with this training. 0 rounds have come from other computers."
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            assert!(label(window, "training-status").starts_with("Learning with Work"));
+            reveal(window, "training-stop-sharing", cx);
+            assert_eq!(
+                label(window, "training-stop-sharing"),
+                "Carry on without Work"
+            );
+        })
+        .expect("window open");
+
+        // Before Resume the person knows who gets pieces of the text, and can say no.
+        let paused = run(TrainingPhase::Paused, None, &with_work);
+        assert!(
+            words(&paused, cx).starts_with("This training is with Work. When you press Resume")
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            click(window, "training-stop-sharing", cx);
+        })
+        .expect("window open");
+        assert_eq!(take(&commands), TrainingCommand::StopSharing);
+
+        let not_open = run(TrainingPhase::Running, None, &with_work);
+        assert!(words(&not_open, cx).contains("could not open Work yet, so nothing is sent"));
+        let left = RunGroup::Left {
+            name: "Work".into(),
+        };
+        for phase in [TrainingPhase::Running, TrainingPhase::Paused] {
+            let left = words(&run(phase, None, &left), cx);
+            assert!(left.contains("not in Work any more, so nothing is sent there"));
+            let unknown = words(&run(phase, None, &RunGroup::Unknown), cx);
+            assert!(unknown.contains("did not note which one. So nothing is sent"));
+            cx.update_window(window.into(), |_, window, _| {
+                assert!(window.try_find("training-stop-sharing").is_none());
+            })
+            .expect("window open");
+        }
+        publish(
+            &events,
+            &run(TrainingPhase::Running, None, &RunGroup::Alone),
+            cx,
+        );
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("training-sharing-status").is_none());
+        })
+        .expect("window open");
+    }
+}
+
+#[gpui_kit::test]
+fn with_two_groups_a_model_goes_to_the_one_that_was_chosen_by_name(cx: &mut TestAppContext) {
+    for layout in SIZES {
+        let (window, commands, events) = open(cx, layout, ThemeMode::Dark);
+        let mut models = library();
+        // One that learned from saved work with the words of Work.
+        let mut minutes = model(6, BaseModel::Small, "Minutes", ModelOrigin::TrainedHere);
+        minutes.words_of.add(FromGroup {
+            group: WORK,
+            seen_by: SeenBy::Everyone,
+        });
+        models.push(minutes);
+        let state = TrainingState {
+            groups: vec![group(), work()],
+            models,
+            ..ready()
+        };
+        publish(&events, &state, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            let family = group().name;
+            assert_eq!(
+                label(window, ("training-model-delivery", 0usize)),
+                format!("On 1 of 2 computers in {family}")
+            );
+            assert_eq!(
+                label(window, ("training-model-delivery", 2usize)),
+                format!("Given to you by {family}")
+            );
+            assert!(window.try_find(("training-model-share", 0usize)).is_none());
+            click(window, ("training-model-share", 1usize), cx);
+            reveal(window, "training-share-which", cx);
+            reveal(window, ("training-share-with", 0usize), cx);
+            assert_eq!(
+                label(window, ("training-share-with", 1usize)),
+                "Share Garden letters with Work"
+            );
+        })
+        .expect("window open");
+        nothing(&commands, "nothing is shared before a group is chosen");
+        cx.update_window(window.into(), |_, window, cx| {
+            click(window, ("training-share-with", 1usize), cx);
+        })
+        .expect("window open");
+        assert_eq!(
+            take(&commands),
+            TrainingCommand::Share {
+                model: ContentHash([8; 32]),
+                group: WORK,
+            }
+        );
+
+        // Words of Work are not offered to the family.
+        publish(&events, &state, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            click(window, ("training-model-share", 3usize), cx);
+            reveal(window, ("training-share-with", 0usize), cx);
+            assert_eq!(
+                label(window, ("training-share-with", 0usize)),
+                "Share Minutes with Work"
+            );
+            assert!(window.try_find(("training-share-with", 1usize)).is_none());
+        })
+        .expect("window open");
+
+        // With only the family left, it stays here and the row says why.
+        let alone = TrainingState {
+            groups: vec![group()],
+            ..state
+        };
+        publish(&events, &alone, cx);
+        cx.update_window(window.into(), |_, window, cx| {
+            reveal(window, ("training-model-stays", 3usize), cx);
+            assert!(window.try_find(("training-model-share", 3usize)).is_none());
+            assert!(window.try_find("training-share-which").is_none());
+        })
+        .expect("window open");
+    }
+}
+
 #[gpui_kit::test]
 fn your_models_can_be_tried_shared_and_found(cx: &mut TestAppContext) {
     let (window, commands, events) = open(cx, DESK, ThemeMode::Light);
     let mut state = TrainingState {
-        group: Some(group()),
+        groups: vec![group()],
         models: library(),
         ..ready()
     };
@@ -1070,7 +1407,10 @@ fn your_models_can_be_tried_shared_and_found(cx: &mut TestAppContext) {
     .expect("window open");
     assert_eq!(
         take(&commands),
-        TrainingCommand::Share(ContentHash([8; 32]))
+        TrainingCommand::Share {
+            model: ContentHash([8; 32]),
+            group: GROUP,
+        }
     );
 
     publish(&events, &state, cx);
@@ -1241,7 +1581,7 @@ fn finished_models_go_to_your_bucket_and_to_ollama_when_you_choose(cx: &mut Test
 fn helping_your_group_shows_who_and_stops_on_request(cx: &mut TestAppContext) {
     let (window, commands, events) = open(cx, DESK, ThemeMode::Dark);
     let mut state = TrainingState {
-        group: Some(group()),
+        groups: vec![group()],
         ..ready()
     };
     publish(&events, &state, cx);
@@ -1253,7 +1593,13 @@ fn helping_your_group_shows_who_and_stops_on_request(cx: &mut TestAppContext) {
         click(window, ("training-help-peer", 1usize), cx);
     })
     .expect("window open");
-    assert_eq!(take(&commands), TrainingCommand::Help(AWAY));
+    assert_eq!(
+        take(&commands),
+        TrainingCommand::Help {
+            group: GROUP,
+            device: AWAY,
+        }
+    );
 
     // Help that was asked for by hand holds this computer until it is stopped.
     let peer = group().peers[1].clone();
@@ -1315,8 +1661,53 @@ fn helping_your_group_shows_who_and_stops_on_request(cx: &mut TestAppContext) {
     .expect("window open");
     assert_eq!(
         started(&commands),
-        TrainingPlan::recommended(&hardware(), true)
+        TrainingPlan::recommended(&hardware(), Some(GROUP))
     );
+}
+
+#[gpui_kit::test]
+fn with_two_groups_helping_says_in_which_one(cx: &mut TestAppContext) {
+    let (window, commands, events) = open(cx, DESK, ThemeMode::Light);
+    let mut state = TrainingState {
+        groups: vec![group(), work()],
+        ..ready()
+    };
+    publish(&events, &state, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        click(window, "training-advanced-toggle", cx);
+        reveal(window, ("training-help-peer", 2usize), cx);
+        assert_eq!(
+            label(window, ("training-help-peer", 2usize)),
+            "Help Priya · Office PC, in Work now"
+        );
+        click(window, ("training-help-peer", 2usize), cx);
+    })
+    .expect("window open");
+    assert_eq!(
+        take(&commands),
+        TrainingCommand::Help {
+            group: WORK,
+            device: COLLEAGUE,
+        }
+    );
+    state.helping = Some(TrainingHelp {
+        group: WORK,
+        peer: work().peers[0].clone(),
+        phase: HelpingPhase::Working,
+        accepted_rounds: 2,
+        progress: None,
+        run: None,
+        notice: None,
+    });
+    publish(&events, &state, cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            label(window, "training-helper-status"),
+            "Helping Priya · Office PC in Work · 2 rounds given"
+        );
+    })
+    .expect("window open");
 }
 
 mod real_models {

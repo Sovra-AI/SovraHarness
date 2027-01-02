@@ -578,7 +578,7 @@ impl CodeView {
                                     ),
                             ),
                         );
-                        let saved_text = text.clone();
+                        let (saved_text, saved_from) = (text.clone(), session_id.to_owned());
                         // Always in sight: everything a helper writes can be saved.
                         let mut under = design::action_row(cx).child(
                             design::button(("code-save-reply", index), "Save", cx)
@@ -587,10 +587,14 @@ impl CodeView {
                                 .icon(IconName::Bookmark)
                                 .accessibility_label("Save this answer to Saved work")
                                 .on_click(cx.listener(move |view, _, _, cx| {
+                                    let from_group = view.shell.upgrade().and_then(|shell| {
+                                        shell.read(cx).state.code.board.notes_from(&saved_from)
+                                    });
                                     let draft = sovra_core::artifacts::draft_from_reply(
                                         &saved_text,
                                         sovra_core::artifacts::ArtifactSource {
                                             author: "Sovra".into(),
+                                            from_group: from_group.map(Box::new),
                                             ..Default::default()
                                         },
                                         "Coding answer",

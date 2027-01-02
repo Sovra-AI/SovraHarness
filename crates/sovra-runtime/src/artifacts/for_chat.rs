@@ -1,6 +1,7 @@
 //! Only the current versions of linked items or work from this project’s chats. Never send a
 //! library dump, the original conversation, previous versions or local paths.
 use super::{ArtifactRuntime, COULD_NOT_OPEN};
+use crate::chat_group::TurnMark;
 use serde_json::{Value, json};
 use sovra_core::{
     Timestamp,
@@ -69,15 +70,18 @@ impl ArtifactRuntime {
         Self::set_project_link_in(library, book, project, id, linked, expected, now)
     }
 
+    /// The saved work of `project` that `turn` may read, and what to tell the AI about
+    /// the rest.
     pub(crate) async fn project_items(
         &self,
         project: &Project,
+        turn: &TurnMark,
         offset: usize,
         limit: usize,
         excerpt: usize,
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<(Vec<Value>, Option<String>), String> {
         if !project.is_active() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
         let chats: HashSet<_> = project.chats.iter().map(String::as_str).collect();
         let linked: HashSet<_> = project.artifact_ids.iter().map(String::as_str).collect();
@@ -89,11 +93,14 @@ impl ArtifactRuntime {
                 chats.contains(a.source.session_id.as_str()) || linked.contains(a.id.as_str())
             })
             .collect();
+        let left_out = turn.left_out(items.iter().map(|a| a.source.from_group()));
+        items.retain(|a| turn.allows(a.source.from_group()));
         items.sort_unstable_by_key(|a| (std::cmp::Reverse(a.updated_at), &a.id));
-        Ok(items
+        let items = items
             .into_iter()
             .skip(offset)
             .take(limit)
+            .filter(|a| turn.may_read(a.source.from_group()))
             .map(|a| {
                 let mut entry = json!({"id":a.id,"title":a.title,"kind":a.kind});
                 if excerpt > 0 {
@@ -103,11 +110,13 @@ impl ArtifactRuntime {
                 }
                 entry
             })
-            .collect())
+            .collect();
+        Ok((items, left_out))
     }
     pub(crate) async fn project_text(
         &self,
         project: &Project,
+        turn: &TurnMark,
         id: &str,
         offset: usize,
     ) -> Result<Value, String> {
@@ -118,6 +127,11 @@ impl ArtifactRuntime {
             .get(id)
             .filter(|a| project.includes_artifact(a))
             .ok_or("Choose saved work in this project.")?;
+        if !turn.may_read(item.source.from_group()) {
+            return Err(turn
+                .left_out([item.source.from_group()])
+                .unwrap_or_default());
+        }
         let text = &item.content;
         if !text.is_char_boundary(offset) {
             return Err("Use the next offset from the previous page.".into());
@@ -131,7 +145,7 @@ impl ArtifactRuntime {
 
 #[cfg(test)]
 mod tests {
-    use super::ArtifactRuntime;
+    use super::{ArtifactRuntime, TurnMark};
     use sovra_core::{
         Timestamp,
         artifacts::{ArtifactDraft, ArtifactKind, ArtifactSource},
@@ -158,23 +172,39 @@ mod tests {
             .unwrap();
         let mut book = ProjectBook::default();
         let initial = book.create("p", "Review", Timestamp(1)).unwrap();
-        assert!(library.project_text(&initial, &item.id, 0).await.is_err());
+        assert!(
+            library
+                .project_text(&initial, &TurnMark::default(), &item.id, 0)
+                .await
+                .is_err()
+        );
         let linked = library
             .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(2))
             .unwrap();
-        let page = library.project_text(&linked, &item.id, 0).await.unwrap();
+        let page = library
+            .project_text(&linked, &TurnMark::default(), &item.id, 0)
+            .await
+            .unwrap();
         assert_eq!(page["text"], item.content);
         let removed = library
             .set_project_link(&mut book, "p", &item.id, false, None, Timestamp(3))
             .unwrap();
-        assert!(library.project_text(&removed, &item.id, 0).await.is_err());
+        assert!(
+            library
+                .project_text(&removed, &TurnMark::default(), &item.id, 0)
+                .await
+                .is_err()
+        );
 
         library
             .set_project_link(&mut book, "p", &item.id, true, None, Timestamp(4))
             .unwrap();
         book.add_chat("p", "original", Timestamp(5)).unwrap();
         let both = book.get("p").unwrap();
-        let rows = library.project_items(both, 0, 10, 0).await.unwrap();
+        let (rows, _) = library
+            .project_items(both, &TurnMark::default(), 0, 10, 0)
+            .await
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["id"], item.id);
         library
@@ -187,10 +217,16 @@ mod tests {
         );
         let both = book.get("p").unwrap();
         library.delete(&item.id).await;
-        assert!(library.project_text(both, &item.id, 0).await.is_err());
-        assert_eq!(
-            library.project_items(both, 0, 10, 0).await.unwrap().len(),
-            0
+        assert!(
+            library
+                .project_text(both, &TurnMark::default(), &item.id, 0)
+                .await
+                .is_err()
         );
+        let (rows, _) = library
+            .project_items(both, &TurnMark::default(), 0, 10, 0)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 0);
     }
 }

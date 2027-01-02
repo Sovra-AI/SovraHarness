@@ -75,6 +75,11 @@ when that word is a file path).
    offers one rule per unapproved part only when every part can be remembered
    and there are five or fewer. More than five, a background job, or any part
    that must always ask, and there is no **Always allow**.
+6. A [scheduled task](schedules.md#when-web-search-is-off) that runs while **Web
+   search** is off is asked about every command that reads a web page: `curl`, `wget`
+   and similar programs, and any command with a web address in it. A saved rule does
+   not cover it then, and the card has no **Always allow**. What a script or another
+   program you always allowed does by itself is not checked.
 
 The card has the colour of its state at its edge and says **Wants to run** over the
 whole command, which is never cut while you are asked. **Always allow** shows the rule

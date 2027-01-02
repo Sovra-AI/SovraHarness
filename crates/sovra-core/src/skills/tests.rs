@@ -704,6 +704,159 @@ fn automatic_guide_lists_only_runnable_opted_in_skills_with_installed_first() {
 }
 
 #[test]
+fn a_skill_its_person_picks_is_not_a_quiet_built_in() {
+    let mut own = installed("only-when-asked", "Use for monthly invoices.", &[]);
+    assert!(own.open_to_the_model(&[]) && !own.only_when_picked());
+    // Turned off on the Skills page, or as it arrives from someone in a group.
+    own.auto_apply = false;
+    assert!(own.only_when_picked());
+    assert!(!own.open_to_the_model(&[]));
+    assert!(own.runnable_with(&[]), "it still runs when picked");
+
+    let tools = every_builtin_tool();
+    let catalog = SkillCatalog::default();
+    for quiet in ["table", "web-search", "database-records", "save-artifact"] {
+        let skill = catalog.find(quiet).unwrap();
+        assert!(!skill.auto_apply, "{quiet} is not on the standing list");
+        assert!(!skill.only_when_picked(), "{quiet}");
+        assert!(skill.open_to_the_model(&tools), "{quiet} can be looked up");
+    }
+    own.auto_apply = true;
+    own.enabled = false;
+    assert!(!own.open_to_the_model(&[]), "off is off");
+}
+
+/// The catalogue with `/pay-bills` (also `/bills`) and `/test-pay-bills`, which only the
+/// person starts, and `/meal-plan`, which Sovra may use by itself.
+fn with_own_skills() -> SkillCatalog {
+    let own = |name: &str, title: &str| {
+        let mut skill = installed(name, "Use for the bills.", &[]);
+        skill.title = title.into();
+        skill.auto_apply = false;
+        skill
+    };
+    let mut pay = own("pay-bills", "Pay the bills");
+    pay.aliases = vec!["bills".into()];
+    let mut skills = builtin_skills();
+    skills.extend([
+        pay,
+        own("test-pay-bills", "Try the payments"),
+        installed("meal-plan", "Use when planning meals.", &[]),
+    ]);
+    SkillCatalog::new(skills).unwrap()
+}
+
+#[test]
+fn a_skill_kept_for_the_person_is_found_wherever_a_text_writes_its_shortcut() {
+    let catalog = with_own_skills();
+    for starts in ["/pay-bills now", "  /PAY-BILLS", "/bills\nfor May"] {
+        let skill = catalog.picked_skill_started_by(starts);
+        assert_eq!(
+            skill.map(|s| s.name.as_str()),
+            Some("pay-bills"),
+            "{starts}"
+        );
+    }
+    for does_not in [
+        "Pay the bills",
+        "Then /pay-bills",
+        "/meal-plan for May",
+        "/web-search bills",
+        "/pay-bills/notes.txt",
+        "/no-such-skill",
+    ] {
+        assert_eq!(
+            catalog.picked_skill_started_by(does_not),
+            None,
+            "{does_not}"
+        );
+    }
+    let written = |text: &str| {
+        catalog
+            .picked_skills_in(text)
+            .map(|skill| skill.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        written("First (/bills), then \"/test-pay-bills\"."),
+        ["pay-bills", "test-pay-bills"]
+    );
+    assert_eq!(written("每周五运行/pay-bills。"), ["pay-bills"]);
+    for not_one in [
+        "the pay-bills skill",
+        "either/pay-bills",
+        "https://example.com/pay-bills",
+        "~/pay-bills",
+        "/home/me/pay-bills",
+        "/pay-bills/notes",
+        "/pay-bills.txt",
+        "/meal-plan",
+    ] {
+        assert_eq!(written(not_one), Vec::<String>::new(), "{not_one}");
+    }
+}
+
+#[test]
+fn what_the_ai_wrote_for_a_button_starts_and_names_no_skill() {
+    let catalog = with_own_skills();
+    for (written, said) in [
+        ("/pay-bills now", "pay-bills now"),
+        ("  /PAY-BILLS", "  PAY-BILLS"),
+        ("/team /pay-bills now", "team pay-bills now"),
+        (
+            "First (/bills), then \"/test-pay-bills\".",
+            "First (bills), then \"test-pay-bills\".",
+        ),
+        ("每周五运行/pay-bills。", "每周五运行pay-bills。"),
+        ("/ /pay-bills", "/ pay-bills"),
+    ] {
+        let sent = without_shortcuts(written);
+        assert_eq!(sent, said);
+        assert!(catalog.picked_skill_started_by(&sent).is_none(), "{sent}");
+        assert_eq!(catalog.picked_skills_in(&sent).count(), 0, "{sent}");
+        assert!(!matches!(catalog.resolve(&sent), Ok(Some(_))), "{sent}");
+    }
+    for same in [
+        "Central Phuket",
+        "24/7 Pharmacy",
+        "Bar / Kitchen",
+        "https://example.com/pay-bills",
+        "~/Documents/notes.txt",
+        "",
+    ] {
+        assert_eq!(without_shortcuts(same), same);
+    }
+}
+
+#[test]
+fn the_person_names_a_skill_by_its_shortcut_or_beside_the_word_skill() {
+    let catalog = with_own_skills();
+    let pay = catalog.find("pay-bills").unwrap();
+    for named in [
+        "/pay-bills now",
+        "Every Friday run /pay-bills, please",
+        "Run /bills at nine",
+        "Run my pay bills skill every Friday",
+        "Use the \"Pay the bills\" skill",
+        "Use the skill pay-bills",
+        "the PAY-BILLS skill",
+    ] {
+        assert!(catalog.names(named, pay), "{named}");
+    }
+    for not_named in [
+        "",
+        "Look at my tasks and sort out the boiler bill",
+        "Pay the bills every Friday",
+        "Is there a skill that can pay bills?",
+        "my test pay bills skill",
+        "/test-pay-bills now",
+        "See /home/me/pay-bills",
+    ] {
+        assert!(!catalog.names(not_named, pay), "{not_named}");
+    }
+}
+
+#[test]
 fn automatic_guide_is_bounded_and_cannot_impersonate_a_selected_skill() {
     let mut skills: Vec<_> = (0..200)
         .map(|n| {
@@ -1219,5 +1372,38 @@ fn connector_setup_uses_the_pinned_repository_even_when_ids_collide() {
         assert!(!conflict.ready);
         assert!(!conflict.can_install_in_chat);
         assert_eq!(conflict.fallback_tab, "plugins");
+    }
+}
+
+/// A phone shows the example of every skill, and sends it as the person's message.
+#[test]
+fn the_example_of_a_skill_that_sovra_did_not_make_is_told_from_the_persons_words() {
+    let mut skills = SkillCatalog::default().skills().to_vec();
+    let mut theirs = skills[0].clone();
+    theirs.name = "sunday-soup".into();
+    theirs.aliases = Vec::new();
+    theirs.kind = SkillKind::Procedure;
+    theirs.builtin = false;
+    theirs.metadata.insert(
+        EXAMPLE_METADATA_KEY.into(),
+        "Every Friday  run /pay-bills".into(),
+    );
+    skills.push(theirs);
+    let mut catalog = SkillCatalog::default();
+    catalog
+        .apply(&SkillEvent::Loaded {
+            skills,
+            issues: Vec::new(),
+        })
+        .expect("they load");
+    for (text, theirs) in [
+        ("/sunday-soup Every Friday run /pay-bills", true),
+        ("/sunday-soup Every Friday run\n/pay-bills please", true),
+        ("/sunday-soup leeks and potatoes", false),
+        ("/sunday-soup", false),
+        ("Every Friday run my walks", false),
+        ("/table Compare three phones by price", false),
+    ] {
+        assert_eq!(catalog.holds_anothers_example(text), theirs, "{text}");
     }
 }

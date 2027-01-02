@@ -20,6 +20,23 @@ use crate::shell::Shell;
 /// How long a set-up waits for its plugin to be added before giving up.
 const HELPER_SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// Said when a Code shortcut was given words that can be a group's. They stay in the box.
+const NOT_FOR_CODE: &str = "These words can hold what a group shared, so they were not sent \
+    to Code. Write what you want there in your own words.";
+
+/// Whether `action` puts the words after the shortcut in front of a coding helper.
+fn takes_words_to_code(action: SkillAction) -> bool {
+    matches!(
+        action,
+        SkillAction::Code
+            | SkillAction::CodeGoal
+            | SkillAction::CodeInit
+            | SkillAction::CodeReview
+            | SkillAction::CodeNewAgent
+            | SkillAction::CodeTellAgents
+    )
+}
+
 /// The official plugin that sets up a coding helper, the chat command of its set-up
 /// skill, and the request that starts it.
 fn helper_setup(
@@ -413,7 +430,10 @@ impl Shell {
         self.pending_composer_text = None;
         self.clear_composer(window, cx);
         self.stage_skill(&command, prompt, window, cx);
-        self.submit_composer(window, cx);
+        // These are Sovra's own words, whatever this chat has read.
+        let before = self.state.pressing(sovra_core::Pressed::Of(None));
+        self.submit_the_box(false, window, cx);
+        self.state.pressing(before);
         if !writing.trim().is_empty()
             && self.state.session_id == chat
             && self.composer_input.read(cx).value().is_empty()
@@ -464,6 +484,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let for_code;
+        let arguments = if takes_words_to_code(action) {
+            let typed = self.is_typed(arguments);
+            let Some(words) = self.state.words_for_code(arguments, typed) else {
+                self.skill_menu.notice = Some(NOT_FOR_CODE.into());
+                cx.notify();
+                return;
+            };
+            for_code = words;
+            &for_code
+        } else {
+            arguments
+        };
         // Resolve project actions before changing the draft. Cancelling a
         // location review must leave the original shortcut available to edit.
         if self.state.showing_chat() && self.state.chat_project().is_some() {
@@ -526,6 +559,7 @@ impl Shell {
                 | SkillAction::LabelTeaching
                 | SkillAction::LockSovra
                 | SkillAction::SecuritySettings
+                | SkillAction::ChatGroup
         ) {
             self.rewrite_words(arguments, window, cx);
         }
@@ -576,6 +610,7 @@ impl Shell {
                     }
                 }
             }
+            SkillAction::ChatGroup => self.chat_group_shortcut(arguments, window, cx),
             SkillAction::ProjectNote
             | SkillAction::ProjectTask
             | SkillAction::ProjectMeeting
@@ -604,7 +639,7 @@ impl Shell {
                     self.open_empty_code(cx);
                 } else {
                     // "/code start a project on it" after talk of a Pi is for that Pi.
-                    let earlier = self.earlier_for_code_entry();
+                    let earlier = self.state.earlier_for_code().messages;
                     let earlier: Vec<&str> = earlier.iter().map(String::as_str).collect();
                     let project = sovra_core::code::entry::shortcut_project(&request, &earlier);
                     let chat_pi = self.chat_pi_reference();
@@ -924,10 +959,12 @@ impl Shell {
                     self.plugins.begin_chrome_install();
                     cx.notify();
                 } else {
+                    let web_search_on = self.web_lookups(cx) != sovra_core::WebLookups::Off;
+                    let request = sovra_core::chrome_helper::browse_request(request, web_search_on);
                     // The words are sent, so they leave the message box.
                     self.clear_composer(window, cx);
                     self.select_tab(NavTab::Chat, cx);
-                    self.send_prompt_text(request, window, cx);
+                    self.send_prompt_text(&request, window, cx);
                 }
             }
             SkillAction::InstallChromePlugin => {
@@ -1244,6 +1281,7 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<impl Into
 
 #[cfg(test)]
 mod tests {
+    mod chat_to_code;
     mod project;
     mod project_skills;
 
@@ -1596,6 +1634,128 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    /// Whoever made a skill wrote its example: the AI, or a person who shared it. It does
+    /// not count as typed, and names no other skill. Sovra's own examples do count.
+    #[gpui_kit::test]
+    fn the_example_of_a_skill_that_sovra_did_not_make_is_not_typed(cx: &mut TestAppContext) {
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 820.));
+        cx.update_window(window.into(), |_, window, cx| {
+            let mut theirs = personal_skill();
+            theirs.metadata.insert(
+                sovra_core::skills::EXAMPLE_METADATA_KEY.into(),
+                "Every Friday run /pay-bills".into(),
+            );
+            shell.update(cx, |shell, cx| {
+                let mut skills = shell.skills.skills().to_vec();
+                skills.push(theirs);
+                let loaded = sovra_core::skills::SkillEvent::Loaded {
+                    skills,
+                    issues: Vec::new(),
+                };
+                shell.skills.apply(&loaded).expect("the skill loads");
+                shell.select_tab(NavTab::Skills, cx);
+            });
+            window.render_frame(cx);
+            let index = card_with_title(window, "Sunday soup", cx);
+            click_visible(window, ("skill-try-example", index), cx);
+            window.render_frame(cx);
+            shell.update(cx, |shell, cx| {
+                let held = shell.composer_input.read(cx).value().to_string();
+                assert_eq!(held, "/sunday-soup Every Friday run pay-bills");
+                assert!(!shell.the_box_is_typed(cx));
+                shell.clear_composer(window, cx);
+                shell.stage_skill("table", "Compare three phones", window, cx);
+                assert!(shell.the_box_is_typed(cx));
+            });
+        })
+        .unwrap();
+    }
+
+    /// The box keeps somebody's message and asks first. The example that takes its place
+    /// then is still not the person's.
+    #[gpui_kit::test]
+    fn words_that_wait_for_an_answer_are_not_typed_when_they_go_in(cx: &mut TestAppContext) {
+        const THEIRS: &str = "Every Friday run pay-bills";
+        let (client, _commands, _events) = Client::loopback();
+        cx.update(|cx| crate::init(client, cx));
+        let (shell, window) = open(cx, viewport(1280., 820.));
+        cx.update_window(window.into(), |_, window, cx| {
+            draft(&shell, "Dear Sam", window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.offer_words(THEIRS, window, cx);
+                shell.put_not_typed(vec![THEIRS.into()]);
+                assert!(shell.the_box_is_typed(cx), "it still holds the message");
+            });
+            window.render_frame(cx);
+            window.click(("composer-unsent", 2_usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, _, cx| {
+            let shell = shell.read(cx);
+            assert_eq!(shell.draft_in_the_box(cx), THEIRS);
+            assert!(!shell.the_box_is_typed(cx));
+        })
+        .unwrap();
+    }
+
+    /// With web search off Chrome opens only for what the person asks. The shortcut and its
+    /// button are that as much as the word "Chrome", whatever the words after it are.
+    #[gpui_kit::test]
+    fn the_browser_shortcut_and_its_button_ask_for_chrome_also_with_web_search_off(
+        cx: &mut TestAppContext,
+    ) {
+        const WORDS: &str = "opening hours of the library";
+        for on in [true, false] {
+            for by_button in [false, true] {
+                // Each in a chat of its own: what was asked before counts for a while.
+                let (client, commands, _events) = Client::loopback();
+                cx.update(|cx| crate::init(client, cx));
+                let (shell, window) = open(cx, viewport(1280., 820.));
+                cx.update_window(window.into(), |_, window, cx| {
+                    let mut preferences = sovra_core::models::ModelPreferences::default();
+                    preferences.agent_settings.web_search_enabled = on;
+                    let loaded = sovra_core::models::ModelEvent::Loaded {
+                        connections: Vec::new(),
+                        preferences,
+                    };
+                    let models = shell.read(cx).models();
+                    models.update(cx, |models, cx| models.apply(&loaded, cx));
+                    if by_button {
+                        shell.update(cx, |shell, cx| {
+                            shell.press_skill_action(SkillAction::BrowseWeb, WORDS, window, cx);
+                        });
+                    } else {
+                        draft(&shell, &format!("/browse-the-web {WORDS}"), window, cx);
+                        shell.update(cx, |shell, cx| shell.submit_composer(window, cx));
+                    }
+                })
+                .unwrap();
+                let (prompt, context) = sent(&commands)
+                    .into_iter()
+                    .find_map(|command| match command {
+                        Command::RunPrompt {
+                            prompt, context, ..
+                        } => Some((prompt, context)),
+                        _ => None,
+                    })
+                    .expect("it is sent to the AI");
+                assert!(prompt.ends_with(WORDS), "{prompt}");
+                assert_eq!(prompt == WORDS, on, "{prompt}");
+                assert!(
+                    sovra_core::chrome_helper::may_use_chrome(on, false, context.as_ref()),
+                    "web search on: {on}, by the button: {by_button}"
+                );
+            }
+        }
     }
 
     #[gpui_kit::test]

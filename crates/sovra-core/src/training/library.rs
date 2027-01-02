@@ -6,10 +6,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::group::{DeviceId, GroupId};
+use crate::{
+    chat_group::{FromGroup, SeenBy},
+    group::{DeviceId, GroupId},
+};
 
 use super::{
-    Architecture, BaseModel, MAX_MODEL_BYTES, ModelFacts, ModelId, TrainingError, check_name,
+    Architecture, BaseModel, MAX_MODEL_BYTES, ModelFacts, ModelId, TrainingError, WordsOf,
+    check_name,
 };
 
 /// Longest "Person · Computer" text on a card, in characters.
@@ -124,12 +128,18 @@ impl ModelCard {
     }
 
     /// The card as it travels to the group: it says the model was trained by the
-    /// sender, whatever the receiver later records as its own origin.
+    /// sender, whatever the receiver later records as its own origin. `trained_by` is
+    /// what this computer is called in that very group: a person can have another name
+    /// in each.
     #[must_use]
-    pub fn offered_to(&self, group: GroupId) -> Self {
+    pub fn offered_to(&self, group: GroupId, trained_by: &str) -> Self {
         Self {
             origin: ModelOrigin::TrainedHere,
             group: Some(group),
+            trained_by: (trained_by.chars())
+                .filter(|c| !c.is_control())
+                .take(MAX_TRAINED_BY_CHARS)
+                .collect(),
             ..self.clone()
         }
     }
@@ -162,6 +172,10 @@ pub struct LibraryModel {
     pub saved_at: String,
     /// The group's other computers, for a model shared from here. Empty otherwise.
     pub delivery: Vec<Delivery>,
+    /// Which groups' words it can hold, from what it learned from. Only this computer
+    /// knows that, so it is not on the card.
+    #[serde(default, skip_serializing_if = "WordsOf::is_empty")]
+    pub words_of: WordsOf,
 }
 
 impl LibraryModel {
@@ -177,6 +191,18 @@ impl LibraryModel {
     /// here and shared with exactly that group. Received models are not passed on.
     pub fn offered_to(&self, group: GroupId) -> bool {
         self.card.origin == ModelOrigin::TrainedHere && self.card.group == Some(group)
+    }
+
+    /// Whose words it can hold. What a group gave this computer holds that group's.
+    pub fn words(&self) -> WordsOf {
+        let mut words = self.words_of.clone();
+        if let (ModelOrigin::Received { .. }, Some(group)) = (self.card.origin, self.card.group) {
+            words.add(FromGroup {
+                group,
+                seen_by: SeenBy::Everyone,
+            });
+        }
+        words
     }
 
     /// Marks `device` as having the model, if it is one of the tracked computers.
@@ -281,6 +307,7 @@ pub(crate) mod tests {
             card,
             saved_at: "/models/x.model".into(),
             delivery: Vec::new(),
+            words_of: WordsOf::default(),
         }
     }
 
@@ -349,7 +376,8 @@ pub(crate) mod tests {
             ..card_for(&micro_file(0.25))
         };
         let group = GroupId([9; 32]);
-        let offered = card.offered_to(group);
+        let offered = card.offered_to(group, "Dr Ada\n · Ward PC");
+        assert_eq!(offered.trained_by, "Dr Ada · Ward PC", "her name there");
         assert_eq!(offered.group, Some(group));
         assert_eq!(offered.origin, ModelOrigin::TrainedHere);
         let received = offered.received_from(DeviceId([3; 32]));
@@ -364,7 +392,27 @@ pub(crate) mod tests {
         assert!(library_model(offered.clone()).offered_to(group));
         assert!(!library_model(offered).offered_to(GroupId([8; 32])));
         assert!(!library_model(card).offered_to(group));
-        assert!(!library_model(received).offered_to(group));
+        assert!(!library_model(received.clone()).offered_to(group));
+        // What a group gave this computer is not taken to another one, and a model
+        // trained here is, as long as it learned no group's words.
+        let received = library_model(received).words();
+        assert!(received.may_go_to(group) && !received.may_go_to(GroupId([8; 32])));
+        let mut mine = library_model(card_for(&micro_file(0.25)));
+        assert!(mine.words().may_go_to(GroupId([8; 32])));
+        mine.words_of.add_all(&received);
+        assert!(!mine.words().may_go_to(GroupId([8; 32])));
+    }
+
+    /// A card that an earlier Sovra wrote, and one that it can still read.
+    #[test]
+    fn a_saved_model_without_words_of_a_group_is_written_as_before() {
+        let model = library_model(card_for(&micro_file(0.25)));
+        let saved = serde_json::to_value(&model).unwrap();
+        assert_eq!(saved.get("words_of"), None);
+        assert_eq!(
+            serde_json::from_value::<LibraryModel>(saved).unwrap(),
+            model
+        );
     }
 
     #[test]

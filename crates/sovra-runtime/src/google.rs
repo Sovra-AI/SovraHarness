@@ -43,6 +43,7 @@ impl GoogleRuntime {
         connector: Option<Arc<dyn GoogleConnector>>,
         events: Sender<Event>,
         on_client_saved: Option<Arc<dyn Fn() + Send + Sync>>,
+        on_state_changed: Option<Arc<dyn Fn() + Send + Sync>>,
         handle: &tokio::runtime::Handle,
     ) -> Self {
         let (messages, inbox) = async_channel::bounded(32);
@@ -52,6 +53,7 @@ impl GoogleRuntime {
             state: state.clone(),
             events,
             on_client_saved,
+            on_state_changed,
             messages: messages.clone(),
             handle: handle.clone(),
             pending: None,
@@ -162,6 +164,7 @@ struct Worker {
     state: Arc<RwLock<GoogleState>>,
     events: Sender<Event>,
     on_client_saved: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_state_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     messages: Sender<Message>,
     handle: tokio::runtime::Handle,
     pending: Option<Pending>,
@@ -204,6 +207,9 @@ impl Worker {
             .events
             .send(Event::Google(GoogleEvent::Changed(state)))
             .await;
+        if let Some(notify) = &self.on_state_changed {
+            notify();
+        }
     }
 
     async fn notice(&self, message: impl Into<String>) {

@@ -38,6 +38,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use sovra_core::Timestamp;
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactKind, ArtifactSource};
+use sovra_core::chat_group::FromGroup;
 use sovra_core::notifications::{Posted, workflow_notice};
 use sovra_core::workflow_chat::{
     WORKFLOW_WRITER, lines_stay_apart, said_line_id, workflow_chat_id, workflow_chat_line,
@@ -445,6 +446,13 @@ impl BuiltinActionRunner {
         spec: &ActionSpec,
         time_left: Duration,
     ) -> ActionOutcome {
+        // What the workflow can hold of a group's notes, its note can hold too. Of one
+        // that was deleted while it ran, nobody can say what that is.
+        let workflow = self.notes.get(call.workflow.as_str()).await;
+        let from_group = match workflow {
+            Some(workflow) => workflow.source.from_group,
+            None => Some(Box::new(FromGroup::unknown(call.workflow.as_str()))),
+        };
         let draft = ArtifactDraft {
             title: text(call, "title").to_owned(),
             kind: ArtifactKind::Note,
@@ -456,6 +464,7 @@ impl BuiltinActionRunner {
                 message_id: saved_by(&call.run),
                 author: WORKFLOW_WRITER.to_owned(),
                 shared_from: String::new(),
+                from_group,
             },
         };
         let id = note_id(&call.key);

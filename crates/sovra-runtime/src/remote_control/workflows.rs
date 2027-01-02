@@ -365,7 +365,11 @@ impl PhoneWorkflows {
             | DataQuery::KnowledgeList { .. }
             | DataQuery::KnowledgeItem { .. }
             | DataQuery::KnowledgeSearch { .. }
-            | DataQuery::KnowledgeChange { .. } => return None,
+            | DataQuery::KnowledgeChange { .. }
+            | DataQuery::Connections {}
+            | DataQuery::ConnectionsSearch { .. }
+            | DataQuery::ConnectionDetail { .. }
+            | DataQuery::ConnectionChange { .. } => return None,
         };
         Some(match page {
             Ok(page) => RemoteResponse::Result {

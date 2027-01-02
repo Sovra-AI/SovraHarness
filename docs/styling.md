@@ -281,6 +281,25 @@ claims that a design system prescribes this exact palette or layout.
   (a quarter of its height at most); otherwise it scrolls with the page. Lines, rows and
   **See all** come from `projects_view/parts.rs`, shared with Projects. What is used
   rarely is behind **•••**.
+- **Connections:** a responsive bento gallery (`layout.page_width`, 1–3 columns via
+  `design::columns_probe`) with a single floating `Surface::Glass` toolbar containing
+  search, a live tinted status chip (**N linked** or **N needs you**), and **Check
+  links**, paired with `design::scroll_edge` (collapsing into the scroll flow when the
+  bar plus margins exceed a quarter of the pane's height). The **Connections** title,
+  subtitle, and tinted summary chips scroll inside the column so short windows and
+  200% text keep full height. Sections appear in order: **Needs you** (only when a link
+  needs attention), **Your connections** (linked and working items), five grouped
+  sections under **Add a connection** with coloured category badges (`tiles.categories`)
+  and `Surface::Matte` cards lifted on hover (`design::library::lifted`), each with its
+  own luminous `design::library::make_tone` icon squircle (`board.kinds`) and tinted
+  status pill (subtle coral/emerald border on **Needs you** / **Linked**), neutral
+  **Coming soon** cards (secondary text, no lowered opacity), and **Sovra on your
+  phone** (1–2 coloured cards) at the bottom. Opening any item shows a fixed top bar
+  with one **Back to Connections** button, the connection's coloured badge, a tinted
+  status pill, and a single flat `layout.reading_width` scroller, preserving the home
+  scroll position on return. Storage service choices use coloured `Surface::Matte`
+  cards and browser folders use real `design::button` controls so keyboard focus and
+  activation work natively.
 - **Schedules:** the same page/card rhythm, a swimlane of past and upcoming runs,
   and a “now” marker. Repeating tasks run in the background; pause one anytime.
 - **Artifacts gallery:** saved items render as first pages inside soft frames on plain ground (`Surface::Matte`), never glass; search, tabs, filters, and open-item controls float on one `Surface::Glass` bar with `design::scroll_edge` fading the gallery beneath it. Gallery dimensions live in `crates/sovra-ui/src/design/library.rs`. A **Make something new** row starts documents, checklists, tables, web pages, pictures, diagrams, and programs in Chat.

@@ -14,6 +14,8 @@ use sovra_core::{
 #[derive(Default)]
 pub(crate) struct PreparationView {
     active: Option<Journey>,
+    /// Whether the person typed the request of `active`.
+    typed: bool,
     serial: u64,
     picker: Option<Task<()>>,
 }
@@ -30,7 +32,8 @@ impl Shell {
             return;
         }
         self.cancel_preparation(cx);
-        let earlier = self.earlier_for_code_entry();
+        self.preparation.typed = self.state.person_types();
+        let earlier = self.state.earlier_for_code();
         self.state.record_project_request(&prompt);
         self.preparation.active = Some(Journey::new(
             self.state.session_id.clone(),
@@ -228,6 +231,9 @@ pub(crate) fn render(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui_kit:
                 && let Some(text) = text
             {
                 shell.fill_composer_draft(&text, window, cx);
+                if !shell.preparation.typed {
+                    shell.put_not_typed(vec![text]);
+                }
             }
         }));
     let says = format!("{title} {detail}");

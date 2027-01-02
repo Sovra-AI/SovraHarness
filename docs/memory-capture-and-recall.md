@@ -44,6 +44,8 @@ sequenceDiagram
    remembering is enabled and the session has private access, it queues user
    evidence and retains a receipt for the source write. Private access includes
    the desktop and authenticated messaging-owner sessions; other senders are excluded.
+   What a scheduled task asks when it runs by itself is not user evidence, because nobody
+   typed it. Nor is a task that an AI wrote in a chat for a group, however it is started.
 2. The remembering worker saves the source and creates a durable processing job.
    Empty input is ignored; an already identified source is not queued twice.
    A full in-process queue (64 messages) applies backpressure. Queue acceptance
@@ -112,6 +114,11 @@ inputs stay unknown.
 Helper output can be eligible for cross-chat retrieval only when its dependency
 manifest is complete and the store can resolve the supporting ancestors.
 Untracked file/tool inputs prevent assuming a closed dependency set.
+A reply that had a group's notes among its inputs counts as untracked, so it stays
+in its own chat. The same holds for every reply in a [project](projects.md) that is for
+a group, because what is in the project can hold the group's words. Inside its chat such
+a reply is left out of later turns that are not for
+[the same group](groups.md#use-a-group-in-a-chat).
 
 ## A later question
 

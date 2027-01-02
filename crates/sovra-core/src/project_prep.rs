@@ -1,7 +1,9 @@
 //! Preparation of new coding work stays tied to the chat that requested it.
 //! A folder is resolved locally before the isolated research query can leave the machine.
 
+use crate::code::readout::NOT_PASSED_ON;
 use crate::code_preparation::{Preparation, context};
+use crate::workspace::EarlierWords;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -48,12 +50,12 @@ pub struct Journey {
     pub plan: Preparation,
     pub parent: Option<String>,
     pub step: Step,
-    earlier: Vec<String>,
+    earlier: EarlierWords,
     id: u64,
 }
 
 impl Journey {
-    pub fn new(chat: String, prompt: String, earlier: Vec<String>, plan: Preparation) -> Self {
+    pub fn new(chat: String, prompt: String, earlier: EarlierWords, plan: Preparation) -> Self {
         Self {
             chat,
             prompt,
@@ -113,7 +115,11 @@ impl Journey {
         let Step::Ready { folder, notes } = &self.step else {
             return None;
         };
-        let earlier = self.earlier.iter().map(String::as_str).collect::<Vec<_>>();
+        // The person reads it with the request, and the helper knows that something is missing.
+        let missing = self.earlier.left_out.then_some(NOT_PASSED_ON);
+        let earlier = (self.earlier.messages.iter().map(String::as_str))
+            .chain(missing)
+            .collect::<Vec<_>>();
         Some((folder.clone(), context(&self.prompt, &earlier, notes)))
     }
 }
@@ -126,7 +132,10 @@ mod tests {
         Journey::new(
             "one".into(),
             "Build a page".into(),
-            vec!["Use large type".into()],
+            EarlierWords {
+                messages: vec!["Use large type".into()],
+                left_out: false,
+            },
             Preparation {
                 folder: Some("my site".into()),
                 query: Some("React setup".into()),

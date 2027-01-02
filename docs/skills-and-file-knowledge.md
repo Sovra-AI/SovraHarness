@@ -149,11 +149,15 @@ See [Training from marked knowledge](training.md#train-from-what-you-marked).
 1. Choose **Add your own** on Skills.
 2. Enter a title, description, and instructions. The title can use your language.
    Leave **Shortcut** blank to generate an unused one.
-3. Choose whether to enable **Use it on its own when a request fits**.
+3. Choose whether to enable **Use it on its own when a request fits**. While it is
+   off, only you start the skill: from the `/` menu, by typing its shortcut, or with
+   **Try in chat**. Sovra does not look it up, open it or read its files by itself.
+   A skill you add from someone in your group starts with this off.
 4. Save and wait for confirmation. Use **Edit** on the saved skill for later changes.
 On a skill you made, the card also offers **Turn off** and **Remove**. When you
 can add things to your group, **Share with my group** sends the title,
 description, and instructions only; any tools it names stay on this computer.
+In more than one group, press **Share…** and choose which one gets it.
 
 The editor retains your draft if saving fails. Back asks before discarding
 unsaved changes. Typing during a save preserves the newer draft and reminds you
@@ -171,6 +175,22 @@ tool availability constrains the list. A model-selected skill is not treated as
 an explicit user selection. Untrusted messaging senders do not receive private
 skills or their resources. Package metadata can disable automatic use with
 `sovra-auto-apply: false` or `disable-model-invocation: true`.
+
+A skill of your own, or from someone else, with automatic use off is yours alone to
+start. `load_skill` neither lists it nor returns its steps or its files, except its
+files in the message in which you picked it. If the AI asks for it by name, it is
+told that you start this skill with its shortcut, so that it can tell you. Nor can it
+start the skill through a [scheduled task](schedules.md#use-a-skill-in-a-task) unless
+you typed the skill's name yourself in your last three messages of that chat. Words the
+AI wrote for a button, a place on a map or a choice start and name no skill when you
+press them. The same goes for words that a screen puts in the message box, and for the
+example of a skill that Sovra did not make: they do not count as typed when you send
+them, unless you changed them. In Code the same skill is used only in a request in
+which you name it with `@` yourself. A skill you switch off is not used there at all.
+Some built-in
+skills are also left out of the list above, but only to keep the list short: the AI
+can still look those up.
+
 `sovra-example` in a skill's metadata is the everyday request its **Skills** page
 card shows and **Try the example** puts in the chat.
 

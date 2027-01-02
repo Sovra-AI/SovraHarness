@@ -2,14 +2,22 @@
 //! stream, `SovraSRX` 22-specialist roster, and `CogniRouteSLM` + `SovraSRX`
 //! routing tree.
 
+mod chat_group;
 mod conversations;
+mod for_code;
+mod pressed;
+mod typed;
 mod unfinished;
 mod workflow_lines;
+pub use chat_group::TaskChat;
 use conversations::ConversationRun;
+pub use for_code::EarlierWords;
+pub use pressed::Pressed;
 pub(crate) use unfinished::before_note;
 use workflow_lines::WorkflowLines;
 
 use crate::agui::{AgUiWidget, ChatMessage};
+use crate::chat_group::FromGroup;
 use crate::chat_history::{ChatHistoryFilter, ChatThread, NEW_CHAT_TITLE};
 use crate::memory::Timestamp;
 use crate::models::ModelKey;
@@ -497,6 +505,23 @@ pub struct WorkspaceState {
     pub history_collapsed: bool,
     pub renaming_thread_id: Option<String>,
     pub queued_prompts: Vec<String>,
+    /// The groups of this computer and what they have about a question.
+    pub chat_groups: crate::chat_group::ChatGroups,
+    /// Waiting messages that were sent from a phone, by chat and words.
+    queued_from_phone: std::collections::BTreeSet<(String, String)>,
+    /// A phone is what sends at this moment.
+    phone_sends: bool,
+    /// As [`Self::queued_from_phone`], for words the person typed.
+    queued_typed: std::collections::BTreeSet<(String, String)>,
+    /// The person typed what is being sent now.
+    person_types: bool,
+    /// As [`Self::queued_from_phone`], for words of something with a mark of its own.
+    queued_pressed: std::collections::BTreeMap<(String, String), Option<FromGroup>>,
+    /// Such words that are in the message box, and can be sent from there: they were stopped
+    /// before they were sent, or a screen put them there.
+    stopped_pressed: std::collections::BTreeMap<(String, String), FromGroup>,
+    /// Where the words come from that are sent now, when nobody types them.
+    pressed: Pressed,
     pub file_drafts: std::collections::BTreeMap<String, crate::files::AttachmentDraft>,
     pub file_setup: Option<crate::files::FileSetup>,
     pub is_generating: bool,
@@ -584,6 +609,8 @@ pub struct WorkspaceState {
     /// Online storage places on the Connections page.
     pub storage: crate::storage::StorageBook,
     pub microsoft: crate::microsoft::MicrosoftConnection,
+    /// The `NotebookLM` connection (Personal v1 or Enterprise v1alpha), folded from [`Event::NotebookLm`].
+    pub notebooklm: crate::notebooklm::NotebookLmConnection,
     /// Terminal commands, approvals and saved rules, folded from [`Event::Terminal`].
     pub terminal: crate::terminal::TerminalState,
     /// Who answers in the open chat. Each conversation keeps its own.
@@ -671,6 +698,14 @@ impl WorkspaceState {
             history_collapsed: false,
             renaming_thread_id: None,
             queued_prompts: Vec::new(),
+            chat_groups: crate::chat_group::ChatGroups::default(),
+            queued_from_phone: std::collections::BTreeSet::new(),
+            phone_sends: false,
+            queued_typed: std::collections::BTreeSet::new(),
+            person_types: false,
+            queued_pressed: std::collections::BTreeMap::new(),
+            stopped_pressed: std::collections::BTreeMap::new(),
+            pressed: Pressed::InTheChat,
             file_drafts: std::collections::BTreeMap::new(),
             file_setup: None,
             is_generating: false,
@@ -714,6 +749,7 @@ impl WorkspaceState {
             github: crate::github::GitHubConnection::default(),
             storage: crate::storage::StorageBook::default(),
             microsoft: crate::microsoft::MicrosoftConnection::default(),
+            notebooklm: crate::notebooklm::NotebookLmConnection::default(),
             terminal: crate::terminal::TerminalState::default(),
             room: crate::teams::TeamRoom::ordinary(),
             development: crate::development::DevelopmentState::default(),
@@ -799,6 +835,11 @@ impl WorkspaceState {
         self.threads.clear();
         self.chat_history_notice = None;
         self.queued_prompts.clear();
+        self.chat_groups.withdraw_all();
+        self.queued_from_phone.clear();
+        self.queued_typed.clear();
+        self.queued_pressed.clear();
+        self.stopped_pressed.clear();
         self.file_drafts.clear();
         self.artifacts = crate::artifacts::ArtifactLibrary::default();
         self.projects = crate::projects::ProjectsState::default();
@@ -987,6 +1028,7 @@ impl WorkspaceState {
         let adopt = self.active_thread().is_some_and(|thread| {
             thread.messages.is_empty()
                 && thread.room.is_ordinary()
+                && thread.chat_for.is_unchosen()
                 && (thread.title == NEW_CHAT_TITLE || thread.title.trim().is_empty())
                 && self.projects.book.of_chat(&thread.id).is_none()
                 && !self.project_previews.contains_key(&thread.id)
@@ -1426,11 +1468,18 @@ impl WorkspaceState {
                         .iter()
                         .find(|item| item.id == *schedule_id)
                         .filter(|item| item.send.is_none() && item.research.is_none())
-                        .map(|item| crate::schedules::fire_prompt(&item.name, &item.prompt));
-                    if let Some(asked) = asked {
+                        .map(|item| {
+                            let asked = crate::schedules::fire_prompt(&item.name, &item.prompt);
+                            (asked, item.from_group)
+                        });
+                    if let Some((asked, from)) = asked {
                         let id = self.fresh_message_id("user");
                         let mut message = ChatMessage::user(id, asked, "Just now");
                         message.occurred_at = Some(self.observed_at);
+                        if let Some(from) = from {
+                            message.words_are_from(from);
+                            thread.chat_for = self.chat_of_task_from(from);
+                        }
                         thread.messages.push(message);
                         thread.refresh_summary(self.observed_at);
                     }
@@ -1514,7 +1563,9 @@ impl WorkspaceState {
             // One message already waits for setup: a second one queues behind
             // it instead of replacing it, so both are sent, in order.
             if self.prompt_awaiting_setup.is_some() {
-                self.queued_prompts.push(prompt.to_owned());
+                self.queue_prompt(prompt);
+                self.queue_typed(prompt);
+                self.queue_pressed(prompt);
                 return None;
             }
             self.append_user_turn(prompt);
@@ -1529,7 +1580,9 @@ impl WorkspaceState {
             return None;
         }
         if self.is_generating {
-            self.queued_prompts.push(prompt.to_owned());
+            self.queue_prompt(prompt);
+            self.queue_typed(prompt);
+            self.queue_pressed(prompt);
             return None;
         }
         if self.has_active_llm {
@@ -1609,6 +1662,9 @@ impl WorkspaceState {
         self.note_a_stop();
         self.is_generating = false;
         self.queued_prompts.clear();
+        self.queued_typed
+            .retain(|(session_id, _)| session_id != &self.session_id);
+        self.stop_pressed();
         self.queued_schedule_runs
             .retain(|queued| queued.session_id != self.session_id);
         self.stopped_replies.insert(self.session_id.clone());
@@ -1636,7 +1692,21 @@ impl WorkspaceState {
         let user_id = self.fresh_message_id("user");
         let mut message = ChatMessage::user(user_id, prompt, "Just now");
         message.occurred_at = Some(self.observed_at);
+        message.from_phone = self.turn_is_from_phone(prompt);
+        let typed = self.turn_is_typed(prompt);
+        let words_from = match self.turn_is_pressed(prompt) {
+            Pressed::Of(from) => from,
+            Pressed::InTheChat => {
+                message.typed = typed;
+                (!typed).then(|| self.words_pressed_here(prompt)).flatten()
+            }
+        };
+        if let Some(from) = words_from {
+            message.words_are_from(from);
+        }
         self.messages.push(message);
+        // What a group had about the last question is over with the next one.
+        self.chat_groups.withdraw(&self.session_id);
         self.is_reconnecting = false;
         self.tries_unanswered = 0;
         self.is_generating = true;
@@ -1698,8 +1768,9 @@ impl WorkspaceState {
         std::mem::take(&mut self.started_schedule_runs)
     }
 
-    /// Runs a task in the open chat. Returns the prompt to send, or `None` when
-    /// nothing should be sent now: the task is already running
+    /// Runs a task in the open chat, or in a new one when the open chat is not the
+    /// place for its words ([`Self::task_runs_in`]). Returns the prompt to send, or
+    /// `None` when nothing should be sent now: the task is already running
     /// ([`Self::schedule_is_running`]), or the chat is busy and the prompt waits
     /// its turn. A waiting run is recorded when its prompt goes out
     /// ([`Self::take_started_schedule_runs`]).
@@ -1711,17 +1782,21 @@ impl WorkspaceState {
         }
         let schedule_name = item.name.clone();
         let prompt = crate::schedules::fire_prompt(&item.name, &item.prompt);
+        let from = item.from_group;
+        self.open_chat_of_task(schedule_id);
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == self.session_id)
             && thread.messages.is_empty()
         {
-            thread.kind = crate::chat_history::ConversationKind::Scheduled;
-            thread.schedule_id = Some(schedule_id.to_owned());
-            thread.title = schedule_name;
+            thread.be_of_task(schedule_id, schedule_name);
         }
         self.history_filter = ChatHistoryFilter::Scheduled;
         self.active_tab = NavTab::Chat;
         let waiting = self.queued_prompts.len();
-        let Some(sent) = self.submit_prompt(&prompt) else {
+        // Nobody typed a task's words, and it says itself whose they can be.
+        let before = self.pressing(Pressed::Of(from));
+        let sent = self.submit_prompt(&prompt);
+        self.pressing(before);
+        let Some(sent) = sent else {
             // The chat is busy and the prompt joined its queue: remember which
             // task it belongs to, so the run is recorded when it is sent.
             if self.queued_prompts.len() > waiting {
@@ -1957,6 +2032,10 @@ impl WorkspaceState {
             | Event::MediaPreviewLoaded { .. }
             // The Groups page folds these, and holds every shared note once.
             | Event::Group(_) => None,
+            Event::ChatGroup(event) => {
+                self.fold_chat_group(event);
+                None
+            }
             Event::Teams(team_event) => {
                 self.team.apply(team_event);
                 None
@@ -2012,6 +2091,10 @@ impl WorkspaceState {
             }
             Event::Microsoft(event) => {
                 self.microsoft.apply(event);
+                None
+            }
+            Event::NotebookLm(event) => {
+                self.notebooklm.apply(event);
                 None
             }
             Event::GitHub(github_event) => {

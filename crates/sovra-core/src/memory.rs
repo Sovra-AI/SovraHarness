@@ -79,7 +79,9 @@ impl Timestamp {
 pub struct EpisodeId(pub String);
 
 /// Opaque backend-assigned fact key.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct FactId(pub String);
 
 /// What kind of event an episode records.
@@ -840,6 +842,24 @@ pub trait MemoryStore: Send + Sync {
         Err(MemoryError::Backend(
             "Memory inspection is unavailable.".into(),
         ))
+    }
+
+    /// Exact lookup of several facts, in no particular order, whatever their state.
+    /// IDs that are not there are left out. Never looks at any other fact: callers
+    /// rely on that when only some details may be used.
+    async fn memory_facts(&self, ids: &[FactId]) -> Result<Vec<Fact>, MemoryError> {
+        if ids.len() > MAX_RECALL_RESULTS {
+            return Err(MemoryError::InvalidInput("too many detail reads".into()));
+        }
+        let mut facts = Vec::with_capacity(ids.len());
+        for id in ids {
+            match self.memory_fact(id).await {
+                Ok(fact) => facts.push(fact),
+                Err(MemoryError::NotFound(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(facts)
     }
 
     /// Explicit user action, permitted while automatic remembering is paused.

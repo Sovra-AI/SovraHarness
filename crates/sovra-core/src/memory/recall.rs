@@ -561,6 +561,12 @@ impl MemoryContext {
         })
     }
 
+    /// Whether `source` really says `fact`: what recall asks of every detail before
+    /// it is used, for whoever uses one without building a context.
+    pub fn supports(fact: &Fact, source: &Episode) -> bool {
+        Self::grounded(fact, source).is_some()
+    }
+
     /// Grounded evidence that would also fit in a context holding nothing else.
     fn grounded_alone(fact: &Fact, source: &Episode) -> Option<(MemoryEvidence, usize)> {
         let evidence = Self::grounded(fact, source)?;

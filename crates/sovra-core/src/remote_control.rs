@@ -7,6 +7,7 @@ use sha2::{Digest as _, Sha256};
 use crate::group::DeviceId;
 
 pub mod activity;
+pub mod connections;
 pub mod data;
 pub mod groups;
 pub mod knowledge;
@@ -15,6 +16,7 @@ pub mod project_boards;
 mod session;
 mod state;
 pub use agents::AgentOperation;
+pub use connections::PhoneConnectionChange;
 pub use data::{DEFAULT_PAGE, DataQuery, MAX_PAGE};
 pub use groups::{
     MAX_UPLOAD_CHUNK_BASE64_BYTES, PhoneGroupAction, group_detail, group_mutate_result,

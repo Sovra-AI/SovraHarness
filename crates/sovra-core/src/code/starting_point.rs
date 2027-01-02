@@ -86,16 +86,46 @@ pub const BUSY_QUESTION: &str = "Another session is working here. Start anyway, 
 
 /// What to do when an agent wants its own copy of a folder that has no starting
 /// point yet.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum StartingPoint {
     /// Ask the person first: nothing is saved and nothing starts until they answer
     /// ([`super::CodeEvent::StartingPointNeeded`]).
     #[default]
     Ask,
-    /// The person was asked and said yes: save it, then start.
-    Save,
+    /// The person was asked and said yes to this: save it, then start.
+    Save(Agreed),
     /// Nobody is there to ask (a phone): say why it cannot start.
     Never,
+}
+
+/// What the person was shown, and chose, about the files that hold something that
+/// looks like a password or key ([`super::secret_files`]). Paths from the top of the
+/// project.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Agreed {
+    /// Left out of this and of every later save.
+    pub left_out: Vec<String>,
+    /// Saved all the same, because the person ticked them.
+    pub included: Vec<String>,
+}
+
+impl Agreed {
+    /// Whether the person was asked about every one of `found`.
+    #[must_use]
+    pub fn covers(&self, found: &[String]) -> bool {
+        found
+            .iter()
+            .all(|path| self.left_out.contains(path) || self.included.contains(path))
+    }
+
+    /// Those of `found` the person did not choose to save.
+    #[must_use]
+    pub fn not_included(&self, found: Vec<String>) -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|path| !self.included.contains(path))
+            .collect()
+    }
 }
 
 /// Said with the question when files that look private would be left out.
@@ -195,6 +225,10 @@ pub fn within_limits(files: usize, bytes: u64) -> Result<(), NoCopy> {
         Ok(())
     }
 }
+
+/// Said on a paired phone that answers the question before a starting point for the
+/// person. The question stays open on the computer.
+pub const SAVE_AT_THE_COMPUTER: &str = "Saving a starting point puts this folder's files into the project's history. Answer this on the computer.";
 
 /// Said when saving a starting point did not work. Whatever was begun is undone.
 pub const SAVE_FAILED: &str = "Couldn't save a starting point of this folder, so nothing in it was changed. Close other programs that are writing in it and try again, or start the session without its own copy.";

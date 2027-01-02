@@ -1836,6 +1836,7 @@ impl Actor {
             | Event::Google(_)
             | Event::GitHub(_)
             | Event::Microsoft(_)
+            | Event::NotebookLm(_)
             | Event::Storage(_)
             | Event::Mcp(_)
             | Event::Terminal(_)
@@ -1847,6 +1848,7 @@ impl Actor {
             | Event::Code(_)
             | Event::Training(_)
             | Event::Group(_)
+            | Event::ChatGroup(_)
             | Event::ChatHistoryLoaded { .. }
             | Event::ChatHistoryNotice { .. }
             | Event::MediaPlayback(_)

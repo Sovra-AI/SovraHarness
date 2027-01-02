@@ -22,7 +22,7 @@ use sovra_core::workflow_chat::is_workflow_chat;
 use sovra_core::workflow_desk::{Asked, DeskCommand, DeskEvent, Proposer, WorkflowRow};
 use sovra_core::workflow_runs::{RunAsked, StopWhat, WorkflowCommand, WorkflowEvent};
 use sovra_core::workflows::{Definition, DefinitionHash, Edit, RunId, WorkflowId};
-use sovra_core::{AgUiWidget, Command, NavTab};
+use sovra_core::{AgUiWidget, Command, NavTab, Pressed};
 
 use crate::RuntimeClient;
 use crate::shell::Shell;
@@ -402,7 +402,10 @@ impl Shell {
             .say
             .update(cx, |say, cx| say.set_value("", window, cx));
         self.workflows.notice = None;
+        // The person wrote them here, whatever the chat they go to has read.
+        let before = self.state.pressing(Pressed::Of(None));
         self.describe_workflow(&words, window, cx);
+        self.state.pressing(before);
     }
 
     /// An example's words go into the field, for the person to send or to

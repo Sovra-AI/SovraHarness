@@ -38,7 +38,7 @@ mod turn;
 mod unfinished;
 mod unsent;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
@@ -251,6 +251,8 @@ enum Report {
         session_id: String,
         generation: u64,
         prompt: String,
+        /// The words typed after the command; the rest is the command's own.
+        typed: String,
     },
     WorktreeMade {
         session_id: String,
@@ -307,6 +309,12 @@ enum Report {
         to: String,
         message: String,
         reply: tokio::sync::oneshot::Sender<Result<String, String>>,
+    },
+    /// A session is about to be given a group's notes; the answer says whether it may.
+    NotesWanted {
+        session_id: String,
+        from: sovra_core::chat_group::FromGroup,
+        reply: tokio::sync::oneshot::Sender<bool>,
     },
     WorktreeRemoved {
         session_id: String,
@@ -453,7 +461,7 @@ fn waits_for_stop(command: &CodeCommand) -> Option<&str> {
         | CodeCommand::Archive { session_id }
         | CodeCommand::Resume { session_id }
         | CodeCommand::NewWorktree { session_id, .. }
-        | CodeCommand::BringIn { session_id }
+        | CodeCommand::BringIn { session_id, .. }
         | CodeCommand::FitToProject { session_id }
         | CodeCommand::RemoveWorktree { session_id } => Some(session_id),
         CodeCommand::Load
@@ -1140,7 +1148,8 @@ impl Actor {
             _ => None,
         };
         let listing = matches!(command, CodeCommand::ListProjects);
-        if let Err(message) = self.handle(command).await {
+        // On the heap: what the commands wait for together is too large for the stack.
+        if let Err(message) = Box::pin(self.handle(command)).await {
             if listing {
                 let result = sovra_core::projects::ProjectEvent::CodingProjects(Err(message));
                 let _ = self.events.send(Event::Projects(result)).await;
@@ -1204,6 +1213,7 @@ impl Actor {
                 session_id,
                 generation,
                 prompt,
+                typed,
             } => {
                 if self
                     .slash_runs
@@ -1213,7 +1223,7 @@ impl Actor {
                     return;
                 }
                 self.slash_runs.remove(&session_id);
-                if let Err(message) = self.send(session_id, prompt).await {
+                if let Err(message) = self.send_command(session_id, prompt, typed).await {
                     self.emit(CodeEvent::Error(message)).await;
                 }
             }
@@ -1312,6 +1322,13 @@ impl Actor {
                 reply,
             } => {
                 let _ = reply.send(self.agent_message(&from, &to, &message).await);
+            }
+            Report::NotesWanted {
+                session_id,
+                from,
+                reply,
+            } => {
+                let _ = reply.send(self.takes_notes(&session_id, from).await);
             }
             Report::WorktreeRemoved { session_id, result } => {
                 let outcome = match result {
@@ -1549,6 +1566,7 @@ impl Actor {
             })
             .await;
         }
+        self.tell_marks(&BTreeMap::new()).await;
         for session in self.book.sessions.iter().filter(|known| !known.archived) {
             self.tell_unfinished(&session.id).await;
         }
@@ -1628,11 +1646,16 @@ impl Actor {
             let resumed = goal.resume()?;
             self.persist_goal(session_id, resumed).await?;
         }
-        let request = match &interrupted {
-            sovra_core::code::unfinished::Interrupted::Known(record) => record.request.clone(),
-            sovra_core::code::unfinished::Interrupted::Unreadable(_) => {
-                sovra_core::code::unfinished::CARRY_ON.to_owned()
-            }
+        // The request may be another agent's: what the person named is kept beside it.
+        let (request, typed) = match &interrupted {
+            sovra_core::code::unfinished::Interrupted::Known(record) => (
+                record.request.clone(),
+                sovra_core::code::skills::naming(&record.named),
+            ),
+            sovra_core::code::unfinished::Interrupted::Unreadable(_) => (
+                sovra_core::code::unfinished::CARRY_ON.to_owned(),
+                String::new(),
+            ),
         };
         let meant = match &interrupted {
             sovra_core::code::unfinished::Interrupted::Known(record) => record.queued.clone(),
@@ -1644,6 +1667,7 @@ impl Actor {
                 session_id.to_owned(),
                 request,
                 Some(sovra_core::code::unfinished::CARRY_ON_SHOWN.to_owned()),
+                typed,
                 false,
             )
             .await;
@@ -1908,7 +1932,9 @@ impl Actor {
         if !blocks.iter().any(Result::is_ok) {
             let outputs: Vec<String> = blocks.into_iter().filter_map(Result::err).collect();
             let prompt = sovra_core::code::expand(&command.template, arguments, &outputs);
-            return self.send(session_id, prompt).await;
+            return self
+                .send_command(session_id, prompt, arguments.to_owned())
+                .await;
         }
         // The blocks run in a task of their own (each may take half a minute), so
         // Stop, approvals and every other session are served meanwhile.
@@ -1935,6 +1961,7 @@ impl Actor {
                     session_id: id,
                     generation,
                     prompt,
+                    typed: arguments,
                 })
                 .await;
         });
@@ -1976,6 +2003,7 @@ impl Actor {
         let reports = self.reports.clone();
         let events = self.events.clone();
         let id = session_id.clone();
+        let typed = arguments.to_owned();
         let task = self.spawner.spawn(async move {
             let reply = caller
                 .request(sovra_core::mcp::RemoteRequest {
@@ -1994,6 +2022,7 @@ impl Actor {
                             session_id: id,
                             generation,
                             prompt: reply.text,
+                            typed,
                         })
                         .await;
                 }
@@ -2139,10 +2168,17 @@ impl Actor {
                 message,
             } => self.tell_agents(&session_ids, message).await?,
             CodeCommand::Seen { session_id } => self.emit(CodeEvent::Seen { session_id }).await,
-            CodeCommand::BringIn { session_id } => self.bring_in(session_id).await?,
+            CodeCommand::BringIn {
+                session_id,
+                include,
+            } => self.bring_in(session_id, include).await?,
             CodeCommand::FitToProject { session_id } => self.fit_to_project(session_id).await?,
-            CodeCommand::SaveProjectChanges { session_id, files } => {
-                self.save_project_changes(session_id, files).await?;
+            CodeCommand::SaveProjectChanges {
+                session_id,
+                files,
+                secret,
+            } => {
+                self.save_project_changes(session_id, files, secret).await?;
             }
             CodeCommand::SuggestFolder { name } => self.suggest_folder(name).await,
             CodeCommand::NewBoardProject {
@@ -2414,6 +2450,7 @@ impl Actor {
                     session_id,
                     device.deploy_request(&session.title),
                     Some(shown),
+                    String::new(),
                 )
                 .await?;
             }
@@ -2884,6 +2921,7 @@ impl Actor {
                     session_id,
                     kind.request.to_owned(),
                     Some(kind.label.to_owned()),
+                    String::new(),
                 )
                 .await?;
             }
@@ -3755,6 +3793,11 @@ impl Actor {
             if let Some(output) = &output {
                 output.clean_up().await;
             }
+            let talk = agents::Talk {
+                session_id: session.id.clone(),
+                events: self.events.clone(),
+                reports: self.reports.clone(),
+            };
             let access = Arc::new(turn::Access {
                 shared: Arc::clone(&shared),
                 files,
@@ -3780,12 +3823,11 @@ impl Actor {
                     .remote
                     .as_ref()
                     .map(crate::mcp::RemoteTools::caller),
-                knowledge: self.services.knowledge.clone(),
-                talk: Some(agents::Talk {
-                    session_id: session.id.clone(),
-                    events: self.events.clone(),
-                    reports: self.reports.clone(),
+                knowledge: (self.services.knowledge.as_ref()).map(|knowledge| {
+                    let folder = sovra_core::code::board::project_of(session);
+                    knowledge.for_session(folder, talk.clone())
                 }),
+                talk: Some(talk),
                 spawner: self.spawner.clone(),
                 in_background: std::sync::Mutex::new(HashSet::new()),
                 agent: None,
@@ -4070,12 +4112,28 @@ impl Actor {
     /// words, not the person's.
     async fn send_out(&mut self, session_id: String, prompt: String) -> Result<(), String> {
         match sovra_core::code::agent_talk::shown(&prompt) {
-            Some(shown) => self.send_shown(session_id, prompt, Some(shown)).await,
+            Some(shown) => {
+                self.send_shown(session_id, prompt, Some(shown), String::new())
+                    .await
+            }
             None => self.send(session_id, prompt).await,
         }
     }
 
+    /// Sends what the person typed.
     async fn send(&mut self, session_id: String, prompt: String) -> Result<(), String> {
+        let typed = prompt.clone();
+        self.send_command(session_id, prompt, typed).await
+    }
+
+    /// Sends a request the person asked for of which they typed only `typed`: the rest
+    /// comes from a command file or a connected service.
+    async fn send_command(
+        &mut self,
+        session_id: String,
+        prompt: String,
+        typed: String,
+    ) -> Result<(), String> {
         if self.slash_runs.contains_key(&session_id)
             || self
                 .live
@@ -4084,7 +4142,9 @@ impl Actor {
         {
             return Err("The helper is still working. Stop it or wait for it to finish.".into());
         }
-        let result = self.send_shown(session_id.clone(), prompt, None).await;
+        let result = self
+            .send_shown(session_id.clone(), prompt, None, typed)
+            .await;
         if let Err(message) = &result {
             self.pause_goal(
                 &session_id,
@@ -4097,12 +4157,14 @@ impl Actor {
 
     /// Starts a turn. `shown` is what the conversation displays instead of the full
     /// request (a Deploy is a long built-in request shown as one line); it also means
-    /// the request is not the person's words, so it never names the session.
+    /// the request is not the person's words, so it never names the session. `typed` is
+    /// what of it the person did type: only that can start a skill kept for them.
     async fn send_shown(
         &mut self,
         session_id: String,
         prompt: String,
         shown: Option<String>,
+        typed: String,
     ) -> Result<(), String> {
         // An agent that had not worked since Sovra started is new to the others.
         let known = self
@@ -4110,7 +4172,7 @@ impl Actor {
             .with_board(|board| board.get(&session_id).is_some_and(|card| card.active));
         let id = session_id.clone();
         // Boxed: this sits inside every future that sends a waiting message.
-        let result = Box::pin(self.send_request(session_id, prompt, shown, false)).await;
+        let result = Box::pin(self.send_request(session_id, prompt, shown, typed, false)).await;
         if result.is_ok() && !known {
             self.note_joined(&id);
         }
@@ -4219,12 +4281,14 @@ impl Actor {
     }
 
     /// `automatic` continues after background work finished: nobody typed it, so it
-    /// neither names the session nor starts a new undo point.
+    /// neither names the session nor starts a new undo point. `typed`: see
+    /// [`Self::send_shown`].
     async fn send_request(
         &mut self,
         session_id: String,
         prompt: String,
         shown: Option<String>,
+        typed: String,
         automatic: bool,
     ) -> Result<(), String> {
         if self.integration_busy(&session_id) {
@@ -4298,6 +4362,7 @@ impl Actor {
             root,
             folder.clone(),
             prompt.clone(),
+            typed,
         )
         .await;
         // Agent files first, then the config's `agents` entries.
@@ -4584,6 +4649,7 @@ impl Actor {
                 serial: &live.access.serial,
                 request: &asked,
                 shown: shown.as_deref(),
+                named: &found.named,
                 notices: &notices,
                 history: sovra_core::code::unfinished::History::BeforeTurn,
                 automatic,
@@ -5132,6 +5198,7 @@ impl Actor {
                 source: sovra_core::artifacts::ArtifactSource {
                     session_id: session_id.into(),
                     author: "Sovra".into(),
+                    from_group: (self.book.notes_from.get(session_id)).map(|from| Box::new(*from)),
                     ..Default::default()
                 },
             };
@@ -5261,6 +5328,7 @@ impl Actor {
                 session_id.to_owned(),
                 "Continue the current task using the completed background command results.".into(),
                 None,
+                String::new(),
                 true,
             )
             .await
@@ -5833,7 +5901,13 @@ impl Actor {
         fresh.draft = draft.clone().unwrap_or_default();
         let mut next = self.book.clone();
         next.sessions[0] = fresh.clone();
+        let before = next.notes_from.clone();
+        // The copy holds what the conversation holds, whatever its project is for now.
+        if let Some(held) = before.get(&session.id) {
+            next.notes_from.insert(fresh.id.clone(), *held);
+        }
         self.save(next).await?;
+        self.tell_marks(&before).await;
         self.save_copy(&fresh, copy).await?;
         if let Some(draft) = draft {
             self.emit(CodeEvent::DraftSaved {
@@ -6637,7 +6711,9 @@ impl Actor {
         let servers: Vec<_> = self
             .knowledge_server
             .iter()
-            .filter_map(|server| server.tool_for(&session_id))
+            .filter_map(|server| {
+                server.tool_for(&session_id, &sovra_core::code::board::project_of(&session))
+            })
             .collect();
         let remembers = !servers.is_empty() && self.services.knowledge.is_some();
         let others = self.briefed.next(&self.events, &session_id);
@@ -6684,6 +6760,8 @@ impl Actor {
                 serial: &live.access.serial,
                 request: &prompt,
                 shown: shown.as_deref(),
+                // It finds its skills itself: Sovra started none for it.
+                named: &[],
                 notices: &notices,
                 history: sovra_core::code::unfinished::History::WithEngine,
                 automatic,
@@ -7074,12 +7152,18 @@ impl Actor {
             session.feature = like.feature;
             session.surface = like.surface;
         }
+        let group = self.group_at_start(&session).await;
+        let before = self.book.notes_from.clone();
         let mut next = self.book.clone();
         next.sessions.insert(0, session);
         sovra_core::code::board::number_sessions(&mut next.sessions);
         let session = next.sessions[0].clone();
+        if let Some(group) = group {
+            agents::mark(&mut next, &session.id, group);
+        }
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.tell_marks(&before).await;
         self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: session.id.clone(),
@@ -7200,14 +7284,24 @@ impl Actor {
         }
         session.archived = false;
         session.mode = session.mode.effective(false);
+        let before = self.book.notes_from.clone();
+        // Back among the open agents of its project, which read what it writes.
+        let group = match before.get(id) {
+            Some(held) => Some(*held),
+            None => self.group_at_start(&session).await,
+        };
         let mut next = self.book.clone();
         next.sessions.remove(index);
         next.sessions.insert(0, session);
         // One that was archived gave its number up and takes the lowest free one.
         sovra_core::code::board::number_sessions(&mut next.sessions);
         let session = next.sessions[0].clone();
+        if let Some(group) = group {
+            agents::mark(&mut next, id, group);
+        }
         self.save(next).await?;
         self.emit(CodeEvent::Opened(session.clone())).await;
+        self.tell_marks(&before).await;
         self.follow_project(&session).await;
         self.emit(CodeEvent::InstructionsLoaded {
             session_id: id.to_owned(),

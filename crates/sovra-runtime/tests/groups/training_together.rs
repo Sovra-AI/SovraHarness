@@ -14,10 +14,10 @@ use sovra_core::training::{
 use super::*;
 
 /// One computer with training switched on.
-struct Trainer {
+pub(super) struct Trainer {
     computer: Computer,
-    engine: Arc<CountingEngine>,
-    directory: PathBuf,
+    pub(super) engine: Arc<CountingEngine>,
+    pub(super) directory: PathBuf,
     n: u8,
 }
 
@@ -30,10 +30,16 @@ impl std::ops::Deref for Trainer {
 }
 
 impl Trainer {
-    fn open(net: &Arc<Network>, n: u8, root: &Path, store: Arc<MemoryStore>) -> Self {
+    fn open(
+        net: &Arc<Network>,
+        n: u8,
+        root: &Path,
+        store: Arc<MemoryStore>,
+        more: Arc<MemoryStores>,
+    ) -> Self {
         let engine = CountingEngine::helpful();
         let directory = root.join(format!("computer-{n}"));
-        let computer = Computer::open(
+        let computer = Computer::open_with(
             net,
             n,
             None,
@@ -44,6 +50,7 @@ impl Trainer {
                 outlets: None,
                 tuner: None,
             }),
+            more,
         );
         Self {
             computer,
@@ -53,25 +60,36 @@ impl Trainer {
         }
     }
 
+    /// A computer that is in no group yet.
+    pub(super) fn new(net: &Arc<Network>, n: u8, root: &Path) -> Self {
+        Self::open(net, n, root, Arc::default(), Arc::default())
+    }
+
     /// The same computer switched off and on again, with everything it saved.
-    async fn restart(self, net: &Arc<Network>) -> Self {
+    pub(super) async fn restart(self, net: &Arc<Network>) -> Self {
+        self.restart_after(net, || {}).await
+    }
+
+    /// As `restart`, with `meanwhile` while it is off.
+    pub(super) async fn restart_after(self, net: &Arc<Network>, meanwhile: impl FnOnce()) -> Self {
         let Self {
             computer,
             directory,
             n,
             ..
         } = self;
-        let store = computer.store.clone();
+        let (store, more) = (computer.store.clone(), computer.more.clone());
         let client = computer.client.clone();
         drop(computer);
         tokio::task::spawn_blocking(move || client.shutdown_blocking().expect("stops"))
             .await
             .expect("stopped");
+        meanwhile();
         let root = directory.parent().expect("inside the test folder");
-        Self::open(net, n, root, store)
+        Self::open(net, n, root, store, more)
     }
 
-    fn train(&self, command: TrainingCommand) {
+    pub(super) fn train(&self, command: TrainingCommand) {
         self.client
             .send(Command::Training(command))
             .expect("runtime accepts commands");
@@ -90,7 +108,7 @@ impl Trainer {
     }
 
     /// Model files in this computer's library folder.
-    fn model_files(&self) -> usize {
+    pub(super) fn model_files(&self) -> usize {
         std::fs::read_dir(self.directory.join("models")).map_or(0, |entries| {
             entries
                 .flatten()
@@ -100,7 +118,7 @@ impl Trainer {
     }
 
     /// Waits until `model` is in this computer's library, and returns it.
-    async fn has_model(&self, model: ModelId) -> LibraryModel {
+    pub(super) async fn has_model(&self, model: ModelId) -> LibraryModel {
         let state = self.training(|state| state.model(model).is_some()).await;
         state.model(model).expect("just seen").clone()
     }
@@ -124,7 +142,7 @@ impl Team {
     async fn start(n: u8) -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let net = Arc::new(Network::default());
-        let open = |n: u8| Trainer::open(&net, n, dir.path(), Arc::new(MemoryStore::default()));
+        let open = |n: u8| Trainer::new(&net, n, dir.path());
         let (mum, dad, kid, outsider) = (open(n), open(n + 1), open(n + 2), open(n + 3));
         mum.send(GroupCommand::Create {
             name: "Family".into(),
@@ -163,7 +181,9 @@ impl Team {
     /// computers be given pieces of her text.
     async fn mum_starts(&self) {
         self.mum
-            .train(TrainingCommand::Start(Box::new(training_plan(true))));
+            .train(TrainingCommand::Start(Box::new(training_plan(Some(
+                self.group,
+            )))));
         self.mum
             .training(|state| {
                 state.phase == TrainingPhase::Running && state.sharing == Some(self.group)
@@ -266,7 +286,7 @@ async fn a_permitted_computer_helps_by_itself_and_every_member_gets_the_model() 
     assert_eq!(help.peer.device, team.mum.device);
     assert_eq!(help.group, team.group);
     let run = help.run.as_ref().expect("what is being trained");
-    assert_eq!(run.name, training_plan(true).name);
+    assert_eq!(run.name, training_plan(None).name);
     assert_eq!(run.base, BaseModel::Starter);
     assert_eq!(
         dad.phase,
@@ -279,7 +299,7 @@ async fn a_permitted_computer_helps_by_itself_and_every_member_gets_the_model() 
         .mum
         .training(|state| {
             state.helped_rounds >= 2
-                && state.group.as_ref().is_some_and(|group| {
+                && state.group(team.group).is_some_and(|group| {
                     group
                         .peers
                         .iter()
@@ -290,8 +310,7 @@ async fn a_permitted_computer_helps_by_itself_and_every_member_gets_the_model() 
     assert_eq!(mum.phase, TrainingPhase::Running);
     assert_eq!(mum.error, None);
     let kid_row = mum
-        .group
-        .as_ref()
+        .group(team.group)
         .expect("group")
         .peers
         .iter()
@@ -651,7 +670,7 @@ async fn stop_helping_holds_until_the_permission_is_turned_off_and_on() {
 
     // Dad starts training of his own: the help Sovra started gives way at once.
     team.dad
-        .train(TrainingCommand::Start(Box::new(training_plan(false))));
+        .train(TrainingCommand::Start(Box::new(training_plan(None))));
     let own = team
         .dad
         .training(|state| state.phase == TrainingPhase::Running)

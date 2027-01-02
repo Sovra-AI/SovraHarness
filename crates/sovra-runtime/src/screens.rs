@@ -26,6 +26,7 @@ use sovra_core::screens::{
 use tokio::sync::oneshot;
 
 use crate::artifacts::ArtifactRuntime;
+use crate::chat_group::TurnMark;
 
 const MAX_OPEN: usize = 4;
 /// Away from plugin page sessions, so the two never share a browser origin.
@@ -71,6 +72,8 @@ impl TriedTools {
 #[derive(Clone)]
 pub(crate) struct ScreenRuntime {
     inner: Arc<Inner>,
+    /// For the AI of one turn: what it may read, and the mark of what it writes.
+    turn: TurnMark,
 }
 
 struct Inner {
@@ -150,6 +153,7 @@ impl ScreenRuntime {
                 state: Mutex::default(),
                 tasks: Mutex::default(),
             }),
+            turn: TurnMark::default(),
         }
     }
 
@@ -157,8 +161,16 @@ impl ScreenRuntime {
         self.inner.tried.clone()
     }
 
-    pub(crate) fn maker(&self) -> Arc<dyn ScreenMaker> {
-        Arc::new(self.clone())
+    /// For the AI of one turn. It reads and changes no screen that `turn` may not read.
+    pub(crate) fn maker(&self, turn: impl Into<TurnMark>) -> Arc<dyn ScreenMaker> {
+        Arc::new(Self {
+            turn: turn.into(),
+            ..self.clone()
+        })
+    }
+
+    fn left_out(&self, screen: &Artifact) -> String {
+        (self.turn.left_out([screen.source.from_group()])).unwrap_or_default()
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -718,9 +730,16 @@ impl ScreenRuntime {
                 .iter()
                 .find(|screen| screen.source.session_id == chat),
         };
+        let may = |screen: &Artifact| self.turn.may_read(screen.source.from_group());
+        if let Some(screen) = found
+            && !may(screen)
+        {
+            return Err(self.left_out(screen));
+        }
         found.cloned().ok_or_else(|| {
             let names: Vec<_> = screens
                 .iter()
+                .filter(|screen| may(screen))
                 .take(20)
                 .map(|screen| format!("“{}”", screen.title))
                 .collect();
@@ -830,6 +849,7 @@ impl ScreenMaker for ScreenRuntime {
                     message_id: UNKEPT_SCREEN_MESSAGE.into(),
                     author: "Sovra".into(),
                     shared_from: String::new(),
+                    from_group: self.turn.holds().map(Box::new),
                 },
             })
             .await?;
@@ -890,7 +910,8 @@ impl ScreenMaker for ScreenRuntime {
         self.inner.packages.load(&next.packages).await?;
         let title = change.title.unwrap_or_else(|| screen.title.clone());
         let content = next.to_content();
-        let was = screen.content;
+        let left_out = self.left_out(&screen);
+        let (was, turn) = (screen.content, self.turn.clone());
         let changed = self
             .inner
             .artifacts
@@ -898,6 +919,11 @@ impl ScreenMaker for ScreenRuntime {
                 if saved.content != was {
                     return Err("The screen changed meanwhile. Read it again first.".into());
                 }
+                // What it holds stays in it, so the mark is of both.
+                if !turn.may_read(saved.source.from_group()) {
+                    return Err(left_out);
+                }
+                saved.source.mark_from(turn.holds());
                 saved.edit(&title, &content, crate::now());
                 Ok(())
             })

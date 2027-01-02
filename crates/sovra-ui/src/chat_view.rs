@@ -1827,6 +1827,7 @@ fn render_assistant_segment(
                 .as_ref()
                 .map_or_else(|| "Sovra".to_owned(), |speaker| speaker.name.clone()),
             shared_from: String::new(),
+            from_group: state.from_group_at(index).map(Box::new),
         };
         let view = TextView::new(&part.state)
             .selectable(true)
@@ -1998,6 +1999,7 @@ fn render_assistant_segment(
                     .as_ref()
                     .map_or_else(|| "Sovra".to_owned(), |speaker| speaker.name.clone()),
                 shared_from: String::new(),
+                from_group: state.from_group_at(index).map(Box::new),
             };
             content = content.child(
                 design::action_row(cx)

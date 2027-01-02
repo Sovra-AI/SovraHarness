@@ -19,6 +19,11 @@ use sovra_core::{Command, Event, NavTab, Timestamp};
 use sovra_runtime::Client;
 use sovra_ui::{Shell, design};
 
+#[path = "groups/answer_details.rs"]
+mod answer_details;
+#[path = "groups/which_group.rs"]
+mod which_group;
+
 /// Rosters are folded for real; only signature checking is waived in this UI test.
 struct AcceptAll;
 
@@ -179,6 +184,18 @@ fn press(
     window.render_frame(cx);
 }
 
+/// What `sent` asks of Family by name, and not of whichever group is on screen.
+fn of_family(sent: &[Command]) -> Vec<&GroupCommand> {
+    (sent.iter())
+        .filter_map(|command| match command {
+            Command::Group(GroupCommand::In { group, command }) if *group == family().group => {
+                Some(&**command)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 fn drain(commands: &async_channel::Receiver<Command>) -> Vec<Command> {
     std::iter::from_fn(|| commands.try_recv().ok()).collect()
 }
@@ -285,14 +302,11 @@ fn the_group_shows_who_is_in_it_and_what_was_shared(cx: &mut TestAppContext) {
     })
     .expect("window open");
     let sent = drain(&commands);
-    assert!(
-        sent.iter()
-            .any(|command| matches!(command, Command::Group(GroupCommand::Share { .. })))
-    );
-    assert!(sent.contains(&Command::Group(GroupCommand::Agree {
+    assert!((of_family(&sent).iter()).any(|command| matches!(command, GroupCommand::Share { .. })));
+    assert!(of_family(&sent).contains(&&GroupCommand::Agree {
         detail: OpHash([7; 32])
-    })));
-    assert!(sent.contains(&Command::Group(GroupCommand::InviteComputer)));
+    }));
+    assert!(of_family(&sent).contains(&&GroupCommand::InviteComputer));
 
     // An invite link appears with a Copy button.
     group_event(
@@ -475,14 +489,16 @@ fn an_admin_makes_a_department_and_members_share_just_with_it(cx: &mut TestAppCo
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    let saved = sent.iter().find_map(|command| match command {
-        Command::Group(GroupCommand::SetDepartment {
-            slug,
-            name,
-            members,
-        }) => Some((slug.as_str().to_owned(), name.clone(), members.len())),
-        _ => None,
-    });
+    let saved = of_family(&sent)
+        .into_iter()
+        .find_map(|command| match command {
+            GroupCommand::SetDepartment {
+                slug,
+                name,
+                members,
+            } => Some((slug.as_str().to_owned(), name.clone(), members.len())),
+            _ => None,
+        });
     assert_eq!(saved, Some(("legal-hr".into(), "Legal & HR".into(), 1)));
 
     // Once Mum is in Legal, she can share just with it.
@@ -516,11 +532,11 @@ fn an_admin_makes_a_department_and_members_share_just_with_it(cx: &mut TestAppCo
     settle(cx);
     let sent = drain(&commands);
     assert!(
-        sent.contains(&Command::Group(GroupCommand::ShareInDepartment {
+        of_family(&sent).contains(&&GroupCommand::ShareInDepartment {
             department: id,
             text: "The Jones contract renews in June".into(),
             about: Vec::new(),
-        }))
+        })
     );
 }
 
@@ -584,6 +600,8 @@ fn mums_letter() -> Artifact {
 }
 
 fn in_group_with_artifacts(events: &async_channel::Sender<Event>) {
+    let only = vec![membership("Family", 0, 2, true)];
+    group_event(events, GroupEvent::Memberships(only));
     group_event(
         events,
         GroupEvent::Loaded {
@@ -648,13 +666,13 @@ fn artifacts_can_be_shared_with_the_group_and_shared_ones_kept(cx: &mut TestAppC
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    assert!(sent.iter().any(|command| matches!(
+    assert!(of_family(&sent).iter().any(|command| matches!(
         command,
-        Command::Group(GroupCommand::ShareArtifact {
+        GroupCommand::ShareArtifact {
             local_id,
             new_version_of: None,
             ..
-        }) if local_id == "art-letter"
+        } if local_id == "art-letter"
     )));
     cx.update_window(window.into(), |_, window, cx| {
         window.render_frame(cx);
@@ -738,16 +756,20 @@ fn group_members_can_ask_each_others_memories_with_consent_and_a_log(cx: &mut Te
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    assert!(sent.contains(&Command::Group(GroupCommand::SetFederated(
-        FederatedSettings {
-            answer: true,
-            ask: false,
-            ..FederatedSettings::default()
-        }
-    ))));
-    assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+    assert!(
+        sent.contains(&Command::Group(GroupCommand::In {
+            group: family().group,
+            command: Box::new(GroupCommand::SetFederated(FederatedSettings {
+                answer: true,
+                ask: false,
+                ..FederatedSettings::default()
+            })),
+        })),
+        "answering is turned on for the group on screen, by name"
+    );
+    assert!(of_family(&sent).contains(&&GroupCommand::AskGroup {
         question: "who is our dentist".into()
-    })));
+    }));
 
     group_event(
         &events,
@@ -801,9 +823,9 @@ fn a_detail_can_go_to_just_one_person_and_private_ones_say_so(cx: &mut TestAppCo
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    assert!(sent.iter().any(|command| matches!(
+    assert!(of_family(&sent).iter().any(|command| matches!(
         command,
-        Command::Group(GroupCommand::Share { with: Some(person), .. }) if *person == PersonId([20; 32])
+        GroupCommand::Share { with: Some(person), .. } if *person == PersonId([20; 32])
     )));
 }
 
@@ -982,6 +1004,8 @@ fn a_shared_helper_or_schedule_becomes_your_own_copy_when_you_choose(cx: &mut Te
 #[gpui_kit::test]
 fn your_own_helper_can_be_shared_from_the_team_page(cx: &mut TestAppContext) {
     let (window, shell, commands, events) = open(cx, 1280., 2400.);
+    let only = vec![membership("Family", 0, 2, true)];
+    group_event(&events, GroupEvent::Memberships(only));
     group_event(
         &events,
         GroupEvent::Loaded {
@@ -1031,13 +1055,13 @@ fn your_own_helper_can_be_shared_from_the_team_page(cx: &mut TestAppContext) {
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(
+    assert!(of_family(&drain(&commands)).iter().any(|command| matches!(
         command,
-        Command::Group(GroupCommand::ShareTemplate {
+        GroupCommand::ShareTemplate {
             template: sovra_core::group::Template::Helper { name, personality, .. },
             with: None,
             ..
-        }) if name == "Gardener"
+        } if name == "Gardener"
             && personality
                 .as_ref()
                 .is_some_and(|profile| profile.lens == "Soil and seasons.")
@@ -1131,22 +1155,21 @@ fn this_computers_ai_can_be_offered_to_the_group_and_its_jobs_are_listed(cx: &mu
     .expect("window open");
     settle(cx);
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::SetWork(
+        of_family(&drain(&commands)).contains(&&GroupCommand::SetWork(
             sovra_core::group::WorkSettings {
                 help_others: true,
                 use_group: false,
             }
-        )))
+        ))
     );
     cx.update_window(window.into(), |_, window, cx| {
         window.click("groups-training-help", cx);
     })
     .expect("window open");
     settle(cx);
-    assert_eq!(
-        drain(&commands),
-        vec![Command::Group(GroupCommand::SetTrainingHelp(true))]
-    );
+    let sent = drain(&commands);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(of_family(&sent), [&GroupCommand::SetTrainingHelp(true)]);
     group_event(&events, GroupEvent::TrainingHelp(true));
     settle(cx);
     cx.update_window(window.into(), |_, window, _| {
@@ -1187,10 +1210,10 @@ fn member_invite_copies_only_after_confirmation_and_recovers_from_errors(cx: &mu
     })
     .expect("window");
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::InvitePerson {
+        of_family(&drain(&commands)).contains(&&GroupCommand::InvitePerson {
             name: "Sam".into(),
             role: Role::Member
-        }))
+        })
     );
     group_event(&events, GroupEvent::Problem(GroupProblem::Unreachable));
     settle(cx);
@@ -1254,14 +1277,14 @@ fn leaving_asks_twice_and_getting_started_opens_the_right_page(cx: &mut TestAppC
     })
     .expect("window open");
     assert!(
-        !drain(&commands).contains(&Command::Group(GroupCommand::Leave)),
+        !of_family(&drain(&commands)).contains(&&GroupCommand::Leave),
         "one click never leaves the group"
     );
     cx.update_window(window.into(), |_, window, cx| {
         window.click("groups-leave-confirm", cx);
     })
     .expect("window open");
-    assert!(drain(&commands).contains(&Command::Group(GroupCommand::Leave)));
+    assert!(of_family(&drain(&commands)).contains(&&GroupCommand::Leave));
 }
 
 #[gpui_kit::test]
@@ -1374,9 +1397,9 @@ fn the_page_keeps_it_simple_and_asks_before_deleting(cx: &mut TestAppContext) {
     })
     .expect("window open");
     assert!(
-        !drain(&commands)
+        !of_family(&drain(&commands))
             .iter()
-            .any(|command| matches!(command, Command::Group(GroupCommand::Erase { .. }))),
+            .any(|command| matches!(command, GroupCommand::Erase { .. })),
         "one click never erases"
     );
     cx.update_window(window.into(), |_, window, cx| {
@@ -1384,9 +1407,9 @@ fn the_page_keeps_it_simple_and_asks_before_deleting(cx: &mut TestAppContext) {
     })
     .expect("window open");
     assert!(
-        drain(&commands)
+        of_family(&drain(&commands))
             .iter()
-            .any(|command| matches!(command, Command::Group(GroupCommand::Erase { .. })))
+            .any(|command| matches!(command, GroupCommand::Erase { .. }))
     );
 
     // A new invite link opens in the Invite modal with Copy link and single-use warning.
@@ -1469,9 +1492,13 @@ fn failed_note_shares_keep_the_draft_and_success_does_not_erase_newer_words(
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(command,
-        Command::Group(GroupCommand::Share { text, .. }) if text == "Keep my words"
-    )));
+    assert!(
+        of_family(&drain(&commands))
+            .iter()
+            .any(|command| matches!(command,
+                GroupCommand::Share { text, .. } if text == "Keep my words"
+            ))
+    );
     // A matching local share confirms only the submitted words, not later edits.
     cx.update_window(window.into(), |_, window, cx| {
         window.click("groups-share-input", cx);
@@ -1491,9 +1518,13 @@ fn failed_note_shares_keep_the_draft_and_success_does_not_erase_newer_words(
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(command,
-        Command::Group(GroupCommand::Share { text, .. }) if text == "Keep my words and these newer words"
-    )));
+    assert!(
+        of_family(&drain(&commands))
+            .iter()
+            .any(|command| matches!(command,
+                GroupCommand::Share { text, .. } if text == "Keep my words and these newer words"
+            ))
+    );
     let mut newest = dads_detail();
     newest.author = MUM;
     newest.id = OpHash([9; 32]);
@@ -1618,9 +1649,9 @@ fn artifact_sharing_and_keeping_wait_for_confirmation_and_allow_retry(cx: &mut T
     })
     .expect("window open");
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::Withdraw {
+        of_family(&drain(&commands)).contains(&&GroupCommand::Withdraw {
             detail: dads_list().id,
-        }))
+        })
     );
 }
 
@@ -1645,9 +1676,13 @@ fn changes_to_a_private_artifact_confirm_in_the_original_audience(cx: &mut TestA
     })
     .expect("window open");
     settle(cx);
-    assert!(drain(&commands).iter().any(|command| matches!(command,
-        Command::Group(GroupCommand::ShareArtifact { new_version_of: Some(id), .. }) if *id == private.id
-    )));
+    assert!(
+        of_family(&drain(&commands))
+            .iter()
+            .any(|command| matches!(command,
+                GroupCommand::ShareArtifact { new_version_of: Some(id), .. } if *id == private.id
+            ))
+    );
     let mut changed = private;
     changed.id = OpHash([9; 32]);
     changed.author = MUM;
@@ -1884,10 +1919,10 @@ fn the_group_says_how_it_is_connected_and_lists_invites_still_waiting(cx: &mut T
     })
     .expect("window open");
     let sent = drain(&commands);
-    assert!(sent.contains(&Command::Group(GroupCommand::CheckNow)));
-    assert!(sent.contains(&Command::Group(GroupCommand::ShowInvite {
+    assert!(of_family(&sent).contains(&&GroupCommand::CheckNow));
+    assert!(of_family(&sent).contains(&&GroupCommand::ShowInvite {
         id: grans_invite().id
-    })));
+    }));
 
     // The link comes back and is copied, because the person asked for it.
     group_event(
@@ -1919,9 +1954,9 @@ fn the_group_says_how_it_is_connected_and_lists_invites_still_waiting(cx: &mut T
     })
     .expect("window open");
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::CancelInvite {
+        of_family(&drain(&commands)).contains(&&GroupCommand::CancelInvite {
             id: grans_invite().id
-        }))
+        })
     );
     group_event(&events, GroupEvent::Invites(Vec::new()));
     settle(cx);
@@ -2088,7 +2123,12 @@ fn someone_joining_is_announced_once_and_can_be_dismissed(cx: &mut TestAppContex
 
 // ---- several groups, large groups, and sharing from a chat ------------------
 
-fn membership(name: &str, id: u8, people: usize, shown: bool) -> sovra_core::group::GroupSummary {
+pub(crate) fn membership(
+    name: &str,
+    id: u8,
+    people: usize,
+    shown: bool,
+) -> sovra_core::group::GroupSummary {
     sovra_core::group::GroupSummary {
         group: if id == 0 {
             family().group
@@ -2532,10 +2572,10 @@ fn an_admin_chooses_what_each_person_can_do(cx: &mut TestAppContext) {
     })
     .expect("window open");
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::ChangeRole {
+        of_family(&drain(&commands)).contains(&&GroupCommand::ChangeRole {
             person: PersonId([20; 32]),
             role: Role::Viewer,
-        }))
+        })
     );
     group_event(
         &events,
@@ -2557,10 +2597,10 @@ fn an_admin_chooses_what_each_person_can_do(cx: &mut TestAppContext) {
     })
     .expect("window open");
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::InvitePerson {
+        of_family(&drain(&commands)).contains(&&GroupCommand::InvitePerson {
             name: "Babysitter".into(),
             role: Role::Contributor,
-        }))
+        })
     );
 }
 
@@ -2584,9 +2624,9 @@ fn a_shared_note_is_corrected_in_place_and_the_words_wait_until_saved(cx: &mut T
     let corrected = "The boiler service is booked for 12 March — moved to 14 March";
     let sent = drain(&commands);
     assert!(
-        sent.iter().any(|c| matches!(
+        of_family(&sent).iter().any(|c| matches!(
             c,
-            Command::Group(GroupCommand::Correct { details, text })
+            GroupCommand::Correct { details, text }
                 if details == &vec![OpHash([7; 32])]
                     && text.contains("The boiler service is booke")
                     && text.contains("moved to 14 March")
@@ -2884,7 +2924,8 @@ fn a_leave_question_does_not_follow_you_into_another_group(cx: &mut TestAppConte
         );
     })
     .expect("window open");
-    assert!(!drain(&commands).contains(&Command::Group(GroupCommand::Leave)));
+    let sent = format!("{:?}", drain(&commands));
+    assert!(!sent.contains("Leave"), "{sent}");
 }
 
 #[gpui_kit::test]
@@ -2966,9 +3007,9 @@ fn a_circle_keeps_its_name_and_people_until_it_is_saved(cx: &mut TestAppContext)
     })
     .expect("window open");
     assert!(
-        !drain(&commands)
+        !of_family(&drain(&commands))
             .iter()
-            .any(|command| matches!(command, Command::Group(GroupCommand::SetDepartment { .. })))
+            .any(|command| matches!(command, GroupCommand::SetDepartment { .. }))
     );
 }
 
@@ -3015,12 +3056,14 @@ fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
     .expect("window open");
     settle(cx);
     let sent = drain(&commands);
-    let saved = sent.iter().find_map(|command| match command {
-        Command::Group(GroupCommand::SetDepartment { slug, members, .. }) => {
-            Some((slug.as_str().to_owned(), members.clone()))
-        }
-        _ => None,
-    });
+    let saved = of_family(&sent)
+        .into_iter()
+        .find_map(|command| match command {
+            GroupCommand::SetDepartment { slug, members, .. } => {
+                Some((slug.as_str().to_owned(), members.clone()))
+            }
+            _ => None,
+        });
     let (saved_slug, members) = saved.expect("the circle is sent");
     assert_eq!(
         saved_slug, "old-legal-id",
@@ -3040,9 +3083,9 @@ fn an_existing_circle_is_found_by_its_name_and_the_form_waits_for_the_save(
     .expect("window open");
     settle(cx);
     assert!(
-        drain(&commands).iter().any(|command| matches!(
+        of_family(&drain(&commands)).iter().any(|command| matches!(
             command,
-            Command::Group(GroupCommand::SetDepartment { slug, members, .. })
+            GroupCommand::SetDepartment { slug, members, .. }
                 if slug.as_str() == "old-legal-id" && members.len() == 1
         )),
         "the name and the ticked people are still there to send again"
@@ -3093,9 +3136,9 @@ fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) 
             press(window, cx, "groups-ask-input");
             window.input("When is our next meeting?", cx);
             window.render_frame(cx);
-            assert!(!drain(&commands).iter().any(|command| matches!(
+            assert!(!of_family(&drain(&commands)).iter().any(|command| matches!(
                 command,
-                Command::Group(GroupCommand::Share { .. } | GroupCommand::AskGroup { .. })
+                GroupCommand::Share { .. } | GroupCommand::AskGroup { .. }
             )));
             press(window, cx, "groups-ask");
             page(window, cx, "notes");
@@ -3103,14 +3146,15 @@ fn group_starters_make_editable_drafts_without_sending(cx: &mut TestAppContext) 
         })
         .expect("window open");
         let sent = drain(&commands);
-        assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+        let sent = of_family(&sent);
+        assert!(sent.contains(&&GroupCommand::AskGroup {
             question: "When is our next meeting?".into(),
-        })));
-        assert!(sent.contains(&Command::Group(GroupCommand::Share {
+        }));
+        assert!(sent.contains(&&GroupCommand::Share {
             text: "Please pick up milk".into(),
             about: Vec::new(),
             with: Some(PersonId([20; 32])),
-        })));
+        }));
     }
 }
 
@@ -3169,14 +3213,15 @@ fn switching_groups_keeps_private_drafts_and_their_recipient_together(cx: &mut T
     })
     .expect("window open");
     let sent = drain(&commands);
-    assert!(sent.contains(&Command::Group(GroupCommand::Share {
+    let sent = of_family(&sent);
+    assert!(sent.contains(&&GroupCommand::Share {
         text: "Surprise party".into(),
         about: Vec::new(),
         with: Some(PersonId([20; 32])),
-    })));
-    assert!(sent.contains(&Command::Group(GroupCommand::AskGroup {
+    }));
+    assert!(sent.contains(&&GroupCommand::AskGroup {
         question: "Who is our plumber?".into(),
-    })));
+    }));
 }
 
 #[gpui_kit::test]
@@ -3358,6 +3403,8 @@ fn group_share_sheet_supports_viewer_disable_circles_many_people_and_request_id(
             Some(true),
             "viewer-only groups are disabled"
         );
+        window.click(("share-sheet-group", 0usize), cx);
+        window.render_frame(cx);
         assert!(
             window.find(("share-sheet-person", 5usize)).visible(),
             "all >4 1:1 recipients are shown without truncation"
@@ -3670,6 +3717,43 @@ fn file_erase_requires_two_step_confirmation_and_toast_clears_on_tab_switch(
     cx.update_window(window.into(), |_, window, cx| {
         shell.update(cx, |shell, cx| shell.select_tab(NavTab::Groups, cx));
         window.render_frame(cx);
+        assert!(
+            window.try_find(("groups-file-saved", 0usize)).is_none(),
+            "nothing was saved yet"
+        );
+        window.click(("groups-file-save", 0usize), cx);
+    })
+    .expect("window open");
+    assert!(
+        of_family(&drain(&commands)).contains(&&GroupCommand::SaveFileLocally {
+            id: OpHash([77; 32]),
+            target_path: None,
+        })
+    );
+    // The card says the name the file really got, and where it is.
+    group_event(
+        &events,
+        GroupEvent::FileSaved {
+            id: OpHash([77; 32]),
+            saved: sovra_core::group::SavedFile {
+                file_name: "notes (2).pdf".into(),
+                folder: "Downloads".into(),
+                taken: Some("notes.pdf".into()),
+            },
+        },
+    );
+    settle(cx);
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        let saved = window.find(("groups-file-saved", 0usize));
+        assert!(saved.visible());
+        assert_eq!(
+            saved.label(),
+            Some(
+                "Saved in Downloads as “notes (2).pdf”. You already had a file called \
+                 “notes.pdf”, and it was not changed."
+            )
+        );
         window.click(("groups-file-erase", 0usize), cx);
         window.render_frame(cx);
         assert!(window.find(("groups-file-erase-yes", 0usize)).visible());
@@ -3692,9 +3776,9 @@ fn file_erase_requires_two_step_confirmation_and_toast_clears_on_tab_switch(
     })
     .expect("window open");
     assert!(
-        drain(&commands).contains(&Command::Group(GroupCommand::Erase {
+        of_family(&drain(&commands)).contains(&&GroupCommand::Erase {
             detail: OpHash([77; 32]),
-        }))
+        })
     );
     let mut note = dads_detail();
     note.author = MUM;

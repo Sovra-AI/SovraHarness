@@ -1,0 +1,53 @@
+{
+  "computer_only_note": "Adding, editing, browsing or unlinking storage, and installing MySQL, stay on your computer.",
+  "detail": {
+    "loaded": true,
+    "local_databases": [
+      {
+        "available": true,
+        "can_toggle": false,
+        "description": "Recommended for lists and records. Ready without a download.",
+        "enabled": false,
+        "id": "prg-2ce5db683e30",
+        "installed": false,
+        "name": "SQLite",
+        "phase": "not_set_up",
+        "phase_label": "Not set up",
+        "slug": "sqlite"
+      },
+      {
+        "available": true,
+        "can_toggle": false,
+        "description": "A separate database server on this computer. The first setup downloads MySQL.",
+        "enabled": false,
+        "id": "prg-fb6414ee95ad",
+        "installed": false,
+        "name": "MySQL",
+        "phase": "not_set_up",
+        "phase_label": "Not set up",
+        "slug": "mysql"
+      }
+    ],
+    "places": [
+      {
+        "allow_saving": false,
+        "can_check": true,
+        "has_secret": true,
+        "id": "place-1",
+        "name": "Family photos",
+        "problem": null,
+        "service_label": "Cloudflare R2",
+        "status": "works",
+        "status_label": "Working",
+        "summary": "family-photos on Cloudflare R2"
+      }
+    ],
+    "type": "storage"
+  },
+  "kind": "storage",
+  "notice": null,
+  "phase": "linked",
+  "phase_label": "Linked",
+  "sentence": "Set up SQLite or MySQL on this computer, or link an online bucket or file server like Amazon S3, Cloudflare R2, Backblaze, Azure or Nextcloud.",
+  "title": "Storage"
+}

@@ -1511,15 +1511,25 @@ fn trim_e(word: &str) -> String {
     }
 }
 
+/// Words people ask with. They say nothing about what the question is about.
+const ASKING_WORDS: &[&str] = &[
+    "again", "all", "any", "find", "get", "give", "hello", "help", "hey", "hi", "just", "know",
+    "let", "like", "many", "more", "much", "need", "no", "not", "now", "ok", "pleas", "please",
+    "show", "some", "tell", "thank", "then", "use", "want", "yes",
+];
+
+/// A document with more words than this has most everyday words in it somewhere.
+const LONG_DOCUMENT_WORDS: usize = 300;
+
 /// Searchable keys for text: meaningful words, stemmed.
-fn keys(text: &str) -> impl Iterator<Item = String> + '_ {
+pub(super) fn keys(text: &str) -> impl Iterator<Item = String> + '_ {
     terms(text)
         .filter(|word| word.chars().count() > 1 && !STOP_WORDS.contains(&word.as_str()))
         .map(|word| stem(&word))
 }
 
 /// BM25 (k1 1.2, b 0.75) of each document's words against the query terms.
-fn bm25(query: &BTreeSet<String>, docs: &[&[String]]) -> Vec<f32> {
+pub(super) fn bm25(query: &BTreeSet<String>, docs: &[&[String]]) -> Vec<f32> {
     const K1: f32 = 1.2;
     const B: f32 = 0.75;
     if docs.is_empty() {
@@ -1564,6 +1574,46 @@ fn bm25(query: &BTreeSet<String>, docs: &[&[String]]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_worth_mentioning_only_when_it_is_clearly_about_the_question() {
+        let mut view = KnowledgeView::default();
+        let detail = |id: u8, text: &str| SharedDetail {
+            id: OpHash([id; 32]),
+            text: text.into(),
+            about: Vec::new(),
+            valid_at: None,
+            author: DeviceId([1; 32]),
+            person: None,
+            shared_by: "Dad".into(),
+            computer: "Desktop".into(),
+            shared_at: Timestamp(1),
+            replaces: Vec::new(),
+            status: DetailStatus::Current,
+            agreed_by: BTreeSet::new(),
+            from_former_member: false,
+            space: Space::Group,
+        };
+        for (id, text) in [
+            (1, "The boiler service is booked for 12 March"),
+            (2, "Dinner with gran on Sunday"),
+        ] {
+            view.details.insert(OpHash([id; 32]), detail(id, text));
+        }
+        assert_eq!(view.clearly_about("When is the boiler serviced?"), Some(2));
+        assert_eq!(
+            view.clearly_about("Please tell me about the boiler"),
+            Some(1)
+        );
+        for passing in [
+            "",
+            "Hello, can you help me?",
+            "What should I cook for dinner tonight?",
+            "Write a poem about the sea",
+        ] {
+            assert_eq!(view.clearly_about(passing), None, "{passing}");
+        }
+    }
 
     /// The ranking as it was first written: rarity recomputed for every pair.
     #[expect(clippy::cast_precision_loss, reason = "counts are small")]
@@ -1740,6 +1790,35 @@ impl KnowledgeView {
         });
         hits.truncate(limit);
         hits
+    }
+
+    /// How many of the words `question` is about the best note or document here has,
+    /// when it clearly is about the same thing. A ranking always has a first place;
+    /// this says whether that place is worth telling the person about.
+    pub fn clearly_about(&self, question: &str) -> Option<usize> {
+        let asked: BTreeSet<String> = keys(question)
+            .filter(|word| !ASKING_WORDS.contains(&word.as_str()))
+            .collect();
+        let index = self.search_index();
+        let shared_words = |words: &[String]| {
+            let shared = asked.iter().filter(|word| words.contains(word)).count();
+            let enough = match asked.len() {
+                0 => false,
+                1 => shared == 1,
+                all => shared >= 2 && (shared * 2 >= all || (shared >= 3 && shared * 3 >= all)),
+            };
+            enough.then_some(shared)
+        };
+        let details = (index.details.iter()).filter_map(|(_, words)| shared_words(words));
+        let artifacts = index.artifacts.iter().filter_map(|(id, words)| {
+            let shared = shared_words(words)?;
+            let named = || {
+                (self.artifacts.get(id))
+                    .is_some_and(|artifact| keys(&artifact.title).any(|word| asked.contains(&word)))
+            };
+            (words.len() <= LONG_DOCUMENT_WORDS || named()).then_some(shared)
+        });
+        details.chain(artifacts).max()
     }
 
     /// Ranks the latest shared artifacts for `question` with the same BM25 as details,

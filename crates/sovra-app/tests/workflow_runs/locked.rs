@@ -97,7 +97,13 @@ fn readable_in(folder: PathBuf, words: &[&str]) -> Vec<PathBuf> {
                 folders.push(path);
                 continue;
             }
-            let bytes = std::fs::read(&path).unwrap();
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                // Sovra is running and clears its temporary files away. Nobody can
+                // read one that is gone.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => panic!("{}: {error}", path.display()),
+            };
             if words.iter().any(|word| holds(&bytes, word)) {
                 found.push(path);
             }

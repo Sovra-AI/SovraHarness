@@ -12,6 +12,7 @@ pub mod auth;
 mod base64;
 pub mod bug_reports;
 mod capabilities;
+pub mod chat_group;
 pub mod chat_history;
 pub mod chat_media;
 pub mod chrome_helper;
@@ -45,6 +46,7 @@ mod memory;
 pub mod microsoft;
 pub mod mining;
 pub mod models;
+pub mod notebooklm;
 pub mod notifications;
 pub mod oauth;
 pub mod people;
@@ -208,14 +210,16 @@ pub use routing_tree::{
     default_sovra_srx_tree,
 };
 pub use schedules::{
-    AttemptOutcome, AttemptVerdict, DueFire, FailureKind, MAX_SCHEDULE_NAME_CHARS,
-    MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES, PendingDelivery, ResearchRequest, ResearchSend,
-    RunOutcome, ScheduleBook, ScheduleCadence, ScheduleCommand, ScheduleError, ScheduleEvent,
-    ScheduleItem, ScheduleRun, ScheduleStats, ScheduleStatus, ScheduleStore, ScheduledSend,
-    TickEffect, TimelineMark, TimelineMarkKind, TimelineRange, Weekday, bind_timed_recipient,
-    check_helper_may_resume, check_scheduled_skill, complete_run, compute_stats, compute_stats_for,
-    create_in_book, create_research_in_book, create_send_in_book, default_schedules,
-    delete_in_book, due_retries, finish_attempt, fire_prompt, next_retry_at, next_run_after,
+    AttemptOutcome, AttemptVerdict, DueFire, FailureKind, MADE_WHILE_WEB_SEARCH_IS_OFF,
+    MAX_SCHEDULE_NAME_CHARS, MAX_SCHEDULE_PROMPT_CHARS, MAX_SCHEDULES, NOTHING_WAS_LOOKED_UP,
+    PendingDelivery, ResearchRequest, ResearchSend, RunOutcome, ScheduleBook, ScheduleCadence,
+    ScheduleCommand, ScheduleError, ScheduleEvent, ScheduleItem, ScheduleRun, ScheduleStats,
+    ScheduleStatus, ScheduleStore, ScheduledSend, TASK_NEEDS_WEB_SEARCH, TaskNeedsWeb, TickEffect,
+    TimelineMark, TimelineMarkKind, TimelineRange, WAITING_FOR_WEB_SEARCH, WebLookups, Weekday,
+    bind_timed_recipient, check_helper_may_resume, check_helper_may_start_skill, check_may_look_up,
+    check_scheduled_skill, complete_run, compute_stats, compute_stats_for, create_in_book,
+    create_research_in_book, create_send_in_book, default_schedules, delete_in_book, due_retries,
+    finish_attempt, fire_prompt, hold_for_web_search, next_look_at, next_retry_at, next_run_after,
     one_fresh_feature, parse_cadence, pause_in_book, pin_run_text, recover_runs, research_digest,
     resume_in_book, run_now_in_book, snapshot_event, take_fresh_feature, tick, timeline_marks,
 };
@@ -238,5 +242,6 @@ pub use web_search::{
     rank_search_outcomes, strip_html, wikipedia_article_url,
 };
 pub use workspace::{
-    MessageWaits, NavTab, ScreenRoute, TourStep, UserProfile, WorkspaceState, window_title,
+    EarlierWords, MessageWaits, NavTab, Pressed, ScreenRoute, TaskChat, TourStep, UserProfile,
+    WorkspaceState, window_title,
 };

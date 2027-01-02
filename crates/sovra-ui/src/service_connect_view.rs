@@ -37,7 +37,7 @@ use crate::design::{self, SovraStyled as _, Surface, TextRole};
 use crate::model_connection_editor::field;
 use crate::models_view::{ModelsView, caption};
 use crate::service_workflows_view::{Stops, warning, what_stops};
-use crate::settings_view::connection_section;
+use crate::settings_view::settings_section;
 use crate::workflow_panel::used_by::Uses;
 
 /// Show the search box once the list is longer than this.
@@ -237,7 +237,7 @@ impl ModelsView {
                 "Connect an app, then ask for what you need in chat, or use it in a workflow. Use /list-mcp in chat to see your servers and available tools.",
             )
         };
-        let mut section = connection_section("mcp-connect-section", title, description, cx)
+        let mut section = settings_section("mcp-connect-section", title, description, cx)
             .children((mode != AddMode::RaspberryPi).then_some(header));
         if mode != AddMode::Closed {
             // The apps with an official address first: one press, and nothing to type.
@@ -317,8 +317,7 @@ impl ModelsView {
             .items_center()
             .justify_between()
             .gap(t.space.small)
-            .p(t.space.medium)
-            .sovra_surface(Surface::Subtle, cx)
+            .py(t.space.compact)
             .child(
                 v_flex()
                     .flex_1()
@@ -327,6 +326,7 @@ impl ModelsView {
                     .child(
                         div()
                             .sovra_text(TextRole::Body, cx)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .child("New to MCP servers? Try the sample"),
                     )
                     .child(

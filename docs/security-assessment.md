@@ -559,14 +559,20 @@ messages to arbitrary outbound messaging tools. Read results explicitly label
 message content untrusted. The send actor distinguishes not-sent, unconfirmed,
 and refused outcomes; an ambiguous lost send is not blindly repeated.
 
-A trusted recipient can receive a limited number of sends per turn without
-review; UI-prepared drafts still require review. Confirmed scheduled jobs also
-send without a new review at execution time. Thus “every message requires a
-fresh confirmation” would be inaccurate. Trusting a chat and scheduling a send
-are security-relevant grants, especially when external message text enters
-model context. The recipient's service and devices also hold their own copies;
-local deletion cannot revoke a delivered message.
-Evidence: [messaging authorization and delivery](../crates/sovra-runtime/src/connections/messaging.rs).
+A trusted recipient can receive a limited number of sends per turn without review;
+UI-prepared drafts still require review. Confirmed scheduled jobs also send without a new
+review at execution time. The AI cannot write a task that names a skill its person keeps for
+themselves, nor run or resume one that begins with it, unless the person typed that skill's
+name in one of their last three messages of that chat. A message that a button, a task or a
+workflow sent, one from WhatsApp or Telegram, and one saved by an earlier version do not
+count. Words that a screen put in the message box, and the example of a skill Sovra did not
+make, do not count as typed unless the person changed them, and start no skill. Tasks that
+come due are not asked again. Thus “every message requires a fresh confirmation” would be
+inaccurate. Trusting a chat and scheduling a send are security-relevant grants, especially
+when external message text enters model context. The recipient's service and devices also
+hold their own copies; local deletion cannot revoke a delivered message. Evidence:
+[messaging authorization and
+delivery](../crates/sovra-runtime/src/connections/messaging.rs).
 
 **Group discovery.** Local multicast can be unavailable at startup or stop
 delivering announcements later. Switching to an explicit invite uses the
@@ -584,31 +590,48 @@ from Debug output. These are substantive cryptographic controls; this review
 has not independently audited the protocol or established forward secrecy.
 Evidence: [mesh cipher](../crates/sovra-mesh/src/cipher.rs).
 
-Core's lane-key policy evaluates write, admin, and department authority against
-causal membership checkpoints (`membership_heads`) so demotions never rewrite
-past history, former-admin redactions never resurrect, and removed devices
-cannot redact future shares. Detached ciphertext blobs (`groups/blobs/`) are
-purged from disk upon `Redact` / `Erase` while retaining the signed tombstone
-header (`AuditEvent::Purged`). Single-use `InviteId`s deduplicate concurrent
-backup-admin invite redemptions, same-room 6-digit pairing uses a CPace PAKE
-exchange bound to both peer keys, and audit origins are scoped by
-`(GroupId, DeviceId)` to prevent multi-group self-forks. Borrowed AI turns
-(`AdkHarness::through_group`) disable tools and strip personal profile, private
-memory recall, indexed files, and other groups' notes before leaving the
-machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the
-lending peer. Outbound federated recall answers are filtered through the pure-Rust
-deterministic secret scanner (`sovra_core::secrets_scan::contains_secret`) when
-`redact_secrets` is on (default `true`), support an optional `allowed_topics`
-allow-list, and persist the owner's ask audit log (up to `MAX_ASK_LOG = 30`
-recent questions) across restarts in both SQLite and JSON stores. Cross-group
-recall preserves explicit group and space/department attribution (`Family`,
-`Work · Legal`, `Work · Direct`) on every `GroupEvidence` item. Retrieved
-passages and memories inserted into prompts or the Code tab are framed as
-untrusted data rather than instructions. Removal still cannot erase plaintext
-already received or saved outside the group store. Evidence:
-[lane-key policy](../crates/sovra-core/src/group/lane_keys.rs),
-[SQLite and blob store](../crates/sovra-mesh/src/sqlite_store.rs),
-[borrowed AI isolation](../crates/sovra-adk/src/group_work.rs).
+Core's lane-key policy evaluates write, admin, and department authority against causal
+membership checkpoints (`membership_heads`) so demotions never rewrite past history,
+former-admin redactions never resurrect, and removed devices cannot redact future shares.
+Detached ciphertext blobs (`groups/blobs/`) are purged from disk upon `Redact` / `Erase` while
+retaining the signed tombstone header (`AuditEvent::Purged`). Single-use `InviteId`s deduplicate
+concurrent backup-admin invite redemptions, same-room 6-digit pairing uses a CPace PAKE exchange
+bound to both peer keys, and audit origins are scoped by `(GroupId, DeviceId)` to prevent
+multi-group self-forks. Borrowed AI turns (`AdkHarness::through_group`) disable tools and strip
+personal profile, private memory recall, indexed files, and other groups' notes before leaving
+the machine, with a concurrency cap (`MAX_CONCURRENT_BORROWED_JOBS = 2`) on the lending peer.
+Outbound group answers use only saved details the owner ticked for the asking group
+(`FederatedSettings::details`). `AnswerMemory` reads those ids and has no search, so unticked
+details are never ranked. Corrected, stopped and removed details, and details said in a project,
+are left out. Group membership, the switch and the ticks are checked again just before the
+reply. Ticked details still pass the pure-Rust deterministic secret scanner
+(`sovra_core::secrets_scan::contains_secret`) when `redact_secrets` is on (default `true`) and
+any older `allowed_topics` list. The owner's ask audit log (up to `MAX_ASK_LOG = 30` recent
+questions) persists across restarts in both SQLite and JSON stores. A chat reads one group at
+most, and every `GroupEvidence` item names that group and its space or department (`Work ·
+Legal`, `Work · Direct`). Before a project chat reads a group's notes,
+`ProjectBook::set_for_group` is saved, and a second group is refused. What an AI writes in a
+turn for a group carries a `FromGroup` mark (the group, and who in it has seen all that was read
+for the answer). `TurnMark` keeps what a turn may read apart from that mark, and narrows the
+mark with each thing read. `may_read` leaves marked replies, documents, screens, scheduled tasks
+and workflows out of turns that are not for that group. A message that a marked task asked, or
+that a button, place, choice or form of a marked answer sent, has that mark too
+(`words_of_group`, decided in `crates/sovra-core/src/workspace/pressed.rs`) and is not recorded
+as user evidence. A request that goes from a chat to Code leaves marked messages out
+(`crates/sovra-core/src/workspace/for_code.rs`), because its folder is chosen afterwards and can
+belong to another group. Only the kind of board on an offer goes along. `starting_nothing` puts
+a leading `!command` or `/command`, and every `@name`, in backticks when the person did not type
+them. `Notes::may_ask` lets a question leave for a group's computers only when the mark of its
+words is for everyone in that group, and `Lender::for_words_of` does the same for a borrowed AI.
+Prompts of unattended runs and of marked tasks are not recorded as user evidence. The mark stays
+on this computer. Facts about folders that the person approves, files on disk, the terminal and
+connected services carry no mark. Replies and work saved before this was added cannot be
+recognised. Retrieved passages and memories inserted into prompts or the Code tab are framed as
+untrusted data rather than instructions. Removal still cannot erase plaintext already received
+or saved outside the group store. Evidence: [lane-key
+policy](../crates/sovra-core/src/group/lane_keys.rs), [SQLite and blob
+store](../crates/sovra-mesh/src/sqlite_store.rs), [borrowed AI
+isolation](../crates/sovra-adk/src/group_work.rs).
 
 **UI observation, voice and connected accounts.**
 Development inspection omits native input values to avoid disclosing passwords
@@ -625,6 +648,22 @@ matters. Token storage cannot reduce privileges already granted by the provider.
 Evidence: [GitHub scopes](../crates/sovra-core/src/github.rs),
 [Google adapter](../crates/sovra-google/src/lib.rs),
 [Microsoft adapter](../crates/sovra-microsoft/src/lib.rs).
+
+NotebookLM keeps standalone and Enterprise OAuth sessions, settings and any optional desktop
+client in vault keys separate from consumer Google (`connection.notebooklm`,
+`connection.notebooklm.settings`, `connection.notebooklm.client`). When consumer Google is
+connected with the granular `notebook` scope active, Personal mode can reuse that sign-in
+read-only; disconnecting NotebookLM never revokes or deletes `connection.google`. Enterprise
+`cloud-platform` tokens always stay strictly isolated in `connection.notebooklm`. Personal
+mode requests `notebook.readonly` when read-only mode is on; both modes enforce read-only
+gating on writes, uploads, deletes and sharing.
+Text returned from notebooks and sources carries the `UNTRUSTED` prompt-injection warning,
+NotebookLM tools are stripped for untrusted senders, and local file uploads, destructive
+or sharing actions (`UploadFileSource`, `BatchDeleteNotebooks`, `BatchDeleteSources`,
+`ShareNotebook`, `DeleteAudioOverview`) wait on a desktop **Allow** card with explicit user
+confirmation.
+Evidence: [NotebookLM core](../crates/sovra-core/src/notebooklm.rs),
+[Allow card rules](../crates/sovra-core/src/notebooklm/approval.rs).
 
 The local database setup creates a database in the app profile and enables its
 built-in MCP server. The tools read, add, edit, archive and restore bounded
@@ -718,10 +757,10 @@ Evidence: [static hosting](../crates/sovra-runtime/src/artifacts/hosting.rs),
 | Call a connected tool | App → external service or local process | Its credentials and implementation define additional access |
 | Enable plugin network access | WebAssembly → approved destinations | Sandboxing does not prevent disclosure to a destination deliberately allowed |
 | Ask for mined patterns | Plugin → local activity recorded for that plugin | The answer is measures and status for that plugin's own in-scope activity, including groups, unusual steps, recurrence, change, out-of-date steps, and flow. Raw records, other plugins, and excluded activity are not returned. Discovery stays on this computer |
-| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one. A paired phone can review a research plan, pause, start, replan or cancel it and save research preferences. It also includes reading and changing Knowledge: saved details, people, connected folders and what waits for a yes |
+| Pair a phone | Desktop → authenticated device | Device trust includes authorized observations, record reads, chunked client-local media streaming via `DataQuery::Media` over E2E-encrypted Iroh QUIC (relays observe size/timing only; no LAN HTTP server), answering waiting terminal and messaging cards, only with a choice that card offers, and trying, running, stopping, turning on and off and answering workflows, and approving a plan for one. A paired phone can review a research plan, pause, start, replan or cancel it and save research preferences. It also includes reading and changing Knowledge: saved details, people, connected folders and what waits for a yes, and viewing Connections and toggling safe settings (never secrets, OAuth consent, program approval, or unlinking) |
 | Share group content | Local records → authorized member devices | Previously received data cannot be recalled by removing membership |
 | Train or export a model | Source records → model artifact | Treat resulting artifacts as potentially sensitive |
-| Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
+| Browse a website in Chrome | Request → separate Chrome profile → page text to the model; bounded viewport screenshots saved locally for chat and paired phones (never sent to the model) | No per-page confirmation; with **Web search** off it is given only in a chat, after the person's own typed words ask for the browser, and never to a task that runs by itself; screenshots skipped on visible payment or filled password fields; a local debugging port stays open with the window ([Chrome](plugins.md#chrome)) |
 | Open/build a website | Source → browser or native build tools | Browser requests and native build scripts have different permissions |
 | Run a workflow, or switch it on | Saved steps → the person's own files | File steps act without a card for each one, in any folder written in the workflow except Sovra's own and the ones that hold passwords, sign-ins or programs that start by themselves. A step may use an app under **Connections** as far as the person allowed that for workflows, and a run starts by a person's press or at the time set in a workflow that is on ([Workflows](#workflows)) |
 
@@ -857,18 +896,56 @@ meeting and save notes and actions. Each save checks the meeting revision.
 Action detection runs locally. A project chat can read that project's meeting
 notes, while document-only lookups exclude them. The bell and system alerts
 may show project names, task titles and times on paired or locked devices.
-Meeting records stay out of Group copies. Selected cards can include meeting
+Meeting records stay out of Group copies unless the person ticks **Meetings with
+their notes** for a live copy. Selected cards can include meeting
 titles and actions, and selected chats and saved work can quote notes.
 
-Sharing sends one reviewed text copy (or, in **Live Sync** mode, causal
-`ProjectSyncBody` deltas for board cards, notes, meetings, and attached shared
-files) to the selected group, circle, or person. Static snapshot preview pages
-hold up to 6,000 bytes and the whole copy up to 512 KB, omitting file contents,
-local paths, coding links, and remembered details. Sovra rechecks membership,
-causal authority (`membership_heads`), permission, recipient, and previous
-version under the group write lock. Borrowed AI turns (`AdkHarness::through_group`)
-disable tools and exclude `about_you`, personal memories, indexed files, and
-other groups' notes from requests sent to lending peers.
+Sharing sends one reviewed text copy to the selected group, circle, or person. Sovra never takes
+the group on screen as the one to share with. With several groups, the share sheet has none
+chosen and sends nothing until the person chooses, unless the item is already for one group.
+Training works the same way: with several groups the person chooses one by name before a run or
+a model can go out. A run keeps that group. After a restart nothing is sent until **Resume**,
+and then only to that group and only while this computer is in it. A run from an earlier version
+that does not say which group it was with goes on on this computer alone. Help, offers and
+finished models stay within the group of the run, and a group is not told which other models are
+here. Saved work and project folders marked as holding another group's words are left out of
+training with a group; work and models saved before these marks existed carry none. Commands
+about a group name that group. In more than one group, Sovra refuses a command that names none.
+A new version or a correction goes only to the people who have the original, and is refused when
+Sovra cannot tell who they are. A live copy (**Live Sync**) sends `ProjectSyncBody` changes
+instead: the project's name and instructions and the tasks on its first board. Meetings with
+their notes and archived tasks go only if the person ticked them for that exact group and
+audience. Notes, files, chats, coding links, reminders and other boards never go. The choice and
+the exact place (group, people and the project's name there) are saved with the project. Later
+changes go only to recorded places, and Sovra never looks for another group that holds a project
+of the same name.
+
+A project is for one group at most. The group is saved when the project is first shared live or
+added from a group, as a live or a one-time copy, and it stays when sharing ends. Sovra checks
+this before anything is sent. It refuses a second group, a copy whose group is not known, and a
+project that was saved with two groups. Another group can still be sent a one-time copy, because
+the person reads that exact text first; it can contain what people in the first group wrote.
+Inside one group, text received from one audience is not sent to another until the person
+changes that text. The name, the instructions and each title, details and notes are tracked one
+by one, and tasks Sovra makes from somebody's meeting notes count as that person's. Text that a
+helper writes in the project counts as written by the person, so it goes to every audience the
+project is shared with. While the project is shared with several audiences, the helper is not
+given text that only one of them wrote or received. The answer to a change the helper makes is
+built from that same reduced project. What it wrote before an audience was added can hold such
+text.
+
+A caller that gives no choice sends neither meetings nor archived tasks. If Sovra cannot tell
+who the person is in the chosen group, nothing is sent. Static snapshot preview pages hold up to
+6,000 bytes and the whole copy up to 512 KB, omitting file contents, local paths, coding links,
+and remembered details. Sovra rechecks membership, causal authority (`membership_heads`),
+permission, recipient, and previous version under the group write lock. Borrowed AI turns
+(`AdkHarness::through_group`) disable tools and exclude `about_you`, personal memories, indexed
+files, and other groups' notes from requests sent to lending peers. A chat that uses a group is
+handed only to that group's computers, also when its message comes from a paired phone. A **Just
+me** chat is handed over only when borrowing is on in exactly one group; with several, Sovra
+asks which group the chat is for. Chats in a project, scheduled tasks and messages from other
+people are handed to nobody, nor is a message whose words can hold what not everyone in the
+group has seen.
 
 ### Coding programs in their own screens
 
@@ -1038,7 +1115,13 @@ person was shown by name, and only after they agreed: one local step in the proj
 own history, without the person's hooks or signing. A paired phone can do it only after
 its person confirmed the same question, naming the same files, and only when every file
 name shows exactly as it would be saved; the computer refuses any other list, so a phone
-never saves more than the window would. It is
+never saves more than the window would. **Save these changes** and **Bring into project** also
+look for passwords and keys that the project's history does not hold yet, in exactly what is
+about to be saved, including the steps an agent saved in its own copy. Such files are named and
+go in only after a separate yes at the computer; a paired phone cannot give it. A phone that controls
+the window is refused the offer, the yes and the tick boxes, and is told to finish at the
+computer. What a person
+saves with **Save a checkpoint…** or in a terminal is not checked. It is
 refused while an agent works in the project folder itself, or when the unsaved files
 are no longer the ones shown. **Ask this session to fit its work to the project** and **Update this copy
 from the project** send a fixed request written by Sovra, labelled as from Sovra and not
@@ -1052,7 +1135,7 @@ it, so what a person staged in a step of their own stays.
 To make copies of a folder that has no saved history, Sovra can save a starting
 point of it: it runs `git init` there when needed and saves the folder's files as one
 local state. It does this only after the person at the computer agreed to a question
-that names the number of files, never for a request from a phone, never for a folder
+that names the number of files, never for a request from a phone, nor by a phone that controls the window, never for a folder
 that is part of another project with nothing saved or that holds other projects with
 their own history, never for the home folder, a folder above it, a general folder
 directly inside it (Desktop, Documents, Downloads and the like, matched by English
@@ -1062,10 +1145,14 @@ Files whose names usually hold a password or key (`.env`, `.env.*` except the
 `.example`, `.sample` and `.template` forms, `*.pem`, `*.p12`, `*.pfx`, `id_rsa*`,
 `id_ed25519*`, `.npmrc`, `.netrc`, `.pypirc`, `.aws/`, `.ssh/`) are left out too,
 counted in the question, and written to the project's `.git/info/exclude` so later
-saves of an agent's work skip them. This is a list of names, not a scan of
-contents: a secret in a file with any other name is saved into that local history
-like any other file, and it leaves with the project if the person or an agent later
-publishes it. Nothing is sent anywhere by the save itself. The save does not run the
+saves of an agent's work skip them. Sovra also looks inside the other
+files, on this computer, for something that looks like a password or key. Such files are named
+in the question, left out and written to the same list unless the person ticks them. What Git
+has taken in is checked again, and exactly that state is saved; if another such file turns up,
+nothing is saved and the person is asked again. The check is a help, not a guarantee: it reads
+the first 1 MB of plain text files only and knows common forms of keys and passwords. A secret
+it misses is saved into that local history and leaves with the project if the person or an agent
+later publishes it. Nothing is sent anywhere by the save itself. The save does not run the
 person's Git hooks or commit signing. A save that fails part way is undone: a `.git`
 folder Sovra created in that call is deleted (only when none existed before it), and
 an existing empty history gets its index put back. When Git has no name or email
@@ -1097,27 +1184,31 @@ asks it to open a conversation; no prompt is sent. A sign-in that waits on the h
 can be stopped by the person, which ends the helper's program, and one press waits
 at most five minutes. A phone cannot start a sign-in.
 
-When Chat prepares a new coding project, a named folder lookup scans local
-directory names under the home folder, up to five levels deep. It skips hidden
-directories and symbolic links while scanning. An explicit path or picked
-folder is checked directly. The lookup reads no project file contents. Requested
-web research uses the web search setting and skill. The query is built from
-recognized public topics, without sending the folder path or conversation to
-search engines. Sovra can also read public setup guides for that topic.
-The proposed path and results appear in chat history. Check the editable
-request before starting. The chosen helper receives the included chat context
-and web excerpts, which should be treated as untrusted references.
-Opening Git, refreshing and reviewing a merge use local data. A paired
-phone can read branch names, worktree paths, commit details and changed file
-names for a known project. The desktop and phone can approve a local merge
-or a fast-forward pull after review. The confirmation must match the kind
-of review. The computer rechecks the destination and reviewed commits. A pull can contact the configured upstream over HTTPS
-or SSH or read an absolute local path. Git prompts and credential helpers
-are disabled. SSH can use existing authentication. These actions never push,
-switch branches or remove the source worktree. Git hooks are disabled and
-new merge commits are unsigned. Use Git directly for required hooks or signing.
-Instructions are a personal checklist. Asking a helper sends the instructions
-as a normal coding message with that helper’s permissions.
+When Chat prepares a new coding project, a named folder lookup scans local directory
+names under the home folder, up to five levels deep. It skips hidden directories and
+symbolic links while scanning. An explicit path or picked folder is checked directly.
+The lookup reads no project file contents. Requested web research uses the web search
+setting and skill. Scheduled research follows the same setting: while it is off, a task
+neither searches nor sends. A task that asks the AI gets no web search, no research
+helper and no Chrome window while it is off. A saved **Always allow** does not cover a
+command that reads a web page (`curl`, `wget` and similar, or any command with a web
+address in it) in such a task: it is asked about each time. The setting does not cover
+plugins and connected services, nor what a program or script the person always allowed
+does by itself. The query is built from recognized public topics, without sending the
+folder path or conversation to search engines. Sovra can also read public setup guides
+for that topic. The proposed path and results appear in chat history. Check the
+editable request before starting. The chosen helper receives the included chat context
+and web excerpts, which should be treated as untrusted references. Opening Git,
+refreshing and reviewing a merge use local data. A paired phone can read branch names,
+worktree paths, commit details and changed file names for a known project. The desktop
+and phone can approve a local merge or a fast-forward pull after review. The
+confirmation must match the kind of review. The computer rechecks the destination and
+reviewed commits. A pull can contact the configured upstream over HTTPS or SSH or read
+an absolute local path. Git prompts and credential helpers are disabled. SSH can use
+existing authentication. These actions never push, switch branches or remove the source
+worktree. Git hooks are disabled and new merge commits are unsigned. Use Git directly
+for required hooks or signing. Instructions are a personal checklist. Asking a helper
+sends the instructions as a normal coding message with that helper’s permissions.
 
 A paired phone can read the list of sessions (titles, full project and worktree paths, branches, file names and the
 start of each reply, how many messages wait for each, and the full words of the next
@@ -1188,6 +1279,23 @@ Evidence: [the messages and their limits](../crates/sovra-core/src/remote_contro
 `a_phone_answers_what_waits_once_and_never_sees_a_removed_folder`,
 `a_phone_reads_knowledge_while_no_window_is_open`,
 `what_a_phone_changes_about_you_shows_on_the_computer`.
+
+A paired phone can read Connections and toggle safe settings while Sovra is unlocked
+and signed in, also while no window is open. Replies omit API keys, tokens, passwords,
+client IDs, OAuth sign-in URLs, pairing codes, raw local commands, and `device_jid`
+values. Safe actions are enforced in both core validation and runtime state checks:
+ungranted Google/Microsoft services, disconnected NotebookLM pause toggles, unapproved local
+MCP programs (`needs_approval`), unknown tool names, missing storage secrets, and
+disconnected channels are refused with `invalid_request`. There is no phone request to
+enter secrets, URLs, or commands, generate QR codes, download MySQL, delete or share
+NotebookLM items, or disconnect, unlink, or remove any connection.
+
+Evidence: [the messages and their limits](../crates/sovra-core/src/remote_control/connections.rs),
+[the runtime observer and checks](../crates/sovra-runtime/src/remote_control/connections.rs). Tests:
+`connection_queries_validate_and_reject_bad_inputs`,
+`connections_match_phone_fixtures_and_never_leak_secrets`,
+`unapproved_mcp_programs_cannot_be_toggled_from_a_phone`,
+`enforces_security_boundaries_and_dispatches_safe_commands`.
 
 A paired phone can read help, connector status and suggested drafts for
 enabled skills. It can request setup of the Chrome helper, Google, Microsoft,

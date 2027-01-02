@@ -96,6 +96,9 @@ impl Preview {
                 session_id: shared.session_id.clone(),
                 author: "Sovra".into(),
                 message_id: sovra_core::artifacts::CODE_PREVIEW_MESSAGE.into(),
+                from_group: events
+                    .with_board(|board| board.notes_from(&shared.session_id))
+                    .map(Box::new),
                 ..Default::default()
             },
         };

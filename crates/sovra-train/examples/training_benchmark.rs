@@ -236,7 +236,7 @@ fn run(
         source,
         preset: None,
         settings,
-        with_group: false,
+        group: None,
     };
     let started = Instant::now();
     let run = ContentHash::of(format!("benchmark {model:?} {}", options.seed).as_bytes());

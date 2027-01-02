@@ -13,6 +13,246 @@ in the same commit that bumps the package and README source versions.
 
 ## [Unreleased]
 
+## [0.88.0] — 2027-01-02
+
+- **An answer in a shared project is no longer lost.** When the AI added a task in a project
+  that is shared live, the answer could end with "This chat's project changed. Open the
+  project and ask again." That came from Sovra writing down that the task was shared, or from
+  somebody else's change arriving at that moment. Sovra now reads the project again and goes on.
+
+- **A chat uses one group at most.** An ordinary chat is now **Just me**: nothing your
+  groups share reaches the AI, and no question is sent to a group. Before, every chat
+  could use the notes of every group this computer is in. Choose a group for a chat
+  above the message box, or with `/chat-group`. The choice is kept with the chat, and
+  a chat in a project shared with a group uses that group by itself. Coding
+  sessions, scheduled tasks, linked messaging chats and messages from a phone use
+  their project's one group or none. Existing chats start as **Just me**.
+  See [Use a group in a chat](docs/groups.md#use-a-group-in-a-chat).
+- **A project belongs to one group.** Once a chat in a project uses a group's notes, the
+  project is for that group and its other chats cannot use another one, because all of
+  them read what the AI writes there. The choice above the message box says so. In a
+  project that is shared live, a chat reads only the notes that everyone it is shared
+  with can see.
+- **What the AI makes from a group's notes stays with that group.** Documents, screens,
+  scheduled tasks and workflows that it writes in a chat for Family are left out of what
+  the AI reads in any other chat, which then tells you that something was left out and
+  what you can do. You still see and open all of them yourself.
+- **Run in chat keeps a task with its group.** A task the AI wrote in a chat for Family
+  runs in a new chat for Family, never in the chat for Work that happens to be open. Other
+  tasks run in a new chat when the open one is for a group. The Schedules page says so
+  before you press.
+- **A button belongs to the answer it stands in.** When you press a button, a choice or a
+  place that the AI wrote from a group's notes, or send a form it asked you to fill in,
+  the message stays with that group like the answer. It is not remembered as something
+  you said.
+- **A question goes to a group only when everyone there may read it.** A task or a button
+  with what one person told you alone is sent to no other computer of the group, neither to
+  ask for notes nor to borrow an AI. The same goes for what the AI looks up by itself when it
+  can have read such a note. When your message was not sent, Sovra says so above the message
+  box. What you type is sent as before.
+- **Run in chat leaves your unsent words alone.** A task that needs a chat of its own always
+  gets a new one. What you typed in an empty chat stays there, and **New chat** brings it back.
+- **A task that runs by itself is no longer remembered as something you said.** What you
+  type in the chat of its run still is.
+- **A project shared with several people one by one** does not give the AI what only one
+  of them wrote, because the AI's answers there reach the others. When you stop sharing a
+  project, its chats keep using their own earlier answers.
+- **What a group shared stays in the chat when you go on in Code.** "Start a project on it",
+  **Open in Code** and **Continue in Code** pass on what you typed, and no answer or button
+  that used a group's notes, because the folder you choose can be for other people. Code says
+  when something was left out.
+- **Only what you type can run something in Code.** `!command`, `/command` and `@skill` in
+  words that a button, a task or the AI wrote are passed on as plain words.
+- **A coding session uses one group's notes at most**, also after a restart. When its
+  project is for another group later, the helper tells you that a new session can use
+  that group's notes.
+- **Sovra says when a group has something.** When a **Just me** chat asks about
+  something a group already shared with this computer, Sovra offers it above the
+  message box. It asks nobody to find out. **Use it** sets the chat to that group, and
+  **Ask again** sends the question with its notes.
+- **Ask this group from my chats.** The switch **Use group memories in my chats** has a
+  new name that says what it does: it only lets chats that use that group send their
+  question to its computers.
+- **Answers written with a group's notes stay with that group.** They are not looked up
+  from other chats, and are left out when their chat is set to another group or to
+  **Just me**.
+- **A borrowed AI belongs to the chat's group.** A chat that uses a group is only handed
+  to that group's computers, also when you write to it from your phone. When several
+  groups can lend an AI, Sovra asks which one. Scheduled tasks and messages from other
+  people are no longer handed to a group's computers.
+- **What a group may ask about is ticked on the computer only.** A phone that controls
+  the window is told so when it presses a tick.
+
+- **Your group can only ask about details you tick.** With **Answer questions
+  from my group** on, Sovra used to answer from everything it remembers. It now
+  answers only with saved details you tick for that group. Open **Groups → AI &
+  Settings → Choose details** to search them, tick them and see the words the
+  other person would read. If you had answering on, nothing is answered until you
+  tick something, and Groups tells you so once.
+- **Each group has its own ticks, and a correction is not ticked for you.** A
+  detail ticked for Family is never answered to Work. When you correct a ticked
+  detail, tick its new words to allow them.
+- **A new group starts with everything off.** Starting or joining a group after
+  leaving another no longer keeps the earlier group's choices for answering,
+  asking, lending or borrowing an AI, and training help.
+
+- **Saving a file from a group never replaces a file you already have.** When
+  your Downloads folder already holds a `Quote.pdf`, the one from the group is
+  saved as `Quote (2).pdf` and both stay as they are, also when two files of the
+  same name are saved at the same time. The file's card now says where it was
+  saved and what it is called.
+
+- **A button on a group's page is for that group.** Invitations, roles, circles, **Correct**,
+  **Stop sharing**, **Erase**, the AI and training switches and **Leave** now name the group
+  of the page you pressed them on. Before, a press just after choosing another group could
+  count for that one. With more than one group, Sovra does nothing that names no group.
+- **A new version never reaches more people than the one before.** If the version it belongs
+  to has just gone from the group, nothing is sent and Sovra says so, instead of sending it to
+  the whole group. A note for one person is refused, too, when that person is not in the group.
+
+- **A live project goes only to the group you shared it with.** If two of your groups
+  held the same project, a change could go to the wrong one. Sovra now writes down the
+  exact group and people, and sends changes there and nowhere else. Live copies you
+  joined earlier are matched to their own group. Projects you shared live yourself need
+  to be shared once more to go on sending changes.
+- **A project is for one group at most.** A project you added from Family could be
+  shared live with Work, and Family's words went along with your next change. Sovra now
+  refuses a second group before anything is sent, says so as soon as you choose it, and
+  offers a one-time copy that you read first. This also holds after you stop sharing.
+- **What one person wrote is not passed on to another.** If you share a project with
+  Anna and, separately, with Bob, what Anna writes stays between the two of you until
+  you change that text yourself. What a helper writes in the project counts as yours and
+  goes on to Bob. While both have the project, a helper is not given what Anna wrote. Name,
+  instructions, titles and details are sent one by one, so renaming a project or moving a
+  task sends nothing else along.
+- **See what a live copy sends before it goes.** The share sheet lists the name,
+  instructions and tasks that will be sent. Meetings with their notes and archived tasks
+  are sent only if you tick them, and later changes keep to that choice.
+- **A change that could not be shared says so.** The project page shows "Saved here, not
+  shared yet" with **Try again**, and **Stop sharing** ends it.
+- **"Just one person" is never everyone.** When another group was on screen, sharing with
+  one person could go to the whole group. If Sovra can't tell who you are in the chosen
+  group, it now sends nothing. A new version of something saved that you share with one
+  person also goes to that person only, and not to everyone who had the version before.
+- **Sovra no longer guesses which group you mean.** With two groups, the share sheet
+  opened with the one you looked at last already chosen, so one press could send the
+  family's trip to Work. It now asks you to choose first, for projects, replies, saved
+  details, files, helpers, skills and schedules. A group is chosen for you only when
+  there is just one, or when the project or the chat already belongs to it. On helpers
+  and skills, **Share with my group** is there only when you are in one group; with more,
+  press **Share…**. An invitation that a phone asks for without naming a group is
+  refused when this computer is in more than one.
+
+- **Passwords are kept out of a project's saved history.** Before Sovra saves a
+  starting point of a folder it now also looks inside the files. One that holds
+  something that looks like a password or key is named in the question and left out,
+  like `.env` files are, unless you tick it. **Save these changes** and **Bring into
+  project** make the same check, also of the steps a session saved on the way, and
+  ask you before such a file goes in. The guide says
+  [what the check does not see](docs/coding-agents.md#what-the-password-check-does-not-see).
+- **Only you at the computer can let such a file in.** A phone that controls the window
+  could press **Bring in anyway**, include the file in a starting point or save one. It
+  is now told to finish on the computer, where the question stays open.
+
+- **The AI is not told what one person wrote when it changes a task.** In a project shared
+  with Anna and, separately, with Bob, the AI is not given what only Anna wrote. The lists
+  kept to that, but moving a task, setting a reminder or putting it on another board answered
+  with all of the task and the project's real name. Every answer about a change now leaves
+  out the same words as the lists.
+
+- **Turning web search off also stops scheduled searches.** A task in Schedules
+  that looks something up now waits while **Web search** is off: it searches for
+  nothing and sends nothing. It says "Waiting: web search is off", with a button
+  to turn it on. Waiting is not counted as a failure, and a task does not run many
+  times to catch up when you turn web search on again. The switch's own text in
+  Settings now names everything it covers.
+- **With web search off, Chrome is no second way to search.** A task that runs by
+  itself no longer gets the Chrome helper, and a command that reads a web page asks
+  each time, also one you always allowed. A task that is a search or a page to open
+  says that web search is off and where to turn it on. In a chat, Sovra opens Chrome
+  only when you ask for the browser, give a web address to open, or send
+  `/browse-the-web`. With web search on nothing changes.
+
+- **A skill you keep for yourself is only used when you pick it.** With **Use it on
+  its own when a request fits** off, the AI can no longer look the skill up, open it
+  by its name or read its files. You still start it from the `/` menu, by its
+  shortcut or with **Try in chat**. This covers the skills you already have with the
+  switch off, skills added from someone in your group, and Code, where you name the
+  skill with `@`. Turn the switch on for a skill that Sovra may use by itself.
+- **The AI cannot start such a skill through a task.** It can no longer put the skill in
+  a scheduled task, or run or resume a task that begins with it, unless you typed the
+  skill's name in one of your last three messages of that chat. So it can ask "What
+  time?" first. It asks you to do the rest on the **Schedules** page. Your own tasks
+  keep running.
+- **Words the AI wrote start no skill when you press them.** The AI chooses the names of
+  places on a map and in the list under it, and the words on buttons and choices. One
+  written like a shortcut could start a skill. It is now sent without the `/`, also when
+  you press a place on your phone. **Ask about this place** sends "Tell me about" and the
+  name.
+- **Sovra says why a task has no AI.** On a computer that borrows an AI from a group, a
+  scheduled task and a message from somebody else are not handed to that group. Sovra now
+  says so, and that you can connect an AI in **Models**.
+- **In Code only you can name such a skill.** An `@` in a message from another session,
+  in a command file or in Sovra's review of a goal no longer starts it. Only words you
+  typed do, also for messages that wait and after a restart.
+- **A skill you switch off is off in Code too.** Code still offered it to the helper.
+- **Words a screen puts in the message box are not yours until you change them.** A
+  screen that the AI made can write in the box for you to send. Its words now start no
+  skill and do not count as typed, so they cannot put a skill you keep for yourself in a
+  task. The same goes for the example of a skill that Sovra did not make, also from your
+  phone. What you were writing stays in the box when a
+  screen adds to it. If the screen was made with a group's notes, a message with its words
+  stays with that group too.
+
+- **Training never goes to a guessed group.** With more than one group, **Train with my
+  group** starts off, and you choose the group by name before training can start. The
+  switch and the button name it, and only its computers get pieces of your text and the
+  finished model. **Your models** has **Share with a group…** then, with a button for each
+  group. With one group nothing changes.
+  [Training guide](docs/training.md#when-you-are-in-more-than-one-group)
+- **A run stays with its group.** It keeps the group it was started with, also after a
+  restart: it waits, paused, and **Resume** goes on with that group and no other. If this
+  computer has left the group, nothing is sent and the page says why. An unfinished run
+  from an earlier version did not note its group, so it goes on on this computer only.
+- **Your other groups hear nothing of it.** Turning **Help the group train** off for a
+  group stops the help there, also when it is on for another one. A group is no longer told
+  which other models are on your computer, and a model carries the name you have in the
+  group it goes to.
+- **What you marked OK to train on keeps to its group.** With a group, Sovra leaves out
+  saved work and project folders that can hold another group's words, and a model that
+  learned from them goes to no other group.
+
+## [0.87.0] — 2027-01-02
+
+- **A modern, colourful Connections gallery on desktop and paired phones.**
+  **Connections** now opens as a responsive bento gallery (`page_width`, 1–3 columns)
+  with one floating glass toolbar holding search, a live status chip, and **Check
+  links** (collapsing into scroll flow on short windows and at 200% text). Every
+  connection, category group, Storage service, and **Sovra on your phone** card uses
+  contrast-tested colour badges (`make_tone` / `tiles`) and tinted status pills with
+  subtle hover lift, ordered **Needs you** → **Your connections** → **Add a
+  connection** (with neutral **Coming soon** cards) → **Sovra on your phone**. Every
+  detail view shares one flat reading-column layout with a fixed **Back to
+  Connections** header, coloured badge, status pill, and preserved home scroll
+  position; Storage service choices and folder rows are real keyboard-focusable
+  controls.
+- **Native Connections on paired phones, even when Sovra's window is closed.** Paired
+  phones can view status, search, run **Check links**, reconnect dropped links, check
+  online storage places, toggle WhatsApp/Telegram reply switches, toggle
+  already-granted Google and Microsoft 365 services, pause or resume a connected
+  NotebookLM account, pause or resume approved MCP servers, and switch known MCP tools
+  on or off via a secret-free protocol. Signing in, QR pairing, keys, approving local
+  commands, installing MySQL, NotebookLM deletes/sharing, and unlinking stay on the
+  computer. See [Phone-control protocol](docs/remote-control.md#connections).
+- **NotebookLM connection (Personal & Enterprise).** Connect Google's Personal Gemini
+  Notebook API (`notebook.googleapis.com/v1`, Public Preview) or Enterprise NotebookLM
+  (`discoveryengine.googleapis.com/v1alpha`, Global / `us` / `eu` `.rep.` hosts) under
+  **Connections → Your accounts → NotebookLM**, with isolated credentials separate from
+  consumer Google, a plain two-step setup, optional read-only mode, pause/resume toggle,
+  guided recovery for Workspace and uninitialized accounts, and **Allow** cards before
+  deleting or sharing notebooks, sources, or audio overviews. See
+  [NotebookLM](docs/connected-services.md#notebooklm).
+
 ## [0.86.0] — 2027-01-02
 
 - **New session** explains when a coding program uses its own permissions and hides the Sovra approval setting in that mode. A first request starting with a dash stays part of the message.
@@ -7146,7 +7386,9 @@ Initial import of the native Rust desktop harness.
 - Documentation: `docs/architecture.md`, `docs/development.md`,
   `docs/styling.md`, agent rules in `AGENTS.md` (plus per-crate files).
 
-[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.86.0...HEAD
+[Unreleased]: https://github.com/Sovra-AI/SovraHarness/compare/v0.88.0...HEAD
+[0.88.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.87.0...v0.88.0
+[0.87.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.86.0...v0.87.0
 [0.86.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.85.0...v0.86.0
 [0.85.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.84.0...v0.85.0
 [0.84.0]: https://github.com/Sovra-AI/SovraHarness/compare/v0.83.4...v0.84.0

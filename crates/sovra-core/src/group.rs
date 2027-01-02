@@ -20,6 +20,7 @@ mod membership;
 mod pairing;
 mod relay;
 mod sas;
+mod saved_file;
 mod session;
 mod shared_artifact;
 mod space;
@@ -28,9 +29,11 @@ mod wire;
 mod work;
 
 pub use federated::{
-    ASKS_PER_MINUTE, AskLimiter, AskRecord, FederatedItem, FederatedSettings, GroupAnswer,
-    MAX_ASK_CHARS, MAX_ASK_LOG, MAX_FEDERATED_ITEMS, MAX_FEDERATED_STATEMENT_CHARS, check_ask,
-    federated_items, federated_items_filtered, log_ask, topic_allowed,
+    ASKS_PER_MINUTE, AnswerChoice, AnswerChoices, AnswerReady, AnswerSearch, AskLimiter, AskRecord,
+    FederatedItem, FederatedSettings, GroupAnswer, HeldBack, MAX_ANSWER_DETAILS, MAX_ASK_CHARS,
+    MAX_ASK_LOG, MAX_FEDERATED_ITEMS, MAX_FEDERATED_STATEMENT_CHARS, TickProblem,
+    answers_from_ticked, check_ask, federated_items, federated_items_filtered, log_ask,
+    still_current, topic_allowed, wording_for_group,
 };
 pub use files_and_projects::{
     FILE_CHUNK_BYTES, LiveProjectCard, LiveProjectFile, LiveProjectMeeting, LiveProjectNote,
@@ -75,10 +78,11 @@ pub use pairing::{
 };
 pub use relay::{GroupNetworkSettings, MAX_RELAY_CHARS, RelayProblem, check_relay, relay_summary};
 pub use sas::{SAS_EMOJI, ShortAuthString, short_auth_string};
+pub use saved_file::{SavedFile, numbered_file_name};
 pub use session::{
     ComputerRow, FIND_NOTES_FROM, FIND_PEOPLE_FROM, FeedFilter, GroupCommand, GroupEvent,
     GroupFeedItem, GroupFeedKind, GroupNetwork, GroupProblem, GroupSummary, GroupsView,
-    JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow, ROLE_CHOICES, ShareRequestId,
+    JoinWaiting, NOTES_PAGE, ONLINE_WINDOW_MS, PersonRow, ROLE_CHOICES, ShareOffer, ShareRequestId,
     correction_targets, presence_label, removal_warning, role_explained, role_label, role_name,
     share_from_chat, shareable_text, shareable_topics,
 };

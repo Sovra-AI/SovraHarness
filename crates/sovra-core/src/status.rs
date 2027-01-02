@@ -53,6 +53,7 @@ impl RuntimeStatus {
             | Event::Google(_)
             | Event::GitHub(_)
             | Event::Microsoft(_)
+            | Event::NotebookLm(_)
             | Event::Storage(_)
             | Event::Schedule(_)
             | Event::WorkflowDesk(_)
@@ -62,6 +63,7 @@ impl RuntimeStatus {
             | Event::Plugins(_)
             | Event::Voice(_)
             | Event::Group(_)
+            | Event::ChatGroup(_)
             | Event::AgUi { .. }
             | Event::FilePrepared(_)
             | Event::ChatHistoryLoaded { .. }

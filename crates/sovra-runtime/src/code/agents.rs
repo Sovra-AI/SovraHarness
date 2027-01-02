@@ -3,8 +3,10 @@
 //! back into the project. What is allowed is decided in `sovra_core::code::agent_talk`
 //! and `sovra_core::code::board`; this does the git, the sessions and the delivery.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use sovra_core::chat_group::FromGroup;
 use sovra_core::code::agent_talk;
 use sovra_core::code::board::{self, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
@@ -47,9 +49,91 @@ impl Talk {
             .map_err(|_| gone())?;
         answer.await.map_err(|_| gone())?
     }
+
+    /// Keeps that this session is given the notes of `from`, before any is read.
+    /// `false` when it already holds another group's, or that could not be saved.
+    pub(super) async fn takes_notes(&self, from: FromGroup) -> bool {
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        let asked = Report::NotesWanted {
+            session_id: self.session_id.clone(),
+            from,
+            reply,
+        };
+        self.reports.send(asked).await.is_ok() && answer.await.unwrap_or(false)
+    }
+}
+
+/// Marks `session_id` in `book` as holding the notes of `from`. `false` when it holds
+/// another group's. The open agents of its project read what it writes, so each of
+/// them that holds no other group's notes is marked too.
+pub(super) fn mark(book: &mut store::Book, session_id: &str, from: FromGroup) -> bool {
+    let Some(session) = book.sessions.iter().find(|one| one.id == session_id) else {
+        return false;
+    };
+    let held = book.notes_from.get(session_id).copied();
+    let Some(mine) = held.map_or(Some(from), |held| held.and(from)) else {
+        return false;
+    };
+    let project = board::project_of(session);
+    let others: Vec<(String, FromGroup)> = (book.sessions.iter())
+        .filter(|one| !one.archived && one.id != session_id && board::project_of(one) == project)
+        .filter_map(|one| {
+            let held = book.notes_from.get(&one.id).copied();
+            let both = held.map_or(Some(mine), |held| held.and(mine))?;
+            Some((one.id.clone(), both))
+        })
+        .collect();
+    book.notes_from.insert(session_id.to_owned(), mine);
+    book.notes_from.extend(others);
+    true
 }
 
 impl Actor {
+    /// Whether `session_id` may be given the notes of `from`: one conversation holds the
+    /// notes of one group at most, also after a restart.
+    pub(super) async fn takes_notes(&mut self, session_id: &str, from: FromGroup) -> bool {
+        let mut next = self.book.clone();
+        if !mark(&mut next, session_id, from) {
+            return false;
+        }
+        self.keep_marks(next).await
+    }
+
+    /// The group a session is for from its start: its copied conversation's, or else
+    /// the one its project folder is for.
+    pub(super) async fn group_at_start(&self, session: &CodeSessionSummary) -> Option<FromGroup> {
+        let knowledge = self.services.knowledge.as_ref()?;
+        knowledge.group_of(&board::project_of(session)).await
+    }
+
+    /// Saves `next` when it marks a session anew, and tells the board. Nothing is told
+    /// of what could not be saved.
+    pub(super) async fn keep_marks(&mut self, next: store::Book) -> bool {
+        let before = self.book.notes_from.clone();
+        if next.notes_from == before {
+            return true;
+        }
+        if let Err(message) = self.save(next).await {
+            tracing::warn!(%message, "whose notes a session was given could not be saved");
+            return false;
+        }
+        self.tell_marks(&before).await;
+        true
+    }
+
+    /// Tells the board every mark that is not in `before`.
+    pub(super) async fn tell_marks(&self, before: &BTreeMap<String, FromGroup>) {
+        for (session_id, from) in &self.book.notes_from {
+            if before.get(session_id) != Some(from) {
+                self.emit(CodeEvent::NotesFrom {
+                    session_id: session_id.clone(),
+                    from: *from,
+                })
+                .await;
+            }
+        }
+    }
+
     /// Starts a new agent on a task. Making a copy of the project is slow, so it runs
     /// in a task and [`Self::agent_copy_made`] carries on.
     /// `alike` gives it the model, thinking and language of the agent it was asked
@@ -155,26 +239,31 @@ impl Actor {
     /// A new agent could not have its own copy, or the person has to be asked first.
     /// Nothing was started.
     pub(super) async fn agent_copy_refused(&mut self, start: AgentStart, answer: NoCopyYet) {
-        let event = match (answer, start.starting_point) {
-            (NoCopyYet::Ask { files, private }, StartingPoint::Ask) => {
-                CodeEvent::StartingPointNeeded {
-                    start,
+        let event = match (answer, &start.starting_point) {
+            // After a yes too, when the folder now holds a password nobody was asked about.
+            (
+                NoCopyYet::Ask {
                     files,
                     private,
-                }
-            }
+                    secret,
+                },
+                StartingPoint::Ask | StartingPoint::Save(_),
+            ) => CodeEvent::StartingPointNeeded {
+                start,
+                files,
+                private,
+                secret,
+            },
             // Nobody can be asked from a phone: it is told like any start that failed.
-            (NoCopyYet::Ask { .. }, StartingPoint::Never | StartingPoint::Save) => {
-                CodeEvent::AgentNotStarted {
-                    title: start.title(),
-                    message: NoCopy::NothingSaved.words(),
-                }
-            }
+            (NoCopyYet::Ask { .. }, StartingPoint::Never) => CodeEvent::AgentNotStarted {
+                title: start.title(),
+                message: NoCopy::NothingSaved.words(),
+            },
             (NoCopyYet::No(reason), StartingPoint::Never) => CodeEvent::AgentNotStarted {
                 title: start.title(),
                 message: reason,
             },
-            (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save) => {
+            (NoCopyYet::No(reason), StartingPoint::Ask | StartingPoint::Save(_)) => {
                 CodeEvent::CopyNotPossible { start, reason }
             }
         };
@@ -593,7 +682,8 @@ impl Actor {
             return Ok("Delivered. It will read this when its current turn ends.".into());
         }
         let shown = agent_talk::shown(&letter);
-        self.send_shown(target.id, letter, shown).await?;
+        self.send_shown(target.id, letter, shown, String::new())
+            .await?;
         Ok(if target.state == AgentState::Working {
             "Delivered.".into()
         } else {
@@ -625,7 +715,7 @@ impl Actor {
             bring_in::may_ask(card, busy).map(|()| {
                 card.and_then(|card| match &card.blocked {
                     Some(Blocked::Clash { files, .. }) => Some(files.clone()),
-                    Some(Blocked::Unsaved { .. }) | None => None,
+                    Some(Blocked::Unsaved { .. } | Blocked::Secret { .. }) | None => None,
                 })
             })
         })?;
@@ -642,17 +732,19 @@ impl Actor {
             ),
         };
         self.talk_budget.person_spoke(&session_id);
-        self.send_shown(session_id, prompt, Some(shown.to_owned()))
+        self.send_shown(session_id, prompt, Some(shown.to_owned()), String::new())
             .await
     }
 
     /// Saves exactly the project files the person was shown and agreed to, so this
     /// agent's work can be brought in after them. Never while an agent works in the
-    /// project folder itself.
+    /// project folder itself, and never with something that looks like a password or
+    /// key in a file that is not in `secret`, those the person was told about.
     pub(super) async fn save_project_changes(
         &mut self,
         session_id: String,
         files: Vec<String>,
+        secret: Vec<String>,
     ) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let project = board::project_of(&session);
@@ -693,12 +785,14 @@ impl Actor {
                     SAVE_FAILED.to_owned()
                 })?;
                 let files = bring_in::files_to_save(&files, &unsaved)?;
-                git::save_project_changes(&project, &files)
+                git::save_project_changes(&project, &files, &secret)
                     .await
                     .map_err(|said| {
                         tracing::warn!(git = %said, "the project's changes could not be saved");
                         SAVE_FAILED.to_owned()
-                    })
+                    })?
+                    // A password nobody was asked about: the next try names it.
+                    .ok_or_else(|| bring_in::CHANGED.to_owned())
             };
             let event = match saved.await {
                 Ok(files) => {
@@ -726,8 +820,14 @@ impl Actor {
         Ok(())
     }
 
-    /// Puts the work of a session's own copy into the project it came from.
-    pub(super) async fn bring_in(&mut self, session_id: String) -> Result<(), String> {
+    /// Puts the work of a session's own copy into the project it came from. `include`
+    /// are files the person chose to bring in although something in them looks like a
+    /// password or key.
+    pub(super) async fn bring_in(
+        &mut self,
+        session_id: String,
+        include: Vec<String>,
+    ) -> Result<(), String> {
         let session = self.book.sessions[self.index(&session_id)?].clone();
         let project = board::project_of(&session);
         if project == session.folder {
@@ -790,7 +890,7 @@ impl Actor {
         let task = self.spawner.spawn(async move {
             let folder = PathBuf::from(&session.folder);
             let project = PathBuf::from(&project);
-            let outcome = git::bring_in(&folder, &project, &name).await;
+            let outcome = git::bring_in(&folder, &project, &name, &include).await;
             // The fresh status first, as every git action reports (see `start_git`).
             if let Ok(status) = git::checkout_status(&folder).await {
                 let _ = events
@@ -813,9 +913,13 @@ impl Actor {
                     session_id: id,
                     message,
                 },
-                Err(git::NotBroughtIn::Unsaved { files }) => CodeEvent::NotBroughtIn {
+                Err(git::NotBroughtIn::Unsaved { files, secret }) => CodeEvent::NotBroughtIn {
                     session_id: id,
-                    blocked: Blocked::Unsaved { files },
+                    blocked: Blocked::Unsaved { files, secret },
+                },
+                Err(git::NotBroughtIn::Secret { files }) => CodeEvent::NotBroughtIn {
+                    session_id: id,
+                    blocked: Blocked::Secret { files },
                 },
                 Err(git::NotBroughtIn::Clash { files, branches }) => {
                     let agents = events.with_board(|board| {
@@ -895,6 +999,8 @@ pub(super) enum NoCopyYet {
         files: usize,
         /// Files that look private and would be left out.
         private: usize,
+        /// Files that hold something that looks like a password or key.
+        secret: Vec<String>,
     },
     /// The reason, in words for the person.
     No(String),
@@ -911,20 +1017,43 @@ async fn copy_for(
     let no = |error: git::CopyError| NoCopyYet::No(error.words());
     match git::copy_state(source, home).await.map_err(no)? {
         git::CopyState::Ready => Ok(()),
-        git::CopyState::NeedsStartingPoint { files, private, .. } => {
-            if start.starting_point != StartingPoint::Save {
-                return Err(NoCopyYet::Ask { files, private });
+        git::CopyState::NeedsStartingPoint {
+            files,
+            private,
+            secret,
+            ..
+        } => {
+            let StartingPoint::Save(agreed) = &start.starting_point else {
+                return Err(NoCopyYet::Ask {
+                    files,
+                    private,
+                    secret,
+                });
+            };
+            let saved = git::save_starting_point(source, home, agreed)
+                .await
+                .map_err(no)?;
+            match saved {
+                git::StartSaved::Now(files) => {
+                    let _ = events
+                        .send(Event::Code(CodeEvent::StartingPointSaved {
+                            folder: start.folder.clone(),
+                            files,
+                        }))
+                        .await;
+                    Ok(())
+                }
+                git::StartSaved::Before => Ok(()),
+                git::StartSaved::AskAgain {
+                    files,
+                    private,
+                    secret,
+                } => Err(NoCopyYet::Ask {
+                    files,
+                    private,
+                    secret,
+                }),
             }
-            let saved = git::save_starting_point(source, home).await.map_err(no)?;
-            if let Some(files) = saved {
-                let _ = events
-                    .send(Event::Code(CodeEvent::StartingPointSaved {
-                        folder: start.folder.clone(),
-                        files,
-                    }))
-                    .await;
-            }
-            Ok(())
         }
     }
 }

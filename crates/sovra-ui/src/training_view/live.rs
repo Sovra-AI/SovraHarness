@@ -10,7 +10,7 @@ use gpui_kit::{
     Context, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, div,
 };
-use sovra_core::training::{ChartPoint, TrainingCommand, TrainingPhase, guess_quality};
+use sovra_core::training::{ChartPoint, RunGroup, TrainingCommand, TrainingPhase, guess_quality};
 
 /// One point of the chart. Losses are shown as whole units, not thousandths.
 #[derive(Clone)]
@@ -25,17 +25,76 @@ fn units(milli: u32) -> f64 {
 }
 
 impl TrainingView {
-    fn phase_words(&self) -> &'static str {
+    fn phase_words(&self) -> String {
+        if self.state.phase == TrainingPhase::Running
+            && let Some(group) = self.state.helping_group()
+        {
+            return format!("Learning with {}", self.called(group));
+        }
         match self.state.phase {
             TrainingPhase::Loading => "Opening saved training…",
             TrainingPhase::Ready => "Ready",
             TrainingPhase::Preparing => "Getting ready…",
-            TrainingPhase::Running if self.state.sharing.is_some() => "Learning with your group",
             TrainingPhase::Running => "Learning",
             TrainingPhase::Pausing => "Finishing this round…",
             TrainingPhase::Paused => "Paused. Everything so far is saved",
             TrainingPhase::Complete => "Finished. Your model is in Your models",
             TrainingPhase::Unavailable => "Training is not available in this session",
+        }
+        .to_owned()
+    }
+
+    /// The name of the group this run is with, as it is called today.
+    fn with_group(&self) -> Option<&str> {
+        match &self.state.run_group {
+            RunGroup::With { id, name } => {
+                Some((self.state.group(*id)).map_or(name.as_str(), |group| group.name.as_str()))
+            }
+            RunGroup::Alone | RunGroup::Left { .. } | RunGroup::Unknown => None,
+        }
+    }
+
+    /// What the group of this run has to do with it now, or why nobody helps.
+    fn group_words(&self) -> Option<String> {
+        let state = &self.state;
+        if let Some(group) = state.helping_group() {
+            let who = if state.several_groups() {
+                group.name.as_str()
+            } else {
+                "Your group"
+            };
+            return Some(format!(
+                "{who} can help with this training. {} rounds have come from other computers.",
+                words::count(state.helped_rounds.into())
+            ));
+        }
+        let on_hold = match state.phase {
+            TrainingPhase::Paused => true,
+            TrainingPhase::Preparing | TrainingPhase::Running | TrainingPhase::Pausing => false,
+            TrainingPhase::Loading
+            | TrainingPhase::Ready
+            | TrainingPhase::Complete
+            | TrainingPhase::Unavailable => return None,
+        };
+        if let Some(name) = self.with_group() {
+            return Some(if on_hold {
+                format!(
+                    "This training is with {name}. When you press Resume, its computers can help again and are sent pieces of your text. The finished model goes to {name} too."
+                )
+            } else {
+                format!(
+                    "Sovra could not open {name} yet, so nothing is sent to it. Until then this computer trains alone."
+                )
+            });
+        }
+        match &state.run_group {
+            RunGroup::Alone | RunGroup::With { .. } => None,
+            RunGroup::Left { name } => Some(format!(
+                "This computer is not in {name} any more, so nothing is sent there. This training goes on here alone, and the finished model stays here."
+            )),
+            RunGroup::Unknown => Some(
+                "An earlier version of Sovra started this training with a group and did not note which one. So nothing is sent: it goes on here alone, and the finished model stays here. You can share the model in Your models when it is done.".to_owned(),
+            ),
         }
     }
 
@@ -180,16 +239,16 @@ impl TrainingView {
             Some(ms) => words::duration(ms),
             None => "Measuring…".to_owned(),
         };
-        let helpers = match (&state.sharing, &state.group) {
-            (Some(_), Some(group)) => format!(
+        let helpers = match state.helping_group() {
+            Some(group) => format!(
                 "{} helping now, {} rounds given",
                 group.helpers(),
                 words::count(state.helped_rounds.into())
             ),
-            _ if state.helped_rounds > 0 => {
+            None if state.helped_rounds > 0 => {
                 format!("{} rounds given", words::count(state.helped_rounds.into()))
             }
-            _ => "This computer only".to_owned(),
+            None => "This computer only".to_owned(),
         };
         let mut card = parts::card(self.compact(), cx)
             .child(parts::heading(
@@ -297,15 +356,8 @@ impl TrainingView {
             )),
         };
         card = card.child(writing);
-        if state.sharing.is_some() {
-            card = card.child(parts::status(
-                "training-sharing-status",
-                format!(
-                    "Your group can help with this training. {} rounds have come from other computers.",
-                    words::count(state.helped_rounds.into())
-                ),
-                cx,
-            ));
+        if let Some(words) = self.group_words() {
+            card = card.child(parts::status("training-sharing-status", words, cx));
         }
         let mut actions = h_flex()
             .min_w_0()
@@ -335,9 +387,17 @@ impl TrainingView {
                         view.send(TrainingCommand::Stop, cx);
                     })),
             );
-        if state.sharing.is_some() {
+        // Also while it is paused, so that it can go on without sending anything.
+        if let Some(name) = self.with_group()
+            && matches!(phase, TrainingPhase::Running | TrainingPhase::Paused)
+        {
+            let label = if state.several_groups() {
+                format!("Carry on without {name}")
+            } else {
+                "Carry on without my group".to_owned()
+            };
             actions = actions.child(
-                design::button("training-stop-sharing", "Carry on without my group", cx)
+                design::button("training-stop-sharing", label, cx)
                     .disabled(self.pending)
                     .on_click(cx.listener(|view, _, _, cx| {
                         view.send(TrainingCommand::StopSharing, cx);

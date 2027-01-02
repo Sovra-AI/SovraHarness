@@ -36,7 +36,7 @@ use sovra_core::{
     Command,
     training::{
         HardwareInfo, LocalOptimizer, LrSchedule, ModelId, TrainingBase, TrainingCommand,
-        TrainingEvent, TrainingPhase, TrainingPreset, TrainingSource, TrainingState,
+        TrainingEvent, TrainingGroup, TrainingPhase, TrainingPreset, TrainingSource, TrainingState,
         tune::{ModelKey, TunedId},
     },
 };
@@ -70,6 +70,8 @@ pub(crate) struct TrainingView {
     bucket: outlets::BucketForm,
     /// The library model whose Try it panel is open.
     trying: Option<ModelId>,
+    /// The library model that waits to hear which of several groups it goes to.
+    sharing: Option<ModelId>,
     file_notice: Option<String>,
     /// The message box for talking to a taught model.
     talk_input: Entity<InputState>,
@@ -129,7 +131,8 @@ fn facts<'a>(state: &'a TrainingState, unknown: &'a HardwareInfo, pasted: Pasted
         models: &state.models,
         pasted_bytes: pasted.bytes,
         pasted_blank: pasted.blank,
-        in_group: state.group.is_some(),
+        groups: &state.groups,
+        several: state.several_groups(),
         knowledge: state.knowledge.as_ref(),
     }
 }
@@ -263,6 +266,7 @@ impl TrainingView {
             try_prompt,
             bucket: outlets::BucketForm::new(bucket_fields),
             trying: None,
+            sharing: None,
             file_notice: None,
             talk_input,
             tune: TuneUi {
@@ -279,6 +283,8 @@ impl TrainingView {
         self.state.apply(event);
         self.pending = false;
         self.settle_bucket();
+        self.form
+            .follow_groups(&self.state.groups, self.state.several_groups());
         if self
             .form
             .follow_hardware(facts(&self.state, &self.unknown_hardware, self.pasted))
@@ -293,6 +299,12 @@ impl TrainingView {
             .is_some_and(|model| self.state.model(model).is_none())
         {
             self.trying = None;
+        }
+        if self
+            .sharing
+            .is_some_and(|model| self.group_of(model).is_some())
+        {
+            self.sharing = None;
         }
         if self
             .tune
@@ -341,6 +353,21 @@ impl TrainingView {
             || self.state.phase.busy()
             || self.state.phase == TrainingPhase::Unavailable
             || helping_by_hand
+    }
+
+    /// How a group is called on this page. With more than one, always by its name.
+    fn called(&self, group: &TrainingGroup) -> String {
+        if self.state.several_groups() {
+            group.name.clone()
+        } else {
+            "your group".to_owned()
+        }
+    }
+
+    /// The group that a library model went to or came from, while this computer is in it.
+    fn group_of(&self, model: ModelId) -> Option<&TrainingGroup> {
+        let group = self.state.model(model)?.card.group?;
+        self.state.group(group)
     }
 
     fn compact(&self) -> bool {

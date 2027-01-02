@@ -164,10 +164,11 @@ impl TrainingView {
     /// Helping one named computer right now, without the Groups permission.
     fn manual_help(&self, cx: &mut Context<Self>) -> Option<gpui_kit::Div> {
         let t = design::tokens(cx);
-        let group = self.state.group.as_ref()?;
-        if group.peers.is_empty() {
+        let groups = &self.state.groups;
+        if groups.iter().all(|group| group.peers.is_empty()) {
             return None;
         }
+        let several = self.state.several_groups();
         let blocked = self.pending || self.state.busy();
         let mut section = v_flex()
             .w_full()
@@ -179,28 +180,33 @@ impl TrainingView {
                 cx,
             ))
             .child(parts::caption(
-                "Helping normally starts by itself when Help the group train is on in Groups. Here you can help one computer's training straight away. It must have started with Train with my group.",
+                "Helping normally starts by itself when Help the group train is on in Groups. Here you can help one computer's training straight away. It must have been started with the group.",
                 cx,
             ));
-        for (index, peer) in group.peers.iter().enumerate() {
-            let device = peer.device;
+        let peers = groups
+            .iter()
+            .flat_map(|group| group.peers.iter().map(move |peer| (group, peer)));
+        for (index, (group, peer)) in peers.enumerate() {
+            let (group_id, device) = (group.id, peer.device);
+            let name = if several {
+                format!("{}, in {}", peer.name, group.name)
+            } else {
+                peer.name.clone()
+            };
             section = section.child(
                 Self::setting_row(cx)
                     .child(
-                        parts::labelled_body(
-                            ("training-help-peer-name", index),
-                            peer.name.clone(),
-                            cx,
-                        )
-                        .prefer_width(t.layout.card_min_width),
+                        parts::labelled_body(("training-help-peer-name", index), name.clone(), cx)
+                            .prefer_width(t.layout.card_min_width),
                     )
                     .child(
                         design::button(("training-help-peer", index), "Help now", cx)
                             .small()
-                            .accessibility_label(format!("Help {} now", peer.name))
+                            .accessibility_label(format!("Help {name} now"))
                             .disabled(blocked)
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                view.send(TrainingCommand::Help(device), cx);
+                                let group = group_id;
+                                view.send(TrainingCommand::Help { group, device }, cx);
                             })),
                     ),
             );

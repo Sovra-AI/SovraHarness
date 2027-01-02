@@ -7,6 +7,7 @@
 //! phones read the same cards, so they always agree.
 
 use super::*;
+use crate::remote_control_view::decline_phone_action;
 use sovra_core::code::board::{AgentAsk, AgentCard, AgentState};
 use sovra_core::code::bring_in::{self, Blocked};
 use sovra_core::code::projects::{self, ProjectEntry};
@@ -1466,7 +1467,13 @@ impl CodeView {
                             if let Some(session_id) =
                                 view.confirm_bring.take_if(|pending| *pending == id)
                             {
-                                view.dispatch(CodeCommand::BringIn { session_id }, cx);
+                                view.dispatch(
+                                    CodeCommand::BringIn {
+                                        session_id,
+                                        include: Vec::new(),
+                                    },
+                                    cx,
+                                );
                                 cx.notify();
                             }
                         })),
@@ -1612,9 +1619,11 @@ impl CodeView {
                     Blocked::Clash { .. } => {
                         block.children((!at_work).then(|| Self::fit_button(place, row, true, cx)))
                     }
-                    Blocked::Unsaved { files } => {
-                        block.child(self.save_changes(place, row, files, cx))
+                    Blocked::Unsaved { files, secret } => {
+                        block.child(self.save_changes(place, row, files, secret, cx))
                     }
+                    Blocked::Secret { files } => block
+                        .children((!at_work).then(|| self.bring_in_anyway(place, row, files, cx))),
                 }
             }
             None if row.behind && !at_work => block
@@ -1690,9 +1699,9 @@ impl CodeView {
         place: &'static str,
         row: &SessionRow,
         files: &[String],
+        secret: &[String],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = design::tokens(cx);
         let busy = self.shell.upgrade().is_some_and(|shell| {
             bring_in::may_save(&shell.read(cx).state.code.board, &row.project).is_err()
         });
@@ -1707,28 +1716,96 @@ impl CodeView {
                 .aria_label(bring_in::WORKING_IN_PROJECT)
                 .into_any_element();
         }
+        self.confirmed(
+            place,
+            row,
+            Confirmed {
+                control: "code-save-project",
+                offer: "Save these changes…",
+                offer_name: format!(
+                    "Save the project's unsaved changes so the work of {} can be brought in",
+                    row.title
+                ),
+                offer_tip: "Shows exactly which files would be saved, and saves only after you say yes.",
+                question: bring_in::save_question(&row.project, files, secret),
+                yes: "Save these changes",
+                yes_name: format!("Save these changes in the project, for {}", row.title),
+                no_name: "Don't save the project's changes",
+                command: CodeCommand::SaveProjectChanges {
+                    session_id: row.id.clone(),
+                    files: files.to_vec(),
+                    secret: secret.to_vec(),
+                },
+            },
+            cx,
+        )
+    }
+
+    /// **Bring in anyway…** and, once pressed, the question that names every file in
+    /// which something looks like a password or key.
+    fn bring_in_anyway(
+        &self,
+        place: &'static str,
+        row: &SessionRow,
+        files: &[String],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.confirmed(
+            place,
+            row,
+            Confirmed {
+                control: "code-bring-anyway",
+                offer: "Bring in anyway…",
+                offer_name: format!("Bring in the work of {} anyway", row.title),
+                offer_tip: "For when what Sovra saw is not a real password. Names the files and asks first.",
+                question: bring_in::secret_question(&row.title, files),
+                yes: "Bring in anyway",
+                yes_name: format!(
+                    "Bring in the work of {}, with the files named above",
+                    row.title
+                ),
+                no_name: "Don't bring this work in",
+                command: CodeCommand::BringIn {
+                    session_id: row.id.clone(),
+                    include: files.to_vec(),
+                },
+            },
+            cx,
+        )
+    }
+
+    /// A button that first asks, in a card under the row, and does its work only after
+    /// the yes. What only the person at the computer may say yes to
+    /// ([`bring_in::only_at_the_computer`]) a paired phone can neither open nor answer.
+    fn confirmed(
+        &self,
+        place: &'static str,
+        row: &SessionRow,
+        ask: Confirmed,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = design::tokens(cx);
         let id = row.id.clone();
+        let control = ask.control;
+        let only_here = bring_in::only_at_the_computer(&ask.command);
+        let from_a_phone =
+            move |cx: &mut App| only_here.is_some_and(|why| decline_phone_action(why, cx));
         if self.confirm_save.as_deref() != Some(row.id.as_str()) {
-            return design::button(
-                format!("code-save-project-{place}-{}", row.id),
-                "Save these changes…",
-                cx,
-            )
-            .small()
-            .accessibility_label(format!(
-                "Save the project's unsaved changes so the work of {} can be brought in",
-                row.title
-            ))
-            .tooltip("Shows exactly which files would be saved, and saves only after you say yes.")
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.confirm_save = Some(id.clone());
-                cx.notify();
-            }))
-            .into_any_element();
+            return design::button(format!("{control}-{place}-{}", row.id), ask.offer, cx)
+                .small()
+                .accessibility_label(ask.offer_name)
+                .tooltip(ask.offer_tip)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if from_a_phone(cx) {
+                        return;
+                    }
+                    view.confirm_save = Some(id.clone());
+                    cx.notify();
+                }))
+                .into_any_element();
         }
-        let question = bring_in::save_question(&row.project, files);
-        let saved: Vec<String> = files.to_vec();
-        let cancel_id = row.id.clone();
+        let question = ask.question;
+        let command = ask.command;
         v_flex()
             .w_full()
             .min_w_0()
@@ -1740,7 +1817,7 @@ impl CodeView {
             .child(
                 div()
                     .id(gpui_kit::SharedString::from(format!(
-                        "code-save-project-question-{place}-{}",
+                        "{control}-question-{place}-{}",
                         row.id
                     )))
                     .test_support()
@@ -1762,37 +1839,31 @@ impl CodeView {
                     .gap(t.space.compact)
                     .child(
                         design::primary_button(
-                            format!("code-save-project-confirm-{place}-{}", row.id),
-                            "Save these changes",
+                            format!("{control}-confirm-{place}-{}", row.id),
+                            ask.yes,
                             cx,
                         )
                         .small()
-                        .accessibility_label(format!(
-                            "Save these changes in the project, for {}",
-                            row.title
-                        ))
+                        .accessibility_label(ask.yes_name)
                         .on_click(cx.listener(move |view, _, _, cx| {
+                            if from_a_phone(cx) {
+                                return;
+                            }
                             view.confirm_save = None;
-                            view.dispatch(
-                                CodeCommand::SaveProjectChanges {
-                                    session_id: id.clone(),
-                                    files: saved.clone(),
-                                },
-                                cx,
-                            );
+                            view.dispatch(command.clone(), cx);
                         })),
                     )
                     .child(
                         design::button(
-                            format!("code-save-project-cancel-{place}-{}", row.id),
+                            format!("{control}-cancel-{place}-{}", row.id),
                             "Cancel",
                             cx,
                         )
                         .small()
                         .ghost()
-                        .accessibility_label("Don't save the project's changes")
+                        .accessibility_label(ask.no_name)
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            if view.confirm_save.as_deref() == Some(cancel_id.as_str()) {
+                            if view.confirm_save.as_deref() == Some(id.as_str()) {
                                 view.confirm_save = None;
                             }
                             cx.notify();
@@ -1857,6 +1928,20 @@ impl CodeView {
             format!("Other sessions also changed {named}.")
         })
     }
+}
+
+/// What [`CodeView::confirmed`] offers, asks and then sends.
+struct Confirmed {
+    /// What the ids of its controls begin with.
+    control: &'static str,
+    offer: &'static str,
+    offer_name: String,
+    offer_tip: &'static str,
+    question: String,
+    yes: &'static str,
+    yes_name: String,
+    no_name: &'static str,
+    command: CodeCommand,
 }
 
 pub(super) fn caption(text: impl Into<gpui_kit::SharedString>, cx: &App) -> gpui_kit::Div {

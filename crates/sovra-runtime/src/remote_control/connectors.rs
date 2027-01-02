@@ -11,6 +11,7 @@ use sovra_core::{
     github::{GitHubEvent, GitHubState},
     google::{GoogleEvent, GoogleState},
     microsoft::{MicrosoftEvent, MicrosoftState},
+    notebooklm::{NotebookLmEvent, NotebookLmState},
     plugins::{PluginEvent, PluginLibrary},
     skills::{ConnectorId, ConnectorPhase, ConnectorSetup},
     storage::StorageEvent,
@@ -24,6 +25,7 @@ struct Snapshot {
     google: GoogleState,
     microsoft: MicrosoftState,
     github: GitHubState,
+    notebooklm: NotebookLmState,
     plugins: PluginLibrary,
     whatsapp_linked: bool,
     telegram_linked: bool,
@@ -46,6 +48,9 @@ impl Snapshot {
                 ConnectorSetup::from_microsoft_state(skill, &self.microsoft, error)
             }
             ConnectorId::GitHub => ConnectorSetup::from_github_state(skill, &self.github, error),
+            ConnectorId::NotebookLm => {
+                ConnectorSetup::from_notebooklm_state(skill, &self.notebooklm, error)
+            }
             ConnectorId::Supabase | ConnectorId::RaspberryPi => {
                 ConnectorSetup::from_plugin_state(id, skill, &self.plugins, installing, error)
             }
@@ -154,6 +159,17 @@ impl ConnectorHub {
                 if !matches!(snap.github, GitHubState::Connected(_)) {
                     snap.installing.remove(&ConnectorId::GitHub);
                     snap.errors.insert(ConnectorId::GitHub, msg.clone());
+                }
+            }
+            Event::NotebookLm(NotebookLmEvent::Changed(state)) => {
+                snap.installing.remove(&ConnectorId::NotebookLm);
+                snap.errors.remove(&ConnectorId::NotebookLm);
+                snap.notebooklm = state.clone();
+            }
+            Event::NotebookLm(NotebookLmEvent::Notice(msg)) => {
+                if !matches!(snap.notebooklm, NotebookLmState::Connected(_)) {
+                    snap.installing.remove(&ConnectorId::NotebookLm);
+                    snap.errors.insert(ConnectorId::NotebookLm, msg.clone());
                 }
             }
             Event::Plugins(PluginEvent::Loaded(library)) => {

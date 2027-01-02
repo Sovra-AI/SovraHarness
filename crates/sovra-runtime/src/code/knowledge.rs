@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use async_channel::Sender;
 use serde_json::{Value, json};
+use sovra_core::chat_group::{FromGroup, group_of_folder};
 use sovra_core::code::acp::ToolServer;
 use sovra_core::code::agent_talk::{LIST_TOOL, MESSAGE_TOOL};
 use sovra_core::code::{DEFAULT_KNOWLEDGE_LIMIT, MAX_KNOWLEDGE_LIMIT};
@@ -24,6 +25,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 
 use super::{Report, agents::Talk, events::Events};
+use crate::chat_group::Notes;
+use crate::groups::GroupKnowledge;
 use crate::memory_semantic::SemanticMemory;
 use crate::remembering::MemoryControl;
 
@@ -44,7 +47,7 @@ pub(crate) struct Knowledge {
     store: Arc<dyn MemoryStore>,
     control: MemoryControl,
     semantics: Option<Arc<SemanticMemory>>,
-    groups: Option<crate::groups::GroupKnowledge>,
+    groups: Option<GroupKnowledge>,
 }
 
 impl std::fmt::Debug for Knowledge {
@@ -126,13 +129,57 @@ impl Knowledge {
         }
     }
 
-    pub(crate) fn with_groups(mut self, groups: crate::groups::GroupKnowledge) -> Self {
+    pub(crate) fn with_groups(mut self, groups: GroupKnowledge) -> Self {
         self.groups = Some(groups);
         self
     }
 
+    /// As the session `talk` speaks for may search it, in the coding project in `folder`.
+    pub(super) fn for_session(&self, folder: impl Into<String>, talk: Talk) -> ProjectKnowledge {
+        ProjectKnowledge {
+            all: self.clone(),
+            folder: folder.into(),
+            talk,
+        }
+    }
+
+    /// The group whose notes a session in `folder` may be given now.
+    pub(super) async fn group_of(&self, folder: &str) -> Option<FromGroup> {
+        self.groups.as_ref()?;
+        let book = self.control.projects().book().await.ok()?;
+        group_of_folder(&book, folder)
+    }
+
+    /// What a session that reads `group` may be given, and what it may ask there: its
+    /// agent writes the question, and can have read all of it.
+    async fn notes_of(&self, groups: &GroupKnowledge, group: FromGroup) -> Notes {
+        let book = self.control.projects().book().await.ok();
+        let holds = groups.mark_of(group, book.as_deref()).await;
+        Notes::asked_by_an_ai(group, holds)
+    }
+}
+
+/// Said to the coding agent when its session holds another group's notes.
+const NEEDS_A_NEW_SESSION: &str = "This project's group has notes too, but they are left out: \
+this session has already used the notes of another group, and one session uses one group's \
+notes at most. Tell the person that a new session in this project can use them.";
+
+/// [`Knowledge`] for one coding session: what the person saved, and the notes of the
+/// one group that every project linked to its folder is shared with, unless the session
+/// holds another group's. There is no other way to search, so nothing can forget to say
+/// who is asking.
+#[derive(Clone)]
+pub(super) struct ProjectKnowledge {
+    all: Knowledge,
+    /// The coding project's main folder, as projects link to it.
+    folder: String,
+    talk: Talk,
+}
+
+impl ProjectKnowledge {
     /// What is remembered about `query`, most relevant first, one line each.
     pub(crate) async fn search(&self, query: &str, limit: usize) -> Result<String, String> {
+        let all = &self.all;
         let query = query.trim();
         if query.is_empty() {
             return Err("Say what to look for.".into());
@@ -140,13 +187,26 @@ impl Knowledge {
         // A reader lives for one search, so a pause or a correction made since
         // the last one is always honoured.
         let reader = crate::recalling::reader(
-            Some(&self.store),
-            &self.control,
-            self.semantics.clone(),
+            Some(&all.store),
+            &all.control,
+            all.semantics.clone(),
             crate::projects::Viewer::Outside,
         );
-        let reader = match &self.groups {
-            Some(groups) => groups.wrap(reader),
+        let mut refused = false;
+        let reader = match &all.groups {
+            Some(groups) => {
+                let mut group = all.group_of(&self.folder).await;
+                if let Some(from) = group
+                    && !self.talk.takes_notes(from).await
+                {
+                    (group, refused) = (None, true);
+                }
+                let notes = match group {
+                    Some(group) => Some(all.notes_of(groups, group).await),
+                    None => None,
+                };
+                groups.wrap(reader, notes)
+            }
             None => reader,
         };
         let Some(reader) = reader else {
@@ -161,7 +221,12 @@ impl Knowledge {
             })
             .await
             .map_err(|error| format!("Couldn't search what Sovra remembers: {error}"))?;
-        Ok(format_found(query, found, limit))
+        let found = format_found(query, found, limit);
+        Ok(if refused {
+            format!("{found}\n{NEEDS_A_NEW_SESSION}")
+        } else {
+            found
+        })
     }
 }
 
@@ -171,8 +236,20 @@ struct Offers {
     knowledge: Option<Knowledge>,
     events: Events,
     reports: Sender<Report>,
-    /// Each session's secret.
-    secrets: Mutex<HashMap<String, String>>,
+    /// Each session's secret, and the folder it works in.
+    secrets: Mutex<HashMap<String, Known>>,
+}
+
+/// One session that may ask.
+struct Known {
+    secret: String,
+    folder: String,
+}
+
+/// Who is asking, by the secret they gave.
+struct Asker {
+    session_id: String,
+    folder: String,
 }
 
 impl Offers {
@@ -186,14 +263,17 @@ impl Offers {
         }
     }
 
-    fn session(&self, given: &str) -> Option<String> {
+    fn session(&self, given: &str) -> Option<Asker> {
         self.secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
-            .fold(None, |found, (session, secret)| {
-                if same(given, secret) {
-                    Some(session.clone())
+            .fold(None, |found, (session, known)| {
+                if same(given, &known.secret) {
+                    Some(Asker {
+                        session_id: session.clone(),
+                        folder: known.folder.clone(),
+                    })
                 } else {
                     found
                 }
@@ -264,19 +344,23 @@ impl Server {
 
     /// How the engine of one session is told to reach it. `None` when no secret
     /// could be made; the engine then works without Sovra's tools.
-    pub(super) fn tool_for(&self, session_id: &str) -> Option<ToolServer> {
+    pub(super) fn tool_for(&self, session_id: &str, folder: &str) -> Option<ToolServer> {
         let mut secrets = self
             .offers
             .secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let bearer = if let Some(secret) = secrets.get(session_id) {
-            secret.clone()
+        let bearer = if let Some(known) = secrets.get(session_id) {
+            known.secret.clone()
         } else {
             let secret = crate::private_storage::random_secret()
                 .map_err(|error| tracing::warn!(%error, "no secret for the tool server"))
                 .ok()?;
-            secrets.insert(session_id.to_owned(), secret.clone());
+            let known = Known {
+                secret: secret.clone(),
+                folder: folder.to_owned(),
+            };
+            secrets.insert(session_id.to_owned(), known);
             secret
         };
         Some(ToolServer {
@@ -541,7 +625,7 @@ async fn serve(mut stream: TcpStream, address: SocketAddr, offers: &Offers) -> s
     if !request.host_ok {
         return respond(&mut stream, "403 Forbidden", None).await;
     }
-    let Some(session_id) = request
+    let Some(Asker { session_id, folder }) = request
         .bearer
         .as_deref()
         .and_then(|given| offers.session(given))
@@ -581,7 +665,10 @@ async fn serve(mut stream: TcpStream, address: SocketAddr, offers: &Offers) -> s
         Asked::Nothing => respond(&mut stream, "202 Accepted", None).await,
         Asked::Search { id, query, limit } => {
             let found = match &offers.knowledge {
-                Some(knowledge) => knowledge.search(&query, limit).await,
+                Some(knowledge) => {
+                    let asker = knowledge.for_session(folder, offers.talk(session_id));
+                    asker.search(&query, limit).await
+                }
                 None => Err("Sovra remembers nothing on this computer.".into()),
             };
             respond(&mut stream, "200 OK", Some(&tool_answer(&id, found))).await

@@ -374,6 +374,7 @@ fn render_code_offer(
         .device
         .map_or_else(String::new, |device| format!("For your {}. ", device.name));
     let detail = format!("{board}You choose where it is saved, then the coding helper starts.");
+    let offer = offer.clone();
     h_flex()
         .id(("code-offer", index))
         .test_support()
@@ -410,8 +411,9 @@ fn render_code_offer(
                 .small()
                 .icon(Icon::new(IconName::Code))
                 .on_click(cx.listener(move |shell, _, _, cx| {
+                    let project = shell.state.project_offered(&offer);
                     let chat_pi = shell.chat_pi_reference();
-                    shell.route_project(project.clone(), chat_pi.as_ref(), cx);
+                    shell.route_project(project, chat_pi.as_ref(), cx);
                 })),
         )
 }
@@ -1318,7 +1320,7 @@ fn render_clarify_chips(
                 .flex_wrap()
                 .gap(t.space.compact)
                 .children(chips.iter().enumerate().map(|(chip_idx, chip)| {
-                    let prompt = chip.prompt.clone();
+                    let prompt = chip.message();
                     let label = chip.label.clone();
                     design::button(("agui-chip", widget_idx * 100 + chip_idx), label, cx)
                         .small()

@@ -43,6 +43,7 @@ pub(crate) mod chat;
 mod code;
 mod home;
 mod library;
+mod live;
 mod meetings;
 mod menus;
 pub(crate) mod parts;
@@ -1724,13 +1725,10 @@ impl ProjectsView {
             offer.id,
         );
         shell.update(cx, |shell, cx| {
-            let Some(text) = shell
-                .groups(cx)
-                .project_groups
-                .iter()
-                .flat_map(|group| &group.projects)
-                .find(|item| item.id == shared && item.is_latest())
-                .map(|item| item.content.to_string())
+            let Some((from, text)) = (shell.groups(cx).project_groups.iter())
+                .flat_map(|group| (group.projects.iter()).map(|item| (group.audience.id, item)))
+                .find(|(_, item)| item.id == shared && item.is_latest())
+                .map(|(group, item)| ((group, item.space), item.content.to_string()))
             else {
                 return;
             };
@@ -1742,6 +1740,7 @@ impl ProjectsView {
                     id,
                     name,
                     by,
+                    from,
                     shared: shared.to_hex(),
                     text,
                 },
@@ -2355,6 +2354,10 @@ impl Render for ProjectsView {
 
         self.board
             .sync(project, shell.read(cx).state.projects.failed_updates);
+        let live = project.map_or_else(Vec::new, |project| {
+            let groups = shell.read(cx).groups(cx).memberships.clone();
+            self.live_part(project, &groups, cx)
+        });
         let body = match project {
             Some(project) => self.detail(&shown, project, cx),
             None => self.list(&shown, cx),
@@ -2422,6 +2425,7 @@ impl Render for ProjectsView {
                             cx,
                         )
                     }))
+                    .children(live)
                     .child(body),
             )
             .map(|page| design::follows_keyboard(scroll, page))
