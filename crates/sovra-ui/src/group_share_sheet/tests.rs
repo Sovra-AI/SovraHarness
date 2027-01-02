@@ -3,7 +3,7 @@
 use async_channel::{Receiver, Sender};
 use gpui_kit::component::Root;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, WindowHandle, px, size};
+use gpui_kit::{Entity, Pixels, ScrollDelta, TestAppContext, WindowHandle, point, size};
 use sovra_core::artifacts::{Artifact, ArtifactDraft, ArtifactEvent, ArtifactSource};
 use sovra_core::chat_group::{FromGroup, SeenBy};
 use sovra_core::group::Role as GroupRole;
@@ -156,11 +156,14 @@ impl Desk {
         let (client, commands, events) = Client::loopback();
         cx.update(|cx| crate::init(client, cx));
         let mut held = None;
-        let window = cx.open_window(size(px(width), px(height)), |window, cx| {
-            let shell = cx.new(|cx| Shell::new(0, window, cx));
-            held = Some(shell.clone());
-            Root::new(shell, window, cx)
-        });
+        let window = cx.open_window(
+            size(Pixels::from(width), Pixels::from(height)),
+            |window, cx| {
+                let shell = cx.new(|cx| Shell::new(0, window, cx));
+                held = Some(shell.clone());
+                Root::new(shell, window, cx)
+            },
+        );
         let desk = Self {
             shell: held.expect("the shell was built"),
             window,
@@ -429,9 +432,9 @@ fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppCont
             let room = window.viewport_size();
             let panel = window.find("group-share-sheet-panel").bounds();
             assert!(
-                panel.left() >= px(0.)
+                panel.left() >= Pixels::ZERO
                     && panel.right() <= room.width
-                    && panel.top() >= px(0.)
+                    && panel.top() >= Pixels::ZERO
                     && panel.bottom() <= room.height,
                 "{what}: {panel:?}"
             );
@@ -449,7 +452,7 @@ fn choosing_a_group_fits_the_smallest_window_and_large_text(cx: &mut TestAppCont
                     }
                     window.scroll(
                         "group-share-sheet-panel",
-                        gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-40.))),
+                        ScrollDelta::Pixels(point(Pixels::ZERO, Pixels::from(-40.))),
                         cx,
                     );
                     window.render_frame(cx);
