@@ -91,8 +91,7 @@ impl ResearchUiState {
             countdown_secs: board
                 .countdown
                 .as_ref()
-                .map(|c| if c.total_secs == 0 { 10 } else { c.total_secs })
-                .or(Some(10)),
+                .map_or(Some(10), |c| (c.total_secs > 0).then_some(c.total_secs)),
             initialized: true,
             ..Self::default()
         }
@@ -2184,4 +2183,20 @@ fn source_link(source: &ResearchSource, id: String, cx: &Context<Shell>) -> Butt
                 .text_color(cx.theme().link),
         )
         .on_click(move |_, _, cx| cx.open_url(&url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remembering_review_options_preserves_always_pause() {
+        let mut board = ResearchBoard::planning("Test");
+        board.countdown = Some(sovra_core::ResearchCountdown {
+            remaining_secs: 0,
+            total_secs: 0,
+            paused: true,
+        });
+        assert_eq!(ResearchUiState::from_board(&board).countdown_secs, None);
+    }
 }

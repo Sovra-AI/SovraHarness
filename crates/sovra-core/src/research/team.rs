@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::{ParsedResearchGoal, ResearchDepth, safe_source_url};
+use super::{ResearchDepth, safe_source_url};
 use crate::teams::TeamMember;
 
 /// How many parallel research helpers to run.
@@ -364,8 +364,8 @@ pub fn active_research_helper_pool<'a>(
 /// pool; otherwise distributes helpers round-robin so parallel workers take
 /// distinct perspectives.
 #[must_use]
-pub fn pick_helpers_for_goals(
-    goals: &[ParsedResearchGoal],
+pub fn pick_helpers_for_goals<'a>(
+    hints: impl ExactSizeIterator<Item = Option<&'a str>>,
     available: &[ResearchHelperProfile],
     mode: ResearchHelperMode,
     selected: &[String],
@@ -373,7 +373,7 @@ pub fn pick_helpers_for_goals(
     depth: ResearchDepth,
 ) -> Vec<Option<ResearchHelperBadge>> {
     if available.is_empty() {
-        return vec![None; goals.len()];
+        return vec![None; hints.len()];
     }
     let pool = active_research_helper_pool(
         available,
@@ -382,23 +382,17 @@ pub fn pick_helpers_for_goals(
         team_size.resolved_count(depth).max(available.len()),
     );
     if pool.is_empty() {
-        return vec![None; goals.len()];
+        return vec![None; hints.len()];
     }
     let mut cursor = 0usize;
     let mut used = HashSet::new();
-    goals
-        .iter()
-        .map(|goal| {
-            if let Some(hint) = &goal.helper_hint
+    hints
+        .map(|hint| {
+            if let Some(hint) = hint
                 && let Some(found) = pool
                     .iter()
                     .copied()
                     .find(|h| h.badge.id.eq_ignore_ascii_case(hint))
-                    .or_else(|| {
-                        available
-                            .iter()
-                            .find(|h| h.badge.id.eq_ignore_ascii_case(hint))
-                    })
             {
                 used.insert(found.badge.id.clone());
                 return Some(found.badge.clone());
@@ -580,28 +574,9 @@ mod tests {
     fn pick_helpers_honors_hints_and_distributes_distinct_lenses() {
         let team = default_team();
         let available = available_research_helpers(&team);
-        let goals = vec![
-            ParsedResearchGoal {
-                index: 0,
-                kind: crate::ResearchGoalKind::Research,
-                text: "Check efficiency numbers".into(),
-                helper_hint: Some("priya".into()),
-            },
-            ParsedResearchGoal {
-                index: 1,
-                kind: crate::ResearchGoalKind::Research,
-                text: "Check risks and limits".into(),
-                helper_hint: None,
-            },
-            ParsedResearchGoal {
-                index: 2,
-                kind: crate::ResearchGoalKind::Research,
-                text: "Check real costs".into(),
-                helper_hint: None,
-            },
-        ];
+        let hints = [Some("priya"), None, None];
         let assigned = pick_helpers_for_goals(
-            &goals,
+            hints.into_iter(),
             &available,
             ResearchHelperMode::Auto,
             &[],
@@ -614,6 +589,21 @@ mod tests {
             .filter_map(|b| b.as_ref().map(|b| b.id.as_str()))
             .collect();
         assert_eq!(distinct.len(), 3);
+
+        let selected = pick_helpers_for_goals(
+            hints.into_iter(),
+            &available,
+            ResearchHelperMode::Selected,
+            &["angle:skeptic".into()],
+            ResearchTeamSize::Auto,
+            ResearchDepth::Detailed,
+        );
+        assert!(
+            selected
+                .iter()
+                .all(|badge| badge.as_ref().unwrap().id == "angle:skeptic"),
+            "a planner hint must not override an explicit selection"
+        );
     }
 
     #[test]

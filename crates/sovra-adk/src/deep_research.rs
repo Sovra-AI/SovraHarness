@@ -232,7 +232,7 @@ impl ResearchRun<'_> {
             });
         }
         let assigned = pick_helpers_for_goals(
-            &plan,
+            plan.iter().map(|goal| goal.helper_hint.as_deref()),
             &self.available_helpers,
             helper_mode,
             &selected,
@@ -279,8 +279,7 @@ impl ResearchRun<'_> {
             .turn
             .preferences
             .countdown_secs
-            .unwrap_or(10)
-            .clamp(3, 60);
+            .map_or(0, |secs| secs.clamp(3, 60));
         let mut paused = self.turn.preferences.countdown_secs.is_none();
         let mut remaining = if paused { 0 } else { total_secs };
 
@@ -396,6 +395,23 @@ impl ResearchRun<'_> {
                                     goal.skipped = !enabled.contains(goal.id.as_str());
                                 }
                             }
+                        }
+                        // Start can follow a helper change without another planning turn.
+                        // Keep the reviewed questions and assign only the steps that will run.
+                        let active: Vec<_> =
+                            board.goals.iter_mut().filter(|g| !g.skipped).collect();
+                        let helpers = pick_helpers_for_goals(
+                            active
+                                .iter()
+                                .map(|g| g.helper.as_ref().map(|h| h.id.as_str())),
+                            &self.available_helpers,
+                            config.helper_mode,
+                            &config.selected_helpers,
+                            config.team_size,
+                            config.depth,
+                        );
+                        for (goal, helper) in active.into_iter().zip(helpers) {
+                            goal.helper = helper;
                         }
                         board.countdown = None;
                         board.phase = ResearchPhase::Researching;
@@ -2976,6 +2992,34 @@ mod tests {
         let board = last_board(&outcome.events);
         assert!(board.finished);
         assert!(board.status.contains("cancelled"));
+    }
+
+    #[tokio::test]
+    async fn start_now_uses_the_chosen_helper_without_redrafting_the_plan() {
+        let (tx, rx) = async_channel::bounded(1);
+        tx.send(super::ResearchReviewAction::StartNow(
+            sovra_core::ResearchLaunchConfig {
+                depth: sovra_core::ResearchDepth::Detailed,
+                team_size: sovra_core::ResearchTeamSize::Auto,
+                helper_mode: sovra_core::ResearchHelperMode::Selected,
+                selected_helpers: vec!["angle:skeptic".into()],
+                enabled_goal_ids: vec![],
+                focus_note: String::new(),
+                countdown_secs: None,
+                save_as_default: false,
+            },
+        ))
+        .await
+        .unwrap();
+        let outcome = run_research(Script {
+            review_actions: Some(rx),
+            ..Script::default()
+        })
+        .await;
+        assert_eq!(outcome.goal_calls, 2);
+        for goal in &last_board(&outcome.events).goals {
+            assert_eq!(goal.helper.as_ref().unwrap().id, "angle:skeptic");
+        }
     }
 
     #[tokio::test]

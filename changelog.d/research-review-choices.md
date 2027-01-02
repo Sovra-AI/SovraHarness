@@ -1,0 +1,1 @@
+- **Deep research** uses the helpers you pick when you press **Start now**, even without updating the plan. Saving your choices keeps **Always pause** if you chose it.
