@@ -805,13 +805,13 @@ fn switching_project_in_new_agent_uses_its_own_helper_and_permissions(cx: &mut T
     let desk = desk_with(cx, SIZES[2], &[first, second]);
     open_new_agent(&desk, cx);
     desk.draw(cx, |window, cx| {
+        window.input("Add a photo page", cx);
         window.click("code-new-agent-screen", cx);
         window.render_frame(cx);
         assert_eq!(
             label(window, "code-new-agent-mode"),
             "How much it asks first: Auto"
         );
-        window.input("Add a photo page", cx);
         window.click("code-new-agent-project", cx);
         window.render_frame(cx);
         window.input("shop", cx);
